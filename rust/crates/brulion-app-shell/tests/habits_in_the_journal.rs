@@ -993,6 +993,64 @@ fn a_day_outlives_one_of_its_two_notes() {
 }
 
 #[test]
+fn a_check_taken_back_by_hand_does_not_return_when_its_note_is_deleted() {
+    for text in ["- [ ] Medytacja #nawyk\n", "- wpis\n"] {
+        for (method, params) in [
+            ("page.delete", json!({ "pageId": DAY })),
+            ("page.rename", json!({ "pageId": DAY, "title": "Dzień" })),
+        ] {
+            let mut device = Device::with(&[("Nawyki.md", DEFINED)]);
+            device.log("Medytacja", "2026-12-09", "done");
+            // No tick has saved the file since.
+            device.put(DAY, text);
+            device.open();
+            device.call(method, params);
+            let done = device.done("Medytacja");
+            assert_eq!(done, Vec::<String>::new(), "{method} {text}");
+        }
+    }
+}
+
+#[test]
+fn days_whose_notes_are_deleted_at_once_are_written_once() {
+    let mut device = Device::with(&[("Nawyki.md", DEFINED), ("Lista.md", "- a\n")]);
+    let mut paths = vec!["Lista.md".to_string(), "Nie ma.md".to_string()];
+    for day in days(1..=8) {
+        let path = format!("journals/{day}.md");
+        device.put(&path, "- [x] Medytacja #nawyk\n- wpis\n");
+        paths.push(path);
+    }
+    device.put(DAY, "- wpis\n");
+    device.open();
+    // Counts how often the file is written, and refuses nothing.
+    let count = |device: &Device| {
+        let file = Some("habits.json");
+        device.fs.refuse_replaces(file, 0, false, "", None);
+    };
+    count(&device);
+    let delete = json!({ "action": "delete", "pageIds": paths });
+    let answer = device.call("pages.bulkAction", delete);
+    assert_eq!(answer["affected"], json!(10));
+    assert_eq!(device.fs.replace_calls(), 1);
+    assert!(paths.iter().all(|path| device.text(path).is_none()));
+    assert_eq!(device.done("Medytacja"), days(1..=8));
+    device.put("journals/2026-12-08.md", "- wpis\n");
+    device.open();
+    assert_eq!(device.done("Medytacja"), days(1..=8));
+
+    // A day without a tick has nothing for the file: the other notes are not read for it.
+    for page in 0..20 {
+        device.put(&format!("Strona {page}.md"), "- a\n");
+    }
+    device.open();
+    count(&device);
+    let reads = device.fs.reads();
+    device.call("page.delete", json!({ "pageId": DAY }));
+    assert_eq!(device.fs.replace_calls(), 0);
+    assert!(device.fs.reads() - reads < 20, "every note was read");
+}
+
+#[test]
 fn a_day_outlives_its_encrypted_note() {
     let encrypted = "journals/2026-12-09.mdenc";
     let title = json!({ "pageId": encrypted, "title": "Sekret" });
@@ -1128,6 +1186,31 @@ fn a_tick_in_a_sync_conflict_copy_of_the_day_counts() {
         device.open();
         assert_eq!(device.done("Medytacja"), ["2026-12-09"], "{copy}");
     }
+}
+
+#[test]
+fn a_check_in_a_conflict_copy_alone_makes_no_note_of_the_day() {
+    let copy = "journals/2026-12-09.sync-conflict-20261209-101010-ABCDEFG.md";
+    let ticked = "- [x] Medytacja #nawyk ✅ 2026-12-09\n";
+    for (state, after) in [
+        ("done", ticked),
+        ("skipped", "- [-] Medytacja #nawyk ❌ 2026-12-09\n"),
+        ("clear", "- [ ] Medytacja #nawyk\n"),
+    ] {
+        let mut device = Device::with(&[("Nawyki.md", DEFINED), (copy, ticked)]);
+        device.log("Medytacja", "2026-12-09", state);
+        assert_eq!(device.text(copy).unwrap(), after);
+        assert_eq!(device.text(DAY), None, "{state}");
+    }
+    // Another habit's tick has no place there: the day gets its note.
+    let mut device = Device::with(&[("Nawyki.md", DEFINED), (copy, ticked)]);
+    device.log("Bieg", "2026-12-09", "done");
+    assert_eq!(device.text(copy).unwrap(), ticked);
+    assert_eq!(
+        device.text(DAY).unwrap(),
+        "- [x] Bieg #nawyk ✅ 2026-12-09\n"
+    );
+    assert_eq!(device.done("Medytacja"), ["2026-12-09"]);
 }
 
 #[test]

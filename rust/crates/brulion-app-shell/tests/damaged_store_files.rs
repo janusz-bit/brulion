@@ -958,8 +958,10 @@ fn a_day_note_that_goes_in_the_app_takes_neither_its_days_nor_what_is_not_unders
     let day = "journals/2026-12-05.md";
     let encrypted = "journals/2026-12-05.mdenc";
     let renamed = json!({ "pageId": day, "title": "Zlot żółwi" });
+    let together = json!({ "action": "delete", "pageIds": [day, "Plugins/Żółw.md"] });
     for (is_encrypted, method, params) in [
         (false, "page.delete", json!({ "pageId": day })),
+        (false, "pages.bulkAction", together),
         (false, "page.rename", renamed),
         (true, "page.delete", json!({ "pageId": encrypted })),
     ] {

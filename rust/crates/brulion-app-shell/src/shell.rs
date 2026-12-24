@@ -387,9 +387,9 @@ impl OpenVault {
         }
     }
 
-    /// [`Self::sync_events`] after the note `path` was deleted or given another name.
-    fn sync_note_gone(&mut self, fs: &dyn VaultFs, path: &str) {
-        own_habit_days_of(fs, &mut self.vault, &self.index, path);
+    /// [`Self::sync_events`] after the notes `paths` were deleted or given other names.
+    fn sync_notes_gone(&mut self, fs: &dyn VaultFs, paths: &[String]) {
+        own_habit_days_of(fs, &mut self.vault, &self.index, paths);
         self.sync_events();
     }
 }
@@ -4560,11 +4560,14 @@ impl AppShell {
                         }
                     }
                     PagesBulkActionKind::Delete => {
+                        let mut deleted = Vec::new();
                         for pid in &p.page_ids {
-                            if self.page_delete(pid).is_ok() {
+                            if let Ok(page) = self.trash_page(pid) {
                                 affected += 1;
+                                deleted.extend(page.deleted.then_some(page.page_id));
                             }
                         }
+                        self.follow_deleted_pages(&deleted)?;
                     }
                 }
                 reply::<rpc_method::PagesBulkAction>(
@@ -5489,7 +5492,7 @@ impl AppShell {
                         None,
                     );
                     if !r.path.is_empty() && r.path != norm {
-                        open.sync_note_gone(self.fs.as_ref(), &norm);
+                        open.sync_notes_gone(self.fs.as_ref(), std::slice::from_ref(&norm));
                     }
                     r
                 };
@@ -5584,7 +5587,7 @@ impl AppShell {
                     None,
                 );
                 if !reloc.path.is_empty() && reloc.path != norm {
-                    open.sync_note_gone(self.fs.as_ref(), &norm);
+                    open.sync_notes_gone(self.fs.as_ref(), std::slice::from_ref(&norm));
                     let old_path = norm;
                     norm = reloc.path;
                     migrate_relocated_page_state(
@@ -5970,7 +5973,7 @@ impl AppShell {
 
         let (vault_path, new_path) = {
             let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-            open.sync_note_gone(self.fs.as_ref(), old_path);
+            open.sync_notes_gone(self.fs.as_ref(), &[old_path.to_string()]);
             let new_path = reloc.path;
             migrate_relocated_page_state(
                 open,
@@ -6023,6 +6026,16 @@ impl AppShell {
     }
 
     fn page_delete(&mut self, raw_page_id: &str) -> Result<PageDeleteResult, RpcError> {
+        let page = self.trash_page(raw_page_id)?;
+        if page.deleted {
+            self.follow_deleted_pages(std::slice::from_ref(&page.page_id))?;
+        }
+        Ok(page)
+    }
+
+    /// Moves a page to the trash; [`Self::follow_deleted_pages`] is to be called next, once for
+    /// all the pages deleted together.
+    fn trash_page(&mut self, raw_page_id: &str) -> Result<PageDeleteResult, RpcError> {
         let norm = normalize_page_id(raw_page_id)?;
         let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
         let deleted = delete_path(&mut open.vault, &norm, ChangeSource::User);
@@ -6035,23 +6048,39 @@ impl AppShell {
             }
             return Err(RpcError::io(deleted.problem.detail));
         }
+        Ok(PageDeleteResult {
+            deleted: true,
+            page_id: norm,
+        })
+    }
 
-        open.sync_note_gone(self.fs.as_ref(), &norm);
-        if open.favorites.remove(&norm) {
-            save_favorite(&mut open.vault, &norm, false);
+    /// The index, the habits, the favourites and the tabs after pages went to the trash.
+    fn follow_deleted_pages(&mut self, paths: &[String]) -> Result<(), RpcError> {
+        let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+        open.sync_notes_gone(self.fs.as_ref(), paths);
+        for path in paths {
+            self.forget_deleted_page(path)?;
         }
-        self.sessions.remove(&norm);
-        self.security.lock_page(&norm);
+        Ok(())
+    }
+
+    fn forget_deleted_page(&mut self, path: &str) -> Result<(), RpcError> {
+        let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+        if open.favorites.remove(path) {
+            save_favorite(&mut open.vault, path, false);
+        }
+        self.sessions.remove(path);
+        self.security.lock_page(path);
         let vault_path = open.vault.root_path().to_string();
 
         let active_removed_pos = self.tabs.iter().position(|tab| {
             tab.id == self.active_tab_id
                 && tab.target.destination == DestinationKind::Page
-                && tab.target.page_id.as_deref() == Some(norm.as_str())
+                && tab.target.page_id.as_deref() == Some(path)
         });
         self.tabs.retain(|tab| {
             !(tab.target.destination == DestinationKind::Page
-                && tab.target.page_id.as_deref() == Some(norm.as_str()))
+                && tab.target.page_id.as_deref() == Some(path))
         });
         if let Some(pos) = active_removed_pos
             && !self.tabs.is_empty()
@@ -6064,10 +6093,7 @@ impl AppShell {
             vault_path,
             reason: VaultChangeReason::Pages,
         });
-        Ok(PageDeleteResult {
-            deleted: true,
-            page_id: norm,
-        })
+        Ok(())
     }
 
     fn page_backlinks(
