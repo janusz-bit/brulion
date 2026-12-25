@@ -155,6 +155,11 @@ function createEncryptedTodayClient() {
       if (method === 'page.saveAttachment' && isToday) {
         throw new RpcCallError('Only a Markdown page takes an attachment', 'invalid_params');
       }
+      const { forPageId, ...file } = params as RpcParams<'page.saveAttachment'>;
+      if (method === 'page.saveAttachment' && forPageId === ENCRYPTED_TODAY) {
+        if (!server.open) throw new RpcCallError('locked', 'note_locked');
+        return inner.call(method, file as RpcParams<M>);
+      }
       if (method === 'page.append' && isToday) {
         if (!server.open) throw new RpcCallError('locked', 'note_locked');
         const undo = { pageId: ENCRYPTED_TODAY } as unknown;

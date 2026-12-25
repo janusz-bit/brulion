@@ -1368,17 +1368,17 @@ trailer << /Size 5 /Root 1 0 R >>\nstartxref\n291\n%%EOF\n";
         let refused = docscan_save_pages_pdf_blocking(&root, &scan, None, Some("Usunięta.md"));
         assert!(refused.unwrap_err().contains("Usunięta.md"));
         assert!(!dir.path().join("Usunięta.md").exists());
-        // One whose file has its name in another Unicode form (from a Mac) is there.
-        let nfd = dir.path().join("Zo\u{301}\u{142}w.md");
-        fs::write(&nfd, "- jawne\n").unwrap();
-        docscan_save_pages_pdf_blocking(&root, &scan, None, Some("Z\u{f3}\u{142}w.md")).unwrap();
-        assert!(fs::read_to_string(&nfd).unwrap().contains(".pdf]]"));
         // Nor is a plain page made beside it.
         let plain = "journals/2026-12-24.md";
         let refused = docscan_save_pages_pdf_blocking(&root, &scan, Some("Żółw"), Some(plain));
         assert!(refused.unwrap_err().contains(page));
         assert!(!dir.path().join(plain).exists());
         assert!(!dir.path().join("assets").exists());
+        // One whose file has its name in another Unicode form (from a Mac) is there.
+        let nfd = dir.path().join("Zo\u{301}\u{142}w.md");
+        fs::write(&nfd, "- jawne\n").unwrap();
+        docscan_save_pages_pdf_blocking(&root, &scan, None, Some("Z\u{f3}\u{142}w.md")).unwrap();
+        assert!(fs::read_to_string(&nfd).unwrap().contains(".pdf]]"));
     }
 
     #[test]
