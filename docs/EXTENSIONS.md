@@ -1133,7 +1133,7 @@ A hook that makes another page for every change it hears of would answer its cop
 an extension whose hooks made pages more than 100 times in answer to changes that came from outside
 alone, with no hour in between without one, has its reactions switched off, as above. Times less than
 30 seconds apart count as one, so a long sync does not add up. Not found this way: a pair that stays
-under every limit and only writes to pages there are, each fewer than 30 times. One that answers less
+under every limit and makes no pages, which may go on asking a model up to 30 times an hour. One that answers less
 often than every 36 seconds goes on for more than an hour. Look at `sources`.
 
 A hook may write, may ask a model and may notify (`brulion.notify`: at most 10 an hour of one

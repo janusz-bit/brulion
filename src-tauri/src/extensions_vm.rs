@@ -1630,7 +1630,12 @@ enum CallOrigin {
     /// A command, or an answered question: its value and message.
     Command,
     /// A reaction (`brulion.on`): nobody waits for it. Its value goes to the console.
-    Reaction { hook: Hook, depth: i64 },
+    Reaction {
+        hook: Hook,
+        depth: i64,
+        /// [`Turn::outside`], until a page it made was counted ([`VmSession::count_answer`]).
+        outside: bool,
+    },
 }
 
 /// The answers a caller gave along with its arguments (`choice`, `answer`, `form`), each for the
@@ -4120,7 +4125,10 @@ impl VmSession {
         let waiting = self.ai_calls.remove(&ticket)?;
         self.begin_call();
         let is_reaction = matches!(waiting.call.origin, CallOrigin::Reaction { .. });
-        self.reaction_writes.borrow_mut().counting = is_reaction;
+        {
+            let mut writes = self.reaction_writes.borrow_mut();
+            (writes.counting, writes.made) = (is_reaction, false);
+        }
         let result = self.resume_engine_call(
             waiting.call.is_wasm,
             waiting.engine_call,
@@ -4253,6 +4261,7 @@ impl VmSession {
     /// for the user, or to a `brulion.ai` that somebody has to answer ([`Self::answer_model`]).
     fn go_on(&mut self, mut result: CallResult, mut call: OpenCall) -> CallStep {
         loop {
+            self.count_answer(&mut call);
             if let CallOrigin::Reaction { hook, .. } = &call.origin
                 && result.status == Status::Suspended
                 && result.value.get("kind").to_qstring() != "ai"
@@ -4542,6 +4551,21 @@ impl VmSession {
         self.reactions.begin_anew(extension);
         if self.stopped.remove(extension).is_some() {
             self.keep_stopped();
+        }
+    }
+
+    /// A reaction to what came from outside made a page, before or after it waited for the model:
+    /// one answer to the outside, however many pages it makes.
+    fn count_answer(&mut self, call: &mut OpenCall) {
+        if let CallOrigin::Reaction { outside, .. } = &mut call.origin
+            && *outside
+            && self.reaction_writes.borrow().made
+        {
+            *outside = false;
+            if self.reactions.answered(&call.extension, (self.now)()) {
+                let over = (call.extension.clone(), Stopped::Answers);
+                self.reaction_writes.borrow_mut().over.push(over);
+            }
         }
     }
 
@@ -4837,7 +4861,6 @@ impl VmSession {
             depth,
             outside,
         } = turn;
-        let extension = hook.extension.clone();
         {
             let mut writes = self.reaction_writes.borrow_mut();
             (writes.counting, writes.made) = (true, false);
@@ -4851,7 +4874,11 @@ impl VmSession {
         let call = OpenCall {
             extension: hook.extension.clone(),
             is_wasm: hook.luau.is_none(),
-            origin: CallOrigin::Reaction { hook, depth },
+            origin: CallOrigin::Reaction {
+                hook,
+                depth,
+                outside,
+            },
             started: Instant::now(),
             answers: GivenAnswers::default(),
             done: CallCapture::default(),
@@ -4860,12 +4887,6 @@ impl VmSession {
         let depth = call.depth_of_writes();
         let step = self.go_on(result, call);
         self.reaction_writes.borrow_mut().counting = false;
-        // (One that waits for the model writes later: its request counts, and its limit is lower.)
-        let made = self.reaction_writes.borrow().made;
-        if made && outside && self.reactions.answered(&extension, (self.now)()) {
-            let over = (extension, Stopped::Answers);
-            self.reaction_writes.borrow_mut().over.push(over);
-        }
         self.stop_reactions();
         self.settle(depth);
         step
@@ -10032,6 +10053,54 @@ brulion.command("start", function() brulion.timer(1, { label = "Sesja żółwia"
         assert_eq!(told.len(), 1, "{told:?}");
         assert!(in_every_language("%1: its reactions kept", &["Zbieg"]).contains(&told[0]));
         stays_off_until_switched_on(notebook, "answers");
+    }
+
+    #[test]
+    fn a_page_made_after_the_model_answered_is_an_answer_to_the_outside_too() {
+        let code = "brulion.on('change', function(e)\n\
+                        local text = brulion.ai('Co u żółwia?')\n\
+                        brulion.write('Odpowiedź ' .. e.pages[1], '- ' .. text)\n\
+                        text = brulion.ai('I co dalej?')\n\
+                        brulion.write('Dalej ' .. e.pages[1], '- ' .. text)\n\
+                    end)";
+        let mut notebook = Notebook::new(&[("Zbieg", "write, ai", code)]);
+        // (Five minutes between two looks at the clock: under the limit of requests in an hour.)
+        let looked = std::cell::Cell::new(Instant::now());
+        notebook.session.now = Box::new(move || {
+            looked.set(looked.get() + Duration::from_secs(300));
+            looked.get()
+        });
+        let mut round = |n: u32, origin: Origin| {
+            let page = format!("Stamtąd {n}.md");
+            notebook.write(&page, "- żółw\n");
+            notebook.session.reaction_writes.borrow_mut().of.clear();
+            let mut waiting = notebook.changed(&[&page], origin).waiting;
+            loop {
+                let Some(WaitingReaction(CallStep::Model { ticket, .. })) = waiting.pop() else {
+                    panic!("it asks the model");
+                };
+                let answer = VariantMap::from([("text".to_owned(), vtext("dobrze"))]);
+                let switches = notebook.session.feed.switches();
+                match notebook.session.answer_model(ticket.id, answer, switches) {
+                    Some(CallStep::Done(CallDone::Reaction(done))) => {
+                        assert!(notebook.text(&format!("Dalej {page}")).contains("dobrze"));
+                        return done.notices;
+                    }
+                    Some(step) => waiting.push(WaitingReaction(step)),
+                    None => panic!("the answer is used"),
+                }
+            }
+        };
+        let most = Reactions::MAX_ANSWERS;
+        for n in 0..5 {
+            assert_eq!(round(1000 + n, Origin::App), Vec::<String>::new());
+        }
+        for n in 0..most {
+            assert_eq!(round(n, Origin::Sync), Vec::<String>::new(), "{n}");
+        }
+        let told = round(most, Origin::Sync);
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert!(in_every_language("%1: its reactions kept", &["Zbieg"]).contains(&told[0]));
     }
 
     #[test]
