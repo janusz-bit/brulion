@@ -103,6 +103,24 @@ next round runs on the new `origin/main` until one finds 0 bugs.
   - **Acceptance criteria:** a dump of the crash says where it is, the cause is named and mended (or the library's fault is reported and worked around), and at least 2,000 starts in a row on Windows end none of them this way.
   - **Test plan:** `desktop-e2e.yml` on Windows: Windows Error Reporting keeps dumps of `brulion.exe` (`LocalDumps`) and uploads them with the artifact when a test failed; a script, started by hand, that starts and ends the app many times.
 
+- [ ] **P1: blocks — Vim `A` (or `cc`), Enter and a letter before `vim.feed` answers loses the letter** *(proposed by PR #1066, 2026-12-25)*
+  - **Scope:** `readVimKeys` in `web/src/shell/BlockOutliner.tsx:4079`.
+  - **Problem:** seen on `main` during #1066 (probe with answers 80 ms late) and unchanged by #1066: `A`, Enter, `X` at once on `"raz"` drops `X` without a word before `vim.feed` answers.
+  - **Acceptance criteria:** `A`, Enter, `X` at once on `"raz"` yields `"raz"`, `"X"`.
+  - **Test plan:** `OutlinerVimBlocks.test.tsx` with a delayed `vim.feed` response.
+
+- [ ] **P1: blocks — Enter, then a click back into the same block before the answer puts typed text in the new block** *(proposed by PR #1066, 2026-12-25)*
+  - **Scope:** `placeCaret` in `web/src/shell/outlineSteps.ts:619`.
+  - **Problem:** seen on `main` during #1066 (probe with answers 80 ms late) and unchanged by #1066: `"raz"`, Enter, click behind `"r"`, `X` before the split answers puts `X` into the new block instead of `"rXaz"`.
+  - **Acceptance criteria:** `"raz"`, Enter, click behind `"r"`, `X` produces `"rXaz"` and an empty block below.
+  - **Test plan:** `BlockOutliner.typedOn.test.tsx` with a delayed split response.
+
+- [ ] **P1: CI — PDF desktop test measures a page while it is still taking its width** *(proposed by PR #1066, 2026-12-25)*
+  - **Scope:** `pageBox` in `tests/desktop/pdf-aspect-and-drawer.test.mjs:28`.
+  - **Problem:** seen on macOS CI during #1066 (`the PDF tab draws a portrait page taller than wide`): `pageBox` returns as soon as `width >= 50 && height >= 50`, before the pane finishes laying out.
+  - **Acceptance criteria:** card and canvas boxes are returned only when two consecutive readings match; assertions stay unchanged.
+  - **Test plan:** `tests/desktop/pdf-aspect-and-drawer.test.mjs` with stage width changing between two calls.
+
 - [ ] **P1: cleanup — offers pages and pictures that only a query, a cover or a bookmark shows** *(proposed by PR #1080, 2026-12-25)*
   - **Scope:** `rust/crates/brulion-notebook/src/cleanup.rs:51`, `cleanupscan.rs` (`find_query_names`), `rust/crates/brulion-views/src/cells.rs:453`, `rust/crates/brulion-app-shell/src/obsidian_features.rs:1105`.
   - **Problem:** verified on `main` during #1080 (items moved by clean-up go to `.trash/`): `cleanup.rs:51` and `find_query_names` only know names in ```` ```query ```` blocks. Not recognized: pages named by inline queries (`= [[Góra]].h`), dataview (`FROM "Jezioro"`), or ```` ```base ```` blocks; gallery covers (`cells.rs:453`) whose path is percent-encoded beside a Polish letter (`banner: "[](assets/Góry%201.png)"`) or uses YAML `\u` escapes; and bookmarked pages (`list_bookmarks`, `obsidian_features.rs:1105`), even though favourites are kept.
@@ -219,24 +237,6 @@ next round runs on the new `origin/main` until one finds 0 bugs.
   - **Problem:** read in the code, older than #1082. "Add", "new group" and "remove" send the whole list the panel holds (`persistBookmarks`), and `save_bookmarks` writes it as the whole `.brulion/bookmarks.json`. The panel's list is not the file's (1) between the opening of a notebook and the answer of `bookmarks.list`: it is still that of the notebook before; (2) after that call failed: the error is swallowed and the old list stays; (3) when the file is damaged, half synced or over 2 MB: `list_bookmarks` answers an empty list, as for no file, and the next "add" replaces it; (4) when a sync changed the file meanwhile: the panel reads it only when the notebook changes. Each time bookmarks are lost without a word, and there is no copy in `.trash`.
   - **Acceptance criteria:** a change of the bookmarks keeps every bookmark that is in the file at that moment, of the notebook that is open; a file that cannot be read is told and not written over, as for the habits and the macros (`store_unreadable`); until the list is read the buttons do nothing or wait.
   - **Test plan:** Rust: a damaged and a cut file refuse the save and stay byte for byte; a save made from an older list keeps what came in since. Vitest: "add" before the answer, after a refusal, and after another program added one ("Źdźbło"). `tests/desktop`: half of `bookmarks.json` on the disk, "new group", the file unchanged and the message shown.
-
-- [ ] **P2: blocks — a task being typed with its marker is cut in the wrong place, and an empty task without a blank loses its marker**
-  - **Scope:** `SplitBlock`, `paste_markdown` and `put_typed` in `rust/crates/brulion-app-shell/src/editor.rs`, `handleSplitBlock` and `runVimKey` in `web/src/shell/BlockOutliner.tsx`. After #1057.
-  - **Problem:** found in the review of #1040 with tests of the shell and of the window; older than it. (1) Type "TODO kup mleko", put the caret after "kup" and press Enter: the window saves the text and sends the place counted in what was typed, the shell counts from after the marker, so the note gets `- TODO kup mlek` and `- TODO o`. A paste there lands the same number of letters too far. (2) An empty task whose line has no blank at its end (`- [ ]`, trimmed by another editor, or "TODO" and Esc in Vim mode) turns into plain text once something is typed into it: `- [ ]kup mleko`. (3) A text typed as list source ("- [ ] kup" in a paragraph) that is saved again once the shell no longer knows the first save (the note opened anew) is still doubled in a note with CRLF when it has several lines, and when the shell changed its number.
-  - **Acceptance criteria:** Enter and a paste cut the text where the caret is, with every marker; an empty task stays a task; a text saved twice is in the note once in these cases too.
-  - **Test plan:** Rust: the split and the paste at each place of "TODO kup mleko" and "[ ] kup mleko", an empty task of every marker without a blank, the CRLF and the numbered case; Vitest: what the window sends; `tests/desktop`: Enter in the middle of a task just typed, and a click into `- [ ]`.
-
-- [ ] **P2: blocks — after a refused save a block's text can land in a new block, with a message that is not true**
-  - **Scope:** the base text of an open block in `web/src/shell/BlockOutliner.tsx` (`draftBasesRef`, set before the save is answered), compared with `web/src/shell/typedField.ts`; the cells of `web/src/views/BasesView.tsx`, `web/src/shell/InlineRichBlock.tsx`, `web/src/shell/RichPageBlocks.tsx`. After #1057, which mended it for the typed fields. Older than it.
-  - **Problem:** reproduced in the last check of #1057. A block takes a text for saved as soon as it is sent. Leave the app with Home, let that save fail, type on and leave again: the second save is compared with a text the note never had, so what was typed goes into a new block below, and a message says that the block was changed in the file. Nothing is lost, but the note has a block nobody made. In a table's cell and in the two rich views the second save waits instead until the first is answered.
-  - **Acceptance criteria:** after a save that fails, the next one carries the whole text and lands in the same block; a change from outside between the two is still told and nothing of it is written over.
-  - **Test plan:** Vitest: two saves, the first refused or never answered, with and without a change of the note between them, for the block, the cell and both rich views; `tests/desktop`: the file made read-only for the first save.
-
-- [ ] **P2: blocks — letters typed right after a Backspace that joins two blocks are lost**
-  - **Scope:** `handleMergePrevious` in `web/src/shell/BlockOutliner.tsx`, the draft of `web/src/shell/BlockItem.tsx`. After #1057.
-  - **Problem:** found in the review of #1040 in the desktop app, in builds with and without it, and again in 3 of 3 runs of a build with #1057. In a note of about 1500 blocks: End, Enter, type "kot", Home, Backspace, then "quw" 30 ms apart: the note has `- pierwszykot` or `- pierwszyuwkot` instead of `- pierwszyquwkot`. What is typed before the answer to the join goes into the block that the join takes away. Letters typed slowly are kept. Nothing tells of the loss. (The same after Tab is mended by #1057: 4 of 4 runs kept every letter; it has no test in the running app.)
-  - **Acceptance criteria:** what is typed while a save, an indent or a join is under way is in the note, once and in its place.
-  - **Test plan:** Vitest: a transport that answers late, letters typed before the answer, for Tab and for the join, with and without a marker; `tests/desktop`: both cases in a note of 1500 blocks.
 
 - [ ] **P3: habits — a day of the journal and `.brulion/habits.json` still differ in rare cases**
   - **Scope:** `own_habit_days_of`, `merged_with_notes`, `HabitChecks` and `habits.toggle` in `rust/crates/brulion-app-shell/src/study.rs`, `docs/SYNTAX.md` "Habits". After #1049, whose reviews found them.
