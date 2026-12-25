@@ -166,7 +166,7 @@ export type PromptPlace =
   | { of: 'thread'; vaultPath: string; threadId: string }
   | { of: 'start'; vaultPath: string; project: string }
   | { of: 'paneChat'; vaultPath: string; chat: string }
-  | { of: 'delegate'; vaultPath: string; threadId: string }
+  | { of: 'delegate'; vaultPath: string; threadId: string; dialog: number }
   | { of: 'remoteThread'; deviceId: string; path: string }
   | { of: 'remoteStart'; deviceId: string; project: string }
   | { of: 'remoteTerminal'; deviceId: string; project: string; worktree: string };
@@ -369,8 +369,9 @@ export function promptKey(place: PromptPlace): string {
   const id = (...parts: string[]) => [place.of, ...parts].join('\u0000');
   switch (place.of) {
     case 'thread':
-    case 'delegate':
       return scopedKey(place.vaultPath, id(place.threadId));
+    case 'delegate':
+      return scopedKey(place.vaultPath, id(place.threadId, String(place.dialog)));
     case 'paneChat':
       return scopedKey(place.vaultPath, id(place.chat));
     case 'start':
@@ -432,6 +433,11 @@ export function setPromptOnItsWay(place: PromptPlace, isOnItsWay: boolean): void
 export function forgetThreadPrompts(vaultPath: string, threadId: string): void {
   const place: PromptPlace = { of: 'thread', vaultPath, threadId };
   forgetPromptDraft(place);
+  for (const { place: task } of promptDrafts.values()) {
+    if (task.of === 'delegate' && task.vaultPath === vaultPath && task.threadId === threadId) {
+      forgetPromptDraft(task);
+    }
+  }
   const line = getOutgoingLine(place);
   if (!line) return;
   line.isDropped = true;
@@ -470,25 +476,31 @@ export function isPaneChat(id: string | null): id is string {
   return id !== null && id.startsWith(PANE_CHAT);
 }
 
-/** The new chat of the pane that is written and not sent. */
-export function writtenPaneChat(vaultPath: string): string | null {
-  for (const { place, text } of promptDrafts.values()) {
-    if (
-      place.of === 'paneChat' &&
-      place.vaultPath === vaultPath &&
-      text.trim() !== '' &&
-      getOutgoingLine(place) === undefined
-    ) {
-      return place.chat;
-    }
-  }
-  return null;
+/** The new chats of the pane that are written and not sent. */
+function writtenPaneChats(vaultPath: string): string[] {
+  return [...promptDrafts.values()].flatMap(({ place, text }) =>
+    place.of === 'paneChat' &&
+    place.vaultPath === vaultPath &&
+    text.trim() !== '' &&
+    getOutgoingLine(place) === undefined
+      ? [place.chat]
+      : [],
+  );
 }
 
-/** A new chat for the pane: the one that is written and not sent, or an empty one. */
-export function newPaneChat(vaultPath: string): string {
-  const written = writtenPaneChat(vaultPath);
-  if (written !== null) return written;
+/** The one of them the pane shows first. */
+export function writtenPaneChat(vaultPath: string): string | null {
+  return writtenPaneChats(vaultPath)[0] ?? null;
+}
+
+/**
+ * A new chat for the pane: the one that is written and not sent, or an empty one. Where there are
+ * more (one was refused while the next was being written), the one after `shown`.
+ */
+export function newPaneChat(vaultPath: string, shown: string | null = null): string {
+  const written = writtenPaneChats(vaultPath);
+  const chat = written[written.findIndex((one) => one === shown) + 1] ?? written[0];
+  if (chat !== undefined) return chat;
   paneChatSeq += 1;
   return `${PANE_CHAT}${paneChatSeq}`;
 }

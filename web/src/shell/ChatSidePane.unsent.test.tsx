@@ -52,6 +52,8 @@ async function send() {
   fireEvent.click(within(screen.getByTestId('chat-pane')).getByTestId('chat-send'));
   await beat();
 }
+const said = (id: string, text: string) =>
+  makeThread(id, text, { messages: [{ id: `${id}-u`, role: 'user', text, timestamp: '10:00' }] });
 const sent = (n: number) => desktop!.held.acp_thread_send![n]!.args;
 
 beforeEach(async () => {
@@ -270,6 +272,54 @@ describe('a message sent from the chat beside the page', () => {
   });
 });
 
+describe('a new chat of the pane that is refused or not saved', () => {
+  it('a second message of a new chat waits in its field while the first has no thread yet', async () => {
+    const { list, accept } = await start([HOUSE]);
+    newChat();
+    type(TYPED);
+    await send();
+    type(OTHER);
+    await send();
+    list.unshift(said('thread-pane', TYPED));
+    await accept(0, 'thread-pane');
+    await beat();
+    expect(desktop!.held.acp_thread_send!.map(({ args }) => [args.threadId, args.prompt])).toEqual([
+      [undefined, TYPED],
+    ]);
+    expect(field()).toHaveValue(OTHER);
+  });
+
+  /** The built-in AI answers a new chat of the pane; `meanwhile`; the app is locked before the end. */
+  async function lockedBeforeSaved(meanwhile: () => void) {
+    const { hold, held } = await start([HOUSE], { agents: false, provider: 'anthropic' });
+    hold('ai_send_message_stream');
+    newChat();
+    type(TYPED);
+    await send();
+    await waitFor(() => expect(held.ai_send_message_stream).toHaveLength(1));
+    meanwhile();
+    const { lockStatus } = state();
+    act(() => useAppStore.setState({ lockStatus: { ...lockStatus, locked: true } }));
+    await act(async () => held.ai_send_message_stream![0]!.resolve(AI_ANSWER));
+    await beat();
+    act(() => useAppStore.setState({ lockStatus }));
+  }
+
+  it('what was typed on in a new chat is back with its message', async () => {
+    await lockedBeforeSaved(() => type(OTHER));
+    expect(field()).toHaveValue(`${TYPED}\n\n${OTHER}`);
+    expect(unsavedDrafts()).toMatchObject([{ kind: 'newPrompt' }]);
+  });
+
+  it('the pane stays with the chat that is being written by then', async () => {
+    await lockedBeforeSaved(() => {
+      newChat();
+      type(OTHER);
+    });
+    expect(field()).toHaveValue(OTHER);
+  });
+});
+
 describe('the chat beside the page and Agents, side by side', () => {
   const agents = () => screen.getByTestId<HTMLTextAreaElement>('chat-composer-input');
   const typeInAgents = (value: string) => fireEvent.change(agents(), { target: { value } });
@@ -280,8 +330,6 @@ describe('the chat beside the page and Agents, side by side', () => {
   const log = () => screen.getByTestId('chat-pane-log');
   const answered = () => act(() => useAppStore.setState({ activeAiStream: null }));
   const HALF = 'Nie ruszaj notatek z ogro';
-  const said = (id: string, text: string) =>
-    makeThread(id, text, { messages: [{ id: `${id}-u`, role: 'user', text, timestamp: '10:00' }] });
 
   async function sideBySide(...params: Parameters<typeof start>) {
     const started = await start(...params);
@@ -540,6 +588,33 @@ describe('the chat beside the page and Agents, side by side', () => {
     await send();
     await waitFor(() => expect(held.ai_send_message_stream).toHaveLength(1));
     await act(async () => void (await state().deleteAgentThread(GARDEN.id)));
+    expect(state().agentThreads.map((th) => th.id)).toEqual([HOUSE.id]);
+  });
+
+  it('a thread deleted here is gone also when a newer list came before that of the deletion', async () => {
+    const { hold, held, tell } = await start([GARDEN, HOUSE], { agents: false, provider: 'anthropic' });
+    hold('ai_send_message_stream');
+    type(TYPED);
+    await send();
+    await waitFor(() => expect(held.ai_send_message_stream).toHaveLength(1));
+    const client = state().client!;
+    const call = client.call.bind(client);
+    let answer: (() => void) | null = null;
+    client.call = (async (method: string, params: never) => {
+      const res = await call(method as never, params);
+      if (method === 'agents.list' && !answer) {
+        await new Promise<void>((resolve) => (answer = resolve));
+      }
+      return res;
+    }) as typeof client.call;
+    let done!: Promise<boolean>;
+    act(() => void (done = state().deleteAgentThread(GARDEN.id)));
+    await waitFor(() => expect(answer).not.toBeNull());
+    await tell(HOUSE.id);
+    await act(async () => {
+      answer!();
+      await done;
+    });
     expect(state().agentThreads.map((th) => th.id)).toEqual([HOUSE.id]);
   });
 

@@ -29,9 +29,20 @@ import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
 import { ChatMarkdownBody } from '@/shell/ChatMarkdownBody';
 import { enterSends } from '@/shell/composerEnter';
 import { useSaveMadeFrom } from '@/shell/PropertiesModal';
-import { isPaneChat, isPromptInUse, newPaneChat } from '@/shell/sessionDrafts';
+import {
+  getOutgoingLine,
+  isPaneChat,
+  isPromptInUse,
+  newPaneChat,
+} from '@/shell/sessionDrafts';
 import { sendPrompt, usePromptDraft, type PromptToSend } from '@/shell/useTypedDrafts';
-import { isAiConfigConfigured, openConversation, useAppStore } from '@/store/appStore';
+import {
+  isAiConfigConfigured,
+  isStillOpen,
+  openConversation,
+  useAppStore,
+  type OpenConversation,
+} from '@/store/appStore';
 import {
   ChatChanges,
   ChatDrawingPreview,
@@ -41,9 +52,16 @@ import {
   sanitizeSvgMarkup,
 } from '@/views/ChatRichCards';
 
+/** Whether Agents shows its start field, with a message written in it or on its way. */
+function isStartFieldInUse(): boolean {
+  const { vaultPath, activeThreadId, activeProjectFilter } = useAppStore.getState();
+  const start = { of: 'start', vaultPath, project: activeProjectFilter ?? '' } as const;
+  return activeThreadId === null && isPromptInUse(start);
+}
+
 /**
  * The pane is closed on a thread of its own: that is the open one now, for the pane to show it again
- * and Agents too. Not over a thread that is written to, which keeps its place and the pane its own,
+ * and Agents too. Not over a field that is written in, which keeps its place and the pane its own,
  * nor under the eyes of who is in Agents.
  */
 function leavePaneThread(threadId: string): void {
@@ -51,9 +69,21 @@ function leavePaneThread(threadId: string): void {
     useAppStore.getState();
   const isInAgents = activeDestination === 'agents';
   const isThere = agentThreads.some((th) => th.id === threadId);
-  const isWritten = openConversation().typed.trim() !== '';
+  const isWritten = isStartFieldInUse() || openConversation().typed.trim() !== '';
   if (!isInAgents && isThere && !isWritten) selectAgentThread(threadId);
   setChatPaneThreadId(!isInAgents && isThere && isWritten ? threadId : null);
+}
+
+/**
+ * “Open in Agents” was pressed on this chat before it was a thread, and `over` is what Agents shows
+ * until then. Once it is one, it opens there, unless something else was opened or written to since,
+ * or the start field shown there is in use.
+ */
+let askedInAgents: { chat: string; over: OpenConversation } | null = null;
+
+function isAskedInAgents(chat: string): boolean {
+  if (askedInAgents?.chat !== chat) return false;
+  return isStillOpen(askedInAgents.over) && !isStartFieldInUse();
 }
 
 export function ChatSidePane({ compact = false }: { compact?: boolean }) {
@@ -233,14 +263,23 @@ export function ChatSidePane({ compact = false }: { compact?: boolean }) {
           onThread: (id) => {
             sent.onThread?.(id);
             // A new chat is that thread now, unless the pane shows another by then.
-            const { chatPaneThreadId: now, chatSidePaneOpen } = useAppStore.getState();
-            if (currentThread || now !== chat) return;
+            const store = useAppStore.getState();
+            if (currentThread || store.chatPaneThreadId !== chat) return;
             made = id;
-            if (chatSidePaneOpen) setPaneThreadId(id);
-            else leavePaneThread(id);
+            if (store.chatSidePaneOpen) setPaneThreadId(id);
+            else if (store.activeDestination !== 'agents') leavePaneThread(id);
+            else if (isAskedInAgents(chat)) {
+              store.selectAgentThread(id);
+              setPaneThreadId(null);
+            } else {
+              // (Not under the eyes of who is in Agents: the pane shows it when it is opened again.)
+              setPaneThreadId(id);
+            }
           },
         }),
     });
+    // (That was asked for this message alone, not for the one sent after a refusal.)
+    if (askedInAgents?.chat === chat) askedInAgents = null;
     // (A thread that was not saved is gone, and its message is in the new chat again.)
     const { agentThreads, chatPaneThreadId } = useAppStore.getState();
     const isMadeGone = made !== null && !agentThreads.some((th) => th.id === made);
@@ -352,7 +391,7 @@ export function ChatSidePane({ compact = false }: { compact?: boolean }) {
             aria-label={t('aiChatPaneNew')}
             title={t('aiChatPaneNew')}
             data-testid="chat-pane-new"
-            onClick={() => setPaneThreadId(newPaneChat(vaultPath))}
+            onClick={() => setPaneThreadId(newPaneChat(vaultPath, paneThreadId))}
           >
             <Plus size={16} />
           </button>
@@ -364,6 +403,11 @@ export function ChatSidePane({ compact = false }: { compact?: boolean }) {
             data-testid="chat-pane-open-agents"
             onClick={() => {
               setOpen(false);
+              // (Agents is opened with the threads of all projects.)
+              askedInAgents =
+                !currentThread && getOutgoingLine(place)
+                  ? { chat, over: { ...openConversation(), activeProjectFilter: null } }
+                  : null;
               void navigate({
                 destination: 'agents',
                 ...(currentThread ? { threadId: currentThread.id } : {}),

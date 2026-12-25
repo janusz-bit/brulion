@@ -228,6 +228,14 @@ describe('the first message of a notebook or a project', () => {
     expect(unsavedDrafts()).toMatchObject([{ kind: 'prompt', threadId: NEW }]);
   });
 
+  it('opens nothing over another project that was chosen meanwhile', async () => {
+    const { list, accept } = await sendFirst();
+    act(() => state().setActiveProjectFilter('Alfa'));
+    await list();
+    await accept(0, NEW);
+    expect(state().activeThreadId).toBeNull();
+  });
+
   it('is back in the field that is shown when it is refused, and goes again with one press', async () => {
     const { list, tell, held: calls } = await sendFirst();
     await list();
@@ -526,6 +534,72 @@ describe('the built-in AI in a notebook that is left while it answers', () => {
     list.splice(0, 1);
     await tell(GARDEN.id);
     expect(state().agentThreads).toEqual([]);
+  });
+});
+
+describe('threads the built-in AI answers, and questions', () => {
+  async function answering() {
+    const started = await start([GARDEN, HOUSE], { agents: false, provider: 'anthropic' });
+    started.hold('ai_send_message_stream');
+    type(FIRST);
+    await send();
+    await held('ai_send_message_stream');
+    return started;
+  }
+  const finish = async () => {
+    await act(async () => desktop!.held.ai_send_message_stream![0]!.resolve(AI_ANSWER));
+    await beat(20);
+  };
+
+  it('a thread the built-in AI answers stands once in the list that is read again', async () => {
+    const { tell } = await answering();
+    await tell(HOUSE.id);
+    expect(state().agentThreads.map(({ id }) => id)).toEqual([GARDEN.id, HOUSE.id]);
+  });
+
+  it('so does one the built-in AI has answered', async () => {
+    const { list, tell } = await answering();
+    await finish();
+    list.splice(0, 1);
+    await tell(HOUSE.id);
+    expect(state().agentThreads.map(({ id }) => id)).toEqual([HOUSE.id]);
+  });
+
+  it('an answer to a question that did not go stands below what is written', async () => {
+    await start([GARDEN, HOUSE]);
+    type(HALF);
+    act(() => void state().answerAiQuestion(GARDEN.id, 'pytanie', { displayLabel: 'Żółty' }));
+    await held('acp_thread_send');
+    await act(async () => desktop!.held.acp_thread_send![0]!.reject(new Error('Żółw odmawia')));
+    await beat();
+    expect(field()).toHaveValue(`${HALF}\n\nŻółty`);
+  });
+});
+
+describe('a task of “/delegate” kept in the composer', () => {
+  it('a task that came with “/delegate”, with no key typed in the dialog, is asked about and kept', async () => {
+    await start([GARDEN, HOUSE], { installed: [CLAUDE] });
+    type(`/delegate ${HALF}`);
+    await send();
+    expect(screen.getByTestId('acp-delegate-prompt-input')).toHaveValue(HALF);
+    expect(unsavedDrafts()).toMatchObject([{ kind: 'prompt', threadId: GARDEN.id, name: 'Ogród' }]);
+    cleanup();
+    render(<AgentsView />);
+    expect(field()).toHaveValue(HALF);
+  });
+
+  it('a task refused in the view goes into the composer when the view is left after that', async () => {
+    const { hold, held: calls } = await start([GARDEN, HOUSE], { installed: [CLAUDE] });
+    hold('acp_thread_delegate');
+    type(`/delegate ${HALF}`);
+    await send();
+    fireEvent.click(screen.getByTestId('acp-delegate-submit-btn'));
+    await held('acp_thread_delegate');
+    await act(async () => calls.acp_thread_delegate![0]!.reject(new Error('Żółw odmawia')));
+    expect(await screen.findByTestId('acp-delegate-error')).toHaveTextContent('Żółw odmawia');
+    cleanup();
+    render(<AgentsView />);
+    expect(field()).toHaveValue(HALF);
   });
 });
 

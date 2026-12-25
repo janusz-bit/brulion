@@ -571,6 +571,17 @@ export function openConversation(): OpenConversation {
   return { vaultPath, activeThreadId, activeProjectFilter, typed };
 }
 
+/** Whether nothing else was opened since `then`, nor anything written to the thread that was open. */
+export function isStillOpen(then: OpenConversation): boolean {
+  const now = openConversation();
+  return (
+    now.vaultPath === then.vaultPath &&
+    now.activeThreadId === then.activeThreadId &&
+    now.typed === then.typed &&
+    now.activeProjectFilter === then.activeProjectFilter
+  );
+}
+
 /**
  * Opens the thread of a message, or one just made, unless something else was opened since the message
  * was written, or the open thread was written to: the rest of that text would go elsewhere. `null`:
@@ -580,14 +591,7 @@ function openedThread(
   atSend: OpenConversation | null,
   threadId: string,
 ): Partial<Pick<AppState, 'activeThreadId'>> {
-  const now = openConversation();
-  return atSend !== null &&
-    now.vaultPath === atSend.vaultPath &&
-    now.activeThreadId === atSend.activeThreadId &&
-    now.typed === atSend.typed &&
-    now.activeProjectFilter === atSend.activeProjectFilter
-    ? { activeThreadId: threadId }
-    : {};
+  return atSend !== null && isStillOpen(atSend) ? { activeThreadId: threadId } : {};
 }
 
 /** The threads the built-in AI answers: a new one is only here until its answer is written. */
@@ -8463,6 +8467,8 @@ export const useAppStore = create<AppState>((set, get) => ({
         const list = await client.call('agents.list', {});
         const isNewest = ticket.take();
         set((state) => ({
+          // (A newer list may have come first, with the thread that the built-in AI still answers.)
+          agentThreads: state.agentThreads.filter((th) => th.id !== threadId),
           ...(isNewest
             ? {
                 agentThreads: withAnsweredThreads(

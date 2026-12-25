@@ -555,9 +555,13 @@ function ThreadCanvas({
   );
 }
 
+/** Each dialog has a task of its own: one may still be handed over when the next is opened. */
+let delegateDialogs = 0;
+
 /** The task that was being handed over goes into the composer of its thread, below what is there. */
 function giveTaskBack(place: Extract<PromptPlace, { of: 'delegate' }> | null): void {
   if (!place) return;
+  if (getPromptDraft(place).text.trim() === '') return forgetPromptDraft(place);
   const { vaultPath, threadId } = place;
   const { agentThreads } = useAppStore.getState();
   const title = agentThreads.find((th) => th.id === threadId)?.title;
@@ -828,7 +832,8 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
   const delegatePlaceRef = useRef<Extract<PromptPlace, { of: 'delegate' }> | null>(null);
   const isHandingOverRef = useRef(false);
   const openDelegate = (parent: AgentThread, task = '', fromMessageId?: string) => {
-    const place = { of: 'delegate', vaultPath, threadId: parent.id } as const;
+    delegateDialogs += 1;
+    const place = { of: 'delegate', vaultPath, threadId: parent.id, dialog: delegateDialogs } as const;
     delegatePlaceRef.current = place;
     updatePromptDraft(place, () => ({ text: task, name: parent.title }));
     setDelegateModal({ vaultPath, parent, initialPrompt: task, fromMessageId });
@@ -1354,7 +1359,19 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
   const composerPlace: PromptToSend['place'] = activeThread
     ? { of: 'thread', vaultPath, threadId: activeThread.id }
     : startPlace;
-  const { text: draft, setText: setDraft } = usePromptDraft(composerPlace, activeThread?.title);
+  const { text: draft, setText } = usePromptDraft(composerPlace, activeThread?.title);
+  // (A thread that is only shown, for want of a chosen one, is the open one once it is written to:
+  // no other opens over it.)
+  const shownThreadId = activeThread?.id ?? null;
+  const setDraft = useCallback(
+    (next: Parameters<typeof setText>[0]) => {
+      if (shownThreadId !== null && useAppStore.getState().activeThreadId !== shownThreadId) {
+        useAppStore.setState({ activeThreadId: shownThreadId });
+      }
+      setText(next);
+    },
+    [setText, shownThreadId],
+  );
 
   // A question handed over by a note goes below what was being written.
   useEffect(() => {
