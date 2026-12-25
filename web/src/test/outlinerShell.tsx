@@ -338,7 +338,8 @@ export function compose(text: string) {
   const field = activeField()!;
   const { value, selectionStart: from, selectionEnd: to } = field;
   fireEvent.compositionStart(field);
-  fireEvent.change(field, {
+  fireEvent.input(field, {
+    isComposing: true,
     target: {
       value: `${value.slice(0, from)}${text}${value.slice(to)}`,
       selectionStart: from + text.length,

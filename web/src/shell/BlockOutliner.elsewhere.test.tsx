@@ -202,7 +202,7 @@ describe('a change by somebody else that comes in the answer of a command of the
 
 describe('the row for a new block', () => {
   it('has its text saved whatever another page’s row was left with', async () => {
-    const { shell } = await openOutliner(['ala'], ['beta']);
+    const { shell, unmount } = await openOutliner(['ala'], ['beta']);
     const typeInRow = () => {
       openRow();
       type('druga');
@@ -215,8 +215,9 @@ describe('the row for a new block', () => {
     await showPage(NEXT_PAGE);
     openRow();
     type('ta sama');
-    act(() => void flushActiveEdits());
-    await leave(shell);
+    // (No blur tells that the row is left.)
+    unmount();
+    await shell.settle();
     expect(await shell.note(NEXT_PAGE)).toEqual(['beta', 'ta sama']);
     expect(await shell.note()).toEqual(['ala', 'druga', '  ta sama']);
   });
@@ -336,6 +337,33 @@ describe('a save that is refused again and again', () => {
     await leave(shell);
     expect(await shell.note()).toEqual(['ala!', 'ma!', 'kota?']);
     expect(toasts().join(' ')).toContain('druga');
+  });
+});
+
+describe('a word composed in the row while keys wait', () => {
+  it.each([
+    [['Tab', '(', 'b'], ['ala', 'raz', '  xyzb']],
+    [['Tab', 'a', '('], ['ala', 'raz', '  axyz']],
+    [['Backspace', '('], ['ala', 'razxyz']],
+    [['ArrowUp', '('], ['ala', 'razxyz']],
+  ])('is where the keys before it left the caret (%s)', async (keys, note) => {
+    for (const how of ['answered', 'left']) {
+      const { shell } = await openOutliner(['ala']);
+      openRow();
+      type('raz');
+      press('Enter');
+      for (const key of keys) {
+        if (key !== '(') press(key);
+        else {
+          compose('xyz');
+          fireEvent.compositionEnd(activeField()!, { data: 'xyz' });
+        }
+      }
+      if (how === 'left') openBlock(0);
+      await leave(shell);
+      expect(await shell.note(), how).toEqual(note);
+      closeOutliner();
+    }
   });
 });
 
@@ -459,6 +487,7 @@ describe('a click while keys wait', () => {
     ['after a letter', ['1', 'click', 'Z'], '  kZota1'],
     ['alone', ['click', 'answers', 'Z'], '  kZota'],
     ['before a composition', ['click', 'compose'], '  kZota'],
+    ['after a composition', ['compose', 'click', '1'], '  k1otaZ'],
   ])('puts the caret there: %s', async (_name, order, line) => {
     const { shell } = await openOutliner(['ala', 'kota']);
     openBlock(1);
@@ -478,6 +507,20 @@ describe('a click while keys wait', () => {
 });
 
 describe('a word the keyboard corrects while Enter is on its way', () => {
+  it('and another word, has both corrected', async () => {
+    const { shell } = await openOutliner(['x']);
+    openBlock(0);
+    type(' teh cta');
+    press('Enter');
+    for (const value of ['x the cta', 'x teh cat']) {
+      fireEvent.change(activeField()!, { target: { value, selectionStart: value.length } });
+      expect(unsavedTexts().join()).toContain(value === 'x the cta' ? value : 'x the cat');
+    }
+    type('nowy');
+    await leave(shell);
+    expect(await shell.note()).toEqual(['x the cat', 'nowy']);
+  });
+
   it('twice, is as it was corrected last', async () => {
     const { shell } = await openOutliner(['ala', 'x']);
     openBlock(0);
@@ -832,4 +875,25 @@ it('a composition is kept when somebody else changed the block that a join takes
   fireEvent.compositionEnd(field, { data: 'Z' });
   await leave(shell);
   expect(await shell.note()).toEqual(['ala', 'ma1Zcudzy']);
+});
+
+it('a composition whose field goes with the join before it is in the joined block', async () => {
+  const { shell } = await openOutliner(['ala', 'ma', 'kota', 'psa']);
+  // The keys of the last block, left, join it to the one above, which is edited by then.
+  openBlock(1);
+  type('1');
+  openBlock(2);
+  type('2');
+  press('Home');
+  press('Backspace');
+  openBlock(3);
+  openBlock(2);
+  press('Tab');
+  press('End');
+  compose('Y');
+  fireEvent.compositionEnd(activeField()!, { data: 'Y' });
+  compose('Z');
+  await shell.settle();
+  await leave(shell);
+  expect(await shell.note()).toEqual(['ala', '  ma1kota2YZ', 'psa']);
 });

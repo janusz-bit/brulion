@@ -229,7 +229,8 @@ export function applyTextOp({ text, start, end }: TextSpot, op: TextOp): TextSpo
     case 'insert':
       return spliced(start, end, op.text);
     case 'place': {
-      const at = (place: number) => placeInReading(op.of, place, text);
+      const isEnd = (place: number) => place === op.of.length;
+      const at = (place: number) => (isEnd(place) ? text.length : placeInReading(op.of, place, text));
       return { text, start: at(op.start), end: at(op.end) };
     }
     case 'backspace':
@@ -328,6 +329,13 @@ function changedStretch(from: string[], to: string[]): [number, number] {
   let tail = 0;
   while (tail < shorter - start && from.at(-1 - tail) === to.at(-1 - tail)) tail += 1;
   return [start, from.length - tail];
+}
+
+/** Whether `one` and `other` have other words of `from` changed. */
+export function isApart(from: string, one: string, other: string): boolean {
+  const [start, end] = changedStretch([...from], [...one]);
+  const [otherStart, otherEnd] = changedStretch([...from], [...other]);
+  return end < otherStart || otherEnd < start;
 }
 
 /** For each character of `from` whether `to` still has it, and what `to` has before it (or at the end). */

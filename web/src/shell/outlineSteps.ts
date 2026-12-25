@@ -33,6 +33,8 @@ import {
   asNoteReads,
   classifySplitKey,
   extractSplitChangeOps,
+  isApart,
+  mergedOver,
   type SplitKeyLike,
   type TextOp,
   type TextSpot,
@@ -215,6 +217,8 @@ export interface BlockStepKeys {
   holdChange: (blockId: string, from: string, to: string) => boolean;
   /** Keeps a text that is typed at the caret. */
   holdText: (blockId: string, text: string) => void;
+  /** The caret was put elsewhere in the field with a click while the keys wait: it is one of them. */
+  placeCaret: (blockId: string) => void;
   setComposing: (blockId: string, composing: boolean) => void;
   /** The field is left. `true`: what was typed into it is saved with the steps on their way. */
   leave: (blockId: string) => boolean;
@@ -224,7 +228,9 @@ interface StepRun extends StepContext {
   kind: StepKind;
   /** Of the page the step was taken on, whichever is shown by its end. */
   host: StepHost;
+  /** The block that has the text: another one than that of the field, once a join took it there. */
   blockId: string;
+  fieldOf: string;
   field: HTMLTextAreaElement | null;
   /** The text the step began with, which it saves. */
   sent: string;
@@ -233,11 +239,6 @@ interface StepRun extends StepContext {
   /** What the field held when the keys began to wait, or when it was left. */
   frozen: Spot | null;
   keys: HeldKey[];
-  /**
-   * Where the field had its caret while the keys wait, to tell a click. `null`: not known, a change
-   * taken out of the field moves it.
-   */
-  fieldCaret: { start: number; end: number } | null;
   isComposing: boolean;
   /** What the field showed when the composition began. */
   composedIn: string;
@@ -251,12 +252,6 @@ interface StepRun extends StepContext {
   after: AfterStep | null;
   hasLanded: boolean;
   done: Promise<unknown>;
-}
-
-/** The caret in the field of the run. */
-function caretOf({ field, host }: StepRun): { start: number; end: number } | null {
-  const input = field ?? host.focusedField();
-  return input && { start: input.selectionStart, end: input.selectionEnd };
 }
 
 /** The keys that waited leave the caret in the text it was in. */
@@ -393,11 +388,11 @@ export class OutlineSteps implements BlockStepKeys {
       kind,
       host: this.host(),
       blockId: spot.blockId,
+      fieldOf: spot.blockId,
       field,
       sent: spot.text,
       frozen: null,
       keys: [...(key ? heldKey(key) : []), ...this.waiting],
-      fieldCaret: null,
       isComposing: false,
       composedIn: '',
       correction: null,
@@ -420,7 +415,6 @@ export class OutlineSteps implements BlockStepKeys {
       holdTyping: () => {
         if (run.frozen) return;
         const base = kind === 'back' ? undefined : run.host.baseOf(spot.blockId);
-        run.fieldCaret = caretOf(run);
         run.frozen = { ...run.now(), base: base ?? spot.base };
       },
       land: (after) => this.land(run, after),
@@ -467,6 +461,11 @@ export class OutlineSteps implements BlockStepKeys {
     return isSaved ? (run.saved ?? run.sent) : null;
   }
 
+  /** The step on its way for the field of `blockId`. */
+  private runOf(blockId: string): StepRun | null {
+    return this.run?.blockId === blockId || this.run?.fieldOf === blockId ? this.run : null;
+  }
+
   /** Whether a key that means what is on its way in `line` waits for it (`wait`). */
   hasToWait(line: PageLine): boolean {
     if (this.pressing === 'first') return false;
@@ -474,21 +473,22 @@ export class OutlineSteps implements BlockStepKeys {
   }
 
   isHolding(blockId: string): boolean {
-    return this.run?.blockId === blockId && this.run.frozen !== null;
+    return Boolean(this.runOf(blockId)?.frozen);
   }
 
   isMoving(blockId: string): boolean {
-    return this.run?.blockId === blockId && (this.run.frozen !== null || TAKES_TEXT.has(this.run.kind));
+    const run = this.runOf(blockId);
+    return run !== null && (run.frozen !== null || TAKES_TEXT.has(run.kind));
   }
 
   ownsText(blockId: string): boolean {
     // (No answer comes to a retired page, and what is typed is sent while it can be.)
-    return this.isMoving(blockId) || (this.run?.blockId === blockId && !isRetired());
+    return this.isMoving(blockId) || (this.runOf(blockId) !== null && !isRetired());
   }
 
   waitsFor(blockId: string, { key, shiftKey, ctrlKey }: SplitKeyLike, field: TextFieldLike): boolean {
-    const { run } = this;
-    if (run?.blockId !== blockId) return false;
+    const run = this.runOf(blockId);
+    if (!run) return false;
     // The blocks above and below may be others then.
     // (Ctrl+[ is Vim's Escape.)
     if (run.frozen || key === 'Escape' || (ctrlKey && key === '[')) return true;
@@ -527,40 +527,40 @@ export class OutlineSteps implements BlockStepKeys {
     run.frozen = { ...run.frozen, text, start, end, base: text };
   }
 
-  /** The caret may be put elsewhere in the field with a click while the keys wait. */
-  private noteClick(run: StepRun) {
-    const [was, now] = [run.fieldCaret, caretOf(run)];
-    run.fieldCaret = now;
-    if (!run.frozen || !was || !now || (was.start === now.start && was.end === now.end)) return;
-    const { text: of } = run.frozen;
-    if (run.keys.every(staysInText)) run.keys.push({ op: { type: 'place', of, ...now } });
+  placeCaret(blockId: string) {
+    const run = this.runOf(blockId);
+    const field = run?.host.focusedField();
+    // (In a block edited again the caret is asked for with the first key, `lookAgain`.)
+    if (!run?.frozen || !field || run.isComposing || (run.kind === 'back' && isUntouched(run))) return;
+    if (!run.keys.every(staysInText)) return;
+    const { selectionStart: start, selectionEnd: end } = field;
+    run.keys.push({ op: { type: 'place', of: run.frozen.text, start, end } });
   }
 
   private hold(run: StepRun, key: HeldKey) {
     run.holdTyping();
     this.lookAgain(run);
-    if (!run.isComposing) this.noteClick(run);
     run.keys.push(key);
   }
 
   holdKey(blockId: string, event: SplitKeyLike, isCommand = false): boolean {
-    const { run } = this;
-    if (run?.blockId !== blockId) return false;
+    const run = this.runOf(blockId);
+    if (!run) return false;
     const held = heldKey(event, isCommand);
     for (const key of held) this.hold(run, key);
     return held.length > 0;
   }
 
   holdText(blockId: string, text: string) {
-    if (this.run?.blockId === blockId) this.hold(this.run, { op: { type: 'insert', text } });
+    const run = this.runOf(blockId);
+    if (run) this.hold(run, { op: { type: 'insert', text } });
   }
 
   holdChange(blockId: string, from: string, to: string): boolean {
-    const { run } = this;
-    if (run?.blockId !== blockId || from === to) return false;
+    const run = this.runOf(blockId);
+    if (!run || from === to) return false;
     run.holdTyping();
     this.lookAgain(run, from);
-    run.fieldCaret = null;
     return this.takeChange(run, from, to);
   }
 
@@ -573,9 +573,12 @@ export class OutlineSteps implements BlockStepKeys {
       for (const op of ops) run.keys.push({ op });
       return false;
     }
-    if (!TYPED_ON.has(run.kind) && !isKeyless(run.kind)) {
+    if (run.after || (!TYPED_ON.has(run.kind) && !isKeyless(run.kind))) {
       // The text stays in its block while the caret goes on: into the one that Enter makes, say.
-      run.correction = { from: run.correction?.from ?? from, to };
+      const [was, now] = [run.correction, { text: to, start: 0, end: 0 }];
+      // (The field shows the text without the one before: another word keeps both.)
+      const both = was && isApart(from, was.to, to) ? mergedOver(from, now, was.to) : null;
+      run.correction = { from, to: both?.text ?? to };
       return false;
     }
     const place = (at: number) => Math.max(0, Math.min(to.length, at + to.length - from.length));
@@ -585,23 +588,21 @@ export class OutlineSteps implements BlockStepKeys {
   }
 
   setComposing(blockId: string, composing: boolean) {
-    const { run } = this;
-    if (run?.blockId !== blockId) return;
+    const run = this.runOf(blockId);
+    if (!run) return;
     if (composing) {
-      this.noteClick(run);
-      run.composedIn = run.host.focusedField()?.value ?? '';
-    } else {
-      run.fieldCaret = null;
+      // (Its text is read there when the field goes before the end.)
+      run.field = run.host.focusedField();
+      run.fieldOf = blockId;
+      run.composedIn = run.field?.value ?? '';
     }
     run.isComposing = composing;
-    // (Its text is read there when the field goes before the end.)
-    run.field ??= run.host.focusedField();
     if (!composing && run.after) this.land(run, run.after);
   }
 
   leave(blockId: string): boolean {
-    const { run } = this;
-    if (run?.blockId !== blockId) return false;
+    const run = this.runOf(blockId);
+    if (!run) return false;
     this.leaveAny();
     // (What `back` found in the field is saved by the steps it waited for.)
     return run.kind === 'back' || this.left.has(run);
@@ -639,8 +640,9 @@ export class OutlineSteps implements BlockStepKeys {
     // (Nothing tells the end of a composition in a field that goes with its view.)
     if (run.isComposing && run.field) this.takeChange(run, run.composedIn, run.field.value);
     if (run.kind === 'wait') {
-      const { start, end } = run.frozen!;
-      run.row = { ...run.host.takeRow(), start, end };
+      // (What is composed there waits as a key.)
+      const { text, start, end } = run.frozen!;
+      run.row = { ...run.host.takeRow(), text, start, end };
     } else if (run.kind !== 'back') run.madeFrom = run.host.leftWith(run.now());
     this.left.add(run);
     textOnItsWay(run.done, () => this.unsavedOf(run));
@@ -650,14 +652,16 @@ export class OutlineSteps implements BlockStepKeys {
   /** What the keys that wait type, which no field shows. */
   heldTexts(): string[] {
     if (!this.run) return [];
+    const corrected = this.run.correction ? [this.run.correction.to] : [];
     const { keys, frozen, field, isComposing, composedIn } = this.run;
     const composed = isComposing && frozen && field ? extractSplitChangeOps(composedIn, field.value) : [];
     const typed = typedText([...keys, ...composed.map((op) => ({ op }))]);
-    return typed ? [typed] : [];
+    return typed ? [...corrected, typed] : corrected;
   }
 
   /** The text a block was left with, unless it is in the note. */
   private unsavedOf(run: StepRun): string | null {
+    if (run.correction && !run.hasLanded) return `${run.correction.to}${typedText(run.keys)}`;
     const { text, base } = run.row ? { text: run.row.text, base: '' } : run.now();
     const typed = typedText(run.keys);
     // (It counts as made from the text of a save as soon as that is asked for.)
@@ -673,12 +677,15 @@ export class OutlineSteps implements BlockStepKeys {
   takeRetired(): { spot: Spot; typed: string }[] {
     const { run } = this;
     const runs = [...this.left, ...(run && this.isMoving(run.blockId) ? [run] : [])];
-    const taken = runs
+    // (The keys of the row need no answer.)
+    return runs
       .filter(({ kind }) => kind !== 'wait')
-      .map((of) => ({ spot: { ...of.now(), base: of.sent }, typed: typedText(of.keys) }));
-    this.left.clear();
-    if (run && taken.length > 0) this.run = null;
-    return taken;
+      .map((of) => {
+        this.left.delete(of);
+        if (of === run) this.run = null;
+        const text = of.correction?.to ?? of.now().text;
+        return { spot: { ...of.now(), text, base: of.sent }, typed: typedText(of.keys) };
+      });
   }
 
   /**
@@ -703,7 +710,7 @@ export class OutlineSteps implements BlockStepKeys {
       this.takeChange(run, run.composedIn, run.field.value);
     }
     run.hasLanded = true;
-    if (run.correction && after !== 'gone') {
+    if (run.correction) {
       run.host.correct(run.blockId, run.correction.from, run.correction.to);
     }
     if (isHere) this.run = null;
@@ -738,7 +745,6 @@ export class OutlineSteps implements BlockStepKeys {
       atOnce(() => {});
       if (!field()) return false;
       // (Where it was when they began to wait: a click since is one of the keys.)
-      this.noteClick(run);
       const [input, { frozen }] = [host.focusedField(), run];
       if (frozen && input?.value === frozen.text) input.setSelectionRange(frozen.start, frozen.end);
     } else {

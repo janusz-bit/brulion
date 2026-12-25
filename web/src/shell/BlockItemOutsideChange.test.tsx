@@ -235,6 +235,7 @@ describe('a composition while the block is being split', () => {
       holdKey: vi.fn(() => true),
       holdChange: vi.fn(() => false),
       holdText: vi.fn(),
+      placeCaret: vi.fn(),
       setComposing: vi.fn(),
       leave: () => {
         holding = false;

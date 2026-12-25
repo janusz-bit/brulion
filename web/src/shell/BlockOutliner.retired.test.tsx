@@ -55,3 +55,15 @@ it('sends what is typed on in the row while it is saved', async () => {
   await retire();
   expect((await shell.note()).join(' ')).toContain('druga');
 });
+
+it('sends what is typed in a row that was left', async () => {
+  const { shell } = await openOutliner(['ala']);
+  act(() => document.querySelector<HTMLElement>('[data-testid="outliner-append-trigger"]')!.click());
+  type('raz');
+  press('Enter');
+  press('Tab');
+  type('dwa');
+  openBlock(0);
+  await retire();
+  expect((await shell.note()).map((line) => line.trim())).toEqual(['ala', 'raz', 'dwa']);
+});

@@ -1177,6 +1177,12 @@ export function BlockItem({
   useEffect(() => {
     const blockId = block.id;
     return () => {
+      // (Nothing else tells the end of a composition in a field that goes.)
+      if (splitCompBaseRef.current !== null) {
+        const [base, latest] = [splitCompBaseRef.current, splitCompLatestRef.current];
+        stepKeysRef.current?.holdChange(blockId, base, latest ?? base);
+        stepKeysRef.current?.setComposing(blockId, false);
+      }
       const handOver = () => {
         const typed = splitCompBaseRef.current ?? draftRef.current;
         // (Saved with the editor open and not answered yet: the outliner says so if it is refused.)
@@ -2994,6 +3000,7 @@ export function BlockItem({
                 onCompositionEnd={handleCompositionEnd}
                 onSelect={(e) => syncTextareaSelection(e.currentTarget)}
                 onMouseUp={(e) => syncTextareaSelection(e.currentTarget)}
+                onClick={() => stepKeys?.placeCaret(block.id)}
                 onKeyUp={(e) => syncTextareaSelection(e.currentTarget)}
                 onKeyDown={handleKeyDown}
                 onBlur={handleBlur}

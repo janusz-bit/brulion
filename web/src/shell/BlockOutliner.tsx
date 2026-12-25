@@ -1004,6 +1004,8 @@ export function BlockOutliner({
     focus?: boolean;
   } | null>(null);
   const appendDraftRef = useRef('');
+  /** What the row showed when a composition began in it while keys wait. */
+  const appendComposedInRef = useRef<string | null>(null);
   const ephemeralEmptyBlockIdRef = useRef<string | null>(null);
   const isMountedRef = useRef(true);
   const handleLiveDraftChange = useCallback(
@@ -5767,6 +5769,21 @@ export function BlockOutliner({
                         setAppendCaret(e.target.selectionStart ?? e.target.value.length);
                       }}
                       onPaste={handleAppendPaste}
+                      onCompositionStart={() => {
+                        if (!steps.isHolding(APPEND_BLOCK_INPUT)) return;
+                        appendComposedInRef.current = appendDraft;
+                        steps.setComposing(APPEND_BLOCK_INPUT, true);
+                      }}
+                      onCompositionEnd={(e) => {
+                        const composedIn = appendComposedInRef.current;
+                        appendComposedInRef.current = null;
+                        if (composedIn === null) return;
+                        const { value } = e.currentTarget;
+                        const isShown = steps.holdChange(APPEND_BLOCK_INPUT, composedIn, value);
+                        setAppendDraft(isShown ? value : composedIn);
+                        steps.setComposing(APPEND_BLOCK_INPUT, false);
+                      }}
+                      onClick={() => steps.placeCaret(APPEND_BLOCK_INPUT)}
                       onSelect={(e) => syncAppendCaret(e.currentTarget)}
                       onKeyUp={(e) => syncAppendCaret(e.currentTarget)}
                       onKeyDown={handleAppendKeyDown}
