@@ -120,6 +120,10 @@ third-party accounts. Delete an entry once verified by hand.
     a drawing, inserting lecture PDF pages from the notebook folder without duplicating into
     attachments, writing on a slide, dark backdrop, rotated PDF page;
   * resize/rotation handles and "Style" panel with stylus and finger on real tablet and phone;
+  * drawing board and sketch on a real phone and tablet: draw with a thumb laid flat and with a finger
+    while the palm rests beside it; the stroke stays and the palm draws nothing (a touch of 50 CSS px
+    or more, about 8 mm, is taken for a palm when a 1.5 times smaller one comes within 300 ms, so a
+    flat thumb has to stay below that; #1068);
   * real excalidraw.com clipboard round-trip (`Ctrl+C`) and grouped labels in polygons;
   * real Obsidian vault round-trip for `*.excalidraw.md` (Embedded Files, `[[…]]` links, back-of-card
     notes, erasing a stroke while open in Obsidian, drawing on a slide), also of a drawing first

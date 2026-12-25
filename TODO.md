@@ -85,18 +85,6 @@ next round runs on the new `origin/main` until one finds 0 bugs.
   - **Acceptance criteria:** after an Android process restart during scanning, the scanner restores the unsaved pages (or explicitly informs the user if they are gone).
   - **Test plan:** `tests/android`: capture/import two pages, `am kill` in the background, relaunch and verify the unsaved pages are restored (or reported cleanly).
 
-- [ ] **P1: drawings — on the drawing board a stroke lands elsewhere than the pointer, and is saved squashed**
-  - **Scope:** `toCanvasPoint`, the pan in `handlePointerMove`, `startScaleHandle` and `startRotateHandle` in `web/src/shell/DrawingBoardModal.tsx`; `toLocalPoint` in `web/src/views/DrawingBoard.tsx` once it is zoomed or panned. After #1068.
-  - **Problem:** found in the running app while #1068 was made; older than it. The pointer is counted as if the drawing were stretched over the whole canvas, but its `viewBox` is fitted into it and centred. Measured twice: what is drawn goes into the file with 85 % of its height at 1200×800, 82 % at 1028×749 and 43 % at 412×915, and lies up to 25 and 89 px off the pointer, and the handles of a selection cannot be taken where they are drawn.
-  - **Acceptance criteria:** at every window size, zoom and pan a stroke, a drag of a selection and of its handles stay under the pointer, and what is saved has the proportions of what was drawn; the paper and the backdrop cover the canvas as before. Drawings that are there already do not change.
-  - **Test plan:** Vitest on the mapping with a canvas taller and one wider than the drawing (`getScreenCTM` given); `tests/desktop`: strokes at 412×915 and 1024×656, their points in the file against the pointer's, a handle dragged; before and after pictures at both widths.
-
-- [ ] **P1: drawings — a sketch made in a Canvas is saved nearly invisible, and the board hides its selection bar and what it cannot draw**
-  - **Scope:** `web/src/views/DrawingBoard.tsx`, `web/src/shell/DrawingBoardModal.tsx`, `web/src/views/m10a/ink/InkControls.tsx`, `docs/guide/{en,pl,de}/` on drawings. After #1033, #1057 and #1063.
-  - **Problem:** read in the code unless it says otherwise. (1) The sketch (Canvas → Sketch) keeps an opacity from 0 to 1 and sends it as it is (`handleSaveToVault`); `drawing.save` takes whole percent (`opacity: Option<i32>`) and holds it at 5 at least (`editor_extras.rs`). So a plain stroke, `1`, is saved at 5%, and one of the highlighter, `0.4`, makes the save fail. The big board converts (`toProtocolOpacity`). (2) Seen in the app: at desktop width the bar over a selection (group, order, duplicate, delete) lies above the canvas, cut off and out of reach; `.ink-selbar` is absolute and never gets a place (`InkControls.tsx:616`). (3) The board has no case for a diamond and a picture (`DrawingBoardModal.tsx:328`): they stay in the file and nothing says that they are there. (4) The guide promises a picture view with "Edit drawing" and "Show as text"; the app has neither and opens the board.
-  - **Acceptance criteria:** a sketch looks after saving and opening again as it was drawn, the highlighter too; the selection bar is whole inside the window at desktop and phone width; a diamond is drawn, a picture is drawn or has a frame that says what it is; the guide says what the app does.
-  - **Test plan:** Vitest: what the sketch sends for a pen, a shape and a highlighter; the bar's place at the edges; an element of each kind. `tests/desktop`: a sketch in a Canvas, the file's opacity read, opened again; `layoutHealth` with a selection.
-
 - [ ] **P1: habits — `brulion-cli habit list` fails with `extension_error` for a long history** *(proposed by PR #1072, 2026-12-25)*
   - **Scope:** `rust/crates/brulion-cli/src/commands/habits.rs:52` (`WasmLimits::default()`), `plugins/nawyki`, the built-in `.wasm` built anew.
   - **Problem:** found in the independent review of #1072, the same on `main` before it: ten daily habits checked for two years (7,300 checks, 740 files) use up the plugin's instruction budget, and the command answers with an error instead of the habits.
@@ -126,6 +114,18 @@ next round runs on the new `origin/main` until one finds 0 bugs.
   - **Problem:** verified on `main` during #1080 (items moved by clean-up go to `.trash/`): `cleanup.rs:51` and `find_query_names` only know names in ```` ```query ```` blocks. Not recognized: pages named by inline queries (`= [[Góra]].h`), dataview (`FROM "Jezioro"`), or ```` ```base ```` blocks; gallery covers (`cells.rs:453`) whose path is percent-encoded beside a Polish letter (`banner: "[](assets/Góry%201.png)"`) or uses YAML `\u` escapes; and bookmarked pages (`list_bookmarks`, `obsidian_features.rs:1105`), even though favourites are kept.
   - **Acceptance criteria:** none of these files is offered by `cleanup.scan` or `brulion-cli cleanup list`; a page whose title is only an ordinary word in a note still is (e.g. `(Linux)` does not protect `Linux.md`).
   - **Test plan:** a row for each form in `rust/crates/brulion-app-shell/tests/cleanup_unread.rs` with Polish names, each beside an unreferenced page that stays offered; the same rows through `brulion-cli cleanup list`.
+
+- [ ] **P1: notes — a picture from the web is fetched as soon as a note is opened, with "Show pictures from the internet without asking" off** *(proposed by PR #1068, 2026-12-25)*
+  - **Scope:** `web/src/shell/InlineMarkdown.tsx` (the embed `![[https://…]]` and `![](https://…)`), `webPicturesShown`.
+  - **Problem:** read in the code, older than #1068. Both forms give the address straight to an `<img>`; `webPicturesShown` is read by the settings, the gym's exercises and the pages of extensions alone. `docs/SYNTAX.md` ("Pictures from the internet") and the guide promise that opening a synced or imported note contacts no server, so whoever wrote the note learns when, and from which address, it is read.
+  - **Acceptance criteria:** with the setting off a note asks for no address until "Show" is pressed on that picture; a host of a private network waits for "Show" also with it on.
+  - **Test plan:** Vitest: both forms with the setting off render no `<img>` with a web address, "Show" does; `tests/web`: a server of the test's own hears nothing when the note is opened.
+
+- [ ] **P1: drawings — `drawing.save` does not name its notebook** *(proposed by PR #1068, 2026-12-25)*
+  - **Scope:** `DrawingSaveParams` in `rust/crates/brulion-app-shell/src/protocol.rs`, `drawing.save` in `editor_extras.rs`, its callers in `web/src/views/DrawingBoard.tsx` and `web/src/shell/DrawingBoardModal.tsx`.
+  - **Problem:** shown in review with a simulated shell, not as a race in the app; older than #1068. A new drawing that is saved while another notebook is being opened is written there. `page.write` and `canvas.save` refuse that with `other_vault`.
+  - **Acceptance criteria:** a save names the notebook its drawing was begun in, and is refused in another one; the drawing stays unsaved and says so.
+  - **Test plan:** Rust: `drawing.save` with another notebook's path; Vitest: a save on its way while the notebook changes.
 
 - [ ] **P2: a day whose journal page is encrypted gets a second, plain page**
   - **Scope:** `ensure_journal` and `journal_file_for` in `rust/crates/brulion-notebook/src/journals.rs` and their callers (`planning.rs:1114`, `gym.rs:272`, `shell.rs:1759`, `notebookhost.rs:988`, quick capture). After #1040.
