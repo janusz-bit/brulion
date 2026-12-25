@@ -323,28 +323,61 @@ describe('the start field of another computer', () => {
 });
 
 describe('the command line of another computer’s terminal', () => {
+  const line = () => screen.getByTestId<HTMLInputElement>('remote-terminal-input');
+  async function openDock(next: ReturnType<typeof installTauri>) {
+    fireEvent.click(await screen.findByTestId('remote-toggle-terminal-btn'));
+    const opened = await next('acp_remote_terminal_open');
+    await act(async () =>
+      opened.resolve({
+        sessionId: 'rpty-1',
+        state: 'running',
+        cols: 80,
+        rows: 24,
+        historyRows: [],
+        screenRows: [],
+      }),
+    );
+  }
+
+  it.each([
+    ['is back when nothing was typed since', '', 'git log --grep=żółw', []],
+    [
+      'is told of when the next one is being typed',
+      'git status --short',
+      'git status --short',
+      [['Could not send “git log --grep=żółw” to the terminal on nixos.', 'danger']],
+    ],
+  ])('a refused command %s', async (_name, since, expected, told) => {
+    const next = installTauri();
+    const onNotify = vi.fn();
+    render(
+      <RemoteThreadCanvas
+        host={HOST}
+        path={THREAD_A}
+        onBack={() => {}}
+        onRefreshOverview={() => {}}
+        onNotify={onNotify}
+      />,
+    );
+    await openDock(next);
+    fireEvent.change(line(), { target: { value: 'git log --grep=żółw' } });
+    fireEvent.click(screen.getByTestId('remote-terminal-send-btn'));
+    const sent = await next('acp_remote_terminal_input');
+    fireEvent.change(line(), { target: { value: since } });
+    await act(async () => sent.reject(new Error('Host śpi')));
+    expect(line()).toHaveValue(expected);
+    expect(onNotify.mock.calls).toEqual(told);
+    fireEvent.change(line(), { target: { value: '' } });
+  });
+
   it('keeps what is typed over the dock being closed', async () => {
     const next = installTauri();
     render(canvas(THREAD_A));
-    const toggle = await screen.findByTestId('remote-toggle-terminal-btn');
-    const openDock = async () => {
-      fireEvent.click(toggle);
-      const opened = await next('acp_remote_terminal_open');
-      await act(async () =>
-        opened.resolve({
-          sessionId: 'rpty-1',
-          state: 'running',
-          cols: 80,
-          rows: 24,
-          historyRows: [],
-          screenRows: [],
-        }),
-      );
-      return screen.getByTestId<HTMLInputElement>('remote-terminal-input');
-    };
-    fireEvent.change(await openDock(), { target: { value: 'git log --grep=żółw' } });
+    await openDock(next);
+    fireEvent.change(line(), { target: { value: 'git log --grep=żółw' } });
     fireEvent.click(screen.getByTestId('remote-terminal-close-btn'));
-    expect(await openDock()).toHaveValue('git log --grep=żółw');
+    await openDock(next);
+    expect(line()).toHaveValue('git log --grep=żółw');
     expect(unsavedDrafts().map(({ kind, name }) => [kind, name])).toEqual([
       ['terminalCommand', 'nixos'],
     ]);
@@ -492,6 +525,48 @@ describe('pictures and computers', () => {
     expect(behindLock).toBe(false);
     expect(back).toBe(true);
     expect(lines).toHaveLength(1);
+  });
+
+  /** `b.png` is attached, and read once the test says so. */
+  async function attachSlowly() {
+    let read!: () => void;
+    const original = window.FileReader.prototype.readAsDataURL;
+    const spy = vi
+      .spyOn(window.FileReader.prototype, 'readAsDataURL')
+      .mockImplementation(function (this: FileReader, blob: Blob) {
+        read = () => original.call(this, blob);
+      });
+    attach(PNG2());
+    await waitFor(() => expect(read).toBeDefined());
+    spy.mockRestore();
+    return () => act(async () => read());
+  }
+  const attached = () =>
+    (unsavedDrafts()[0]?.work[0] as { pictures: { name: string }[] } | undefined)?.pictures.map(
+      ({ name }) => name,
+    );
+
+  it.each(['sent', 'taken away'])('one %s while the next is read does not come back', async (how) => {
+    const next = installTauri();
+    render(canvasOf(HOST, THREAD_A));
+    await screen.findByText('Żółw', { selector: '[data-testid="remote-thread-title"]' });
+    attach(PNG());
+    await waitFor(() => expect(attached()).toEqual(['a.png']));
+    if (how === 'sent') {
+      type(TYPED);
+      fireEvent.click(screen.getByTestId('remote-send-btn'));
+      const send = await next('acp_remote_thread_send');
+      const finishReading = await attachSlowly();
+      await act(async () => send.resolve({ ok: true, path: THREAD_A }));
+      await finishReading();
+    } else {
+      const finishReading = await attachSlowly();
+      const buttons = pictures()!.querySelectorAll('button');
+      fireEvent.click(buttons[buttons.length - 1]!);
+      expect(attached()).toBeUndefined();
+      await finishReading();
+    }
+    await waitFor(() => expect(attached()).toEqual(['b.png']));
   });
 
   it('two pictures attached one right after the other are both there; one attached while sending stays', async () => {

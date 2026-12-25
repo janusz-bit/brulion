@@ -13,10 +13,20 @@ import {
 } from '@/rpc';
 import { draftSavesOnTheirWay, sendsOnTheirWay } from '@/shell/draftFlush';
 import {
+  endOutgoingLine,
   forgetNotebookSessionDrafts,
+  forgetPromptDraft,
   getNewTaskDraft,
+  getPromptDraft,
+  movePromptDraft,
+  queueOutgoing,
+  startOutgoingLine,
+  takeOutgoing,
   unsavedDrafts,
   updateNewTaskDraft,
+  updatePromptDraft,
+  withdrawOutgoing,
+  type PromptPlace,
 } from '@/shell/sessionDrafts';
 import { useUnsavedSources } from '@/shell/sourceSaves';
 import { UnsavedSourceQuestion } from '@/shell/UnsavedSourceQuestion';
@@ -27,6 +37,8 @@ import { TasksView } from './TasksView';
 const FIRST = 'Zażółć gęślą jaźń: przejrzyj ogród';
 const SECOND = 'Źdźbło w oku ćmy — policz';
 const state = useAppStore.getState;
+/** The store's own, for the tests that put another in its place. */
+const { addTask: ownAddTask } = state();
 
 function makeThread(id: string, title: string): AgentThread {
   return {
@@ -166,6 +178,7 @@ afterEach(async () => {
   cleanup();
   await waitFor(() => expect([...draftSavesOnTheirWay(), ...sendsOnTheirWay()]).toEqual([]));
   state().dispose();
+  useAppStore.setState({ addTask: ownAddTask });
 });
 
 /** A quit that was asked for is still waiting for an answer: it has neither left nor asked. */
@@ -243,6 +256,25 @@ describe('a message being written to an agent', () => {
     expect(field()).toHaveValue('');
     await act(() => state().deleteAgentThread(state().agentThreads[0]!.id));
     expect(field()).toHaveValue('');
+  });
+
+  it('leaves what was typed on in its notebook when that was left before the thread was made', async () => {
+    const { send } = await bootstrap([]);
+    const held = holdSends(send);
+    openView();
+    const { vaultPath } = state();
+    type(FIRST);
+    pressSend();
+    type(SECOND);
+    await waitFor(() => expect(held).toHaveLength(1));
+    openNotebook(NOTEBOOK_B);
+    await act(async () => held[0]!.accept());
+    await act(async () => {});
+    expect(field()).toHaveValue('');
+    expect(unsavedDrafts()).toMatchObject([{ kind: 'newPrompt', vaultPath }]);
+    openNotebook(vaultPath);
+    act(() => useAppStore.setState({ agentThreads: [], activeThreadId: null }));
+    expect(field()).toHaveValue(SECOND);
   });
 
   it('takes what was typed while the thread was being made into that thread', async () => {
@@ -365,6 +397,60 @@ describe('a message being written to an agent', () => {
   });
 });
 
+describe('the places a text can stand in', () => {
+  const PLACES: PromptPlace[] = [
+    { of: 'thread', vaultPath: '/a', threadId: 'x' },
+    { of: 'thread', vaultPath: '/b', threadId: 'x' },
+    { of: 'thread', vaultPath: '/a', threadId: 'y' },
+    { of: 'start', vaultPath: '/a', project: 'x' },
+    { of: 'start', vaultPath: '/b', project: 'x' },
+    { of: 'start', vaultPath: '/a', project: '' },
+    { of: 'remoteThread', deviceId: 'd', path: 'x' },
+    { of: 'remoteThread', deviceId: 'e', path: 'x' },
+    { of: 'remoteThread', deviceId: 'd', path: 'y' },
+    { of: 'remoteStart', deviceId: 'd', project: 'x' },
+    { of: 'remoteStart', deviceId: 'e', project: 'x' },
+    { of: 'remoteStart', deviceId: 'd', project: '' },
+    { of: 'remoteTerminal', deviceId: 'd', project: 'x', worktree: '' },
+    { of: 'remoteTerminal', deviceId: 'e', project: 'x', worktree: '' },
+    { of: 'remoteTerminal', deviceId: 'd', project: 'y', worktree: '' },
+    { of: 'remoteTerminal', deviceId: 'd', project: 'x', worktree: '/w' },
+  ];
+  afterEach(() => PLACES.forEach(forgetPromptDraft));
+
+  it('each have their own', () => {
+    PLACES.forEach((place, i) => updatePromptDraft(place, () => ({ text: `${FIRST} ${i}` })));
+    expect(PLACES.map((place) => getPromptDraft(place).text)).toEqual(
+      PLACES.map((_, i) => `${FIRST} ${i}`),
+    );
+  });
+
+  it('take what comes from another one below their own, with its pictures', () => {
+    const [to, , from] = PLACES as [PromptPlace, PromptPlace, PromptPlace];
+    const picture = (id: string) => ({ id, name: id, size: 1, data: '', mime: 'image/png', url: '' });
+    updatePromptDraft(to, () => ({ text: FIRST, pictures: [picture('ż')] as never }));
+    updatePromptDraft(from, () => ({ text: SECOND, pictures: [picture('ć')] as never }));
+    movePromptDraft(from, to, 'Ogród');
+    expect(getPromptDraft(from).text).toBe('');
+    expect(getPromptDraft(to)).toMatchObject({
+      text: `${FIRST}\n\n${SECOND}`,
+      pictures: [{ id: 'ż' }, { id: 'ć' }],
+      name: 'Ogród',
+    });
+  });
+
+  it('are asked about for what was sent behind one that went and came back', () => {
+    const message = (text: string) => ({ text, deliver: async () => {} });
+    const line = startOutgoingLine(PLACES[0]!, 'Ogród', message(FIRST));
+    takeOutgoing(line);
+    expect(unsavedDrafts()).toEqual([]);
+    queueOutgoing(line, message(SECOND));
+    withdrawOutgoing(line, 1);
+    expect(unsavedDrafts()).toMatchObject([{ kind: 'prompt', name: 'Ogród' }]);
+    endOutgoingLine(line);
+  });
+});
+
 describe('a message on its way to the agent', () => {
   it('has a line of its own in each notebook, also for threads of the same id', async () => {
     const { send, sends } = await bootstrap([GARDEN]);
@@ -381,6 +467,34 @@ describe('a message on its way to the agent', () => {
     await act(async () => held.forEach(({ accept }) => accept()));
     openNotebook(notebook);
     expect(field()).toHaveValue('');
+  });
+
+  it('leaves the thread open that is written to by then', async () => {
+    const { send } = await bootstrap([GARDEN, HOUSE]);
+    const held = holdSends(send);
+    openView();
+    type(FIRST);
+    pressSend();
+    await waitFor(() => expect(held).toHaveLength(1));
+    await select(HOUSE.id);
+    type(SECOND);
+    await act(async () => held[0]!.accept());
+    await act(async () => {});
+    expect(state().activeThreadId).toBe(HOUSE.id);
+    expect(field()).toHaveValue(SECOND);
+  });
+
+  it('opens nothing in another notebook that was opened meanwhile', async () => {
+    const { send } = await bootstrap([]);
+    const held = holdSends(send);
+    openView();
+    type(FIRST);
+    pressSend();
+    await waitFor(() => expect(held).toHaveLength(1));
+    openNotebook(NOTEBOOK_B);
+    await act(async () => held[0]!.accept());
+    await act(async () => {});
+    expect(state().activeThreadId).toBeNull();
   });
 
   it('is waited for by a quit, and asked about when it takes longer', async () => {
@@ -509,6 +623,51 @@ describe('messages queued behind one on its way', () => {
     expect(unsavedDrafts()).toEqual([]);
   });
 
+  it('are not sent into another notebook that was opened meanwhile', async () => {
+    const { held, sends } = await queueTwo();
+    const notebook = state().vaultPath;
+    openNotebook(NOTEBOOK_B);
+    await act(async () => held[0]!.accept());
+    expect(sends()).toBe(1);
+    openNotebook(notebook);
+    await select(GARDEN.id);
+    expect(field()).toHaveValue(SECOND);
+  });
+
+  it('are not sent while the built-in AI writes to the thread, and are back in its field', async () => {
+    const { held, sends } = await queueTwo();
+    act(() =>
+      useAppStore.setState({
+        activeAiStream: {
+          streamId: 's',
+          threadId: GARDEN.id,
+          messageId: 'a',
+          status: 'streaming',
+          text: '',
+          thinking: '',
+          toolSteps: [],
+          proposedChanges: [],
+          drawings: [],
+          startedAtMs: 0,
+        },
+      }),
+    );
+    await act(async () => held[0]!.accept());
+    expect(sends()).toBe(1);
+    expect(field()).toHaveValue(SECOND);
+  });
+
+  it('are waited for by a quit after the first has gone', async () => {
+    const { held } = await queueTwo();
+    await act(async () => held[0]!.accept());
+    await waitFor(() => expect(held).toHaveLength(2));
+    let left: boolean | undefined;
+    act(() => void leaveWindow().then((leave) => (left = leave)));
+    await expectStillWaiting(() => left);
+    await act(async () => held[1]!.accept());
+    await waitFor(() => expect(left).toBe(true));
+  });
+
   it('are not sent once their notebook was removed', async () => {
     const { held, sends } = await queueTwo();
     act(() => forgetNotebookSessionDrafts(state().vaultPath));
@@ -629,14 +788,29 @@ describe('threads being started at once', () => {
     type(FIRST);
     newThread();
     await waitFor(() => expect(held).toHaveLength(1));
-    // Written on the command line, and the first of the notebook: it comes on the screen.
+    // Written on the command line, and the first of the notebook: the list has it, nobody opened it.
     const foreign = { ...makeThread('thread-obcy', 'Z wiersza poleceń'), project: 'Notes' };
     list.push(foreign);
-    act(() => useAppStore.setState({ agentThreads: [foreign], activeThreadId: foreign.id }));
-    expect(field()).toHaveValue('');
+    act(() => useAppStore.setState({ agentThreads: [foreign] }));
+    expect(field()).toHaveValue(FIRST);
     await act(async () => held[0]!.accept());
+    await waitFor(() => expect(state().agentThreads).toHaveLength(2));
     expect(state().activeThreadId).not.toBe(foreign.id);
     expect(field()).toHaveValue(FIRST);
+  });
+
+  it('leave a thread open that was opened meanwhile', async () => {
+    const { send } = await bootstrap([GARDEN, HOUSE]);
+    const held = holdSends(send);
+    openView();
+    newThread();
+    await waitFor(() => expect(held).toHaveLength(1));
+    await select(HOUSE.id);
+    type(SECOND);
+    await act(async () => held[0]!.accept());
+    await waitFor(() => expect(state().agentThreads).toHaveLength(3));
+    expect(state().activeThreadId).toBe(HOUSE.id);
+    expect(field()).toHaveValue(SECOND);
   });
 
   it('leave the text of all projects to the start it was written for', async () => {
@@ -767,7 +941,7 @@ describe('a new task being typed', () => {
 
   /** The mock's `tasks.add` waits for the test. */
   async function holdAdds() {
-    await bootstrap([]);
+    const { calls } = await bootstrap([]);
     const { client } = state();
     const held: Array<() => void> = [];
     const addTask = vi.fn(
@@ -779,7 +953,7 @@ describe('a new task being typed', () => {
     ) as unknown as ReturnType<typeof state>['addTask'];
     useAppStore.setState({ client, addTask });
     const submit = () => fireEvent.submit(input().closest('form')!);
-    return { held, addTask, submit };
+    return { held, addTask, submit, calls };
   }
 
   it('is added once, however often Enter is pressed, also from a view opened again', async () => {
@@ -804,6 +978,18 @@ describe('a new task being typed', () => {
     await expectStillWaiting(() => left);
     await act(async () => held[0]!());
     await waitFor(() => expect(left).toBe(true));
+  });
+
+  it('is written before the app locks', async () => {
+    const { held, submit, calls } = await holdAdds();
+    openTasks();
+    fireEvent.change(input(), { target: { value: FIRST } });
+    submit();
+    act(() => void state().lockVault());
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(calls).not.toContain('lock.lock');
+    await act(async () => held[0]!());
+    await waitFor(() => expect(calls).toContain('lock.lock'));
   });
 
   it('leaves today chosen when the view was left while it was added', async () => {

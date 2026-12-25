@@ -1,0 +1,266 @@
+// A message on its way to an agent takes a while: the agent starts, the built-in AI answers. What is
+// written meanwhile stays in its field, and the view stays with the thread that is written to.
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { loadLanguage } from '@/i18n';
+import type { RemoteHostStateDto } from '@/rpc';
+import { sendsOnTheirWay } from '@/shell/draftFlush';
+import { clearAllSessionDrafts, unsavedDrafts } from '@/shell/sessionDrafts';
+import { leaveWindow, useAppStore } from '@/store/appStore';
+import {
+  AI_ANSWER,
+  aiConfig,
+  makeThread,
+  startDesktopAgents,
+  stopDesktopAgents,
+  type DesktopAgents,
+} from '@/test/desktopAgents';
+import { AgentsView } from './AgentsView';
+
+const FIRST = 'Zażółć gęślą jaźń: przejrzyj ogród';
+const HALF = 'Nie ruszaj notatek z ogro';
+const WHOLE = `${HALF}du`;
+const GARDEN = makeThread('thread-ogrod', 'Ogród');
+const HOUSE = makeThread('thread-dom', 'Dom');
+const HOST: RemoteHostStateDto = {
+  deviceId: 'dev_nixos',
+  name: 'nixos',
+  host: 'nixos.tail.ts.net',
+  url: 'http://nixos.tail.ts.net:8790',
+  online: true,
+  appAvailable: true,
+  features: ['chats', 'code', 'devices', 'terminal'],
+  revision: 4,
+  chats: [],
+  agents: [{ id: 'acp:claude', name: 'Claude Code', running: 0 }],
+  projects: [{ id: 'brulion', name: 'brulion', path: '/home/jan/brulion' }],
+};
+
+const state = useAppStore.getState;
+let desktop: DesktopAgents | null = null;
+
+async function start(...params: Parameters<typeof startDesktopAgents>): Promise<DesktopAgents> {
+  desktop = await startDesktopAgents(...params);
+  render(<AgentsView />);
+  await beat();
+  return desktop;
+}
+
+const beat = (ms = 0) => act(() => new Promise((resolve) => setTimeout(resolve, ms)));
+const field = () => screen.getByTestId<HTMLTextAreaElement>('chat-composer-input');
+const type = (value: string) => fireEvent.change(field(), { target: { value } });
+const typeOn = (more: string) => type(`${field().value}${more}`);
+const select = (id: string) => act(() => state().selectAgentThread(id));
+async function send() {
+  fireEvent.click(screen.getByTestId('chat-send'));
+  await beat();
+}
+async function held(cmd: string, count = 1) {
+  await waitFor(() => expect(desktop!.held[cmd]).toHaveLength(count));
+}
+
+beforeEach(async () => {
+  window.localStorage.clear();
+  Object.defineProperty(window, 'innerWidth', { writable: true, configurable: true, value: 1280 });
+  await loadLanguage('en');
+});
+
+afterEach(async () => {
+  cleanup();
+  await stopDesktopAgents(desktop);
+  desktop = null;
+  clearAllSessionDrafts();
+});
+
+describe('the thread that is written to stays open', () => {
+  const expectHouse = () => {
+    expect(state().activeThreadId).toBe(HOUSE.id);
+    expect(field()).toHaveValue(HALF);
+  };
+
+  it('while the agent of another one starts, and gets the whole of its text', async () => {
+    const { held: calls, accept } = await start([GARDEN, HOUSE]);
+    type(FIRST);
+    await send();
+    select(HOUSE.id);
+    type(HALF);
+    await accept(0, GARDEN.id);
+    expectHouse();
+    typeOn('du');
+    act(() => useAppStore.setState({ activeAiStream: null }));
+    await send();
+    await held('acp_thread_send', 2);
+    expect(calls.acp_thread_send![1]!.args).toMatchObject({ threadId: HOUSE.id, prompt: WHOLE });
+  });
+
+  it('while two messages to another one go one after the other', async () => {
+    const { accept, held: calls } = await start([GARDEN, HOUSE]);
+    type(FIRST);
+    await send();
+    type('Drugie do ogrodu');
+    await send();
+    select(HOUSE.id);
+    type(HALF);
+    await accept(0, GARDEN.id);
+    expectHouse();
+    await held('acp_thread_send', 2);
+    expect(calls.acp_thread_send![1]!.args).toMatchObject({ deliveryMode: 'queue' });
+    await accept(1, GARDEN.id);
+    expectHouse();
+  });
+
+  it('while the built-in AI starts on another one, and when it is done', async () => {
+    const { hold, held: calls } = await start([GARDEN, HOUSE], {
+      agents: false,
+      provider: 'anthropic',
+    });
+    hold('ai_get_config');
+    hold('ai_send_message_stream');
+    type(FIRST);
+    await send();
+    select(HOUSE.id);
+    type(HALF);
+    await held('ai_get_config');
+    await act(async () => calls.ai_get_config![0]!.resolve(aiConfig('anthropic')));
+    await held('ai_send_message_stream');
+    expectHouse();
+    await act(async () => calls.ai_send_message_stream![0]!.resolve(AI_ANSWER));
+    await waitFor(() =>
+      expect(state().agentThreads.find(({ id }) => id === GARDEN.id)?.messages.at(-1)?.text).toBe(
+        'Gotowe',
+      ),
+    );
+    await beat(20);
+    expectHouse();
+  });
+
+  it('while a thread is started on another computer', async () => {
+    const { hold, held: calls } = await start([GARDEN], { devices: [HOST] });
+    hold('acp_remote_thread_start');
+    fireEvent.click(await screen.findByTestId(`agents-remote-project-${HOST.deviceId}-brulion`));
+    fireEvent.change(screen.getByTestId('remote-new-prompt-input'), { target: { value: FIRST } });
+    fireEvent.click(screen.getByTestId('remote-new-start-btn'));
+    await held('acp_remote_thread_start');
+    fireEvent.click((await screen.findAllByText(GARDEN.title))[0]!);
+    type(HALF);
+    await act(async () =>
+      calls.acp_remote_thread_start![0]!.resolve({ ok: true, path: 'AI/Żółw.md' }),
+    );
+    await beat(20);
+    expect(field()).toHaveValue(HALF);
+  });
+
+  it('where it was shown without being chosen, while others come up', async () => {
+    const first = makeThread('alfa-1', 'Alfa pierwszy', { project: 'Alfa' });
+    const { list, tell } = await start([first, GARDEN], { active: GARDEN.id });
+    act(() => state().setActiveProjectFilter('Alfa'));
+    type(HALF);
+    list.unshift(makeThread('alfa-2', 'Z harmonogramu', { project: 'Alfa' }));
+    await tell('alfa-2');
+    expect(state().agentThreads).toHaveLength(3);
+    expect(field()).toHaveValue(HALF);
+    expect(unsavedDrafts()).toMatchObject([{ threadId: first.id }]);
+  });
+});
+
+describe('the first message of a notebook or a project', () => {
+  const NEW = 'acp-1';
+  /** The shell lists the thread before it hands the message to the agent. */
+  async function sendFirst(filter: string | null = null) {
+    const started = await start(filter ? [GARDEN] : []);
+    act(() => state().setActiveProjectFilter(filter));
+    type(FIRST);
+    await send();
+    expect(field()).toHaveValue('');
+    const list = async () => {
+      const project = filter ?? 'Notes';
+      started.list.unshift(makeThread(NEW, FIRST, { project, messages: [] }));
+      await started.tell(NEW);
+      expect(state().agentThreads.map(({ id }) => id)).toContain(NEW);
+    };
+    return { ...started, list };
+  }
+
+  it.each([null, 'Alfa'])('takes what is typed on into its thread in one piece (%s)', async (filter) => {
+    const { list, accept } = await sendFirst(filter);
+    type(HALF);
+    await list();
+    expect(field()).toHaveValue(HALF);
+    typeOn('du');
+    field().focus();
+    field().setSelectionRange(5, 5);
+    const blanks: string[] = [];
+    const watch = new MutationObserver(() => {
+      if (field().value === '') blanks.push('');
+    });
+    watch.observe(document.body, { subtree: true, childList: true, characterData: true });
+    await accept(0, NEW);
+    watch.disconnect();
+    expect(state().activeThreadId).toBe(NEW);
+    expect(field()).toHaveValue(WHOLE);
+    expect(field().selectionStart).toBe(5);
+    expect(blanks).toEqual([]);
+    expect(unsavedDrafts()).toMatchObject([{ kind: 'prompt', threadId: NEW }]);
+  });
+
+  it('is back in the field that is shown when it is refused, and goes again with one press', async () => {
+    const { list, tell, held: calls } = await sendFirst();
+    await list();
+    await act(async () => calls.acp_thread_send![0]!.reject('Agent nie wstał'));
+    await beat();
+    expect(field()).toHaveValue(FIRST);
+    await tell(NEW);
+    expect(field()).toHaveValue(FIRST);
+    await send();
+    await held('acp_thread_send', 2);
+    expect(calls.acp_thread_send![1]!.args).toMatchObject({ prompt: FIRST });
+  });
+
+  it('stands before what was typed once its thread was listed, when it is refused', async () => {
+    const { list, held: calls } = await sendFirst();
+    await list();
+    type(HALF);
+    await act(async () => calls.acp_thread_send![0]!.reject('Agent nie wstał'));
+    await beat();
+    expect(field()).toHaveValue(`${FIRST}\n\n${HALF}`);
+  });
+
+  it('gives nothing to an empty thread of the project that is opened meanwhile', async () => {
+    const { list, tell, accept } = await sendFirst();
+    type(HALF);
+    // It was there before, and is read only now.
+    desktop!.list.push(makeThread('stary-pusty', 'Pusty', { messages: [] }));
+    await tell('stary-pusty');
+    select('stary-pusty');
+    expect(field()).toHaveValue('');
+    await list();
+    await accept(0, NEW);
+    expect(state().activeThreadId).toBe('stary-pusty');
+    expect(field()).toHaveValue('');
+    select(NEW);
+    expect(field()).toHaveValue(HALF);
+  });
+});
+
+describe('a message the built-in AI is answering', () => {
+  it('is sent as far as a quit is concerned', async () => {
+    const { hold } = await start([GARDEN], { agents: false, provider: 'anthropic' });
+    hold('ai_send_message_stream');
+    type(FIRST);
+    await send();
+    await held('ai_send_message_stream');
+    expect(unsavedDrafts()).toEqual([]);
+    expect(sendsOnTheirWay()).toEqual([]);
+    expect(await leaveWindow()).toBe(true);
+  });
+});
+
+describe('what goes into the field besides the keys', () => {
+  it('a suggestion goes below what is written', async () => {
+    await start([makeThread('pusty', 'Pusty', { messages: [] })]);
+    type(HALF);
+    const starter = (await screen.findByTestId('agents-draft-starters')).querySelector('button')!;
+    fireEvent.click(starter);
+    expect(field()).toHaveValue(`${HALF}\n\n${starter.textContent}`);
+  });
+});

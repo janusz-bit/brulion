@@ -86,24 +86,12 @@ import { resolveProjectFileLink } from '@/shell/markdownLinks';
 import { enterSends } from '@/shell/composerEnter';
 import { hasBlockingOverlay, useOverlay } from '@/shell/overlayStack';
 import { useSaveMadeFrom } from '@/shell/PropertiesModal';
+import { isPromptInUse, watchFieldDrafts } from '@/shell/sessionDrafts';
 import {
-  endOutgoingLine,
-  getOutgoingLine,
-  isPromptInUse,
-  passOutgoing,
-  queueOutgoing,
-  startOutgoingLine,
-  takeOutgoing,
-  updatePromptDraft,
-  watchFieldDrafts,
-  withdrawOutgoing,
-  type PromptPlace,
-} from '@/shell/sessionDrafts';
-import {
-  holdQuitFor,
-  isThreadGone,
+  sendPrompt,
   takeStartFieldAlong,
   usePromptDraft,
+  type PromptToSend,
 } from '@/shell/useTypedDrafts';
 import { useFileMentions } from '@/views/m10a/code/useFileMentions';
 import { useAppStore } from '@/store/appStore';
@@ -1310,7 +1298,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
   // With no thread chosen in this list the first one is shown, and stays while others come up; not
   // over a start field that is written in or whose message is on its way: the shell lists the new
   // thread a moment before it says that it is that one's.
-  const startPlace: PromptPlace = { of: 'start', vaultPath, project: activeProjectFilter ?? '' };
+  const startPlace: PromptToSend['place'] = { of: 'start', vaultPath, project: activeProjectFilter ?? '' };
   const isStartInUse = useSyncExternalStore(watchFieldDrafts, () => isPromptInUse(startPlace));
   const shownThreadIdRef = useRef<string | null>(null);
   const threadOf = (id: string | null) => filteredThreads.find((th) => th.id === id);
@@ -1320,7 +1308,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
   shownThreadIdRef.current = activeThread?.id ?? null;
 
   // The composer's text is the open thread's own, and the start field's where there is none.
-  const composerPlace: PromptPlace = activeThread
+  const composerPlace: PromptToSend['place'] = activeThread
     ? { of: 'thread', vaultPath, threadId: activeThread.id }
     : startPlace;
   const { text: draft, setText: setDraft } = usePromptDraft(composerPlace, activeThread?.title);
@@ -1342,6 +1330,8 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     const onInsert = (ev: Event) => {
       const detail = (ev as CustomEvent<{ text?: string; target?: string }>).detail;
       if (!detail?.text || detail.target !== 'chat') return;
+      // (Into one field: the chat beside the view may show the same text.)
+      if (useAppStore.getState().chatSidePaneOpen) return;
       setDraft((prev) => (prev ? `${prev} ${detail.text}` : detail.text ?? ''));
     };
     window.addEventListener('brulion:dictation-insert', onInsert);
@@ -1875,14 +1865,6 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
           : 'queue'
         : deliveryMode;
     const submittedText = draft;
-    const { activeThreadId: openedAtSend } = useAppStore.getState();
-    // The messages of one conversation go one after another, as they were written: one sent while
-    // the agent still starts for the one before it would be refused.
-    const messagesAhead = getOutgoingLine(composerPlace);
-    if (messagesAhead && !activeThread) {
-      return; // (Its thread is only being made: the text waits in the composer.)
-    }
-    setDraft('');
     const resolvedMode: AgentThread['mode'] = activeComposerMode === 'notes' ? 'notes' : 'build';
     const resolvedEnvMode: 'local' | 'worktree' | 'scratch' | 'notes' =
       activeComposerMode === 'notes' ? 'notes' : envMode;
@@ -1902,13 +1884,10 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     const finalNotesAccess = finalMode === 'notes' ? true : effectiveNotesAccess;
     const finalEnvMode: 'local' | 'worktree' | 'scratch' | 'notes' =
       finalMode === 'notes' ? 'notes' : resolvedEnvMode;
-    const deliver = async (
-      delivery: 'send' | 'queue' | 'steer',
-      onThread: (threadId: string) => void,
-    ) => {
+    const deliver: PromptToSend['deliver'] = async (sent, isBehind) => {
+      const delivery = isBehind && effectiveDelivery !== 'steer' ? 'queue' : effectiveDelivery;
       await sendAgentMessage({
-        onThread,
-        openedAtSend,
+        ...sent,
         threadId: activeThread?.id,
         message: submittedText,
         project: finalProject,
@@ -1941,79 +1920,13 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
         });
       }
     };
-    if (messagesAhead) {
-      queueOutgoing(messagesAhead, {
-        text: submittedText,
-        deliver: (onThread) =>
-          deliver(effectiveDelivery === 'steer' ? 'steer' : 'queue', onThread),
-      });
-      return;
-    }
-    const line = startOutgoingLine(composerPlace, activeThread?.title ?? '', {
+    await sendPrompt({
+      place: composerPlace,
       text: submittedText,
-      deliver: (onThread) => deliver(effectiveDelivery, onThread),
+      name: activeThread?.title ?? '',
+      project: finalProject,
+      deliver,
     });
-    const notebook = useAppStore.getState().vaultPath;
-    const threadId = activeThread?.id;
-    const startField = threadId
-      ? null
-      : takeStartFieldAlong(notebook, finalProject, submittedText);
-    // A quit waits until the agent has the message, and asks about it if that takes longer.
-    const settle = holdQuitFor();
-    const onThread = (id: string) => {
-      startField?.onThread(id);
-      takeOutgoing(line);
-      if (line.messages.length === 1) settle();
-    };
-    // Those that did not go come back into the composer, before what was typed since; not into
-    // that of a thread deleted meanwhile.
-    const putBack = async () => {
-      // (In the line until the threads are read, for a quit to ask about them. What is sent
-      // meanwhile stands behind them and goes on, unless its notebook is not open any more.)
-      const failed = line.messages.length;
-      const isGone = threadId !== undefined && (await isThreadGone(notebook, threadId));
-      const isLeft = useAppStore.getState().vaultPath !== notebook;
-      const back = withdrawOutgoing(line, isLeft ? line.messages.length : failed).map(
-        (message) => message.text,
-      );
-      if (isGone || line.isDropped) return;
-      updatePromptDraft(composerPlace, (now) => ({
-        text: [...back, now.text].filter((text) => text.trim()).join('\n\n'),
-        // (The thread may have been renamed since the message was written.)
-        name: line.name,
-      }));
-    };
-    try {
-      // (Nothing more goes to a thread that was deleted: it would be made anew.)
-      for (
-        let next = line.messages[0];
-        next && !line.isDropped;
-        next = line.messages[0]
-      ) {
-        try {
-          await next.deliver(onThread);
-          passOutgoing(line);
-          const { activeAiStream: answering, vaultPath } = useAppStore.getState();
-          // (The built-in AI has no line: it takes the next message once it is done.)
-          const builtInAiAnswers =
-            answering?.threadId === (threadId ?? '') && !answering.acpSessionId;
-          if (line.messages.length > 0 && (builtInAiAnswers || vaultPath !== notebook)) {
-            await putBack();
-          }
-        } catch (err) {
-          await putBack();
-          pushToast({
-            id: `agents-send-err-${Date.now()}`,
-            message: err instanceof Error ? err.message : String(err),
-            tone: 'danger',
-          });
-        }
-      }
-    } finally {
-      startField?.stop();
-      endOutgoingLine(line);
-      settle();
-    }
   };
 
   const handleSend = async (event: FormEvent) => {
@@ -2023,12 +1936,10 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
 
   /** A new thread with nothing said in it, which takes what stands in the start field. */
   const startThread = async (params: Parameters<typeof sendAgentMessage>[0]) => {
-    const startField = takeStartFieldAlong(vaultPath, params.project ?? '', params.message ?? '');
-    try {
-      await sendAgentMessage({ ...params, onThread: startField.onThread });
-    } finally {
-      startField.stop();
-    }
+    await sendAgentMessage({
+      ...params,
+      onThread: takeStartFieldAlong(vaultPath, params.project ?? '', activeProjectFilter ?? ''),
+    });
   };
 
   const startNewThread = async () => {

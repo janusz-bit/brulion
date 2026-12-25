@@ -83,7 +83,7 @@ The AI **searches and reads the whole notebook** by itself — pages, the journa
 
 **Who answers a new conversation.** The AI assistant, unless you choose another: **Settings → AI → New conversations answered by** — an AI agent of yours (Claude Code, Codex …) or an extension's chat partner. It also answers prompt links that name nobody and comes first for a new scheduled conversation; each conversation can still be given to another with its **Answers: …** chip. One not set up on this device: the assistant answers until it is.
 
-**Enter** sends the message and Shift+Enter starts a new line; on the phone Enter starts a new line and the button sends. What you have not sent in **Agents** stays with its conversation while Brulion runs, also when you look at something else; on your computer, quitting asks first.
+**Enter** sends the message and Shift+Enter starts a new line; on the phone Enter starts a new line and the button sends. What you have not sent stays with its conversation while Brulion runs, also when you look at something else or close the side panel; on your computer, quitting asks first.
 
 **Write on while it answers.** A message you send meanwhile waits under the answer and goes by itself when the answer is written — several go one after another. **Send now** (or Ctrl+Enter) stops the answer and asks that one first; **Edit** puts it back in the field, **×** takes it away. When you stop an answer the waiting messages stay, with **Resume**. **Up** in an empty field brings back your earlier questions. Type **@** and the start of a page's name (or `[[`) to name a page: tap it among the suggestions (or press Tab) — an AI agent of your own gets the pages you name with your message.
 

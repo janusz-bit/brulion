@@ -532,8 +532,9 @@ interface StartAcpTurnStreamParams {
   knownMessageIds: ReadonlySet<string>;
   /** The notebook the thread is in: the one open at the send. */
   notebook: string;
-  /** The thread open when the message was written: only over that one its own thread is opened. */
+  /** The thread open when the message was written (`openedThread`). */
   openedAtSend: string | null;
+  onThread?: (threadId: string) => void;
   fallbackThreadId?: string;
   effectiveProject?: string;
   effectiveMode?: AgentMode;
@@ -547,12 +548,26 @@ interface StartAcpTurnStreamParams {
   bindSubscription: (targetSessionId: string, onEvent: (ev: AcpEventDto) => void) => void;
 }
 
+/**
+ * Opens the thread of a message, or one just made, unless another thread or notebook was opened since
+ * the message was written: that one may be written to.
+ */
+function openedThread(
+  state: Pick<AppState, 'vaultPath' | 'activeThreadId'>,
+  sent: { notebook: string; openedAtSend: string | null },
+  threadId: string,
+): Partial<Pick<AppState, 'activeThreadId'>> {
+  return state.vaultPath === sent.notebook && state.activeThreadId === sent.openedAtSend
+    ? { activeThreadId: threadId }
+    : {};
+}
+
 function workingThreadsCount(threads: readonly AgentThread[]): number {
   return threads.filter((th) => th.state === 'working').length;
 }
 
-/** Answers the thread of the turn; `null` where another notebook was opened meanwhile. */
-async function startAcpTurnStream(params: StartAcpTurnStreamParams): Promise<string | null> {
+/** Shows the turn in its thread; nothing where another notebook was opened meanwhile. */
+async function startAcpTurnStream(params: StartAcpTurnStreamParams): Promise<void> {
   const {
     get,
     set,
@@ -560,7 +575,6 @@ async function startAcpTurnStream(params: StartAcpTurnStreamParams): Promise<str
     trimmedMessage,
     knownMessageIds,
     notebook,
-    openedAtSend,
     fallbackThreadId,
     effectiveProject,
     effectiveMode,
@@ -598,7 +612,7 @@ async function startAcpTurnStream(params: StartAcpTurnStreamParams): Promise<str
   if (get().vaultPath !== notebook) {
     // (Another one was opened meanwhile: the shell keeps the thread of its own.)
     unsubAcp();
-    return null;
+    return;
   }
   const listAfterSend = listRead && listTicket.take() ? listRead : null;
   const baseThreads = listAfterSend ? listAfterSend.threads : get().agentThreads;
@@ -685,8 +699,7 @@ async function startAcpTurnStream(params: StartAcpTurnStreamParams): Promise<str
   }
 
   set({
-    // (One opened while the agent was starting stays: it may be written to.)
-    ...(get().activeThreadId === openedAtSend ? { activeThreadId: targetThreadId } : {}),
+    ...openedThread(get(), params, targetThreadId),
     agentThreads: nextThreads,
     acpSetupNotice: null,
     ...(listAfterSend
@@ -714,6 +727,8 @@ async function startAcpTurnStream(params: StartAcpTurnStreamParams): Promise<str
       startedAtMs,
     },
   });
+  // (At once: what was typed on meanwhile is in the thread's field before that is drawn.)
+  params.onThread?.(targetThreadId);
 
   let settled = false;
   let sawTurnActivity = false;
@@ -1033,7 +1048,6 @@ async function startAcpTurnStream(params: StartAcpTurnStreamParams): Promise<str
       });
     }, 1500);
   }
-  return targetThreadId;
 }
 
 export interface AiReportTarget {
@@ -7675,7 +7689,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         }
 
         if (acpRouted.routed && acpRouted.sessionId) {
-          const streamedThreadId = await startAcpTurnStream({
+          await startAcpTurnStream({
             get,
             set,
             acpRouted: { ...acpRouted, sessionId: acpRouted.sessionId },
@@ -7683,6 +7697,7 @@ export const useAppStore = create<AppState>((set, get) => ({
             knownMessageIds: new Set(existingThread?.messages.map((msg) => msg.id)),
             notebook,
             openedAtSend,
+            onThread: params.onThread,
             fallbackThreadId: params.threadId,
             effectiveProject,
             effectiveMode,
@@ -7698,7 +7713,6 @@ export const useAppStore = create<AppState>((set, get) => ({
               onAcpEvent = handler;
             },
           });
-          if (streamedThreadId) params.onThread?.(streamedThreadId);
           return;
         }
 
@@ -7793,7 +7807,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         }
 
         set({
-          ...(get().activeThreadId === openedAtSend ? { activeThreadId: targetThreadId } : {}),
+          ...openedThread(get(), { notebook, openedAtSend }, targetThreadId),
           agentThreads: workingThreads,
           runningAgentsCount: workingThreads.filter((th) => th.state === 'working').length,
         });
@@ -8149,7 +8163,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const list = await client.call('agents.list', {}).catch(() => null);
     if (list && ticket.take()) {
       set({
-        activeThreadId: res.thread.id,
+        ...openedThread(get(), { notebook, openedAtSend }, res.thread.id),
         agentThreads: list.threads,
         agentDevices: list.devices,
         waitingAgentsCount: list.waitingCount,
@@ -8157,7 +8171,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       });
     } else {
       set((state) => ({
-        activeThreadId: res.thread.id,
+        ...openedThread(state, { notebook, openedAtSend }, res.thread.id),
         agentThreads: state.agentThreads.some((th) => th.id === res.thread.id)
           ? state.agentThreads.map((th) => (th.id === res.thread.id ? res.thread : th))
           : [res.thread, ...state.agentThreads],

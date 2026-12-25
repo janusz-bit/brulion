@@ -454,6 +454,7 @@ interface RemoteTerminalDockProps {
   worktree: string;
   compact: boolean;
   onCloseDock: () => void;
+  onNotify: RemoteThreadCanvasProps['onNotify'];
 }
 
 function formatRemoteTerminalError(
@@ -491,6 +492,7 @@ function RemoteTerminalDock({
   worktree,
   compact,
   onCloseDock,
+  onNotify,
 }: RemoteTerminalDockProps) {
   const { t } = useI18n();
   const [termState, setTermState] = useState<DockTerminalState>('starting');
@@ -501,10 +503,13 @@ function RemoteTerminalDock({
   const [errorCode, setErrorCode] = useState<string | undefined>(undefined);
   const [maximized, setMaximized] = useState(false);
   // What is typed on the command line waits for the terminal of the same folder.
-  const { text: commandDraft, setText: setCommandDraft } = usePromptDraft(
-    { of: 'remoteTerminal', deviceId: host.deviceId, project, worktree: worktree ?? '' },
-    host.name,
-  );
+  const commandPlace: PromptPlace = {
+    of: 'remoteTerminal',
+    deviceId: host.deviceId,
+    project,
+    worktree: worktree ?? '',
+  };
+  const { text: commandDraft, setText: setCommandDraft } = usePromptDraft(commandPlace, host.name);
 
   const sessionIdRef = useRef<string | null>(null);
   const sessionOpenings = useLatestWins();
@@ -743,8 +748,15 @@ function RemoteTerminalDock({
     try {
       await sendRemoteInput(sid, { data: `${cmd}\r` });
     } catch {
-      // (Not over the next command, typed since.)
-      setCommandDraft((now) => now || cmd);
+      if (getPromptDraft(commandPlace).text === '') {
+        setCommandDraft(cmd);
+        return;
+      }
+      // (The next command is being typed there: this one is told of instead.)
+      onNotify(
+        t('agentsRemoteTerminalCommandNotSent', { command: cmd, device: host.name }),
+        'danger',
+      );
     }
   };
 
@@ -2480,6 +2492,7 @@ export function RemoteThreadCanvas({
               worktree={worktree}
               compact={compact}
               onCloseDock={() => setTerminalOpen(false)}
+              onNotify={onNotify}
             />
           ) : null}
         </div>

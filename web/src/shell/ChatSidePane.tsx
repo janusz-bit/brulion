@@ -9,7 +9,6 @@ import {
   X,
 } from 'lucide-react';
 import {
-  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -29,6 +28,7 @@ import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
 import { ChatMarkdownBody } from '@/shell/ChatMarkdownBody';
 import { enterSends } from '@/shell/composerEnter';
 import { useSaveMadeFrom } from '@/shell/PropertiesModal';
+import { sendPrompt, usePromptDraft, type PromptToSend } from '@/shell/useTypedDrafts';
 import { isAiConfigConfigured, useAppStore } from '@/store/appStore';
 import {
   ChatChanges,
@@ -47,6 +47,7 @@ export function ChatSidePane({ compact = false }: { compact?: boolean }) {
   const activeDestination = useAppStore((s) => s.activeDestination);
   const threads = useAppStore((s) => s.agentThreads);
   const activeThreadId = useAppStore((s) => s.activeThreadId);
+  const vaultPath = useAppStore((s) => s.vaultPath);
   const activeAiStream = useAppStore((s) => s.activeAiStream);
   const aiConfig = useAppStore((s) => s.aiConfig);
   const aiConfigLoading = useAppStore((s) => s.aiConfigLoading);
@@ -67,8 +68,8 @@ export function ChatSidePane({ compact = false }: { compact?: boolean }) {
 
   const [paneWidth, setPaneWidth] = useState(380);
   const [dragging, setDragging] = useState(false);
+  /** The thread chosen in the pane: none (`null`: the one open in Agents) or a new one (''). */
   const [paneThreadId, setPaneThreadId] = useState<string | null>(null);
-  const [draft, setDraft] = useState('');
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const logRef = useRef<HTMLDivElement | null>(null);
@@ -77,6 +78,12 @@ export function ChatSidePane({ compact = false }: { compact?: boolean }) {
     const id = paneThreadId ?? activeThreadId;
     return id ? threads.find((th) => th.id === id) ?? null : null;
   }, [paneThreadId, activeThreadId, threads]);
+
+  // The text is that of the same field in Agents: the thread's own, or the start field's.
+  const place: PromptToSend['place'] = currentThread
+    ? { of: 'thread', vaultPath, threadId: currentThread.id }
+    : { of: 'start', vaultPath, project: '' };
+  const { text: draft, setText: setDraft } = usePromptDraft(place, currentThread?.title);
 
   const isStreamingThis =
     Boolean(activeAiStream) &&
@@ -123,7 +130,7 @@ export function ChatSidePane({ compact = false }: { compact?: boolean }) {
     };
     window.addEventListener('brulion:dictation-insert', onInsert);
     return () => window.removeEventListener('brulion:dictation-insert', onInsert);
-  }, [open]);
+  }, [open, setDraft]);
 
   const handleResizePointerDown = (e: React.PointerEvent) => {
     e.preventDefault();
@@ -159,24 +166,33 @@ export function ChatSidePane({ compact = false }: { compact?: boolean }) {
     }
   };
 
-  const handleSend = useCallback(
-    async (e?: FormEvent) => {
-      e?.preventDefault();
-      if (isStreamingThis) return;
-      const text = draft.trim();
-      if (!text) return;
-      setDraft('');
-      await sendAgentMessage({
-        ...(paneThreadId ? { threadId: paneThreadId } : {}),
-        message: text,
-        project: contextLabel,
-        mode: 'notes',
-        // (Not the open one by then: another may have been opened in Agents.)
-        onThread: setPaneThreadId,
-      });
-    },
-    [isStreamingThis, draft, sendAgentMessage, paneThreadId, contextLabel],
-  );
+  const handleSend = async (e?: FormEvent) => {
+    e?.preventDefault();
+    if (isStreamingThis || !draft.trim()) return;
+    // The message goes to the thread that is shown, which stays what it is; a new one is filed
+    // under what is open beside it.
+    const { project, mode } = currentThread ?? { project: contextLabel, mode: 'notes' as const };
+    await sendPrompt({
+      place,
+      text: draft,
+      name: currentThread?.title ?? '',
+      project,
+      deliver: (sent, isBehind) =>
+        sendAgentMessage({
+          ...sent,
+          threadId: currentThread?.id,
+          message: draft,
+          project,
+          mode,
+          ...(isBehind ? { deliveryMode: 'queue' } : {}),
+          onThread: (id) => {
+            sent.onThread?.(id);
+            // (Unless another was chosen in the pane since.)
+            setPaneThreadId((now) => (now === paneThreadId ? id : now));
+          },
+        }),
+    });
+  };
 
   const handleKeyDown = (e: KeyboardEvent) => {
     // Escape inside an IME composition cancels the composition, not the pane.
@@ -281,7 +297,7 @@ export function ChatSidePane({ compact = false }: { compact?: boolean }) {
             aria-label={t('aiChatPaneNew')}
             title={t('aiChatPaneNew')}
             data-testid="chat-pane-new"
-            onClick={() => setPaneThreadId(`chat-${Date.now()}`)}
+            onClick={() => setPaneThreadId('')}
           >
             <Plus size={16} />
           </button>

@@ -2152,6 +2152,7 @@ export const pl = {
   agentsRemoteTerminalInputPlaceholder: 'Uruchom polecenie na {device}…',
   agentsRemoteTerminalSendBtn: 'Wyślij',
   agentsRemoteTerminalScreenAria: 'Zdalny terminal na {device} ({project})',
+  agentsRemoteTerminalCommandNotSent: 'Nie udało się wysłać „{command}” do terminala na urządzeniu {device}.',
   agentsRemoteTerminalStatusConnected: 'Na żywo',
   agentsRemoteCancelBtn: 'Anuluj',
   agentsRemoteProjectTag: 'na {device}',

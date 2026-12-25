@@ -1,19 +1,25 @@
 // The fields whose text outlives their view: a message to an agent and a new task. What they hold is
 // in `sessionDrafts`; behind the app's lock they show nothing of it.
 import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
-import type { AgentThread } from '@/rpc';
-import { useAppStore } from '@/store/appStore';
+import { useAppStore, type AppState } from '@/store/appStore';
 import type { ComposerPicture } from '@/views/remotePictures';
 import {
+  endOutgoingLine,
   forgetNewTaskDraft,
   getNewTaskDraft,
+  getOutgoingLine,
   getPromptDraft,
   isPromptOnItsWay,
   movePromptDraft,
+  passOutgoing,
   promptKey,
+  queueOutgoing,
+  startOutgoingLine,
+  takeOutgoing,
   updateNewTaskDraft,
   updatePromptDraft,
   watchFieldDrafts,
+  withdrawOutgoing,
   type NewTaskDraft,
   type PromptPlace,
 } from './sessionDrafts';
@@ -78,28 +84,16 @@ export function holdQuitFor({ inNotebook = false } = {}): () => void {
 }
 
 /**
- * For a thread that is about to be made for `project`, with `message` as its first one (empty: with
- * none). Once it is there it takes what stands in the start field of that project, and in that of
- * all projects where no filter is on now. Each start waits for a thread of its own: it is on the
- * screen, of that project and with no other message, before the call knows its id (the typing goes
- * on there), and `onThread` says which it was where that did not show it. `stop` ends the wait.
+ * For a thread that is about to be made for `project` from the start field of `from` (empty: that of
+ * all projects). What stands in that field, and in the project's own, goes into the thread once its
+ * id is known: the function this answers takes it there.
  */
-export function takeStartFieldAlong(vaultPath: string, project: string, message: string) {
-  const { agentThreads, activeProjectFilter } = useAppStore.getState();
-  const known = new Set(agentThreads.map((th) => th.id));
-  const starts = activeProjectFilter === null ? [project, ''] : [project];
-  let isTaken = false;
-  const threadOf = (threadId: string) =>
-    useAppStore.getState().agentThreads.find((th) => th.id === threadId);
-  // (Another one may come up meanwhile: from the command line, another device or window.)
-  const isOwn = (thread: AgentThread) =>
-    thread.project === project &&
-    thread.messages.every(({ role, text }) => role !== 'user' || text.trim() === message.trim());
-  const onThread = (threadId: string) => {
-    const thread = threadOf(threadId);
-    if (isTaken || useAppStore.getState().vaultPath !== vaultPath || !thread) return;
-    isTaken = true;
-    stop();
+export function takeStartFieldAlong(vaultPath: string, project: string, from: string) {
+  const starts = from === '' ? [project, ''] : [project];
+  return (threadId: string) => {
+    const { vaultPath: open, agentThreads } = useAppStore.getState();
+    const thread = agentThreads.find((th) => th.id === threadId);
+    if (open !== vaultPath || !thread) return;
     for (const start of starts) {
       movePromptDraft(
         { of: 'start', vaultPath, project: start },
@@ -108,19 +102,13 @@ export function takeStartFieldAlong(vaultPath: string, project: string, message:
       );
     }
   };
-  const stop = useAppStore.subscribe(({ activeThreadId }) => {
-    if (!activeThreadId || known.has(activeThreadId)) return;
-    const thread = threadOf(activeThreadId);
-    if (thread && isOwn(thread)) onThread(activeThreadId);
-  });
-  return { onThread, stop };
 }
 
 /**
  * Whether the thread of the notebook `vaultPath` is no more, for a text that would go back into its
  * field. `false` where that cannot be told: a text kept for nothing is better than one dropped.
  */
-export async function isThreadGone(vaultPath: string, threadId: string): Promise<boolean> {
+async function isThreadGone(vaultPath: string, threadId: string): Promise<boolean> {
   const { client } = useAppStore.getState();
   const isThere = (threads: { id: string }[]) => threads.some((th) => th.id === threadId);
   const isOpen = () => useAppStore.getState().vaultPath === vaultPath;
@@ -130,6 +118,97 @@ export async function isThreadGone(vaultPath: string, threadId: string): Promise
     return isOpen() && !isThere(threads);
   } catch {
     return false;
+  }
+}
+
+/** A message written in the composer at `place`, in Agents or in the chat beside the page. */
+export interface PromptToSend {
+  place: Extract<PromptPlace, { of: 'thread' | 'start' }>;
+  text: string;
+  /** What its thread is called ('' for one that is only made with it). */
+  name: string;
+  /** What a thread made with it is filed under. */
+  project: string;
+  /** With what the store wants to know of the send. `isBehind`: others of the conversation went first. */
+  deliver: (
+    sent: Pick<Parameters<AppState['sendAgentMessage']>[0], 'onThread' | 'openedAtSend'>,
+    isBehind: boolean,
+  ) => Promise<void>;
+}
+
+/**
+ * Sends the message, and answers when it and those written after it are delivered. The messages of
+ * one conversation go one after another, as they were written: one sent while the agent still starts
+ * for the one before it would be refused. What did not go comes back into its composer.
+ */
+export async function sendPrompt(message: PromptToSend): Promise<void> {
+  const { place, text, name, project } = message;
+  const { vaultPath: notebook } = place;
+  const { activeThreadId: openedAtSend } = useAppStore.getState();
+  const ahead = getOutgoingLine(place);
+  // (Its thread is only being made: the text waits in the composer.)
+  if (ahead && place.of === 'start') return;
+  updatePromptDraft(place, () => ({ text: '' }));
+  if (ahead) {
+    queueOutgoing(ahead, { text, deliver: (onThread) => message.deliver({ onThread, openedAtSend }, true) });
+    return;
+  }
+  const line = startOutgoingLine(place, name, {
+    text,
+    deliver: (onThread) => message.deliver({ onThread, openedAtSend }, false),
+  });
+  const takeAlong =
+    place.of === 'start' ? takeStartFieldAlong(notebook, project, place.project) : null;
+  // A quit waits until the agent has the message, and asks about it if that takes longer.
+  const settle = holdQuitFor();
+  const onThread = (id: string) => {
+    takeAlong?.(id);
+    takeOutgoing(line);
+    if (line.messages.length === 1) settle();
+  };
+  // Those that did not go come back into the composer, before what was typed since; not into that
+  // of a thread deleted meanwhile.
+  const putBack = async () => {
+    // (In the line until the threads are read, for a quit to ask about them. What is sent meanwhile
+    // stands behind them and goes on, unless its notebook is not open any more.)
+    const failed = line.messages.length;
+    const isGone = place.of === 'thread' && (await isThreadGone(notebook, place.threadId));
+    const isLeft = useAppStore.getState().vaultPath !== notebook;
+    const back = withdrawOutgoing(line, isLeft ? line.messages.length : failed);
+    if (isGone || line.isDropped) return;
+    updatePromptDraft(place, (now) => ({
+      text: [...back.map((one) => one.text), now.text].filter((one) => one.trim()).join('\n\n'),
+      // (The thread may have been renamed since the message was written.)
+      name: line.name,
+    }));
+  };
+  try {
+    // (Nothing more goes to a thread that was deleted: it would be made anew.)
+    for (let next = line.messages[0]; next && !line.isDropped; next = line.messages[0]) {
+      try {
+        await next.deliver(onThread);
+        passOutgoing(line);
+        const { activeAiStream: answering, vaultPath } = useAppStore.getState();
+        // (The built-in AI has no line: it takes the next message once it is done.)
+        const builtInAiAnswers =
+          place.of === 'thread' &&
+          answering?.threadId === place.threadId &&
+          !answering.acpSessionId;
+        if (line.messages.length > 0 && (builtInAiAnswers || vaultPath !== notebook)) {
+          await putBack();
+        }
+      } catch (err) {
+        await putBack();
+        useAppStore.getState().pushToast({
+          id: `agents-send-err-${Date.now()}`,
+          message: err instanceof Error ? err.message : String(err),
+          tone: 'danger',
+        });
+      }
+    }
+  } finally {
+    endOutgoingLine(line);
+    settle();
   }
 }
 

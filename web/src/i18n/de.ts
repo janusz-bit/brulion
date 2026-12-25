@@ -2127,6 +2127,7 @@ export const de: TranslationDict = {
   agentsRemoteTerminalInputPlaceholder: 'Befehl auf {device} ausführen…',
   agentsRemoteTerminalSendBtn: 'Senden',
   agentsRemoteTerminalScreenAria: 'Remote-Terminal auf {device} ({project})',
+  agentsRemoteTerminalCommandNotSent: '„{command}“ konnte nicht an das Terminal auf {device} gesendet werden.',
   agentsRemoteTerminalStatusConnected: 'Aktiv',
   agentsRemoteCancelBtn: 'Abbrechen',
   agentsRemoteProjectTag: 'auf {device}',
