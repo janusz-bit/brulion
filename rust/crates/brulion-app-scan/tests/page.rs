@@ -165,24 +165,82 @@ fn black_and_white_has_ink_and_paper_only_at_any_brightness_and_contrast() {
         };
         Pixels::of(&render_page(&photo, &settings).expect("page"))
     };
-    for (brightness, contrast) in [(0, 0), (-30, 0), (30, 0), (0, -30), (0, 50)] {
+    for (brightness, contrast) in [
+        (0, 0),
+        (-50, 0),
+        (50, 0),
+        (0, -50),
+        (0, 50),
+        (-50, -50),
+        (50, 50),
+        (-100, -100),
+        (100, 100),
+    ] {
+        let label = format!("brightness {brightness}, contrast {contrast}");
         let pixels = page(brightness, contrast);
         let between = pixels.rgb.iter().filter(|v| (80..176).contains(*v)).count();
         // (A JPEG rings a little around an edge.)
         assert!(
             between * 100 < pixels.rgb.len(),
-            "brightness {brightness}, contrast {contrast}: {between} of {}",
-            pixels.rgb.len()
+            "{label}: {between} between"
+        );
+        // Neither all ink nor all paper.
+        for (x, y) in NEAR_CORNERS {
+            assert!(pixels.at(x, y)[0] > 235, "{label}: the paper at {x},{y}");
+        }
+        assert!(
+            pixels.at(20.0 / 210.0, 20.0 / 297.0)[0] < 60,
+            "{label}: a mark"
         );
     }
     assert!(
-        page(40, 0).mean() > page(0, 0).mean(),
+        page(40, 0).mean() > page(-40, 0).mean(),
         "a lighter page has less ink"
     );
-    assert!(
-        page(0, 0).mean() > page(-40, 0).mean(),
-        "a darker page has more"
-    );
+}
+
+/// A sheet in a light that falls off by a third, with the grain of a camera (`grain` levels up and
+/// down), a few lines of ink of the lightness `ink` on it: well under a percent of the page.
+fn sparse_sheet(grain: i32, ink: f64) -> Vec<u8> {
+    let (width, height) = (900, 1200);
+    let mut photo = Rgb::filled(width, height, 0);
+    let mut seed = 7u32;
+    for y in 0..height {
+        for x in 0..width {
+            let light = 235.0 * (1.0 - 0.33 * f64::from(x) / f64::from(width));
+            let written = (200..=209).contains(&(y % 400)) && y < 400 && (100..400).contains(&x);
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let noise = (seed >> 16) as i32 % (2 * grain + 1) - grain;
+            let v = (light * if written { ink } else { 1.0 }) as i32 + noise;
+            photo.set(x, y, rgb(v, v, v));
+        }
+    }
+    jpeg_of(&photo)
+}
+
+#[test]
+fn a_page_with_hardly_any_ink_keeps_its_paper_white() {
+    for grain in [1, 3, 8] {
+        for (name, ink) in [("a pen", 0.2), ("a pencil", 0.62)] {
+            let photo = sparse_sheet(grain, ink);
+            for look in [PageLook::Document, PageLook::BlackWhite] {
+                let label = format!("{look:?}, {name}, grain {grain}");
+                let settings = PageSettings {
+                    corners: None,
+                    look,
+                    ..AS_IT_IS
+                };
+                let page = Pixels::of(&render_page(&photo, &settings).expect("page"));
+                let written = page.at(250.0 / 900.0, 205.0 / 1200.0)[0];
+                assert!(written < 130, "{label}: the ink is {written}");
+                let dark = page.rgb.iter().filter(|v| **v < 160).count() as f64;
+                let share = dark / page.rgb.len() as f64;
+                // The ink is 0.28 % of the page.
+                assert!(share < 0.005, "{label}: {:.1} % is dark", share * 100.0);
+                assert!(page.mean() > 225.0, "{label}: the page is {}", page.mean());
+            }
+        }
+    }
 }
 
 /// The numbers are CSS's: `brightness(b) contrast(c)`, for the look "color" after `saturate(118%)`,

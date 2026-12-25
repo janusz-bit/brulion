@@ -1793,8 +1793,8 @@ e2e('a scan of large photos is saved straightened, in its look and in order', as
 
   const file = `${(await app.rpc('vault.status')).path}/assets/Umowa żółć.pdf`;
   await app.disconnect();
+  const files = await resolvePrivateShell(adb, path.posix.dirname(file));
   try {
-    const files = await resolvePrivateShell(adb, path.posix.dirname(file));
     const pages = jpegsInPdf(Buffer.from(await files.run(`base64 ${shellQuote(file)}`), 'base64')).map(grayBlocks);
     assert.equal(pages.length, 2);
     // The mark tells which page is which; were the desk still there, it would be dark at its edge.
@@ -1810,8 +1810,9 @@ e2e('a scan of large photos is saved straightened, in its look and in order', as
       const stray = dark.filter(([atX, atY]) => Math.hypot(atX - x, atY - y) > 0.08);
       assert.deepEqual(stray, [], `only the mark at ${x},${y} is dark`);
     }
-    await files.run(`rm ${shellQuote(file)}`);
   } finally {
+    await files.run(`rm ${shellQuote(file)}`).catch(() => {});
+    await files.cleanup();
     await app.forceStop().catch(() => {});
   }
 });

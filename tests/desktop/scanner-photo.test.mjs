@@ -284,7 +284,7 @@ test('a coloured sheet lying askew is saved straightened, in black and white, be
     for (let x = 0; x < width; x += 1) {
       if (!inside(x, y, 0)) continue;
       // Yellow paper with a dark red mark near its top left corner.
-      const mark = Math.hypot(x - 340, y - 290) < 50;
+      const mark = Math.hypot(x - 340, y - 290) < 28; // (under a percent of the sheet)
       rgba.set(mark ? [120, 10, 10] : [238, 214, 120], (y * width + x) * 4);
     }
   }

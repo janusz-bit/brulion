@@ -876,6 +876,8 @@ describe('ScanView page previews', () => {
     saveKey();
     await waitFor(() => expect(shell.save).toHaveBeenCalled());
     saveKey();
+    // (Prevented all the same: the browser would save its own page.)
+    expect(saveKey()).toBe(false);
     // The stage and its tools rest: a change now would not be in the PDF.
     expect(screen.getByTestId('scan-photo').closest('[inert]')).not.toBeNull();
     expect(screen.getByTestId('scan-title-input')).toHaveAttribute('readonly');
@@ -966,7 +968,7 @@ describe('ScanView page previews', () => {
     expect(place()).toEqual([x, y]);
   });
 
-  it('a step that throws does not stop the previews of the pages after it', async () => {
+  it('a preview that fails does not stop those of the pages after it', async () => {
     shell.process.mockImplementationOnce(() => {
       throw new Error('jednorazowa awaria');
     });
@@ -974,5 +976,119 @@ describe('ScanView page previews', () => {
     importFiles(photo('1.jpg', 'a'), photo('2.jpg', 'b'));
     await count(2);
     await waitFor(() => expect(thumbs().filter((src) => src === UPRIGHT)).toHaveLength(1));
+  });
+
+  const FOUND = [[0.2, 0.2], [0.8, 0.2], [0.8, 0.8], [0.2, 0.8]].map(([x, y]) => ({ x: x!, y: y! }));
+
+  it('saved at once, every page still has its corners looked for first', async () => {
+    inShell();
+    shell.detect.mockResolvedValue({ detected: true, corners: FOUND });
+    openScanner('pl', 'android');
+    importFiles(photo('1.jpg', 'a'), photo('2.jpg', 'b'), photo('3.jpg', 'c'));
+    await waitFor(() => expect(screen.getByTestId('scan-save-btn')).toBeEnabled());
+    save();
+    await waitFor(() => expect(useAppStore.getState().scanViewOpen).toBe(false));
+    expect(shell.detect).toHaveBeenCalledTimes(3);
+    // 1800×2400 of each photo, not the 2640×3520 of the corners a page starts with.
+    expect(savedPages()).toEqual(Array(3).fill('page:1800x2400:color:0'));
+    expect(mostAtOnce).toBe(1);
+  });
+
+  it('a photo that is still being read is saved with the others, and asked about before closing', async () => {
+    inShell();
+    const originalRead = FileReader.prototype.readAsDataURL;
+    let release = () => {};
+    const read = vi.spyOn(FileReader.prototype, 'readAsDataURL').mockImplementation(function (this: FileReader, blob: Blob) {
+      if ((blob as File).name === 'z chmury.jpg') release = () => originalRead.call(this, blob);
+      else originalRead.call(this, blob);
+    });
+    openScanner('pl', 'android');
+    importFiles(photo('z chmury.jpg', 'x'));
+    fireEvent.click(screen.getByTestId('scan-close-btn'));
+    expect(screen.getByTestId('scan-discard-confirm')).toHaveTextContent('(1)');
+    fireEvent.click(screen.getByText('Skanuj dalej'));
+    await flush();
+    release();
+    await count(1);
+    importFiles(photo('2.jpg', 'b'), photo('z chmury.jpg', 'y'));
+    await count(2);
+    save();
+    await flush();
+    expect(shell.save).not.toHaveBeenCalled();
+    release();
+    await waitFor(() => expect(useAppStore.getState().scanViewOpen).toBe(false));
+    expect(savedPages()).toHaveLength(3);
+    read.mockRestore();
+  });
+
+  it('a scan is saved once, though the lists cannot be read again', async () => {
+    inShell();
+    useAppStore.setState({ loadAttachments: async () => Promise.reject(new Error('brak dostępu')) });
+    openScanner('pl', 'android');
+    await importOne();
+    save();
+    await waitFor(() => expect(useAppStore.getState().scanViewOpen).toBe(false));
+    expect(toasts()).toEqual(['Zapisano assets/Skan żółty.pdf']);
+  });
+
+  it('a drag ends when another page comes to the stage', async () => {
+    openScanner('pl', 'android');
+    await importOne('pierwsza.jpg');
+    await settled();
+    const pointer = (el: Element, type: string, pointerId: number, x = 0, y = 0) =>
+      fireEvent(el, Object.assign(new MouseEvent(type, { bubbles: true, clientX: x, clientY: y }), { pointerId }));
+    const frame = () => {
+      const el = screen.getByTestId('scan-photo').parentElement!;
+      el.getBoundingClientRect = () => ({ left: 0, top: 0, width: 100, height: 100 }) as DOMRect;
+      return el;
+    };
+    pointer(screen.getByTestId('scan-handle-tl'), 'pointerdown', 1);
+    pointer(frame(), 'pointermove', 1, 20, 20);
+    importFiles(photo('druga.jpg', 'd'));
+    await count(2);
+    pointer(frame(), 'pointermove', 1, 30, 30);
+    expect(screen.getByTestId('scan-handle-tl').style.left).toBe('6%');
+    expect(screen.queryByTestId('scan-loupe')).not.toBeInTheDocument();
+    // And the next touch moves a corner again.
+    pointer(screen.getByTestId('scan-handle-tl'), 'pointerdown', 2);
+    pointer(frame(), 'pointermove', 2, 10, 10);
+    expect(screen.getByTestId('scan-handle-tl').style.left).toBe('10%');
+  });
+
+  it('a page deleted beside the one on the stage takes no other away', async () => {
+    openScanner('pl', 'android');
+    await importOne('pierwsza.jpg');
+    keep();
+    fireEvent.click(screen.getByTestId('scan-thumb-btn-0'));
+    importFiles(photo('druga.jpg', 'd'));
+    await count(2);
+    fireEvent.click(screen.getByTestId('scan-thumb-delete-0'));
+    await count(1);
+    expect(atob(screen.getByTestId('scan-photo').getAttribute('src')!.split(',')[1]!)).toBe('d');
+  });
+
+  it('"Undo" of a deleted page goes with its scanner', async () => {
+    openScanner('pl', 'android');
+    await importOne();
+    keep();
+    fireEvent.click(screen.getByTestId('scan-thumb-delete-0'));
+    expect(toasts()).toEqual(['Usunięto stronę']);
+    fireEvent.click(screen.getByTestId('scan-close-btn'));
+    expect(useAppStore.getState().scanViewOpen).toBe(false);
+    expect(toasts()).toEqual([]);
+  });
+
+  it('the focus comes back to where it was when a save failed', async () => {
+    inShell();
+    shell.save.mockRejectedValue(new Error('dysk pełny'));
+    openScanner('pl', 'android');
+    await importOne();
+    await settled();
+    const handle = screen.getByTestId('scan-handle-tl');
+    handle.focus();
+    fireEvent.keyDown(handle, { key: 's', ctrlKey: true });
+    expect(screen.getByText('Anuluj')).toHaveFocus();
+    await waitFor(() => expect(toasts()).toEqual(['dysk pełny']));
+    await waitFor(() => expect(handle).toHaveFocus());
   });
 });

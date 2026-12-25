@@ -30,7 +30,7 @@ import {
 import { Button, Modal, SegmentedControl, Spinner } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { ToastSlot } from '@/shell/toastSlot';
-import { useLatestWins } from '@/utils/latestWins';
+import { useLatestWins, type LatestTicket } from '@/utils/latestWins';
 import {
   diagLogEvent,
   docscanDetectCorners,
@@ -97,11 +97,19 @@ export function ScanView() {
   const loadAttachments = useAppStore((s) => s.loadAttachments);
   const refreshCoreData = useAppStore((s) => s.refreshCoreData);
   const pushToast = useAppStore((s) => s.pushToast);
+  const dismissToast = useAppStore((s) => s.dismissToast);
 
   const [mode, setMode] = useState<'capture' | 'edit'>('capture');
   const [title, setTitle] = useState('');
-  const [work, setWork] = useState<ScanWork>(NO_WORK);
+  const [work, showWork] = useState<ScanWork>(NO_WORK);
   const { pages, draft: draftPage, currentId } = work;
+  /** The pages as they are by now, for what comes back between two renders; none once closed. */
+  const workRef = useRef(NO_WORK);
+  const setWork = useCallback((change: (prev: ScanWork) => ScanWork) => {
+    workRef.current = change(workRef.current);
+    showWork(workRef.current);
+  }, []);
+  const hasPage = (id: string) => allPages(workRef.current).some((p) => p.id === id);
   const [insertLink, setInsertLink] = useState<boolean>(Boolean(insertTargetPageId));
 
   const [cameraState, setCameraState] = useState<CameraState>(
@@ -117,6 +125,8 @@ export function ScanView() {
   const [dragged, setDragged] = useState<{ corner: ScanCorner; pointerId: number } | null>(null);
   const [loupePos, setLoupePos] = useState<{ x: number; y: number } | null>(null);
   const [adjustOpen, setAdjustOpen] = useState(false);
+  /** Photos that were chosen and are still being read. */
+  const [reading, setReading] = useState(0);
   const [saving, setSaving] = useState(false);
   /** How far a save is: a page takes a second or two. */
   const [savingPage, setSavingPage] = useState<{ page: number; total: number } | null>(null);
@@ -130,14 +140,19 @@ export function ScanView() {
   const streamRef = useRef<MediaStream | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const frameRef = useRef<HTMLDivElement | null>(null);
+  const cancelRef = useRef<HTMLButtonElement | null>(null);
   const seqRef = useRef(0);
+  const readingRef = useRef(0);
+  readingRef.current = reading;
   const savingRef = useRef(false);
+  const undoToasts = useRef<string[]>([]);
 
   const activePage = useMemo(() => {
     if (draftPage) return draftPage;
     return pages.find((p) => p.id === currentId) ?? null;
   }, [draftPage, pages, currentId]);
   const detecting = Boolean(activePage?.search);
+  const totalCount = allPages(work).length;
 
   /** This opening of the scanner: what comes back after it was closed must not reach the next one. */
   const opening = useLatestWins();
@@ -243,42 +258,54 @@ export function ScanView() {
     };
   }, [open, mode, isAndroid, startCamera, stopCamera]);
 
-  useEffect(() => {
-    if (!open) opening.invalidate();
-  }, [open, opening]);
-
-  const resetAndClose = useCallback(() => {
+  /** Nothing of this opening is left for the next one. */
+  const reset = useCallback(() => {
     opening.invalidate();
-    stopCamera();
     savingRef.current = false;
     setSaving(false);
     setSavingPage(null);
-    setWork(NO_WORK);
+    setWork(() => NO_WORK);
+    setReading(0);
+    setDragged(null);
+    setLoupePos(null);
     setTitle('');
     setMode('capture');
     setConfirmDiscard(false);
+    // "Undo" of a deleted page has no scanner to put it back into.
+    for (const id of undoToasts.current.splice(0)) dismissToast(id);
+  }, [dismissToast, opening, setWork]);
+
+  useEffect(() => {
+    if (!open) reset();
+    // (The shell unmounts the scanner when it closes.)
+    return reset;
+  }, [open, reset]);
+
+  const resetAndClose = useCallback(() => {
+    stopCamera();
+    reset();
     closeScanView();
-  }, [closeScanView, opening, stopCamera]);
+  }, [closeScanView, reset, stopCamera]);
 
   const requestClose = useCallback(() => {
     if (confirmDiscard) {
       setConfirmDiscard(false);
       return;
     }
-    if (pages.length > 0 || draftPage) {
+    if (pages.length > 0 || draftPage || reading > 0) {
       setConfirmDiscard(true);
     } else {
       resetAndClose();
     }
-  }, [confirmDiscard, draftPage, pages.length, resetAndClose]);
+  }, [confirmDiscard, draftPage, pages.length, reading, resetAndClose]);
 
   /** A new page goes on the stage; the one there before is kept. */
   const showNewPage = useCallback((sourceUrl: string, name?: string) => {
     seqRef.current += 1;
     const draft = newScanPage(`scan-page-${seqRef.current}`, sourceUrl, name);
-    setWork((prev) => ({ ...withDraftKept(prev), draft }));
+    setWork((prev) => ({ ...withDraftKept(prev), draft, currentId: null }));
     setMode('edit');
-  }, []);
+  }, [setWork]);
 
   const handleCaptureShutter = useCallback(() => {
     const video = videoRef.current;
@@ -318,12 +345,13 @@ export function ScanView() {
       const ticket = opening.watch();
       const takeIn = async () => {
         for (const file of images) {
-          let url: string;
-          try {
-            url = await readAsDataUrl(file);
-          } catch (err) {
+          const url = await readAsDataUrl(file).catch((err: unknown) => {
             logFailure('a picture for the scanner could not be read', err);
-            if (!ticket.isCurrent()) return;
+            return null;
+          });
+          if (!ticket.isCurrent()) return;
+          setReading((n) => n - 1);
+          if (url === null) {
             pushToast({
               id: `scan-bad-${file.name}`,
               message: t('scanUnreadableFile', { name: file.name }),
@@ -331,7 +359,6 @@ export function ScanView() {
             });
             continue;
           }
-          if (!ticket.isCurrent()) return;
           showNewPage(url, file.name);
           // Several at once are pages already; the last is on the stage.
           if (images.length > 1) {
@@ -339,9 +366,10 @@ export function ScanView() {
           }
         }
       };
+      setReading((n) => n + images.length);
       imports.current = imports.current.then(takeIn);
     },
-    [opening, pushToast, showNewPage, t],
+    [opening, pushToast, setWork, showNewPage, t],
   );
 
   const patchActivePage = useCallback(
@@ -349,25 +377,13 @@ export function ScanView() {
       const id = activePage?.id;
       if (id) setWork((prev) => withPageChanged(prev, id, (p) => ({ ...p, ...patch })));
     },
-    [activePage?.id],
+    [activePage?.id, setWork],
   );
-
-  /**
-   * The pages there are, for what comes back after one has gone. None once the scanner is closed:
-   * the shell unmounts it, and one opened again numbers its pages anew.
-   */
-  const livePages = useRef(new Set<string>());
-  useEffect(() => {
-    livePages.current = new Set(open ? allPages(work).map((p) => p.id) : []);
-    return () => {
-      livePages.current = new Set();
-    };
-  }, [open, work]);
 
   /** A picture the engine cannot read is said so, and is no page. */
   const dropUnreadable = useCallback(
     (page: ScanPage) => {
-      if (!livePages.current.delete(page.id)) return;
+      if (!allPages(workRef.current).some((p) => p.id === page.id)) return;
       pushToast({
         id: `scan-bad-${page.id}`,
         // A photo of the camera has no name.
@@ -376,7 +392,7 @@ export function ScanView() {
       });
       setWork((prev) => withoutPages(prev, new Set([page.id])));
     },
-    [pushToast, t],
+    [pushToast, setWork, t],
   );
 
   // The page on the stage is gone: the last one there is, else back to the camera.
@@ -385,12 +401,20 @@ export function ScanView() {
     const last = pages[pages.length - 1];
     if (last) setWork((prev) => ({ ...prev, currentId: last.id }));
     else setMode('capture');
-  }, [mode, activePage, pages]);
+  }, [mode, activePage, pages, setWork]);
+
+  // A drag ends with its page: another one on the stage is not under that finger.
+  const stagePageId = mode === 'edit' ? activePage?.id : undefined;
+  useEffect(() => {
+    setDragged(null);
+    setLoupePos(null);
+  }, [stagePageId]);
 
   const lookForCorners = async (page: ScanPage) => {
     const { search } = page;
     if (!search) return;
-    if (page.id === activePage?.id) setLiveMsg(t('scanDetecting'));
+    const isOnStage = page.id === activePage?.id;
+    if (isOnStage) setLiveMsg(t('scanDetecting'));
     let found: ScanPage['quad'] | null = null;
     try {
       const photo = await wholePhoto(page.sourceUrl, DETECT_SIDE);
@@ -404,12 +428,10 @@ export function ScanView() {
     } catch (err) {
       logFailure("a scanned page's corners could not be looked for", err);
     }
-    if (!livePages.current.has(page.id)) return;
-    if (!found) {
-      setLiveMsg(t('scanDetectFailed'));
-      if (search.asked) {
-        pushToast({ id: 'scan-no-corners', message: t('scanDetectFailed'), tone: 'warning' });
-      }
+    if (!hasPage(page.id)) return;
+    if (isOnStage) setLiveMsg(found ? '' : t('scanDetectFailed'));
+    if (!found && search.asked) {
+      pushToast({ id: 'scan-no-corners', message: t('scanDetectFailed'), tone: 'warning' });
     }
     setWork((prev) =>
       withPageChanged(prev, page.id, (p) => {
@@ -445,7 +467,7 @@ export function ScanView() {
   // Every page gets its corners looked for and its preview made, on the stage or not: one thing at
   // a time (a phone's memory), the page on the stage first. A page changed while its preview was
   // made is made again.
-  const pageBusy = useRef(false);
+  const pageStep = useRef<Promise<void> | null>(null);
   const [pageStepsDone, setPageStepsDone] = useState(0);
   const waiting = saving
     ? undefined
@@ -453,15 +475,16 @@ export function ScanView() {
   const waitingFor = waiting ? `${waiting.id}:${waiting.search ? 'corners' : previewKey(waiting)}` : '';
 
   useEffect(() => {
-    if (!open || !waiting || pageBusy.current) return;
+    if (!open || !waiting || pageStep.current) return;
     // A moment's pause before a preview: a corner being dragged changes the page many times a second.
     const timer = window.setTimeout(
       () => {
-        pageBusy.current = true;
-        void (waiting.search ? lookForCorners(waiting) : makePreview(waiting)).finally(() => {
-          pageBusy.current = false;
-          setPageStepsDone((n) => n + 1);
-        });
+        pageStep.current = (waiting.search ? lookForCorners(waiting) : makePreview(waiting))
+          .catch((err: unknown) => logFailure('a step for a scanned page failed', err))
+          .finally(() => {
+            pageStep.current = null;
+            setPageStepsDone((n) => n + 1);
+          });
       },
       waiting.search ? 0 : 120,
     );
@@ -472,12 +495,12 @@ export function ScanView() {
   const handleKeepPage = useCallback(() => {
     setWork((prev) => ({ ...withDraftKept(prev), currentId: null }));
     setMode('capture');
-  }, []);
+  }, [setWork]);
 
   const handleRetake = useCallback(() => {
     setWork((prev) => ({ ...prev, draft: null }));
     setMode('capture');
-  }, []);
+  }, [setWork]);
 
   const movePage = (from: number, to: number) =>
     setWork((prev) => {
@@ -507,9 +530,10 @@ export function ScanView() {
         ...withoutPages(prev, new Set([id])),
         ...(prev.currentId === id ? { currentId: fallback?.id ?? null } : {}),
       }));
-      if (currentId === id && !fallback) setMode('capture');
+      const toastId = `scan-del-${id}-${Date.now()}`;
+      undoToasts.current.push(toastId);
       pushToast({
-        id: `scan-del-${Date.now()}`,
+        id: toastId,
         message: t('scanPageDeletedToast'),
         tone: 'neutral',
         actionLabel: t('undoAction'),
@@ -523,56 +547,84 @@ export function ScanView() {
         },
       });
     },
-    [currentId, pages, pushToast, t],
+    [pages, pushToast, setWork, t],
   );
 
+  /** Every photo chosen is a page by then, and each has had its corners looked for. */
+  const pagesToSave = async (ticket: LatestTicket): Promise<ScanPage[]> => {
+    let awaited: Promise<void> | null = null;
+    while (awaited !== imports.current) {
+      awaited = imports.current;
+      await awaited;
+    }
+    // (The step that goes on: two photos at once are much for a phone.)
+    await pageStep.current;
+    for (;;) {
+      const page = allPages(workRef.current).find((p) => p.search);
+      if (!page || !ticket.isCurrent()) return allPages(workRef.current);
+      await lookForCorners(page);
+    }
+  };
+
+  /** Writes the pages; false when nothing was. */
+  const savePages = async (saved: ScanPage[], ticket: LatestTicket): Promise<boolean> => {
+    const jpegDataUrls: string[] = [];
+    for (const [i, page] of saved.entries()) {
+      if (saved.length > 1) setSavingPage({ page: i + 1, total: saved.length });
+      const picture = await pagePicture(page, SAVED_SIDE);
+      // Closed meanwhile, which asks first: nothing is saved.
+      if (!ticket.isCurrent()) return false;
+      if (picture === null) {
+        dropUnreadable(page);
+        return false;
+      }
+      jpegDataUrls.push(picture);
+    }
+    setSavingPage(null);
+
+    if (isTauriRuntime()) {
+      const res = await docscanSavePagesPdf({
+        jpegDataUrls,
+        ...(title.trim() ? { outputName: title.trim() } : {}),
+        ...(insertLink && insertTargetPageId ? { insertIntoPageId: insertTargetPageId } : {}),
+      });
+      pushToast({
+        id: `scan-saved-${Date.now()}`,
+        message: t('scanSavedToast', { path: res.savedPath }),
+        tone: 'success',
+      });
+      // The scan is saved whatever becomes of the lists: another try would save it twice.
+      await Promise.all([loadAttachments(), refreshCoreData()]).catch((err: unknown) =>
+        logFailure('the lists were not read again after a scan was saved', err),
+      );
+    } else {
+      const name = downloadPdf(await docscanPagesPdf(jpegDataUrls), title);
+      pushToast({
+        id: `scan-saved-web-${Date.now()}`,
+        message: t('scanDownloadedToast', { name }),
+        tone: 'success',
+      });
+    }
+    return true;
+  };
+
   const handleSavePdf = async () => {
-    const saved = allPages(work);
-    // (Ctrl+S comes here while a save goes on, too.)
-    if (saved.length === 0 || savingRef.current) return;
+    if ((totalCount === 0 && reading === 0) || savingRef.current) return;
     savingRef.current = true;
     setSaving(true);
+    // The parts that rest during a save lose the focus: it waits on "Cancel", and comes back.
+    const focused = document.activeElement;
+    if (focused instanceof HTMLElement && focused.closest('[data-rests]')) cancelRef.current?.focus();
     const ticket = opening.watch();
+    let isSaved = false;
     try {
-      const jpegDataUrls: string[] = [];
-      for (const [i, page] of saved.entries()) {
-        if (saved.length > 1) setSavingPage({ page: i + 1, total: saved.length });
-        const picture = await pagePicture(page, SAVED_SIDE);
-        // Closed meanwhile, which asks first: nothing is saved.
-        if (!ticket.isCurrent()) return;
-        if (picture === null) {
-          dropUnreadable(page);
-          return;
-        }
-        jpegDataUrls.push(picture);
-      }
-      setSavingPage(null);
-
-      if (isTauriRuntime()) {
-        const res = await docscanSavePagesPdf({
-          jpegDataUrls,
-          ...(title.trim() ? { outputName: title.trim() } : {}),
-          ...(insertLink && insertTargetPageId ? { insertIntoPageId: insertTargetPageId } : {}),
-        });
-        pushToast({
-          id: `scan-saved-${Date.now()}`,
-          message: t('scanSavedToast', { path: res.savedPath }),
-          tone: 'success',
-        });
-        await loadAttachments();
-        await refreshCoreData();
-      } else {
-        const name = downloadPdf(await docscanPagesPdf(jpegDataUrls), title);
-        pushToast({
-          id: `scan-saved-web-${Date.now()}`,
-          message: t('scanDownloadedToast', { name }),
-          tone: 'success',
-        });
-      }
-      if (!ticket.isCurrent()) return;
-      // A photo chosen before the save may have arrived during it: its page is not saved yet.
+      const saved = await pagesToSave(ticket);
+      if (!ticket.isCurrent() || saved.length === 0) return;
+      isSaved = await savePages(saved, ticket);
+      if (!isSaved || !ticket.isCurrent()) return;
+      // A photo chosen during the save is a page that is not saved yet.
       const ids = new Set(saved.map((p) => p.id));
-      if ([...livePages.current].every((id) => ids.has(id))) resetAndClose();
+      if (allPages(workRef.current).every((p) => ids.has(p.id)) && readingRef.current === 0) resetAndClose();
       else setWork((prev) => withoutPages(prev, ids));
     } catch (err) {
       if (!ticket.isCurrent()) return;
@@ -582,6 +634,7 @@ export function ScanView() {
         savingRef.current = false;
         setSaving(false);
         setSavingPage(null);
+        if (!isSaved && focused instanceof HTMLElement) window.setTimeout(() => focused.focus(), 0);
       }
     }
   };
@@ -653,7 +706,6 @@ export function ScanView() {
   };
 
   const activeIdx = activePage && !draftPage ? pages.findIndex((p) => p.id === activePage.id) : -1;
-  const totalCount = allPages(work).length;
 
   const cornerLabel = (c: ScanCorner) => {
     switch (c) {
@@ -705,13 +757,15 @@ export function ScanView() {
             setConfirmDiscard(false);
             return;
           }
-          // The pages being saved are as they were when that began.
-          if (saving) return;
           if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
           if ((e.ctrlKey || e.metaKey) && (e.key === 'Enter' || e.key.toLowerCase() === 's')) {
             e.preventDefault();
-            if (totalCount > 0) void handleSavePdf();
-          } else if (mode === 'capture' && (e.key === ' ' || e.key === 'Enter') && cameraState === 'live') {
+            void handleSavePdf();
+            return;
+          }
+          // The pages being saved are as they were when that began.
+          if (saving) return;
+          if (mode === 'capture' && (e.key === ' ' || e.key === 'Enter') && cameraState === 'live') {
             // On a button these keys press that button (the shutter is one, too).
             if (e.target instanceof Element && e.target.closest('button')) return;
             e.preventDefault();
@@ -768,7 +822,7 @@ export function ScanView() {
           </button>
         </header>
 
-        <div className="scan-view__body" data-mode={mode} inert={saving}>
+        <div className="scan-view__body" data-mode={mode}>
           <div className="scan-view__main">
             <div
               className="scan-stage"
@@ -812,7 +866,7 @@ export function ScanView() {
                     />
                   </>
                 ) : (
-                  <div className="scan-dropzone" data-testid="scan-dropzone">
+                  <div className="scan-dropzone" data-testid="scan-dropzone" data-rests inert={saving}>
                     {isAndroid ? (
                       <ImagePlus size={28} aria-hidden="true" />
                     ) : (
@@ -860,6 +914,8 @@ export function ScanView() {
               ) : activePage ? (
                 <div
                   ref={frameRef}
+                  data-rests
+                  inert={saving}
                   className="scan-stage__frame"
                   data-sized={size ? 'true' : undefined}
                   data-turn={activePage.rotation}
@@ -938,7 +994,7 @@ export function ScanView() {
 
             {mode === 'capture' ? (
               isAndroid ? null : (
-                <div className="scan-capturebar">
+                <div className="scan-capturebar" data-rests inert={saving}>
                 <Button
                   variant="secondary"
                   size="sm"
@@ -985,7 +1041,7 @@ export function ScanView() {
                 </div>
               )
             ) : (
-              <div className="scan-toolrow">
+              <div className="scan-toolrow" data-rests inert={saving}>
                 <Button
                   variant="ghost"
                   size="sm"
@@ -1007,7 +1063,7 @@ export function ScanView() {
           </div>
 
           {mode === 'edit' && activePage ? (
-            <aside className="scan-side" aria-label={t('scanTitle')}>
+            <aside className="scan-side" aria-label={t('scanTitle')} data-rests inert={saving}>
               <section className="scan-side__group">
                 <h3 className="scan-side__label">{t('scanCornersLabel')}</h3>
                 <div className="scan-side__row">
@@ -1175,7 +1231,7 @@ export function ScanView() {
           ) : null}
         </div>
 
-        <div className="scan-filmstrip" data-testid="scan-filmstrip" role="list" inert={saving}>
+        <div className="scan-filmstrip" data-testid="scan-filmstrip" role="list" data-rests inert={saving}>
           {pages.map((pg, idx) => {
             const isActiveThumb = pg.id === currentId && !draftPage;
             return (
@@ -1259,7 +1315,7 @@ export function ScanView() {
         <footer className="scan-view__foot">
           {confirmDiscard ? (
             <M10aInlineConfirm
-              message={t('scanDiscardConfirm', { count: totalCount })}
+              message={t('scanDiscardConfirm', { count: totalCount + reading })}
               confirmLabel={t('scanDiscard')}
               cancelLabel={t('scanKeepScanning')}
               onConfirm={resetAndClose}
@@ -1285,7 +1341,7 @@ export function ScanView() {
                 </span>
               )}
               <div className="scan-view__foot-actions">
-                <Button variant="ghost" size="sm" onClick={requestClose}>
+                <Button ref={cancelRef} variant="ghost" size="sm" onClick={requestClose}>
                   {t('cancel')}
                 </Button>
                 <Button

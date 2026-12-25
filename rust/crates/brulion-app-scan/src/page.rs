@@ -21,7 +21,7 @@ use crate::image::{PAGE_QUALITY, rotate_cw_90};
 /// The longest side a photo may have.
 pub const MAX_INPUT_SIDE: u32 = 8192;
 /// The most pixels a photo may have: a page at [`brulion_docscan::MAX_PAGE_SIDE`] is at most 12.3
-/// million. Each one costs about eleven bytes while the page is made.
+/// million. Each one costs eight to ten bytes while the page is made.
 pub const MAX_INPUT_PIXELS: u64 = 16_000_000;
 
 /// How far inside the photo's edges the corners start when no page is found.
@@ -186,18 +186,30 @@ fn document(page: Rgb, tones: &[u8; 256], only_ink: bool) -> Gray {
     let gray = to_gray(&page);
     drop(page);
     let mut even = evened_out(&gray);
-    // The threshold is the page's own: a lighter page keeps less of the ink, not all of it.
-    let threshold = only_ink.then(|| ink_threshold(&even));
-    for v in &mut even.pixels {
-        let toned = tones[usize::from(*v)];
-        *v = match threshold {
-            Some(t) if i32::from(toned) > t => 255,
-            Some(_) => 0,
-            None => toned,
-        };
+    if only_ink {
+        // As if the page was toned before the threshold of its own: a lighter one keeps less ink.
+        // But some always stays ink, and paper stays paper.
+        let own = ink_threshold(&even);
+        let ink = (0..=255u8)
+            .take_while(|&v| i32::from(tones[usize::from(v)]) <= own)
+            .last()
+            .unwrap_or(0)
+            .clamp(FAINTEST_CUT, PAPER_CUT);
+        for v in &mut even.pixels {
+            *v = if *v > ink { 255 } else { 0 };
+        }
+    } else {
+        for v in &mut even.pixels {
+            *v = tones[usize::from(*v)];
+        }
     }
     even
 }
+
+/// In black and white what is this dark is ink, and what is lighter than the other is paper,
+/// however the brightness and contrast are set.
+const FAINTEST_CUT: u8 = 60;
+const PAPER_CUT: u8 = 205;
 
 fn encoded(
     bytes: &[u8],
