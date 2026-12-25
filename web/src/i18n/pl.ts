@@ -3625,6 +3625,7 @@ export const pl = {
   captureSavedToast: 'Zapisano w: {destination}',
   captureSavedOpen: 'Otwórz',
   captureSaveError: 'Nie udało się zapisać — nic nie przepadło',
+  captureNotInDocs: 'W dokumentacji nie można zapisywać notatek. Twój tekst czeka: wróć do swojego notatnika, aby go zapisać.',
   captureNotebookChanged: 'Zanim to się zapisało, otwarto inny notatnik. Twój tekst czeka w notatniku, w którym powstał: otwórz ten notatnik ponownie, aby go zapisać.',
   captureDraftRestored: 'Przywrócono szkic',
   captureDraftClear: 'Wyczyść',

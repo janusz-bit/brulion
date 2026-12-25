@@ -153,16 +153,30 @@ describe('a save', () => {
     const note = { vaultPath: VAULT, pageId: TODAY };
     const capture = await newWindow();
     capture.setCaptureText(VAULT, 'Kupić chleb', OPEN);
+    let save = capture.startCaptureSave();
     capture.hideCaptureDrafts();
-    capture.endCaptureDraft(VAULT, 'Kupić chleb');
+    capture.endCaptureDraft(VAULT, 'Kupić chleb', save);
     expect(capture.hiddenCaptureDraftPages(VAULT)).toBe('');
 
+    save = capture.startCaptureSave();
     capture.setCaptureText(VAULT, 'Kupić chleb\nKupić chleb żytni', OPEN);
     capture.hideCaptureDrafts();
-    capture.endCaptureDraft(VAULT, 'Kupić chleb');
+    capture.endCaptureDraft(VAULT, 'Kupić chleb', save);
     capture.showCaptureDrafts(note);
     expect(capture.captureText(VAULT)).toBe('Kupić chleb żytni');
   });
+});
+
+it('a save or "Clear" leaves a draft alone that was hidden before and begins alike', async () => {
+  const capture = await newWindow();
+  capture.setCaptureText(VAULT, 'Zadzwonić do Ani o wyniki badań', OPEN);
+  capture.hideCaptureDrafts();
+  capture.setCaptureText(VAULT, 'Zadzwonić do Ani', NEW_PAGE);
+  capture.endCaptureDraft(VAULT, 'Zadzwonić do Ani', capture.startCaptureSave());
+  capture.setCaptureText(VAULT, 'Zadzwonić do Ani', NEW_PAGE);
+  capture.endCaptureDraft(VAULT, 'Zadzwonić do Ani');
+  capture.showCaptureDrafts({ vaultPath: VAULT, pageId: TODAY });
+  expect(capture.captureText(VAULT)).toBe('Zadzwonić do Ani o wyniki badań');
 });
 
 it('a window is told of what the other one stored or removed', async () => {

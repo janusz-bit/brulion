@@ -291,12 +291,23 @@ export function settleCaptureDraft(vaultPath: string, day: CaptureDay, isInUse: 
   } else if (draft.text) setCaptureText(vaultPath, draft.text, day);
 }
 
-/** `text` is saved, or the user threw it away. What was typed since then stays, without it. */
-export function endCaptureDraft(vaultPath: string, text: string): void {
+/** What was hidden when a save began. */
+export type CaptureSave = ReadonlySet<string>;
+
+const keyOf = ({ vaultPath, text }: HiddenDraft) => `${vaultPath}\u0000${text}`;
+
+export function startCaptureSave(): CaptureSave {
+  return new Set([...hiddenDrafts].map(keyOf));
+}
+
+/**
+ * `text` is saved, or the user threw it away. What was typed since then stays, without it. `save`:
+ * when the save began; a lock may have hidden the text before the answer.
+ */
+export function endCaptureDraft(vaultPath: string, text: string, save?: CaptureSave): void {
   if (!text) return;
-  const hiddenThen = Array.from(hiddenDrafts);
-  for (const hidden of hiddenThen) {
-    // (A lock came before the answer.)
+  const hiddenSince = save ? [...hiddenDrafts].filter((hidden) => !save.has(keyOf(hidden))) : [];
+  for (const hidden of hiddenSince) {
     if (hidden.vaultPath !== vaultPath || !hidden.text.startsWith(text)) continue;
     hiddenDrafts.delete(hidden);
     const rest = hidden.text.slice(text.length).trimStart();

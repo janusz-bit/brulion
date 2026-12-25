@@ -458,6 +458,21 @@ describe('today’s page is encrypted', () => {
     type('Prezent dla Łucji');
     // Nobody knows there whether today's page is encrypted.
     expect(stored()).toBeNull();
+    // It is saved nowhere there, as whatever: the documentation is another notebook.
+    const writes = () =>
+      server.calls.filter(({ method }) =>
+        /^(journal\.capture|tasks\.add|page\.(create|write|saveAttachment))$/.test(method),
+      );
+    for (const target of ['journal', 'page', 'task']) {
+      fireEvent.click(screen.getByTestId(`capture-target-${target}`));
+      fireEvent.click(screen.getByTestId('capture-save-btn'));
+      expect(await screen.findByTestId('capture-error')).toHaveTextContent(
+        'The documentation takes no notes.',
+      );
+    }
+    expect(writes()).toEqual([]);
+    expect(field().value).toBe('Prezent dla Łucji');
+    fireEvent.click(screen.getByTestId('capture-target-journal'));
     await closeCapture();
     await act(async () => void (await state().openDocsVault({ toggle: true, silent: true })));
     expect(state().isDocsVault).toBe(false);
@@ -473,7 +488,7 @@ describe('today’s page is encrypted', () => {
     });
   }, 30_000);
 
-  it.each(['journal', 'task'])('a %s that was saved is not saved twice when only the reading fails', async (target) => {
+  it.each(['journal', 'task', 'page'])('a %s that was saved is not saved twice when only the reading fails', async (target) => {
     const server = await openApp();
     server.open = true;
     await openCapture('Kupić żłobek');
@@ -492,8 +507,68 @@ describe('today’s page is encrypted', () => {
     fireEvent.click(screen.getByTestId('capture-save-btn'));
     await waitFor(() => expect(screen.queryByTestId('quick-capture')).toBeNull());
     act(() => useAppStore.setState({ refreshCoreData: read }));
+    const made = server.calls.filter(({ method }) =>
+      ['journal.capture', 'tasks.add', 'page.create'].includes(method),
+    );
+    expect(made).toHaveLength(1);
     await openCapture();
     expect(field().value).toBe('');
+  }, 30_000);
+
+  it('another try adds only the tasks that are not added yet', async () => {
+    const server = await openApp();
+    server.open = true;
+    await openCapture('Jeden\n\nDwa\nTrzy');
+    fireEvent.click(screen.getByTestId('capture-target-task'));
+    const { addTask } = state();
+    const add = vi.fn(async (text: string) => {
+      if (text === 'Dwa' && add.mock.calls.length === 2) throw new Error('dysk zajęty');
+    });
+    act(() => useAppStore.setState({ addTask: add }));
+    fireEvent.click(screen.getByTestId('capture-save-btn'));
+    await screen.findByTestId('capture-error');
+    expect(field().value).toBe('Dwa\nTrzy');
+    fireEvent.click(screen.getByTestId('capture-save-btn'));
+    await waitFor(() => expect(screen.queryByTestId('quick-capture')).toBeNull());
+    act(() => useAppStore.setState({ addTask }));
+    expect(add.mock.calls.map(([text]) => text)).toEqual(['Jeden', 'Dwa', 'Dwa', 'Trzy']);
+  }, 30_000);
+
+  it('what is typed after midnight is not stored before the new day is known', async () => {
+    const server = await openApp();
+    server.isPlain = true;
+    await refresh();
+    server.isPlain = false;
+    const read = state().refreshCoreData;
+    let isFailing = true;
+    act(() =>
+      useAppStore.setState({
+        refreshCoreData: async () => (isFailing ? undefined : read()),
+      }),
+    );
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 24 * 3_600_000 });
+    try {
+      await openCapture();
+      type('Prezent dla Łucji');
+      expect(stored()).toBeNull();
+      // (The first reading failed.)
+      isFailing = false;
+      await act(async () => {});
+      type('Prezent dla Łucji i Zosi');
+      await waitFor(() => expect(state().journalDays.some((day) => day.encrypted)).toBe(true));
+      expect(stored()).toBeNull();
+      expect(field().value).toBe('Prezent dla Łucji i Zosi');
+
+      // A plain new day has it stored, as ever.
+      server.isPlain = true;
+      vi.setSystemTime(Date.now() + 24 * 3_600_000);
+      type('');
+      type('Jawna myśl');
+      await waitFor(() => expect(stored()).toBe('Jawna myśl'));
+    } finally {
+      vi.useRealTimers();
+      act(() => useAppStore.setState({ refreshCoreData: read }));
+    }
   }, 30_000);
 
   it('a draft leaves the disk once the shell says that its day is an encrypted one', async () => {

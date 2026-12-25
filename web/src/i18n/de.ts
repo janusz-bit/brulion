@@ -3602,6 +3602,7 @@ export const de: TranslationDict = {
   captureSavedToast: 'Gespeichert in {destination}',
   captureSavedOpen: 'Öffnen',
   captureSaveError: 'Speichern fehlgeschlagen — nichts ging verloren',
+  captureNotInDocs: 'Die Dokumentation nimmt keine Notizen auf. Dein Text bleibt erhalten: Geh zurück zu deinem Notizbuch, um ihn zu speichern.',
   captureNotebookChanged: 'Bevor das gespeichert war, wurde ein anderes Notizbuch geöffnet. Dein Text wartet in dem Notizbuch, in dem du ihn geschrieben hast: Öffne es wieder, um ihn zu speichern.',
   captureDraftRestored: 'Entwurf wiederhergestellt',
   captureDraftClear: 'Leeren',

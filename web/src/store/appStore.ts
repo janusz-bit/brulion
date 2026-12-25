@@ -16,6 +16,7 @@ import {
   unsavedTexts,
 } from '@/shell/draftFlush';
 import { releaseCaptureDrafts } from '@/shell/captureDraft';
+import { localTodayIso } from '@/shell/localDay';
 import {
   allocateDrawingDraftId,
   clearAllSessionDrafts,
@@ -1202,6 +1203,8 @@ export interface AppState {
   // Backend snapshots (zero business logic in TS)
   tree: TreeListResult | null;
   journalDays: JournalDay[];
+  /** The local day `journalDays` was read on (its `isToday` is of that one); '' before that. */
+  journalReadOn: string;
   journalDayContext: JournalDayContextResult | null;
   pagesMeta: PageMetaEntry[];
   savedSearches: SavedSearchDto[];
@@ -3514,6 +3517,10 @@ function isAboutThisWindow(get: () => AppState, set: StoreSetter, event: ShellEv
     // (The quick capture keeps a draft for each notebook, also for one that is not open.)
     forgetNotebookSessionDrafts(event.vaultPath);
   }
+  if ((reason === 'deleted' || reason === 'removed') && event.vaultPath === get().previousVaultPath) {
+    // (The user comes back to another one from the documentation.)
+    set({ previousVaultPath: null });
+  }
   const isOwn = event.vaultPath === vaultPath;
   // (One made anew in the folder of a deleted one is another one.)
   const isAnother = reason === 'created' || (reason === 'opened' && !isOwn);
@@ -3764,6 +3771,7 @@ function createVaultScopedResetState(nextVaultPath: string) {
     activeTabId: '',
     tree: null as TreeListResult | null,
     journalDays: [] as JournalDay[],
+    journalReadOn: '',
     journalDayContext: null as JournalDayContextResult | null,
     pagesMeta: [] as PageMetaEntry[],
     savedSearches: [] as SavedSearchDto[],
@@ -4215,6 +4223,7 @@ async function refreshLocalizedData(
     view: 'month' as CalendarViewMode,
   };
 
+  const journalReadOn = localTodayIso();
   const [
     tabsRes,
     syncRes,
@@ -4292,6 +4301,7 @@ async function refreshLocalizedData(
     ...(journalRes
       ? {
           journalDays: journalRes.days,
+          journalReadOn,
           totalDaysWithNotes: journalRes.totalDaysWithNotes,
           todaySummary: journalRes.todaySummary,
           upcomingReminder: normalizeUpcomingReminderCountdown(journalRes.todaySummary.nextAlarm),
@@ -4475,6 +4485,7 @@ const INITIAL_DATA_STATE = {
 
   tree: null as TreeListResult | null,
   journalDays: [] as JournalDay[],
+  journalReadOn: '',
   journalDayContext: null as JournalDayContextResult | null,
   pagesMeta: [] as PageMetaEntry[],
   savedSearches: [] as SavedSearchDto[],
@@ -5103,6 +5114,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       // First phase: only what the first frame — the journal or the tab that was selected, and
       // the shell around it — is drawn from. Every call here waits behind the one before it in
       // the shell, so the rest (the data of the other views) is asked for after `ready`.
+      const journalReadOn = localTodayIso();
       const [tree, journal, tabsRes, settingsRes, layoutRes] = await Promise.all([
         client.call('tree.list', {}),
         client.call('journal.list', {}),
@@ -5168,6 +5180,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         vaultSwitcherOpen: false,
         tree,
         journalDays: journal.days,
+        journalReadOn,
         journalDayContext: null,
         totalDaysWithNotes: journal.totalDaysWithNotes,
         todaySummary: journal.todaySummary,
@@ -5417,6 +5430,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       const coreEditorTicket = editorMutationGuard.watch();
       const coreDerivedTicket = derivedRefreshGuard.watch();
       const agentsTicket = agentsListOrder.begin();
+      const journalReadOn = localTodayIso();
       const [tree, journal, tasksRes, tagsRes, graphRes, tabsRes, notificationsRes, agentsRes] =
         await Promise.all([
           client.call('tree.list', {}),
@@ -5474,6 +5488,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         ...(!editorMutatedDuringCore
           ? {
               journalDays: journal.days,
+              journalReadOn,
               totalDaysWithNotes: journal.totalDaysWithNotes,
             }
           : {}),
@@ -6360,7 +6375,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!client) return null;
     const created = await createNewPageRpc(client, title, folderId);
     set((state) => nextWidgetRevisionPatch(state));
-    await get().refreshCoreData();
+    // (Made: another try would make a second one.)
+    await get()
+      .refreshCoreData()
+      .catch((err: unknown) => notebookNotRead('a new page', err));
     await get().navigate({ destination: 'page', pageId: created.id });
     return created;
   },

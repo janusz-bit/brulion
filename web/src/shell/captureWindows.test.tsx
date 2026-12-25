@@ -159,6 +159,33 @@ describe('the hidden window of the quick capture leaves the draft of the dialog 
   }, 30_000);
 });
 
+it('the capture’s window that was hidden before its notebook was there leaves it alone, too', async () => {
+  const app = await openBoth({ isPlain: true });
+  const { useAppStore } = app.own;
+  act(() => useAppStore.setState({ ready: false }));
+  cleanup();
+  render(<app.main.App client={app.server.client} />);
+  const bootstrap = useAppStore.getState().bootstrap;
+  let start = () => {};
+  useAppStore.setState({
+    bootstrap: (client) =>
+      new Promise<void>((resolve) => (start = () => void bootstrap(client).then(resolve))),
+  });
+  render(<app.own.App client={app.server.client} windowKindOverride="quick-capture" />);
+  fireEvent.blur(window);
+  await waitFor(() => expect(app.state().ready).toBe(true));
+  await app.open();
+  app.type('Kupić żółty ser');
+  await app.close();
+  app.server.isPlain = false;
+  await act(async () => start());
+  await waitFor(() => expect(useAppStore.getState().ready).toBe(true));
+  await app.readDays();
+  expect(app.stored()).toBe('Kupić żółty ser');
+  expect(app.own.unsavedDrafts()).toEqual([]);
+  useAppStore.setState({ bootstrap });
+}, 30_000);
+
 it('the capture’s window takes a stored text off the disk once the user is back in it', async () => {
   const app = await openBoth({ isPlain: true });
   await app.open();

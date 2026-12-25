@@ -29,11 +29,13 @@ import {
   setEarlyCaptureText,
   settleCaptureDraft,
   showCaptureDrafts,
+  startCaptureSave,
   storeEarlyCaptureText,
   watchCaptureDrafts,
   type CaptureDay,
 } from './captureDraft';
 import { useEncryptedTextOnScreen } from './encryptedTextOnScreen';
+import { localTodayIso } from './localDay';
 import { LockScreenOverlay } from './LockScreenOverlay';
 import { UnsavedSourceQuestion } from './UnsavedSourceQuestion';
 import { useAppLockActivity } from './useAppLockActivity';
@@ -44,11 +46,6 @@ import {
   type RecordedVoiceNote,
   type VoiceNoteStripHandle,
 } from './VoiceNoteStrip';
-
-/** Today's local calendar day as `YYYY-MM-DD` (the journal's day, never the UTC one). */
-function localTodayIso(now: Date = new Date()): string {
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-}
 
 export type CaptureTarget = 'journal' | 'page' | 'task';
 
@@ -100,10 +97,21 @@ function logUnknownToday(what: string, err: unknown): void {
   void diagLogEvent('app', 'warning', `quick capture: whether today's page ${what} is unknown: ${reason}`);
 }
 
+/** The day is over since the days were read: what is known of today is of yesterday. */
+function isDayOver(): boolean {
+  const { journalReadOn } = useAppStore.getState();
+  return journalReadOn !== '' && journalReadOn !== localTodayIso();
+}
+
+let isReadingDays = false;
+
 function readDaysAgain(): void {
   const { ready, lockStatus, refreshCoreData } = useAppStore.getState();
-  if (!ready || lockStatus.locked) return;
-  refreshCoreData().catch((err: unknown) => logUnknownToday('is another', err));
+  if (!ready || lockStatus.locked || isReadingDays) return;
+  isReadingDays = true;
+  void refreshCoreData()
+    .catch((err: unknown) => logUnknownToday('is another', err))
+    .finally(() => (isReadingDays = false));
 }
 
 /** Whether these encrypted pages are unlocked now; one that is brings its hidden draft back. */
@@ -148,12 +156,18 @@ function useOpenPages(vaultPath: string, asked: string): ReadonlySet<string> {
   return open;
 }
 
+interface CapturePresence {
+  isInUse: boolean;
+  use: () => void;
+  leave: () => void;
+}
+
 /**
  * Whether the user is in this window with the capture. Its own window is hidden, never closed, by
  * its button (`leave`) or by the system, which takes the focus: from then on it only follows what
  * happens until it is shown again, or the user does something in it (`use`).
  */
-function useCaptureIsInUse() {
+function useCaptureIsInUse(): CapturePresence {
   const [isInUse, setIsInUse] = useState(true);
   const use = useCallback(() => setIsInUse(true), []);
   const leave = useCallback(() => setIsInUse(false), []);
@@ -173,11 +187,14 @@ function useNotebookOfCapture() {
   const vaultPath = useAppStore((s) => s.vaultPath);
   const isDocsVault = useAppStore((s) => s.isDocsVault);
   const previousVaultPath = useAppStore((s) => s.previousVaultPath);
+  const ready = useAppStore((s) => s.ready);
   const todayPage = useAppStore((s) => s.journalDays.find((day) => day.isToday)?.pageId ?? null);
   const isEncrypted = useAppStore((s) => s.journalDays.some((d) => d.isToday && d.encrypted));
   // The documentation takes no capture: what is typed there is for the notebook the user comes back
   // to (without one, for the next that is opened), whose days are not known here.
   if (isDocsVault) return { vaultPath: previousVaultPath ?? '', todayPage: null, encryptedPage: null };
+  // (A window that follows another notebook does not know yet whether that is the documentation.)
+  if (!ready) return { vaultPath: '', todayPage: null, encryptedPage: null };
   return { vaultPath, todayPage, encryptedPage: isEncrypted ? todayPage : null };
 }
 
@@ -185,6 +202,7 @@ function useNotebookOfCapture() {
 function useCaptureDraft(target: CaptureTarget, isInUse: boolean) {
   const { vaultPath, todayPage, encryptedPage } = useNotebookOfCapture();
   const isDocsVault = useAppStore((s) => s.isDocsVault);
+  const readOn = useAppStore((s) => s.journalReadOn);
   const read = <T,>(ask: (vaultPath: string) => T) => () => ask(vaultPath);
   const text = useSyncExternalStore(watchCaptureDrafts, read(captureText));
   const secretPage = useSyncExternalStore(watchCaptureDrafts, read(secretCaptureDraftPage));
@@ -197,20 +215,34 @@ function useCaptureDraft(target: CaptureTarget, isInUse: boolean) {
   const isForNewPage = target === 'page';
   const dayRef = useRef<CaptureDay>({ isKnown, encryptedPage, isOpen, isForNewPage });
   dayRef.current = { isKnown, encryptedPage, isOpen, isForNewPage };
+  // What is typed after midnight is for a day of which nothing is known until the days are read.
+  const dayNow = useCallback((): CaptureDay => {
+    if (!isDayOver()) return dayRef.current;
+    readDaysAgain();
+    return { ...dayRef.current, isKnown: false, encryptedPage: null, isOpen: false };
+  }, []);
 
   useEffect(
-    () => settleCaptureDraft(vaultPath, { isKnown, encryptedPage, isOpen, isForNewPage }, isInUse),
-    [vaultPath, isKnown, encryptedPage, isOpen, isForNewPage, isInUse],
+    () => settleCaptureDraft(vaultPath, dayNow(), isInUse),
+    [vaultPath, isKnown, encryptedPage, isOpen, isForNewPage, isInUse, readOn, dayNow],
   );
 
   // Typing it is a use of the page: its time is not over under the hands.
   useEncryptedTextOnScreen(secretPage ? [secretPage] : []);
 
   const setText = useCallback(
-    (next: string) => setCaptureText(vaultPath, next, dayRef.current),
-    [vaultPath],
+    (next: string) => setCaptureText(vaultPath, next, dayNow()),
+    [vaultPath, dayNow],
   );
-  return { vaultPath, text, setText, dayRef };
+  return { vaultPath, text, setText, dayNow };
+}
+
+/** The beginning of `text` with `count` lines that are not empty. */
+function linesOf(text: string, count: number): string {
+  const lines = text.split('\n');
+  let end = 0;
+  for (let left = count; left > 0 && end < lines.length; end += 1) if (lines[end]!.trim()) left -= 1;
+  return lines.slice(0, end).join('\n');
 }
 
 export interface QuickCaptureBodyProps {
@@ -218,10 +250,13 @@ export interface QuickCaptureBodyProps {
   initialText?: string;
   compact?: boolean;
   onClose?: () => void;
+  /** Of a window that is there before the notebook, and so before this. */
+  presence?: CapturePresence;
 }
 
 export function QuickCaptureBody({
   host,
+  presence,
   initialText = '',
   compact = false,
   onClose,
@@ -239,9 +274,10 @@ export function QuickCaptureBody({
 
   const [title, setTitle] = useState('');
   const vaultPath = useAppStore((s) => s.vaultPath);
-  const { isInUse, use, leave } = useCaptureIsInUse();
+  const ownPresence = useCaptureIsInUse();
+  const { isInUse, use, leave } = presence ?? ownPresence;
   const [target, setTarget] = useState<CaptureTarget>(readStoredTarget);
-  const { vaultPath: draftVault, text, setText: setDraft, dayRef } = useCaptureDraft(target, isInUse);
+  const { vaultPath: draftVault, text, setText: setDraft, dayNow } = useCaptureDraft(target, isInUse);
   const setText = useCallback(
     (next: string) => {
       use();
@@ -277,18 +313,16 @@ export function QuickCaptureBody({
     if (initialText === givenRef.current) return;
     givenRef.current = initialText;
     if (initialText.trim()) {
-      addCaptureText(draftVault, initialText, dayRef.current);
+      addCaptureText(draftVault, initialText, dayNow());
     }
-  }, [initialText, dayRef, draftVault]);
+  }, [initialText, dayNow, draftVault]);
 
-  // Nothing tells this window that a day is over: it asks when the user comes back to it.
-  const dayReadRef = useRef(localTodayIso());
+  // Nothing tells this window that a day is over: it asks when the user comes to it.
   useEffect(() => {
     const onFocus = () => {
-      if (dayReadRef.current === localTodayIso()) return;
-      dayReadRef.current = localTodayIso();
-      readDaysAgain();
+      if (isDayOver()) readDaysAgain();
     };
+    onFocus();
     window.addEventListener('focus', onFocus);
     return () => window.removeEventListener('focus', onFocus);
   }, []);
@@ -416,8 +450,15 @@ export function QuickCaptureBody({
     const trimmed = text.trim();
     if (!trimmed && !recorded) return;
 
+    if (useAppStore.getState().isDocsVault) {
+      setSaveError(t('captureNotInDocs'));
+      return;
+    }
+
     setSaving(true);
     setSaveError(null);
+    const save = startCaptureSave();
+    let addedLines = 0;
     // All of it goes into one notebook: another may be opened between two calls.
     const checkNotebook = () => {
       if (useAppStore.getState().vaultPath !== vaultPath) {
@@ -482,10 +523,11 @@ export function QuickCaptureBody({
           const withVoice = i === 0 && voiceEmbed ? `${line}\n  ${voiceEmbed}` : line;
           checkNotebook();
           await addTask(withVoice);
+          addedLines = i + 1;
         }
       }
 
-      endCaptureDraft(draftVault, text);
+      endCaptureDraft(draftVault, text, save);
       setTitle('');
       setVoiceNote(null);
       setDraftRestored(false);
@@ -518,6 +560,11 @@ export function QuickCaptureBody({
       finishClose();
     } catch (err) {
       const { code } = normalizeRpcError(err);
+      if (addedLines > 0) {
+        // (Another try is for the tasks that are not added yet.)
+        endCaptureDraft(draftVault, linesOf(text, addedLines), save);
+        setVoiceNote(null);
+      }
       // Today's page is another than this window knows (made ahead for the new day, encrypted on
       // another device): once it knows, the text is off the disk.
       if (code === 'note_locked' || code === 'note_encrypted') readDaysAgain();
@@ -859,6 +906,7 @@ export function QuickCaptureWindow({
   const [earlyText, setEarlyText] = useState('');
   // Behind the lock a quick hand types the PIN, which belongs in no text: no field takes it
   // before the lock screen's own is there.
+  const presence = useCaptureIsInUse();
   const awaitsLockRef = useRef(startsLocked);
   if (isLocked) awaitsLockRef.current = false;
   // The window starts again with another notebook, and what is typed into it stays.
@@ -887,7 +935,8 @@ export function QuickCaptureWindow({
     let isCurrent = true;
     void client.call('app.bootstrap', {}).then(
       (boot) => {
-        if (isCurrent && boot.vaultPath && !boot.todayEncrypted) {
+        // (The documentation takes no capture, and its today is not the user's.)
+        if (isCurrent && boot.vaultPath && !boot.isDocsVault && !boot.todayEncrypted) {
           storeEarlyCaptureText(boot.vaultPath);
         }
       },
@@ -907,6 +956,7 @@ export function QuickCaptureWindow({
       {ready || hasStartedRef.current ? (
         <QuickCaptureBody
           host="window"
+          presence={presence}
           initialText={given === givenWithEarlyRef.current ? '' : given}
         />
       ) : isLocked || awaitsLockRef.current ? (

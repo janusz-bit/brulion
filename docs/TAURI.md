@@ -464,8 +464,9 @@ which is the day's from then on.
   before it was opened, is hidden when the page's time is
   over, by the app's lock and by another notebook, and is there again once the page is open or was
   decrypted for good (`encryption.decrypted`); a lock by hand (`byHand`) drops it, but not a stored
-  text that was only looked at there. What is typed in the documentation notebook, which takes no
-  capture, is for the notebook the user comes back to. A notebook's draft goes with its files
+  text that was only looked at there. What is typed after midnight waits in memory until the new day's
+  page is known. The documentation notebook takes no capture, for whatever target: what is typed there
+  is for the notebook the user comes back to. A notebook's draft goes with its files
   (`vault.changed` `deleted`, `created`); taken off the list alone (`removed`) or located at another
   place, it keeps its draft. A dictated text
   stays in its bar until the page has it.
