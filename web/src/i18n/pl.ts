@@ -437,6 +437,14 @@ export const pl = {
   extensionsLiveRemoved: 'Usunięto „{name}”',
   extLuauNotInBrowser:
     'To kod Luau. Działa w aplikacji na komputer i Androida, nie w przeglądarce.',
+  extReactionsNotInBrowser:
+    'Reaguje na zdarzenia w notatniku w aplikacji na komputer i Androida, nie w przeglądarce.',
+  extReactionsStoppedWrites:
+    'Jego reakcje są wyłączone na tym urządzeniu: zapisały więcej, niż mogą w ciągu godziny. Aby znów działały, wyłącz i włącz rozszerzenie.',
+  extReactionsStoppedModel:
+    'Jego reakcje są wyłączone na tym urządzeniu: pytały model AI częściej, niż mogą w ciągu godziny. Aby znów działały, wyłącz i włącz rozszerzenie.',
+  extReactionsStoppedAnswers:
+    'Jego reakcje są wyłączone na tym urządzeniu: wciąż tworzyły strony w odpowiedzi na zmiany z innego urządzenia lub programu. Aby znów działały, wyłącz i włącz rozszerzenie.',
   extCommandWorking: '„{name}” wciąż pracuje…',
   extCommandFailed: 'Nie udało się uruchomić polecenia rozszerzenia „{name}”',
   extCommandNotOffered:

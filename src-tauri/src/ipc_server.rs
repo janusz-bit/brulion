@@ -44,6 +44,7 @@ use brulion_extensions::appapi::{
     ThemeLayer, ThemeTokenKind, contribution_slots, is_contribution_slot, theme_layer_from,
     theme_tokens,
 };
+use brulion_extensions::events::Origin;
 use brulion_extensions::host::{Variant, VariantMap};
 use brulion_ipc::Platform;
 use brulion_ipc::protocol::{
@@ -62,7 +63,8 @@ use crate::automation::{
 };
 use crate::backend::AppBackend;
 use crate::extensions_vm::{
-    ExtensionsVmRuntime, LiveExtensionSnapshot, VmNotebook, parse_luau_error_line,
+    ExtensionRuntimeDto, ExtensionsVmRuntime, LiveExtensionSnapshot, VmNotebook,
+    parse_luau_error_line, show_extension_writes,
 };
 use crate::paths::{
     AutomationTargetMode, ScheduleCadenceKind, load_desktop_config, save_desktop_config,
@@ -4125,6 +4127,71 @@ pub fn parse_theme_tokens(tokens: &serde_json::Value) -> Result<ThemeLayer, (Str
     theme_layer_from(&map).map_err(|why| (control_error::BAD_PARAMS.to_owned(), why))
 }
 
+/// The commands or views of an extension as `extensions.list` gives them: `{id, title}`.
+fn pairs<'a>(of: impl Iterator<Item = (&'a String, &'a String)>) -> serde_json::Value {
+    of.map(|(id, title)| serde_json::json!({ "id": id, "title": title }))
+        .collect()
+}
+
+/// Adds to the answer of `extensions.list` what only the VM knows of each: whether it runs and what
+/// is wrong with it, and what the code of a page registered.
+fn add_what_the_vm_knows(answer: &mut serde_json::Value, known: &[ExtensionRuntimeDto]) {
+    let listed = answer
+        .get_mut("extensions")
+        .and_then(serde_json::Value::as_array_mut);
+    for entry in listed.into_iter().flatten() {
+        let Some(vm) = known.iter().find(|k| entry["id"] == k.id.as_str()) else {
+            continue;
+        };
+        let kind = match &vm.path {
+            _ if vm.live.is_some() => "live",
+            _ if vm.builtin => "builtin",
+            Some(path) if brulion_util::paths::is_markdown(path) => "page",
+            _ => "file",
+        };
+        entry["title"] = vm.name.as_str().into();
+        entry["kind"] = kind.into();
+        entry["state"] = vm.state.as_str().into();
+        entry["message"] = vm.errors.join("\n").into();
+        entry["permissions"] = serde_json::json!(vm.permissions);
+        // (What the list knows of a built-in one or a plugin stays: it has descriptions and icons.)
+        let of_vm = [
+            (
+                "commands",
+                pairs(vm.commands.iter().map(|c| (&c.id, &c.label))),
+            ),
+            ("views", pairs(vm.views.iter().map(|v| (&v.id, &v.title)))),
+        ];
+        for (key, known) in of_vm {
+            let listed = entry[key].as_array().is_some_and(|of| !of.is_empty());
+            if !listed || vm.live.is_some() {
+                entry[key] = known;
+            }
+        }
+        entry["hooks"] = serde_json::json!(vm.hooks);
+        if let Some(path) = &vm.path {
+            entry["path"] = path.as_str().into();
+        }
+        if let Some(why) = &vm.reactions_stopped {
+            entry["reactionsStopped"] = why.as_str().into();
+        }
+    }
+    // (One that takes the place of a page or of a built-in one is told of in that one's row.)
+    let live = answer
+        .get_mut("live")
+        .and_then(serde_json::Value::as_array_mut);
+    for entry in live.into_iter().flatten() {
+        let of = |k: &&ExtensionRuntimeDto| k.live.is_some() && entry["id"] == k.id.as_str();
+        let Some(vm) = known.iter().find(of) else {
+            continue;
+        };
+        entry["hooks"] = serde_json::json!(vm.hooks);
+        if let Some(why) = &vm.reactions_stopped {
+            entry["reactionsStopped"] = why.as_str().into();
+        }
+    }
+}
+
 fn theme_catalog_json() -> serde_json::Value {
     serde_json::Value::Array(
         theme_tokens()
@@ -5996,6 +6063,11 @@ fn dispatch_sync_method<R: Runtime>(
                     serde_json::to_value(live).unwrap_or_else(|_| serde_json::json!([])),
                 );
             }
+            if app.try_state::<ExtensionsVmRuntime>().is_some() {
+                let known = crate::extensions_vm::list_blocking(app, None)
+                    .map_err(|e| MethodFailure::new(control_error::FAILED, e))?;
+                add_what_the_vm_knows(&mut out, &known.extensions);
+            }
             Ok(out)
         }
 
@@ -6306,16 +6378,7 @@ fn dispatch_sync_method<R: Runtime>(
             if !res.mutated_paths.is_empty()
                 && let Some(notebook) = notebook.as_ref()
             {
-                let root = notebook.root.as_str();
-                let events = {
-                    let state = app.state::<Mutex<AppBackend>>();
-                    let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
-                    backend.on_external_change(root);
-                    backend.drain_events()
-                };
-                for ev in events {
-                    let _ = app.emit(SHELL_EVENT, ev);
-                }
+                show_extension_writes(app, &notebook.root, &res.mutated_paths);
                 shared.record_event("notes", serde_json::json!({ "paths": res.mutated_paths }));
             }
             if !res.logs.is_empty() || res.error.is_some() {
@@ -6979,7 +7042,7 @@ fn dispatch_sync_method<R: Runtime>(
             if let Some(state) = app.try_state::<Mutex<AppBackend>>() {
                 let events = {
                     let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
-                    backend.on_external_change(&vault_root);
+                    backend.on_external_change(&vault_root, Origin::App);
                     backend.drain_events()
                 };
                 for ev in events {
@@ -9290,6 +9353,86 @@ done
     }
 
     #[test]
+    fn an_extension_is_listed_with_its_state_and_the_events_it_hears() {
+        use crate::extensions_vm::{ExtensionCommandRefDto, ExtensionViewRefDto};
+        let extension = |id: &str, path: Option<&str>| ExtensionRuntimeDto {
+            id: id.to_owned(),
+            name: "Żółw".to_owned(),
+            description: String::new(),
+            builtin: path.is_none(),
+            enabled: true,
+            state: "running".to_owned(),
+            permissions: vec!["write".to_owned()],
+            path: path.map(str::to_owned),
+            commands: vec![ExtensionCommandRefDto {
+                id: "licz".to_owned(),
+                label: "Policz żółwie".to_owned(),
+            }],
+            views: vec![ExtensionViewRefDto {
+                id: "panel".to_owned(),
+                title: "Staw".to_owned(),
+            }],
+            errors: Vec::new(),
+            hooks: vec!["change".to_owned(), "open".to_owned()],
+            reactions_stopped: None,
+            live: None,
+        };
+        let mut stopped = extension("page:Zbieg.md", Some("Zbieg.md"));
+        stopped.hooks.clear();
+        stopped.reactions_stopped = Some("model".to_owned());
+        stopped.errors = vec!["pierwszy".to_owned(), "drugi".to_owned()];
+        let mut live = extension("żywe", None);
+        live.live = Some("agent".to_owned());
+        live.hooks.clear();
+        live.reactions_stopped = Some("writes".to_owned());
+        let known = [
+            live,
+            extension("fiszki", None),
+            stopped,
+            extension("plik", Some(".brulion/extensions/plik.luau")),
+        ];
+        let mut answer = serde_json::json!({ "extensions": [
+            { "id": "fiszki", "trusted": true,
+              "commands": [{ "id": "powtorki", "title": "Powtórki", "description": "Zacznij" }],
+              "views": [{ "id": "talia", "title": "Talia", "icon": "layers" }] }, { "id": "page:Zbieg.md" }, { "id": "plik" },
+            { "id": "nieznane" }
+        ], "live": [{ "id": "żywe", "state": "running" }, { "id": "fiszki" }] });
+        add_what_the_vm_knows(&mut answer, &known);
+        let all = &answer["extensions"];
+        assert_eq!(
+            all[0],
+            serde_json::json!({
+                "id": "fiszki", "trusted": true, "title": "Żółw", "kind": "builtin",
+                "state": "running", "message": "", "permissions": ["write"],
+                "commands": [{ "id": "powtorki", "title": "Powtórki", "description": "Zacznij" }],
+                "views": [{ "id": "talia", "title": "Talia", "icon": "layers" }],
+                "hooks": ["change", "open"]
+            })
+        );
+        assert_eq!(all[1]["kind"], "page");
+        // What only the VM knows has the same shape.
+        for page in [&all[1], &all[2]] {
+            let commands = serde_json::json!([{ "id": "licz", "title": "Policz żółwie" }]);
+            assert_eq!(page["commands"], commands);
+            let views = serde_json::json!([{ "id": "panel", "title": "Staw" }]);
+            assert_eq!(page["views"], views);
+        }
+        assert_eq!(all[1]["path"], "Zbieg.md");
+        assert_eq!(all[1]["message"], "pierwszy\ndrugi");
+        assert_eq!(all[1]["hooks"], serde_json::json!([]));
+        assert_eq!(all[1]["reactionsStopped"], "model");
+        assert_eq!(all[2]["kind"], "file");
+        assert_eq!(all[3], serde_json::json!({ "id": "nieznane" }));
+        assert_eq!(
+            answer["live"],
+            serde_json::json!([
+                { "id": "żywe", "state": "running", "hooks": [], "reactionsStopped": "writes" },
+                { "id": "fiszki" }
+            ])
+        );
+    }
+
+    #[test]
     fn settings_and_set_cover_all_desktop_app_settings_fields() {
         let mut backend = AppBackend::new();
         let snapshot = backend
@@ -9406,7 +9549,13 @@ done
 
         // 4. `extensions` reports the live extension, and `contributions` exposes its toolbar button.
         let exts = stage.call("extensions", serde_json::json!({}));
-        assert!(exts.ok);
+        assert!(exts.ok, "{} {}", exts.code, exts.message);
+        let listed = exts.result["extensions"].as_array().unwrap();
+        assert!(!listed.is_empty());
+        for ext in listed {
+            assert_eq!(ext["kind"], "builtin", "{ext}");
+            assert!(ext["state"].is_string() && ext["hooks"].is_array(), "{ext}");
+        }
         assert!(
             exts.result["live"]
                 .as_array()
@@ -9750,7 +9899,7 @@ done
         {
             let state = stage.handle.state::<Mutex<AppBackend>>();
             let mut backend = state.lock().unwrap();
-            backend.on_external_change(&vault_dir.path().to_string_lossy());
+            backend.on_external_change(&vault_dir.path().to_string_lossy(), Origin::Other);
         }
 
         let toasts = Arc::new(Mutex::new(Vec::<String>::new()));

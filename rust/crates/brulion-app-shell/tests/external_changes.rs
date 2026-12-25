@@ -422,6 +422,31 @@ fn an_edited_note_is_the_only_file_read_and_every_answer_matches_a_reload() {
 }
 
 #[test]
+fn a_note_changed_or_gone_on_the_disk_is_not_held_as_it_is_there() {
+    let mut fx = Fixture::new();
+    let page = format!("{}.md", note_name(7));
+    let holds = |fx: &mut Fixture, text: Option<&str>| {
+        let path = abs(&page);
+        let done = match text {
+            Some(text) => fx.mem.write_file(&path, text.as_bytes(), None),
+            None => fx.mem.remove_file(&path),
+        };
+        assert!(done);
+        let before = fx
+            .shell
+            .holds_notes_as_on_disk(&["Wspólna strona.md".to_owned(), page.clone()]);
+        fx.apply(&[changed(&page)]);
+        let after = fx.shell.holds_notes_as_on_disk(std::slice::from_ref(&page));
+        (before, after)
+    };
+    assert_eq!(holds(&mut fx, Some(&note_text(7))), (true, true));
+    // (A byte-order mark and Windows' line endings, as another program writes them.)
+    let text = "\u{feff}# Zażółć\r\n- gęślą jaźń\r\n";
+    assert_eq!(holds(&mut fx, Some(text)), (false, true));
+    assert_eq!(holds(&mut fx, None), (false, true));
+}
+
+#[test]
 fn a_full_reload_reads_every_note() {
     // What the incremental path saves: the reload the app did for every change before.
     let mut fx = Fixture::new();

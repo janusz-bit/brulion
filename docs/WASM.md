@@ -594,6 +594,8 @@ for features that otherwise use native Tauri commands:
   command waits on is an error. Luau of the notebook does not run
   here: such an extension offers no commands or views, its row and its approval dialog say so, and
   `brulion.ai` of a plugin is an error, since the browser edition asks no model for extensions.
+  A plugin's reactions (`hooks`) are not called in the browser
+  ([docs/EXTENSIONS.md](EXTENSIONS.md) "Hooks").
 
 ### Local time zone
 

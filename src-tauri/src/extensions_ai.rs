@@ -11,7 +11,7 @@
 //!
 //! A request ends with the call it belongs to: when the app is locked, when the extension is
 //! switched off, unloaded or loaded in another version, when another notebook is opened, or after
-//! [`MODEL_TIME`]. Dropping the request's future closes its connection; the app's end ends it
+//! [`MODEL_TIME`]; a reaction's also when Restricted Mode is switched on. Dropping the request's future closes its connection; the app's end ends it
 //! like every other task.
 
 #![forbid(unsafe_code)]
@@ -50,6 +50,8 @@ pub(crate) struct AiTicket {
     pub id: u64,
     /// The extension that asks, by its id in `extensions.list` (or the one it was loaded under).
     pub extension: String,
+    /// A reaction asks (`brulion.on`): nobody called it, and Restricted Mode ends it.
+    pub is_reaction: bool,
     pub request: brulion_ai::Request,
     /// The notes the call wrote before it asked: the window shows them while the model writes.
     pub mutated_paths: Vec<String>,
@@ -68,6 +70,7 @@ pub(crate) async fn model_answer<R: Runtime>(
 ) -> Option<VariantMap> {
     let AiTicket {
         extension,
+        is_reaction,
         request,
         call_gone,
         ..
@@ -75,7 +78,7 @@ pub(crate) async fn model_answer<R: Runtime>(
     tokio::select! {
         biased;
         _ = call_gone => None,
-        () = until_withdrawn(app, notebook, extension) => None,
+        () = until_withdrawn(app, notebook, extension, *is_reaction) => None,
         answer = ask_provider(app, request, time) => Some(answer),
         () = tokio::time::sleep(time) => Some(refusal(&no_answer_within(time))),
     }
@@ -208,13 +211,19 @@ fn hide_in(value: Variant, secrets: &[String]) -> Variant {
 }
 
 /// Ends once `extension` may not run any more in `notebook`: the app is locked, it was switched
-/// off, another notebook is open, or none. (An extension unloaded in the VM ends its call there,
-/// at once.)
-async fn until_withdrawn<R: Runtime>(app: &AppHandle<R>, notebook: &VmNotebook, extension: &str) {
+/// off, another notebook is open, or none, or Restricted Mode is on and a reaction asked. (An
+/// extension unloaded in the VM ends its call there, at once.)
+async fn until_withdrawn<R: Runtime>(
+    app: &AppHandle<R>,
+    notebook: &VmNotebook,
+    extension: &str,
+    is_reaction: bool,
+) {
     let mut tick = tokio::time::interval(CHECK_EVERY);
     loop {
         tick.tick().await;
-        if !may_run(app, notebook, extension) {
+        let restricted = is_reaction && !app.state::<ExtensionsVmRuntime>().feed().may_run();
+        if restricted || !may_run(app, notebook, extension) {
             return;
         }
     }
@@ -1021,5 +1030,619 @@ end)"#;
         let long = stage.run("Pętla", "za długie").error.expect("an error");
         assert!(long.contains("the request is too long"), "{long}");
         assert_eq!(server.asked(), 64);
+    }
+
+    /// The editor saves `text` as the page `name`.
+    fn save(stage: &Stage, name: &str, text: &str) {
+        stage.rpc(
+            "page.write",
+            json!({ "pageId": format!("{name}.md"), "content": text }),
+        );
+    }
+
+    /// The app as it runs — a notebook with `pages`, its extensions loaded —, and their reactions
+    /// told of what happens from now on.
+    fn with_reactions(
+        stage: &Stage,
+        pages: &[&str],
+        restricted: bool,
+    ) -> Arc<crate::reactions::ReactionFeed> {
+        for page in pages {
+            stage.rpc("page.create", json!({ "title": page }));
+        }
+        let app = stage.app.handle();
+        let feed = Arc::clone(app.state::<ExtensionsVmRuntime>().feed());
+        crate::reactions::connect(app, &feed);
+        app.state::<Mutex<AppBackend>>()
+            .lock()
+            .unwrap()
+            .set_reactions(Arc::clone(&feed));
+        tauri::async_runtime::block_on(ext_vm_list(app.clone(), None)).expect("the extensions");
+        feed.window(restricted, None);
+        assert!(feed.is_listening());
+        feed
+    }
+
+    #[test]
+    fn a_reaction_runs_only_while_the_app_lets_it() {
+        let stage = Stage::new(
+            &[(
+                "Dziennikarz",
+                "write",
+                "brulion.on('save', function(e)\n\
+                     brulion.appendToPage('Zapisane', '- ' .. e.page)\n\
+                 end)",
+            )],
+            None,
+        );
+        let note = || fs::read_to_string(stage.root.join("Zapisane.md")).unwrap_or_default();
+        let a_while = || thread::sleep(Duration::from_millis(400));
+
+        let pages = ["W trybie ograniczonym", "Pierwsza", "Druga"];
+        let feed = with_reactions(&stage, &pages, true);
+        save(&stage, "W trybie ograniczonym", "- cisza\n");
+        a_while();
+        assert_eq!(note(), "", "Restricted Mode");
+
+        feed.window(false, None);
+        a_while();
+        assert_eq!(note(), "", "nor afterwards for what happened in it");
+        save(&stage, "Pierwsza", "- zażółć\n");
+        wait_until("the reaction ran", || note().contains("Pierwsza"));
+
+        stage.switch("Dziennikarz", false);
+        save(&stage, "Druga", "- gęślą\n");
+        a_while();
+        stage.switch("Dziennikarz", true);
+        a_while();
+        assert_eq!(note(), "- Pierwsza\n", "switched off");
+    }
+
+    #[test]
+    fn a_locked_app_runs_no_reaction_until_it_is_unlocked() {
+        let stage = Stage::new(
+            &[(
+                "Dziennikarz",
+                "write",
+                "brulion.on('change', function(e)\n\
+                     brulion.appendToPage('Zmienione', '- ' .. table.concat(e.pages, ', '))\n\
+                 end)",
+            )],
+            None,
+        );
+        let note = || fs::read_to_string(stage.root.join("Zmienione.md")).unwrap_or_default();
+        with_reactions(&stage, &["Żółw"], false);
+        stage.rpc("lock.configure", json!({ "newPassphrase": "4829" }));
+        save(&stage, "Żółw", "- przed blokadą\n");
+        stage.rpc("lock.lock", json!({}));
+        thread::sleep(Duration::from_millis(1500));
+        assert_eq!(note(), "");
+        stage.rpc("lock.unlock", json!({ "passphrase": "4829" }));
+        wait_until("it hears once the app is unlocked", || note() == "- Żółw\n");
+    }
+
+    #[test]
+    fn nobody_who_types_waits_for_a_reaction() {
+        let stage = Stage::new(
+            &[(
+                "Powolny",
+                "write",
+                "brulion.on('save', function(e)\n\
+                     brulion.appendToPage('Początek', '- ' .. e.page)\n\
+                     local start = os.clock()\n\
+                     while os.clock() - start < 3 do end\n\
+                     brulion.appendToPage('Koniec', '- ' .. e.page)\n\
+                 end)",
+            )],
+            None,
+        );
+        with_reactions(&stage, &["Żółw"], false);
+        let there = |name: &str| stage.root.join(name).exists();
+        let mut longest = Duration::ZERO;
+        let mut typed = 0;
+        let begun = Instant::now();
+        while !there("Koniec.md") {
+            assert!(begun.elapsed() < Duration::from_secs(30), "no reaction ran");
+            let started = Instant::now();
+            save(&stage, "Żółw", &format!("- zażółć {typed}\n"));
+            if there("Początek.md") && !there("Koniec.md") {
+                longest = longest.max(started.elapsed());
+                typed += 1;
+            }
+            assert!(typed < 10_000, "the reaction does not end");
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(typed > 5, "typed {typed} times while it ran");
+        assert!(longest < Duration::from_millis(1500), "{longest:?}");
+    }
+
+    #[test]
+    fn a_reaction_that_asks_the_model_holds_up_nobody_and_its_calls_come_in_turn() {
+        let server = ModelServer::start(Reply::Later(completion("Zażółć gęślą jaźń")));
+        let stage = Stage::new(
+            &[
+                (
+                    "Streszcza",
+                    "ai, write",
+                    "brulion.on('save', function(e)\n\
+                         local text = brulion.ai('Streść: ' .. e.page)\n\
+                         brulion.appendToPage('Streszczenia', '- ' .. e.page .. ': ' .. text)\n\
+                     end)",
+                ),
+                (
+                    "Inne",
+                    "write",
+                    "brulion.on('save', function(e)\n\
+                         brulion.appendToPage('Zapisane', '- ' .. e.page)\n\
+                     end)",
+                ),
+            ],
+            Some(&server),
+        );
+        with_reactions(&stage, &["Pierwsza", "Druga"], false);
+        let read = |name: &str| fs::read_to_string(stage.root.join(name)).unwrap_or_default();
+        for page in ["Pierwsza", "Druga"] {
+            save(&stage, page, "- żółw\n");
+        }
+        wait_until("the server is asked", || server.asked() == 1);
+        wait_until("another extension's reactions go on", || {
+            read("Zapisane.md") == "- Pierwsza\n- Druga\n"
+        });
+        assert_eq!(server.asked(), 1, "the second waits for the first");
+        assert_eq!(read("Streszczenia.md"), "");
+        server.release();
+        wait_until("both are answered", || {
+            read("Streszczenia.md") == "- Pierwsza: Zażółć gęślą jaźń\n- Druga: Zażółć gęślą jaźń\n"
+        });
+    }
+
+    #[test]
+    fn a_tick_is_the_users_though_a_reaction_writes_the_page_before_it_is_told_of() {
+        let hears = "brulion.on('task', function(e)\n\
+                 brulion.appendToPage(HEARD, '- ' .. e.plain .. ': ' .. e.source .. e.by)\n\
+             end)";
+        let writer = format!(
+            "local HEARD = 'Słyszy pisarz'\n{hears}\n\
+             brulion.on('route', function(e)\n\
+                 if e.view == 'calendar' then\n\
+                     brulion.appendToPage('Lista', '- kalendarz')\n\
+                 elseif e.view == 'tasks' then\n\
+                     brulion.appendToPage('Lista', '- raz')\n\
+                     local start = os.clock()\n\
+                     while os.clock() - start < 2 do end\n\
+                     brulion.appendToPage('Lista', '- dwa')\n\
+                 end\n\
+             end)"
+        );
+        let other = format!(
+            "local HEARD = 'Słyszy inny'\n{hears}\n\
+             brulion.on('change', function(e)\n\
+                 if table.find(e.paths, 'Lista.md') and not brulion.read('Znane') then\n\
+                     brulion.write('Znane', '- Lista')\n\
+                 end\n\
+             end)"
+        );
+        let stage = Stage::new(
+            &[("Pisarz", "write", &writer), ("Inny", "write", &other)],
+            None,
+        );
+        let feed = with_reactions(&stage, &["Lista"], false);
+        let read = |name: &str| {
+            fs::read_to_string(stage.root.join(format!("{name}.md"))).unwrap_or_default()
+        };
+        let shows = |view: &str| {
+            let route = crate::reactions::WindowRoute {
+                view: view.to_owned(),
+                ..crate::reactions::WindowRoute::default()
+            };
+            feed.window(false, Some(route));
+        };
+        shows("journals");
+        save(&stage, "Lista", "- [ ] kupić żółwia\n- [ ] zażółcić\n");
+        // (The burst with the page itself is over once somebody was told of it.)
+        wait_until("the page is known", || !read("Znane").is_empty());
+
+        // Ticked, and another view at once: its reaction writes the page first.
+        save(&stage, "Lista", "- [x] kupić żółwia\n- [ ] zażółcić\n");
+        shows("calendar");
+        wait_until("the reaction to the view wrote", || {
+            read("Lista") == "- [x] kupić żółwia\n- [ ] zażółcić\n- kalendarz\n"
+        });
+        let first = "- kupić żółwia: app\n";
+        wait_until("both hear of the first task", || {
+            read("Słyszy pisarz") == first && read("Słyszy inny") == first
+        });
+
+        // Ticked while a slow reaction is between two writes of the page.
+        shows("tasks");
+        wait_until("the slow reaction runs", || {
+            read("Lista").ends_with("- raz\n")
+        });
+        let ticked = "- [x] kupić żółwia\n- [x] zażółcić\n- kalendarz\n- raz\n";
+        save(&stage, "Lista", ticked);
+        wait_until("the slow reaction ended", || {
+            read("Lista") == format!("{ticked}- dwa\n")
+        });
+        let both = format!("{first}- zażółcić: app\n");
+        wait_until("both hear of the second task", || {
+            read("Słyszy pisarz") == both && read("Słyszy inny") == both
+        });
+    }
+
+    #[test]
+    fn what_the_user_typed_while_the_model_answered_is_not_written_over() {
+        let server = ModelServer::start(Reply::Later(completion("Zażółć")));
+        let stage = Stage::new(
+            &[(
+                "Dopisuje",
+                "ai, write",
+                "brulion.on('save', function(e)\n\
+                     local text = brulion.read('Lista')\n\
+                     local answer = brulion.ai('Co dalej?')\n\
+                     brulion.write('Lista', text .. '- ' .. answer .. '\\n')\n\
+                 end)",
+            )],
+            Some(&server),
+        );
+        with_reactions(&stage, &["Lista", "Żółw"], false);
+        save(&stage, "Lista", "- jeden\n");
+        wait_until("the model is asked", || server.asked() == 1);
+        let typed = "- jeden\n- użytkownik pisze dalej\n";
+        save(&stage, "Lista", typed);
+        server.release();
+        let console = || {
+            let vm = stage.app.state::<ExtensionsVmRuntime>();
+            let lines = vm.console_lines(Some(0), 100).lines;
+            lines.into_iter().any(|l| l.text.contains("stale:"))
+        };
+        wait_until("the write is refused", console);
+        // (The second save is answered with the text as it is then.)
+        let list = || fs::read_to_string(stage.root.join("Lista.md")).unwrap_or_default();
+        wait_until("the next call", || list() == format!("{typed}- Zażółć\n"));
+    }
+
+    /// A reaction read the page at `path`, asks the model, and writes the page with the answer;
+    /// `gone` is done to the page meanwhile.
+    fn taken_away_while_the_model_answers(path: &str, gone: impl FnOnce(&Stage)) -> Stage {
+        let name = path.rsplit('/').next().unwrap().trim_end_matches(".md");
+        let server = ModelServer::start(Reply::Later(completion("Zażółć")));
+        let code = format!(
+            "brulion.on('route', function(e)\n\
+                 local text = brulion.read('{name}')\n\
+                 local answer = brulion.ai('Co dalej?')\n\
+                 brulion.write('{name}', text .. '- ' .. answer .. '\\n')\n\
+             end)"
+        );
+        let stage = Stage::new(&[("Dopisuje", "ai, write", &code)], Some(&server));
+        let file = stage.root.join(path);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, "- hasło do banku: żółw123\n").unwrap();
+        stage.rpc("vault.open", json!({ "path": stage.root }));
+        let feed = with_reactions(&stage, &[], false);
+        for view in ["journals", "calendar"] {
+            let route = crate::reactions::WindowRoute {
+                view: view.to_owned(),
+                ..crate::reactions::WindowRoute::default()
+            };
+            feed.window(false, Some(route));
+        }
+        wait_until("the model is asked", || server.asked() == 1);
+        gone(&stage);
+        assert!(!file.exists());
+        server.release();
+        wait_until("the write is refused", || {
+            let vm = stage.app.state::<ExtensionsVmRuntime>();
+            let lines = vm.console_lines(Some(0), 100).lines;
+            lines.iter().any(|l| l.text.contains("stale:"))
+        });
+        stage
+    }
+
+    #[test]
+    fn a_page_encrypted_while_the_model_answers_does_not_come_back_in_plain_text() {
+        for path in ["Sekret.md", "Prywatne/Sekret.md"] {
+            let stage = taken_away_while_the_model_answers(path, |stage| {
+                stage.rpc(
+                    "encryption.encryptNote",
+                    json!({ "pageId": path, "password": "bardzo tajne 1" }),
+                );
+            });
+            assert!(!stage.root.join("Sekret.md").exists(), "{path}");
+            assert!(!stage.root.join(path).exists());
+            assert!(stage.root.join(path.replace(".md", ".mdenc")).exists());
+        }
+    }
+
+    #[test]
+    fn a_page_deleted_or_renamed_while_the_model_answers_stays_so() {
+        let deleted = taken_away_while_the_model_answers("Lista.md", |stage| {
+            stage.rpc("page.delete", json!({ "pageId": "Lista.md" }));
+        });
+        assert!(!deleted.root.join("Lista.md").exists());
+        let renamed = taken_away_while_the_model_answers("Lista.md", |stage| {
+            fs::rename(stage.root.join("Lista.md"), stage.root.join("Nowa.md")).unwrap();
+        });
+        assert!(!renamed.root.join("Lista.md").exists());
+    }
+
+    #[test]
+    fn the_text_of_a_page_that_is_gone_goes_into_no_other_page_by_any_of_its_names() {
+        // (Read by `read`, then written by `last`: by path and title, an alias in other letters, a
+        // block's text, and a line added by the name it was read by.)
+        let writes = "brulion.write(NAME, text .. '- ' .. a .. '\\n')";
+        let appends = "brulion.appendToPage(NAME, '- ' .. a)";
+        let blocks = "brulion.blocks({ page = 'Skrytka' })[1].text";
+        for (read, last, name) in [
+            ("brulion.read(e.path)", writes, "e.page"),
+            ("brulion.read(e.path)", appends, "e.page"),
+            ("brulion.read(e.page)", appends, "e.page"),
+            ("brulion.read('Dom/Sejf')", writes, "'Sejf.md'"),
+            ("brulion.read('Skrytka')", writes, "'skrytka'"),
+            ("brulion.read(e.path)", writes, "'Skrytka'"),
+            (blocks, writes, "'Skrytka'"),
+            (blocks, appends, "'Skrytka'"),
+        ] {
+            let case = format!("{read}, {last}, {name}");
+            let server = ModelServer::start(Reply::Later(completion("STRESZCZENIE")));
+            let code = format!(
+                "brulion.on('save', function(e)\n if e.path ~= 'Dom/Sejf.md' then return end\n\
+                 local text = {read}\n local a = brulion.ai('?')\n {}\n end)",
+                last.replace("NAME", name)
+            );
+            let stage = Stage::new(&[("Dopisuje", "ai, write", &code)], Some(&server));
+            for folder in ["Dom", "Praca"] {
+                fs::create_dir_all(stage.root.join(folder)).unwrap();
+            }
+            fs::write(stage.root.join("Praca/Sejf.md"), "- praca\n").unwrap();
+            let secret = |line: &str| format!("---\naliases: [Skrytka]\n---\n- {line}\n");
+            fs::write(stage.root.join("Dom/Sejf.md"), secret("x")).unwrap();
+            with_reactions(&stage, &["Inna"], false);
+            stage.rpc(
+                "page.write",
+                json!({ "pageId": "Dom/Sejf.md", "content": secret("TAJNE") }),
+            );
+            wait_until("the model is asked", || server.asked() == 1);
+            stage.rpc(
+                "encryption.encryptNote",
+                json!({ "pageId": "Dom/Sejf.md", "password": "Źdźbło trawy" }),
+            );
+            server.release();
+            let stale = || {
+                let vm = stage.app.state::<ExtensionsVmRuntime>();
+                let lines = vm.console_lines(Some(0), 100).lines;
+                lines.iter().any(|l| l.text.contains("stale:"))
+            };
+            wait_until(&format!("the write is refused: {case}"), stale);
+            let other = fs::read_to_string(stage.root.join("Praca/Sejf.md")).unwrap();
+            assert_eq!(other, "- praca\n", "{case}");
+            for word in ["TAJNE", "STRESZCZENIE"] {
+                assert_eq!(
+                    files_with(&stage.root, word),
+                    Vec::<PathBuf>::new(),
+                    "{case}"
+                );
+            }
+        }
+    }
+
+    /// The files below `dir` that hold `word`.
+    fn files_with(dir: &std::path::Path, word: &str) -> Vec<PathBuf> {
+        let mut found = Vec::new();
+        for entry in fs::read_dir(dir).unwrap().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                found.extend(files_with(&path, word));
+            } else if fs::read(&path)
+                .is_ok_and(|b| b.windows(word.len()).any(|w| w == word.as_bytes()))
+            {
+                found.push(path);
+            }
+        }
+        found
+    }
+
+    /// A notebook with a page of a secret that reactions have heard of; `hide` is done to it, and
+    /// reactions hear of that and of a note after it. The files that hold the secret then.
+    fn secret_after(page: &str, hide: impl FnOnce(&Stage)) -> Vec<PathBuf> {
+        let stage = Stage::new(
+            &[(
+                "Słuchacz",
+                "write",
+                "brulion.on('change', function(e)\n\
+                     for _, path in e.paths do brulion.appendToPage('Znane', '- ' .. path) end\n\
+                 end)",
+            )],
+            None,
+        );
+        let known = |path: &str| {
+            let text = fs::read_to_string(stage.root.join("Znane.md")).unwrap_or_default();
+            text.matches(path).count()
+        };
+        let path = format!("{page}.md");
+        let feed = with_reactions(&stage, &[page, "Inna"], false);
+        save(&stage, page, "- sekret CHRZĄSZCZ\n");
+        wait_until("the page is known", || known(&path) == 1);
+        hide(&stage);
+        assert_eq!(
+            files_with(stage.dir.path(), "CHRZĄSZCZ"),
+            Vec::<PathBuf>::new()
+        );
+        feed.changed(
+            std::iter::once(path.as_str()),
+            brulion_extensions::events::Origin::App,
+        );
+        wait_until("the page is known to be hidden", || known(&path) == 2);
+        save(&stage, "Inna", "- żółw\n");
+        wait_until("a round after that", || known("Inna.md") > 0);
+        files_with(stage.dir.path(), "CHRZĄSZCZ")
+    }
+
+    #[test]
+    fn what_was_encrypted_or_deleted_for_good_leaves_no_plain_text_beside_reactions() {
+        let password = "Źdźbło trawy 1";
+        let none = Vec::<PathBuf>::new();
+        let encrypted = |page: &str| {
+            let id = format!("{page}.md");
+            secret_after(page, |stage| {
+                stage.rpc(
+                    "encryption.encryptNote",
+                    json!({ "pageId": id, "password": password }),
+                );
+            })
+        };
+        assert_eq!(encrypted("Sejf"), none, "a note");
+        assert_eq!(encrypted("journals/2026-12-24"), none, "a day");
+        let inline = secret_after("Sejf", |stage| {
+            stage.rpc(
+                "encryption.encryptInline",
+                json!({
+                    "pageId": "Sejf.md", "text": "CHRZĄSZCZ", "start": 9, "end": 18,
+                    "password": password,
+                }),
+            );
+        });
+        assert_eq!(inline, none, "a passage");
+        // Encrypted by another device: the sync takes the plain file and this device's versions
+        // are not the extensions' to write.
+        let synced = secret_after("Sejf", |stage| {
+            fs::remove_file(stage.root.join("Sejf.md")).unwrap();
+            fs::write(stage.root.join("Sejf.mdenc"), "{}").unwrap();
+        });
+        assert_eq!(synced, none, "by a sync");
+        let deleted = secret_after("Sejf", |stage| {
+            stage.rpc("page.delete", json!({ "pageId": "Sejf.md" }));
+            let trash = stage.rpc("trash.list", json!({}));
+            let path = &trash["items"][0]["trashPath"];
+            stage.rpc("trash.deletePermanent", json!({ "trashPath": path }));
+        });
+        assert_eq!(deleted, none, "deleted for good");
+    }
+
+    #[test]
+    fn a_locked_app_leaves_no_plain_text_of_an_encrypted_note() {
+        let left = secret_after("Sejf", |stage| {
+            stage.rpc("lock.configure", json!({ "newPassphrase": "4829" }));
+            stage.rpc(
+                "encryption.encryptNote",
+                json!({ "pageId": "Sejf.md", "password": "Źdźbło trawy 1" }),
+            );
+            stage.rpc("lock.lock", json!({}));
+            thread::sleep(Duration::from_millis(900));
+            stage.rpc("lock.unlock", json!({ "passphrase": "4829" }));
+        });
+        assert_eq!(left, Vec::<PathBuf>::new());
+    }
+
+    #[test]
+    fn a_view_shown_reads_what_was_saved_though_nobody_listens_to_changes() {
+        let stage = Stage::new(
+            &[(
+                "Kopista",
+                "write",
+                "brulion.on('route', function(e) brulion.write('Kopia', brulion.read('Lista')) end)",
+            )],
+            None,
+        );
+        let feed = with_reactions(&stage, &["Lista"], false);
+        let shows = |view: &str| {
+            let route = crate::reactions::WindowRoute {
+                view: view.to_owned(),
+                ..crate::reactions::WindowRoute::default()
+            };
+            feed.window(false, Some(route));
+        };
+        shows("journals");
+        save(&stage, "Lista", "- nowy tekst: gęś\n");
+        shows("calendar");
+        let copy = || fs::read_to_string(stage.root.join("Kopia.md")).unwrap_or_default();
+        wait_until("the copy is made", || !copy().is_empty());
+        assert!(copy().contains("- nowy tekst: gęś"), "{}", copy());
+    }
+
+    #[test]
+    fn an_answer_right_after_restricted_mode_is_switched_on_is_not_used() {
+        let server = ModelServer::start(Reply::Later(completion("Zażółć gęślą jaźń")));
+        let stage = Stage::new(
+            &[(
+                "Streszcza",
+                "ai, write",
+                "brulion.on('save', function(e)\n\
+                     brulion.appendToPage('Streszczenia', '- ' .. brulion.ai('Streść: ' .. e.page))\n\
+                 end)\n\
+                 brulion.command('pytaj', function() return brulion.ai('Żółw?') end)",
+            )],
+            Some(&server),
+        );
+        let feed = with_reactions(&stage, &["Żółw"], false);
+        save(&stage, "Żółw", "- tekst\n");
+        wait_until("the model is asked", || server.asked() == 1);
+        feed.window(true, None);
+        server.release();
+        let console = || {
+            let vm = stage.app.state::<ExtensionsVmRuntime>();
+            let lines = vm.console_lines(Some(0), 100).lines;
+            lines.into_iter().map(|l| l.text).collect::<Vec<_>>()
+        };
+        wait_until("the reaction is ended", || {
+            let says = |line: &String| line.contains("Restricted mode was switched on");
+            console().iter().any(says)
+        });
+        assert!(!stage.root.join("Streszczenia.md").exists());
+        // What the user starts is no reaction.
+        assert_eq!(stage.run("Streszcza", "pytaj").output, "Zażółć gęślą jaźń");
+    }
+
+    #[test]
+    fn a_question_of_a_window_loaded_again_is_asked_no_longer() {
+        let code = "brulion.command('spytaj', function() return brulion.ask('Imię żółwia?') end)";
+        let stage = Stage::new(&[("Pytalski", "", code)], None);
+        stage.app.state::<ExtensionsVmRuntime>().questions_lost();
+        let question = stage.run("Pytalski", "spytaj").question.expect("asks");
+        stage.app.state::<ExtensionsVmRuntime>().questions_lost();
+        let answered = tauri::async_runtime::block_on(ext_vm_answer_question(
+            stage.app.handle().clone(),
+            question.serial,
+            Some(question.is_wasm),
+            None,
+            Some(json!("Zażółć")),
+        ))
+        .unwrap();
+        assert!(!answered.ok);
+        assert_eq!(
+            answered.error.as_deref(),
+            Some("Suspended call could not be resumed.")
+        );
+    }
+
+    #[test]
+    fn restricted_mode_ends_a_reaction_that_waits_for_the_model() {
+        let server = ModelServer::start(Reply::Later(completion("Zażółć gęślą jaźń")));
+        let stage = Stage::new(
+            &[(
+                "Streszcza",
+                "ai, write",
+                "brulion.on('save', function(e)\n\
+                     local text = brulion.ai('Streść: ' .. e.page)\n\
+                     brulion.appendToPage('Streszczenia', '- ' .. e.page .. ': ' .. text)\n\
+                 end)",
+            )],
+            Some(&server),
+        );
+        let feed = with_reactions(&stage, &["Pierwsza", "Druga"], false);
+        let note = || fs::read_to_string(stage.root.join("Streszczenia.md")).unwrap_or_default();
+        save(&stage, "Pierwsza", "- żółw\n");
+        wait_until("the model is asked", || server.asked() == 1);
+        feed.window(true, None);
+        thread::sleep(Duration::from_millis(600));
+        server.release();
+        thread::sleep(Duration::from_millis(400));
+        assert_eq!(note(), "", "it went on in Restricted Mode");
+
+        feed.window(false, None);
+        save(&stage, "Druga", "- żaba\n");
+        wait_until("the next one is made", || {
+            note() == "- Druga: Zażółć gęślą jaźń\n"
+        });
+        assert_eq!(server.asked(), 2);
     }
 }

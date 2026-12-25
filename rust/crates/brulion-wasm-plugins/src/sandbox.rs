@@ -259,6 +259,8 @@ pub struct WasmInspectSummary {
     /// The settings its manifest declares (`settings`), as written there: what
     /// `brulion.setting` reads with these defaults (docs/EXTENSIONS.md "Settings").
     pub settings: Vec<Variant>,
+    /// The events it reacts to (`hooks`).
+    pub hooks: Vec<String>,
 }
 
 struct ManifestProbeHost {
@@ -366,5 +368,6 @@ pub fn inspect_wasm_compiled(
         tag_styles: engine.tag_styles(),
         view_replacements: engine.view_replacements(),
         settings: engine.settings_of(id),
+        hooks: engine.hooks("").into_iter().map(|h| h.event).collect(),
     })
 }

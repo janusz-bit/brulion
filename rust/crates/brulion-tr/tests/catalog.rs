@@ -34,6 +34,12 @@ const COVERED: &[(&str, &str)] = &[
         "src-tauri/src/remote_threads.rs",
         include_str!("../../../../src-tauri/src/remote_threads.rs"),
     ),
+    // What the console of extensions says of reactions, in the same workspace (its own test:
+    // `reactions::tests`).
+    (
+        "src-tauri/src/reactions.rs",
+        include_str!("../../../../src-tauri/src/reactions.rs"),
+    ),
 ];
 
 const POLISH_LETTERS: &str = "ąćęłńóśźżĄĆĘŁŃÓŚŹŻ";

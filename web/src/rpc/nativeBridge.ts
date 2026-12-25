@@ -324,6 +324,7 @@ export interface KeychainStatusDto {
 }
 
 export const SYNC_PROGRESS_EVENT = 'brulion:sync-progress';
+export const VIEW_WANTED_EVENT = 'brulion://view-wanted';
 
 export interface SyncRunResult {
   ok: boolean;
@@ -941,6 +942,8 @@ export interface ExtensionRuntimeDto {
   commands: ExtensionCommandRefDto[];
   views: ExtensionViewRefDto[];
   errors: string[];
+  /** Its reactions were stopped on this device: `writes`, `model` or `answers`. */
+  reactionsStopped?: string;
   /** Loaded for this run of the app (`brulion-cli app load`): who sent it. */
   live?: string;
 }
@@ -3849,6 +3852,49 @@ function normalizeExtViewResult(
   };
 }
 
+/** The view the main window shows, as extensions hear of it (`brulion.on("route")`). */
+export interface WindowRouteDto {
+  view: string;
+  path?: string;
+  date?: string;
+  extension?: string;
+  name?: string;
+}
+
+/**
+ * Tells the app's VM whether Restricted Mode is on and, while an extension wants to know, the
+ * view on screen. Resolves with whether one does: 0, or a number that asks for the view.
+ */
+export async function extVmReportWindow(
+  restricted: boolean,
+  route: WindowRouteDto | null,
+): Promise<number> {
+  if (!isTauriRuntime()) return 0;
+  return invoke<number>('ext_vm_report_window', { restricted, route });
+}
+
+/** Hears from the app that an extension wants to know the view on screen, or no longer does. */
+export function subscribeViewWanted(onAsked: (asked: number) => void): () => void {
+  if (!isTauriRuntime()) return () => {};
+  let disposed = false;
+  let unlisten: UnlistenFn | null = null;
+  listen<number>(VIEW_WANTED_EVENT, (event) => {
+    if (!disposed) onAsked(event.payload);
+  }).then(
+    (fn) => {
+      if (disposed) safeUnlisten(fn);
+      else unlisten = fn;
+    },
+    (error: unknown) => {
+      void diagLogEvent('app', 'warning', `cannot listen to ${VIEW_WANTED_EVENT}: ${String(error)}`);
+    },
+  );
+  return () => {
+    disposed = true;
+    safeUnlisten(unlisten);
+  };
+}
+
 export async function extVmList(locale?: string): Promise<ExtVmListDto> {
   if (!isTauriRuntime()) {
     return { ...DEFAULT_EXT_VM_LIST, extensions: [] };
@@ -3891,6 +3937,9 @@ export async function extVmList(locale?: string): Promise<ExtVmListDto> {
             errors: Array.isArray(ext.errors)
               ? ext.errors.filter((e): e is string => typeof e === 'string')
               : [],
+            ...(typeof ext.reactionsStopped === 'string'
+              ? { reactionsStopped: ext.reactionsStopped }
+              : {}),
             ...(typeof ext.live === 'string' ? { live: ext.live } : {}),
           }))
       : [];

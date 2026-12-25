@@ -15,7 +15,9 @@ use brulion_util::paths;
 use brulion_util::strings::{utf16_cmp, utf16_len};
 
 use crate::relocate::{shortest_link_target, shortest_tag_target};
-use crate::resolve::{TargetForm, clean_target, is_page_target, note_name_key, path_key};
+use crate::resolve::{
+    NameTable, TargetForm, clean_target, is_page_target, note_name_key, path_key,
+};
 use crate::smallsets::PathRc;
 use crate::suggest::{NameRank, RankQuery, rank_units};
 use crate::textutil::{
@@ -358,6 +360,12 @@ impl VaultIndex {
     pub fn resolve_link(&self, target: &str, from: &str) -> Option<SharedPath> {
         let hit = self.names.resolve(target, from, TargetForm::Raw)?;
         self.contains(&hit).then_some(hit)
+    }
+
+    /// Where the names lead now, kept for later: [`NameTable::resolve`] answers from it as it is
+    /// here, whatever is renamed, deleted or made after. Costs nothing until a name changes.
+    pub fn names_now(&self) -> Arc<NameTable> {
+        Arc::clone(&self.names)
     }
 
     /// The folder at `path` when a note lies in it or below, spelled as the index spells it.

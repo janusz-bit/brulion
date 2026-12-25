@@ -539,9 +539,10 @@ export function getExtensionCommands(options: {
 }
 
 /**
- * The extensions whose Luau only the app's VM can run (`src-tauri/src/extensions_vm.rs`): pages
- * and files of the notebook, and built-ins with an edited source, that are switched on and
- * approved. '' without any: then nobody needs the VM to be told about.
+ * The extensions only the app's VM can run (`src-tauri/src/extensions_vm.rs`): the Luau of pages
+ * and files of the notebook, built-ins with an edited source, and plugins that react to events
+ * (`brulion.on`), that are switched on and approved. '' without any: then nobody needs the VM to
+ * be told about.
  */
 export function luauExtensionsKey(extensions: readonly ExtensionSummary[]): string {
   return extensions
@@ -551,7 +552,8 @@ export function luauExtensionsKey(extensions: readonly ExtensionSummary[]): stri
         ext.trusted &&
         (ext.id.startsWith('page:') ||
           ext.id.startsWith('file:') ||
-          (ext.builtIn && ext.customized === true)),
+          (ext.builtIn && ext.customized === true) ||
+          (ext.reactions?.length ?? 0) > 0),
     )
     .map((ext) => ext.id)
     .join('\n');

@@ -83,7 +83,7 @@ return table.concat(wiersze, "\n")
 |---|---|
 | `brulion.appendToJournal(data, tekst)` | dopisuje tekst na końcu notatki tego dnia; brakującą notatkę tworzy z Twojego szablonu dziennika. Tekst trafia tak, jak go napisano: punkt zacznij od `- `. Jeśli strona tego dnia jest zaszyfrowana, dostaniesz błąd i nic się nie zapisze |
 | `brulion.appendToPage(nazwa, tekst)` | to samo na końcu dowolnej strony; strona, której nie ma, zostaje utworzona |
-| `brulion.write(nazwa, tekst)` | tworzy stronę albo zastępuje **cały** jej tekst; `"Spotkania/Budżet"` utworzy też folder |
+| `brulion.write(nazwa, tekst)` | tworzy stronę albo zastępuje **cały** jej tekst; `"Spotkania/Budżet"` utworzy też folder. Strony, którą ktoś w międzyczasie zmienił, nie nadpisuje: błąd zawiera `stale:` |
 | `brulion.replaceBlock(ref, tekst, task)` | daje pierwszemu wierszowi bloku nowy tekst; z `task` (`"x"`, `" "`, `"/"`, `"-"`) ustawia też pole wyboru tak, jak kliknięcie (zrobione zadanie dostaje datę). Zwraca nowe `ref` bloku |
 | `brulion.insertBlock(ref, tekst, gdzie)` | wstawia nowe wiersze przy bloku: za nim i blokami pod nim (`"after"`, gdy bez `gdzie`), przed nim (`"before"`) albo jako ostatni blok pod nim (`"child"`) — z pasującym wcięciem. Zwraca `ref` pierwszego nowego wiersza |
 | `brulion.removeBlock(ref)` | usuwa blok razem z blokami pod nim |
@@ -411,25 +411,29 @@ end, { description = "Otwarte zadania z terminem do dnia notatki" })
 | `"save"` | zaraz po tym, jak to urządzenie zapisało stronę | `page`, `path` |
 | `"change"` | po zmianach w notatkach, skądkolwiek przyszły — z Twojego pisania, synchronizacji, innego programu, **innego rozszerzenia** — gdy zmiany ucichną | `pages` (nazwy; także strona usunięta), `paths`, `by` (inne rozszerzenia, które pisały), `sources` (`"app"`, `"extension"`, `"sync"`, `"other"`) |
 | `"task"` | zadanie zostało odhaczone, otwarte z powrotem, anulowane albo zaczęte | zadanie jako blok, z `task` (jego stan teraz), `previous`, `source` i `by` |
-| `"journal"` | powstała notatka dnia | `date`, `page`, `path`, `source`, `by` |
+| `"journal"` | powstała notatka dnia: z pierwszym wierszem, który się w niej zapisze, a nie przy samym otwarciu dnia | `date`, `page`, `path`, `source`, `by` |
 | `"open"` | notatnik został otwarty (raz, po wczytaniu rozszerzeń) | `date` |
 | `"day"` | zaczął się nowy dzień, gdy Brulion działa | `date`, `previous` |
-| `"timer"` | skończył się własny timer rozszerzenia | `label`, `seconds` |
-| `"route"` | ekran pokazuje coś innego: stronę, dzień, widok | `view`, `page`, `path`, `date`, `previous` |
+| `"timer"` | skończył się własny timer rozszerzenia, także gdy Brulion był zamknięty (`late`) | `label`, `seconds`, `late` |
+| `"route"` | ekran pokazuje coś innego: stronę, dzień, widok | `view`, `page`, `path`, `date`, `previous`, `extension`, `name` |
 
-Reakcja nigdy nie słyszy tego, co zapisało jej własne rozszerzenie — więc nie odpowiada sama sobie — ale słyszy każde inne: zadanie odhaczone w widoku jednego rozszerzenia dociera do strony, którą prowadzi inne. Rozszerzenia odpowiadające sobie nawzajem zatrzymują się po czterech rundach. Synchronizacja przynosi to, co zapisały rozszerzenia na innym urządzeniu, z `source = "sync"`: reakcja, która coś dopisuje przy każdym zdarzeniu, powinna je pomijać, inaczej wpis pojawi się raz z każdego urządzenia. Reakcja nie może zadać pytania (może za to pokazać powiadomienie), a taka, która zawiedzie trzy razy z rzędu, zostaje wyłączona do ponownego wczytania rozszerzenia.
+Reakcja nigdy nie słyszy tego, co zapisało jej własne rozszerzenie — więc nie odpowiada sama sobie — ale słyszy każde inne: zadanie odhaczone w widoku jednego rozszerzenia dociera do strony, którą prowadzi inne. Rozszerzenia odpowiadające sobie nawzajem zatrzymują się po czterech rundach. Synchronizacja przynosi to, co zapisały rozszerzenia na innym urządzeniu, z `source = "sync"`, a przez Syncthing lub inny program z `"other"`: reakcja, która coś dopisuje przy każdym zdarzeniu, powinna odpowiadać tylko na `"app"` i `"extension"`, inaczej wpis pojawi się raz z każdego urządzenia. Reakcja nie może zadać pytania (może za to pokazać powiadomienie), a taka, która zawiedzie trzy razy z rzędu, zostaje wyłączona do ponownego wczytania rozszerzenia.
+
+Niezależnie od tego, ile zmieni się naraz, reakcja dostaje jedno `"change"` ze wszystkimi stronami i najwyżej 200 innych zdarzeń: po pierwszej synchronizacji tysięcy notatek 200 najnowszych dni, a konsola mówi, że było ich więcej. Reakcje jednego rozszerzenia zapisują najwyżej 5000 razy i dodają najwyżej 4 MB na godzinę, pytają model najwyżej 30 razy i pokazują najwyżej 10 komunikatów, a o stronie, którą na przemian zmieniają one i inne urządzenie, dowiadują się 30 razy. Gdy chcą zapisać lub zapytać więcej albo wciąż tworzą nowe strony w odpowiedzi na inne urządzenie (ponad 100 razy bez godziny przerwy; razy w odstępie krótszym niż 30 sekund liczą się jako jeden, więc może to zrobić też synchronizacja, która przynosi strony dłużej niż 50 minut), Brulion wyłącza reakcje tego rozszerzenia na tym urządzeniu i mówi dlaczego. Jego polecenia działają dalej. Jedenasty komunikat w ciągu godziny tylko się nie pokazuje. Pary urządzeń, która mieści się w tych limitach i zmienia tylko istniejące strony, Brulion nie zauważy. Aby reakcje znów działały, wyłącz i włącz rozszerzenie na stronie **Rozszerzenia**. Pisanie nigdy nie czeka na reakcję. Żadna nie działa, gdy Brulion jest zablokowany (o tym, co się w tym czasie wydarzyło, dowiaduje się po odblokowaniu), w **Trybie ograniczonym** ani dla rozszerzenia, które jest wyłączone albo którego kodu na tym urządzeniu nie zatwierdzono. Wersja w przeglądarce nie uruchamia żadnych reakcji, również reakcji wtyczek WASM.
 
 ```luau
+local tutaj = { app = true, extension = true }   -- "sync" i "other" mogą być z innego urządzenia
+
 -- Wpis w dzisiejszym dzienniku przy każdym zadaniu zrobionym na tym urządzeniu.
 brulion.on("task", function(e)
-    if e.task == "x" and e.source ~= "sync" then
+    if e.task == "x" and tutaj[e.source] then
         brulion.appendToJournal(brulion.today(), `- Zrobione: {e.plain} ([[{e.page}]])`)
     end
 end)
 
 -- Nowa notatka dnia dostaje wiersz na początek.
 brulion.on("journal", function(e)
-    if e.source ~= "sync" then
+    if tutaj[e.source] then
         brulion.appendToPage(e.path, "- Trzy rzeczy na dziś:")
     end
 end)
@@ -498,7 +502,7 @@ end, { label = "Szklanka wody" })
 ```
 
 ## Timery
-`brulion.timer(sekundy, { label = "Herbata", message = "Herbata gotowa." })` uruchamia własny timer rozszerzenia: jego odliczanie widać pod górnym paskiem w każdym widoku (z × do zatrzymania), a gdy czas minie, powiadomienie mówi „Herbata: koniec” z Twoją wiadomością. Każde rozszerzenie ma jeden timer — nowy zastępuje poprzedni —, `brulion.stopTimer()` go zatrzymuje, a `brulion.on("timer", function(e) … end)` działa, gdy się skończy (`e.label`, `e.seconds`).
+`brulion.timer(sekundy, { label = "Herbata", message = "Herbata gotowa." })` uruchamia własny timer rozszerzenia: jego odliczanie widać pod górnym paskiem w każdym widoku (z × do zatrzymania), a gdy czas minie, powiadomienie mówi „Herbata: koniec” z Twoją wiadomością. Każde rozszerzenie ma jeden timer — nowy zastępuje poprzedni —, `brulion.stopTimer()` go zatrzymuje, a `brulion.on("timer", function(e) … end)` działa, gdy się skończy (`e.label`, `e.seconds`, `e.late`).
 
 Na Androidzie powiadomienie przychodzi także przy zamkniętym Brulionie: koniec timera jest ustawiany jako alarm, gdy timer startuje (i odwoływany, gdy go zatrzymasz). Na komputerze przychodzi, dopóki Brulion działa — także w zasobniku z zamkniętym oknem —, w przeglądarce, dopóki jego karta jest otwarta. Brulion uruchomiony ponownie w trakcie timera pokazuje, jak odlicza dalej; timer, który skończył się w międzyczasie, uruchamia swoje reakcje `"timer"` przy otwarciu notatnika, z `e.late` równym `true`.
 
@@ -711,9 +715,9 @@ Komunikaty silnika są po angielsku:
 
 Część funkcji opisanych powyżej nie jest jeszcze podłączona w obecnej aplikacji desktopowej (działają w silniku rozszerzeń albo w linii poleceń i czekają na kolejne aktualizacje):
 
-* **Reakcje (`brulion.on`) jeszcze się nie uruchamiają** — rejestrowanie obsługi zdarzeń `"save"`, `"change"`, `"task"`, `"journal"`, `"open"`, `"day"`, `"timer"` i `"route"` się udaje, ale aplikacja ich jeszcze nie wywołuje.
+* **Nowy dzień** — reakcja `"day"` działa, ale nie obejmuje jej jeszcze żadne automatyczne sprawdzenie aplikacji.
 * **Operacje `brulion.app` są niepełne** — `state` zwraca stałe wartości zastępcze, `commands` jest zawsze puste, `settings` i `get` widzą tylko ustawienia notatnika (bez ustawień aplikacji, np. motywu), `set`, `navigate`, `back` i `run` nie robią nic i nie zgłaszają błędu, `open` dokłada przycisk do komunikatu tylko wtedy, gdy polecenie zwróci też tekst, a `toast` pokazuje tylko pierwszą wiadomość z neutralnym tonem, gdy polecenie nie zwróci własnego komunikatu.
-* **Timery i powiadomienia** — `brulion.timer` nie pokazuje globalnego odliczania, nigdy się nie kończy i nie przetrwa restartu; raz uruchomiony timer wraca z pełnym czasem w kolejnych widokach, dopóki nie wyczyści go `brulion.stopTimer`. `brulion.ui.timer` widać tylko w podglądzie na stronie Rozszerzenia. `brulion.notify` zwraca `true` bez pokazania powiadomienia systemowego: gdy polecenie nie zwróci własnego komunikatu, wyświetla `tytuł: tekst` jako zwykłe powiadomienie, pomijając link do strony, limit godzinowy i wyłącznik.
+* **Timery i powiadomienia** — `brulion.timer` nie pokazuje odliczania pod górnym paskiem ani powiadomienia po zakończeniu; o końcu dowiaduje się tylko własna reakcja `"timer"` rozszerzenia, także po ponownym uruchomieniu. Raz uruchomiony timer wraca z pełnym czasem w kolejnych widokach, dopóki nie wyczyści go `brulion.stopTimer`. `brulion.ui.timer` widać tylko w podglądzie na stronie Rozszerzenia. `brulion.notify` zwraca `true` bez pokazania powiadomienia systemowego: tekst reakcji pojawia się jako komunikat w aplikacji, a tekst polecenia tylko wtedy, gdy nie zwróci ono własnego komunikatu; link do strony i wyłącznik są pomijane.
 * **Miejsca w interfejsie, kontekst, ikony i skróty** — `toolbar`, `slash`, `tabMenu`, `folderMenu`, `bottomNav` i `share` są przyjmowane, ale jeszcze się nie pojawiają. Działają pasek stanu, pasek boczny, menu strony i menu bloku; `keyboardToolbar` pojawia się tylko na ekranach o szerokości telefonu i nie jest jeszcze sprawdzany automatycznym testem aplikacji. Pasek boczny obsługuje wszystkie ikony aplikacji, a pozostałe menu pokazują tylko cztery (`dumbbell`, `flame`, `layers`, `sparkles`). Pozycja z `run` nic nie robi, polecenia dostają tylko bieżącą stronę, pusty wybór i argumenty (bez bloku, folderu, ścieżki ani udostępnionych danych), a sugerowane skróty klawiszowe w poleceniach są pomijane.
 * **Makra, zmienne szablonów, bloki widoków i panele boczne** — `brulion.macro` pokazuje swoje nazwy zamiast obliczonej wartości, `brulion.variable` zostaje nierozwinięte w szablonach, bloki widoków rozszerzeń utykają na ładowaniu, a widoki w panelu bocznym nie są pokazywane.
 * **Reguły wpisywania, kolory tagów i zastępowanie widoków** — `brulion.app.inputRule` i `brulion.app.tagStyle` są zapisywane, ale nie działają w edytorze ani w podglądzie; `brulion.app.replaceView("journals", ...)` nie zastępuje dziennika, a parametry zastąpionego widoku nie są przekazywane.

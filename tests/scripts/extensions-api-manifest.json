@@ -256,9 +256,9 @@
     },
     {
       "name": "brulion.on",
-      "status": "gap",
-      "todo": "P2: extensions — reactions (`brulion.on`) never run",
-      "reason": "Hooks are registered and counted in src-tauri/src/extensions_vm.rs, but run_hook has no caller in src-tauri, src-wasm, or brulion-app-shell."
+      "status": "tested",
+      "test": "tests/desktop/extension-reactions.test.mjs",
+      "match": "brulion.on(event"
     },
     {
       "name": "brulion.page",
@@ -720,51 +720,51 @@
   "events": [
     {
       "name": "save",
-      "status": "gap",
-      "todo": "P2: extensions — reactions (`brulion.on`) never run",
-      "reason": "Event \"save\" is accepted by brulion.on, but run_hook is never called in src-tauri, src-wasm, or brulion-app-shell."
+      "status": "tested",
+      "test": "tests/desktop/extension-reactions.test.mjs",
+      "match": "hears(app, 'save'"
     },
     {
       "name": "change",
-      "status": "gap",
-      "todo": "P2: extensions — reactions (`brulion.on`) never run",
-      "reason": "Event \"change\" is accepted by brulion.on, but run_hook is never called in src-tauri, src-wasm, or brulion-app-shell."
+      "status": "tested",
+      "test": "tests/desktop/extension-reactions.test.mjs",
+      "match": "hears(app, 'change'"
     },
     {
       "name": "task",
-      "status": "gap",
-      "todo": "P2: extensions — reactions (`brulion.on`) never run",
-      "reason": "Event \"task\" is accepted by brulion.on, but run_hook is never called in src-tauri, src-wasm, or brulion-app-shell."
+      "status": "tested",
+      "test": "tests/desktop/extension-reactions.test.mjs",
+      "match": "hears(app, 'task'"
     },
     {
       "name": "journal",
-      "status": "gap",
-      "todo": "P2: extensions — reactions (`brulion.on`) never run",
-      "reason": "Event \"journal\" is accepted by brulion.on, but run_hook is never called in src-tauri, src-wasm, or brulion-app-shell."
+      "status": "tested",
+      "test": "tests/desktop/extension-reactions.test.mjs",
+      "match": "hears(app, 'journal'"
     },
     {
       "name": "open",
-      "status": "gap",
-      "todo": "P2: extensions — reactions (`brulion.on`) never run",
-      "reason": "Event \"open\" is accepted by brulion.on, but run_hook is never called in src-tauri, src-wasm, or brulion-app-shell."
+      "status": "tested",
+      "test": "tests/desktop/extension-reactions.test.mjs",
+      "match": "hears(app, 'open'"
     },
     {
       "name": "day",
       "status": "gap",
-      "todo": "P2: extensions — reactions (`brulion.on`) never run",
-      "reason": "Event \"day\" is accepted by brulion.on, but run_hook is never called in src-tauri, src-wasm, or brulion-app-shell."
+      "todo": "untracked",
+      "reason": "Event \"day\" runs and is tested in Rust (src-tauri/src/reactions.rs, extensions_vm.rs); no desktop test makes midnight pass."
     },
     {
       "name": "timer",
-      "status": "gap",
-      "todo": "P2: extensions — reactions (`brulion.on`) never run",
-      "reason": "Event \"timer\" is accepted by brulion.on, but run_hook is never called in src-tauri, src-wasm, or brulion-app-shell."
+      "status": "tested",
+      "test": "tests/desktop/extension-reactions.test.mjs",
+      "match": "hears(app, 'timer'"
     },
     {
       "name": "route",
-      "status": "gap",
-      "todo": "P2: extensions — reactions (`brulion.on`) never run",
-      "reason": "Event \"route\" is accepted by brulion.on, but run_hook is never called in src-tauri, src-wasm, or brulion-app-shell."
+      "status": "tested",
+      "test": "tests/desktop/extension-reactions.test.mjs",
+      "match": "hears(app, 'route'"
     }
   ],
   "slots": [

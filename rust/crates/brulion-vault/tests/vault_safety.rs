@@ -417,3 +417,48 @@ mod sequences {
         }
     }
 }
+
+/// Two vaults of one notebook and one device state, as the app and its extensions have them.
+#[test]
+fn a_vault_beside_another_brings_no_purged_text_back_and_keeps_what_it_writes_over() {
+    let fs = Arc::new(brulion_vault::MemFs::new());
+    let clock = || Arc::new(brulion_vault::SystemClock);
+    let open = || {
+        let mut vault = brulion_vault::Vault::new("/notatnik", "/stan", fs.clone(), clock());
+        vault.open().expect("the notebook opens");
+        vault
+    };
+    fs.create_dir_all("/notatnik");
+    let write = |path: &str, text: &str| {
+        assert!(fs.write_file(&format!("/notatnik/{path}"), text.as_bytes(), None));
+    };
+    for path in ["Sejf.md", "Hasła.md", "Dom.md"] {
+        write(path, "- sekret chrząszcza\n");
+    }
+    let shell = open();
+    let mut beside = open();
+    beside.leave_outside_changes_to_another();
+    for path in ["Sejf.md", "Hasła.md", "Dom.md"] {
+        assert!(beside.read_text(path).is_some());
+    }
+    let versions = |path: &str| shell.history().expect("a history").list(path);
+
+    // One is encrypted as a whole, one in part.
+    assert!(fs.remove_file("/notatnik/Sejf.md"));
+    write("Hasła.md", "- tu zaszyfrowane, dłuższe niż przedtem\n");
+    beside.rescan();
+    assert!(!beside.exists("Sejf.md"));
+    assert_eq!(
+        (versions("Sejf.md").len(), versions("Hasła.md").len()),
+        (0, 0)
+    );
+
+    // What it writes over itself can be brought back, until the other one purges it.
+    assert!(beside.write_text("Dom.md", "- nowe\n", ChangeSource::User));
+    let kept = versions("Dom.md");
+    assert_eq!(kept.len(), 1);
+    assert!(shell.history().expect("a history").remove("Dom.md"));
+    assert!(fs.remove_file("/notatnik/Dom.md"));
+    beside.rescan();
+    assert!(versions("Dom.md").is_empty());
+}

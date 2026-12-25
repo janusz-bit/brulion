@@ -83,7 +83,7 @@ To change notes, the extension's page needs `permissions: [write]` in its proper
 |---|---|
 | `brulion.appendToJournal(date, text)` | adds the text at the end of that day's note; a missing note is made from your journal template. The text goes in as written: begin an item with `- `. If the day's page is encrypted, you get an error and nothing is written |
 | `brulion.appendToPage(name, text)` | the same at the end of any page; a page that does not exist is made |
-| `brulion.write(name, text)` | makes the page, or replaces **all** of its text; `"Meetings/Budget"` makes the folder too |
+| `brulion.write(name, text)` | makes the page, or replaces **all** of its text; `"Meetings/Budget"` makes the folder too. A page somebody changed meanwhile is not written over: the error says `stale:` |
 | `brulion.replaceBlock(ref, text, task)` | gives a block's first line the new text; with `task` (`"x"`, `" "`, `"/"`, `"-"`) it also sets the checkbox the way a click does (a finished task gets its date). Returns the block's new `ref` |
 | `brulion.insertBlock(ref, text, where)` | puts new lines next to a block: `"after"` it and the blocks under it (without `where`), `"before"` it, or as the last block under it, `"child"` — indented to fit. Returns the first new line's `ref` |
 | `brulion.removeBlock(ref)` | removes the block, and the blocks under it |
@@ -411,25 +411,29 @@ end, { description = "Open tasks due by the note's day" })
 | `"save"` | right after this device saved a page | `page`, `path` |
 | `"change"` | after notes changed anywhere — your typing, a sync, another program, **another extension** — once the changes have settled | `pages` (their names; a deleted page too), `paths`, `by` (the other extensions that wrote), `sources` (`"app"`, `"extension"`, `"sync"`, `"other"`) |
 | `"task"` | a task was ticked off, opened again, cancelled or put in progress | the task as a block, with `task` (its status now), `previous`, `source` and `by` |
-| `"journal"` | a day's note was made | `date`, `page`, `path`, `source`, `by` |
+| `"journal"` | a day's note was made: the first line written into a day, not the day opened | `date`, `page`, `path`, `source`, `by` |
 | `"open"` | the notebook was opened (once, after the extensions loaded) | `date` |
 | `"day"` | a new day began while Brulion runs | `date`, `previous` |
-| `"timer"` | the extension's own timer ended | `label`, `seconds` |
-| `"route"` | the screen shows something else: a page, a day, a view | `view`, `page`, `path`, `date`, `previous` |
+| `"timer"` | the extension's own timer ended, also while Brulion was closed (`late`) | `label`, `seconds`, `late` |
+| `"route"` | the screen shows something else: a page, a day, a view | `view`, `page`, `path`, `date`, `previous`, `extension`, `name` |
 
-A reaction never hears what its own extension wrote — so it never answers itself — but it hears every other extension: a task ticked in one extension's view reaches the page another one keeps. Extensions answering each other stop after four rounds. A sync brings what another device's extensions wrote, with `source = "sync"`: a reaction that adds something for every event should skip those, or the line comes once from each device. A reaction cannot ask a question (it may show a notification), and one that fails three times in a row is switched off until the extension is loaded again.
+A reaction never hears what its own extension wrote — so it never answers itself — but it hears every other extension: a task ticked in one extension's view reaches the page another one keeps. Extensions answering each other stop after four rounds. A sync brings what another device's extensions wrote, with `source = "sync"`, and through Syncthing or another program with `"other"`: a reaction that adds something for every event should answer `"app"` and `"extension"` only, or the line comes once from each device. A reaction cannot ask a question (it may show a notification), and one that fails three times in a row is switched off until the extension is loaded again.
+
+However much changes at once, a reaction gets one `"change"` with all the pages, and at most 200 of the other events: after a first sync of thousands of notes the newest 200 days, and the console says that there were more. The reactions of one extension write at most 5000 times and add at most 4 MB in an hour, ask the model at most 30 times and show at most 10 messages, and a page they and another device keep changing in turns is passed on 30 times. When they want to write or ask more than that, or keep making new pages in answer to another device (more than 100 times without an hour's break; times less than 30 seconds apart count as one, so a sync that brings pages for more than 50 minutes can do it too), Brulion switches this extension's reactions off on this device and tells you why. Its commands go on working. An eleventh message in an hour is only not shown. A pair of devices that stays under these limits and only changes existing pages is not noticed. To let the reactions run again, switch the extension off and on on the **Extensions** page. Typing never waits for a reaction. None runs while Brulion is locked (what happened meanwhile comes after you unlock it), in **Restricted mode**, or for an extension that is off or whose code you have not approved here. The browser edition runs no reactions, not those of WASM plugins either.
 
 ```luau
+local here = { app = true, extension = true }   -- "sync" and "other" may be another device
+
 -- A line in today's journal for every task done on this device.
 brulion.on("task", function(e)
-    if e.task == "x" and e.source ~= "sync" then
+    if e.task == "x" and here[e.source] then
         brulion.appendToJournal(brulion.today(), `- Done: {e.plain} ([[{e.page}]])`)
     end
 end)
 
 -- A new day's note gets a line to start from.
 brulion.on("journal", function(e)
-    if e.source ~= "sync" then
+    if here[e.source] then
         brulion.appendToPage(e.path, "- Three things for today:")
     end
 end)
@@ -498,7 +502,7 @@ end, { label = "A glass of water" })
 ```
 
 ## Timers
-`brulion.timer(seconds, { label = "Tea", message = "The tea is ready." })` starts the extension's own timer: its countdown shows under the top bar in every view (with × to stop it), and when the time is up a notification says "Tea is over" with your message. Each extension has one timer — a new one replaces it —, `brulion.stopTimer()` stops it, and `brulion.on("timer", function(e) … end)` runs when it ends (`e.label`, `e.seconds`).
+`brulion.timer(seconds, { label = "Tea", message = "The tea is ready." })` starts the extension's own timer: its countdown shows under the top bar in every view (with × to stop it), and when the time is up a notification says "Tea is over" with your message. Each extension has one timer — a new one replaces it —, `brulion.stopTimer()` stops it, and `brulion.on("timer", function(e) … end)` runs when it ends (`e.label`, `e.seconds`, `e.late`).
 
 On Android the notification comes even when Brulion is closed: the timer's end is set as an alarm when it starts (and taken back when it stops). On a computer it comes while Brulion runs — also in the tray with its window closed —, in the browser while its tab is open. Brulion started again during a timer shows it counting on; one that ended meanwhile runs its `"timer"` reactions when the notebook opens, with `e.late` true.
 
@@ -709,9 +713,9 @@ One call in the app may take 5 seconds (2 seconds in the Luau console; the time 
 
 Some features described above are not yet connected in the current desktop app (they work in the extension engine or the command line and are planned for future updates):
 
-* **Reactions (`brulion.on`) do not run yet** — registering handlers for `"save"`, `"change"`, `"task"`, `"journal"`, `"open"`, `"day"`, `"timer"`, and `"route"` succeeds, but the app does not fire them yet.
+* **A new day** — the `"day"` reaction runs, but no automated check of the app covers it yet.
 * **`brulion.app` operations are incomplete** — `state` returns placeholder values, `commands` is always empty, `settings` and `get` see only notebook settings (not app settings such as the theme), `set`, `navigate`, `back`, and `run` do nothing without reporting an error, `open` only adds a button to the message when the command also returns text, and `toast` only shows the first message with a neutral tone when the command returns no text of its own.
-* **Timers and notifications** — `brulion.timer` does not show a global countdown banner, never finishes, and does not survive a restart; one started timer stays attached to later views with its full duration until `brulion.stopTimer` clears it. `brulion.ui.timer` shows only in the Extensions preview. `brulion.notify` reports `true` without showing a system notification: when a command returns no message, it displays `title: text` as a regular notice, ignoring the page link, hourly limit, and off switch.
+* **Timers and notifications** — `brulion.timer` shows no countdown under the top bar and no notification when it ends; only the extension's own `"timer"` reaction hears the end, also after a restart. A timer once started stays attached to later views with its full duration until `brulion.stopTimer` clears it. `brulion.ui.timer` shows only in the Extensions preview. `brulion.notify` reports `true` without showing a system notification: a reaction's text appears as a message in the app, a command's only when the command returns no message of its own; the page link and the off switch are ignored.
 * **Places in the interface, context, icons, and shortcuts** — `toolbar`, `slash`, `tabMenu`, `folderMenu`, `bottomNav`, and `share` are accepted but not shown yet. The status bar, side rail, page menu, and block menu are shown; `keyboardToolbar` is drawn only on phone-width screens and is not yet covered by an automated app check. The side rail supports all app icons, while the other menus show only four (`dumbbell`, `flame`, `layers`, `sparkles`). A contributed item with `run` does nothing, commands receive only the current page, an empty selection, and arguments (no block, folder, path, or shared data), and suggested keyboard shortcuts on commands are ignored.
 * **Macros, template variables, view blocks, and side-panel views** — `brulion.macro` displays its names instead of its computed value, `brulion.variable` is left unexpanded in templates, view blocks for extensions stay stuck loading, and side-panel views are not shown.
 * **Typing rules, tag colors, and replaced views** — `brulion.app.inputRule` and `brulion.app.tagStyle` are stored but not applied in the editor or reading view; `brulion.app.replaceView("journals", ...)` does not replace the journal, and replacement parameters are not passed through.

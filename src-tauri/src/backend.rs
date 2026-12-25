@@ -25,6 +25,7 @@ use brulion_app_shell::{
     VaultDeleteResult, VaultDocsResult, VaultStatus, WorkerJob, WorkerPool, is_docs_vault_path,
 };
 use brulion_extensions::appapi::ThemeLayer;
+use brulion_extensions::events::Origin;
 use brulion_host::Clock;
 use brulion_reminders::ScheduledNotification;
 use brulion_vault::{StdFs, VaultFs};
@@ -32,11 +33,13 @@ use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use serde_json::{Value, json};
 
+use crate::extensions_vm::VmNotebook;
 use crate::legacy_qt::{LegacyQtSource, apply_legacy_qt_import_if_needed};
 use crate::paths::{
     PersistedAiConfig, PersistedSyncConfig, PersistedVaultState, SyncProviderKind,
     load_vault_state, normalize_root_str, save_vault_state,
 };
+use crate::reactions::ReactionFeed;
 use crate::startup::StartupTimeline;
 use crate::watch::{FsEventDto, FsEventType};
 
@@ -309,6 +312,9 @@ struct OwnWriteEcho {
     path: String,
     is_prefix: bool,
     at: Instant,
+    /// An extension wrote it, and the app hears of that once the call has ended: the watcher may
+    /// have told of it before, and what it tells next may be another program's change.
+    by_extension: bool,
 }
 
 /// Core stateful Tauri backend wrapping [`AppShell`] with OS filesystem/clock, persisted vault
@@ -324,7 +330,17 @@ pub struct AppBackend {
     own_write_echoes: Vec<OwnWriteEcho>,
     external_refreshes: ExternalRefreshCounts,
     tell_windows: Option<TellWindows>,
+    reactions: Arc<ReactionFeed>,
 }
+
+/// The requests by which the editor saves a page: what the extensions' `"save"` reactions hear of.
+const EDITOR_SAVES: [&str; 5] = [
+    "page.write",
+    "editor.command",
+    "table.mutate",
+    "page.setProperty",
+    "page.deleteProperty",
+];
 
 /// Sends an event to the windows at once.
 pub type TellWindows = Box<dyn Fn(ShellEvent) + Send>;
@@ -638,6 +654,7 @@ impl AppBackend {
             own_write_echoes: Vec::new(),
             external_refreshes: ExternalRefreshCounts::default(),
             tell_windows: None,
+            reactions: Arc::default(),
         };
         timeline.mark("default-notebook");
         if should_persist_state {
@@ -847,6 +864,7 @@ impl AppBackend {
         if let Ok(res) = &done {
             self.record_own_write_with_ancestors(&res.path);
             self.record_own_write(".brulion", true);
+            self.tell_own_change(&res.path);
         }
         (done, self.drain_events())
     }
@@ -898,6 +916,7 @@ impl AppBackend {
         let changed = self.shell.snooze_reminder_for(notification, minutes)?;
         if changed {
             self.record_own_write_with_ancestors(&notification.path);
+            self.tell_own_change(&notification.path);
         }
         Ok((changed, self.drain_events()))
     }
@@ -913,6 +932,7 @@ impl AppBackend {
         let changed = self.shell.complete_task_for_reminder(notification, day)?;
         if changed {
             self.record_own_write_with_ancestors(&notification.path);
+            self.tell_own_change(&notification.path);
         }
         Ok((changed, self.drain_events()))
     }
@@ -1077,6 +1097,22 @@ impl AppBackend {
         outcome.result
     }
 
+    /// Whom to tell what happens in the open notebook, for the extensions that react to it.
+    pub fn set_reactions(&mut self, reactions: Arc<ReactionFeed>) {
+        self.reactions = reactions;
+        self.reactions.notebook_opened(VmNotebook::of_backend(self));
+        self.tell_lock();
+    }
+
+    /// Tells the extensions' reactions whether the app is locked: none runs then.
+    pub(crate) fn tell_lock(&self) {
+        self.reactions.locked(self.is_locked());
+    }
+
+    fn tell_own_change(&self, path: &str) {
+        self.reactions.changed(std::iter::once(path), Origin::App);
+    }
+
     /// Whom [`Self::dispatch`] tells at once that encrypted notes, or the app, were locked.
     pub fn set_tell_windows(&mut self, tell: TellWindows) {
         self.tell_windows = Some(tell);
@@ -1124,6 +1160,8 @@ impl AppBackend {
                 | "spell.setConfig"
                 | "settings.set"
                 | "commands.run"
+                | "extensions.toggle"
+                | "extensions.approveVersion"
         ) {
             Some(params.clone())
         } else {
@@ -1133,6 +1171,7 @@ impl AppBackend {
         // Clear any stray non-RPC TrackingFs paths before dispatch so only writes performed by
         // this RPC receive a fresh own-write echo timestamp.
         let _ = self.shell.drain_written_paths();
+        let _ = self.shell.take_written_paths_lost();
         let mut result = self.shell.handle_rpc(method, params);
         let mut events = self.drain_events();
         let mut watcher = WatcherTransition::default();
@@ -1154,9 +1193,13 @@ impl AppBackend {
             {
                 watcher.start = Some(root);
             }
+            if watcher.start.is_some() || watcher.stop.is_some() {
+                self.reactions.notebook_opened(VmNotebook::of_backend(self));
+            }
         } else {
             let _ = self.shell.drain_written_paths();
         }
+        self.tell_lock();
 
         DispatchOutcome {
             result,
@@ -1167,21 +1210,53 @@ impl AppBackend {
 
     /// Refreshes the currently open vault in [`AppShell`] after external filesystem changes under
     /// `root` by loading it again, and queues a [`ShellEvent::VaultChanged`] notification so the
-    /// frontend refreshes live. A watcher batch that names its paths is followed path by path
-    /// instead ([`Self::on_watcher_events`]).
-    pub fn on_external_change(&mut self, root: &str) {
+    /// frontend refreshes live; `origin` says who made them. A watcher batch that names its paths
+    /// is followed path by path instead ([`Self::on_watcher_events`]).
+    pub fn on_external_change(&mut self, root: &str, origin: Origin) {
         let Some(active) = self.active_vault_path.clone() else {
             return;
         };
         if normalize_root_str(&active) != normalize_root_str(root) {
             return;
         }
+        self.reactions.changed_somewhere(origin);
         if let Err(e) = self.shell.open_vault(&active) {
             log::warn!("cannot refresh vault after external change ({active}): {e}");
             return;
         }
         self.external_refreshes.reloaded += 1;
         self.queue_refresh_events();
+    }
+
+    /// Follows the notes extensions wrote into the notebook at `root`, path by path, as the
+    /// app's own: the watcher's word of them is no news, as long as they hold what the app took
+    /// in here.
+    pub fn on_extension_writes(&mut self, root: &str, paths: &[String]) {
+        let Some(active) = self.active_vault_path.as_deref() else {
+            return;
+        };
+        if normalize_root_str(active) != normalize_root_str(root) {
+            return;
+        }
+        for path in paths {
+            self.record_own_write_with_ancestors(path);
+            let clean = path.trim().trim_matches('/');
+            let echoes = self.own_write_echoes.iter_mut();
+            for echo in echoes.filter(|e| !e.is_prefix && e.path == clean) {
+                echo.by_extension = true;
+            }
+        }
+        let changes: Vec<ExternalChange> = paths
+            .iter()
+            .map(|path| ExternalChange::new(ExternalChangeKind::Modified, path.as_str()))
+            .collect();
+        match self.shell.apply_external_changes(&changes) {
+            Ok(ExternalChangesApplied::Ignored) => {}
+            Ok(ExternalChangesApplied::Incremental | ExternalChangesApplied::Reloaded(_)) => {
+                self.queue_refresh_events();
+            }
+            Err(e) => log::warn!("cannot follow what an extension wrote ({root}): {e}"),
+        }
     }
 
     /// Handles a debounced batch from [`crate::watch`].
@@ -1199,13 +1274,23 @@ impl AppBackend {
         if normalize_root_str(active) != normalize_root_str(root) {
             return;
         }
-        if !rescan && !events.is_empty() && self.consume_own_write_echoes(events) {
+        // (A sync writes into the notebook as any other program does.)
+        let origin = if crate::sync::is_syncing() || crate::integrations::is_syncing() {
+            Origin::Sync
+        } else {
+            Origin::Other
+        };
+        if !rescan && !events.is_empty() && self.consume_own_write_echoes(events, origin) {
             return;
         }
         if rescan || events.is_empty() {
-            self.on_external_change(root);
+            self.on_external_change(root, origin);
             return;
         }
+        let paths = events
+            .iter()
+            .flat_map(|e| std::iter::once(e.path.as_str()).chain(e.old_path.as_deref()));
+        self.reactions.changed(paths, origin);
         let changes: Vec<ExternalChange> = events.iter().map(external_change).collect();
         let started = Instant::now();
         let applied = match self.shell.apply_external_changes(&changes) {
@@ -1549,6 +1634,14 @@ impl AppBackend {
             }
             // ("Run this version" approves and switches on: `enable`.)
             "extensions.toggle" | "extensions.approveVersion" => {
+                let given = |key: &str| params.and_then(|p| p.get(key));
+                let on = ["enabled", "enable"]
+                    .iter()
+                    .any(|key| given(key).and_then(Value::as_bool) == Some(true));
+                if on && let Some(id) = given("id").and_then(Value::as_str) {
+                    self.reactions.switched_on(id);
+                }
+                self.reactions.extensions_changed();
                 self.persisted.extension_enabled = self.shell.extension_enabled_snapshot();
                 self.persist_state();
             }
@@ -1587,13 +1680,22 @@ impl AppBackend {
         let written_paths = self.shell.drain_written_paths();
         if let Some(root) = self.active_vault_path.clone() {
             let root_path = std::path::Path::new(&root);
-            for written in written_paths {
-                if let Ok(rel) = std::path::Path::new(&written).strip_prefix(root_path) {
-                    let rel_str = rel.to_string_lossy().replace('\\', "/");
-                    if !rel_str.is_empty() {
-                        self.record_own_write_with_ancestors(&rel_str);
-                    }
-                }
+            let written: Vec<String> = written_paths
+                .iter()
+                .filter_map(|path| Path::new(path).strip_prefix(root_path).ok())
+                .map(|rel| rel.to_string_lossy().replace('\\', "/"))
+                .filter(|rel| !rel.is_empty())
+                .collect();
+            for rel in &written {
+                self.record_own_write_with_ancestors(rel);
+            }
+            let paths = || written.iter().map(String::as_str);
+            self.reactions.changed(paths(), Origin::App);
+            if self.shell.take_written_paths_lost() {
+                self.reactions.changed_somewhere(Origin::App);
+            }
+            if EDITOR_SAVES.contains(&method) {
+                self.reactions.saved(paths());
             }
         }
     }
@@ -1633,6 +1735,7 @@ impl AppBackend {
                 path: clean,
                 is_prefix,
                 at: now,
+                by_extension: false,
             });
         }
     }
@@ -1657,7 +1760,8 @@ impl AppBackend {
             .retain(|e| now.saturating_duration_since(e.at) <= OWN_WRITE_ECHO_WINDOW);
     }
 
-    fn consume_own_write_echoes(&mut self, events: &[FsEventDto]) -> bool {
+    /// Whether `events` are but the echo of own writes; those are taken out then.
+    fn consume_own_write_echoes(&mut self, events: &[FsEventDto], origin: Origin) -> bool {
         let now = Instant::now();
         self.prune_expired_echoes(now);
         if self.own_write_echoes.is_empty() {
@@ -1706,6 +1810,21 @@ impl AppBackend {
                     None => return false,
                 }
             }
+        }
+
+        let by_extensions: Vec<String> = matched_exact_indices
+            .iter()
+            .map(|&idx| &self.own_write_echoes[idx])
+            .filter(|echo| echo.by_extension)
+            .map(|echo| echo.path.clone())
+            .collect();
+        if !by_extensions.is_empty() {
+            if !self.shell.holds_notes_as_on_disk(&by_extensions) {
+                return false;
+            }
+            // (What the app took in may be more than the extension wrote: the VM knows.)
+            self.reactions
+                .changed(by_extensions.iter().map(String::as_str), origin);
         }
 
         matched_exact_indices.sort_unstable();
@@ -4954,7 +5073,7 @@ mod tests {
 
         // Direct on_external_change also refreshes unconditionally.
         fs::write(vault_dir.join("Druga.md"), "- Drugi wpis\n").unwrap();
-        backend.on_external_change(&vault_path);
+        backend.on_external_change(&vault_path, Origin::Other);
         assert!(backend.drain_events().iter().any(|e| matches!(
             e,
             ShellEvent::VaultChanged {
@@ -5876,6 +5995,22 @@ mod tests {
             (&ext["enabled"], &ext["trusted"]),
             (&json!(true), &json!(true))
         );
+    }
+
+    #[test]
+    fn only_switching_an_extension_on_lets_its_stopped_reactions_run_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault_dir = dir.path().join("vault");
+        std::fs::create_dir_all(&vault_dir).unwrap();
+        let state_path = dir.path().join("shell-state.json");
+        let mut backend = AppBackend::with_paths(Some(state_path), Some(vault_dir), None);
+        let mut toggle = |enabled: bool| {
+            let params = json!({ "id": "silownia", "enabled": enabled });
+            backend.dispatch("extensions.toggle", params).unwrap();
+            backend.reactions.take_switched_on()
+        };
+        assert!(toggle(false).is_empty());
+        assert!(toggle(true).into_iter().eq(["silownia".to_owned()]));
     }
 
     #[test]

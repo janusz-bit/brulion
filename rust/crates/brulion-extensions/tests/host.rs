@@ -9,6 +9,7 @@ mod common;
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use brulion_extensions::notebookhost::{NotebookHost, Options};
 use brulion_extensions::{Engine, Extension, Limits, Status, Variant, VariantExt};
@@ -300,6 +301,82 @@ fn refs_name_notes_only() {
     assert_eq!(nb.fs.file("/tmp/Poza.md"), None);
 }
 
+/// Runs `code` while somebody else gives the page at `path` the text `theirs`, between the
+/// extension's reading of it and its write.
+fn run_while_written(
+    nb: &Nb,
+    code: &str,
+    path: &str,
+    theirs: &str,
+) -> brulion_extensions::CallResult {
+    let (fs, file) = (nb.fs.clone(), format!("{}/{path}", common::nb::ROOT));
+    let text = theirs.to_owned();
+    let write = Arc::new(move || assert!(fs.write_file(&file, text.as_bytes(), None)));
+    nb.fs
+        .refuse_replaces(Some(path), 1, true, "in use", Some(write));
+    let result = nb.run(code);
+    nb.fs.refuse_replaces(None, 0, false, "", None);
+    result
+}
+
+#[test]
+fn a_line_added_while_the_page_is_written_keeps_both() {
+    let nb = open(false);
+    let typed = "- [ ] mleko\n- [ ] chleb\r\n- [ ] żółty ser\r\n";
+    let r = run_while_written(
+        &nb,
+        r#"brulion.appendToPage("Zakupy", "- [ ] jabłka")"#,
+        "Zakupy.md",
+        typed,
+    );
+    assert!(r.ok(), "{}", r.error);
+    assert_eq!(
+        nb.on_disk("Zakupy.md"),
+        format!("{typed}- [ ] jabłka\n"),
+        "what was typed meanwhile stays"
+    );
+
+    nb.run_ok(r#"brulion.appendToJournal("2026-11-14", "- rano")"#);
+    let day = "journals/2026-11-14.md";
+    let typed = format!("{}- południe\n", nb.on_disk(day));
+    let r = run_while_written(
+        &nb,
+        r#"brulion.appendToJournal("2026-11-14", "- wieczór")"#,
+        day,
+        &typed,
+    );
+    assert!(r.ok(), "{}", r.error);
+    assert_eq!(nb.on_disk(day), format!("{typed}- wieczór\n"));
+}
+
+#[test]
+fn an_edit_of_a_block_never_takes_back_what_was_written_meanwhile() {
+    for edit in [
+        r#"brulion.setTask(t.ref, "x")"#,
+        r#"brulion.replaceBlock(t.ref, "kefir")"#,
+        r#"brulion.insertBlock(t.ref, "- [ ] masło")"#,
+        r#"brulion.setProperty(t.ref, "ile", "2")"#,
+        "brulion.removeBlock(t.ref)",
+        "brulion.removeLine(t.ref)",
+    ] {
+        let nb = open(false);
+        let typed = "- [ ] mleko\n- [ ] chleb\r\n- [ ] żółty ser\r\n";
+        let r = run_while_written(
+            &nb,
+            &format!(r#"local t = brulion.blocks({{ page = "Zakupy" }})[1]; return {edit}"#),
+            "Zakupy.md",
+            typed,
+        );
+        assert!(
+            r.error
+                .contains("stale: the page changed meanwhile (Zakupy.md)"),
+            "{edit}: {:?}",
+            r
+        );
+        assert_eq!(nb.on_disk("Zakupy.md"), typed, "{edit}");
+    }
+}
+
 /// A day whose page the user encrypted: an extension has no key, so its addition is refused by
 /// name, in a real run and a dry one, and no plain page appears.
 #[test]
@@ -351,4 +428,26 @@ fn a_page_is_found_by_its_path() {
     assert_eq!(host.path_of("Bieg"), "Bieg.md");
     // A link with a heading stays a link.
     assert_eq!(host.path_of("Bieg#Plan"), "Bieg.md");
+}
+
+#[test]
+fn an_encrypted_day_is_refused_before_the_write_is_counted() {
+    let nb = Nb::open(
+        &[("journals/2026-11-14.mdenc", "{}")],
+        options_at(nov_14(), false),
+    );
+    nb.load_writer("t");
+    let asked = std::rc::Rc::new(std::cell::Cell::new(0));
+    let count = std::rc::Rc::clone(&asked);
+    nb.host.borrow_mut().on_may_write = Some(Box::new(move |_, _| {
+        count.set(count.get() + 1);
+        Ok(())
+    }));
+    for _ in 0..10 {
+        let refused = nb.run(r#"brulion.appendToJournal("2026-11-14", "- tajne")"#);
+        assert!(refused.error.contains("is encrypted"), "{}", refused.error);
+    }
+    assert_eq!(asked.get(), 0);
+    let days = nb.fs.files_below(&format!("{}/journals", common::nb::ROOT));
+    assert_eq!(days, ["2026-11-14.mdenc"]);
 }
