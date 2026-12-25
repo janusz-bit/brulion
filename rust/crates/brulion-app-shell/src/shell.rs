@@ -104,8 +104,8 @@ use crate::protocol::{
     BackupIntervalKind, BackupsCreateResult, BackupsDeleteParams, BackupsListResult,
     BackupsRestoreFromFileParams, BackupsRestoreParams, BackupsRunScheduledResult,
     BackupsSaveConfigParams, BasesEvaluateParams, BasesSaveCellsParams, BasesSaveParams,
-    BookmarksSaveParams, BootstrapResult, CalendarRangeParams, CanvasReadParams, CanvasSaveParams,
-    CleanupTrashParams, CleanupTrashResult, CodeProjectSummary, CommandRunResult,
+    BookmarksSaveParams, BootstrapResult, CalendarRangeParams, CanvasFileChange, CanvasReadParams,
+    CanvasSaveParams, CleanupTrashParams, CleanupTrashResult, CodeProjectSummary, CommandRunResult,
     CommandsListParams, CommandsRunParams, CommentsAddParams, CommentsDeleteParams,
     CommentsResolveParams, ConflictResolutionChoice, ConflictsResolveParams,
     ConflictsResolveResult, DatesParseParams, DestinationKind, DrawingImportExcalidrawParams,
@@ -3321,15 +3321,20 @@ impl AppShell {
             }
             "canvas.save" => {
                 let p: CanvasSaveParams = parse_params::<rpc_method::CanvasSave>(method, params)?;
-                let (saved, vault_path) = {
-                    let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                    let saved = save_canvas_document(&mut open.vault, &mut open.index, &p)?;
-                    (saved, open.vault.root_path().to_string())
-                };
-                self.emit(ShellEvent::VaultChanged {
-                    vault_path,
-                    reason: VaultChangeReason::Pages,
-                });
+                self.require_notebook(p.vault_path.as_deref())?;
+                let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                let saved = save_canvas_document(&mut open.vault, &mut open.index, &p)?;
+                let vault_path = open.vault.root_path().to_string();
+                if saved.change != CanvasFileChange::None {
+                    self.emit(ShellEvent::VaultChanged {
+                        vault_path,
+                        reason: if p.from_view && saved.change == CanvasFileChange::Changed {
+                            VaultChangeReason::Canvas
+                        } else {
+                            VaultChangeReason::Pages
+                        },
+                    });
+                }
                 reply::<rpc_method::CanvasSave>(method, saved)
             }
             "conflicts.list" => {
@@ -5435,16 +5440,25 @@ impl AppShell {
         })
     }
 
+    /// Refuses a write made for the notebook `wanted` while another one is open (`None`: the caller
+    /// named none).
+    fn require_notebook(&self, wanted: Option<&str>) -> Result<(), RpcError> {
+        let Some(wanted) = wanted else {
+            return Ok(());
+        };
+        let open = self.open.as_ref().ok_or_else(RpcError::vault_not_open)?;
+        if same_root_path(open.vault.root_path(), wanted) {
+            Ok(())
+        } else {
+            Err(RpcError::other_vault())
+        }
+    }
+
     fn page_write(&mut self, params: &PageWriteParams) -> Result<PageDetail, RpcError> {
         let mut norm = normalize_page_id(&params.page_id)?;
         let ctx = self.view_context();
 
-        if let Some(wanted) = params.vault_path.as_deref() {
-            let open = self.open.as_ref().ok_or_else(RpcError::vault_not_open)?;
-            if !same_root_path(open.vault.root_path(), wanted) {
-                return Err(RpcError::other_vault());
-            }
-        }
+        self.require_notebook(params.vault_path.as_deref())?;
         if let Some(base) = params.base_content.as_deref() {
             let (current, _) = self.page_text_for_write(&norm)?;
             if !crate::page_append::same_note_text(base, &current) {
