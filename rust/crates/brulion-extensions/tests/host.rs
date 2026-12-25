@@ -329,3 +329,26 @@ fn an_encrypted_day_takes_nothing_from_an_extension() {
         nb.run_ok(r#"brulion.appendToJournal("2026-11-15", "- jawne")"#);
     }
 }
+
+/// A page is found by its path whatever stands in it (docs/EXTENSIONS.md: every function that takes
+/// a page takes a path, as `brulion.pages({ paths = true })` gives them): a `#` in a folder's name
+/// is no heading of a link there, and another page of the same title is not taken for it.
+#[test]
+fn a_page_is_found_by_its_path() {
+    let nb = Nb::open(
+        &[
+            ("Bieg.md", "a\n"),
+            ("C# i ja/Bieg.md", "---\nrok: 2026\n---\nb\n"),
+            (" X/Bieg.md", "c\n"),
+        ],
+        options_at(nov_14(), false),
+    );
+    let host = nb.host.borrow();
+    assert_eq!(host.path_of("C# i ja/Bieg.md"), "C# i ja/Bieg.md");
+    assert_eq!(host.path_of("Bieg.md"), "Bieg.md");
+    assert_eq!(host.path_of(" X/Bieg.md"), " X/Bieg.md");
+    assert_eq!(host.path_of(" Bieg.md "), "Bieg.md");
+    assert_eq!(host.path_of("Bieg"), "Bieg.md");
+    // A link with a heading stays a link.
+    assert_eq!(host.path_of("Bieg#Plan"), "Bieg.md");
+}

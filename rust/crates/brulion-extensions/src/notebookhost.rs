@@ -325,7 +325,7 @@ impl NotebookHost {
         dialect_config(self.vault.borrow().config())
     }
 
-    /// The note a page name (`[[link]]` target) names, or "".
+    /// The note a page name (`[[link]]` target) or the path of a note names, or "".
     pub fn path_of(&self, page: &str) -> String {
         let name = page.trim();
         if name.is_empty() {
@@ -333,6 +333,13 @@ impl NotebookHost {
         }
         {
             let index = self.index.borrow();
+            // A note's own path, first: a `#` in a folder's name is no heading of a link there.
+            // As given before it is trimmed: a folder's name may begin with a space.
+            for path in [page, name] {
+                if paths::is_markdown(path) && index.note(path).is_some() {
+                    return path.to_string();
+                }
+            }
             if let Some(path) = index.resolve_link(name, "")
                 && paths::is_markdown(&path)
                 && index.note(&path).is_some()

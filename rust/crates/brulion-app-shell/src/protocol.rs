@@ -4185,6 +4185,8 @@ pub enum HabitLogState {
 #[serde(rename_all = "camelCase")]
 pub struct HabitEntry {
     pub id: String,
+    /// The name it is shown with: without the tags and links of its definition, unless they tell it
+    /// apart from another habit. Calls go by `id`.
     pub name: String,
     pub target_per_week: u32,
     pub streak: u32,

@@ -475,7 +475,8 @@ fn a_second_habit_that_differs_in_a_tag_takes_no_history_of_the_first() {
     let mut notes = vec![("Nawyki.md", "- Medytacja #rano\n  habit:: codziennie\n")];
     notes.extend(checks.iter().map(|(path, text)| (path.as_str(), *text)));
     let mut device = Device::with(&notes);
-    assert_eq!(device.done("Medytacja #rano"), days(5..=8));
+    // Alone, it is shown without its tag, as `brulion-cli` names it.
+    assert_eq!(device.done("Medytacja"), days(5..=8));
 
     let new = json!({ "name": "Medytacja #wieczór", "scheduleKind": "daily" });
     device.call("habits.create", new);
