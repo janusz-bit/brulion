@@ -1297,9 +1297,9 @@ export function DrawingBoardModal() {
    * `e` begins a gesture. Answers the elements it finds on the board, which are without what a palm
    * moved when a pen takes its place; `null` while another pointer is at it.
    */
-  const beginGesture = (e: ReactPointerEvent): DrawingElementDto[] | null => {
+  const beginGesture = (e: ReactPointerEvent, again: () => void): DrawingElementDto[] | null => {
     const onBoard = transformRef.current?.snapshot ?? elements;
-    if (!gesturePointer.begin(e, abandonGesture)) return null;
+    if (!gesturePointer.begin(e, abandonGesture, again)) return null;
     captureGesture(e.pointerId);
     return onBoard;
   };
@@ -1315,7 +1315,7 @@ export function DrawingBoardModal() {
     const isHand = tool === 'hand' || spaceHeld || e.button === 1;
     // The eraser takes the click on an element, which a captured pointer would take away from it.
     if (tool === 'eraser' && !isHand) return;
-    const onBoard = beginGesture(e);
+    const onBoard = beginGesture(e, () => handlePointerDown(e));
     if (!onBoard) return;
 
     if (isHand) {
@@ -1462,8 +1462,7 @@ export function DrawingBoardModal() {
   };
 
   const handlePointerMove = (e: ReactPointerEvent<SVGSVGElement>) => {
-    if (gesturePointer.isOther(e) || (stylus.stylusOnly && e.pointerType === 'touch')) return;
-    gesturePointer.moved(e);
+    if (!gesturePointer.follow(e) || (stylus.stylusOnly && e.pointerType === 'touch')) return;
     trackStylus(e);
 
     if (heldRef.current) {
@@ -1886,7 +1885,7 @@ export function DrawingBoardModal() {
 
   const startScaleHandle = (dir: HandleDir, e: ReactPointerEvent<SVGRectElement>) => {
     e.stopPropagation();
-    const onBoard = beginGesture(e);
+    const onBoard = beginGesture(e, () => startScaleHandle(dir, e));
     const selected = onBoard && selectedBoundsIn(onBoard);
     if (!selected) return;
     const pt = toCanvasPoint(e);
@@ -1903,7 +1902,7 @@ export function DrawingBoardModal() {
 
   const startRotateHandle = (e: ReactPointerEvent<SVGCircleElement>) => {
     e.stopPropagation();
-    const onBoard = beginGesture(e);
+    const onBoard = beginGesture(e, () => startRotateHandle(e));
     const selected = onBoard && selectedBoundsIn(onBoard);
     if (!selected) return;
     const pt = toCanvasPoint(e);
@@ -2268,7 +2267,7 @@ export function DrawingBoardModal() {
                 onPointerDown={handlePointerDown}
                 onPointerMove={handlePointerMove}
                 onPointerUp={gesture.lifted}
-                // (A palm, a call, a gesture of the system.)
+                // (A palm, a call, a swipe from the edge: what a touch drew or moved is taken back.)
                 onPointerCancel={gesture.cancelled}
                 onLostPointerCapture={gesture.lost}
               >

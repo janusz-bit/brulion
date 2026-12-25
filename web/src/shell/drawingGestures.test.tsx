@@ -190,13 +190,13 @@ describe.each(BOARDS)('A gesture on the %s', (which) => {
     expect(drawn()[0]).toHaveAttribute('x', '100');
   });
 
-  it.each(['pen', 'touch'] as const)('is of the %s that comes while a thumb only rests', async (type) => {
+  it.each(['pen', 'touch'] as const)('is of the %s that comes while a thumb rests, and trembles', async (type) => {
     await open(which);
     const thumb: Pointer = { id: 5, type: 'touch' };
     const finger: Pointer = { id: 6, type };
     const beside = (gesture: () => void) => {
       pointer('pointerdown', [700, 400], thumb);
-      pointer('pointermove', [701, 401], thumb);
+      pointer('pointermove', [705, 405], thumb);
       gesture();
       pointer('pointermove', [702, 401], thumb);
       pointer('pointerup', [702, 401], thumb);
@@ -230,6 +230,59 @@ describe.each(BOARDS)('A gesture on the %s', (which) => {
     pointer('pointermove', [150, 130], PALM);
     pointer('pointerup', [150, 130], PALM);
     expect(drawn().map((el) => el.getAttribute('width'))).toEqual(['50']);
+  });
+
+  it('is of the finger that was first, though a palm comes down before it goes anywhere', async () => {
+    await open(which);
+    const finger: Pointer = { id: 6, type: 'touch' };
+    const both = (last: Pointer) => {
+      pointer('pointerdown', [10, 10], finger);
+      pointer('pointerdown', [400, 400], PALM);
+      pointer('pointermove', [401, 400], PALM);
+      pointer('pointermove', [30, 30], finger);
+      pointer('pointermove', [430, 430], PALM);
+      pointer('pointermove', [60, 40], finger);
+      pointer('pointerup', [60, 40], last === finger ? PALM : finger);
+      pointer('pointerup', [60, 40], last);
+    };
+    tool('rect');
+    both(PALM);
+    tool('freedraw');
+    both(finger);
+    expect(drawn().map((el) => el.getAttribute('width') ?? el.getAttribute('d'))).toEqual([
+      '50',
+      'M 10.0 10.0 L 30.0 30.0 L 60.0 40.0',
+    ]);
+  });
+
+  it('that selects with a tap presses no button of the bar that comes up under it', async () => {
+    await open(which);
+    tool('rect');
+    drag([100, 100], [180, 140]);
+    tool('select');
+    const button = (name: string) => screen.getByTestId(`drawing-${name}`);
+    const tap = () => {
+      pointer('pointerdown', [110, 110], PALM);
+      pointer('pointerup', [110, 110], PALM);
+    };
+    for (const name of ['delete-selection-btn', 'duplicate-btn']) {
+      tap();
+      fireEvent.click(button(name), { detail: 1 });
+      expect(drawn(), name).toHaveLength(1);
+    }
+    // A press that begins on the bar counts at once, and so does a key.
+    tap();
+    fireEvent.pointerDown(button('duplicate-btn'));
+    fireEvent.click(button('duplicate-btn'), { detail: 1 });
+    expect(drawn()).toHaveLength(2);
+    tap();
+    fireEvent.click(button('duplicate-btn'), { detail: 0 });
+    expect(drawn()).toHaveLength(3);
+    // And a click without a press (a screen reader's) once the tap is over.
+    tap();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 520)));
+    fireEvent.click(button('delete-selection-btn'), { detail: 1 });
+    expect(drawn()).toHaveLength(2);
   });
 
   it.each([1, 30])('gives back what a palm did over %i px, when the system takes it back', async (far) => {

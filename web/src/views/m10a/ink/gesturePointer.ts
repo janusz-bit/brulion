@@ -4,58 +4,78 @@ import { useAppStore } from '@/store/appStore';
 interface Pointer {
   pointerId: number;
   pointerType?: string;
-  clientX?: number;
-  clientY?: number;
 }
 
-/** A finger that has gone no further than this many pixels only rests. */
-const AT_REST = 4;
+interface PointerAt extends Pointer {
+  clientX: number;
+  clientY: number;
+}
+
+interface Press {
+  at: PointerAt;
+  /** Begins the gesture of this press anew. */
+  again: () => void;
+}
+
+/** A touch that has gone less than this many pixels rests, though it trembles. */
+const TOUCH_SLOP = 8;
+const hasGone = (from: PointerAt, to: PointerAt) =>
+  Math.hypot(to.clientX - from.clientX, to.clientY - from.clientY) >= TOUCH_SLOP;
 
 /**
  * The one pointer a gesture on a canvas belongs to. A palm put down beside the pen neither draws nor
  * ends the stroke, also when the system takes that palm back (`pointercancel`).
  */
 export class GesturePointer {
-  private current: (Pointer & { isAtRest: boolean }) | null = null;
+  private current: Press | null = null;
+  private isAtRest = true;
+  /** The touch that gave way to the one at the canvas. */
+  private gaveWay: Press | null = null;
 
   get isOn(): boolean {
     return this.current !== null;
   }
 
   get isTouch(): boolean {
-    return this.current?.pointerType === 'touch';
+    return this.current?.at.pointerType === 'touch';
   }
 
   /**
-   * `pointer` begins a gesture. Answers false, and changes nothing, while another one is at it. A
-   * touch gives way to a pen, and to any other pointer as long as it only rests (the thumb that holds
-   * the phone): `abandon` undoes what it did. (So does a pointer whose end was not heard: it is down
-   * again.)
+   * `at` begins a gesture. Answers false, and changes nothing, while another one is at it. A touch
+   * gives way to a pen, and to another touch as long as it rests: the thumb that holds the phone, or
+   * a palm. Of two that rest the first to go somewhere has the gesture (`again`). `abandon` undoes
+   * what the one before did, also of a pointer whose end was not heard: it is down again.
    */
-  begin({ pointerId, pointerType, clientX, clientY }: Pointer, abandon: () => void): boolean {
-    const givesWay = this.isTouch && (pointerType === 'pen' || this.current!.isAtRest);
-    if (this.isOther({ pointerId }) && !givesWay) return false;
+  begin(at: PointerAt, abandon: () => void, again: () => void): boolean {
+    const isAnother = this.isOther(at);
+    const givesWay = this.isTouch && (at.pointerType === 'pen' || this.isAtRest);
+    if (isAnother && !givesWay) return false;
     if (this.isOn) abandon();
-    this.current = { pointerId, pointerType, clientX, clientY, isAtRest: true };
+    this.gaveWay = isAnother && at.pointerType === 'touch' ? this.current : null;
+    this.current = { at, again };
+    this.isAtRest = true;
     return true;
   }
 
-  /** The gesture's pointer is at another place. */
-  moved({ clientX = 0, clientY = 0 }: Pointer): void {
-    const from = this.current;
-    if (from && Math.hypot(clientX - (from.clientX ?? 0), clientY - (from.clientY ?? 0)) > AT_REST) {
-      from.isAtRest = false;
-    }
+  /** `pointer` has moved. Answers false when the gesture is another one's. */
+  follow(pointer: PointerAt): boolean {
+    const { gaveWay } = this;
+    const isItsMove = gaveWay && gaveWay.at.pointerId === pointer.pointerId;
+    if (isItsMove && this.isAtRest && hasGone(gaveWay.at, pointer)) gaveWay.again();
+    if (this.isOther(pointer)) return false;
+    if (this.current && hasGone(this.current.at, pointer)) this.isAtRest = false;
+    return true;
   }
 
   isOther({ pointerId }: Pointer): boolean {
-    return this.current !== null && this.current.pointerId !== pointerId;
+    return this.current !== null && this.current.at.pointerId !== pointerId;
   }
 
   /** Lets go of the pointer, whichever it is. Answers whether there was a gesture. */
   drop(): boolean {
     const wasOn = this.isOn;
     this.current = null;
+    this.gaveWay = null;
     return wasOn;
   }
 }

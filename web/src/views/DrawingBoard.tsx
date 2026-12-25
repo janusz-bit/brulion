@@ -38,18 +38,25 @@ import {
   type DrawingSaveEnd,
 } from '@/shell/drawingSaves';
 import {
-  beginNextSketch,
   deleteDrawingDraft,
   drawingBackdropKey,
   getDrawingDraft,
   isDrawingWorkDirty,
   putDrawingDraft,
   sketchDraftId,
-  sketchNumber,
   targetAfterSave,
   type DrawingBaselineSnapshot,
 } from '@/shell/sessionDrafts';
 import { keepGestureInDraft, type BoardWork } from '@/shell/gestureDraft';
+import {
+  clearedStep,
+  dropFirstStep,
+  setSketchFile,
+  shownSketch,
+  sketchOfStep,
+  startSketches,
+  turnToSketch,
+} from '@/shell/sketches';
 import { useAppStore } from '@/store/appStore';
 import {
   buildPressureStrokePath,
@@ -165,7 +172,11 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
 
   // What was drawn and not saved when the view was left (docs/TAURI.md, "Work that is in no file yet").
   const draftId = sketchDraftId(vaultPath);
-  const [left] = useState(() => getDrawingDraft(draftId));
+  const [left] = useState(() => {
+    const draft = getDrawingDraft(draftId);
+    if (!draft) startSketches(draftId);
+    return draft;
+  });
 
   const [tool, setTool] = useState<InkTool>('freedraw');
   const [selectMode, setSelectMode] = useState<InkSelectMode>('box');
@@ -215,17 +226,31 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
   );
   const saving = useSyncExternalStore(watchDrawingSaves, () => isDrawingSaveRunning(draftId));
 
+  // "Clear", "Undo" and "Redo" lead from one sketch to another: its file, name and baseline with it.
+  const firstStepRef = useRef(history[0]);
+  useLayoutEffect(() => {
+    const first = firstStepRef.current;
+    if (first && first !== history[0]) dropFirstStep(draftId, first);
+    firstStepRef.current = history[0];
+    const sketch = sketchOfStep(draftId, history, historyIdx);
+    if (sketch === shownSketch(draftId)) return;
+    const target = { filePath: savePath, format: saveFormat };
+    const its = turnToSketch(draftId, sketch, { savedFile, baseline, target });
+    setSavedFile(its?.savedFile ?? null);
+    setBaseline(its?.baseline ?? sketchBaseline([], 'blank', DEFAULT_PAPER_SPACING, null));
+    setTarget(its?.target ?? { filePath: sketchPath(saveFormat, '', null), format: saveFormat });
+  }, [draftId, history, historyIdx, savedFile, baseline, savePath, saveFormat]);
+
   const rectOriginRef = useRef<DrawingPointDto | null>(null);
   // The point of the sketch that the hand holds.
   const heldRef = useRef<Point | null>(null);
   const moveRef = useRef<(Transform & { ids: Set<string>; start: DrawingPointDto }) | null>(null);
   const gesturePointer = useGesturePointer();
-  const seqRef = useRef(left ? lastStrokeNumber(left.history) : 0);
+  const [lastNumber] = useState(() => (left ? lastStrokeNumber(left.history) : 0));
+  const seqRef = useRef(lastNumber);
   const svgRef = useRef<SVGSVGElement>(null);
 
   const elements = history[historyIdx] ?? NO_ELEMENTS;
-  // The step that "Clear" made.
-  const clearedRef = useRef<DrawingElementDto[] | null>(null);
 
   // A sketch without a stroke is none: it cannot be saved, and nobody asks about it.
   const isUnsaved =
@@ -293,19 +318,9 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
       const move = moveRef.current;
       if (!gesturePointer.drop() || !work) return;
       const isDrawn = drawn && !isPressAlone(drawn, LEAST_SHAPE);
-      if (isDrawn && work.history[work.historyIndex] === clearedRef.current) {
-        beginNextSketch(draftId);
-        Object.assign(work, {
-          activeDrawingPath: null,
-          diskPath: null,
-          diskHash: null,
-          filePath: sketchPath(work.format, '', null),
-          baseline: sketchBaseline([], 'blank', DEFAULT_PAPER_SPACING, null),
-        });
-      }
       keepGestureInDraft(work, isDrawn ? finishedStroke(drawn) : null, move);
     },
-    [draftId, draftNow, gesturePointer],
+    [draftNow, gesturePointer],
   );
 
   // How a save ended, also one begun before the view was left and opened again.
@@ -361,18 +376,10 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
     (next: DrawingElementDto[]) => {
       // (The elements are the pointer's until it is done with them.)
       if (gesturePointer.isOn) return;
-      // The first stroke after "Clear" begins another sketch, which does not go over the file of the
-      // one before. (Until then "Undo" brings that one back, with its file.)
-      if (elements === clearedRef.current) {
-        beginNextSketch(draftId);
-        setSavedFile(null);
-        setBaseline(sketchBaseline([], 'blank', DEFAULT_PAPER_SPACING, null));
-        setTarget(({ format }) => ({ format, filePath: sketchPath(format, '', null) }));
-      }
       setHistory((prev) => [...prev.slice(0, historyIdx + 1), next].slice(-100));
       setHistoryIdx((idx) => Math.min(idx + 1, 99));
     },
-    [historyIdx, gesturePointer, elements, draftId],
+    [historyIdx, gesturePointer],
   );
 
   // A unit is a pixel as a sketch begins, whatever the size of its canvas; the zoom goes on from there.
@@ -437,7 +444,7 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
     if (tool === 'eraser' && !isHand) return;
     // (Without what a palm moved, when a pen takes its place.)
     const onBoard = moveRef.current?.snapshot ?? elements;
-    if (!gesturePointer.begin(event, abandonGesture)) return;
+    if (!gesturePointer.begin(event, abandonGesture, () => handlePointerDown(event))) return;
 
     if (isHand) {
       setIsPanning(true);
@@ -547,8 +554,7 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
   };
 
   const handlePointerMove = (event: ReactPointerEvent<SVGSVGElement>) => {
-    if (gesturePointer.isOther(event) || (stylus.stylusOnly && event.pointerType === 'touch')) return;
-    gesturePointer.moved(event);
+    if (!gesturePointer.follow(event) || (stylus.stylusOnly && event.pointerType === 'touch')) return;
     trackStylus(event);
 
     if (heldRef.current) {
@@ -686,8 +692,7 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
   const handleClear = useCallback(() => {
     if (gesturePointer.isOn) return;
     if (elements.length > 0) {
-      clearedRef.current = [];
-      pushElements(clearedRef.current);
+      pushElements(clearedStep());
     }
     setDraft(null);
     setSelectedIds([]);
@@ -696,7 +701,7 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
   const handleSaveToVault = async () => {
     if (saving) return;
     startDrawingSave(draftId);
-    const number = sketchNumber(draftId);
+    const sketch = shownSketch(draftId);
     let end: DrawingSaveEnd | null = null;
     try {
       const portable = elements.map((el) => ({
@@ -735,8 +740,17 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
       end = { error: drawingSaveError(t, err), baseGone: isDrawingBaseGone(err) };
       pushToast({ id: `sketch-save-err-${Date.now()}`, message: end.error, tone: 'danger' });
     }
-    // (Another sketch was begun meanwhile: its draft and its board are not of this file.)
-    endDrawingSave(draftId, number === sketchNumber(draftId) ? end : null);
+    const isShown = sketch === shownSketch(draftId);
+    if (end && 'saved' in end && !isShown) {
+      // Another sketch is on the board, and in the draft, by now. This one may come back.
+      const { saved } = end;
+      setSketchFile(sketch, {
+        savedFile: { path: saved.diskPath, hash: saved.diskHash },
+        baseline: saved.baseline,
+        target: targetAfterSave(saved.target, saved),
+      });
+    }
+    endDrawingSave(draftId, isShown ? end : null);
   };
 
   const selectedElements = useMemo(() => {
@@ -974,7 +988,7 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
             onPointerDown={handlePointerDown}
             onPointerMove={handlePointerMove}
             onPointerUp={gesture.lifted}
-            // (A palm, a call, a gesture of the system.)
+            // (A palm, a call, a swipe from the edge: what a touch drew or moved is taken back.)
             onPointerCancel={gesture.cancelled}
             onLostPointerCapture={gesture.lost}
             onPointerLeave={gesture.lost}

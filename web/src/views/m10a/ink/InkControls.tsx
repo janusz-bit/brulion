@@ -30,7 +30,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import { useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { Button, SegmentedControl } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import type { AttachmentItem, DrawingElementDto, DrawingPointDto } from '@/rpc';
@@ -664,6 +664,9 @@ export function DrawingStylePanel({
   );
 }
 
+/** How long after a tap its click may come. */
+const TAP_MS = 500;
+
 /**
  * The actions for what is selected; none while it is moved. `bounds`: what it takes up of the
  * drawing, of which `canvas` shows `view`.
@@ -696,6 +699,15 @@ export function DrawingSelectionBar({
   const { t } = useI18n();
   const barRef = useRef<HTMLDivElement>(null);
   useSelectionBarPlace(barRef, canvas, view, bounds);
+  // The click of a finger comes once it is up, to what is under it by then: this bar, which came with
+  // the selection. So right after that only a press which began on the bar counts.
+  const isPressed = useRef(false);
+  const shownAt = useRef(0);
+  const isShown = bounds !== null;
+  useLayoutEffect(() => {
+    isPressed.current = false;
+    if (isShown) shownAt.current = performance.now();
+  }, [isShown]);
   if (!bounds) return null;
 
   return (
@@ -704,6 +716,15 @@ export function DrawingSelectionBar({
       className="m10a-pill ink-selbar"
       role="toolbar"
       aria-label={t('drawingSelectionBarAria')}
+      onPointerDownCapture={() => {
+        isPressed.current = true;
+      }}
+      onClickCapture={(event) => {
+        // (A key's click has no `detail`.)
+        const isOfTheTap = event.detail > 0 && performance.now() - shownAt.current < TAP_MS;
+        if (isOfTheTap && !isPressed.current) event.stopPropagation();
+        isPressed.current = false;
+      }}
       data-testid="drawing-selection-bar"
     >
       <span className="ink-selbar__group">

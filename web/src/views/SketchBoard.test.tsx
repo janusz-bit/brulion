@@ -293,6 +293,48 @@ describe('a sketch after "Clear"', () => {
     expect(sent[1]).toMatchObject({ path: sent[0]!.path, expectedHash: expect.any(String) });
   });
 
+  it('keeps its own file and name through "Undo" and "Redo", with the ones before and after', async () => {
+    const step = (label: string) => fireEvent.click(label === 'Redo' ? screen.getByLabelText(label) : screen.getByText(label));
+    const typed = (value: string) =>
+      fireEvent.change(screen.getByTestId('drawing-sketch-path-input'), { target: { value } });
+    render(<DrawingBoard />);
+    drag('rect', [80, 10], [140, 60]);
+    typed('assets/Łąka.svg');
+    await save();
+    clear();
+    typed('assets/Żółw.svg');
+    drag('ellipse', [80, 10], [140, 60]);
+    expect(name()).toBe('assets/Żółw.svg');
+    await save();
+    isNew(sent[1], 'assets/Łąka.svg');
+    // The first stroke drawn again is of the same sketch.
+    step('Undo');
+    drag('line', [10, 120], [140, 150]);
+    await save();
+    expect(sent[2]).toMatchObject({ path: 'assets/Żółw.svg', expectedHash: expect.any(String) });
+    // The first sketch goes into its own file, and is not unsaved as it is.
+    step('Undo');
+    step('Undo');
+    expect([name(), asked()]).toEqual(['assets/Łąka.svg', []]);
+    fireEvent.click(screen.getByTestId('drawing-tool-select'));
+    drag('select', [100, 30], [110, 30]);
+    await save();
+    expect(sent[3]).toMatchObject({ path: 'assets/Łąka.svg', expectedHash: expect.any(String) });
+  });
+
+  it('knows its file when the one before was dropped from a long history', async () => {
+    render(<DrawingBoard />);
+    drag('rect', [80, 10], [140, 60]);
+    await save();
+    clear();
+    for (let i = 0; i < 105; i += 1) drag('line', [10, i], [140, i]);
+    await save();
+    isNew(sent[1], sent[0]!.path);
+    drag('line', [10, 200], [140, 200]);
+    await save();
+    expect(sent[2]).toMatchObject({ path: sent[1]!.path, expectedHash: expect.any(String) });
+  });
+
   it.each(['open', 'left', 'left and opened again'])(
     'is another one also when the save of the one before ends later, the view %s',
     async (view) => {
@@ -310,6 +352,10 @@ describe('a sketch after "Clear"', () => {
       await save();
       isNew(sent[1], sent[0]!.path);
       expect(asked()).toEqual([]);
+      // And the one before has the file it was saved to.
+      fireEvent.click(screen.getByText('Undo'));
+      fireEvent.click(screen.getByText('Undo'));
+      expect([name(), asked()]).toEqual([sent[0]!.path, []]);
     },
   );
 

@@ -837,19 +837,6 @@ export function getDrawingDraft(draftId: string | null | undefined): DrawingDraf
   return draft && !draft.hidden ? draft : null;
 }
 
-/** How many sketches each notebook's sketch board has begun. */
-const sketchNumbers = new Map<string, number>();
-
-/** Which sketch the draft is of: a save of one is no save of the next (`beginNextSketch`). */
-export function sketchNumber(draftId: string): number {
-  return sketchNumbers.get(draftId) ?? 0;
-}
-
-/** From now on the draft is of another sketch, which has no file yet. */
-export function beginNextSketch(draftId: string): void {
-  sketchNumbers.set(draftId, sketchNumber(draftId) + 1);
-}
-
 /** Whether the draft is there, hidden or not. */
 export function hasDrawingDraft(draftId: string): boolean {
   return drawingDrafts.has(draftId);
