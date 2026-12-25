@@ -38,6 +38,7 @@ let board: Board;
 /** `drawing.read` answers once this is settled. */
 let reading: Promise<void> | null;
 let inFile: DrawingElementDto[];
+let sheet: { width: number; height: number };
 let saved: Array<{ elements: DrawingElementDto[] }>;
 
 async function settle() {
@@ -109,13 +110,14 @@ beforeEach(() => {
   resetOverlayStackForTests();
   reading = null;
   inFile = [];
+  sheet = { width: 800, height: 480 };
   saved = [];
   const client = new BrulionClient(createMockTransport({ language: 'en' }));
   const call = client.call.bind(client) as (m: string, p: unknown) => Promise<unknown>;
   vi.spyOn(client, 'call').mockImplementation((async (method: string, params: unknown) => {
     if (method === 'drawing.read') {
       await reading;
-      return drawingFile({ path: FILE, width: 800, height: 480, darkBacking: false, elements: inFile });
+      return drawingFile({ path: FILE, ...sheet, darkBacking: false, elements: inFile });
     }
     if (method === 'drawing.save') {
       saved.push(params as (typeof saved)[number]);
@@ -390,7 +392,10 @@ describe('A gesture on the drawing board', () => {
       reading = new Promise((resolve) => {
         answer = resolve;
       });
+      // (Of another size, and with something beside its sheet: it is shown in another place.)
+      sheet = { width: 1600, height: 960 };
       await open('drawing board', [rect('a', -500)]);
+      canvas().getBoundingClientRect = () => new DOMRect(0, 0, 800, 480);
       pointer('pointerdown', [10, 10]);
       for (const at of before) pointer('pointermove', at);
       answer();
@@ -400,6 +405,7 @@ describe('A gesture on the drawing board', () => {
       expect(drawn()).toHaveLength(2);
       const way = [[10, 10], ...before, [90, 90]].map(([x, y]) => `${x}.0 ${y}.0`);
       expect(drawn()[1]).toHaveAttribute('d', `M ${way.join(' L ')}`);
+      expect(place()).toMatch(/^-532 -32 /);
     },
   );
 
@@ -414,7 +420,7 @@ describe('A gesture on the drawing board', () => {
     expect(draft!.history.map((step) => step[0]!.x)).toEqual([100, 140]);
   });
 
-  it('ends when the file it waited for is there, and the file keeps all it had', async () => {
+  it('goes on moving a shape when the file is there, and the file keeps all it had', async () => {
     let answer = () => {};
     reading = new Promise((resolve) => {
       answer = resolve;
@@ -429,7 +435,10 @@ describe('A gesture on the drawing board', () => {
     await settle();
     pointer('pointermove', [400, 320]);
     pointer('pointerup', [400, 320]);
-    expect(drawn().map((el) => el.getAttribute('x'))).toEqual(['-500', '310']);
+    expect(drawn().map((el) => el.getAttribute('x'))).toEqual(['-500', '380']);
+    fireEvent.click(undo());
+    expect(drawn().map((el) => el.getAttribute('x'))).toEqual(['-500', '300']);
+    fireEvent.click(redo());
     fireEvent.click(screen.getByTestId('drawing-save-btn'));
     await settle();
     expect(saved[0]!.elements).toHaveLength(2);

@@ -709,7 +709,8 @@ export function DrawingBoardModal() {
   // What the board holds as its draft would: for the effects below.
   const boardWorkRef = useRef<BoardWork | null>(null);
   const gesturePointer = useGesturePointer();
-  const endGestureRef = useRef<(() => boolean) | null>(null);
+  // Shows the file that was read while a pointer was at the board.
+  const arrivedRef = useRef<(() => void) | null>(null);
   const boardIdRef = useRef(boardId);
   boardIdRef.current = boardId;
   // What the board is on, as the effects below see it: the file (the store's `activeDrawingPath`
@@ -907,6 +908,7 @@ export function DrawingBoardModal() {
     setFileError(null);
     dragStartRef.current = null;
     keepGesture();
+    arrivedRef.current = null;
     transformRef.current = null;
     heldRef.current = null;
     setIsTransforming(false);
@@ -979,22 +981,19 @@ export function DrawingBoardModal() {
     setDiskBaseline(null);
     setDiskHash(null);
     if (!path) return stopShowing;
-    void readDrawing(path).then((scene) => {
+    const showScene = (scene: DrawingSceneDto | null) => {
       if (!shown) return;
       boardFileRef.current.reading = false;
       if (!scene) return;
-      // The file goes under what is on the board. What is moved there ends as it stands: its steps are
-      // without the file. (A stroke goes on, and is on top of it in the end.)
-      if (transformRef.current) endGestureRef.current?.();
       const { baseline: loaded, backdrop: loadedBackdrop } = sceneOnDisk(scene);
       setWidth(loaded.width);
       setHeight(loaded.height);
       setDarkBacking(scene.darkBacking);
       setPaper(loaded.paper);
       setPaperSpacing(loaded.paperSpacing);
-      // (Unless the user has zoomed or moved it by now, or is at it.)
+      // (Unless the user has zoomed or moved it by now.)
       const now = boardWorkRef.current;
-      if (now?.zoom === 1 && now.pan.x === 0 && now.pan.y === 0 && !gesturePointer.isOn) {
+      if (now?.zoom === 1 && now.pan.x === 0 && now.pan.y === 0) {
         const first = firstView(loaded);
         setZoom(first.zoom);
         setPan(first.pan);
@@ -1010,6 +1009,12 @@ export function DrawingBoardModal() {
       setPictures(scene.pictures ?? NO_PICTURES);
       setDiskBaseline(loaded);
       setDiskHash(scene.hash);
+    };
+    void readDrawing(path).then((scene) => {
+      // Under a pointer the file waits: its sheet is of another size, and its elements are none that
+      // the gesture knows of.
+      if (gesturePointer.isOn) arrivedRef.current = () => showScene(scene);
+      else showScene(scene);
     }, (err: unknown) => leaveFile(path, err));
     return stopShowing;
   }, [
@@ -1388,6 +1393,7 @@ export function DrawingBoardModal() {
         },
       ]);
       setTextDraft('');
+      showArrived();
       return;
     }
 
@@ -1598,8 +1604,14 @@ export function DrawingBoardModal() {
       setLassoPoints(null);
     }
   };
-  const gesture = useGesture(gesturePointer, finishGesture);
-  endGestureRef.current = gesture.end;
+  const showArrived = () => {
+    arrivedRef.current?.();
+    arrivedRef.current = null;
+  };
+  const gesture = useGesture(gesturePointer, (end) => {
+    finishGesture(end);
+    showArrived();
+  });
 
   const handleStageWheel = (e: ReactWheelEvent<HTMLDivElement>) => {
     if (e.ctrlKey || e.metaKey) {
