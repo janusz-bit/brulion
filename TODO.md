@@ -103,6 +103,12 @@ next round runs on the new `origin/main` until one finds 0 bugs.
   - **Acceptance criteria:** `habit list`, `tick` and `set` answer for ten daily habits over ten years; a plugin of a notebook keeps its limits.
   - **Test plan:** a CLI test over such a generated notebook that fails with today's limits.
 
+- [ ] **P1: outline — editing an item changes its code when the code stands before the item's text** *(proposed by PR #1075, 2026-12-25)*
+  - **Scope:** `derive_item` in `rust/crates/brulion-markdown/src/blockdocument.rs` (`chars_for_columns(t, lm.content_col)`), its tests, `rust/crates/brulion-app-editor`.
+  - **Problem:** confirmed in `blockdocument.rs` (same on `main` before #1075): in an item like `10. Kompilacja` with a fenced `make` block indented by 2 columns, any letter typed in the row writes the code anew without the columns up to `lm.content_col` — the recipe's tab is gone and the Makefile is broken. The same happens where a tab spans `lm.content_col`.
+  - **Acceptance criteria:** fenced code inside a list item is shown and written relative to the column of the line that opens it, preserving indentation inside the code block (including tabs spanning `lm.content_col`) across edits and round-trips.
+  - **Test plan:** Rust tests in `brulion-markdown` / `brulion-app-editor` covering `10. Kompilacja` with a fenced `make` block indented by 2 columns and a tab spanning `lm.content_col` (failing before fix).
+
 - [ ] **P2: a day whose journal page is encrypted gets a second, plain page**
   - **Scope:** `ensure_journal` and `journal_file_for` in `rust/crates/brulion-notebook/src/journals.rs` and their callers (`planning.rs:1114`, `gym.rs:272`, `shell.rs:1759`, `notebookhost.rs:988`, quick capture). After #1040.
   - **Problem:** found in review of #1045, seen in the desktop app: with `journals/2026-12-23.mdenc` in place, a set logged from the sidebar makes `journals/2026-12-23.md` beside it and says that all went well. `ensure_journal` looks for the plain file only, so every writer of the journal does the same, and what the user adds to a day they encrypted stands in plain text.
@@ -113,7 +119,6 @@ next round runs on the new `origin/main` until one finds 0 bugs.
   - **Scope:** one line each; every point stands by itself and can be its own pull request.
   - **Problem:** each was seen in a scratch test, in the running app or in the code; most are older than the pull request they were found in.
     - Drawings (#1033): an SVG drawing with more than 500,000 points is saved although it cannot be opened again (`drawing_file` in `editor_extras.rs` reads back the Excalidraw formats only; `drawingfile::reads_back` knows the limits). An import that fails while it writes says that the file could not be read (`web/src/shell/drawingErrors.ts`). The text of a damaged `.excalidraw.md` can no longer be opened as a note.
-    - Outline (#1046): Tab below `10. A` that is itself indented by spaces gives a child other Markdown readers do not see as one (`child_indent` in `blockdocument.rs`); renumbering `10.` to `1.` leaves the item's wrapped lines a column further in; a code fence that is never closed inside an item takes in the blocks moved behind it.
     - Graph (#1027): the query `tag:name` hides the node of the tag itself (`node_matches_graph_query` looks for ids with `tag:`, the index writes `#name`).
     - Pages: undo and redo have no error handling (`PageView.tsx`), so one that fails says nothing.
     - Pages: the word count comes about 0.1 s after the text; in a window of 1200×800 with the side
