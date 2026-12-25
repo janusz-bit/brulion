@@ -15765,6 +15765,30 @@ for line in sys.stdin:
         });
     }
 
+    /// What waited behind the message that met the wish for a sign-in does not go by itself later.
+    #[test]
+    fn a_line_behind_a_wish_for_a_sign_in_is_held() {
+        let stage = HalfAnswerStage::new();
+        stage.tell_agent("signed-out");
+        let started = host_chat_start(
+            &stage.handle,
+            &json!({ "text": "Pierwsza", "partner": "acp:drugi", "project": "Sklep" }),
+        )
+        .expect("host_chat_start");
+        let session_id = started["sessionId"].as_str().unwrap().to_owned();
+        stage
+            .acp()
+            .session_send_with_mode(&session_id, "Druga — żółw".to_owned(), "queue")
+            .unwrap();
+        wait_for("the wish for a sign-in", || {
+            let session = stage.acp().session_live_by_id(&session_id)?;
+            (session.status == "error").then_some(())
+        });
+        let poll = stage.acp().session_poll_by_id(&session_id).unwrap();
+        assert_eq!(poll.queued_prompts, ["Druga — żółw"]);
+        assert!(poll.queue_held);
+    }
+
     #[test]
     fn a_message_after_a_turn_that_failed_unseen_keeps_the_reason() {
         let stage = HalfAnswerStage::new();

@@ -57,7 +57,7 @@ import {
   type SourceEditor,
 } from '@/shell/sourceSaves';
 import { slugifyHeading } from '@/shell/OfmBlocks';
-import { isThreadGone } from '@/shell/useTypedDrafts';
+import { holdQuitFor, isThreadGone } from '@/shell/useTypedDrafts';
 import {
   canonicalExtensionId,
   isDestinationEnabled,
@@ -651,13 +651,19 @@ function giveBackToThread(
       get().pushToast({ id, message: reason, tone: 'danger' });
     }
     if (!givenBack) return;
-    const thread = get().agentThreads.find((th) => th.id === threadId);
-    giveBackPrompt({ of: 'thread', vaultPath: notebook, threadId }, thread?.title ?? '', {
-      order,
-      text,
-    });
-    // (Of a thread deleted meanwhile the messages went with it.)
-    if (await isThreadGone(notebook, threadId)) forgetThreadPrompts(notebook, threadId);
+    // (It is in no field until the thread was looked for: a quit waits for that.)
+    const settle = holdQuitFor();
+    try {
+      // (Of a thread deleted meanwhile the messages went with it.)
+      if (await isThreadGone(notebook, threadId)) return;
+      const thread = get().agentThreads.find((th) => th.id === threadId);
+      giveBackPrompt({ of: 'thread', vaultPath: notebook, threadId }, thread?.title ?? '', {
+        order,
+        text,
+      });
+    } finally {
+      settle();
+    }
   });
 }
 
