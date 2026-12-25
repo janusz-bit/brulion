@@ -147,7 +147,7 @@ brulion-cli app screenshot ~/okno.png     # zrzut ekranu okna
 Agent przez MCP dostaje te narzędzia po uruchomieniu `brulion-cli mcp --app-control`; zrzut ekranu widzi wtedy jako obraz.
 
 > [!warning] Włączaj tylko na czas pracy z agentem
-> Gniazdo jest dostępne wyłącznie dla Twojego konta (inni użytkownicy komputera nie mogą się połączyć), ale dopóki sterowanie jest włączone, **każdy program uruchomiony przez Ciebie** może klikać i pisać w Brulionie oraz czytać notatki, które pokazuje. Hasła ani tokeny nigdy nie są przekazywane, a każde polecenie trafia do [[Synchronizacja#Rejestr zdarzeń|Rejestru zdarzeń]] (w trybie szczegółowym).
+> Gniazdo jest dostępne wyłącznie dla Twojego konta (inni użytkownicy komputera nie mogą się połączyć), ale dopóki sterowanie jest włączone, **każdy program uruchomiony przez Ciebie** może klikać i pisać w Brulionie oraz czytać notatki, które pokazuje. Hasła ani tokeny nigdy nie są przekazywane, a każde polecenie trafia do [[Synchronizacja#Dziennik zdarzeń|Dziennika zdarzeń]] (w trybie szczegółowym).
 
 Na Androidzie i w przeglądarce sterowania nie ma — tam aplikację testuje się narzędziami programisty (adb, Playwright).
 

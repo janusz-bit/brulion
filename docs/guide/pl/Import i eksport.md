@@ -4,7 +4,7 @@ brulion: document
 ---
 # Import i eksport
 
-Widok **Import i eksport** otwierasz z menu **Więcej** → **Notatnik** albo z palety poleceń. Import jest też na stronie startowej pustego notatnika („Importuj notatki”).
+Import i eksport są w **Ustawienia → Import i eksport**. Import jest też na ekranie startowym, na którym wybierasz notatnik („Importuj notatki”).
 
 ## Import
 Obsługiwane źródła: Obsidian, Logseq, Notion, Evernote, Google Keep, OneNote, Apple Notes, Microsoft To Do, Todoist, Joplin, Simplenote, Roam, Trilium, Bear, Airtable, pliki Markdown, TXT i HTML, arkusze (CSV) oraz kalendarze iCalendar. Możesz wskazać pliki, archiwum ZIP albo cały folder.
