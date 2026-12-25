@@ -262,6 +262,9 @@ pub(crate) fn gym_weigh(call: &mut Call<'_>) -> CommandResult {
     let Some(day) = call.date(&call.str("date")) else {
         return call.failed();
     };
+    if call.is_day_encrypted(day) {
+        return call.failed();
+    }
     args.insert("date".into(), vtext(iso_date(day)));
     let Some((r, dry_writes)) = run_gym(call, "weight", args) else {
         return call.failed();

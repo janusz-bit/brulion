@@ -10,10 +10,11 @@
 use brulion_dates::{
     NaturalDate, Now, UiLocale, Weekday, iso_date, parse_iso_date, parse_natural_date,
 };
-use brulion_markdown::journal_date_from_path;
+use brulion_markdown::{is_encrypted_note_path, journal_date_from_path};
 use brulion_notebook::{
-    Current, ItemRef, Notebook, WriteOptions, WriteResult, WriteStatus, dialect_config,
-    format_line_ref, journal_file_for, new_page_path, parse_item_ref, without_md_extension,
+    Current, DayNote, EncryptedDay, ItemRef, Notebook, WriteOptions, WriteResult, WriteStatus,
+    day_note, dialect_config, encrypted_day_at, format_line_ref, new_page_path, parse_item_ref,
+    without_md_extension,
 };
 use brulion_qtjson::{Object, Value};
 use brulion_text::split_lines;
@@ -78,8 +79,13 @@ pub(crate) fn expand_home(path: &str, home: &str) -> String {
 /// A vault path given by the user: refused when outside the notebook, in .brulion/ or .trash/.
 /// `root` is the notebook's folder.
 pub(crate) fn vault_path_of(raw: &str, root: &str, home: &str) -> Result<String, CliError> {
-    let mut t = expand_home(trimmed(raw), home);
-    if t.is_empty() {
+    exact_vault_path_of(trimmed(raw), root, home)
+}
+
+/// [`vault_path_of`] a name that may begin or end with a space.
+fn exact_vault_path_of(raw: &str, root: &str, home: &str) -> Result<String, CliError> {
+    let mut t = expand_home(raw, home);
+    if trimmed(&t).is_empty() {
         return Err(CliError::new(
             EXIT_USAGE,
             "path_required",
@@ -165,6 +171,19 @@ fn date_around(text: &str, found: &NaturalDate) -> bool {
     let before = text.get(..found.start).unwrap_or("x");
     let after = text.get(found.end()..).unwrap_or("x");
     trimmed(before).is_empty() && trimmed(after).is_empty()
+}
+
+/// The daily note of `day`, plain or encrypted, or the one it would get.
+fn day_ref(vault: &mut Vault, day: Date, item: Option<ItemRef>) -> PageRef {
+    match day_note(vault, day) {
+        DayNote::Plain(path) => finish(vault, &path, item),
+        DayNote::Encrypted(EncryptedDay { path }) => PageRef {
+            path,
+            exists: true,
+            journal: Some(day),
+            item,
+        },
+    }
 }
 
 fn finish(vault: &mut Vault, path: &str, item: Option<ItemRef>) -> PageRef {
@@ -290,12 +309,10 @@ pub(crate) fn resolve_page(
     // 2. A day named unmistakably: "today" or "2026-10-15".
     if !name.contains('/') {
         if let Some(iso) = parse_iso_date(trimmed(name)) {
-            let file = journal_file_for(nb.vault(), iso);
-            return Some(finish(nb.vault(), &file, keep));
+            return Some(day_ref(nb.vault(), iso, keep));
         }
         if trimmed(name).eq_ignore_ascii_case("today") {
-            let file = journal_file_for(nb.vault(), env.today);
-            return Some(finish(nb.vault(), &file, keep));
+            return Some(day_ref(nb.vault(), env.today, keep));
         }
     }
     // Another date phrase ("wczoraj", "w piątek", "Weekend") is a day only when no page has that
@@ -356,13 +373,17 @@ pub(crate) fn resolve_page(
     }
     // 5. The day of a date phrase.
     if let Some(day) = day {
-        let file = journal_file_for(nb.vault(), day);
-        return Some(finish(nb.vault(), &file, keep));
+        return Some(day_ref(nb.vault(), day, keep));
     }
     if !must_exist {
         let future = new_page_path(nb.vault(), name);
         if !future.is_empty() {
-            return Some(finish(nb.vault(), &future, keep));
+            // The name of a day in the notebook's own form ("24.12.2026"), or its path.
+            let day = journal_date_from_path(&future, &dialect_config(nb.vault().config()));
+            return Some(match day {
+                Some(day) => day_ref(nb.vault(), day, keep),
+                None => finish(nb.vault(), &future, keep),
+            });
         }
     }
     let suggestions: Vec<Value> = nb
@@ -393,7 +414,7 @@ fn named(
     diag: &mut Diag,
 ) -> PageRef {
     if let Some(day) = day {
-        let journal = journal_file_for(nb.vault(), day);
+        let journal = day_note(nb.vault(), day).to_open().to_owned();
         let date = iso_date(day);
         let mut details = Object::new();
         details.insert("page", found);
@@ -451,6 +472,9 @@ impl Call<'_> {
     /// Such a note is neither missing nor empty: no command reports `page_not_found` for it or
     /// works on an empty text in its place (docs/TAURI.md "Writing a whole note").
     pub(crate) fn read_note(&mut self, path: &str) -> Option<Current> {
+        if self.is_encrypted(path) {
+            return None;
+        }
         let current = self.nb()?.read(path);
         if let Some(reason) = &current.read_error {
             self.error = Some(unreadable_error(path, reason));
@@ -483,6 +507,15 @@ impl Call<'_> {
         }
     }
 
+    /// [`Self::vault_path`] for a file that is taken as it is named: " Plan.md" is another one than
+    /// "Plan.md".
+    pub(crate) fn exact_vault_path(&mut self, raw: &str) -> Option<String> {
+        let home = self.ctx.env("HOME").unwrap_or_default();
+        exact_vault_path_of(raw, self.ctx.vault_root(), &home)
+            .map_err(|error| self.error = Some(error))
+            .ok()
+    }
+
     /// The clock and the language a reference is resolved with.
     fn page_env(&self) -> PageEnv {
         PageEnv {
@@ -494,8 +527,51 @@ impl Call<'_> {
         }
     }
 
-    /// Resolves a page ref (see [`resolve_page`]).
+    /// Whether the note at `path`, or the day whose plain file `path` would be, is encrypted: the
+    /// command has no key to it and ends with `note_encrypted`. Nothing plain is written into such
+    /// a page or beside it.
+    pub(crate) fn is_encrypted(&mut self, path: &str) -> bool {
+        let encrypted = if is_encrypted_note_path(path) {
+            path.to_owned()
+        } else {
+            let Some(day) = self.nb().and_then(|nb| encrypted_day_at(nb.vault(), path)) else {
+                return false;
+            };
+            day.path
+        };
+        let mut details = Object::new();
+        details.insert("path", encrypted.as_str());
+        self.set_error(
+            EXIT_CONFLICT,
+            "note_encrypted",
+            &tr!(
+                "brulion::cli",
+                "%1 is encrypted: unlock it in the app and read or change it there",
+                encrypted
+            ),
+            details,
+        );
+        true
+    }
+
+    /// [`Self::is_encrypted`] of the daily note of `day`: for a command whose day is written by an
+    /// extension, which would answer for it with an error of its own.
+    pub(crate) fn is_day_encrypted(&mut self, day: Date) -> bool {
+        let Some(nb) = self.nb() else {
+            return false;
+        };
+        let path = day_note(nb.vault(), day).to_open().to_owned();
+        self.is_encrypted(&path)
+    }
+
+    /// Resolves a page ref (see [`resolve_page`]) for a command that reads or changes the page.
     pub(crate) fn page(&mut self, raw: &str, must_exist: bool) -> Option<PageRef> {
+        self.page_to_open(raw, must_exist)
+            .filter(|page| !self.is_encrypted(&page.path))
+    }
+
+    /// Resolves a page ref for the app to show: a day's encrypted page, too.
+    pub(crate) fn page_to_open(&mut self, raw: &str, must_exist: bool) -> Option<PageRef> {
         // The notebook first: opening it reads the week's first day the dates need.
         self.nb()?;
         let env = self.page_env();
@@ -542,7 +618,7 @@ impl Call<'_> {
         mut options: WriteOptions,
         edit: &mut dyn FnMut(&str, bool, &mut Diag) -> Option<String>,
     ) -> Option<WriteResult> {
-        if !self.lock() {
+        if !self.lock() || self.is_encrypted(path) {
             return None;
         }
         options.dry_run = options.dry_run || self.dry_run();

@@ -20,7 +20,10 @@ use brulion_crypto::{
     DEFAULT_SECRET_ITERATIONS, SecureBytes, hash_secret, parse_secret_hash, verify_secret,
 };
 use brulion_encryption::{Failure, Keyring, NoteKey, Plaintext, fragments, meld};
-use brulion_markdown::{EncryptedVersion, find_encrypted_fragments, is_encrypted_note_path};
+use brulion_markdown::{
+    EncryptedSpan, EncryptedVersion, find_encrypted_fragments, is_encrypted_note_path,
+};
+use brulion_notebook::OpenSecrets;
 use brulion_util::paths;
 use brulion_vault::VaultFs;
 use serde::{Deserialize, Serialize};
@@ -43,6 +46,10 @@ const MIN_LOCK_SECRET_CHARS: usize = 4;
 const MAX_LOCK_SECRET_CHARS: usize = 256;
 const MAX_IDLE_TIMEOUT_MINUTES: u32 = 24 * 60;
 const KEYRING_CANDIDATE_LIMIT: usize = 2;
+/// How many rounds of key derivation one look of the clean-up at the encrypted notes may take: about
+/// a second, as the window waits. (A note says itself how many it needs, up to 2,000,000, and may
+/// come by a sync; one of Brulion's has 220,000.) Notes that were not tried count as locked.
+const CLEANUP_ROUNDS: u32 = 1_800_000;
 /// How long encrypted notes stay open without being used, until the settings say otherwise, and
 /// with "Every time", which remembers no password but cannot lock a note while it is read.
 const DEFAULT_SECRETS_TIMEOUT_MS: i64 = 5 * 60_000;
@@ -91,6 +98,9 @@ const fn locks_on_start() -> bool {
 pub struct UnlockedNoteEntry {
     pub key: NoteKey,
     pub hint: String,
+    /// The bytes of the note's file (encrypted) as they were last read: what the next save may
+    /// write over.
+    pub read: Vec<u8>,
 }
 
 impl fmt::Debug for UnlockedNoteEntry {
@@ -157,6 +167,13 @@ pub struct SecurityState {
     keyring: Keyring,
     unlocked_notes: HashMap<String, UnlockedNoteEntry>,
     decrypted_fragments: HashMap<(String, String), Plaintext>,
+    /// Keys the clean-up found to notes that are not open, by path.
+    cleanup_keys: HashMap<String, NoteKey>,
+    /// Passages the clean-up read in notes that are not open, by path and payload.
+    cleanup_passages: HashMap<(String, String), Plaintext>,
+    /// How many of the remembered passwords were tried on an encrypted text and did not open it, by
+    /// the hash of its path and itself.
+    cleanup_refused: HashMap<u64, usize>,
     /// `None`: never by themselves.
     secrets_timeout_ms: Option<i64>,
     /// When encrypted notes were last used: opened, written, or typed and moved in.
@@ -166,6 +183,9 @@ pub struct SecurityState {
     /// The time was over since the last lock of everything: the windows keep, hidden, what could
     /// not be saved into the notes, until such a lock tells them to drop it.
     kept_in_windows: bool,
+    /// The app's lock or another notebook took the keys since the last lock by hand: a window may
+    /// keep the draft of a quick capture, hidden, which only a lock by hand drops.
+    captures_hidden: bool,
 }
 
 impl fmt::Debug for SecurityState {
@@ -224,10 +244,14 @@ impl SecurityState {
             keyring: Keyring::new(KEYRING_KEEPS),
             unlocked_notes: HashMap::new(),
             decrypted_fragments: HashMap::new(),
+            cleanup_keys: HashMap::new(),
+            cleanup_passages: HashMap::new(),
+            cleanup_refused: HashMap::new(),
             secrets_timeout_ms: Some(DEFAULT_SECRETS_TIMEOUT_MS),
             secrets_used: Moment::default(),
             closing: HashMap::new(),
             kept_in_windows: false,
+            captures_hidden: false,
         }
     }
 
@@ -666,6 +690,7 @@ impl SecurityState {
         self.keyring.clear();
         self.unlocked_notes.clear();
         self.decrypted_fragments.clear();
+        self.forget_cleanup();
         self.closing.clear();
         self.kept_in_windows = false;
     }
@@ -674,13 +699,26 @@ impl SecurityState {
     pub fn holds_secrets(&self) -> bool {
         !(self.keyring.is_empty()
             && self.unlocked_notes.is_empty()
-            && self.decrypted_fragments.is_empty())
+            && self.decrypted_fragments.is_empty()
+            && self.cleanup_keys.is_empty()
+            && self.cleanup_passages.is_empty())
     }
 
     /// Whether the windows have something to drop when everything is locked: what is open here, or
     /// what they kept when the time was over.
     pub fn windows_hold_secrets(&self) -> bool {
         self.holds_secrets() || self.kept_in_windows
+    }
+
+    /// Everything was locked, and the windows had something to drop: whether a lock by hand has
+    /// something left to tell them after it.
+    pub fn windows_told_of_lock(&mut self, by_hand: bool) {
+        self.captures_hidden = !by_hand;
+    }
+
+    /// Whether a lock by hand has something to tell the windows, also after another lock did.
+    pub fn windows_hold_for_a_lock_by_hand(&self) -> bool {
+        self.windows_hold_secrets() || self.captures_hidden
     }
 
     /// Locks every encrypted note once none was used for the time set, and later forgets the keys
@@ -715,6 +753,7 @@ impl SecurityState {
         self.kept_in_windows = true;
         self.keyring.clear();
         self.decrypted_fragments.clear();
+        self.forget_cleanup();
         for (path, entry) in self.unlocked_notes.drain() {
             self.closing.insert(path, ClosingNote { entry, since: now });
         }
@@ -759,6 +798,7 @@ impl SecurityState {
     pub fn remember_password(&mut self, path: &str, password: &SecureBytes, now: Moment) {
         self.secrets_used = now;
         self.keyring.remember(path, password, now.mono);
+        self.cleanup_refused.clear();
     }
 
     pub fn password_for(&self, path: &str, now: Moment) -> Option<SecureBytes> {
@@ -792,6 +832,13 @@ impl SecurityState {
             .or_else(|| self.closing.get(path).map(|note| &note.entry))
     }
 
+    /// The file of a note whose time was over a moment ago was read for a last save.
+    pub fn note_was_read(&mut self, path: &str, bytes: Vec<u8>) {
+        if let Some(note) = self.closing.get_mut(path) {
+            note.entry.read = bytes;
+        }
+    }
+
     pub fn unlocked_note_mut(&mut self, path: &str) -> Option<&mut UnlockedNoteEntry> {
         self.unlocked_notes.get_mut(path)
     }
@@ -814,6 +861,8 @@ impl SecurityState {
         self.keyring.forget(path);
         self.unlocked_notes.remove(path);
         self.closing.remove(path);
+        // (Its password may have opened other notes for the clean-up.)
+        self.forget_cleanup();
         self.decrypted_fragments.retain(|(p, _), _| p != path);
     }
 
@@ -821,6 +870,7 @@ impl SecurityState {
         if old_path == new_path {
             return;
         }
+        self.forget_cleanup();
         self.keyring.renamed(old_path, new_path);
         if let Some(entry) = self.unlocked_notes.remove(old_path) {
             self.unlocked_notes.insert(new_path.to_string(), entry);
@@ -838,6 +888,24 @@ impl SecurityState {
         for (payload, plain) in moved_frags {
             self.decrypted_fragments
                 .insert((new_path.to_string(), payload), plain);
+        }
+    }
+
+    /// Forgets what the clean-up learned of encrypted texts.
+    fn forget_cleanup(&mut self) {
+        self.cleanup_keys.clear();
+        self.cleanup_passages.clear();
+        self.cleanup_refused.clear();
+    }
+
+    /// What the clean-up may read of the encrypted notes: what is open, and what opens with the
+    /// passwords remembered in this session. That is no use of them. The keys found, and what no
+    /// password opened, are remembered as long as the passwords, so each scan gets further.
+    pub fn open_to_cleanup(&mut self, now: Moment) -> CleanupSecrets<'_> {
+        CleanupSecrets {
+            security: self,
+            now,
+            rounds: 0,
         }
     }
 
@@ -987,6 +1055,88 @@ impl SecurityState {
 
 // ---- Cryptographic PIN / Passphrase Helpers -----------------------------------------------------
 
+/// [`SecurityState::open_to_cleanup`].
+#[derive(Debug)]
+pub struct CleanupSecrets<'a> {
+    security: &'a mut SecurityState,
+    now: Moment,
+    /// The rounds of key derivation taken.
+    rounds: u32,
+}
+
+impl CleanupSecrets<'_> {
+    /// What `open` gives for the first of the remembered passwords that opens `sealed`, each try
+    /// taking `rounds`. The first try of a look is always made, however long it takes, and the next
+    /// look goes on after the passwords tried: so every text has its turn.
+    fn with_passwords<T>(
+        &mut self,
+        path: &str,
+        sealed: &str,
+        rounds: u32,
+        open: impl Fn(&SecureBytes) -> Option<T>,
+    ) -> Option<T> {
+        // (By the path, too: a page's own password is the first to be tried on its texts.)
+        let known = brulion_text::fnv1a64(format!("{path}\0{sealed}").as_bytes());
+        let refused = self.security.cleanup_refused.get(&known).copied();
+        let candidates = self.security.candidates(path, self.now);
+        for password in candidates.iter().skip(refused.unwrap_or(0)) {
+            let rounds_after = self.rounds.saturating_add(rounds);
+            if self.rounds > 0 && rounds_after > CLEANUP_ROUNDS {
+                break;
+            }
+            self.rounds = rounds_after;
+            if let Some(opened) = open(password) {
+                return Some(opened);
+            }
+            *self.security.cleanup_refused.entry(known).or_default() += 1;
+        }
+        None
+    }
+}
+
+impl OpenSecrets for CleanupSecrets<'_> {
+    fn note(&mut self, path: &str, file_text: &str) -> Option<Plaintext> {
+        let keys = [
+            self.security.unlocked_note(path).map(|entry| &entry.key),
+            self.security.cleanup_keys.get(path),
+        ];
+        for key in keys.into_iter().flatten() {
+            let opened = meld::open_note_with_key(file_text, key);
+            if opened.ok() {
+                return Some(opened.text);
+            }
+        }
+        // (One that cannot be read is refused before a key is derived.)
+        let rounds = meld::read_note_file(file_text).map_or(0, |file| file.iterations);
+        let opened = self.with_passwords(path, file_text, rounds, |password| {
+            let opened = meld::open_note(file_text, password, None);
+            opened.ok().then_some(opened)
+        })?;
+        self.security
+            .cleanup_keys
+            .insert(path.to_string(), opened.key);
+        Some(opened.text)
+    }
+
+    fn passage(&mut self, path: &str, text: &str, span: &EncryptedSpan) -> Option<Plaintext> {
+        let payload = text.get(span.payload_from..span.payload_to)?;
+        let place = (path.to_string(), payload.to_string());
+        let known = [
+            self.security.decrypted_fragments.get(&place),
+            self.security.cleanup_passages.get(&place),
+        ];
+        if let Some(plain) = known.into_iter().flatten().next() {
+            return Some(plain.clone());
+        }
+        let rounds = meld::payload_iterations(span.version, payload);
+        let plain = self.with_passwords(path, payload, rounds, |password| {
+            fragments::decrypt_fragment(text, span, password).ok()
+        })?;
+        self.security.cleanup_passages.insert(place, plain.clone());
+        Some(plain)
+    }
+}
+
 /// Hash a 4–16 digit PIN via `brulion_applock::hash_pin` or a 4+ char passphrase via
 /// `brulion_crypto::hash_secret` (same salted PBKDF2-HMAC-SHA512 format, 210,000 rounds).
 pub fn hash_lock_secret(secret: &str) -> Option<String> {
@@ -1112,6 +1262,26 @@ pub fn localized_encryption_failure(failure: Failure, language: UiLanguage) -> S
     .to_string()
 }
 
+/// The answer to a change of an encrypted note that is locked; `title` is its name.
+pub fn note_locked_error(title: &str, language: UiLanguage) -> RpcError {
+    RpcError::new(
+        "note_locked",
+        match language {
+            UiLanguage::Pl => format!(
+                "Strona „{title}” jest zaszyfrowana i zablokowana. Odblokuj ją, a potem spróbuj \
+                 ponownie."
+            ),
+            UiLanguage::En => {
+                format!("The page “{title}” is encrypted and locked. Unlock it, then try again.")
+            }
+            UiLanguage::De => format!(
+                "Die Seite „{title}“ ist verschlüsselt und gesperrt. Entsperre sie und versuche \
+                 es dann erneut."
+            ),
+        },
+    )
+}
+
 pub fn password_required_message(language: UiLanguage) -> String {
     match language {
         UiLanguage::Pl => "Podaj hasło, aby odszyfrować ten fragment.",
@@ -1166,4 +1336,55 @@ fn unread_applock_message(language: UiLanguage) -> String {
         }
     }
     .to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use super::*;
+
+    /// One look of the clean-up at texts that take 2,000,000 rounds a try, and how many tries it
+    /// makes of them. None of the passwords opens any.
+    fn tries_of_a_look(state: &mut SecurityState, texts: &[&str], rounds: u32) -> usize {
+        let tries = Cell::new(0);
+        let mut secrets = state.open_to_cleanup(Moment::default());
+        for text in texts {
+            let opened = secrets.with_passwords("Sejf.mdenc", text, rounds, |_| {
+                tries.set(tries.get() + 1);
+                None::<()>
+            });
+            assert!(opened.is_none());
+        }
+        tries.get()
+    }
+
+    #[test]
+    fn the_cleanup_derives_keys_for_about_a_second() {
+        let mut state = SecurityState::new(0, false, None, 0);
+        for (path, password) in [("Żółw.mdenc", "raz"), ("Ćma.mdenc", "dwa")] {
+            state.remember_password(path, &SecureBytes::from_utf8(password), Moment::default());
+        }
+        let texts = ["a", "b", "c"];
+        // The dearest there are: one try a look, and every text has its turn, with each password.
+        for look in 0..6 {
+            assert_eq!(
+                tries_of_a_look(&mut state, &texts, meld::MAX_ITERATIONS),
+                1,
+                "look {look}"
+            );
+        }
+        assert_eq!(
+            tries_of_a_look(&mut state, &texts, meld::MAX_ITERATIONS),
+            0,
+            "all were tried"
+        );
+        // Those Brulion writes.
+        let many: Vec<String> = (0..30).map(|i| format!("sejf {i}")).collect();
+        let many: Vec<&str> = many.iter().map(String::as_str).collect();
+        assert_eq!(
+            tries_of_a_look(&mut state, &many, meld::DEFAULT_ITERATIONS),
+            8
+        );
+    }
 }

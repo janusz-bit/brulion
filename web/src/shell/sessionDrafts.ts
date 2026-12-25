@@ -1,5 +1,15 @@
 import type { CanvasDocument, DrawingElementDto } from '@/rpc';
 import type { InkBackdrop, InkPaper } from '@/views/m10a/ink/InkControls';
+import {
+  dropCaptureDrafts,
+  forgetAllCaptureDrafts,
+  forgetCaptureDrafts,
+  hideCaptureDrafts,
+  moveCaptureDraftPage,
+  showCaptureDrafts,
+  unsavedCaptureDrafts,
+  watchCaptureDrafts,
+} from './captureDraft';
 import type { ComposerPicture } from '@/views/remotePictures';
 
 export interface CommentTargetDraft {
@@ -67,6 +77,8 @@ export interface DrawingBaselineSnapshot {
 export interface DrawingDraft {
   draftId: string;
   vaultPath: string;
+  /** The sketch of the Canvas view (`sketchDraftId`): it is on that board only, and named as one. */
+  sketch?: boolean;
   /** When the work last changed. */
   changedAtMs: number;
   /** The drawing file the board is on: the one it was opened on or its work was saved to (`null`
@@ -95,6 +107,10 @@ export interface DrawingDraft {
   textDraft: string;
   zoom: number;
   pan: { x: number; y: number };
+  /** The pictures the drawing shows, by their file ids, as its file had them. */
+  pictures?: Record<string, string>;
+  /** The drawing was made on a slide, as its file says. */
+  onSlide?: boolean;
   /** What the work is compared with to tell whether it is unsaved. */
   baseline: DrawingBaselineSnapshot;
   /** The file the baseline came from or went to (`null` before any read or save), and the
@@ -133,7 +149,11 @@ function tellWatchers(): void {
 /** `watcher` is called after the drafts changed, until the function answered here is. */
 export function watchSessionDrafts(watcher: () => void): () => void {
   watchers.add(watcher);
-  return () => watchers.delete(watcher);
+  const stopWatchingCapture = watchCaptureDrafts(tellWatchers);
+  return () => {
+    watchers.delete(watcher);
+    stopWatchingCapture();
+  };
 }
 
 /** Drafts of one kind. A draft that changes is another object, never the same one changed. */
@@ -757,16 +777,18 @@ export function renamePageDrafts(
   renameDraft(commentDrafts, ...keys);
   renameDraft(hiddenCommentDrafts, ...keys);
   renameDraft(tableDrafts, ...keys);
+  moveCaptureDraftPage({ vaultPath: vaultPath ?? '', pageId: fromPageId }, toPageId);
 }
 
 /**
  * The page was deleted: what is written about it, or for it, goes with it, also what a lock hid. A
- * drawing is a work of its own, and is for no note from now on.
+ * drawing is a work of its own, and is for no note from now on; so is a quick capture on the screen.
  */
 export function forgetPageDrafts(vaultPath: string | null | undefined, pageId: string): void {
   const key = scopedKey(vaultPath, pageId);
   for (const drafts of [commentDrafts, hiddenCommentDrafts, tableDrafts]) drafts.delete(key);
   renameDrawingDraftTarget(vaultPath, pageId, null);
+  moveCaptureDraftPage({ vaultPath: vaultPath ?? '', pageId }, null);
 }
 
 // ---- The table editor of a page -----------------------------------------------------------------
@@ -954,6 +976,11 @@ export function allocateDrawingDraftId(): string {
   return `drawing-draft-${drawingDraftSeq}`;
 }
 
+/** The draft of a notebook's sketch in the Canvas view: it has one. */
+export function sketchDraftId(vaultPath: string): string {
+  return `sketch\u0000${vaultPath}`;
+}
+
 export function drawingBackdropKey(backdrop: InkBackdrop | null): string {
   return backdrop
     ? `${backdrop.path}\u0000${backdrop.page}\u0000${backdrop.opacity}\u0000${backdrop.visible}`
@@ -984,15 +1011,22 @@ export function getDrawingDraft(draftId: string | null | undefined): DrawingDraf
   return draft && !draft.hidden ? draft : null;
 }
 
+/** Whether the draft is there, hidden or not. */
+export function hasDrawingDraft(draftId: string): boolean {
+  return drawingDrafts.has(draftId);
+}
+
 /**
  * Writes a board's unsaved work, stamped with the time of this change. What was once drawn for a
- * note whose secret was open stays a secret, also after "Insert into note" is unticked.
+ * note whose secret was open stays a secret, also after "Insert into note" is unticked; a hidden one
+ * stays hidden.
  */
 export function putDrawingDraft(draft: Omit<DrawingDraft, 'changedAtMs'>): void {
   const prev = drawingDrafts.get(draft.draftId);
   drawingDrafts.set(draft.draftId, {
     ...draft,
     secret: draft.secret || Boolean(prev?.secret),
+    ...(prev?.hidden ? { hidden: true } : {}),
     changedAtMs: Date.now(),
   });
 }
@@ -1001,11 +1035,11 @@ export function deleteDrawingDraft(draftId: string | null | undefined): void {
   if (draftId) drawingDrafts.delete(draftId);
 }
 
-/** A notebook's drawing drafts, the last changed first. */
+/** The drafts of a notebook's drawing board, the last changed first. */
 export function listDrawingDrafts(vaultPath: string | null | undefined): DrawingDraft[] {
   const vault = vaultPath ?? '';
   return [...drawingDrafts.values()]
-    .filter((draft) => draft.vaultPath === vault && !draft.hidden)
+    .filter((draft) => draft.vaultPath === vault && !draft.hidden && !draft.sketch)
     .sort((a, b) => b.changedAtMs - a.changedAtMs);
 }
 
@@ -1130,6 +1164,7 @@ function isOf(note: DraftNote | undefined, vaultPath: string, pageId: string | n
  * drafts that are hidden now. Plain notes and files keep theirs.
  */
 export function hideSecretSessionDrafts(note?: DraftNote): Set<string> {
+  hideCaptureDrafts(note);
   for (const [key, draft] of commentDrafts) {
     const { vaultPath, targetId } = splitScopedKey(key);
     if (!draft.touchedUnlockedSecret || !isOf(note, vaultPath, targetId)) continue;
@@ -1152,6 +1187,7 @@ export function hideSecretSessionDrafts(note?: DraftNote): Set<string> {
 
 /** The note was unlocked: what a lock hid is there again. */
 export function showSecretSessionDrafts(note: DraftNote): void {
+  showCaptureDrafts(note);
   const key = scopedKey(note.vaultPath, note.pageId);
   const draft = hiddenCommentDrafts.get(key);
   if (draft) {
@@ -1182,7 +1218,12 @@ export function showSecretSessionDrafts(note: DraftNote): void {
  * when the session's keys are gone (`note` omitted), or one note's in its notebook. Answers the ids
  * of the drawing drafts dropped. Plain notes and files keep theirs.
  */
-export function forgetSecretSessionDrafts(note?: DraftNote): Set<string> {
+export function forgetSecretSessionDrafts(
+  note?: DraftNote,
+  { byHand = false } = {},
+): Set<string> {
+  if (byHand) dropCaptureDrafts(note);
+  else hideCaptureDrafts(note);
   const applies = (vaultPath: string, pageId: string | null) => isOf(note, vaultPath, pageId);
   for (const drafts of [commentDrafts, hiddenCommentDrafts]) {
     for (const [key, draft] of drafts) {
@@ -1206,6 +1247,7 @@ export function forgetSecretSessionDrafts(note?: DraftNote): Set<string> {
 
 /** Drops everything kept for a notebook that was deleted, or made anew at its path. */
 export function forgetNotebookSessionDrafts(vaultPath: string): void {
+  forgetCaptureDrafts(vaultPath);
   for (const map of [
     commentDrafts,
     hiddenCommentDrafts,
@@ -1235,6 +1277,7 @@ export function forgetNotebookSessionDrafts(vaultPath: string): void {
 }
 
 export function clearAllSessionDrafts(): void {
+  forgetAllCaptureDrafts();
   commentDrafts.clear();
   hiddenCommentDrafts.clear();
   tableDrafts.clear();
@@ -1258,9 +1301,11 @@ export interface UnsavedDraft {
   key: string;
   kind:
     | 'drawing'
+    | 'sketch'
     | 'comment'
     | 'table'
     | 'pdfNote'
+    | 'capture'
     | 'canvas'
     | 'prompt'
     | 'newPrompt'
@@ -1311,7 +1356,7 @@ export function unsavedDrafts(): UnsavedDraft[] {
   };
 
   for (const draft of drawingDrafts.values()) {
-    add('drawing', draft.draftId, draft, {
+    add(draft.sketch ? 'sketch' : 'drawing', draft.draftId, draft, {
       vaultPath: draft.vaultPath,
       file: draft.activeDrawingPath ?? draft.diskPath,
       pageId: draft.insertTargetPageId,
@@ -1330,6 +1375,7 @@ export function unsavedDrafts(): UnsavedDraft[] {
   for (const [key, draft] of tableDrafts) {
     add('table', key, draft, { secret: draft.secret, hidden: Boolean(draft.hidden) });
   }
+  for (const { key, draft, ...about } of unsavedCaptureDrafts()) add('capture', key, draft, about);
   for (const [key, draft] of canvasDrafts) {
     add('canvas', key, draft, { file: draft.canvas.id, pageId: null });
   }

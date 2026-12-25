@@ -121,7 +121,7 @@ function formatShareErrorWithSkipped(
 async function importSharedFileToVault(
   client: BrulionClient,
   file: AndroidSharedFileDto,
-  pageId?: string,
+  forPageId?: string,
 ): Promise<string> {
   const label = file.name?.trim() || file.path?.split(/[\\/]/).pop()?.trim() || 'attachment';
   const rawPath = file.path?.trim() ?? '';
@@ -170,10 +170,11 @@ async function importSharedFileToVault(
     throw new Error(`Shared file "${label}" has no data`);
   }
 
+  // (Not `pageId`: its link goes into the page with the rest of the share.)
   const saved = await client.call('page.saveAttachment', {
     filename: sanitizeAttachmentName(label),
     base64Data,
-    ...(pageId ? { pageId } : {}),
+    ...(forPageId ? { forPageId } : {}),
   });
   if (saved.embedMarkdown) {
     return `- ${saved.embedMarkdown}`;
@@ -187,7 +188,7 @@ async function importSharedFileToVault(
 async function formatShareContentWithAssets(
   client: BrulionClient,
   req: AndroidShareSaveRequest,
-  pageId?: string,
+  forPageId?: string,
 ): Promise<string> {
   const lines: string[] = [];
   const trimmed = req.text.trim();
@@ -197,7 +198,7 @@ async function formatShareContentWithAssets(
     lines.push(req.url);
   }
   for (const file of req.files) {
-    lines.push(await importSharedFileToVault(client, file, pageId));
+    lines.push(await importSharedFileToVault(client, file, forPageId));
   }
   return lines.join('\n').trim();
 }
@@ -818,6 +819,17 @@ export function AndroidPlatformBridge() {
     });
   }, [isAndroid, lockStatus.locked, drainWidgetInbox]);
 
+  // What the widgets took down on a day that was locked goes into its page once that is open. (It
+  // may be yesterday's by now, or an earlier one: any encrypted page that opens is tried.)
+  const openEncryptedPages = useAppStore((s) =>
+    [s.activePage, s.splitPage]
+      .flatMap((page) => (page?.encrypted && page.unlocked ? [page.id] : []))
+      .join('\n'),
+  );
+  useEffect(() => {
+    if (openEncryptedPages) void drainWidgetInbox();
+  }, [openEncryptedPages, drainWidgetInbox]);
+
   // 6. Save a share request into Journal, New page, or Current page (with optional Undo support).
   const saveShareRequest = useCallback(
     async (
@@ -831,8 +843,9 @@ export function AndroidPlatformBridge() {
         try {
           saved = await saveShareToVault(client, req, {
             currentPage: activePage ? { id: activePage.id, title: activePage.title } : null,
-            formatBody: (pageId) => formatShareContentWithAssets(client, req, pageId),
+            formatBody: (forPageId) => formatShareContentWithAssets(client, req, forPageId),
             fallbackTitle: t('androidShareTitlePlaceholder'),
+            lockedMessage: (page) => t('androidSharePageLocked', { page }),
           });
         } catch (err) {
           if (err instanceof ShareEmptyError) {

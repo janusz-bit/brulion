@@ -24,17 +24,15 @@ use brulion_markdown::{
     set_note_mode_key, set_task_status,
 };
 use brulion_notebook::{
-    CaptureKind, LoaderStats, PathProblemKind, Relocation, WorkerPool, append_block,
-    build_capture_line, build_index, capture_kind_name, create_folder, create_page, delete_path,
-    dialect_config, ensure_journal, journal_file_for, move_path, new_page_path, parse_item_ref,
-    rename_page, resolve as resolve_item_ref,
+    CaptureKind, DayNote, LoaderStats, PathProblemKind, Relocation, WorkerPool, append_block,
+    build_capture_line, build_index, capture_kind_name, create_folder, create_page, day_note,
+    delete_path, dialect_config, move_path, new_page_path, parse_item_ref, rename_page,
+    resolve as resolve_item_ref,
 };
 use brulion_reminders::ScheduledNotification;
 use brulion_util::paths;
 use brulion_vault::config::{CHATS_FOLDER, VaultConfig, is_chat_data_file};
-use brulion_vault::{
-    ChangeSource, HistoryPolicy, Replaced, Vault, VaultClock, VaultFs, WriteOutcome,
-};
+use brulion_vault::{ChangeSource, HistoryPolicy, Replaced, Vault, VaultClock, VaultFs};
 use brulion_wasm_plugins::{
     WasmEngine, WasmLimits, WasmPayloadSource, WasmPlugin, read_wasm_plugin_page,
 };
@@ -77,10 +75,10 @@ use crate::index_cache::{
 };
 use crate::lifecycle::{
     LifecycleContext, VaultStatsCache, build_history_list, build_periodic_list,
-    build_stats_summary, build_templates_list, build_trash_list, create_page_from_template,
-    delete_trash_permanently, empty_vault_trash, load_verified_snapshot, open_periodic_note,
-    read_history_snapshot, restore_from_trash, save_template_from_page, scan_vault_cleanup,
-    trash_cleanup_paths,
+    build_stats_summary, build_templates_list, build_trash_list, cleanup_scan_result,
+    create_page_from_template, delete_trash_permanently, empty_vault_trash, load_verified_snapshot,
+    open_periodic_note, read_history_snapshot, restore_from_trash, save_template_from_page,
+    scan_vault_cleanup, trash_cleanup_paths,
 };
 use crate::methods::{RpcMethod, rpc_method};
 use crate::obsidian_features::{
@@ -92,6 +90,7 @@ use crate::obsidian_features::{
     run_notebook_search, save_base_cells, save_base_or_row_edit, save_base64_attachment,
     save_bookmarks, save_graph_config, save_snippet, save_workspace, set_hotkey, toggle_snippet,
 };
+use crate::open_notes::{OpenNotes, WRITE_ATTEMPTS};
 use crate::planning::{
     PlanningContext, add_task_item, build_calendar_range, build_journal_list, build_tasks_list,
     build_tasks_time_summary, delete_task_query, list_saved_task_queries, next_upcoming_reminder,
@@ -163,7 +162,7 @@ use crate::protocol::{
 use crate::rich_blocks::{RichBlocksContext, compute_page_rich_blocks};
 use crate::security::{
     Expired, Moment, SecurityState, UnlockedNoteEntry, localized_encryption_failure,
-    note_display_title, password_required_message, read_encrypted_note_hint,
+    note_display_title, note_locked_error, password_required_message, read_encrypted_note_hint,
     strip_encrypted_extension,
 };
 use crate::settings_parity_m7::{
@@ -187,12 +186,12 @@ use crate::theme::{
     normalize_light_surface, theme_changed_event,
 };
 use crate::tracking_fs::TrackingFs;
-use crate::unwritten::{UnwrittenNotes, on_disk, utf8_for_edit};
+use crate::unwritten::{UnwrittenNotes, on_disk};
 use crate::vault_ops::{
     ViewContext, build_backlinks, build_locked_encrypted_page_detail, build_page_detail,
     build_tree, build_unlocked_encrypted_page_detail, check_property_base, check_set_property,
-    delete_property_in_content, folder_meta_for_path, load_favorites, resolve_create_folder,
-    resolve_folder_path, save_favorite, set_property_in_content, sync_vault_events_with_stats,
+    delete_property_in_content, folder_meta_for_path, resolve_create_folder, resolve_folder_path,
+    save_favorite, set_property_in_content, sync_vault_events_with_stats,
     validate_relative_folder_input, vault_display_name,
 };
 use crate::views::{
@@ -472,7 +471,7 @@ fn day_without_place(
             .note(&path)
             .map(|n| n.title.clone())
             .filter(|t| !t.is_empty())
-            .unwrap_or_else(|| paths::page_title(&path).to_string());
+            .unwrap_or_else(|| note_display_title(&path));
         ("page", title)
     };
     ResolvedOpenRef {
@@ -484,54 +483,6 @@ fn day_without_place(
         block_id: None,
         heading: None,
     }
-}
-
-/// How many times a quick capture reads today's journal again when another program wrote it
-/// between the read and the write.
-const CAPTURE_WRITE_ATTEMPTS: usize = 3;
-
-/// Appends a quick capture's `block` to today's journal at `path` (the file is there:
-/// `ensure_journal` said so): the 0-based line the block starts on and the note's new text.
-/// A file that cannot be read is an error and nothing is written — never an empty day the capture
-/// replaces. The write is a compare-and-swap against the text read: when another program changed
-/// the file meanwhile, the block goes after its text instead (docs/TAURI.md "Writing a whole
-/// note").
-fn append_capture_to_journal(
-    vault: &mut Vault,
-    path: &str,
-    block: &str,
-) -> Result<(usize, String), RpcError> {
-    let mut existing = String::new();
-    for _ in 0..CAPTURE_WRITE_ATTEMPTS {
-        let bytes = vault.read_binary(path).ok_or_else(|| {
-            RpcError::io(format!(
-                "Cannot read today's journal {path}: nothing was written"
-            ))
-        })?;
-        // A journal that is not UTF-8 would be written back with U+FFFD in place of its letters.
-        existing = utf8_for_edit(path, &bytes)?;
-        let line = if existing.trim().is_empty() {
-            0
-        } else {
-            existing.trim_end_matches(['\r', '\n']).lines().count()
-        };
-        let updated = append_block(&existing, block);
-        match vault.write_text_if_unchanged(path, &updated, &existing, ChangeSource::User) {
-            WriteOutcome::Written => return Ok((line, updated)),
-            WriteOutcome::Changed => {}
-            WriteOutcome::Failed => {
-                return Err(RpcError::io(format!(
-                    "Cannot write today's journal {path}: {}",
-                    vault.error_string()
-                )));
-            }
-        }
-    }
-    Err(RpcError::page_conflict(
-        path,
-        existing,
-        "Today's journal kept changing while the capture was written; nothing was written",
-    ))
 }
 
 /// The byte range `encryption.encryptInline` replaces in `content`, from the caller's UTF-16
@@ -1046,6 +997,14 @@ impl AppShell {
                 "Cannot create a user notebook at the documentation path",
             ));
         }
+        // (A folder with something in it is a notebook that was there already, maybe one of the list.)
+        let is_new = self.fs.metadata(&clean).is_none()
+            || self.fs.read_dir(&clean).is_ok_and(|names| names.is_empty());
+        let reason = if is_new {
+            VaultChangeReason::Created
+        } else {
+            VaultChangeReason::Opened
+        };
         if !self.fs.create_dir_all(&clean) {
             return Err(RpcError::io(format!("Cannot create vault folder: {clean}")));
         }
@@ -1057,9 +1016,9 @@ impl AppShell {
                 trimmed.to_string()
             }
         };
-        let status =
-            self.mount_vault(&clean, Some(display_name), VaultChangeReason::Created, true)?;
-        if let Some(open) = self.open.as_mut() {
+        let status = self.mount_vault(&clean, Some(display_name), reason, true)?;
+        // (One that was there already has its own settings.)
+        if is_new && let Some(open) = self.open.as_mut() {
             let _ = open.vault.save_config(&VaultConfig::default());
             open.sync_events();
         }
@@ -1147,6 +1106,15 @@ impl AppShell {
             });
         }
 
+        // (Before the next one is opened: the windows forget what they keep for this one.)
+        self.emit(ShellEvent::VaultChanged {
+            vault_path: clean.clone(),
+            reason: if delete_files {
+                VaultChangeReason::Deleted
+            } else {
+                VaultChangeReason::Removed
+            },
+        });
         if is_active {
             let next_path = self
                 .recent_vaults
@@ -1155,17 +1123,7 @@ impl AppShell {
                 .map(|v| v.path.clone());
             if let Some(next) = next_path {
                 let _ = self.open_vault(&next);
-            } else {
-                self.emit(ShellEvent::VaultChanged {
-                    vault_path: clean.clone(),
-                    reason: VaultChangeReason::Deleted,
-                });
             }
-        } else {
-            self.emit(ShellEvent::VaultChanged {
-                vault_path: clean.clone(),
-                reason: VaultChangeReason::Deleted,
-            });
         }
 
         Ok(VaultDeleteResult {
@@ -1780,38 +1738,30 @@ impl AppShell {
                 "Cannot capture into the documentation notebook",
             ));
         }
-        let now_local = self.clock.now_local();
-        let today = now_local.date();
-        let now = Now::new(now_local, self.time_zone.clone());
-        let locale = match self.settings.language {
-            UiLanguage::Pl => UiLocale::Polish,
-            UiLanguage::En => UiLocale::English,
-            UiLanguage::De => UiLocale::German,
-        };
+        // (Called by the host, too, and not only as a request, which locks what is over first.)
+        self.expire_secrets();
+        let ctx = self.planning_context();
+        let today = ctx.now_local.date();
+        let now = Now::new(ctx.now_local, ctx.tz.clone());
+        let locale = ctx.language.to_dates_locale();
 
-        let (result, vault_path) = {
-            let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-            let week_start = weekday_of(i32::from(open.vault.config().week_starts_on))
+        let (result, vault_path, warning) = {
+            let mut notes = self.open_notes()?;
+            let week_start = weekday_of(i32::from(notes.vault.config().week_starts_on))
                 .unwrap_or(Weekday::Monday);
             let capture = build_capture_line(text, Some(&now), week_start, locale);
             if capture.kind == CaptureKind::Empty {
                 return Err(RpcError::invalid_params("capture requires non-empty text"));
             }
-            let ensured = ensure_journal(&mut open.vault, today, &now, locale, ChangeSource::User);
-            if ensured.path.is_empty() {
-                return Err(RpcError::io(if ensured.error.is_empty() {
-                    "Unable to ensure today's journal".to_string()
+            let day = notes.change_day(today, &ctx, |_, existing| {
+                // The 0-based line the block starts on.
+                let line = if existing.trim().is_empty() {
+                    0
                 } else {
-                    ensured.error
-                }));
-            }
-            let path = ensured.path;
-            let (line, updated) =
-                append_capture_to_journal(&mut open.vault, &path, &capture.block)?;
-            open.sync_events();
-            if let Some(session) = self.sessions.get_mut(&path) {
-                session.sync_from_source(&updated);
-            }
+                    existing.trim_end_matches(['\r', '\n']).lines().count()
+                };
+                Ok((append_block(existing, &capture.block), line))
+            })?;
             let (date_str, time_str, when_str) = match capture.when {
                 Some(spec) => (
                     iso_date(spec.date),
@@ -1826,17 +1776,47 @@ impl AppShell {
                 date: date_str,
                 time: time_str,
                 when: when_str,
-                line,
-                path,
+                line: day.made,
+                path: day.path,
             };
-            (res, open.vault.root_path().to_string())
+            (res, notes.vault.root_path().to_string(), notes.warning)
         };
 
         self.emit(ShellEvent::VaultChanged {
             vault_path,
             reason: VaultChangeReason::Journal,
         });
+        self.warn(warning);
         Ok(result)
+    }
+
+    /// Changes the encrypted note `path` while it is unlocked here (`note_locked` otherwise): for a
+    /// writer of the host that works on the files of the notebook at `vault_root` and has no key.
+    pub fn change_encrypted_note(
+        &mut self,
+        vault_root: &str,
+        path: &str,
+        mut change: impl FnMut(&str) -> Result<String, RpcError>,
+    ) -> Result<(), RpcError> {
+        self.expire_secrets();
+        let mut notes = self.open_notes()?;
+        let vault_path = notes.vault.root_path().to_string();
+        if !same_root_path(&vault_path, vault_root) {
+            return Err(RpcError::other_vault());
+        }
+        if !is_encrypted_note_path(path) {
+            return Err(RpcError::invalid_params(format!(
+                "Not an encrypted note: {path}"
+            )));
+        }
+        notes.change_note(path, |_, text| Ok((change(text)?, ())))?;
+        let warning = notes.warning;
+        self.emit(ShellEvent::VaultChanged {
+            vault_path,
+            reason: VaultChangeReason::Pages,
+        });
+        self.warn(warning);
+        Ok(())
     }
 
     /// Resolves a CLI/IPC `open` reference (`ref`, default `"today"`, plus optional `line`,
@@ -1940,7 +1920,7 @@ impl AppShell {
             parse_iso_date(page_name)
         };
         if let Some(day) = direct_day {
-            let jpath = journal_file_for(&mut open.vault, day);
+            let jpath = day_note(&mut open.vault, day).to_open().to_owned();
             let date_iso = iso_date(day);
             if has_place {
                 let (final_line, final_block) = resolve_place_for(&jpath, &mut open.vault);
@@ -2083,7 +2063,7 @@ impl AppShell {
             let after = page_name.get(found.end()..).unwrap_or("x");
             if before.trim().is_empty() && after.trim().is_empty() {
                 let day = found.spec.date;
-                let jpath = journal_file_for(&mut open.vault, day);
+                let jpath = day_note(&mut open.vault, day).to_open().to_owned();
                 let date_iso = iso_date(day);
                 if has_place {
                     let (final_line, final_block) = resolve_place_for(&jpath, &mut open.vault);
@@ -2587,19 +2567,15 @@ impl AppShell {
             "tasks.add" => {
                 let p: TasksAddParams = parse_params::<rpc_method::TasksAdd>(method, params)?;
                 let ctx = self.planning_context();
-                let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                let vault_path = open.vault.root_path().to_string();
-                let result = add_task_item(
-                    &mut open.vault,
-                    &mut open.index,
-                    &mut self.sessions,
-                    &p,
-                    &ctx,
-                )?;
+                let mut notes = self.open_notes()?;
+                let vault_path = notes.vault.root_path().to_string();
+                let result = add_task_item(&mut notes, &p, &ctx)?;
+                let warning = notes.warning;
                 self.emit(ShellEvent::VaultChanged {
                     vault_path,
                     reason: VaultChangeReason::Tasks,
                 });
+                self.warn(warning);
                 reply::<rpc_method::TasksAdd>(method, result)
             }
             "tasks.update" => {
@@ -3301,15 +3277,9 @@ impl AppShell {
             "gym.logSet" => {
                 let p: GymLogSetParams = parse_params::<rpc_method::GymLogSet>(method, params)?;
                 let ctx = self.planning_context();
-                let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                let vault_path = open.vault.root_path().to_string();
-                let result = log_gym_set(
-                    &mut open.vault,
-                    &mut open.index,
-                    &mut self.sessions,
-                    &p,
-                    &ctx,
-                )?;
+                let mut notes = self.open_notes()?;
+                let vault_path = notes.vault.root_path().to_string();
+                let result = log_gym_set(&mut notes, &p, &ctx)?;
                 self.emit(ShellEvent::VaultChanged {
                     vault_path,
                     reason: VaultChangeReason::Journal,
@@ -3320,15 +3290,9 @@ impl AppShell {
                 let p: GymStartPlanParams =
                     parse_params::<rpc_method::GymStartPlan>(method, params)?;
                 let ctx = self.planning_context();
-                let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                let vault_path = open.vault.root_path().to_string();
-                let result = start_gym_plan(
-                    &mut open.vault,
-                    &mut open.index,
-                    &mut self.sessions,
-                    &p,
-                    &ctx,
-                )?;
+                let mut notes = self.open_notes()?;
+                let vault_path = notes.vault.root_path().to_string();
+                let result = start_gym_plan(&mut notes, &p, &ctx)?;
                 self.emit(ShellEvent::VaultChanged {
                     vault_path,
                     reason: VaultChangeReason::Journal,
@@ -3339,15 +3303,9 @@ impl AppShell {
                 let p: GymToggleExerciseParams =
                     parse_params::<rpc_method::GymToggleExercise>(method, params)?;
                 let ctx = self.planning_context();
-                let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                let vault_path = open.vault.root_path().to_string();
-                let result = toggle_gym_exercise(
-                    &mut open.vault,
-                    &mut open.index,
-                    &mut self.sessions,
-                    &p,
-                    &ctx,
-                )?;
+                let mut notes = self.open_notes()?;
+                let vault_path = notes.vault.root_path().to_string();
+                let result = toggle_gym_exercise(&mut notes, &p, &ctx)?;
                 self.emit(ShellEvent::VaultChanged {
                     vault_path,
                     reason: VaultChangeReason::Journal,
@@ -3358,15 +3316,9 @@ impl AppShell {
                 let p: GymLogWeightParams =
                     parse_params::<rpc_method::GymLogWeight>(method, params)?;
                 let ctx = self.planning_context();
-                let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                let vault_path = open.vault.root_path().to_string();
-                let result = log_gym_weight(
-                    &mut open.vault,
-                    &mut open.index,
-                    &mut self.sessions,
-                    &p,
-                    &ctx,
-                )?;
+                let mut notes = self.open_notes()?;
+                let vault_path = notes.vault.root_path().to_string();
+                let result = log_gym_weight(&mut notes, &p, &ctx)?;
                 self.emit(ShellEvent::VaultChanged {
                     vault_path,
                     reason: VaultChangeReason::Journal,
@@ -3602,11 +3554,7 @@ impl AppShell {
                 reply::<rpc_method::HistoryRestore>(method, self.history_restore(&p)?)
             }
             "cleanup.scan" => {
-                let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                reply::<rpc_method::CleanupScan>(
-                    method,
-                    scan_vault_cleanup(&mut open.vault, &open.index, &open.favorites),
-                )
+                reply::<rpc_method::CleanupScan>(method, cleanup_scan_result(self.cleanup_scan()?))
             }
             "cleanup.trash" => {
                 let p: CleanupTrashParams =
@@ -3762,7 +3710,8 @@ impl AppShell {
             "drawing.read" => {
                 let p: DrawingReadParams = parse_params::<rpc_method::DrawingRead>(method, params)?;
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                let scene = read_drawing_scene(&mut open.vault, &mut self.drawing_bases, &p)?;
+                let bases = &mut self.drawing_bases;
+                let scene = read_drawing_scene(&mut open.vault, &open.index, bases, &p)?;
                 reply::<rpc_method::DrawingRead>(method, scene)
             }
             "drawing.save" => {
@@ -4032,6 +3981,9 @@ impl AppShell {
             "page.saveAttachment" => {
                 let p: PageSaveAttachmentParams =
                     parse_params::<rpc_method::PageSaveAttachment>(method, params)?;
+                if let Some(page) = &p.for_page_id {
+                    self.page_text_for_write(&normalize_page_id(page)?)?;
+                }
                 let fs = Arc::clone(&self.fs);
                 let (result, vault_path) = {
                     let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
@@ -4258,21 +4210,16 @@ impl AppShell {
             }
             "qr.receive" => {
                 let p: QrReceiveParams = parse_params::<rpc_method::QrReceive>(method, params)?;
-                let now_local = self.clock.now_local();
-                let (result, vault_path) = {
-                    let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                    let res = crate::io_bridge::receive_qr_into_vault(
-                        &mut open.vault,
-                        &mut open.index,
-                        &p,
-                        now_local,
-                    )?;
-                    (res, open.vault.root_path().to_string())
-                };
+                let ctx = self.planning_context();
+                let mut notes = self.open_notes()?;
+                let vault_path = notes.vault.root_path().to_string();
+                let result = crate::io_bridge::receive_qr_into_vault(&mut notes, &p, &ctx)?;
+                let warning = notes.warning;
                 self.emit(ShellEvent::VaultChanged {
                     vault_path,
                     reason: VaultChangeReason::Pages,
                 });
+                self.warn(warning);
                 reply::<rpc_method::QrReceive>(method, result)
             }
             "io.analyzeCsv" => {
@@ -4824,14 +4771,14 @@ impl AppShell {
             "widgets.applyInbox" => {
                 let p: WidgetsApplyInboxParams =
                     parse_optional_params::<rpc_method::WidgetsApplyInbox>(method, params)?;
-                let now = self.clock.now_local();
-                let lang = self.settings.language;
-                let (res, vault_path) = {
-                    let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                    let r = apply_widget_inbox(&mut open.vault, &mut open.index, now, lang, &p)?;
-                    open.sync_events();
-                    (r, open.vault.root_path().to_string())
+                let ctx = self.planning_context();
+                let (res, vault_path, warning) = {
+                    let mut notes = self.open_notes()?;
+                    let r = apply_widget_inbox(&mut notes, &ctx, &p)?;
+                    notes.sync_events();
+                    (r, notes.vault.root_path().to_string(), notes.warning)
                 };
+                self.warn(warning);
                 if !res.modified_paths.is_empty() {
                     self.emit(ShellEvent::VaultChanged {
                         vault_path,
@@ -4972,7 +4919,7 @@ impl AppShell {
         // builds the rest in small steps once the app is up (`warm_search_index`). With them the
         // workers prepared the documents beside the notes and they were adopted with them.
 
-        let favorites = load_favorites(&vault);
+        let favorites = brulion_notebook::load_favorites(&vault);
         let root_path = vault.root_path().to_string();
         let name = explicit_name
             .or_else(|| {
@@ -5084,6 +5031,11 @@ impl AppShell {
             None => (String::new(), String::new()),
         };
         let in_docs = self.is_in_docs_vault();
+        let today = self.clock.now_local().date();
+        let is_today_encrypted = self
+            .open
+            .as_mut()
+            .is_some_and(|open| matches!(day_note(&mut open.vault, today), DayNote::Encrypted(_)));
         let mut theme_css_vars = compute_css_variables_full(
             self.settings.dark,
             self.settings.new_look,
@@ -5122,6 +5074,7 @@ impl AppShell {
             recent_vaults: self.recent_vaults_with_availability(),
             is_docs_vault: in_docs.then_some(true),
             previous_vault_path: in_docs.then(|| self.previous_user_vault.clone()).flatten(),
+            today_encrypted: is_today_encrypted.then_some(true),
         }
     }
 
@@ -5317,7 +5270,7 @@ impl AppShell {
         let day = parse_iso_date(raw)
             .ok_or_else(|| RpcError::invalid_params(format!("Not a date (YYYY-MM-DD): {raw}")))?;
         let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-        let page_id = journal_file_for(&mut open.vault, day);
+        let page_id = day_note(&mut open.vault, day).to_open().to_owned();
         if page_id.is_empty() {
             return Err(RpcError::invalid_params(format!(
                 "No journal page for {raw}"
@@ -5420,12 +5373,37 @@ impl AppShell {
                 "page.append requires non-empty text",
             ));
         }
+        let blank_line = params.separator == PageAppendSeparator::BlankLine;
+        let is_written = |vault: &mut Vault| vault.read_binary(&norm).is_some();
+        if is_encrypted_note_path(&norm) || is_written(self.open_notes()?.vault) {
+            // No save of what was typed in the note: a locked one takes nothing, not even in the
+            // moment left for those. (Nor does a plain one come back that a sync encrypts now.)
+            let mut notes = self.open_notes()?;
+            let vault_path = notes.vault.root_path().to_string();
+            let changed = notes.change_note(&norm, |_, text| {
+                let made = crate::page_append::append_text(text, &params.text, blank_line);
+                Ok((made.content.clone(), made))
+            })?;
+            let warning = notes.warning;
+            self.emit(ShellEvent::VaultChanged {
+                vault_path,
+                reason: VaultChangeReason::Pages,
+            });
+            self.warn(warning);
+            let page = self.page_read(&norm)?;
+            return Ok(PageAppendResult {
+                undo: PageAppendUndo {
+                    page_id: norm,
+                    appended: changed.made.appended,
+                    replaced: changed.made.replaced,
+                    delete_if_restored_to: None,
+                },
+                created: false,
+                page,
+            });
+        }
         let (current, unwritten) = self.page_text_for_write(&norm)?;
-        let appended = crate::page_append::append_text(
-            &current,
-            &params.text,
-            params.separator == PageAppendSeparator::BlankLine,
-        );
+        let appended = crate::page_append::append_text(&current, &params.text, blank_line);
         let page = self.page_write(&PageWriteParams {
             page_id: norm.clone(),
             content: appended.content,
@@ -5526,6 +5504,8 @@ impl AppShell {
             }
             if params.base_content.is_none() {
                 self.refuse_whole_text_when_locked(&norm)?;
+                // (With a base it was read above: a save writes over what was read only.)
+                self.encrypted_text_to_change(&norm)?;
             }
             let hint = self.encrypt_and_write_unlocked_note(&norm, &params.content)?;
             let mut retarget: Option<(String, String, String)> = None;
@@ -5613,7 +5593,7 @@ impl AppShell {
                     .read_or_start(&mut open.vault, &norm, &now, locale)
                     .is_none()
             {
-                return Err(RpcError::not_found(format!("Page not found: {norm}")));
+                return Err(crate::unwritten::no_note_at(&mut open.vault, &norm));
             }
             open.vault.set_history_reason("edit");
             let wrote = open
@@ -5789,7 +5769,7 @@ impl AppShell {
             index
                 .note(path)
                 .map(|n| n.title.clone())
-                .unwrap_or_else(|| paths::page_title(path).to_string())
+                .unwrap_or_else(|| note_display_title(path))
         };
 
         let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
@@ -5832,7 +5812,7 @@ impl AppShell {
         if let Some(day) = journal_date_from_path(&wanted, &dialect) {
             // A day: where its note is (also under another name the journal folder accepts) or
             // will be. Looking at a day makes no file.
-            let path = journal_file_for(&mut open.vault, day);
+            let path = day_note(&mut open.vault, day).to_open().to_owned();
             if path.is_empty() {
                 return Err(RpcError::invalid_params(format!(
                     "No journal page for {}",
@@ -6591,36 +6571,47 @@ impl AppShell {
         let language = self.settings.language;
 
         if is_encrypted_note_path(&norm) {
-            let existing = self.encrypted_text_to_change(&norm)?;
-            if matches!(params.command, EditorCommand::ReplaceSource { .. }) {
-                self.refuse_whole_text_when_locked(&norm)?;
-            }
+            let replaces_all = matches!(params.command, EditorCommand::ReplaceSource { .. });
             let dialect = dialect_config(self.require_vault()?.vault.config());
-            let current_mode: NoteMode = resolve_note_mode(&existing, false, &dialect).mode.into();
-            let before;
-            let outcome = {
+            let mut attempts = 0;
+            // The session as it was before the last attempt.
+            let mut before;
+            let outcome = loop {
+                attempts += 1;
+                let existing = self.encrypted_text_to_change(&norm)?;
+                if replaces_all {
+                    self.refuse_whole_text_when_locked(&norm)?;
+                }
+                let current_mode: NoteMode =
+                    resolve_note_mode(&existing, false, &dialect).mode.into();
                 let session = self
                     .sessions
                     .entry(norm.clone())
                     .or_insert_with(|| PageEditorSession::from_source(&existing));
                 session.sync_from_source(&existing);
                 before = session.clone();
-                session.apply_command(&params.command, current_mode, today)?
-            };
-            if outcome.source_changed {
-                if let Err(err) = self.encrypt_and_write_unlocked_note(&norm, &outcome.source) {
-                    // (As below. A note that got locked meanwhile has no session any more.)
-                    if let Some(session) = self.sessions.get_mut(&norm) {
-                        *session = before;
-                    }
+                let outcome = session.apply_command(&params.command, current_mode, today)?;
+                if !outcome.source_changed {
+                    break outcome;
+                }
+                let Err(err) = self.encrypt_and_write_unlocked_note(&norm, &outcome.source) else {
+                    let vault_path = self.require_vault()?.vault.root_path().to_string();
+                    self.emit(ShellEvent::VaultChanged {
+                        vault_path,
+                        reason: VaultChangeReason::Pages,
+                    });
+                    break outcome;
+                };
+                // (As below. A note that got locked meanwhile has no session any more.)
+                if let Some(session) = self.sessions.get_mut(&norm) {
+                    *session = before;
+                }
+                // A sync wrote the note between the read and the write: the command is for the
+                // note as it is now, unless it brings a whole text made of the old one.
+                if err.conflict.is_none() || replaces_all || attempts >= WRITE_ATTEMPTS {
                     return Err(err);
                 }
-                let vault_path = self.require_vault()?.vault.root_path().to_string();
-                self.emit(ShellEvent::VaultChanged {
-                    vault_path,
-                    reason: VaultChangeReason::Pages,
-                });
-            }
+            };
             let new_mode: NoteMode = resolve_note_mode(&outcome.source, false, &dialect)
                 .mode
                 .into();
@@ -8654,6 +8645,7 @@ impl AppShell {
         }
         let (unit, exercises) =
             crate::gym::own_exercises(&mut open.vault, &open.index, ctx.now_local.date());
+        self.open_notes()?.check_day(ctx.now_local.date())?;
         let answers: Vec<&JsonValue> = answered.iter().map(|a| &a.answer).collect();
         let set = match crate::gym_set_item::next(&exercises, unit, &answers, lang)? {
             crate::gym_set_item::Step::Ask(question) => {
@@ -8682,13 +8674,7 @@ impl AppShell {
             }
             crate::gym_set_item::Step::Log(set) => set,
         };
-        log_gym_set(
-            &mut open.vault,
-            &mut open.index,
-            &mut self.sessions,
-            &set,
-            &ctx,
-        )?;
+        log_gym_set(&mut self.open_notes()?, &set, &ctx)?;
         self.emit(ShellEvent::VaultChanged {
             vault_path: vault_root,
             reason: VaultChangeReason::Journal,
@@ -9369,7 +9355,7 @@ impl AppShell {
     fn lock_now(&mut self) -> LockLockResult {
         let held = self.security.windows_hold_secrets();
         let locked = self.security.lock_now();
-        self.encrypted_notes_locked(held);
+        self.encrypted_notes_locked(held, false);
         self.drop_texts_behind_lock();
         LockLockResult { locked }
     }
@@ -9432,7 +9418,7 @@ impl AppShell {
         self.expire_secrets();
         let held = self.security.windows_hold_secrets();
         if self.security.handle_activity(params.event, mono_now) {
-            self.encrypted_notes_locked(held);
+            self.encrypted_notes_locked(held, false);
             self.drop_texts_behind_lock();
         }
         self.lock_status()
@@ -9517,12 +9503,13 @@ impl AppShell {
                 "Page is not an encrypted .mdenc note: {norm}"
             )));
         }
-        let raw = {
+        let read = {
             let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
             open.vault
-                .read_text(&norm)
+                .read_binary(&norm)
                 .ok_or_else(|| RpcError::not_found(format!("Page not found: {norm}")))?
         };
+        let raw = brulion_vault::util::decode_utf8(&read);
         let pw = SecureBytes::from_utf8(&params.password);
         let opened = meld::open_note(&raw, &pw, None);
         if let Some(failure) = opened.failure {
@@ -9546,6 +9533,7 @@ impl AppShell {
             UnlockedNoteEntry {
                 key: opened.key,
                 hint: opened.hint,
+                read,
             },
         );
 
@@ -9595,11 +9583,12 @@ impl AppShell {
             self.emit(ShellEvent::EncryptionLocked {
                 page_id: Some(norm),
                 time_over: false,
+                by_hand: true,
             });
         } else {
-            let held = self.security.windows_hold_secrets();
+            let held = self.security.windows_hold_for_a_lock_by_hand();
             self.security.clear_session_secrets();
-            self.encrypted_notes_locked(held);
+            self.encrypted_notes_locked(held, true);
         }
         Ok(EncryptionLockNoteResult {
             ok: true,
@@ -9702,6 +9691,7 @@ impl AppShell {
             UnlockedNoteEntry {
                 key: note_key,
                 hint,
+                read: encrypted_json.into_bytes(),
             },
         );
         self.retarget_tabs(&norm, &target_path, &detail.title);
@@ -9798,6 +9788,7 @@ impl AppShell {
 
         self.security.lock_page(&norm);
         self.retarget_tabs(&norm, &target_path, &detail.title);
+        self.emit(ShellEvent::EncryptionDecrypted { page_id: norm });
         self.emit(ShellEvent::VaultChanged {
             vault_path,
             reason: VaultChangeReason::Pages,
@@ -9835,7 +9826,7 @@ impl AppShell {
         let is_enc = is_encrypted_note_path(&norm);
         let content = if is_enc {
             self.resolve_unlocked_encrypted_note(&norm)?
-                .ok_or_else(note_locked_error)?
+                .ok_or_else(|| self.note_locked(&norm))?
                 .0
         } else {
             let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
@@ -10137,71 +10128,46 @@ impl AppShell {
         Ok(detail)
     }
 
+    /// The open notebook with what a change of its notes needs (`crate::open_notes`).
+    fn open_notes(&mut self) -> Result<OpenNotes<'_>, RpcError> {
+        let now = self.moment();
+        let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+        Ok(OpenNotes {
+            vault: &mut open.vault,
+            index: &mut open.index,
+            stats_cache: &mut open.stats_cache,
+            threads_changed: &mut open.threads_changed,
+            sessions: &mut self.sessions,
+            security: &mut self.security,
+            now,
+            language: self.settings.language,
+            warning: None,
+        })
+    }
+
+    /// Tells the windows of [`OpenNotes::warning`], once the change is done.
+    fn warn(&mut self, warning: Option<String>) {
+        let Some(message) = warning else {
+            return;
+        };
+        self.emit(ShellEvent::Toast {
+            id: "encrypted-day-reminder".to_owned(),
+            message,
+            tone: Some(ToastTone::Warning),
+            action_label: None,
+            action_command_id: None,
+        });
+    }
+
     fn resolve_unlocked_encrypted_note(
         &mut self,
         norm: &str,
     ) -> Result<Option<(String, String)>, RpcError> {
-        let now = self.moment();
-        let raw_text = {
-            let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-            open.vault
-                .read_text(norm)
-                .ok_or_else(|| RpcError::not_found(format!("Page not found: {norm}")))?
-        };
-
-        if let Some(existing_key) = self.security.unlocked_note(norm).map(|e| e.key.clone()) {
-            let opened = meld::open_note_with_key(&raw_text, &existing_key);
-            if opened.ok() {
-                let plain = opened.text.to_string();
-                let hint = opened.hint.clone();
-                if let Some(entry) = self.security.unlocked_note_mut(norm) {
-                    entry.hint = opened.hint;
-                }
-                return Ok(Some((plain, hint)));
-            }
-            if let Some(pw) = self.security.password_for(norm, now) {
-                let reopened = meld::open_note(&raw_text, &pw, None);
-                if reopened.ok() {
-                    let plain = reopened.text.to_string();
-                    let hint = reopened.hint.clone();
-                    self.security.store_unlocked_note(
-                        norm,
-                        UnlockedNoteEntry {
-                            key: reopened.key,
-                            hint: reopened.hint,
-                        },
-                    );
-                    return Ok(Some((plain, hint)));
-                }
-            }
-            self.security.remove_unlocked_note(norm);
-            self.sessions.remove(norm);
-        }
-        Ok(None)
+        self.open_notes()?.unlocked_text(norm)
     }
 
-    /// The text of an encrypted note for a change of it: an open note's, or the one of a note whose
-    /// time was over a moment ago, into which what was typed before is still saved.
     fn encrypted_text_to_change(&mut self, norm: &str) -> Result<String, RpcError> {
-        if let Some((text, _)) = self.resolve_unlocked_encrypted_note(norm)? {
-            return Ok(text);
-        }
-        let key = self
-            .security
-            .note_to_save(norm)
-            .map(|e| e.key.clone())
-            .ok_or_else(note_locked_error)?;
-        let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-        let raw = open
-            .vault
-            .read_text(norm)
-            .ok_or_else(|| RpcError::not_found(format!("Page not found: {norm}")))?;
-        let opened = meld::open_note_with_key(&raw, &key);
-        if opened.ok() {
-            Ok(opened.text.to_string())
-        } else {
-            Err(note_locked_error())
-        }
+        self.open_notes()?.encrypted_text_to_change(norm)
     }
 
     /// Refuses a text for the whole note that does not say what it was made of, once the note's
@@ -10210,7 +10176,7 @@ impl AppShell {
     fn refuse_whole_text_when_locked(&self, norm: &str) -> Result<(), RpcError> {
         match self.security.unlocked_note(norm) {
             Some(_) => Ok(()),
-            None => Err(note_locked_error()),
+            None => Err(self.note_locked(norm)),
         }
     }
 
@@ -10219,31 +10185,7 @@ impl AppShell {
         norm: &str,
         markdown: &str,
     ) -> Result<String, RpcError> {
-        let now = self.moment();
-        let (key, hint) = self
-            .security
-            .note_to_save(norm)
-            .map(|e| (e.key.clone(), e.hint.clone()))
-            .ok_or_else(note_locked_error)?;
-        let ciphertext = meld::write_note_file_with_key(markdown, &key, &hint, None)
-            .or_else(|| {
-                self.security.password_for(norm, now).map(|pw| {
-                    meld::write_note_file(markdown, &pw, &hint, None, meld::DEFAULT_ITERATIONS)
-                })
-            })
-            .ok_or_else(|| RpcError::internal("Failed to encrypt note content"))?;
-
-        let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-        open.vault.set_history_reason("edit");
-        let wrote = open.vault.write_text(norm, &ciphertext, ChangeSource::User);
-        open.vault.set_history_reason("");
-        if !wrote {
-            return Err(RpcError::io(open.vault.error_string().to_string()));
-        }
-        open.sync_events();
-
-        self.security.secrets_written(now);
-        Ok(hint)
+        self.open_notes()?.write_encrypted(norm, markdown)
     }
 
     fn mono_now(&self) -> i64 {
@@ -10318,23 +10260,32 @@ impl AppShell {
     /// A refused save tells the text the note has now, for the two to be joined; but not that of
     /// a locked note, into which a save on its way still comes for a moment.
     fn without_locked_text(&self, err: RpcError) -> RpcError {
-        let is_locked = err.conflict.as_ref().is_some_and(|conflict| {
-            normalize_page_id(&conflict.page_id).is_ok_and(|norm| {
-                is_encrypted_note_path(&norm) && self.security.unlocked_note(&norm).is_none()
+        let locked = err.conflict.as_ref().and_then(|conflict| {
+            normalize_page_id(&conflict.page_id).ok().filter(|norm| {
+                is_encrypted_note_path(norm) && self.security.unlocked_note(norm).is_none()
             })
         });
-        if is_locked { note_locked_error() } else { err }
+        match locked {
+            Some(norm) => self.note_locked(&norm),
+            None => err,
+        }
+    }
+
+    fn note_locked(&self, norm: &str) -> RpcError {
+        note_locked_error(&note_display_title(norm), self.settings.language)
     }
 
     /// Every encrypted note was just locked; the windows are told when they had something to drop
     /// (`held`, `SecurityState::windows_hold_secrets` before the lock).
-    fn encrypted_notes_locked(&mut self, held: bool) {
+    fn encrypted_notes_locked(&mut self, held: bool, by_hand: bool) {
         self.drop_encrypted_sessions();
         if held {
+            self.security.windows_told_of_lock(by_hand);
             self.vim_session.forget_text();
             self.emit(ShellEvent::EncryptionLocked {
                 page_id: None,
                 time_over: false,
+                by_hand,
             });
         }
     }
@@ -10343,7 +10294,7 @@ impl AppShell {
     /// window drops what it keeps of them. (The same notebook opened again keeps them open.)
     fn notebook_secrets_gone(&mut self, held: bool) {
         if held && !self.security.windows_hold_secrets() {
-            self.encrypted_notes_locked(true);
+            self.encrypted_notes_locked(true, false);
         }
     }
 
@@ -10352,6 +10303,7 @@ impl AppShell {
         self.emit(ShellEvent::EncryptionLocked {
             page_id: None,
             time_over: true,
+            by_hand: false,
         });
     }
 
@@ -10495,13 +10447,39 @@ impl AppShell {
         Ok(detail)
     }
 
+    /// What the clean-up offers at this moment: the notebook is compared with the disk first, as
+    /// another program may have written into it a moment ago.
+    fn cleanup_scan(&mut self) -> Result<brulion_notebook::CleanupScan, RpcError> {
+        let now = self.moment();
+        let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+        let changed = !open.vault.rescan().is_empty();
+        open.sync_events();
+        let scan = scan_vault_cleanup(
+            &mut open.vault,
+            &open.index,
+            &open.favorites,
+            &mut self.security.open_to_cleanup(now),
+        );
+        if changed {
+            let vault_path = open.vault.root_path().to_string();
+            self.note_index_changes();
+            self.emit(ShellEvent::VaultChanged {
+                vault_path,
+                reason: VaultChangeReason::Pages,
+            });
+        }
+        Ok(scan)
+    }
+
     fn cleanup_trash(
         &mut self,
         params: &CleanupTrashParams,
     ) -> Result<CleanupTrashResult, RpcError> {
+        // Not what was offered when the files were chosen: one may have got a link since.
+        let offered = self.cleanup_scan()?;
         let (result, vault_path) = {
             let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-            let res = trash_cleanup_paths(&mut open.vault, params);
+            let res = trash_cleanup_paths(&mut open.vault, params, &offered);
             if !res.trashed_paths.is_empty() {
                 open.sync_events();
                 for path in &res.trashed_paths {
@@ -11158,13 +11136,6 @@ fn is_rpc_allowed_while_locked(method: &str) -> bool {
             | "settings.get"
             | "vault.status"
             | "widgets.snapshot"
-    )
-}
-
-fn note_locked_error() -> RpcError {
-    RpcError::new(
-        "note_locked",
-        "Encrypted note must be unlocked before editing",
     )
 }
 

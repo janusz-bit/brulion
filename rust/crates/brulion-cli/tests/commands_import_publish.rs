@@ -417,6 +417,39 @@ fn import_refusals_and_unrecognised_files() {
     assert_eq!((r.code, r.error_code()), (6, "not_recognised".to_owned()));
 }
 
+/// An imported day is no page beside the encrypted one: it is skipped, and a warning names it.
+#[test]
+fn an_import_makes_no_plain_page_beside_an_encrypted_day() {
+    const CIPHER: &str = r#"{"version": "2.0", "encodedData": "AAAA"}"#;
+    let mut sandbox = Sandbox::new("encrypted-import");
+    let dir = sandbox.vault(&[("journals/2026-10-14.mdenc", CIPHER.as_bytes())]);
+    let graph = sandbox.root.join("graf");
+    for (file, text) in [
+        ("logseq/config.edn", "{}"),
+        ("journals/2026_10_14.md", "- tajne z Logseq\n"),
+        ("journals/2026_10_13.md", "- jawne z Logseq\n"),
+    ] {
+        std::fs::create_dir_all(graph.join(file).parent().expect("a folder")).expect("mkdir");
+        write_bytes(&graph.join(file), text.as_bytes());
+    }
+    let graph = graph.to_string_lossy().into_owned();
+    for dry_run in [true, false] {
+        let mut args = vec!["import", graph.as_str(), "--from", "logseq"];
+        if dry_run {
+            args.insert(0, "--dry-run");
+        }
+        let r = sandbox.run(&dir, &args);
+        assert_eq!(r.code, 0, "{}", r.describe());
+        assert_eq!(r.int("skipped"), 1, "{}", r.describe());
+        assert_eq!(r.int("journals"), 1, "{}", r.describe());
+        let warnings = r.describe();
+        assert!(warnings.contains("note_encrypted"), "{warnings}");
+        assert!(warnings.contains("journals/2026-10-14.mdenc"), "{warnings}");
+        assert!(!dir.join("journals/2026-10-14.md").exists());
+        assert_eq!(dir.join("journals/2026-10-13.md").exists(), !dry_run);
+    }
+}
+
 #[test]
 fn import_cloud_todoist_and_airtable_over_fake_http() {
     let mut sandbox = Sandbox::new("cloud");

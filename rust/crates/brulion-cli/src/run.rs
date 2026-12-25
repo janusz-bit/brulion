@@ -115,7 +115,7 @@ pub(crate) fn output_with_vault(
 /// exit code (docs/CLI.md "Exit codes"). `context` brings the environment, the settings and the
 /// notebook's opener ([`Context::new`] for the process's own).
 ///
-/// All 200 registered commands run in Rust (`mcp`, `mcp serve`, `acp serve`, `acp agent`,
+/// All 203 registered commands run in Rust (`mcp`, `mcp serve`, `acp serve`, `acp agent`,
 /// `app hooks serve`, `clip host`, and every command handler). The catalogs compiled into tables
 /// (R12's `build.rs`, [`message_language`]) wait for the Qt removal: texts are English until then.
 pub fn run(argv: &[String], mut context: Context, streams: &mut Streams<'_>) -> i32 {

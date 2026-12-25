@@ -585,18 +585,28 @@ pub fn reads_text(path: &str) -> bool {
 /// The text the index keeps of a file: a note's own, a canvas's cards.
 fn indexed_text(path: &str, content: &str) -> String {
     if canvasglue::is_canvas_path(path) {
-        canvasglue::index_text_of_file(content)
+        canvasglue::index_text_of_file(content).text
     } else {
         content.to_owned()
     }
 }
 
-/// The ParsedNote of the text [`indexed_text`] kept.
-fn parse_indexed(path: &str, text: &Arc<str>, config: &VaultConfig, zone: &TimeZone) -> ParsedNote {
+/// [`indexed_text`] and its ParsedNote.
+fn parse_indexed(
+    path: &str,
+    content: &str,
+    config: &VaultConfig,
+    zone: &TimeZone,
+) -> (Arc<str>, ParsedNote) {
     if canvasglue::is_canvas_path(path) {
-        canvasglue::index_note(path, text, config)
+        let cards = canvasglue::index_text_of_file(content);
+        let text: Arc<str> = Arc::from(cards.text);
+        let note = canvasglue::index_note(path, &text, &cards.segments, config);
+        (text, note)
     } else {
-        brulion_markdown::parse_note_shared(path, text, config, zone)
+        let text: Arc<str> = Arc::from(content);
+        let note = brulion_markdown::parse_note_shared(path, &text, config, zone);
+        (text, note)
     }
 }
 
@@ -1364,12 +1374,11 @@ impl VaultIndex {
         update_search: bool,
         keep_seq: Option<u64>,
     ) -> HashSet<String> {
-        let text: Arc<str> = Arc::from(indexed_text(path, content));
         if canvasglue::is_canvas_path(path) {
             self.canvas_sources
                 .insert(PathRc::from(path), Arc::from(content));
         }
-        let note = parse_indexed(path, &text, &self.config, &self.time_zone);
+        let (text, note) = parse_indexed(path, content, &self.config, &self.time_zone);
         let e = make_entry(path, text, note);
         let keys = make_note_keys(&e, false);
         self.put_entry(e, keys, update_search, keep_seq)
@@ -2101,8 +2110,7 @@ impl VaultIndex {
         config: &VaultConfig,
         zone: &TimeZone,
     ) -> PreparedNote {
-        let text: Arc<str> = Arc::from(indexed_text(path, content));
-        let note = parse_indexed(path, &text, config, zone);
+        let (text, note) = parse_indexed(path, content, config, zone);
         Self::prepare_parsed_text(path, content, text, note, config, None)
     }
 

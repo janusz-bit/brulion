@@ -1,5 +1,5 @@
 import type { BrulionClient, PageAppendUndo } from '@/rpc';
-import { normalizeRpcError } from '@/rpc';
+import { normalizeRpcError, RpcCallError } from '@/rpc';
 import { createNewPage } from '@/rpc/createNewPage';
 import type { AndroidShareSaveRequest } from './AndroidShareSheet';
 
@@ -23,8 +23,11 @@ export interface ShareSaveDeps {
   /** The note shown now, for the "current page" target (only its id is used: the note is read
    * by the backend, never from the store's copy, which may be stale). */
   currentPage: { id: string; title: string } | null;
-  /** The shared text and files as Markdown, files saved as attachments of `pageId`. */
-  formatBody: (pageId?: string) => Promise<string>;
+  /** The shared text and files as Markdown; it copies the files into the notebook, but none when
+   * the page `forPageId` can take no link. */
+  formatBody: (forPageId?: string) => Promise<string>;
+  /** Why the encrypted page `page` takes nothing while it is locked. */
+  lockedMessage: (page: string) => string;
   /** The title of a new note when the share has none. */
   fallbackTitle: string;
   /** Today's date in the journal (`YYYY-MM-DD`). */
@@ -37,6 +40,26 @@ export class ShareEmptyError extends Error {
     super('Nothing to save');
     this.name = 'ShareEmptyError';
   }
+}
+
+/** A page encrypted as a whole, by the name of its file. */
+export function isEncryptedPageId(pageId: string): boolean {
+  return /\.(mdenc|encrypted)$/i.test(pageId);
+}
+
+/**
+ * An encrypted page that is locked takes no share (`page.append` refuses it); asked before the
+ * shared files are copied into the notebook, where nothing would lead to them.
+ */
+export async function refuseLockedPage(
+  client: BrulionClient,
+  pageId: string,
+  page: string,
+  { lockedMessage }: Pick<ShareSaveDeps, 'lockedMessage'>,
+): Promise<void> {
+  if (!isEncryptedPageId(pageId)) return;
+  const { isUnlocked } = await client.call('encryption.status', { pageId });
+  if (!isUnlocked) throw new RpcCallError(lockedMessage(page), 'note_locked');
 }
 
 /** A note made for the shared content: written over its fresh text, undone by deleting it. */
@@ -84,6 +107,7 @@ export async function saveShareToVault(
 
   if (req.target === 'currentPage' && deps.currentPage) {
     const page = deps.currentPage;
+    await refuseLockedPage(client, page.id, page.title, deps);
     const body = await deps.formatBody(page.id);
     if (!body) throw new ShareEmptyError();
     const res = await client.call('page.append', {
@@ -107,6 +131,7 @@ export async function saveShareToVault(
     todayPageId = journal.days.find((d) => d.isToday || d.date === today)?.pageId;
   }
 
+  if (todayPageId) await refuseLockedPage(client, todayPageId, today, deps);
   const body = await deps.formatBody(todayPageId);
   if (!body) throw new ShareEmptyError();
   const bullet = `- ${body.replace(/\n/g, '\n  ')}`;

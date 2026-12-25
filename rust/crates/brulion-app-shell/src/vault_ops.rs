@@ -12,7 +12,7 @@ use brulion_markdown::{
     parse_property_type, property_type_name, read_page_properties, remove_page_property,
     resolve_note_mode, set_page_property,
 };
-use brulion_notebook::{dialect_config, follow_events};
+use brulion_notebook::{FAVORITE_PREFIX, dialect_config, follow_events};
 use brulion_qtjson::Value as QtJsonValue;
 use brulion_text::compare_names;
 use brulion_util::paths;
@@ -27,8 +27,6 @@ use crate::protocol::{
     RpcError, SystemFolderKind, TreeFolder, TreeListResult, TreePageRef, UiLanguage,
 };
 use crate::security::note_display_title;
-
-const FAVORITE_PREFIX: &str = "shell/favorites/";
 
 /// Shared read-only view parameters passed to domain query builders.
 #[derive(Debug, Clone)]
@@ -76,19 +74,6 @@ pub fn sync_vault_events_with_stats(
     stats_cache.note_vault_events(&events);
     let _ = follow_events(vault, index, events);
     threads_changed
-}
-
-/// Load persisted favorite page paths from `vault.store()`.
-pub fn load_favorites(vault: &Vault) -> HashSet<String> {
-    let mut out = HashSet::new();
-    for key in vault.store_ref().keys(FAVORITE_PREFIX) {
-        if vault.store_ref().get(&key).to_bool()
-            && let Some(path) = key.strip_prefix(FAVORITE_PREFIX)
-        {
-            out.insert(path.to_string());
-        }
-    }
-    out
 }
 
 /// Persist one page's favorite flag into `vault.store()`.

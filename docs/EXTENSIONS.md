@@ -340,7 +340,7 @@ line stays byte for byte, the index, the views and a sync follow.
 | Function | Does |
 |---|---|
 | `brulion.write(name, content)` | replaces the page's whole text, or creates the page where new pages go (`"Meetings/Budget"` makes the folder). Returns `true`. Read first what you do not want to lose. When somebody else — the user, a sync — wrote the page after the call began, also while it waited for an answer, nothing is written: an error with `stale:` in it; read the page again. Nor is a page made again that was deleted, renamed or encrypted since, and a name (title, alias) that led to it then and leads to another page now is refused too, until it is read again |
-| `brulion.appendToJournal(date, markdown)` | adds `markdown` as written — start an item with `- ` — at the end of that day's note. A missing note is created from the journal template; a template's empty last bullet is filled instead of left above |
+| `brulion.appendToJournal(date, markdown)` | adds `markdown` as written — start an item with `- ` — at the end of that day's note. A missing note is created from the journal template; a template's empty last bullet is filled instead of left above. An error for a day whose page is encrypted: nothing is written |
 | `brulion.appendToPage(name, markdown)` | the same at the end of any page — `markdown` its last block, an empty last bullet filled —, without reading and writing the whole page; a page that does not exist is made where new pages go; refused (`stale:`) when the name led to a page that went away while the call waited, until it is read again |
 | `brulion.replaceBlock(ref, text, task?)` | gives the block's first line the new `text` (one line): its indentation and list marker stay, and so do the Obsidian Tasks dates (`✅ ❌ ➕ 📅 ⏳ 🛫`, a date's time too) wherever they stand — before a tag as well, not in code — and the block id at its end, unless `text` brings its own: they go after the new text, in their order. `task` — one character, as a block's `task` — sets the checkbox as the editor does (`"x"` adds `✅` with today's date; a plain line becomes a task). Returns the block's new `ref` |
 | `brulion.insertBlock(ref, markdown, where?)` | puts the lines of `markdown` `"after"` the block and its children (the default), `"before"` it, or under it as its last `"child"`: every line gets the block's indentation, a child also its first child's indentation beyond it (else one level: a tab where the block is indented with tabs, two spaces otherwise), and new lines end as the note's do (a note without a final line break keeps having none). Returns the `ref` of the first new line |
@@ -1142,7 +1142,8 @@ Look at `sources`.
 A hook may write, may ask a model and may notify (`brulion.notify`: at most 10 an hour of one
 extension, which keeps a `"save"` hook from flooding the user), but never asks a question
 (`brulion.ask` there is an error); what it returns is written to the console; and one that fails three
-times in a row is taken off until its extension loads again (Emacs does the same to a failing
+times in a row (a refusal because the day's page is encrypted does not count) is taken off until its
+extension loads again (Emacs does the same to a failing
 `post-command-hook` function), its errors and that in the console (the event log has no text of an error, which may quote a note). At most 256
 hooks in all. A view is not drawn again after a hook: keep what a view shows in the notebook, not in
 variables a hook fills.

@@ -8,9 +8,9 @@ brulion: document
 W notatce możesz rysować i pisać odręcznie — rysikiem na tablecie, palcem na telefonie albo myszką na komputerze — a także rysować schematy: prostokąty, elipsy, romby, linie, strzałki, trójkąty, gwiazdy, dymki, chmurki i inne kształty oraz tekst. Rysunek to zwykły obraz w notatniku, więc widać go także w Obsidianie, w przeglądarce i w menedżerze plików, a Syncthing synchronizuje go jak każdy inny plik.
 
 ## Nowy rysunek
-Wpisz w bloku `/Rysunek` (albo `/szkic`, `/rysuj`) i naciśnij Enter. Na telefonie jest też przycisk **Rysunek** na pasku nad klawiaturą, a w menu bloku (prawy przycisk myszy albo przytrzymanie punktora) — **Wstaw rysunek**. Brulion zapisuje w folderze załączników pusty rysunek `Rysunek 2026-10-27 14.32.svg`, wstawia go do notatki jako `![[Rysunek 2026-10-27 14.32.svg]]` i od razu otwiera do rysowania.
+Wpisz w bloku `/Rysunek` i naciśnij Enter albo wybierz **Wstaw rysunek** w menu bloku (prawy przycisk myszy albo przytrzymanie punktora). Na telefonie jest też przycisk **Rysunek** na pasku nad klawiaturą. Otworzy się tablica rysunkowa. **Zapisz rysunek** zapisuje rysunek w folderze `assets`, a gdy zaznaczone jest **Osadź w bieżącej notatce**, wstawia go do notatki jako `![[…svg]]`.
 
-Rysunek w notatce ma w rogu ikonę pióra. Kliknij go albo stuknij, żeby rysować dalej. W widoku samego obrazu (link do pliku) jest przycisk **Edytuj rysunek**.
+Notatka pokazuje rysunek jako obraz. Żeby rysować dalej, otwórz tablicę rysunkową i wybierz rysunek z listy **Zapisane SVG** albo kliknij link do jego pliku (`[[…svg]]`): link otwiera tablicę z tym rysunkiem.
 
 ## Narzędzia
 - **Pióro** (klawisz P) — linia grubieje, gdy mocniej naciskasz rysik. Myszką i palcem linia jest cieńsza, gdy prowadzisz szybciej, jak prawdziwy atrament.
@@ -45,9 +45,8 @@ Przycisk kształtu na pasku pokazuje ostatnio używany kształt (mała strzałka
 ## Zaznaczanie lassem
 Wybierz **Zaznacz** (V) i obrysuj rysikiem, palcem albo myszką to, co chcesz zaznaczyć — zaznaczy się wszystko, co jest przynajmniej w połowie w środku. Kliknij **Zaznacz** jeszcze raz, gdy jest już wybrane (on też ma małą strzałkę w rogu), a wybierzesz sposób: **Lassem** albo **Prostokątem** (przeciągasz prostokąt zamiast obrysowywać). Brulion pamięta wybór na tym urządzeniu. Stuknięcie zaznacza jeden element, stuknięcie w puste miejsce zdejmuje zaznaczenie, a `Shift` dodaje do zaznaczenia (myszką).
 - **Przeciągnij** wewnątrz ramki zaznaczenia, żeby je przesunąć. Strzałki przyczepione do przesuwanych kształtów idą za nimi.
-- Nad zaznaczeniem pojawia się pasek: **kolory** (zmiana koloru), **Styl** (zobacz niżej [[#Styl zaznaczenia|Styl zaznaczenia]]), **Duplikuj** (`Ctrl+D`), **Na wierzch** (`Ctrl+Shift+]`), **Na spód** (`Ctrl+Shift+[`), **Więcej** i **Usuń** (`Delete`). Na telefonie **Na wierzch** i **Na spód** są w **Więcej**.
-- **Więcej** ma też **Kopiuj** (`Ctrl+C`), **Wytnij** (`Ctrl+X`), **Obróć o 90°**, **Odbij w poziomie** (`Shift+H`), **Odbij w pionie** (`Shift+V`), **Grupuj** (`Ctrl+G`) i **Rozgrupuj** (`Ctrl+Shift+G`). Tekst przy odbiciu zostaje czytelny — zmienia tylko miejsce. Grupa zaznacza się i przesuwa w całości.
-- Klawisze: `Ctrl+A` zaznacza wszystko, strzałki przesuwają zaznaczenie (z `Shift` dziesięć razy dalej), `Ctrl+]` i `Ctrl+[` przesuwają je o jedno piętro w górę i w dół, `Ctrl+Shift+←`, `→`, `↑`, `↓` wyrównują do lewej, prawej, góry i dołu, `Alt+H` i `Alt+V` rozkładają równo w poziomie i w pionie, `Esc` zdejmuje zaznaczenie.
+- Nad zaznaczeniem, a gdy nie ma tam miejsca, pod nim, pojawia się pasek: **Grupuj** (`Ctrl+G`), **Rozgrupuj** (`Ctrl+Shift+G`), **Na wierzch**, **Przesuń wyżej**, **Przesuń niżej**, **Na spód**, **Duplikuj** (`Ctrl+D`) i **Usuń** (`Delete`). Grupa zaznacza się i przesuwa w całości.
+- Klawisze: strzałki przesuwają zaznaczenie (z `Shift` dziesięć razy dalej), `Esc` je zdejmuje.
 - Grupy z Excalidraw zaznaczają się w całości. Elementów zablokowanych w Excalidraw — ani napisów w zablokowanych kształtach — nie da się zaznaczyć, zetrzeć ani zmienić.
 - Gdy **Rysuj palcem** jest wyłączone, palec tylko przesuwa kartkę — dłoń oparta na zaznaczeniu go nie przesunie.
 
@@ -60,17 +59,7 @@ Zaznaczenie ma na ramce uchwyty — przeciągnij je rysikiem, myszką albo palce
 - `Esc` w trakcie przeciągania rezygnuje ze zmiany.
 
 ## Styl zaznaczenia
-Przycisk **Styl** na pasku nad zaznaczeniem pokazuje to, co zaznaczone elementy mają:
-- **Wypełnienie** i **Wzór wypełnienia** (pełne, kreskowane, w kratkę) — kształty;
-- **Grubość linii** (cienka, średnia, gruba) — wszystko, co jest rysowane linią;
-- **Rodzaj linii** (ciągła, kreskowana, kropkowana) — kształty, linie i strzałki;
-- **Rogi** (ostre, zaokrąglone) — prostokąty, romby, a na liniach i strzałkach łagodny łuk zamiast załamań;
-- **Początek linii** i **Koniec linii** (brak, grot, trójkąt, kółko, kreska, romb) — linie i strzałki;
-- **Rozmiar tekstu**;
-- **Wyrównaj** — gdy zaznaczone są co najmniej dwie rzeczy: do lewej, do środka w poziomie, do prawej, do góry, do środka w pionie, do dołu; przy trzech i więcej także **Rozłóż w poziomie** i **Rozłóż w pionie** (skrajne zostają na miejscu, pozostałe dostają równe odstępy). Grupa, kształt z napisem i każdy inny element przesuwają się w całości, według ramki, którą zajmują — obrócony element według swojego obróconego obrysu. Strzałki przyczepione do kształtów idą za nimi;
-- **Krycie** (100, 75, 50, 25 %).
-
-Każdy wybór to jeden krok cofania. Panel zostaje otwarty, więc możesz zmienić kilka rzeczy po kolei.
+Panel stylu po lewej stronie tablicy zmienia też to, co jest zaznaczone: **Kreska** i **Wypełnienie** (kolor), **Grubość**, rodzaj linii (ciągła, kreskowana, kropkowana) i **Krycie**. Gdy nie ma go na ekranie, pokazuje go przycisk z suwakami na pasku narzędzi. Każdy wybór to jeden krok cofania.
 
 ## Jasne i ciemne tło
 Przycisk **Tło rysunku** (słońce z księżycem, słońce albo księżyc na pasku narzędzi) ma trzy możliwości:
@@ -128,6 +117,8 @@ Brulion kopiuje w tym samym formacie co Excalidraw, więc działa to w obie stro
 ## Zapisywanie i synchronizacja
 **Zapisz rysunek** zapisuje rysunek, a notatka z jego obrazem SVG pokazuje nowy wygląd. Gdy zamykasz niezapisany rysunek albo wyłączasz Brulion na komputerze, zanim go zapiszesz, Brulion pyta, zanim odrzuci zmiany.
 
+W widoku **Tablica** jest mała tablica na szybki rysunek: **Szkic / Rysunek**. **Zapisz w notatniku** robi z niego plik rysunku, który wygląda tak, jak go narysowano, i otwiera się na tablicy rysunkowej. Niezapisany szkic jest na miejscu, gdy wrócisz do tego widoku, dopóki nie wyłączysz Brulionu; na komputerze Brulion wcześniej o niego pyta.
+
 Obok nazwy pliku wybierasz format: **Obraz SVG** albo **Notatka Excalidraw** (`.excalidraw.md`), którą otwiera wtyczka Excalidraw dla Obsidiana. SVG trafia zawsze do folderu `assets`, a notatka Excalidraw do folderu, który wpiszesz; bez folderu — też do `assets`. Gdy wpiszesz sam folder (`Szkice/`), rysunek w nim dostanie nazwę z daty i godziny. Rysunek otwarty z pliku Excalidraw zapisuje się w tym samym pliku.
 
 **Osadź w bieżącej notatce** jest zaznaczone dla SVG. Dla notatki Excalidraw zaznaczasz je sam, bo w Brulionie notatka pokazuje taki rysunek jako kartę z tekstem, a nie jako obraz.
@@ -146,6 +137,7 @@ Plik rysunku to obraz SVG z ukrytą w środku sceną Excalidraw:
 - **excalidraw.com** otwiera go do edycji (przeciągnij plik na stronę) — kształty, strzałki i tekst z Brulionu są tam zwykłymi elementami Excalidraw;
 - rysunek z Excalidraw wyeksportowany jako SVG z opcją **Embed scene** Brulion też otworzy i możesz go dalej edytować: pismo odręczne, kształty, strzałki, tekst i wklejone obrazy. Brulion rysuje je gładko — „ręczny” wygląd z Excalidraw zostaje w pliku, ale w Brulionie kreski są proste — a tekst pokazuje swoją czcionką, więc może wyjść odrobinę poza swoje pole. Strzałek łamanych Brulion nie układa na nowo, tylko przesuwa;
 - rysunki (*canvas*) z **Trilium** import zapisuje jako takie same pliki SVG: obraz narysowany przez Trilium ze sceną Excalidraw w środku i obrazami wklejonymi do rysunku — otworzysz je w edytorze rysunków jak każdy inny rysunek (zobacz [[Import i eksport|Import i eksport]]);
+- tablica rysunkowa pokazuje obrazy z rysunku; ten, którego nie da się pokazać, ma na niej ramkę, która o tym mówi, i zostaje w pliku;
 - **ramek** i **osadzonych stron internetowych** nie ma na tablicy rysunkowej Brulionu, ale zostają w pliku, gdy zapisujesz rysunek (zmienisz je w excalidraw.com). W ciemnym motywie taki rysunek też ciemnieje, jak w ciemnym trybie Excalidraw, a wklejone do niego zdjęcia i emoji zachowują swoje kolory.
 
 Pliki **`.excalidraw`** (excalidraw.com: „Save to disk”, wtyczki Excalidraw dla Logseq i Obsidiana w trybie zgodności) Brulion też otwiera i edytuje — zapisuje je dalej jako `.excalidraw` i zmienia w nich tylko to, co zmieniłeś.
@@ -153,10 +145,10 @@ Pliki **`.excalidraw`** (excalidraw.com: „Save to disk”, wtyczki Excalidraw 
 ## Rysunki z Obsidiana (Excalidraw)
 Rysunki wtyczki **Excalidraw dla Obsidiana** to pliki `*.excalidraw.md` (na przykład `Rysunek 2026-10-28 14.32.05.excalidraw.md`) — notatki, których nagłówek (frontmatter) ma klucz `excalidraw-plugin`. Brulion rozpoznaje je po tym kluczu, także gdy nazwa nie kończy się na `.excalidraw.md`.
 - **W notatce** `![[Rysunek.excalidraw.md]]` pokazuje się jako karta z tekstem tego pliku, a nie jako obraz. Kliknięcie tytułu karty otwiera edytor rysunków. Obsidian i eksporty Brulionu pokazują w tym miejscu obraz.
-- **Z listy stron, linku albo wyszukiwania** taki plik otwiera się jako obraz rysunku z przyciskiem „Edytuj rysunek”. „Pokaż jako tekst” pokazuje jego Markdown (tylko do czytania) — notatek „z tyłu” rysunku nie edytuje się w Brulionie, tylko w Obsidianie.
+- **Z listy stron, linku albo wyszukiwania** taki plik otwiera się na tablicy rysunkowej. Notatek „z tyłu” rysunku tam nie widać: edytujesz je w Obsidianie.
 - **Edycja:** pismo odręczne, kształty, strzałki, tekst i zaznaczanie działają tak samo jak w rysunkach Brulionu.
 - **Zapis w tym samym formacie:** w bloku `## Drawing` ze sceną Brulion zmienia tylko to, co zmieniłeś (skompresowany — `compressed-json` — zostaje skompresowany, `json` zostaje JSON-em), a poza nim tylko wpisy w „Text Elements” tekstów, które zmieniłeś albo usunąłeś (tekst tylko przesunięty, przekolorowany albo przeniesiony razem z kształtem zachowuje swoje linki). Frontmatter, notatki z tyłu rysunku, linki elementów („Element Links”), osadzone pliki („Embedded Files”) i znaczniki `%%` zostają bajt w bajt. Obsidian otworzy rysunek dalej, a to, co starłeś w Brulionie, zniknie też w Obsidianie, nawet jeśli ma ten rysunek otwarty.
-- **Obrazy wklejone w Obsidianie** (sekcja „Embedded Files”, np. `Pasted Image ….png`) zostają w swoich plikach; w rysunku są tylko odnośniki, jak w Obsidianie. Edytor rysunków ich nie pokazuje, ale zostają w rysunku, gdy go zapiszesz. Gdy zapisujesz rysunek jako SVG albo plik `.excalidraw`, Brulion szuka obrazów tak, jak Obsidian szuka linków w tym rysunku, i wkłada je do nowego pliku. Wzory LaTeX i adresy z tej sekcji, a także obraz, którego nie ma w notatniku, są tam szarymi prostokątami.
+- **Obrazy wklejone w Obsidianie** (sekcja „Embedded Files”, np. `Pasted Image ….png`) zostają w swoich plikach; w rysunku są tylko odnośniki, jak w Obsidianie. Tablica rysunkowa je pokazuje. Obraz, którego nie ma w notatniku, wzór LaTeX i adres mają na niej ramkę, która o tym mówi, i zostają w rysunku, gdy go zapiszesz. Gdy zapisujesz rysunek jako SVG albo plik `.excalidraw`, Brulion szuka obrazów tak, jak Obsidian szuka linków w tym rysunku, i wkłada je do nowego pliku. Wzory LaTeX i adresy z tej sekcji, a także obraz, którego nie ma w notatniku, są tam szarymi prostokątami.
 - **Eksport:** w eksporcie do HTML (strona i dokument) i do Pandoca taki rysunek jest obrazem — wstawiony do notatki, wskazany linkiem `![[Rysunek.excalidraw]]` i na swojej własnej stronie — a nie tekstem wtyczki. Brulion bierze eksport wtyczki leżący obok (`Rysunek.excalidraw.svg` albo `.png`), a gdy go nie ma, sam robi z rysunku obraz SVG (z wklejonymi obrazami).
 - **Ograniczenia:** link w tekście zmienionym w Brulionie staje się zwykłym tekstem. **Ramki** i **osadzone strony** zostają w pliku, ale zmienisz je tylko w Obsidianie; podglądem takiego rysunku jest eksport wtyczki obok (`Rysunek.excalidraw.svg` albo `.png`), a gdy go nie ma — rysunek z przerywanymi ramkami w miejscu tych elementów. Rysunku w bardzo starym formacie wtyczki (bez bloku kodu) nie da się zapisać w miejscu: otwórz go raz w Obsidianie albo zapisz pod inną nazwą (kopia zachowa notatki i odnośniki do obrazów).
 - **Synchronizacja:** gdy taki rysunek zmieni się na dwóch urządzeniach naraz, Nextcloud scala go element po elemencie, jak rysunki Brulionu, i nigdy nie skleja go wiersz po wierszu. Notatki z tyłu rysunku i frontmatter zostają z tej wersji, w której je zmieniono; gdy zmieniono je na obu urządzeniach, Nextcloud zachowa obie wersje (kopię konfliktu).

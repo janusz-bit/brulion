@@ -82,7 +82,7 @@ pub use geometry::{
 };
 pub use indextext::{
     IndexSegment, IndexText, file_link, index_note, index_text, index_text_of_file, node_at_line,
-    rewrite_canvas,
+    open_text, rewrite_canvas,
 };
 pub use merge::{
     MergeCounts, merge, merge_canvas_files, merge_counts, merge_into_file, node_with_changes,

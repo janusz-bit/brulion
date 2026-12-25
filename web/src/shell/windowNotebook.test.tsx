@@ -16,6 +16,7 @@ import {
   QUIT_REQUESTED_EVENT,
 } from '@/rpc/nativeBridge';
 import { useAppStore } from '@/store/appStore';
+import { unsavedDrafts } from './sessionDrafts';
 import { useUnsavedSources } from './sourceSaves';
 
 /**
@@ -738,18 +739,128 @@ describe('the quick capture, when another notebook is opened', () => {
   const field = () => screen.getByTestId<HTMLTextAreaElement>('capture-textarea');
   const save = () => fireEvent.click(screen.getByTestId('capture-save-btn'));
 
-  it('keeps what is typed, and saves it in the one that is open', async () => {
+  it('keeps what is typed for the one it was typed in, and saves it there', async () => {
     const app = await openFollower('quick-capture');
     typeInto(field(), TYPED);
     await app.opened(SECOND);
     await waitFor(() => expect(state().ready).toBe(true));
     expect(state().vaultPath).toBe(SECOND);
+    expect(field()).toHaveValue('');
+    await app.opened(FIRST);
+    await waitFor(() => expect(state().ready).toBe(true));
     expect(field()).toHaveValue(TYPED);
     save();
     await waitFor(() => expect(field()).toHaveValue(''));
     expect(app.answered.filter((call) => call.endsWith('journal.capture'))).toEqual([
-      `${SECOND} journal.capture`,
+      `${FIRST} journal.capture`,
     ]);
+  });
+
+  it.each(['deleted', 'created'] as const)('forgets the draft of one that was %s', async (reason) => {
+    const app = await openFollower('quick-capture');
+    typeInto(field(), TYPED);
+    await app.opened(SECOND);
+    await waitFor(() => expect(state().ready).toBe(true));
+    await app.tell({ type: 'vault.changed', vaultPath: FIRST, reason });
+    await app.opened(FIRST);
+    await waitFor(() => expect(state().ready).toBe(true));
+    expect(field()).toHaveValue('');
+    expect(JSON.stringify({ ...window.localStorage })).not.toContain(TYPED);
+  });
+
+  it('saves nothing before the other one is read, and then once', async () => {
+    const app = await openFollower('quick-capture');
+    let answer = () => {};
+    app.beforeCall.do = (method) => {
+      if (method !== 'tree.list') return undefined;
+      app.beforeCall.do = () => undefined;
+      return new Promise<void>((resolve) => (answer = resolve));
+    };
+    await app.opened(SECOND);
+    expect(state().ready).toBe(false);
+    typeInto(field(), TYPED);
+    fireEvent.click(screen.getByTestId('capture-target-task'));
+    const added = () => app.answered.filter((call) => call.endsWith('tasks.add'));
+    save();
+    await settle();
+    expect(added()).toEqual([]);
+    expect(screen.getByTestId('capture-error')).toHaveTextContent('The notebook is not open yet.');
+    await act(async () => answer());
+    await waitFor(() => expect(state().ready).toBe(true));
+    expect(screen.queryByTestId('capture-error')).toBeNull();
+    expect(field()).toHaveValue(TYPED);
+    save();
+    await waitFor(() => expect(field()).toHaveValue(''));
+    expect(added()).toEqual([`${SECOND} tasks.add`]);
+  });
+
+  it('still says that another notebook was opened once that one is read', async () => {
+    const app = await openFollower('quick-capture');
+    fireEvent.click(screen.getByTestId('capture-target-page'));
+    typeInto(field(), `Zakupy\n${TYPED}`);
+    let answer = () => {};
+    let step: 'page' | 'open' | 'read' = 'page';
+    app.beforeCall.do = (method) => {
+      if (method === 'page.create') step = 'open';
+      else if (step === 'open') {
+        step = 'read';
+        app.openInMain(SECOND);
+      } else if (step === 'read' && method === 'settings.get') {
+        // (The other notebook takes its time.)
+        return new Promise<void>((resolve) => (answer = resolve));
+      }
+      return undefined;
+    };
+    save();
+    const said = /^Another notebook was opened before this was saved\./;
+    await screen.findByText(said);
+    expect(state().ready).toBe(false);
+    app.beforeCall.do = () => undefined;
+    await act(async () => answer());
+    await waitFor(() => expect(state().ready).toBe(true));
+    expect(screen.getByText(said)).toBeInTheDocument();
+  });
+
+  it('reads the notebook again when that failed and the text is to be saved', async () => {
+    const app = await openFollower('quick-capture');
+    app.failing.add('tree.list');
+    await app.opened(SECOND);
+    await waitFor(() => expect(state().error).not.toBeNull());
+    app.failing.clear();
+    typeInto(field(), TYPED);
+    save();
+    await waitFor(() => expect(state().ready).toBe(true));
+    expect(field()).toHaveValue(TYPED);
+    save();
+    await waitFor(() => expect(field()).toHaveValue(''));
+    expect(app.answered).toContain(`${SECOND} journal.capture`);
+  });
+
+  it('keeps the draft of one that was only taken off the list', async () => {
+    const app = await openFollower('quick-capture');
+    typeInto(field(), TYPED);
+    await app.tell({ type: 'vault.changed', vaultPath: FIRST, reason: 'closed' });
+    await app.tell({ type: 'vault.changed', vaultPath: FIRST, reason: 'removed' });
+    await app.opened(SECOND);
+    await waitFor(() => expect(state().ready).toBe(true));
+    expect(field()).toHaveValue('');
+    await app.opened(FIRST);
+    await waitFor(() => expect(state().ready).toBe(true));
+    expect(field()).toHaveValue(TYPED);
+  });
+
+  it('forgets the draft of the open one when that is deleted, and shows the next', async () => {
+    const app = await openFollower('quick-capture');
+    typeInto(field(), TYPED);
+    // (As the shell tells it: closed, deleted, and the next one opened.)
+    await app.tell({ type: 'vault.changed', vaultPath: FIRST, reason: 'closed' });
+    await app.tell({ type: 'vault.changed', vaultPath: FIRST, reason: 'deleted' });
+    await app.opened(SECOND);
+    await waitFor(() => expect(state().ready).toBe(true));
+    expect(state().vaultPath).toBe(SECOND);
+    expect(field()).toHaveValue('');
+    expect(unsavedDrafts()).toEqual([]);
+    expect(JSON.stringify({ ...window.localStorage })).not.toContain(TYPED);
   });
 
   it('puts no half of a page into the other one, and says why', async () => {
@@ -767,7 +878,9 @@ describe('the quick capture, when another notebook is opened', () => {
     await waitFor(() => expect(state().ready).toBe(true));
     expect(state().vaultPath).toBe(SECOND);
     expect(app.answered.filter((call) => call.endsWith('page.write'))).toEqual([]);
-    expect(field()).toHaveValue(`Zakupy\n${TYPED}`);
+    expect(field()).toHaveValue('');
+    await app.opened(FIRST);
+    await waitFor(() => expect(field()).toHaveValue(`Zakupy\n${TYPED}`));
     const tree = await app.notebooks.get(SECOND)!.call('tree.list', {});
     expect(JSON.stringify(tree)).not.toContain('Zakupy');
   });

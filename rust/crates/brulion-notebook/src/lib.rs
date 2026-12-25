@@ -5,7 +5,7 @@
 //! | Module | C++ | What |
 //! |---|---|---|
 //! | [`capture`] | `capture.h` | [`build_capture_line`]: "Kupić mleko jutro o 18" → "- [ ] Kupić mleko ⏰ 2026-10-15 18:00" |
-//! | [`journals`] | `journals.h` | [`journal_file_for`], [`existing_journal`], [`ensure_journal`], [`new_journal_text`], [`template_text`], [`append_block`], [`block_from_text`] |
+//! | [`journals`] | `journals.h` | [`day_note`] (which file a day's note is, plain or encrypted), [`encrypted_day_at`], [`EncryptedDays`], [`journal_file_for`], [`existing_journal`], [`ensure_journal`], [`new_journal_text`], [`template_text`], [`append_block`], [`block_from_text`] |
 //! | [`periodicnotes`] | `periodicnotes.h` | the weekly and monthly notes the same way |
 //! | [`embeds`] | `embeds.h` | [`insert_block_after_embed`], [`insert_block_before_embed`] |
 //! | [`itemref`] | `itemref.h` | [`ItemRef`]: "Dom.md#L12@3f9a01bc", "Dom.md#^id", "^id", "((id))"; [`resolve`] |
@@ -20,6 +20,7 @@
 //! | [`indexcachekeeper`] | `indexcachekeeper.h` | [`IndexCacheKeeper`]: the index cache file kept up to date (timers are the host's), [`index_cache_budget`] |
 //! | [`session`] | `session.h` | [`Notebook`]: a vault opened headless — lazy index following the vault, the device's write lock, compare-and-swap edits with History |
 //! | [`cleanup`] | `cleanup.h` | [`unreferenced_files`] |
+//! | [`cleanupscan`] | (none) | [`scan_cleanup`], [`trash_unreferenced`], [`load_favorites`]: what the clean-up offers and moves |
 //! | [`tasktools`] | `tasktools.h` | task dependencies and clocks for the app's views |
 //! | [`reviewlog`] | `reviewlog.h` | the flashcards' review log and the notebook's FSRS weights |
 //!
@@ -33,7 +34,9 @@
 
 pub mod capture;
 pub mod cleanup;
+pub mod cleanupscan;
 pub mod embeds;
+mod filenames;
 pub mod follow;
 pub mod indexcachekeeper;
 pub mod indexloader;
@@ -55,6 +58,10 @@ pub mod views;
 
 pub use capture::{CaptureKind, CaptureLine, build_capture_line, capture_kind_name};
 pub use cleanup::{UnreferencedFile, unreferenced_files};
+pub use cleanupscan::{
+    AllLocked, CleanupHost, CleanupItem, CleanupScan, CleanupTrash, FAVORITE_PREFIX, OpenSecrets,
+    UnreadFile, UnreadReason, load_favorites, scan_cleanup, trash_unreferenced,
+};
 pub use embeds::{EmbedInsertion, insert_block_after_embed, insert_block_before_embed};
 pub use follow::{apply_changes, follow_events, index_file};
 pub use indexcachekeeper::{
@@ -68,8 +75,9 @@ pub use itemref::{
     line_hash, looks_like_item_ref, parse_item_ref, resolve,
 };
 pub use journals::{
-    EnsuredJournal, append_block, block_from_text, ensure_journal, existing_journal,
-    journal_file_for, new_journal_text, template_text,
+    DayNote, EncryptedDay, EncryptedDays, EnsuredJournal, append_block, block_from_text, day_note,
+    encrypted_day_at, encrypted_note_of, ensure_journal, existing_journal, journal_file_for,
+    new_journal_text, template_text,
 };
 pub use json::{
     block_json, block_kind_name, calendar_item_json, calendar_kind_name, dataview_inline_json,

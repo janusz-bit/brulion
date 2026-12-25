@@ -23,6 +23,91 @@ const COUNTS = [0, 1, 2, 3, 4, 5, 11, 12, 14, 21, 22, 24, 25, 101, 102, 112] as 
 
 /** Expected noun for each count: Polish one / few / many, English and German one / other. */
 const EXPECTED: Partial<Record<PluralKey, Record<UiLanguage, [string, string, string]>>> = {
+  lifecycleCleanupKeptToast: {
+    pl: [
+      'plik zostaje: coś może go używać',
+      'pliki zostają: coś może ich używać',
+      'plików zostaje: coś może ich używać',
+    ],
+    en: [
+      'file stays: something may use it',
+      'files stay: something may use them',
+      'files stay: something may use them',
+    ],
+    de: [
+      'Datei bleibt: Etwas könnte sie verwenden',
+      'Dateien bleiben: Etwas könnte sie verwenden',
+      'Dateien bleiben: Etwas könnte sie verwenden',
+    ],
+  },
+  lifecycleCleanupFailedToast: {
+    pl: [
+      'pliku nie udało się przenieść do kosza',
+      'plików nie udało się przenieść do kosza',
+      'plików nie udało się przenieść do kosza',
+    ],
+    en: [
+      'file could not be moved to trash',
+      'files could not be moved to trash',
+      'files could not be moved to trash',
+    ],
+    de: [
+      'Datei konnte nicht in den Papierkorb verschoben werden',
+      'Dateien konnten nicht in den Papierkorb verschoben werden',
+      'Dateien konnten nicht in den Papierkorb verschoben werden',
+    ],
+  },
+  lifecycleCleanupUnread: {
+    pl: [
+      'pliku nie udało się odczytać. Na liście nie ma tego, co wymienia jego tekst.',
+      'plików nie udało się odczytać. Na liście nie ma tego, co wymienia ich tekst.',
+      'plików nie udało się odczytać. Na liście nie ma tego, co wymienia ich tekst.',
+    ],
+    en: [
+      'file could not be read. What its text names is not listed.',
+      'files could not be read. What their text names is not listed.',
+      'files could not be read. What their text names is not listed.',
+    ],
+    de: [
+      'Datei konnte nicht gelesen werden. Was ihr Text nennt, steht nicht in der Liste.',
+      'Dateien konnten nicht gelesen werden. Was ihr Text nennt, steht nicht in der Liste.',
+      'Dateien konnten nicht gelesen werden. Was ihr Text nennt, steht nicht in der Liste.',
+    ],
+  },
+  lifecycleCleanupUnreadPart: {
+    pl: [
+      'pliku nie udało się odczytać w całości. Pliki z tej listy mogą być w nim używane.',
+      'plików nie udało się odczytać w całości. Pliki z tej listy mogą być w nich używane.',
+      'plików nie udało się odczytać w całości. Pliki z tej listy mogą być w nich używane.',
+    ],
+    en: [
+      'file could not be read in full. Files on this list may be used there.',
+      'files could not be read in full. Files on this list may be used there.',
+      'files could not be read in full. Files on this list may be used there.',
+    ],
+    de: [
+      'Datei konnte nicht vollständig gelesen werden. Dateien dieser Liste könnten dort verwendet werden.',
+      'Dateien konnten nicht vollständig gelesen werden. Dateien dieser Liste könnten dort verwendet werden.',
+      'Dateien konnten nicht vollständig gelesen werden. Dateien dieser Liste könnten dort verwendet werden.',
+    ],
+  },
+  lifecycleCleanupLocked: {
+    pl: [
+      'notatka zawiera zaszyfrowany tekst, który jest zablokowany. Pliki z tej listy mogą być w niej używane. Otwórz ją i odblokuj, a potem skanuj ponownie.',
+      'notatki zawierają zaszyfrowany tekst, który jest zablokowany. Pliki z tej listy mogą być w nich używane. Otwórz je i odblokuj, a potem skanuj ponownie.',
+      'notatek zawiera zaszyfrowany tekst, który jest zablokowany. Pliki z tej listy mogą być w nich używane. Otwórz je i odblokuj, a potem skanuj ponownie.',
+    ],
+    en: [
+      'note has locked encrypted text. Files on this list may be used there. Open and unlock it, then scan again.',
+      'notes have locked encrypted text. Files on this list may be used there. Open and unlock them, then scan again.',
+      'notes have locked encrypted text. Files on this list may be used there. Open and unlock them, then scan again.',
+    ],
+    de: [
+      'Notiz enthält gesperrten verschlüsselten Text. Dateien dieser Liste könnten dort verwendet werden. Öffne und entsperre sie und prüfe dann erneut.',
+      'Notizen enthalten gesperrten verschlüsselten Text. Dateien dieser Liste könnten dort verwendet werden. Öffne und entsperre sie und prüfe dann erneut.',
+      'Notizen enthalten gesperrten verschlüsselten Text. Dateien dieser Liste könnten dort verwendet werden. Öffne und entsperre sie und prüfe dann erneut.',
+    ],
+  },
   syncConflict: {
     pl: ['konflikt', 'konflikty', 'konfliktów'],
     en: ['conflict', 'conflicts', 'conflicts'],

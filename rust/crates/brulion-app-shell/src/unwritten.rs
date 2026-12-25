@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use brulion_dates::{Now, UiLocale};
 use brulion_markdown::journal_date_from_path;
 use brulion_notebook::dialect_config;
-use brulion_notebook::journals::{journal_file_for, new_journal_text};
+use brulion_notebook::journals::{day_note, encrypted_day_at, new_journal_text};
 use brulion_notebook::periodicnotes::{new_periodic_text, periodic_file_for};
 use brulion_periodic::{Period, date_from_path, template_path};
 use brulion_util::paths;
@@ -57,7 +57,7 @@ impl Kind {
     /// Where the note is — also under another name its folder accepts — or will be.
     fn file(self, vault: &mut Vault) -> String {
         match self {
-            Self::Day(day) => journal_file_for(vault, day),
+            Self::Day(day) => day_note(vault, day).to_open().to_owned(),
             Self::Period(period, day) => periodic_file_for(vault, period, day),
         }
     }
@@ -153,7 +153,7 @@ impl UnwrittenNotes {
                 "Cannot read the note {path}: nothing was written"
             )));
         }
-        Err(RpcError::not_found(format!("Page not found: {path}")))
+        Err(no_note_at(vault, path))
     }
 
     /// What the note that will be at `path` starts with; `None` when `path` is not that (see
@@ -201,6 +201,16 @@ impl UnwrittenNotes {
     /// Forgets every note (another notebook is opened).
     pub fn clear(&mut self) {
         self.starts.clear();
+    }
+}
+
+/// The answer to a change of `path`, which is neither a file nor where a note begins. A day that
+/// was open before it had a note, and whose encrypted page came meanwhile (a sync), is told as
+/// that: nothing plain goes beside the encrypted page.
+pub(crate) fn no_note_at(vault: &mut Vault, path: &str) -> RpcError {
+    match encrypted_day_at(vault, path) {
+        Some(day) => RpcError::new("note_encrypted", format!("Cannot write {path}: {day}")),
+        None => RpcError::not_found(format!("Page not found: {path}")),
     }
 }
 

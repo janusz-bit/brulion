@@ -81,7 +81,7 @@ return table.concat(wiersze, "\n")
 
 | Funkcja | Co robi |
 |---|---|
-| `brulion.appendToJournal(data, tekst)` | dopisuje tekst na końcu notatki tego dnia; brakującą notatkę tworzy z Twojego szablonu dziennika. Tekst trafia tak, jak go napisano: punkt zacznij od `- ` |
+| `brulion.appendToJournal(data, tekst)` | dopisuje tekst na końcu notatki tego dnia; brakującą notatkę tworzy z Twojego szablonu dziennika. Tekst trafia tak, jak go napisano: punkt zacznij od `- `. Jeśli strona tego dnia jest zaszyfrowana, dostaniesz błąd i nic się nie zapisze |
 | `brulion.appendToPage(nazwa, tekst)` | to samo na końcu dowolnej strony; strona, której nie ma, zostaje utworzona |
 | `brulion.write(nazwa, tekst)` | tworzy stronę albo zastępuje **cały** jej tekst; `"Spotkania/Budżet"` utworzy też folder. Strony, którą ktoś w międzyczasie zmienił, nie nadpisuje: błąd zawiera `stale:` |
 | `brulion.replaceBlock(ref, tekst, task)` | daje pierwszemu wierszowi bloku nowy tekst; z `task` (`"x"`, `" "`, `"/"`, `"-"`) ustawia też pole wyboru tak, jak kliknięcie (zrobione zadanie dostaje datę). Zwraca nowe `ref` bloku |

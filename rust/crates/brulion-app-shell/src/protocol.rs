@@ -432,6 +432,10 @@ pub struct BootstrapResult {
     pub is_docs_vault: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub previous_vault_path: Option<String>,
+    /// Today's journal page is encrypted. Also said by a locked app: a window that takes a text for
+    /// today before the unlock does not put it on the disk then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub today_encrypted: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -840,6 +844,10 @@ pub struct JournalDay {
     pub short_date: String,
     pub is_today: bool,
     pub blocks: Vec<EditorBlock>,
+    /// The day's page is encrypted: `blocks` is empty, also while the page is unlocked, and the
+    /// text is shown and changed on the page `page_id` only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub encrypted: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -5352,6 +5360,43 @@ pub struct CleanupItemDto {
 pub struct CleanupScanResult {
     pub items: Vec<CleanupItemDto>,
     pub total_bytes: u64,
+    /// Files that can name others and could not be read: what they may name is not in `items`.
+    pub unread: Vec<CleanupUnreadDto>,
+    /// How many notes are encrypted, or have an encrypted passage, and are locked. Which ones is
+    /// not told.
+    pub locked_notes: usize,
+    /// How many files are left out only because one of `unread` may name them.
+    pub withheld: usize,
+    /// Files of `items` may be used all the same: a note is locked, or a file is `names_unknown`.
+    pub uncertain: bool,
+}
+
+/// Why the clean-up could not read a file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub enum CleanupUnreadReason {
+    /// It does not read as what it should be: conflict marks, a typing error.
+    Damaged,
+    /// A part of it is missing.
+    CutShort,
+    /// A canvas beyond the limits.
+    TooLarge,
+    /// Not saved as UTF-8.
+    NotUtf8,
+    /// It does not open; also a folder that cannot be listed.
+    Unreadable,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct CleanupUnreadDto {
+    /// "" is the notebook's own folder.
+    pub path: String,
+    pub reason: CleanupUnreadReason,
+    /// It may name more than its text at hand does: files of `items` may be used there.
+    pub names_unknown: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -5359,6 +5404,10 @@ pub struct CleanupScanResult {
 #[serde(rename_all = "camelCase")]
 pub struct CleanupTrashParams {
     pub paths: Vec<String>,
+    /// The user was told that the files may be used where Brulion cannot read
+    /// (`CleanupScanResult.uncertain`) and wants them moved.
+    #[serde(default)]
+    pub even_if_uncertain: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -5367,6 +5416,14 @@ pub struct CleanupTrashParams {
 pub struct CleanupTrashResult {
     pub trashed_count: usize,
     pub trashed_paths: Vec<String>,
+    /// Files that were asked for and stay: something names them by now, or a file that may name
+    /// them cannot be read.
+    pub kept_paths: Vec<String>,
+    /// Files that could not be moved.
+    pub failed_paths: Vec<String>,
+    /// Nothing was moved: files that are still offered may be used where something cannot be read by
+    /// now, and `evenIfUncertain` was not said.
+    pub needs_confirmation: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -5812,9 +5869,14 @@ pub struct DrawingElementDto {
     pub height: f64,
     #[serde(default)]
     pub points: Vec<DrawingPointDto>,
+    /// As the file has it, in the terms of a light sheet. On a dark one it is shown as Excalidraw's
+    /// dark mode shows it (`brulion_drawing::palette::dark_color`), but for a highlighter's.
     pub stroke_color: String,
+    /// In the terms of a light sheet, as `stroke_color`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fill_color: Option<String>,
+    /// As Excalidraw counts it: a `Freedraw` is drawn about six times as thick as this
+    /// (`brulion_drawing::stroke::outline_options`), all else as thick.
     pub stroke_width: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
@@ -5850,6 +5912,15 @@ pub struct DrawingElementDto {
     /// Embedded file identifier for `Image` elements.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file_id: Option<String>,
+    /// An `Image` mirrored left to right, and upside down. A save keeps what the file says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flip_x: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flip_y: Option<bool>,
+    /// Locked in Excalidraw (the slide under a drawing): neither selected nor erased. A save keeps
+    /// what the file says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub locked: Option<bool>,
     /// Excalidraw corner/curve roundness type (`0` = sharp/linear, `1..=3` = rounded/curved).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub roundness: Option<i32>,
@@ -5874,6 +5945,14 @@ pub struct DrawingSceneDto {
     pub backdrop_page: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backdrop_opacity: Option<f64>,
+    /// The pictures of the `Image` elements by `file_id`, as data URLs: those in the file, and those
+    /// an Excalidraw note links to in the notebook. One that cannot be shown is left out.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub pictures: BTreeMap<String, String>,
+    /// The drawing was made on a slide or a page, the locked picture at its bottom: that keeps its own
+    /// colours, and so does the ink on it, also with `dark_backing`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub on_slide: bool,
     /// The file as read, for [`DrawingSaveParams::expected_hash`].
     pub hash: String,
 }
@@ -6400,6 +6479,10 @@ pub struct PageSaveAttachmentParams {
     pub base64_data: String,
     #[serde(default)]
     pub page_id: Option<String>,
+    /// The page the caller adds the link to itself (`page.append`): when it can take none, the
+    /// answer is its refusal and nothing is saved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub for_page_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -7586,9 +7669,13 @@ pub struct EditorPasteHtmlResult {
 #[serde(rename_all = "lowercase")]
 pub enum VaultChangeReason {
     Opened,
+    /// Made in a folder that was not there, or was empty.
     Created,
     Closed,
+    /// Its files are gone: what a window keeps for it goes, too.
     Deleted,
+    /// Taken off the list alone: its files stay, and so does what a window keeps for it.
+    Removed,
     Pages,
     Tasks,
     Journal,
@@ -7650,13 +7737,20 @@ pub enum ShellEvent {
     /// notebook, or as they were not used for the time set (`time_over`). A window shows none of
     /// their text. After the time was over, what was typed is taken for a few seconds more, and
     /// the window keeps what cannot be saved until the note is unlocked; a lock by hand drops it.
+    /// `by_hand`: the user locked these notes themselves, not the app or the notebook.
     #[serde(rename = "encryption.locked", rename_all = "camelCase")]
     EncryptionLocked {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         page_id: Option<String>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         time_over: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        by_hand: bool,
     },
+    /// The encrypted note `page_id` was decrypted for good, with its password, and is gone: what a
+    /// window hid until its unlock is there again.
+    #[serde(rename = "encryption.decrypted", rename_all = "camelCase")]
+    EncryptionDecrypted { page_id: String },
     /// The app was locked or unlocked, in whichever window: each shows the lock, or opens with it.
     #[serde(rename = "lock.changed", rename_all = "camelCase")]
     LockChanged { locked: bool },
@@ -8310,6 +8404,10 @@ pub struct WidgetsApplyInboxResult {
     pub applied_ids: Vec<String>,
     /// Entries that were not applied; they stay queued.
     pub failed_ids: Vec<String>,
+    /// Which encrypted pages some of the failed entries wait for, and what to do about it. (`message`
+    /// says it only when nothing was applied.)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub locked_message: Option<String>,
 }
 
 // ---- Milestone 9B: User Macros & Plugin/Extension UX (Desktop, Android & WASM) ------------------

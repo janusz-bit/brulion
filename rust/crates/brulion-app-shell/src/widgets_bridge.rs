@@ -7,25 +7,27 @@
 #![forbid(unsafe_code)]
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 use brulion_app_widgets::{
-    CAPTURE_DAYS, IndexPlanningHost, PageRef, SNAPSHOT_VERSION, SnapshotOptions, build_snapshot,
-    capture_days, empty_snapshot, locked_snapshot, snapshot_task_text, snapshot_to_json_compact,
-    widget_action_block, widget_action_failed_message, widget_actions,
+    CAPTURE_DAYS, IndexPlanningHost, PageRef, SNAPSHOT_VERSION, SnapshotOptions, WidgetAction,
+    build_snapshot, capture_days, empty_snapshot, locked_snapshot, snapshot_task_text,
+    snapshot_to_json_compact, widget_action_block, widget_action_failed_message, widget_actions,
     widget_actions_added_message,
 };
 use brulion_dates::{Now, UiLocale};
 use brulion_index::VaultIndex;
 use brulion_markdown::{TaskStatus, VaultConfig, parse_note, set_task_status};
-use brulion_notebook::journals::{append_block, journal_file_for, new_journal_text};
+use brulion_notebook::{DayNote, append_block, day_note};
 use brulion_qtjson::{Value, parse as parse_qtjson};
 use brulion_vault::util::decode_utf8;
 use brulion_vault::{ChangeSource, Vault, WriteOutcome};
-use jiff::civil::{DateTime, Weekday};
+use jiff::civil::{Date, DateTime, Weekday};
 use jiff::tz::TimeZone;
 
+use crate::open_notes::OpenNotes;
+use crate::planning::PlanningContext;
 use crate::protocol::{
     AppSettingsSnapshot, RpcError, UiLanguage, WidgetsApplyInboxParams, WidgetsApplyInboxResult,
     WidgetsSnapshotParams, WidgetsSnapshotResult,
@@ -415,18 +417,24 @@ fn check_off_tasks(
     (settled, completed.len())
 }
 
+/// The day an entry was taken down on (`added`: "YYYY-MM-DDTHH:mm"). Another program wrote it: `None`
+/// when it holds no day.
+fn day_added(action: &WidgetAction) -> Option<Date> {
+    action.added.split(['T', ' ']).next()?.parse().ok()
+}
+
 /// Drains queued quick-add actions (`WidgetInbox.kt`) and checked-off tasks (`DoneQueue.kt`)
 /// into the open vault, reindexing every modified file. The device keeps every entry queued until
-/// it is named in `applied_ids`.
+/// it is named in `applied_ids`. An entry goes into today's page, or into that of the day it was taken
+/// down on when that one is encrypted.
 pub fn apply_widget_inbox(
-    vault: &mut Vault,
-    index: &mut VaultIndex,
-    now: DateTime,
-    language: UiLanguage,
+    notes: &mut OpenNotes<'_>,
+    ctx: &PlanningContext,
     params: &WidgetsApplyInboxParams,
 ) -> Result<WidgetsApplyInboxResult, RpcError> {
+    let now = ctx.now_local;
     if let Some(wanted) = params.vault.as_deref()
-        && wanted.trim_end_matches('/') != vault.root_path().trim_end_matches('/')
+        && wanted.trim_end_matches('/') != notes.vault.root_path().trim_end_matches('/')
     {
         return Err(RpcError::invalid_params(
             "The widget entries belong to another notebook than the open one",
@@ -439,6 +447,7 @@ pub fn apply_widget_inbox(
     let mut applied_ids: Vec<String> = Vec::new();
     let mut failed_ids: Vec<String> = Vec::new();
     let mut first_failed_text: Option<String> = None;
+    let mut locked_messages: Vec<String> = Vec::new();
 
     // 1. Apply queued quick-add entries (`WidgetInbox.kt` JSON array).
     let trimmed = params.actions_json.trim();
@@ -457,41 +466,55 @@ pub fn apply_widget_inbox(
         };
         let actions = widget_actions(arr);
         if !actions.is_empty() {
+            let mut by_day: BTreeMap<Date, Vec<(&WidgetAction, String)>> = BTreeMap::new();
+            let mut fail = |action: &WidgetAction| {
+                failed += 1;
+                failed_ids.push(action.id.clone());
+                first_failed_text.get_or_insert_with(|| action.text.clone());
+            };
+            // An entry of a day whose page is encrypted waits for that page, also after midnight: the
+            // next day's may be a plain one. Every other entry is for today.
             let today = now.date();
-            let now_ctx = Now::floating(now);
-            let locale = ui_locale(language);
-            let journal_path = journal_file_for(vault, today);
-            // Whether the journal took the entries: not when it cannot be read as UTF-8 or
-            // written. They are then all reported back.
-            let mut saved = false;
-            if let Ok(existing) = read_for_edit(vault, &journal_path) {
-                let before =
-                    existing.unwrap_or_else(|| new_journal_text(vault, today, &now_ctx, locale));
-                let mut current = before.clone();
-                for action in &actions {
-                    let block = widget_action_block(action);
-                    if block.is_empty() {
-                        failed += 1;
-                        failed_ids.push(action.id.clone());
-                        if first_failed_text.is_none() {
-                            first_failed_text = Some(action.text.clone());
-                        }
-                        continue;
-                    }
-                    current = append_block(&current, &block);
-                    applied += 1;
-                    applied_ids.push(action.id.clone());
+            let mut is_encrypted = HashMap::new();
+            for action in &actions {
+                let block = widget_action_block(action);
+                if block.is_empty() {
+                    fail(action);
+                    continue;
                 }
-                saved = applied == 0 || write_note(vault, index, &journal_path, &current, &before);
+                let waits_for = day_added(action).filter(|&day| {
+                    day != today
+                        && *is_encrypted.entry(day).or_insert_with(|| {
+                            matches!(day_note(notes.vault, day), DayNote::Encrypted(_))
+                        })
+                });
+                let day = waits_for.unwrap_or(today);
+                by_day.entry(day).or_default().push((action, block));
             }
-            if !saved {
-                applied = 0;
-                applied_ids.clear();
-                failed = actions.len();
-                failed_ids = actions.iter().map(|a| a.id.clone()).collect();
-                first_failed_text = actions.first().map(|a| a.text.clone());
-            } else if applied > 0 {
-                modified_paths.push(journal_path);
+            for (day, entries) in by_day {
+                let saved = notes.change_day(day, ctx, |_, existing| {
+                    let text = entries
+                        .iter()
+                        .fold(existing.to_owned(), |text, (_, block)| {
+                            append_block(&text, block)
+                        });
+                    Ok((text, ()))
+                });
+                match saved {
+                    Ok(page) => {
+                        modified_paths.push(page.path);
+                        applied += entries.len();
+                        applied_ids.extend(entries.iter().map(|(action, _)| action.id.clone()));
+                    }
+                    // The day did not take its entries (its page is encrypted and locked, cannot
+                    // be read as UTF-8 or written): they are all reported back.
+                    Err(error) => {
+                        entries.iter().for_each(|(action, _)| fail(action));
+                        if error.code == "note_locked" {
+                            locked_messages.push(error.message);
+                        }
+                    }
+                }
             }
         }
     }
@@ -517,7 +540,7 @@ pub fn apply_widget_inbox(
     }
     for (path, entries) in done {
         let wanted: Vec<DoneTask<'_>> = entries.iter().map(|(task, _)| *task).collect();
-        let (settled, completed) = check_off_tasks(vault, index, now, path, &wanted);
+        let (settled, completed) = check_off_tasks(notes.vault, notes.index, now, path, &wanted);
         done_toggled += completed;
         if completed > 0 && !modified_paths.iter().any(|p| p == path) {
             modified_paths.push(path.to_owned());
@@ -533,8 +556,11 @@ pub fn apply_widget_inbox(
         }
     }
 
+    let locked_message = (!locked_messages.is_empty()).then(|| locked_messages.join(" "));
     let message = if applied > 0 {
         widget_actions_added_message(applied as i32)
+    } else if let Some(message) = &locked_message {
+        message.clone()
     } else if let Some(failed_text) = first_failed_text {
         widget_action_failed_message(&failed_text)
     } else if done_toggled > 0 && failed == 0 {
@@ -551,6 +577,7 @@ pub fn apply_widget_inbox(
         modified_paths,
         applied_ids,
         failed_ids,
+        locked_message,
     })
 }
 
@@ -562,6 +589,7 @@ mod tests {
     use jiff::civil::date;
 
     use super::*;
+    use crate::open_notes::tests::with_notes;
     use crate::protocol::WidgetDoneItem;
 
     #[test]
@@ -569,7 +597,9 @@ mod tests {
         let fs = Arc::new(MemFs::new());
         let mut vault = Vault::new("/vault", "test", fs, Arc::new(brulion_vault::SystemClock));
         vault.open().expect("open vault");
-        let journal_rel = journal_file_for(&mut vault, date(2026, 12, 10));
+        let journal_rel = day_note(&mut vault, date(2026, 12, 10))
+            .to_open()
+            .to_owned();
         let initial_body = "- [ ] Buy milk 📅 2026-12-10\n- Plain note\n";
         assert!(vault.write_text(&journal_rel, initial_body, ChangeSource::User));
         let mut index = VaultIndex::new(brulion_markdown::VaultConfig::default());
@@ -611,7 +641,7 @@ mod tests {
         assert!(!locked.snapshot_json.contains("Buy milk"));
 
         // Apply inbox quick-add + done toggle.
-        let inbox = apply_widget_inbox(
+        let inbox = apply_at(
             &mut vault,
             &mut index,
             now,
@@ -640,6 +670,24 @@ mod tests {
         {"id":"a2","kind":"note","text":"Żółta notatka"}
     ]"#;
 
+    fn apply_at(
+        vault: &mut Vault,
+        index: &mut VaultIndex,
+        now_local: DateTime,
+        language: UiLanguage,
+        params: &WidgetsApplyInboxParams,
+    ) -> Result<WidgetsApplyInboxResult, RpcError> {
+        let ctx = PlanningContext {
+            now_local,
+            tz: TimeZone::UTC,
+            language,
+            waiting_agents_count: 0,
+        };
+        with_notes(vault, index, language, |notes| {
+            apply_widget_inbox(notes, &ctx, params)
+        })
+    }
+
     fn mem_vault() -> Vault {
         let mut vault = Vault::new(
             "/vault",
@@ -657,7 +705,7 @@ mod tests {
         done_keys: &[String],
     ) -> WidgetsApplyInboxResult {
         let mut index = VaultIndex::new(brulion_markdown::VaultConfig::default());
-        apply_widget_inbox(
+        apply_at(
             vault,
             &mut index,
             date(2026, 12, 10).at(9, 30, 0, 0),
@@ -696,7 +744,9 @@ mod tests {
     #[test]
     fn non_utf8_journal_is_left_alone_and_every_entry_reported_failed() {
         let mut vault = mem_vault();
-        let journal = journal_file_for(&mut vault, date(2026, 12, 10));
+        let journal = day_note(&mut vault, date(2026, 12, 10))
+            .to_open()
+            .to_owned();
         assert!(vault.write_binary(&journal, CP1250_JOURNAL, ChangeSource::User));
 
         let result = apply(&mut vault, QUICK_ADD, &[]);
@@ -766,7 +816,9 @@ mod tests {
             Arc::new(brulion_vault::SystemClock),
         );
         vault.open().expect("open vault");
-        let journal = journal_file_for(&mut vault, date(2026, 12, 10));
+        let journal = day_note(&mut vault, date(2026, 12, 10))
+            .to_open()
+            .to_owned();
         let body = "- [ ] Ważne zadanie żółw\n";
         assert!(vault.write_text(&journal, body, ChangeSource::User));
         let guard = Notebook {
@@ -815,7 +867,9 @@ mod tests {
     #[test]
     fn crlf_and_bom_survive_quick_add_and_check_off() {
         let mut vault = mem_vault();
-        let journal = journal_file_for(&mut vault, date(2026, 12, 10));
+        let journal = day_note(&mut vault, date(2026, 12, 10))
+            .to_open()
+            .to_owned();
         assert!(vault.write_binary(
             &journal,
             "\u{feff}- [ ] Żółw\r\n- koniec\r\n".as_bytes(),
@@ -869,7 +923,7 @@ mod tests {
 
     fn check_off(vault: &mut Vault, items: &[WidgetDoneItem]) -> WidgetsApplyInboxResult {
         let mut index = VaultIndex::new(brulion_markdown::VaultConfig::default());
-        apply_widget_inbox(
+        apply_at(
             vault,
             &mut index,
             date(2026, 12, 10).at(9, 30, 0, 0),
@@ -1017,19 +1071,19 @@ mod tests {
         let mut vault = mem_vault();
         let mut index = VaultIndex::new(brulion_markdown::VaultConfig::default());
         let now = date(2026, 12, 10).at(9, 30, 0, 0);
-        let journal = journal_file_for(&mut vault, now.date());
+        let journal = day_note(&mut vault, now.date()).to_open().to_owned();
         let mut params = WidgetsApplyInboxParams {
             actions_json: QUICK_ADD.into(),
             vault: Some("/inny-notatnik".into()),
             ..Default::default()
         };
 
-        let refused = apply_widget_inbox(&mut vault, &mut index, now, UiLanguage::Pl, &params);
+        let refused = apply_at(&mut vault, &mut index, now, UiLanguage::Pl, &params);
 
         assert!(refused.is_err(), "{refused:?}");
         assert!(vault.read_binary(&journal).is_none());
         params.vault = Some("/vault".into());
-        let applied = apply_widget_inbox(&mut vault, &mut index, now, UiLanguage::Pl, &params);
+        let applied = apply_at(&mut vault, &mut index, now, UiLanguage::Pl, &params);
         assert_eq!(
             applied.expect("the open notebook").applied_ids,
             ["a1", "a2"]

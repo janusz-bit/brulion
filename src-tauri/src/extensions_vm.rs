@@ -4334,14 +4334,14 @@ impl VmSession {
         if result.status == Status::Suspended {
             self.park(&call.extension, call.is_wasm, result.call);
         }
-        self.seen.take();
+        let seen = self.seen.take();
         CallStep::Done(match call.origin.clone() {
             CallOrigin::Action { view_id } => {
                 CallDone::Action(Box::new(self.finish_action(&result, call, view_id)))
             }
             CallOrigin::Command => CallDone::Command(Box::new(self.finish_command(result, call))),
             CallOrigin::Reaction { hook, .. } => {
-                self.finish_reaction(&result, &hook);
+                self.finish_reaction(&result, &hook, seen.encrypted_day);
                 // (A message nobody asked for says whose it is.)
                 let title = one_line_label(
                     &self.extension_display_title(&hook.extension),
@@ -4905,7 +4905,8 @@ impl VmSession {
 
     /// A reaction ended: what it returned, or why it failed, goes to the console, and one that
     /// failed for the third time in a row is taken off.
-    fn finish_reaction(&mut self, result: &CallResult, hook: &Hook) {
+    /// `refused`: what the call was told of a day whose page is encrypted.
+    fn finish_reaction(&mut self, result: &CallResult, hook: &Hook, refused: Option<String>) {
         if result.status == Status::NotFound {
             return;
         }
@@ -4925,6 +4926,10 @@ impl VmSession {
             self.console_line("error", error, id);
         } else if !matches!(result.value, Variant::Null) {
             self.console_line("result", &format_variant_output(&result.value), id);
+        }
+        // (No fault of the hook: the user encrypted the day, and tomorrow's page may be plain.)
+        if !result.ok() && refused.is_some_and(|refusal| result.error.contains(&refusal)) {
+            return;
         }
         if self.reactions.ended(hook, result.ok()) {
             if let Some(number) = hook.luau {
@@ -9388,6 +9393,51 @@ brulion.command("start", function() brulion.timer(1, { label = "Sesja żółwia"
         );
         let good = lines.iter().filter(|l| l.text == "drugi działa").count();
         assert_eq!(good, 4, "the other function goes on");
+    }
+
+    #[test]
+    fn a_reaction_refused_by_an_encrypted_day_goes_on_when_the_day_is_plain() {
+        // The recipe "A work log by itself" of the guide.
+        let recipe = "brulion.on('save', function(e)\n\
+                          local page = brulion.page(e.page)\n\
+                          if not page or page.date then return end\n\
+                          local link = `[[{e.page}]]`\n\
+                          local today = brulion.read(brulion.today()) or ''\n\
+                          if not today:find(link, 1, true) then\n\
+                              brulion.appendToJournal(brulion.today(), `- Worked on {link}`)\n\
+                          end\n\
+                      end)";
+        let caught = "brulion.on('save', function(e)\n\
+                          pcall(brulion.appendToJournal, brulion.today(), '- x')\n\
+                          error('własny błąd')\n\
+                      end)";
+        let mut notebook =
+            Notebook::new(&[("Dziennik", "write", recipe), ("Zawodny", "write", caught)]);
+        let day = format!("journals/{}", notebook.session.today());
+        notebook.write("Projekt.md", "- żółw\n");
+        notebook.write(&format!("{day}.mdenc"), "{}");
+        notebook.changed(&["Projekt.md"], Origin::App);
+        let save = |notebook: &mut Notebook| {
+            notebook.react(News {
+                saved: vec!["Projekt.md".to_owned()],
+                ..News::default()
+            });
+        };
+        for _ in 0..4 {
+            save(&mut notebook);
+        }
+        assert!(!notebook.dir.path().join(format!("{day}.md")).exists());
+        let refused = |text: &String| text.contains("is encrypted");
+        assert_eq!(notebook.heard().iter().filter(|t| refused(t)).count(), 4);
+        let list = notebook.session.list_dto();
+        assert_eq!(listed(&list, "page:Dziennik.md").hooks, ["save"]);
+        let own = &listed(&list, "page:Zawodny.md").hooks;
+        assert!(own.is_empty(), "its own failures count");
+
+        fs::remove_file(notebook.dir.path().join(format!("{day}.mdenc"))).unwrap();
+        save(&mut notebook);
+        let text = notebook.text(&format!("{day}.md"));
+        assert!(text.contains("- Worked on [[Projekt]]"), "{text}");
     }
 
     #[test]

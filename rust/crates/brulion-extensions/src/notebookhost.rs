@@ -34,9 +34,9 @@ use brulion_markdown::{
     VaultConfig as DialectConfig, parse_note, set_task_status, status_char, status_from_checkbox,
 };
 use brulion_notebook::{
-    ResolvedStatus, append_block, create_page, dialect_config, ensure_journal, format_line_ref,
-    journal_file_for, new_journal_text, new_page_text, parse_item_ref, planned_page, resolve,
-    vault_config_json,
+    EncryptedDay, ResolvedStatus, append_block, create_page, day_note, dialect_config,
+    ensure_journal, format_line_ref, new_journal_text, new_page_text, parse_item_ref, planned_page,
+    resolve, vault_config_json,
 };
 use brulion_text::{compare_names, fold_key, split_lines};
 use brulion_util::paths;
@@ -167,6 +167,8 @@ pub struct SeenPages {
     /// Pages somebody changed, or took away, since the call read them, though the index has them as
     /// they are now: refused until they are read again.
     pub read_again: HashSet<String>,
+    /// What the call was told when it wanted to add to a day whose page is encrypted.
+    pub encrypted_day: Option<String>,
     /// The page each name (folded) led to when it was read.
     names: HashMap<String, String>,
     /// The names (folded) that led to none when they were read, and how many of `before` there were
@@ -1285,11 +1287,23 @@ impl Host for NotebookHost {
         markdown: &str,
     ) -> Result<(), HostError> {
         let cannot = || format!("cannot open the daily note of {date}");
+        // No host has the key to a note the user opened in the app.
+        let seen = Rc::clone(&self.seen);
+        let encrypted = |e: EncryptedDay| {
+            let refusal = format!(
+                "the daily note of {date} is encrypted ({}): nothing was written",
+                e.path
+            );
+            seen.borrow_mut().encrypted_day = Some(refusal.clone());
+            refusal
+        };
         let day = parse_day(date).ok_or_else(cannot)?;
         let locale = ui_locale_or(&self.options.language);
         let clock = self.clock();
         if self.options.dry_run {
-            let path = journal_file_for(&mut self.vault.borrow_mut(), day);
+            let path = day_note(&mut self.vault.borrow_mut(), day)
+                .to_write()
+                .map_err(encrypted)?;
             if path.is_empty() {
                 return Err(cannot());
             }
@@ -1313,7 +1327,7 @@ impl Host for NotebookHost {
         if self.on_may_write.is_some() {
             let grown = {
                 let mut vault = self.vault.borrow_mut();
-                let path = journal_file_for(&mut vault, day);
+                let path = day_note(&mut vault, day).to_write().map_err(encrypted)?;
                 (!path.is_empty() && !vault.exists(&path)).then(|| {
                     let made = new_journal_text(&mut vault, day, &Now::floating(clock), locale);
                     made.len() + markdown.len()
@@ -1330,7 +1344,8 @@ impl Host for NotebookHost {
             &Now::floating(clock),
             locale,
             ChangeSource::User,
-        );
+        )
+        .map_err(encrypted)?;
         if journal.path.is_empty() {
             return Err(if journal.error.is_empty() {
                 cannot()

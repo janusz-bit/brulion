@@ -8,6 +8,7 @@ import {
   RpcCallError,
   type AgentThread,
   type CalendarItem,
+  type PageDetail,
   type RemoteHostStateDto,
   type RpcMethodName,
   type RpcParams,
@@ -136,6 +137,63 @@ function createSpyClient(options?: { failAppend?: boolean }) {
   };
 }
 
+const ENCRYPTED_TODAY = 'journals/2026-12-07.mdenc';
+
+/** The mock notebook whose page of today is encrypted, and locked until `open` is set. */
+function createEncryptedTodayClient() {
+  const inner = createMockTransport({ language: 'en' });
+  const calls: Array<{ method: string; params: unknown }> = [];
+  const server = { open: false, calls };
+  const transport: RpcTransport = {
+    kind: 'mock',
+    async call<M extends RpcMethodName>(method: M, params: RpcParams<M>): Promise<RpcResult<M>> {
+      calls.push({ method, params });
+      const isToday = (params as { pageId?: string }).pageId === ENCRYPTED_TODAY;
+      if (method === 'encryption.status' && isToday) {
+        return { isEncryptedNote: true, isUnlocked: server.open } as unknown as RpcResult<M>;
+      }
+      if (method === 'page.saveAttachment' && isToday) {
+        throw new RpcCallError('Only a Markdown page takes an attachment', 'invalid_params');
+      }
+      const { forPageId, ...file } = params as RpcParams<'page.saveAttachment'>;
+      if (method === 'page.saveAttachment' && forPageId === ENCRYPTED_TODAY) {
+        if (!server.open) throw new RpcCallError('locked', 'note_locked');
+        return inner.call(method, file as RpcParams<M>);
+      }
+      if (method === 'page.append' && isToday) {
+        if (!server.open) throw new RpcCallError('locked', 'note_locked');
+        const undo = { pageId: ENCRYPTED_TODAY } as unknown;
+        return { page: { id: ENCRYPTED_TODAY }, undo } as unknown as RpcResult<M>;
+      }
+      if (method === 'journal.dayPage') {
+        return { pageId: ENCRYPTED_TODAY } as unknown as RpcResult<M>;
+      }
+      if (method === 'widgets.applyInbox') {
+        const { actionsJson } = params as RpcParams<'widgets.applyInbox'>;
+        const ids = (JSON.parse(actionsJson ?? '[]') as Array<{ id: string }>).map((a) => a.id);
+        return {
+          applied: server.open ? ids.length : 0,
+          appliedIds: server.open ? ids : [],
+          doneToggled: 0,
+          failed: server.open ? 0 : ids.length,
+          failedIds: server.open ? [] : ids,
+          message: '',
+          modifiedPaths: [],
+        } as unknown as RpcResult<M>;
+      }
+      const answer = await inner.call(method, params);
+      if (method !== 'journal.list') return answer;
+      const list = answer as RpcResult<'journal.list'>;
+      const days = list.days.map((day) =>
+        day.isToday ? { ...day, pageId: ENCRYPTED_TODAY, blocks: [], encrypted: true } : day,
+      );
+      return { ...list, days } as RpcResult<M>;
+    },
+    subscribe: (listener) => inner.subscribe(listener),
+  };
+  return Object.assign(server, { client: new BrulionClient(transport) });
+}
+
 describe('AndroidPlatformBridge share import & error handling', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
@@ -208,6 +266,86 @@ describe('AndroidPlatformBridge share import & error handling', () => {
     expect(appendedText).toContain('![[assets/zdjęcie-ż.png]]');
     expect(appendedText).toContain('![[assets/raport.pdf]]');
     expect(appendedText).not.toContain('- zdjęcie ż.png');
+  });
+
+  it('a picture goes into an encrypted today that is open, and copies nothing for a locked one', async () => {
+    const server = createEncryptedTodayClient();
+    await useAppStore.getState().bootstrap(server.client);
+    await act(async () => {
+      await useAppStore.getState().updateSettings({ androidShareImmediate: false });
+      useAppStore.setState({ platform: 'android' });
+    });
+    const bytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]).buffer;
+    vi.stubGlobal('fetch', async () => ({ ok: true, status: 200, arrayBuffer: async () => bytes }));
+    const path = '/data/user/0/io.github.januszbit.brulion/files/share-in/1700000000-1/0/żaba.png';
+    setupAndroidTauriInternals({
+      pendingShare: {
+        text: 'Żaba w stawie',
+        files: [{ path, name: 'żaba.png', mime: 'image/png', size: 8 }],
+      },
+    });
+    render(<AndroidPlatformBridge />);
+
+    fireEvent.click(await screen.findByTestId('android-share-save'));
+    const error = await screen.findByTestId('android-share-error');
+    const asked = () => server.calls.map((call) => call.method);
+    expect(asked()).not.toContain('page.saveAttachment');
+    expect(error).toHaveTextContent(/The page “.+” is encrypted and locked\. Unlock it, then try again\./);
+
+    server.open = true;
+    fireEvent.click(screen.getByTestId('android-share-save'));
+    await waitFor(() =>
+      expect(screen.queryByTestId('android-share-sheet')).not.toBeInTheDocument(),
+    );
+    expect(server.calls.find((call) => call.method === 'page.saveAttachment')?.params).toMatchObject({
+      forPageId: ENCRYPTED_TODAY,
+    });
+    const append = server.calls.find((call) => call.method === 'page.append');
+    expect(append?.params).toMatchObject({ pageId: ENCRYPTED_TODAY });
+    expect((append!.params as { text: string }).text).toContain('![[assets/żaba.png]]');
+  });
+
+  it.each([
+    ['today', ENCRYPTED_TODAY, 'activePage'],
+    ['a day before', 'journals/2026-12-06.mdenc', 'activePage'],
+    ['a day in the split pane', 'journals/2026-12-06.mdenc', 'splitPage'],
+  ])('what the widgets took down on %s is saved once its page is unlocked', async (_, pageId, pane) => {
+    const server = createEncryptedTodayClient();
+    await useAppStore.getState().bootstrap(server.client);
+    act(() => useAppStore.setState({ platform: 'android' }));
+    const removed: unknown[] = [];
+    let queued = [{ id: 'w-1', text: 'Kupić żółty ser' }];
+    setupAndroidTauriInternals({
+      native: (command, args) => {
+        if (command.endsWith('|take_widget_inbox')) {
+          const actionsJson = JSON.stringify(queued);
+          return { actionsJson, doneItems: [], pendingCount: queued.length };
+        }
+        if (command.endsWith('|ack_widget_inbox')) {
+          removed.push(...(args.ids as string[]));
+          queued = [];
+          return { removed: 1 };
+        }
+        return undefined;
+      },
+    });
+    render(<AndroidPlatformBridge />);
+    const passes = () => server.calls.filter((call) => call.method === 'widgets.applyInbox').length;
+    await waitFor(() => expect(passes()).toBeGreaterThan(0));
+    await act(async () => {});
+    expect(removed).toEqual([]);
+
+    const page = (await server.client.call('page.read', { pageId: 'page-nocny2' })) as PageDetail;
+    const show = (unlocked: boolean) =>
+      act(async () =>
+        useAppStore.setState({ [pane]: { ...page, id: pageId, encrypted: true, unlocked } }),
+      );
+    const before = passes();
+    await show(false);
+    expect(passes()).toBe(before);
+    server.open = true;
+    await show(true);
+    await waitFor(() => expect(removed).toEqual(['w-1']));
   });
 
   it('fails share import when fetch returns 403 instead of silently saving "- filename" with a success toast', async () => {

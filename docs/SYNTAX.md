@@ -114,6 +114,11 @@ and the folder is an Obsidian vault (`.obsidian/`), `journalsFolder`, `journalFi
 to Obsidian's settings (`daily-notes.json`, `templates.json`, `app.json`; docs/IMPORT.md "Obsidian folder without importing") — in memory, until the settings are saved. `weeklyFolder` /
 `monthlyFolder` missing from the file follow `journalsFolder` (also one taken from Obsidian).
 
+A daily note encrypted as a whole (`journals/2026-10-14.mdenc`, §11 "Encrypted text") is that day's
+note: what is added to the day is never written in plain text into it or beside it (docs/TAURI.md "A
+day whose page is encrypted", which also names what still makes a plain page of that name). When a
+day has a plain file too, the plain one is the day's.
+
 `flashcards` (Settings → Extensions → Flashcards; §15 "Settings of the cards"): the Spaced Repetition
 plugin's card settings and the tags of decks, kept in the notebook so that every device reads the
 cards alike — `{"tags": ["flashcards", "fiszki"], "singleLineSeparator": "::",
@@ -647,8 +652,8 @@ stay in the file, as in any scene (its preview: the plugin's export beside it �
 `Szkic.excalidraw.svg` / `.png`, also `Szkic.svg` / `.png` — when there is one, else its elements
 with a dashed grey box for each of those). A `.md` file is such a drawing only by the key (a note
 quoting a `## Drawing` block is a note). The index keeps such a file a page (its text entries
-searchable, the tag `excalidraw` lists the drawings); opened as a page it shows its drawing (the
-picture view: "Edit drawing", "Show as text"), never the block editor. A new drawing is an SVG, or
+searchable, the tag `excalidraw` lists the drawings); opened as a page it shows its drawing on the
+drawing board, never the block editor. A new drawing is an SVG, or
 such a file when the board's "Excalidraw note" is chosen (or a name with `.excalidraw`): the
 plugin's own frontmatter, warning line and an empty `## Text Elements`, with a `compressed-json`
 block. An SVG is saved inside `assets/`; an Excalidraw file in any folder of the notebook that is
@@ -801,7 +806,8 @@ line between them. So a canvas's file nodes and the links of its text
 cards are its links: they show in the linked page's backlinks (the card's text as the context; a
 click opens the canvas at that card), in the graph and in "unreferenced files"; its words are found
 by search (a hit opens the canvas zoomed to its card); its text cards' `#tags` list it under the
-tag. Nothing else of a note applies: a card's tasks, reminders, dates, properties, aliases and
+tag. Each card and label is read as a text of its own: what one leaves open (code, a comment, a
+formula) changes no other. Nothing else of a note applies: a card's tasks, reminders, dates, properties, aliases and
 block ids are its text only — never in the tasks view, never armed, never written by anything but
 the canvas view. Unlinked mentions in canvases are not offered. A canvas is named by its file name
 like an attachment: `[[Plan.canvas]]` (Obsidian's form), never `[[Plan]]`.

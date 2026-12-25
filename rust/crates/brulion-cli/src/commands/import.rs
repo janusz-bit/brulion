@@ -23,7 +23,7 @@ use brulion_io::importer::{ImportOptions, append_imported, prepare_import_files,
 use brulion_io::importers::builtin_registry;
 use brulion_io::zip::ZipReadOptions;
 use brulion_markdown::{find_frontmatter, journal_date_from_path};
-use brulion_notebook::dialect_config;
+use brulion_notebook::{EncryptedDay, EncryptedDays, dialect_config};
 use brulion_qt::{ends_with_ignoring_case, from_utf8};
 use brulion_qtjson::{Object, Value};
 use brulion_sync::Task;
@@ -779,7 +779,14 @@ pub(super) fn import_command(call: &mut Call<'_>) -> CommandResult {
         return call.failed();
     };
     let vault = nb.vault();
+    // Days whose page is encrypted: nothing plain goes beside it, and there is no key to it here.
+    let mut encrypted: Vec<(String, EncryptedDay)> = Vec::new();
+    let mut encrypted_days = EncryptedDays::new(vault);
     for f in &plan.files {
+        if let Some(day) = encrypted_days.at(vault, &f.path) {
+            encrypted.push((f.path.clone(), day));
+            continue;
+        }
         let journal = f.append || journal_date_from_path(&f.path, &dialect).is_some();
         let page = paths::is_markdown(&f.path);
         let mut used = f.path.clone();
@@ -852,6 +859,18 @@ pub(super) fn import_command(call: &mut Call<'_>) -> CommandResult {
             item.insert("size", f.size());
             listed.push(Value::Object(item));
         }
+    }
+    result.insert("skipped", int(encrypted.len()));
+    for (path, day) in encrypted {
+        let mut details = Object::new();
+        details.insert("path", day.path.as_str());
+        let message = tr!(
+            "brulion::cli",
+            "%1 was not imported: the page of that day is encrypted (%2)",
+            path,
+            day.path
+        );
+        call.warn("note_encrypted", &message, details);
     }
     result.insert("pages", pages);
     result.insert("journals", journals);

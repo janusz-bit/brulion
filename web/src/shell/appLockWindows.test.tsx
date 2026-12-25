@@ -6,9 +6,13 @@ import {
   createMockTransport,
   type RpcMethodName,
   type RpcParams,
+  type RpcResult,
   type RpcTransport,
+  type ShellEvent,
 } from '@/rpc';
+import { QUIT_REQUESTED_EVENT } from '@/rpc/nativeBridge';
 import { useAppStore } from '@/store/appStore';
+import { installShell } from '@/test/desktopShell';
 
 /**
  * App Lock in the windows beside the main one: each is a page of its own with a store of its own,
@@ -16,7 +20,13 @@ import { useAppStore } from '@/store/appStore';
  */
 
 const PIN = '4829';
-const DRAFT_KEY = 'brulion.quickCapture.draft.v1';
+/** The one draft of the older versions, and what a notebook's own begins with. */
+const OLD_DRAFT_KEY = 'brulion.quickCapture.draft.v1';
+const DRAFT_KEY = 'brulion.quickCapture.draft.v2:';
+const stored = () => {
+  const key = Object.keys(window.localStorage).find((it) => it.startsWith(DRAFT_KEY));
+  return key ? window.localStorage.getItem(key) : null;
+};
 
 /** The shell that every window asks; what this window asks of it is noted in `calls`. */
 let shell: RpcTransport;
@@ -418,11 +428,11 @@ describe('quick capture', () => {
     expect(lockScreen()).toBeNull();
     fireEvent.click(screen.getByTestId('capture-save-btn'));
     await waitFor(() => expect(captured()).toEqual(['Kupić chleb żytni']));
-    expect(window.localStorage.getItem(DRAFT_KEY)).toBeNull();
+    expect(stored()).toBeNull();
   });
 
   it('has the text again, after the earlier draft, when the app was quit without an unlock', async () => {
-    window.localStorage.setItem(DRAFT_KEY, 'Wcześniejsza myśl');
+    window.localStorage.setItem(OLD_DRAFT_KEY, 'Wcześniejsza myśl');
     await shell.call('lock.lock', {});
     let answer = () => {};
     before['app.bootstrap'] = () => new Promise<void>((resolve) => (answer = resolve));
@@ -442,6 +452,175 @@ describe('quick capture', () => {
     );
   });
 
+  /** Today's page is encrypted, as the shell says it also behind the lock. */
+  const encryptToday = (isPageOpen: () => boolean) => {
+    const plain = shell;
+    shell = {
+      ...plain,
+      call: async <M extends RpcMethodName>(method: M, params: RpcParams<M>) => {
+        const isAsked = (params as { pageId?: string }).pageId === 'journals/dzis.mdenc';
+        if (method === 'encryption.status' && isAsked) {
+          return { isEncryptedNote: true, isUnlocked: isPageOpen() } as unknown as RpcResult<M>;
+        }
+        const answer = await plain.call(method, params);
+        if (method === 'app.bootstrap') return { ...answer, todayEncrypted: true };
+        if (method !== 'journal.list') return answer;
+        const list = answer as RpcResult<'journal.list'>;
+        const days = list.days.map((day) =>
+          day.isToday
+            ? { ...day, pageId: 'journals/dzis.mdenc', blocks: [], encrypted: true }
+            : day,
+        );
+        return { ...list, days } as RpcResult<M>;
+      },
+    };
+  };
+
+  it.each([
+    { today: 'plain', kept: 'Prezent dla Łucji' },
+    { today: 'encrypted', kept: null },
+  ])('stores what is typed behind the lock only once today is known ($today)', async ({ today, kept }) => {
+    if (today === 'encrypted') encryptToday(() => false);
+    await shell.call('lock.lock', {});
+    let answer = () => {};
+    before['app.bootstrap'] = () => new Promise<void>((resolve) => (answer = resolve));
+    open('quick-capture');
+    fireEvent.change(await screen.findByTestId('capture-early-textarea'), {
+      target: { value: 'Prezent dla Łucji' },
+    });
+    expect(stored()).toBeNull();
+    await act(async () => answer());
+    await waitFor(() => expect(lockScreen()).not.toBeNull());
+    await waitFor(() => expect(asked('app.bootstrap').length).toBeGreaterThan(1));
+    await act(async () => {});
+    expect(stored()).toBe(kept);
+
+    await unlockElsewhere();
+    expect((await field()).value).toBe('Prezent dla Łucji');
+    expect(stored()).toBe(kept);
+  });
+
+  it('hides a draft for an open encrypted today at the lock of the app, until its page is open', async () => {
+    let isPageOpen = true;
+    encryptToday(() => isPageOpen);
+    open('quick-capture');
+    fireEvent.change(await field(), { target: { value: 'Prezent dla Łucji' } });
+    await act(async () => {});
+
+    isPageOpen = false;
+    await lockElsewhere();
+    await waitFor(() => expect(lockScreen()).not.toBeNull());
+    expect(document.body.innerHTML).not.toContain('Prezent');
+    expect(screen.queryByDisplayValue('Prezent dla Łucji')).toBeNull();
+    await unlockElsewhere();
+    expect((await field()).value).toBe('');
+    expect(stored()).toBeNull();
+
+    isPageOpen = true;
+    fireEvent.focus(window);
+    await waitFor(async () => expect((await field()).value).toBe('Prezent dla Łucji'));
+  });
+
+  it('hears that the main window locked the notes by hand, and that it decrypted the page', async () => {
+    let isPageOpen = true;
+    encryptToday(() => isPageOpen);
+    const tell: Array<(event: ShellEvent) => void> = [];
+    const { subscribe } = shell;
+    shell = {
+      ...shell,
+      subscribe: (listener) => {
+        tell.push(listener);
+        return subscribe(listener);
+      },
+    };
+    open('quick-capture');
+    const told = (event: ShellEvent) => act(async () => tell.forEach((listener) => listener(event)));
+    const isBack = async () => {
+      fireEvent.focus(window);
+      await act(async () => {});
+      return (await field()).value;
+    };
+    const write = async (value: string) => {
+      fireEvent.change(await field(), { target: { value } });
+      await act(async () => {});
+    };
+    await isBack();
+
+    await write('Prezent dla Łucji');
+    await told({ type: 'encryption.locked', byHand: true });
+    expect(await isBack()).toBe('');
+
+    // The keys went with another notebook, or the app's lock: nobody meant the draft.
+    await write('Prezent dla Zosi');
+    isPageOpen = false;
+    await told({ type: 'encryption.locked' });
+    expect(await isBack()).toBe('');
+    await told({ type: 'encryption.decrypted', pageId: 'journals/dzis.mdenc' });
+    expect((await field()).value).toBe('Prezent dla Zosi');
+    expect(stored()).toBeNull();
+  });
+
+  it('is asked about before a quit when it is in no file, also behind the lock', async () => {
+    encryptToday(() => false);
+    const app = installShell('quick-capture');
+    const quits = () => app.commands.filter((command) => command.startsWith('quit_'));
+    open('quick-capture');
+    fireEvent.change(await field(), { target: { value: 'Prezent dla Łucji' } });
+    await app.emit(QUIT_REQUESTED_EVENT);
+    const question = await screen.findByRole('alertdialog');
+    expect(question).toHaveTextContent('Twoja szybka notatka nie jest zapisana.');
+    expect(quits()).toEqual(['quit_hold']);
+    fireEvent.click(within(question).getByTestId('unsaved-source-keep'));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect((await field()).value).toBe('Prezent dla Łucji');
+
+    await lockElsewhere();
+    await app.emit(QUIT_REQUESTED_EVENT);
+    expect(await screen.findByTestId('lock-unsaved-text')).toBeVisible();
+    expect(quits()).toEqual(['quit_hold', 'quit_hold']);
+    fireEvent.click(screen.getByTestId('lock-unsaved-text-discard'));
+    await waitFor(() => expect(quits()).toEqual(['quit_hold', 'quit_hold', 'quit_request']));
+  });
+
+  it('of an app started locked is asked about before a quit, too', async () => {
+    encryptToday(() => false);
+    const app = installShell('quick-capture');
+    await shell.call('lock.lock', {});
+    let answer = () => {};
+    before['app.bootstrap'] = () => new Promise<void>((resolve) => (answer = resolve));
+    open('quick-capture');
+    fireEvent.change(await screen.findByTestId('capture-early-textarea'), {
+      target: { value: 'Prezent dla Łucji' },
+    });
+    await act(async () => answer());
+    await waitFor(() => expect(lockScreen()).not.toBeNull());
+    await app.emit(QUIT_REQUESTED_EVENT);
+    expect(await screen.findByTestId('lock-unsaved-text')).toBeVisible();
+    expect(app.commands).toContain('quit_hold');
+    expect(app.commands).not.toContain('quit_app');
+  });
+
+  it('has a text once that is typed on between the unlock and the notebook', async () => {
+    await shell.call('lock.lock', {});
+    let answer = () => {};
+    before['app.bootstrap'] = () => new Promise<void>((resolve) => (answer = resolve));
+    open('quick-capture');
+    fireEvent.change(await screen.findByTestId('capture-early-textarea'), {
+      target: { value: 'Kupić chleb' },
+    });
+    await act(async () => answer());
+    await waitFor(() => expect(stored()).toBe('Kupić chleb'));
+
+    before['app.bootstrap'] = () => new Promise<void>((resolve) => (answer = resolve));
+    await unlockElsewhere();
+    const early = await screen.findByTestId<HTMLTextAreaElement>('capture-early-textarea');
+    expect(early.value).toBe('Kupić chleb');
+    fireEvent.change(early, { target: { value: 'Kupić chleb żytni' } });
+    await act(async () => answer());
+    expect((await field()).value).toBe('Kupić chleb żytni');
+    await waitFor(() => expect(stored()).toBe('Kupić chleb żytni'));
+  });
+
   it.each([
     { what: 'typed', given: undefined, early: 'Kup mleko', text: 'Wcześniejsza myśl\nKup mleko' },
     {
@@ -451,7 +630,7 @@ describe('quick capture', () => {
       text: 'Wcześniejsza myśl\nhttps://przykład.pl',
     },
   ])('says that an earlier draft stands before what was $what', async ({ given, early, text }) => {
-    window.localStorage.setItem(DRAFT_KEY, 'Wcześniejsza myśl');
+    window.localStorage.setItem(OLD_DRAFT_KEY, 'Wcześniejsza myśl');
     let answer = () => {};
     before['app.bootstrap'] = () => new Promise<void>((resolve) => (answer = resolve));
     open('quick-capture', undefined, given);

@@ -4,9 +4,11 @@
 //! index text's segments, and no panic on any text.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use brulion_canvas::json::{json_number, json_string, parse_json};
 use brulion_canvas::*;
+use brulion_markdown::VaultConfig;
 use brulion_qt::geom::{Point, Rect};
 use proptest::prelude::*;
 
@@ -287,6 +289,24 @@ proptest! {
             let at = node_at_line(&t, s.first_line).expect("a card");
             prop_assert_eq!(at, (s.node_id.clone(), s.edge_id.clone()));
         }
+    }
+
+    /// Whatever a card and a group's label hold, the link of the card after them is read.
+    #[test]
+    fn a_link_is_read_after_any_text(before in text(), any in "\\PC{0,40}", label in text()) {
+        let r = Rect::new(0.0, 0.0, 200.0, 100.0);
+        let mut c = Canvas::default();
+        for (i, t) in [&before, &any].into_iter().enumerate() {
+            c = add_node(c, make_text_node(t, &r, &mut || format!("t{i}")));
+        }
+        let mut group = make_node(GROUP_TYPE, &r, &mut || "g".into());
+        group.label = label;
+        c = add_node(c, group);
+        c = add_node(c, make_file_node("Żółw.md", "", &r, &mut || "plik".into()));
+        let t = index_text(&c);
+        let note = index_note("a.canvas", &Arc::from(t.text.as_str()), &t.segments, &VaultConfig::default());
+        let at = t.segments.last().expect("the file's").first_line;
+        prop_assert!(note.links.iter().any(|l| l.target == "Żółw.md" && l.line == at));
     }
 
     #[test]

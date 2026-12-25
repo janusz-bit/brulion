@@ -347,6 +347,11 @@ fn cleanup_scan_detects_unreferenced_attachments_and_orphan_pages_and_safely_tra
     assert_eq!(trash_list.items.len(), 2);
 }
 
+/// A drawing of Obsidian's plugin.
+const PLUGIN_DRAWING: &[u8] = b"---\nexcalidraw-plugin: parsed\n---\n# Excalidraw Data\n\n%%\n\
+    ## Drawing\n```json\n{\"type\":\"excalidraw\",\"version\":2,\"elements\":[]}\n```\n%%\n";
+
+/// (Encrypted notes: `cleanup_unread.rs`.)
 #[test]
 fn cleanup_scan_never_offers_non_note_files_as_orphans_or_attachments() {
     let fs = MemFs::new();
@@ -364,22 +369,13 @@ fn cleanup_scan_never_offers_non_note_files_as_orphans_or_attachments() {
         None,
     );
     fs.write_file("/vault/Plany/Baza.base", b"views:\n  - type: table\n", None);
-    fs.write_file("/vault/Tajne.mdenc", br#"{"version":"3.0"}"#, None);
     fs.write_file(
         "/vault/Rysunki/Szkic.excalidraw",
         br#"{"type":"excalidraw","version":2,"elements":[]}"#,
         None,
     );
-    fs.write_file(
-        "/vault/Rysunki/Diagram.excalidraw.md",
-        b"---\nexcalidraw-plugin: parsed\n---\n# Drawing\n",
-        None,
-    );
-    fs.write_file(
-        "/vault/Rysunki/NotatkaRysunek.md",
-        b"---\nexcalidraw-plugin: parsed\n---\n# Drawing\n",
-        None,
-    );
+    fs.write_file("/vault/Rysunki/Diagram.excalidraw.md", PLUGIN_DRAWING, None);
+    fs.write_file("/vault/Rysunki/NotatkaRysunek.md", PLUGIN_DRAWING, None);
     fs.write_file(
         "/vault/Sierota.md",
         "# Sierota\n\nIzolowana notatka bez linków.\n".as_bytes(),

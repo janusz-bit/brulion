@@ -51,6 +51,7 @@ mod lifecycle;
 mod methods;
 mod notebook_scope;
 mod obsidian_features;
+mod open_notes;
 mod page_append;
 pub mod paper_pdf;
 mod pdf_text;

@@ -139,7 +139,7 @@ fn attachments_named_in_text(index: &VaultIndex, candidates: &[String]) -> HashS
 }
 
 /// A hidden file, or one in a hidden folder: a segment of its path starts with '.'.
-fn is_hidden(path: &str) -> bool {
+pub(crate) fn is_hidden(path: &str) -> bool {
     path.starts_with('.') || path.contains("/.")
 }
 
@@ -156,6 +156,28 @@ fn is_plugin_folder(path: &str) -> bool {
     }
     let folded = brulion_text::fold_key(first);
     matches!(folded.as_str(), "plugins" | "wtyczki" | "erweiterungen")
+}
+
+/// A note inside the notebook's templates folder or a folder "templates", in any letter case.
+pub fn is_in_templates_folder(path: &str, config: &VaultConfig) -> bool {
+    let configured = paths::normalize(&config.templates_folder);
+    (!configured.is_empty() && is_under_folder_ci(path, &configured))
+        || is_under_folder_ci(path, "templates")
+}
+
+fn is_under_folder_ci(path: &str, folder: &str) -> bool {
+    let folder_segs: Vec<&str> = folder.split('/').filter(|s| !s.is_empty()).collect();
+    if folder_segs.is_empty() {
+        return false;
+    }
+    let path_segs: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+    if path_segs.len() <= folder_segs.len() {
+        return false;
+    }
+    folder_segs
+        .iter()
+        .zip(path_segs.iter())
+        .all(|(a, b)| to_lower(a) == to_lower(b))
 }
 
 /// Still to do: to do, in progress or deferred.

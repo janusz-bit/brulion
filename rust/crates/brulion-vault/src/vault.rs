@@ -197,6 +197,9 @@ pub struct Vault {
     pub(crate) storage_id: String,
     pub(crate) follow_outside_links: bool,
     pub(crate) outside_links_skipped: bool,
+    /// Files on the disk that could not be read when they changed or appeared, so the vault does
+    /// not list them; since the last whole scan.
+    pub(crate) not_opened: BTreeSet<VaultPath>,
     pub(crate) scan_status: VaultScanStatus,
     /// Monotonic ns of the last successful require_storage() check.
     pub(crate) storage_checked: Option<u64>,
@@ -426,6 +429,7 @@ impl Vault {
             storage_id: String::new(),
             follow_outside_links: false,
             outside_links_skipped: false,
+            not_opened: BTreeSet::new(),
             scan_status: VaultScanStatus::default(),
             storage_checked: None,
             is_open: false,
@@ -2072,6 +2076,11 @@ impl Vault {
 
     /// Tracked, non-ignored files (conflict copies included), sorted by path.
     pub fn files(&self) -> Vec<FileStat> {
+        self.files_where(|_| true)
+    }
+
+    /// Those of [`Self::files`] that `is_wanted` takes; the others are not copied.
+    pub fn files_where(&self, is_wanted: impl Fn(&FileStat) -> bool) -> Vec<FileStat> {
         let mut sorted = self.sorted_files.borrow_mut();
         if sorted.is_none() {
             let mut list: Vec<FileStat> = self
@@ -2083,7 +2092,57 @@ impl Vault {
             crate::types::sort_by_path(&mut list);
             *sorted = Some(list);
         }
-        sorted.clone().unwrap_or_default()
+        let list = sorted.iter().flatten();
+        list.filter(|stat| is_wanted(stat)).cloned().collect()
+    }
+
+    /// The files right in `folder` as they are on the disk now, listed by a scan or not, that
+    /// `is_wanted` takes by their vault path. The folder is found under every name on the disk that
+    /// differs from `folder` in letter case and Unicode form alone, as a sync between devices may
+    /// change both. Like a scan it goes into no linked folder the vault does not follow, and a link
+    /// to a file is none of its files.
+    pub fn files_on_disk(&self, folder: &str, is_wanted: impl Fn(&str) -> bool) -> Vec<VaultPath> {
+        let name_key =
+            |name: &str| brulion_util::unicode::case_fold(&brulion_util::unicode::nfc(name));
+        // (Paths as the disk spells them, below the root: the vault's own are normalized.)
+        let entries = |parent: &str| -> Vec<(String, String)> {
+            let names = self.fs.read_dir(&self.abs_of_disk_rel(parent));
+            names
+                .unwrap_or_default()
+                .into_iter()
+                .map(|name| match parent {
+                    "" => (name.clone(), name),
+                    _ => (format!("{parent}/{name}"), name),
+                })
+                .collect()
+        };
+        let is_own_folder = |parent: &str, rel: &str| {
+            let abs = self.abs_of_disk_rel(rel);
+            let meta = self.fs.metadata(&abs);
+            meta.is_some_and(|m| m.is_dir() && (!m.is_symlink || self.follows_link(&abs, parent)))
+        };
+        let mut folders = vec![String::new()];
+        for segment in folder.split('/').filter(|s| !s.is_empty()) {
+            let wanted = name_key(segment);
+            let below = |parent: &String| -> Vec<String> {
+                entries(parent)
+                    .into_iter()
+                    .filter(|(rel, name)| name_key(name) == wanted && is_own_folder(parent, rel))
+                    .map(|(rel, _)| rel)
+                    .collect()
+            };
+            folders = folders.iter().flat_map(below).collect();
+        }
+        let files = folders.iter().flat_map(|folder| entries(folder));
+        files
+            .map(|(rel, _)| (paths::normalize(&rel), rel))
+            .filter(|(path, _)| is_wanted(path))
+            .filter(|(_, rel)| {
+                let meta = self.fs.metadata(&self.abs_of_disk_rel(rel));
+                meta.is_some_and(|m| m.is_file() && !m.is_symlink)
+            })
+            .map(|(path, _)| path)
+            .collect()
     }
 
     /// The notebook's own data files inside `.brulion/` ([`crate::config::is_notebook_data_file`]:
@@ -2517,6 +2576,19 @@ impl Vault {
         source: ChangeSource,
     ) -> WriteOutcome {
         let same = |there: Option<&[u8]>| there.is_some_and(|b| util::decode_utf8(b) == expected);
+        self.write_if(raw_path, content.as_bytes(), true, &same, source)
+    }
+
+    /// [`Self::write_text_if_unchanged`] over a file whose very bytes are known, encrypted ones
+    /// among them, or that is no text file by its name: a file that is gone is a change, too.
+    pub fn write_text_over(
+        &mut self,
+        raw_path: &str,
+        content: &str,
+        read: &[u8],
+        source: ChangeSource,
+    ) -> WriteOutcome {
+        let same = |there: Option<&[u8]>| there == Some(read);
         self.write_if(raw_path, content.as_bytes(), true, &same, source)
     }
 

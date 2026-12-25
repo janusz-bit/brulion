@@ -853,17 +853,36 @@ impl AppBackend {
         self.shell.is_extension_enabled(id)
     }
 
-    /// Quick-captures `text` into today's journal, recording our own-write echo and returning
-    /// the [`QuickCaptureResult`] along with drained [`ShellEvent`]s.
+    /// Quick-captures `text` into today's journal, recording our own-write echo. The
+    /// [`ShellEvent`]s that wait are for the windows, also when the capture was refused: it may have
+    /// found the time of the encrypted notes over.
     pub fn quick_capture(
         &mut self,
         text: &str,
-    ) -> Result<(QuickCaptureResult, Vec<ShellEvent>), RpcError> {
-        let res = self.shell.quick_capture(text)?;
-        self.record_own_write_with_ancestors(&res.path);
-        self.record_own_write(".brulion", true);
-        self.tell_own_change(&res.path);
-        Ok((res, self.drain_events()))
+    ) -> (Result<QuickCaptureResult, RpcError>, Vec<ShellEvent>) {
+        let done = self.shell.quick_capture(text);
+        if let Ok(res) = &done {
+            self.record_own_write_with_ancestors(&res.path);
+            self.record_own_write(".brulion", true);
+            self.tell_own_change(&res.path);
+        }
+        (done, self.drain_events())
+    }
+
+    /// [`AppShell::change_encrypted_note`], recording our own-write echo; the [`ShellEvent`]s that
+    /// wait are for the windows, also when the note is locked.
+    pub fn change_encrypted_note(
+        &mut self,
+        vault_root: &str,
+        path: &str,
+        change: impl FnMut(&str) -> Result<String, RpcError>,
+    ) -> (Result<(), RpcError>, Vec<ShellEvent>) {
+        let done = self.shell.change_encrypted_note(vault_root, path, change);
+        if done.is_ok() {
+            self.record_own_write_with_ancestors(path);
+            self.record_own_write(".brulion", true);
+        }
+        (done, self.drain_events())
     }
 
     /// Resolves an `open` reference (`ref`, optional `line`, `block_id`, `heading`) against the
@@ -2398,7 +2417,8 @@ mod tests {
             told.lock().unwrap().as_slice(),
             [ShellEvent::EncryptionLocked {
                 page_id: None,
-                time_over: false
+                time_over: false,
+                by_hand: true,
             }]
         ));
         let queued = backend.drain_events();
@@ -2407,6 +2427,30 @@ mod tests {
                 .iter()
                 .any(|e| matches!(e, ShellEvent::EncryptionLocked { .. })),
             "told once: {queued:?}"
+        );
+    }
+
+    /// The remote control's capture hands out what waits for the windows also when it is refused:
+    /// it may be the one that found the encrypted notes' time over.
+    #[test]
+    fn a_refused_capture_still_tells_the_windows() {
+        let tmp = tempfile::tempdir().unwrap();
+        fs::write(tmp.path().join("Sejf.md"), "- Zażółć gęślą jaźń\n").unwrap();
+        let mut backend = AppBackend::new();
+        let open = json!({ "path": tmp.path().to_string_lossy() });
+        backend.dispatch("vault.open", open).unwrap();
+        backend.drain_events();
+        let encrypt = json!({ "pageId": "Sejf.md", "password": "Źdźbło trawy" });
+        backend.dispatch("encryption.encryptNote", encrypt).unwrap();
+
+        let (refused, events) = backend.quick_capture("   ");
+
+        assert_eq!(refused.unwrap_err().code, "invalid_params");
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, ShellEvent::VaultChanged { .. })),
+            "{events:?}"
         );
     }
 
@@ -3557,7 +3601,8 @@ mod tests {
             call(
                 &mut backend,
                 "cleanup.trash",
-                json!({ "paths": [&orphan_page.id] }),
+                // (The notebook has an encrypted note by now, whose links nobody can read.)
+                json!({ "paths": [&orphan_page.id], "evenIfUncertain": true }),
             )
             .result
             .unwrap(),

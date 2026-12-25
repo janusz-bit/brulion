@@ -1703,7 +1703,7 @@ mod tests {
         assert_eq!(news.saved, ["Żółw.md"]);
 
         // A capture is no page saved in the editor.
-        let (captured, _) = shell.backend.quick_capture("Zażółć gęślą jaźń").unwrap();
+        let captured = shell.backend.quick_capture("Zażółć gęślą jaźń").0.unwrap();
         let news = shell.feed.told();
         assert_eq!(named(&news), [(captured.path.as_str(), Origin::App)]);
         assert!(news.saved.is_empty());

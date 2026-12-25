@@ -912,6 +912,12 @@ What protects what (docs/UI.md "Encrypted notes", "App lock"; docs/SYNTAX.md §1
   the platform knows how (Android 13+'s `EXTRA_IS_SENSITIVE`, KDE's `x-kde-passwordManagerHint`,
   Windows' clipboard-history exclusion) — the copy itself is plain text, as the dialog says. The
   decrypted text's field asks the keyboard for no predictions (`Qt.ImhNoPredictiveText`).
+* **A day's encrypted page is the day.** `brulion_notebook::day_note` answers `Plain(path)` or
+  `Encrypted(path)`, so no writer of a day (quick capture, tasks, the gym, widgets, addresses, the
+  command line, extensions) gets a path for plain text while the day's page is encrypted. The app
+  adds to an unlocked page through `OpenNotes` (`brulion-app-shell`), encrypted as the editor saves
+  it; everyone else, and the app while the page is locked, refuses and says so (docs/TAURI.md "A day
+  whose page is encrypted").
 * **Text that was plain before.** "Encrypt selection" / "Encrypt page" cannot reach copies made
   before: earlier backups, other devices' histories, a sync server's versions, the sync's merge
   base (until the next sync). "Encrypt page" writes the encrypted JSON over the page in place (never

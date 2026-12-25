@@ -6,12 +6,13 @@
 //! - Persistent interactive SVG drawings & Excalidraw import (`drawing.*` via `brulion-drawing`)
 
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fmt;
 use std::io::Read as _;
 
 use brulion_comments::{Comment, CommentStore, comment_file};
 use brulion_dates::{Now, Weekday, clock_time, format_human, iso_date, parse_natural_date};
+use brulion_drawing::backdrop::backdrop_index;
 use brulion_drawing::drawingfile::{
     DrawingFile, FileFormat, new_drawing_file, read_drawing_file, write_copy, write_into_file,
 };
@@ -28,7 +29,8 @@ use brulion_drawing::model::{
 };
 use brulion_drawing::palette::FALLBACK_INK;
 use brulion_drawing::stroke::{StrokePoint, outline_options, outline_to_svg_path, stroke_outline};
-use brulion_drawing::svgwrite::{picture_rect, safe_color};
+use brulion_drawing::svgcost::is_drawn_in_time;
+use brulion_drawing::svgwrite::{picture_rect, safe_color, safe_data_url};
 use brulion_extensions::appapi::ThemeLayer;
 use brulion_extensions::themepage::{
     ThemeIssue, ThemeIssueKind, is_theme_page, parse_theme_page, theme_description,
@@ -1146,12 +1148,18 @@ impl DrawingBases {
 /// `.excalidraw.md`) into an editable [`DrawingSceneDto`].
 pub(crate) fn read_drawing_scene(
     vault: &mut Vault,
+    index: &VaultIndex,
     bases: &mut DrawingBases,
     params: &DrawingReadParams,
 ) -> Result<DrawingSceneDto, RpcError> {
     let path = validate_readable_drawing_path(&params.path)?;
-    let (bytes, parsed) = read_drawing_at(vault, &path)?
+    let (bytes, mut parsed) = read_drawing_at(vault, &path)?
         .ok_or_else(|| RpcError::not_found(format!("Drawing not found: {path}")))?;
+    if parsed.format == FileFormat::ExcalidrawMarkdown {
+        // (One that does not fit has a frame on the board, and the rest is shown.)
+        let files = [(path.as_str(), &bytes[..])];
+        take_linked_pictures(vault, index, &files, &mut parsed.drawing, 0);
+    }
     let hash = bases.keep(DrawingPlace::new(vault, &path), bytes, HashMap::new());
     Ok(drawing_to_scene_dto(path, &parsed.drawing, hash))
 }
@@ -1248,14 +1256,14 @@ fn drawing_format(path: &str) -> FileFormat {
 /// The pictures of `drawing` that the plugin files it comes from (`made_from`: each one's path and
 /// bytes) have in files of their own ("## Embedded Files"), put into it: a file of another format has
 /// no place for the links. One that is no picture, or not in the notebook, stays the empty frame it
-/// is in the plugin file.
+/// is in the plugin file. Answers whether all fitted: one too large for the room left is left out.
 fn take_linked_pictures(
     vault: &mut Vault,
     index: &VaultIndex,
     made_from: &[(&str, &[u8])],
     drawing: &mut Drawing,
     now_ms: i64,
-) -> Result<(), RpcError> {
+) -> bool {
     let shown: HashSet<String> = drawing
         .strokes
         .iter()
@@ -1263,6 +1271,7 @@ fn take_linked_pictures(
         .chain(drawing.foreign.iter().map(|v| v.get("fileId").to_qstring()))
         .collect();
     let mut room = MAX_DRAWING_BYTES;
+    let mut all_fitted = true;
     let links = made_from
         .iter()
         .flat_map(|&(path, bytes)| embedded_files(bytes).into_iter().map(move |l| (path, l)));
@@ -1279,9 +1288,11 @@ fn take_linked_pictures(
         }
         // (Of all together: many links can name one large picture.)
         let size = vault.stat(&picture).map_or(0, |s| s.size);
-        room = room
-            .checked_sub(u64::try_from(size).unwrap_or(0))
-            .ok_or_else(drawing_too_large)?;
+        let Some(left) = room.checked_sub(u64::try_from(size).unwrap_or(0)) else {
+            all_fitted = false;
+            continue;
+        };
+        room = left;
         let data = vault.read_binary(&picture);
         let entry = data.and_then(|data| embedded_file_entry(&linked.file_id, &data));
         if let Some(mut entry) = entry {
@@ -1291,7 +1302,7 @@ fn take_linked_pictures(
             drawing.files.insert(linked.file_id, entry);
         }
     }
-    Ok(())
+    all_fitted
 }
 
 /// Whether the file at `path` starts as a picture that a drawing can show.
@@ -1530,7 +1541,9 @@ pub(crate) fn save_drawing_scene(
                 .iter()
                 .map(|v| (v.place.path.as_str(), &v.bytes[..]))
                 .collect();
-            take_linked_pictures(vault, index, &files, &mut drawing, now_ms)?;
+            if !take_linked_pictures(vault, index, &files, &mut drawing, now_ms) {
+                return Err(drawing_too_large());
+            }
         }
         let bytes = drawing_file(&target_path, &drawing, made_from, there.is_some(), now_ms)?;
         let erased = made_from.map(|from| bases.erased(&place, from, &drawing));
@@ -1592,7 +1605,9 @@ pub fn import_excalidraw_drawing(
 
     if parsed.format == FileFormat::ExcalidrawMarkdown {
         let files = [(source_path.as_str(), &bytes[..])];
-        take_linked_pictures(vault, index, &files, &mut parsed.drawing, now_ms)?;
+        if !take_linked_pictures(vault, index, &files, &mut parsed.drawing, now_ms) {
+            return Err(drawing_too_large());
+        }
     }
 
     let default_name = drawing_display_name(&source_path);
@@ -1670,8 +1685,23 @@ fn drawing_to_scene_dto(path: String, drawing: &Drawing, hash: String) -> Drawin
         backdrop_path,
         backdrop_page,
         backdrop_opacity,
+        pictures: pictures_shown(drawing),
+        on_slide: backdrop_index(drawing).is_some(),
         hash,
     }
+}
+
+/// The pictures of the drawing's elements that can be shown, by `file_id`. (Nothing but a picture's
+/// data: an address in a note's drawing would be asked for as soon as it is looked at. And no SVG of
+/// a few lines that is millions of shapes: the window would stand still with it.)
+fn pictures_shown(drawing: &Drawing) -> BTreeMap<String, String> {
+    // Each once: thousands of elements can show one large picture.
+    let shown: HashSet<&str> = drawing.strokes.iter().map(|s| s.file_id.as_str()).collect();
+    shown
+        .into_iter()
+        .map(|id| (id.to_owned(), safe_data_url(&drawing.files, id)))
+        .filter(|(_, url)| !url.is_empty() && is_drawn_in_time(url))
+        .collect()
 }
 
 fn paper_pattern(drawing: &Drawing) -> Option<String> {
@@ -1755,6 +1785,7 @@ fn element_to_dto(el: &Element, idx: usize) -> Option<DrawingElementDto> {
     let group_id = el.group_ids.first().cloned();
     let group_ids = el.group_ids.clone();
     let highlighter = (el.tool == Tool::Highlighter).then_some(true);
+    let locked = el.locked.then_some(true);
     let roundness = (el.roundness != 0).then_some(el.roundness);
 
     match el.r#type {
@@ -1792,6 +1823,9 @@ fn element_to_dto(el: &Element, idx: usize) -> Option<DrawingElementDto> {
                 start_arrowhead: None,
                 end_arrowhead: None,
                 file_id: None,
+                flip_x: None,
+                flip_y: None,
+                locked,
                 roundness,
             })
         }
@@ -1822,6 +1856,9 @@ fn element_to_dto(el: &Element, idx: usize) -> Option<DrawingElementDto> {
             start_arrowhead: None,
             end_arrowhead: None,
             file_id: None,
+            flip_x: None,
+            flip_y: None,
+            locked,
             roundness,
         }),
         ElementType::Ellipse => Some(DrawingElementDto {
@@ -1847,6 +1884,9 @@ fn element_to_dto(el: &Element, idx: usize) -> Option<DrawingElementDto> {
             start_arrowhead: None,
             end_arrowhead: None,
             file_id: None,
+            flip_x: None,
+            flip_y: None,
+            locked,
             roundness,
         }),
         ElementType::Line | ElementType::Arrow => {
@@ -1900,6 +1940,9 @@ fn element_to_dto(el: &Element, idx: usize) -> Option<DrawingElementDto> {
                 start_arrowhead: arrowhead_to_option(el.start_arrowhead),
                 end_arrowhead: arrowhead_to_option(el.end_arrowhead),
                 file_id: None,
+                flip_x: None,
+                flip_y: None,
+                locked,
                 roundness,
             })
         }
@@ -1926,6 +1969,9 @@ fn element_to_dto(el: &Element, idx: usize) -> Option<DrawingElementDto> {
             start_arrowhead: None,
             end_arrowhead: None,
             file_id: None,
+            flip_x: None,
+            flip_y: None,
+            locked,
             roundness,
         }),
         ElementType::Image => Some(DrawingElementDto {
@@ -1951,6 +1997,9 @@ fn element_to_dto(el: &Element, idx: usize) -> Option<DrawingElementDto> {
             start_arrowhead: None,
             end_arrowhead: None,
             file_id: (!el.file_id.is_empty()).then(|| el.file_id.clone()),
+            flip_x: el.flip_x.then_some(true),
+            flip_y: el.flip_y.then_some(true),
+            locked,
             roundness,
         }),
     }
@@ -2183,8 +2232,6 @@ fn with_changes(prev: &Element, was: &DrawingElementDto, dto: &DrawingElementDto
         stroke_style,
         angle,
         tool,
-        simulate_pressure,
-        points,
         r#box.x,
         r#box.y,
         r#box.w,
@@ -2192,6 +2239,10 @@ fn with_changes(prev: &Element, was: &DrawingElementDto, dto: &DrawingElementDto
         text,
         original_text,
     );
+    // (Whoever sends the points as they were may leave their pressures out.)
+    if new.points != old.points {
+        take!(points, simulate_pressure);
+    }
     el
 }
 
@@ -2234,10 +2285,15 @@ fn element_of(dto: &DrawingElementDto) -> Element {
             .map(str::to_string)
             .collect()
     };
+    // A pen's stroke is drawn about six times as thick as its width says (`outline_options`).
+    let thinnest = match dto.kind {
+        DrawingElementKind::Freedraw => 0.05,
+        _ => 0.5,
+    };
     let mut el = Element {
         color: safe_color(&dto.stroke_color, FALLBACK_INK),
         fill,
-        width: exact(finite_or(dto.stroke_width, 2.0).clamp(0.5, 48.0)),
+        width: exact(finite_or(dto.stroke_width, 2.0).clamp(thinnest, 48.0)),
         opacity: dto.opacity.unwrap_or(100).clamp(5, 100),
         stroke_style: match dto.stroke_dash.as_deref() {
             Some("dashed") => StrokeStyle::Dashed,
@@ -2251,6 +2307,7 @@ fn element_of(dto: &DrawingElementDto) -> Element {
             trimmed(&mut dto.group_ids.iter())
         },
         roundness: dto.roundness.unwrap_or(0).clamp(0, 3),
+        locked: dto.locked.unwrap_or(false),
         ..Element::default()
     };
     match dto.kind {
@@ -2259,10 +2316,8 @@ fn element_of(dto: &DrawingElementDto) -> Element {
             if dto.highlighter.unwrap_or(false) {
                 el.tool = Tool::Highlighter;
             }
-            el.simulate_pressure = !dto
-                .points
-                .iter()
-                .any(|p| p.pressure.is_some_and(|v| (v - 0.5).abs() > 0.01));
+            // Excalidraw makes up the pressure of a stroke that has none, and draws it thick and thin.
+            el.simulate_pressure = dto.points.iter().all(|p| p.pressure.is_none());
             el.points = dto
                 .points
                 .iter()
@@ -2324,6 +2379,8 @@ fn element_of(dto: &DrawingElementDto) -> Element {
                 .unwrap_or_default()
                 .trim()
                 .to_string();
+            el.flip_x = dto.flip_x.unwrap_or(false);
+            el.flip_y = dto.flip_y.unwrap_or(false);
             el.r#box = boxed(1.0, 1.0);
         }
     }
@@ -2566,6 +2623,9 @@ mod tests {
             start_arrowhead: None,
             end_arrowhead: None,
             file_id: None,
+            flip_x: None,
+            flip_y: None,
+            locked: None,
             roundness: None,
         }
     }
@@ -2610,6 +2670,9 @@ mod tests {
             start_arrowhead: None,
             end_arrowhead: None,
             file_id: None,
+            flip_x: None,
+            flip_y: None,
+            locked: None,
             roundness: None,
         }
     }
@@ -2672,6 +2735,7 @@ mod tests {
         );
         let loaded_opaque = read_drawing_scene(
             &mut vault,
+            &index,
             &mut DrawingBases::default(),
             &DrawingReadParams {
                 path: saved_opaque.path,
@@ -2728,6 +2792,7 @@ mod tests {
         );
         let loaded_half = read_drawing_scene(
             &mut vault,
+            &index,
             &mut DrawingBases::default(),
             &DrawingReadParams {
                 path: saved_half.path,
@@ -2943,6 +3008,7 @@ mod tests {
         let path = "assets/Żółw.svg".to_owned();
         let read = read_drawing_scene(
             &mut vault,
+            &index,
             &mut DrawingBases::default(),
             &DrawingReadParams { path },
         )
