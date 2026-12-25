@@ -605,6 +605,10 @@ interface BlockSync {
   since: number;
 }
 
+/** The line that closes `text` when it is an opening line of code and nothing else; `null` otherwise. */
+const loneFence = (text: string): string | null =>
+  (/^(`{3,})[^`\n]*$/.exec(text) ?? /^(~{3,})[^\n]*$/.exec(text))?.[1] ?? null;
+
 /** A block's text on its way to the note. */
 interface BlockSave {
   text: string;
@@ -2693,6 +2697,36 @@ export function BlockOutliner({
     },
     [visibleEntries],
   );
+
+  /**
+   * A block left while it is only an opening line of code ("```js", no Enter) gets the closing one:
+   * the note read again would take the blocks below into the code. (Code of a list item ends with it.)
+   */
+  const closeLoneFence = (blockId: string) => {
+    const closed = inTurn(async () => {
+      const at = texts.page.blocks.findIndex((b) => b.id === blockId);
+      const block = texts.page.blocks[at];
+      if (!block || block.isTask || block.listMarker || at === texts.page.blocks.length - 1) return;
+      const fence = loneFence(block.text);
+      // (It may be edited again, or have a text on its way.)
+      if (!fence || editedBlockRef.current === blockId || texts.saves.has(blockId)) return;
+      const { text } = block;
+      await askShell(pageId, { type: 'updateBlock', blockId, text: `${text}\n${fence}`, baseText: text });
+    });
+    runSafely(closed);
+  };
+  const closeLoneFenceRef = useRef(closeLoneFence);
+  closeLoneFenceRef.current = closeLoneFence;
+  const editedBlockRef = useRef(focusedBlockId);
+  useEffect(() => {
+    editedBlockRef.current = focusedBlockId;
+    if (focusedBlockId === null) return undefined;
+    const close = closeLoneFenceRef.current;
+    return () => {
+      editedBlockRef.current = null;
+      close(focusedBlockId);
+    };
+  }, [focusedBlockId, pageId, visit]);
 
   const handleBlurBlock = useCallback(
     (blockId: string) => {

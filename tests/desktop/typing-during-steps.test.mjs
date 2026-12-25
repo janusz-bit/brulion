@@ -229,3 +229,22 @@ test('a paste over a selection made right after Enter leaves the text above alon
   await fileBecomes(app, 'Wklejone', ['- kota', '- SCHOWEK', ...rest], 'the paste is in the new block');
   await app.assertNoJsErrors();
 });
+
+test('a paragraph left with an opening line of code alone takes nothing of the note into the code', async () => {
+  const app = await session.app();
+  const rest = ['Drugi akapit z żółcią.', '', '- raz', '- dwa', '', 'Ostatni akapit.'];
+  await openNote(app, 'Otwarty kod', ['Pierwszy akapit.', '', ...rest], 'Pierwszy akapit.');
+  await app.key('Return, `, `, `, j, s');
+  await caretIn(app, '```js');
+  await app.openBlock({ text: 'Ostatni akapit.', exact: true });
+  const lines = ['Pierwszy akapit.', '', '```js', '```', '', ...rest];
+  await fileBecomes(app, 'Otwarty kod', lines, 'the code is closed');
+  // Read again, the paragraphs and the items are blocks of their own.
+  await app.key('Escape');
+  await app.writeNote('Otwarty kod.md', `${lines.join('\n')}\n\nZ zewnątrz.\n`);
+  await until(() => app.exists({ text: 'Z zewnątrz.', exact: true }), 'the note is read again');
+  for (const text of ['Drugi akapit z żółcią.', 'dwa', 'Ostatni akapit.']) {
+    assert.ok(await app.exists({ text, exact: true }), text);
+  }
+  await app.assertNoJsErrors();
+});

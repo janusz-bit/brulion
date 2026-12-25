@@ -561,6 +561,70 @@ it('a row whose text was refused has it before the next letter', async () => {
   expect((await shell.note()).join(' ')).toContain('dwa');
 });
 
+describe('a block left with an opening line of code alone', () => {
+  /** Three paragraphs: code of a list item ends with that. */
+  const openParagraphs = async () => {
+    const opened = await openOutliner([], ['beta']);
+    opened.shell.holds = () => false;
+    await showPage(NEXT_PAGE);
+    await opened.shell.base.call('page.write', { pageId: PAGE, content: 'ala\n\nx\n\nkota\n' });
+    await showPage(PAGE);
+    opened.shell.holds = () => true;
+    return opened;
+  };
+
+  it.each([
+    ['```js', 'a click', '```js\n```'],
+    ['~~~~ ż', 'an arrow', '~~~~ ż\n~~~~'],
+    ['```', 'another page', '```\n```'],
+    ['```js', 'Home before the click', '```js\n```'],
+    ['a ```js', 'a click', 'a ```js'],
+  ])('gets the closing one ("%s", left by %s)', async (typed, how, text) => {
+    const { shell } = await openParagraphs();
+    openBlock(1);
+    press('Backspace');
+    type(typed);
+    if (how.startsWith('Home')) act(() => void saveOpenFields());
+    if (how === 'an arrow') press('ArrowDown');
+    else if (how === 'another page') await showPage(NEXT_PAGE);
+    else openBlock(2);
+    await shell.settle();
+    expect(await shell.note()).toEqual(['ala', text, 'kota']);
+    expect(isKeptBeside()).toBe(false);
+  });
+
+  it('gets none in a list, whose item ends it', async () => {
+    const { shell } = await openOutliner(['ala', 'x', 'kota']);
+    openBlock(1);
+    press('Backspace');
+    type('```js');
+    openBlock(2);
+    await shell.settle();
+    expect(await shell.note()).toEqual(['ala', '```js', 'kota']);
+  });
+
+  it('gets none while it is edited, nor when it is the last one', async () => {
+    const { shell } = await openParagraphs();
+    openBlock(1);
+    press('Backspace');
+    type('```js');
+    act(() => void saveOpenFields());
+    await shell.settle();
+    expect(await shell.note()).toEqual(['ala', '```js', 'kota']);
+    openBlock(2);
+    openBlock(1);
+    type('x');
+    await shell.settle();
+    await leave(shell);
+    expect(await shell.note()).toEqual(['ala', '```jsx\n```', 'kota']);
+    openBlock(2);
+    for (let i = 0; i < 4; i += 1) press('Backspace');
+    type('```');
+    await leave(shell);
+    expect(await shell.note()).toEqual(['ala', '```jsx\n```', '```']);
+  });
+});
+
 it('a text sent with a Tab is known as not saved when the shell answers no more', async () => {
   const { shell, unmount } = await openOutliner(['ala', 'ma']);
   openBlock(1);
