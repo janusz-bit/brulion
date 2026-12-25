@@ -99,6 +99,8 @@ export interface DrawingDraft {
   pan: { x: number; y: number };
   /** The pictures the drawing shows, by their file ids, as its file had them. */
   pictures?: Record<string, string>;
+  /** The drawing was made on a slide, as its file says. */
+  onSlide?: boolean;
   /** What the work is compared with to tell whether it is unsaved. */
   baseline: DrawingBaselineSnapshot;
   /** The file the baseline came from or went to (`null` before any read or save), and the
@@ -833,6 +835,19 @@ export function isDrawingWorkDirty(
 export function getDrawingDraft(draftId: string | null | undefined): DrawingDraft | null {
   const draft = draftId ? drawingDrafts.get(draftId) : undefined;
   return draft && !draft.hidden ? draft : null;
+}
+
+/** How many sketches each notebook's sketch board has begun. */
+const sketchNumbers = new Map<string, number>();
+
+/** Which sketch the draft is of: a save of one is no save of the next (`beginNextSketch`). */
+export function sketchNumber(draftId: string): number {
+  return sketchNumbers.get(draftId) ?? 0;
+}
+
+/** From now on the draft is of another sketch, which has no file yet. */
+export function beginNextSketch(draftId: string): void {
+  sketchNumbers.set(draftId, sketchNumber(draftId) + 1);
 }
 
 /** Whether the draft is there, hidden or not. */

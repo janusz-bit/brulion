@@ -293,7 +293,7 @@ describe('A drawing made on a slide', () => {
       element('slajd', 'image', slide),
       element('a', 'rect', { x: 100, y: 100 }),
       element('b', 'rect', { x: 300, y: 300 }),
-    ]);
+    ], undefined, { onSlide: true });
     const ids = () =>
       [...screen.getByTestId('drawing-svg-canvas').querySelectorAll('[data-element-id]')].map((el) =>
         el.getAttribute('data-element-id'),
@@ -326,10 +326,19 @@ describe('A backdrop', () => {
       return href;
     };
     expect(await show('assets/mapa.png')).toContain('mapa.png');
-    for (const address of ['https://example.org/a.png', '//example.org/a.png', 'data:image/png;base64,AA']) {
+    for (const address of ['https://example.org/a.png', '\u00a0 https://example.org/a.png', '//example.org/a.png', 'data:image/png;base64,AA']) {
       expect(await show(address), address).toBeUndefined();
     }
     vi.unstubAllGlobals();
+  });
+});
+
+describe('A locked picture that is no slide', () => {
+  it('is on a dark sheet as the drawing is', async () => {
+    const photo = { fileId: 'f1', locked: true };
+    await open([element('foto', 'image', photo), element('a', 'rect', { strokeColor: '#1e1e1e' })]);
+    fireEvent.click(screen.getByTestId('drawing-dark-backing-toggle'));
+    expect(shown('a')).toHaveAttribute('stroke', '#d3d3d3');
   });
 });
 

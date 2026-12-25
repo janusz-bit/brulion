@@ -119,7 +119,6 @@ import { useGesture, useGesturePointer, type GestureEnd } from '@/views/m10a/ink
 import type { Box } from '@/views/m10a/ink/selectionBarPlace';
 import {
   inkOf,
-  isDarkSheet,
   LINE_HEIGHT,
   movedOutline,
   seenOn,
@@ -691,6 +690,8 @@ export function DrawingBoardModal() {
   const [baseline, setBaseline] = useState<DrawingBaselineSnapshot>(blankBaseline);
   // The drawing's pictures by their file ids. They stay in its file whatever the board does.
   const [pictures, setPictures] = useState(NO_PICTURES);
+  // It was made on a slide, which is locked at its bottom.
+  const [onSlide, setOnSlide] = useState(false);
   const [diskPath, setDiskPath] = useState<string | null>(null);
   const [diskBaseline, setDiskBaseline] = useState<DrawingBaselineSnapshot | null>(null);
   const [diskHash, setDiskHash] = useState<string | null>(null);
@@ -952,6 +953,7 @@ export function DrawingBoardModal() {
       setPan(draft.pan);
       setBaseline(draft.baseline);
       setPictures(draft.pictures ?? NO_PICTURES);
+      setOnSlide(Boolean(draft.onSlide));
       setDiskPath(draft.diskPath);
       setDiskBaseline(draft.diskBaseline);
       setDiskHash(draft.diskHash);
@@ -989,6 +991,7 @@ export function DrawingBoardModal() {
     setPan({ x: 0, y: 0 });
     setBaseline(blankBaseline());
     setPictures(NO_PICTURES);
+    setOnSlide(false);
     setDiskPath(path);
     setDiskBaseline(null);
     setDiskHash(null);
@@ -1019,6 +1022,7 @@ export function DrawingBoardModal() {
       );
       setBaseline(loaded);
       setPictures(scene.pictures ?? NO_PICTURES);
+      setOnSlide(Boolean(scene.onSlide));
       setDiskBaseline(loaded);
       setDiskHash(scene.hash);
     };
@@ -1102,6 +1106,7 @@ export function DrawingBoardModal() {
       pan,
       baseline,
       pictures,
+      onSlide,
       diskPath,
       diskBaseline,
       diskHash,
@@ -1134,6 +1139,7 @@ export function DrawingBoardModal() {
     pan,
     baseline,
     pictures,
+    onSlide,
     diskPath,
     diskBaseline,
     diskHash,
@@ -1145,7 +1151,7 @@ export function DrawingBoardModal() {
     if (!backdrop || backdrop.kind !== 'image' || backdrop.url) return;
     const path = backdrop.path;
     // (Whoever wrote the drawing would learn from an address when it is looked at.)
-    if (/^[a-z][a-z\d+.-]+:|^[\\/]{2}/i.test(path)) return;
+    if (/^[a-z][a-z\d+.-]+:|^[\\/]{2}/i.test(path.trim())) return;
     const hit = findVaultAttachment(path, attachments);
     const url = hit
       ? resolveNoteAssetUrl(hit.path, vaultPath, attachments)
@@ -1180,7 +1186,8 @@ export function DrawingBoardModal() {
   }, [backdrop?.path, backdrop?.page, backdrop?.kind]);
 
   const view: Box = { ...pan, width: width / zoom, height: height / zoom };
-  const sheetIsDark = isDarkSheet(darkBacking, elements);
+  // (A slide keeps its own colours, and so does the ink on it, as in the picture a note shows.)
+  const sheetIsDark = darkBacking && !onSlide;
   const viewBoxStr = viewBoxOf(view);
   const sheet = coverOf(view);
 
@@ -1202,12 +1209,13 @@ export function DrawingBoardModal() {
 
   const handleStyleChange = (patch: Partial<InkStyle>, goesOn = false) => {
     setStyle((prev) => ({ ...prev, ...patch }));
-    if (selectedIds.length === 0 || gesturePointer.isOn) return;
+    if (selectedIds.length === 0 || gesturePointer.isOn) return false;
     const next = elements.map((el) =>
       selectedIds.includes(el.id) ? { ...el, ...inkOf(patch, el, dark) } : el,
     );
     if (goesOn) replaceCurrentElements(next);
     else pushElements(next);
+    return true;
   };
 
   const handleEraseElement = (id: string) => {

@@ -38,12 +38,14 @@ import {
   type DrawingSaveEnd,
 } from '@/shell/drawingSaves';
 import {
+  beginNextSketch,
   deleteDrawingDraft,
   drawingBackdropKey,
   getDrawingDraft,
   isDrawingWorkDirty,
   putDrawingDraft,
   sketchDraftId,
+  sketchNumber,
   targetAfterSave,
   type DrawingBaselineSnapshot,
 } from '@/shell/sessionDrafts';
@@ -222,6 +224,8 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
   const svgRef = useRef<SVGSVGElement>(null);
 
   const elements = history[historyIdx] ?? NO_ELEMENTS;
+  // The step that "Clear" made.
+  const clearedRef = useRef<DrawingElementDto[] | null>(null);
 
   // A sketch without a stroke is none: it cannot be saved, and nobody asks about it.
   const isUnsaved =
@@ -289,18 +293,20 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
       const move = moveRef.current;
       if (!gesturePointer.drop() || !work) return;
       const isDrawn = drawn && !isPressAlone(drawn, LEAST_SHAPE);
+      if (isDrawn && work.history[work.historyIndex] === clearedRef.current) {
+        beginNextSketch(draftId);
+        Object.assign(work, {
+          activeDrawingPath: null,
+          diskPath: null,
+          diskHash: null,
+          filePath: sketchPath(work.format, '', null),
+          baseline: sketchBaseline([], 'blank', DEFAULT_PAPER_SPACING, null),
+        });
+      }
       keepGestureInDraft(work, isDrawn ? finishedStroke(drawn) : null, move);
     },
-    [draftNow, gesturePointer],
+    [draftId, draftNow, gesturePointer],
   );
-
-  // Cleared while the sketch before was on its way into its file.
-  const isNextRef = useRef(false);
-  const beginNext = useCallback(() => {
-    setSavedFile(null);
-    setBaseline(sketchBaseline([], 'blank', DEFAULT_PAPER_SPACING, null));
-    setTarget(({ format }) => ({ format, filePath: sketchPath(format, '', null) }));
-  }, []);
 
   // How a save ended, also one begun before the view was left and opened again.
   useEffect(
@@ -312,17 +318,12 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
           return true;
         }
         const { saved } = end;
-        if (isNextRef.current) {
-          isNextRef.current = false;
-          beginNext();
-          return true;
-        }
         setTarget((prev) => targetAfterSave(prev, saved));
         setSavedFile({ path: saved.diskPath, hash: saved.diskHash });
         setBaseline(saved.baseline);
         return true;
       }),
-    [draftId, beginNext],
+    [draftId],
   );
 
   useEffect(() => {
@@ -360,10 +361,18 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
     (next: DrawingElementDto[]) => {
       // (The elements are the pointer's until it is done with them.)
       if (gesturePointer.isOn) return;
+      // The first stroke after "Clear" begins another sketch, which does not go over the file of the
+      // one before. (Until then "Undo" brings that one back, with its file.)
+      if (elements === clearedRef.current) {
+        beginNextSketch(draftId);
+        setSavedFile(null);
+        setBaseline(sketchBaseline([], 'blank', DEFAULT_PAPER_SPACING, null));
+        setTarget(({ format }) => ({ format, filePath: sketchPath(format, '', null) }));
+      }
       setHistory((prev) => [...prev.slice(0, historyIdx + 1), next].slice(-100));
       setHistoryIdx((idx) => Math.min(idx + 1, 99));
     },
-    [historyIdx, gesturePointer],
+    [historyIdx, gesturePointer, elements, draftId],
   );
 
   // A unit is a pixel as a sketch begins, whatever the size of its canvas; the zoom goes on from there.
@@ -391,12 +400,13 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
 
   const handleStyleChange = (patch: Partial<InkStyle>, goesOn = false) => {
     setStyle((prev) => ({ ...prev, ...patch }));
-    if (selectedIds.length === 0 || gesturePointer.isOn) return;
+    if (selectedIds.length === 0 || gesturePointer.isOn) return false;
     const next = elements.map((el) =>
       selectedIds.includes(el.id) ? { ...el, ...inkOf(patch, el, dark) } : el,
     );
     if (goesOn) replaceCurrentElements(next);
     else pushElements(next);
+    return true;
   };
 
   const handleErase = (id: string) => {
@@ -676,18 +686,17 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
   const handleClear = useCallback(() => {
     if (gesturePointer.isOn) return;
     if (elements.length > 0) {
-      pushElements([]);
+      clearedRef.current = [];
+      pushElements(clearedRef.current);
     }
-    // The next sketch is another one: it does not go over the file of this one.
-    isNextRef.current = saving;
-    if (savedFile) beginNext();
     setDraft(null);
     setSelectedIds([]);
-  }, [elements.length, pushElements, gesturePointer, saving, savedFile, beginNext]);
+  }, [elements.length, pushElements, gesturePointer]);
 
   const handleSaveToVault = async () => {
     if (saving) return;
     startDrawingSave(draftId);
+    const number = sketchNumber(draftId);
     let end: DrawingSaveEnd | null = null;
     try {
       const portable = elements.map((el) => ({
@@ -726,7 +735,8 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
       end = { error: drawingSaveError(t, err), baseGone: isDrawingBaseGone(err) };
       pushToast({ id: `sketch-save-err-${Date.now()}`, message: end.error, tone: 'danger' });
     }
-    endDrawingSave(draftId, end);
+    // (Another sketch was begun meanwhile: its draft and its board are not of this file.)
+    endDrawingSave(draftId, number === sketchNumber(draftId) ? end : null);
   };
 
   const selectedElements = useMemo(() => {

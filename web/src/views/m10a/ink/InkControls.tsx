@@ -458,27 +458,31 @@ export function DrawingStylePanel({
   openMobile = false,
 }: {
   style: InkStyle;
-  /** `goesOn`: the slider is still held, so this is one choice with the change before. */
-  onStyleChange: (patch: Partial<InkStyle>, goesOn?: boolean) => void;
+  /**
+   * `goesOn`: the slider is still held, so this is one choice with the change before. Answers whether
+   * something of the drawing was changed.
+   */
+  onStyleChange: (patch: Partial<InkStyle>, goesOn?: boolean) => boolean;
   stylus: InkStylusState;
   onStylusChange: (patch: Partial<InkStylusState>) => void;
   collapsed: boolean;
   openMobile?: boolean;
 }) {
   const { t } = useI18n();
-  // A slider that is held says each value it passes.
-  const held = useRef<'no' | 'pressed' | 'moved'>('no');
-  const slide = (patch: Partial<InkStyle>) => {
-    onStyleChange(patch, held.current === 'moved');
-    if (held.current === 'pressed') held.current = 'moved';
+  // A slider that is held says each value it passes: which of them are, and whether they changed
+  // something since. (Two fingers hold two.)
+  const held = useRef(new Map<EventTarget, boolean>());
+  const slide = (slider: HTMLInputElement, patch: Partial<InkStyle>) => {
+    const hasChanged = onStyleChange(patch, held.current.get(slider));
+    if (hasChanged && held.current.has(slider)) held.current.set(slider, true);
   };
-  const letGo = () => {
-    held.current = 'no';
+  const letGo = ({ currentTarget }: { currentTarget: EventTarget }) => {
+    held.current.delete(currentTarget);
   };
   const slider = {
     className: 'm10a-slider',
-    onPointerDown: () => {
-      held.current = 'pressed';
+    onPointerDown: ({ currentTarget }: { currentTarget: EventTarget }) => {
+      held.current.set(currentTarget, false);
     },
     onPointerUp: letGo,
     onPointerCancel: letGo,
@@ -585,7 +589,7 @@ export function DrawingStylePanel({
             {...slider}
             aria-label={t('drawingStrokeWidth')}
             data-testid="drawing-width-slider"
-            onChange={(e) => slide({ strokeWidth: Number(e.target.value) })}
+            onChange={(e) => slide(e.currentTarget, { strokeWidth: Number(e.target.value) })}
           />
           <span className="m10a-value">{style.strokeWidth}px</span>
         </div>
@@ -626,7 +630,7 @@ export function DrawingStylePanel({
                 {...slider}
                 aria-label={t('drawingOpacityLabel')}
                 data-testid="drawing-opacity-slider"
-                onChange={(e) => slide({ opacity: Number(e.target.value) / 100 })}
+                onChange={(e) => slide(e.currentTarget, { opacity: Number(e.target.value) / 100 })}
               />
               <span className="m10a-value">{opacityPct}%</span>
             </div>

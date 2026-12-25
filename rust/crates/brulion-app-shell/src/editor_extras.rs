@@ -12,6 +12,7 @@ use std::io::Read as _;
 
 use brulion_comments::{Comment, CommentStore, comment_file};
 use brulion_dates::{Now, Weekday, clock_time, format_human, iso_date, parse_natural_date};
+use brulion_drawing::backdrop::backdrop_index;
 use brulion_drawing::drawingfile::{
     DrawingFile, FileFormat, new_drawing_file, read_drawing_file, write_copy, write_into_file,
 };
@@ -1685,6 +1686,7 @@ fn drawing_to_scene_dto(path: String, drawing: &Drawing, hash: String) -> Drawin
         backdrop_page,
         backdrop_opacity,
         pictures: pictures_shown(drawing),
+        on_slide: backdrop_index(drawing).is_some(),
         hash,
     }
 }
@@ -2230,8 +2232,6 @@ fn with_changes(prev: &Element, was: &DrawingElementDto, dto: &DrawingElementDto
         stroke_style,
         angle,
         tool,
-        simulate_pressure,
-        points,
         r#box.x,
         r#box.y,
         r#box.w,
@@ -2239,6 +2239,10 @@ fn with_changes(prev: &Element, was: &DrawingElementDto, dto: &DrawingElementDto
         text,
         original_text,
     );
+    // (Whoever sends the points as they were may leave their pressures out.)
+    if new.points != old.points {
+        take!(points, simulate_pressure);
+    }
     el
 }
 

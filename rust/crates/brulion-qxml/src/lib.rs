@@ -32,7 +32,7 @@
 
 mod grammar;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use grammar::*;
 
@@ -1910,7 +1910,7 @@ impl Reader {
         self.namespace_uri = uri;
 
         self.attributes.clear();
-        let mut seen: Vec<(Vec<u16>, Vec<u16>)> = Vec::with_capacity(n);
+        let mut seen: HashSet<(Vec<u16>, Vec<u16>)> = HashSet::with_capacity(n);
         for i in 0..n {
             let (key, value) = self.attribute_stack[i];
             let prefix = self.value_prefix(key).unwrap_or_default();
@@ -1938,12 +1938,11 @@ impl Reader {
                 namespace_uri: attr_ns,
                 value,
             });
-            if seen.contains(&id) {
+            if !seen.insert(id) {
                 self.raise_well_formed_error(); // attribute redefined
                 self.attribute_stack.clear();
                 return;
             }
-            seen.push(id);
         }
 
         for k in 0..self.dtd_attributes.len() {
@@ -1976,12 +1975,11 @@ impl Reader {
             };
             if self.namespace_processing {
                 let id = (local_name.clone(), ns);
-                if seen.contains(&id) {
+                if !seen.insert(id) {
                     self.raise_well_formed_error();
                     self.attribute_stack.clear();
                     return;
                 }
-                seen.push(id);
             }
             self.attributes.push(Attribute {
                 qualified_name: qn,

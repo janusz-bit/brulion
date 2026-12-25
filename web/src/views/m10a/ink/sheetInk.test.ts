@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { DrawingElementDto } from '@/rpc';
 import * as theme from '@/styles/theme';
 import { INK_SWATCHES } from './InkControls';
-import { fromDarkSheet, inkOf, isDarkSheet, onDarkSheet, penWidth, seenOn } from './sheetInk';
+import { fromDarkSheet, inkOf, onDarkSheet, penWidth, seenOn } from './sheetInk';
 
 /** The colours of `INK_SWATCHES` in both looks of the app (`tokens.css`). */
 const PICKED = {
@@ -68,10 +68,10 @@ describe('the colours of a dark sheet', () => {
         for (const sheet of ['dark', 'light'] as const) {
           expect(contrast(on(sheet), SHEET[sheet]), `${look} ${id} on ${sheet}`).toBeGreaterThan(3);
         }
-        // (Amber and green a little duller: a file has no colour that a dark sheet shows so.)
+        // (Amber is a little duller: a file has no colour that a dark sheet shows so.)
         const seen = channels(on(look));
         channels(colors[i]!).forEach((v, at) => {
-          expect(Math.abs(v - seen[at]!), `${look} ${id}`).toBeLessThanOrEqual(60);
+          expect(Math.abs(v - seen[at]!), `${look} ${id}`).toBeLessThanOrEqual(40);
         });
       });
     }
@@ -84,15 +84,6 @@ describe('the colours of a dark sheet', () => {
     const el = drawn({ highlighter: true, strokeColor: '#ffec99', opacity: 0.4 });
     expect(seenOn(el, true)).toMatchObject({ strokeColor: '#ffec99', opacity: 0.5 });
     expect(seenOn(el, false)).toMatchObject({ strokeColor: '#ffec99', opacity: 0.4 });
-  });
-
-  it('are none on a slide, the locked picture at the bottom', () => {
-    const slide = drawn({ kind: 'image', locked: true });
-    expect(isDarkSheet(true, [])).toBe(true);
-    expect(isDarkSheet(true, [slide, drawn({})])).toBe(false);
-    expect(isDarkSheet(true, [drawn({}), slide])).toBe(true);
-    expect(isDarkSheet(true, [drawn({ kind: 'image' })])).toBe(true);
-    expect(isDarkSheet(false, [])).toBe(false);
   });
 });
 

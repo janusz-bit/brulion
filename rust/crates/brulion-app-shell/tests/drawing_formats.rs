@@ -573,6 +573,30 @@ fn the_pictures_of_a_drawing_are_read_with_its_scene() {
     }
 }
 
+/// Only a slide keeps its colours on a dark sheet, and the ink on it: another locked picture does not.
+#[test]
+fn a_drawing_says_whether_it_was_made_on_a_slide() {
+    let path = "Szkice/Łąka.excalidraw";
+    for (custom, on_slide) in [
+        (
+            json!({ "brulionBackdrop": { "path": "a.pdf", "page": 1 } }),
+            json!(true),
+        ),
+        (json!({}), Value::Null),
+    ] {
+        let file = json!({
+            "type": "excalidraw", "version": 2, "appState": {}, "files": {},
+            "elements": [{
+                "id": "a", "type": "image", "fileId": "a", "locked": true, "customData": custom,
+                "x": 1, "y": 2, "width": 30, "height": 40, "version": 1,
+            }],
+        });
+        let (_, mut shell) = shell_with(&[(path, file.to_string().as_bytes())]);
+        let read = shell.handle_rpc("drawing.read", json!({ "path": path }));
+        assert_eq!(read.expect(path)["onSlide"], on_slide);
+    }
+}
+
 /// An SVG of 1.7 KB with nested `<use>` is a million shapes: the window stood still with it.
 #[test]
 fn an_svg_that_repeats_itself_without_end_is_left_out_of_the_pictures() {
@@ -686,6 +710,18 @@ fn a_stroke_without_pressure_is_as_thick_everywhere_as_its_width_says() {
     save(&mut shell, &bare).expect("saved");
     let element = &drawing(&fs, "assets/Bez nacisku.svg").drawing.strokes[0];
     assert!(element.simulate_pressure);
+
+    // Sent again without its pressures, and as it was otherwise, a stroke is not written anew.
+    let before = drawing(&fs, path).drawing.strokes[0].clone();
+    let mut again = on_the_board(&mut shell, path);
+    for point in again["elements"][0]["points"]
+        .as_array_mut()
+        .expect("points")
+    {
+        point.as_object_mut().expect("a point").remove("pressure");
+    }
+    save(&mut shell, &again).expect("saved");
+    assert_eq!(drawing(&fs, path).drawing.strokes[0], before);
 }
 
 /// A drawing with one picture shown thousands of times took minutes to read, and as many copies of it.

@@ -294,6 +294,18 @@ describe.each(BOARDS)('A gesture on the %s', (which) => {
       fireEvent.click(undo());
       expect(shown()).toBe(step);
     }
+    // The step before is not taken for the slider's own, when a palm kept the first change out.
+    fireEvent.pointerDown(slider);
+    pointer('pointerdown', [400, 400], PALM);
+    to(90);
+    expect(shown()).toBe('1');
+    pointer('pointercancel', [400, 400], PALM);
+    if (screen.queryByTestId('drawing-selection-bar') === null) drag([110, 110], [110, 110]);
+    to(80, 70);
+    fireEvent.pointerUp(slider);
+    expect(shown()).toBe('0.7');
+    fireEvent.click(undo());
+    expect(shown()).toBe('1');
   });
 
   it('leaves nothing of a press that the system took back', async () => {

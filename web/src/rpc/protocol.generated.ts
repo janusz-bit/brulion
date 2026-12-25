@@ -1339,6 +1339,11 @@ export interface DrawingSceneDto {
   /** The file as read, for [`DrawingSaveParams::expected_hash`]. */
   hash: string;
   height: number;
+  /**
+   * The drawing was made on a slide or a page, the locked picture at its bottom: that keeps its own
+   * colours, and so does the ink on it, also with `dark_backing`.
+   */
+  onSlide?: boolean;
   paperPattern?: string;
   paperSpacing?: number;
   path: string;

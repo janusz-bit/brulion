@@ -5883,6 +5883,10 @@ pub struct DrawingSceneDto {
     /// an Excalidraw note links to in the notebook. One that cannot be shown is left out.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub pictures: BTreeMap<String, String>,
+    /// The drawing was made on a slide or a page, the locked picture at its bottom: that keeps its own
+    /// colours, and so does the ink on it, also with `dark_backing`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub on_slide: bool,
     /// The file as read, for [`DrawingSaveParams::expected_hash`].
     pub hash: String,
 }

@@ -242,39 +242,107 @@ describe('a sketch that is not saved', () => {
 });
 
 describe('a sketch after "Clear"', () => {
-  it('is another one: it does not go over the file of the one before', async () => {
-    render(<DrawingBoard />);
-    drag('rect', [80, 10], [140, 60]);
-    const first = name();
-    await click('drawing-sketch-save-btn');
-    // (Saved again it goes into its own file.)
-    drag('rect', [80, 90], [140, 120]);
-    await click('drawing-sketch-save-btn');
-    expect(sent[1]).toMatchObject({ path: first, expectedHash: expect.any(String) });
-    fireEvent.click(screen.getByText('Clear'));
-    expect(name()).not.toBe(first);
-    drag('ellipse', [80, 10], [140, 60]);
-    await click('drawing-sketch-save-btn');
-    expect(sent[2]).toMatchObject({ path: name(), onlyNew: true });
-    expect(sent[2]).not.toHaveProperty('expectedHash');
-
-    // Also when it was cleared while the one before was on its way into its file.
+  const clear = () => fireEvent.click(screen.getByText('Clear'));
+  const save = () => click('drawing-sketch-save-btn');
+  /** Holds the answer of the next save back. */
+  const hold = () => {
     let answer = () => {};
     heldSave = new Promise((resolve) => {
       answer = resolve;
     });
-    const second = name();
+    return async () => {
+      answer();
+      heldSave = null;
+      await settle();
+    };
+  };
+  const isNew = (of: Record<string, unknown> | undefined, than: unknown) => {
+    expect(of).toMatchObject({ onlyNew: true });
+    expect(of).not.toHaveProperty('expectedHash');
+    expect(of!.path).not.toBe(than);
+  };
+
+  it('is another one: it does not go over the file of the one before', async () => {
+    render(<DrawingBoard />);
+    drag('rect', [80, 10], [140, 60]);
+    const first = name();
+    await save();
+    // (Saved again it goes into its own file.)
+    drag('rect', [80, 90], [140, 120]);
+    await save();
+    expect(sent[1]).toMatchObject({ path: first, expectedHash: expect.any(String) });
+    clear();
+    drag('ellipse', [80, 10], [140, 60]);
+    expect(name()).not.toBe(first);
+    await save();
+    isNew(sent[2], first);
     drag('line', [10, 120], [140, 150]);
-    await click('drawing-sketch-save-btn');
-    fireEvent.click(screen.getByText('Clear'));
+    await save();
+    expect(sent[3]).toMatchObject({ path: sent[2]!.path, expectedHash: expect.any(String) });
+  });
+
+  it('is the one before again after "Undo", with its file', async () => {
+    render(<DrawingBoard />);
+    drag('rect', [80, 10], [140, 60]);
+    await save();
+    clear();
+    fireEvent.click(screen.getByText('Undo'));
+    expect(asked()).toEqual([]);
+    drag('line', [10, 120], [140, 150]);
+    await save();
+    expect(sent[1]).toMatchObject({ path: sent[0]!.path, expectedHash: expect.any(String) });
+  });
+
+  it.each(['open', 'left', 'left and opened again'])(
+    'is another one also when the save of the one before ends later, the view %s',
+    async (view) => {
+      render(<DrawingBoard />);
+      drag('rect', [80, 10], [140, 60]);
+      const answer = hold();
+      await save();
+      clear();
+      drag('line', [10, 20], [140, 50]);
+      if (view !== 'open') leave();
+      if (view === 'left and opened again') render(<DrawingBoard />);
+      await answer();
+      if (view === 'left') render(<DrawingBoard />);
+      expect(asked()).toHaveLength(1);
+      await save();
+      isNew(sent[1], sent[0]!.path);
+      expect(asked()).toEqual([]);
+    },
+  );
+
+  it('is another one when it is begun as the view is left', async () => {
+    render(<DrawingBoard />);
+    drag('rect', [80, 10], [140, 60]);
+    await save();
+    clear();
+    const canvas = screen.getByTestId('drawing-svg');
+    fireEvent.click(screen.getByTestId('drawing-tool-line'));
+    for (const [type, clientX] of [['pointerdown', 10], ['pointermove', 90]] as const) {
+      fireEvent(canvas, new MouseEvent(type, { bubbles: true, clientX, clientY: 20 }));
+    }
+    leave();
+    render(<DrawingBoard />);
+    expect(count()).toBe('1 stroke');
+    await save();
+    isNew(sent[1], sent[0]!.path);
+  });
+
+  it('has its own file though the save of the one before failed', async () => {
+    render(<DrawingBoard />);
+    drag('rect', [80, 10], [140, 60]);
+    failure = new RpcCallError('The disk is full', 'io_error');
+    await save();
+    clear();
+    failure = null;
     drag('line', [10, 20], [140, 50]);
-    answer();
-    heldSave = null;
-    await settle();
-    expect(name()).not.toBe(second);
-    await click('drawing-sketch-save-btn');
-    expect(sent.at(-1)).toMatchObject({ onlyNew: true });
-    expect(sent.at(-1)!.path).not.toBe(second);
+    await save();
+    expect(asked()).toEqual([]);
+    drag('line', [10, 60], [140, 90]);
+    await save();
+    expect(sent[2]).toMatchObject({ path: sent[1]!.path, expectedHash: expect.any(String) });
   });
 });
 

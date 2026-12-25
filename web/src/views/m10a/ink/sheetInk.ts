@@ -28,6 +28,9 @@ const turned = (rgb: Channels): Channels =>
     within(row[0] * rgb[0] + row[1] * rgb[1] + row[2] * rgb[2]),
   ) as Channels;
 
+const darkened = (rgb: Channels): Channels =>
+  turned(rgb.map((v) => Math.round(v * (1 - INVERTED) + (255 - v) * INVERTED)) as Channels);
+
 /** `color` with `change` made to it; one that is no hex colour as it is. An opacity in it stays. */
 function changed(color: string, change: (rgb: Channels) => Channels): string {
   const hex = /^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.exec(color.trim())?.[1];
@@ -40,16 +43,32 @@ function changed(color: string, change: (rgb: Channels) => Channels): string {
 
 /** A colour of a file as a dark sheet shows it (`dark_rgba` in `palette.rs`). */
 export function onDarkSheet(color: string): string {
-  return changed(color, (rgb) =>
-    turned(rgb.map((v) => Math.round(v * (1 - INVERTED) + (255 - v) * INVERTED)) as Channels),
-  );
+  return changed(color, darkened);
 }
+
+const distance = (a: Channels, b: Channels) => Math.hypot(...a.map((v, at) => v - b[at]!));
 
 /** The colour of a file that a dark sheet shows as `color`, or as near to it as there is. */
 export function fromDarkSheet(color: string): string {
-  return changed(color, (rgb) =>
-    turned(rgb).map((v) => (255 * INVERTED - v) / (2 * INVERTED - 1)) as Channels,
-  );
+  return changed(color, (seen) => {
+    let best = turned(seen).map((v) =>
+      Math.round(within((255 * INVERTED - v) / (2 * INVERTED - 1))),
+    ) as Channels;
+    let far = distance(darkened(best), seen);
+    // (Where a channel has met its end the others make up for it, in ever smaller steps.)
+    for (let step = 32; step >= 1; ) {
+      const from = best;
+      for (let at = 0; at < 3; at += 1) {
+        for (const by of [-step, step]) {
+          const next = from.map((v, i) => (i === at ? within(v + by) : v)) as Channels;
+          const nextFar = distance(darkened(next), seen);
+          if (nextFar < far) [best, far] = [next, nextFar];
+        }
+      }
+      if (best === from) step /= 2;
+    }
+    return best;
+  });
 }
 
 /** A colour picked in the app, `appIsDark` or not, as a file has it. (A highlighter's is never turned.) */
@@ -106,15 +125,6 @@ export function seenOn(el: DrawingElementDto, isDark: boolean): DrawingElementDt
     strokeColor: onDarkSheet(el.strokeColor),
     ...(el.fillColor ? { fillColor: onDarkSheet(el.fillColor) } : {}),
   };
-}
-
-/**
- * Whether the sheet is a dark one. The slide or page a drawing was made on (the locked picture at its
- * bottom) keeps its own colours, and so does the ink on it, as in the picture a note shows.
- */
-export function isDarkSheet(darkBacking: boolean, elements: readonly DrawingElementDto[]): boolean {
-  const [bottom] = elements;
-  return darkBacking && !(bottom?.kind === 'image' && bottom.locked);
 }
 
 /** An outline of the file (`svgPath`: pairs of numbers alone) moved by `dx` and `dy`. */

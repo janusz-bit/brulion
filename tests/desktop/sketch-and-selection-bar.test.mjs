@@ -95,6 +95,46 @@ test('a sketch is there again after another view, is asked about at a quit, and 
   assert.equal(app.child.exitCode, 0);
 });
 
+/** The contrast of two colours (WCAG 2). */
+function contrast(...colours) {
+  const light = (hex) =>
+    [1, 3, 5]
+      .map((at) => Number.parseInt(hex.slice(at, at + 2), 16) / 255)
+      .map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
+      .reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+  const [high, low] = colours.map(light).sort((a, b) => b - a);
+  return (high + 0.05) / (low + 0.05);
+}
+
+for (const theme of ['dark', 'light']) {
+  test(`a sketch drawn in the ${theme} theme is in its picture as on the board: its ink, and how thick it is`, async () => {
+    const app = await session.restart();
+    await app.control.call('set', { key: 'theme', value: theme });
+    await openSketch(app);
+    await draw(app, 'drawing-svg', 'freedraw', [0.1, 0.3], [0.6, 0.3]);
+    await draw(app, 'drawing-svg', 'rect', [0.2, 0.5], [0.4, 0.7]);
+    const file = `assets/Pismo żółwia ${theme}.svg`;
+    await app.click({ objectName: 'drawing-sketch-path-input' });
+    await app.key('Ctrl+a');
+    await app.type(file);
+    await app.click({ objectName: 'drawing-sketch-save-btn' });
+    await app.waitFor({ type: 'status', text: 'Zapisano rysunek' }, 5_000, 'the sketch is saved');
+
+    const svg = fs.readFileSync(path.join(await app.vault(), file), 'utf8');
+    const [, paper = '#ffffff'] = /<rect x="0" y="0"[^>]* fill="(#\w{6})"/.exec(svg) ?? [];
+    assert.equal(contrast(paper, '#000000') < 2, theme === 'dark', `${theme}: the paper is ${paper}`);
+    const [, outline, ink] = /<path d="(M[^"]* Q[^"]*)" fill="(#\w{6})"/.exec(svg);
+    const [, edge] = /<path d="M[^"]*" fill="none" stroke="(#\w{6})"/.exec(svg);
+    for (const colour of [ink, edge]) {
+      assert.ok(contrast(colour, paper) > 7, `${theme}: ${colour} on ${paper}`);
+    }
+    // Level on the board, and 3 px thick.
+    const ys = [...outline.matchAll(/-?[\d.]+,(-?[\d.]+)/g)].map(([, y]) => Number(y));
+    const thick = Math.max(...ys) - Math.min(...ys);
+    assert.ok(Math.abs(thick - 3) < 0.2, `${theme}: ${thick} px thick, not 3`);
+  });
+}
+
 /**
  * A canvas as wide as in a window of 412 px has room for the bar and a message: its eight buttons are
  * in one row. (On Windows a phone's canvas is narrower by the scrollbar, and the bar has two rows.)
