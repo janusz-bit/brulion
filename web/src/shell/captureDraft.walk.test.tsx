@@ -363,6 +363,137 @@ afterEach(() => {
 });
 
 describe('the draft of the quick capture, over random steps', () => {
+  it.each(seeds(Math.ceil(WALKS / 5)))('in the dialog (seed %i)', async (seed) => {
+    const { next, pick } = random(seed);
+    const view: WindowView = {
+      id: 'dialog',
+      text: captureText,
+      unsaved: () => unsavedTexts(unsavedDrafts()),
+    };
+    const typed = new Typed([view]);
+    await loadLanguage('en');
+    const server = encryptedToday();
+    render(<App client={server.client} />);
+    await screen.findByTestId('app-shell');
+    const state = useAppStore.getState;
+    await waitFor(() => expect(state().journalDays.some((day) => day.encrypted)).toBe(true));
+    const home = state().vaultPath;
+
+    const flush = () => act(async () => {});
+    const field = () => screen.queryByTestId<HTMLTextAreaElement>('capture-textarea');
+    const write = (value: string) => fireEvent.change(field()!, { target: { value } });
+    const target = () =>
+      screen.queryByTestId('capture-target-page')?.getAttribute('aria-checked') === 'true';
+    const day = (): CaptureDay => {
+      const now = state().journalDays.find((it) => it.isToday);
+      const encryptedPage = now?.encrypted ? now.pageId : null;
+      const isOpen = encryptedPage !== null && server.open;
+      return { isKnown: Boolean(now), encryptedPage, isOpen, isForNewPage: target() };
+    };
+    const type = (send: (mark: string) => void) => {
+      if (!field()) return;
+      send(typed.add(state().vaultPath, view, !day().isKnown));
+      typed.join(captureText(state().vaultPath), view);
+    };
+    const lock = async (event: { pageId?: string; timeOver?: boolean; byHand?: boolean }) => {
+      server.open = false;
+      await server.emit({ type: 'encryption.locked', ...event });
+      if (event.byHand) typed.dropped(home, event.pageId);
+      else typed.hidden();
+    };
+    const steps: Record<string, () => unknown> = {
+      type: () => type((mark) => write(`${field()!.value} ${mark}`)),
+      'type more': () => type((mark) => write(`${field()!.value} ${mark}`)),
+      'type over': () =>
+        type((mark) => {
+          const before = field()!.value;
+          write(mark);
+          typed.replace(before, mark, view);
+        }),
+      clear: () => {
+        if (!field()) return;
+        const before = field()!.value;
+        write('');
+        typed.end(before, view);
+      },
+      close: async () => {
+        act(() => state().closeQuickCapture());
+        await waitFor(() => expect(field()).toBeNull());
+      },
+      open: async () => {
+        act(() => state().openQuickCapture(''));
+        await screen.findByTestId('quick-capture');
+        await flush();
+        if (day().isOpen) typed.shown(home, server.todayId);
+      },
+      'hand over': async () => {
+        if (field()) return;
+        await steps.open!();
+        type((mark) => act(() => state().openQuickCapture(mark)));
+      },
+      'another notebook': async () => {
+        server.open = false;
+        const path = state().vaultPath === home ? OTHER_NOTEBOOK : home;
+        await act(async () => void (await state().openVault(path)));
+        typed.hidden();
+      },
+      'today is asked anew': () => act(() => useAppStore.setState({ journalDays: [] })),
+      'today is known': () => act(async () => void (await state().refreshCoreData())),
+      'another target': () => {
+        if (field()) fireEvent.click(screen.getByTestId(`capture-target-${target() ? 'task' : 'page'}`));
+      },
+      'lock by hand': () => lock({ byHand: true }),
+      'lock this page': () => {
+        const { encryptedPage } = day();
+        return encryptedPage && lock({ pageId: encryptedPage, byHand: true });
+      },
+      'the time is over': () => lock({ timeOver: true }),
+      "the app's lock": () => lock({}),
+      unlock: async () => {
+        server.open = state().vaultPath === home && !server.isPlain;
+        fireEvent.focus(window);
+        await flush();
+        // (A closed dialog asks for it when it is opened.)
+        if (server.open && field() && day().isKnown) typed.shown(home, server.todayId);
+      },
+      midnight: async () => {
+        server.open = false;
+        server.nights += 1;
+        server.isPlain = next() < 0.5;
+        await act(async () => void (await state().refreshCoreData()));
+      },
+      save: async () => {
+        const text = field()?.value ?? '';
+        if (!text.trim()) return;
+        const isLocked = !server.isOther && !server.isPlain && !server.open;
+        const { isForNewPage } = day();
+        fireEvent.click(screen.getByTestId('capture-save-btn'));
+        if (isLocked && !isForNewPage) {
+          await screen.findByTestId('capture-error');
+          return;
+        }
+        await waitFor(() => expect(field()).toBeNull());
+        typed.end(text, view);
+      },
+    };
+    const done: string[] = [];
+    for (let i = 0; i < 30; i += 1) {
+      const name = pick(Object.keys(steps));
+      done.push(name);
+      try {
+        await steps[name]!();
+        await flush();
+        if (field() && day().isKnown) typed.settle(field()!.value, view, day());
+        typed.check(state().vaultPath, field() ? [view] : []);
+        if (field()) expect(field()!.value).toBe(captureText(state().vaultPath));
+      } catch (err) {
+        throw new Error(`${(err as Error).message.slice(0, 400)}\nafter: ${done.slice(-12).join(', ')}`);
+      }
+    }
+  }, 60_000);
+
+  // (Last: it gives each window modules of its own, and what the app of a test after it loads late
+  // would come from another set of them, with a second store that is not there yet.)
   it.each(seeds(WALKS))('in two windows (seed %i)', async (seed) => {
     const { next, pick } = random(seed);
     const windows = [await newWindow('dialog'), await newWindow('capture')];
@@ -613,133 +744,4 @@ describe('the draft of the quick capture, over random steps', () => {
       }
     }
   });
-
-  it.each(seeds(Math.ceil(WALKS / 5)))('in the dialog (seed %i)', async (seed) => {
-    const { next, pick } = random(seed);
-    const view: WindowView = {
-      id: 'dialog',
-      text: captureText,
-      unsaved: () => unsavedTexts(unsavedDrafts()),
-    };
-    const typed = new Typed([view]);
-    await loadLanguage('en');
-    const server = encryptedToday();
-    render(<App client={server.client} />);
-    await screen.findByTestId('app-shell');
-    const state = useAppStore.getState;
-    await waitFor(() => expect(state().journalDays.some((day) => day.encrypted)).toBe(true));
-    const home = state().vaultPath;
-
-    const flush = () => act(async () => {});
-    const field = () => screen.queryByTestId<HTMLTextAreaElement>('capture-textarea');
-    const write = (value: string) => fireEvent.change(field()!, { target: { value } });
-    const target = () =>
-      screen.queryByTestId('capture-target-page')?.getAttribute('aria-checked') === 'true';
-    const day = (): CaptureDay => {
-      const now = state().journalDays.find((it) => it.isToday);
-      const encryptedPage = now?.encrypted ? now.pageId : null;
-      const isOpen = encryptedPage !== null && server.open;
-      return { isKnown: Boolean(now), encryptedPage, isOpen, isForNewPage: target() };
-    };
-    const type = (send: (mark: string) => void) => {
-      if (!field()) return;
-      send(typed.add(state().vaultPath, view, !day().isKnown));
-      typed.join(captureText(state().vaultPath), view);
-    };
-    const lock = async (event: { pageId?: string; timeOver?: boolean; byHand?: boolean }) => {
-      server.open = false;
-      await server.emit({ type: 'encryption.locked', ...event });
-      if (event.byHand) typed.dropped(home, event.pageId);
-      else typed.hidden();
-    };
-    const steps: Record<string, () => unknown> = {
-      type: () => type((mark) => write(`${field()!.value} ${mark}`)),
-      'type more': () => type((mark) => write(`${field()!.value} ${mark}`)),
-      'type over': () =>
-        type((mark) => {
-          const before = field()!.value;
-          write(mark);
-          typed.replace(before, mark, view);
-        }),
-      clear: () => {
-        if (!field()) return;
-        const before = field()!.value;
-        write('');
-        typed.end(before, view);
-      },
-      close: async () => {
-        act(() => state().closeQuickCapture());
-        await waitFor(() => expect(field()).toBeNull());
-      },
-      open: async () => {
-        act(() => state().openQuickCapture(''));
-        await screen.findByTestId('quick-capture');
-        await flush();
-        if (day().isOpen) typed.shown(home, server.todayId);
-      },
-      'hand over': async () => {
-        if (field()) return;
-        await steps.open!();
-        type((mark) => act(() => state().openQuickCapture(mark)));
-      },
-      'another notebook': async () => {
-        server.open = false;
-        const path = state().vaultPath === home ? OTHER_NOTEBOOK : home;
-        await act(async () => void (await state().openVault(path)));
-        typed.hidden();
-      },
-      'today is asked anew': () => act(() => useAppStore.setState({ journalDays: [] })),
-      'today is known': () => act(async () => void (await state().refreshCoreData())),
-      'another target': () => {
-        if (field()) fireEvent.click(screen.getByTestId(`capture-target-${target() ? 'task' : 'page'}`));
-      },
-      'lock by hand': () => lock({ byHand: true }),
-      'lock this page': () => {
-        const { encryptedPage } = day();
-        return encryptedPage && lock({ pageId: encryptedPage, byHand: true });
-      },
-      'the time is over': () => lock({ timeOver: true }),
-      "the app's lock": () => lock({}),
-      unlock: async () => {
-        server.open = state().vaultPath === home && !server.isPlain;
-        fireEvent.focus(window);
-        await flush();
-        // (A closed dialog asks for it when it is opened.)
-        if (server.open && field() && day().isKnown) typed.shown(home, server.todayId);
-      },
-      midnight: async () => {
-        server.open = false;
-        server.nights += 1;
-        server.isPlain = next() < 0.5;
-        await act(async () => void (await state().refreshCoreData()));
-      },
-      save: async () => {
-        const text = field()?.value ?? '';
-        if (!text.trim()) return;
-        const isLocked = !server.isOther && !server.isPlain && !server.open;
-        const { isForNewPage } = day();
-        fireEvent.click(screen.getByTestId('capture-save-btn'));
-        if (isLocked && !isForNewPage) {
-          await screen.findByTestId('capture-error');
-          return;
-        }
-        await waitFor(() => expect(field()).toBeNull());
-        typed.end(text, view);
-      },
-    };
-    const done: string[] = [];
-    for (let i = 0; i < 30; i += 1) {
-      const name = pick(Object.keys(steps));
-      done.push(name);
-      try {
-        await steps[name]!();
-        await flush();
-        if (field() && day().isKnown) typed.settle(field()!.value, view, day());
-        typed.check(state().vaultPath, field() ? [view] : []);
-        if (field()) expect(field()!.value).toBe(captureText(state().vaultPath));
-      } catch (err) {
-        throw new Error(`${(err as Error).message.slice(0, 400)}\nafter: ${done.slice(-12).join(', ')}`);
-      }
-    }
-  }, 60_000);
 });
