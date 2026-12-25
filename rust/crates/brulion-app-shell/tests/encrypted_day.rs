@@ -18,6 +18,7 @@ use sync_after_read::SyncAfterRead;
 
 const TODAY: &str = "journals/2026-12-24.mdenc";
 const PLAIN: &str = "journals/2026-12-24.md";
+const TOMORROW: &str = "journals/2026-12-25.md";
 const PASSWORD: &str = "Źdźbło trawy";
 const DAY: &str = "- Wigilia u babci\r\n- Zażółć gęślą jaźń\r\n";
 const PLAN: &str = "tags:: plan-treningowy\n\n- [[Przysiad]] 60 kg 3×5\n";
@@ -90,6 +91,17 @@ impl App {
         );
         assert_eq!(done["ok"], true, "{done}");
         self.shell.drain_events();
+    }
+
+    /// Friday 2026-12-25, 8:30.
+    fn next_day(&self) {
+        self.clock.advance(15 * 3_600_000);
+    }
+
+    /// The text of a plain file of the notebook.
+    fn text(&self, path: &str) -> String {
+        let bytes = self.fs.file(&format!("/vault/{path}"));
+        String::from_utf8(bytes.unwrap_or_else(|| panic!("no {path}"))).expect("UTF-8")
     }
 
     fn encrypted(&self) -> Vec<u8> {
@@ -562,6 +574,105 @@ fn what_the_widgets_took_down_waits_until_the_day_is_unlocked() {
     );
     app.assert_no_plain_page("unlocked");
     app.assert_nowhere(&["Zośki", "Żółta"], "unlocked");
+}
+
+/// An entry of the evening of the 24th, drained when the app is opened the next morning: it belongs to
+/// the page it was refused by, which is still locked, and not to the plain page of the 25th.
+#[test]
+fn what_the_widgets_took_down_belongs_to_its_encrypted_day_after_midnight() {
+    let evening = json!({ "id": "w-1", "kind": "note", "text": "Prezent dla Łucji", "added": "2026-12-24T21:40" });
+    let morning = json!({ "id": "w-2", "kind": "note", "text": "Świąteczne śniadanie", "added": "2026-12-25T08:05" });
+    let inbox = |entries: &[&Value]| json!({ "vault": "/vault", "actionsJson": json!(entries).to_string() });
+    let mut app = app(&[]);
+    let refused = app.rpc("widgets.applyInbox", inbox(&[&evening]));
+    assert_eq!(refused["failedIds"], json!(["w-1"]));
+
+    app.next_day();
+    let locked = app.rpc("widgets.applyInbox", inbox(&[&evening]));
+    assert_eq!(locked["appliedIds"], json!([]));
+    assert_eq!(locked["failedIds"], json!(["w-1"]));
+    assert_eq!(locked["modifiedPaths"], json!([]));
+    let message = locked["message"].as_str().expect("a message");
+    assert!(message.contains("„2026-12-24”"), "{message}");
+    assert_eq!(app.fs.file(&format!("/vault/{TOMORROW}")), None);
+
+    // One of today does not wait with it.
+    let both = app.rpc("widgets.applyInbox", inbox(&[&evening, &morning]));
+    assert_eq!(both["applied"], 1);
+    assert_eq!(both["failed"], 1);
+    assert_eq!(both["appliedIds"], json!(["w-2"]));
+    assert_eq!(both["failedIds"], json!(["w-1"]));
+    assert_eq!(both["modifiedPaths"], json!([TOMORROW]));
+    assert_eq!(app.text(TOMORROW), "- Świąteczne śniadanie\n");
+    app.assert_nowhere(&["Łucji"], "the 24th is locked");
+
+    app.unlock();
+    let saved = app.rpc("widgets.applyInbox", inbox(&[&evening]));
+    assert_eq!(saved["appliedIds"], json!(["w-1"]));
+    assert_eq!(saved["modifiedPaths"], json!([TODAY]));
+    assert_eq!(app.day(), format!("{DAY}- Prezent dla Łucji\r\n"));
+    assert_eq!(app.text(TOMORROW), "- Świąteczne śniadanie\n");
+    app.assert_no_plain_page("unlocked");
+    app.assert_nowhere(&["Łucji"], "unlocked");
+}
+
+/// Entries go into today's page as ever when the day they were taken down on has no encrypted page
+/// (any more), and when it is not known: `added` is what another program wrote. None is lost.
+#[test]
+fn an_entry_whose_day_is_not_encrypted_goes_to_today() {
+    let apply = |app: &mut App, added: &Value| {
+        let entry =
+            json!([{ "id": "w-1", "kind": "note", "text": "Żółta notatka", "added": added }]);
+        app.next_day();
+        app.rpc(
+            "widgets.applyInbox",
+            json!({ "vault": "/vault", "actionsJson": entry.to_string() }),
+        )
+    };
+    let evening = json!("2026-12-24T21:40");
+    let assert_is_in_tomorrow = |app: &App, saved: &Value, what: &str| {
+        assert_eq!(saved["appliedIds"], json!(["w-1"]), "{what}");
+        assert_eq!(saved["modifiedPaths"], json!([TOMORROW]), "{what}");
+        assert_eq!(app.text(TOMORROW), "- Żółta notatka\n", "{what}");
+    };
+
+    // The page was deleted.
+    let mut gone = app(&[]);
+    gone.fs.remove_file(&format!("/vault/{TODAY}"));
+    let saved = apply(&mut gone, &evening);
+    assert_is_in_tomorrow(&gone, &saved, "gone");
+
+    // It was decrypted for good, or has a plain page beside it, which is the day's then.
+    let mut decrypted = app(&[]);
+    let done = decrypted.rpc(
+        "encryption.decryptNotePermanently",
+        json!({ "pageId": TODAY, "password": PASSWORD }),
+    );
+    assert_eq!(done["ok"], true, "{done}");
+    let saved = apply(&mut decrypted, &evening);
+    assert_is_in_tomorrow(&decrypted, &saved, "decrypted");
+    assert_eq!(decrypted.text(PLAIN), DAY);
+    let mut both = app(&[(PLAIN, "- jawne\n")]);
+    let saved = apply(&mut both, &evening);
+    assert_is_in_tomorrow(&both, &saved, "both files");
+    assert_eq!(both.text(PLAIN), "- jawne\n");
+
+    let odd = [
+        json!(null),
+        json!(""),
+        json!(20_261_224),
+        json!("wczoraj"),
+        json!("żółć-żółć-żółć"),
+        json!("2026-13-40T21:40"),
+        json!("T21:40"),
+        json!("2026-12-2"),
+        json!({ "day": 24 }),
+    ];
+    for added in odd {
+        let mut app = app(&[]);
+        let saved = apply(&mut app, &added);
+        assert_is_in_tomorrow(&app, &saved, &added.to_string());
+    }
 }
 
 /// The widgets write into the day's file themselves when the app is not running: they are told the

@@ -4155,6 +4155,9 @@ fn map_rpc_error(err: RpcError) -> (String, String) {
         "vault_not_open" => control_error::NOT_READY,
         "refused" => control_error::REFUSED,
         "unknown_method" => control_error::UNKNOWN_METHOD,
+        "note_locked" => control_error::NOTE_LOCKED,
+        "note_encrypted" => control_error::NOTE_ENCRYPTED,
+        "conflict" => control_error::CONFLICT,
         _ => control_error::FAILED,
     };
     (code.to_owned(), err.message)
@@ -7420,6 +7423,10 @@ mod tests {
             .resolve_open_ref("NieMaTakiejStrony", None, None, None)
             .unwrap_err();
         assert_eq!(map_rpc_error(missing).0, control_error::NOT_FOUND);
+        for code in ["note_locked", "note_encrypted", "conflict"] {
+            let answer = map_rpc_error(RpcError::new(code, "Strona „Żółw”"));
+            assert_eq!(answer, (code.to_owned(), "Strona „Żółw”".to_owned()));
+        }
 
         // `capture` appends a line to today's journal and emits VaultChanged.
         let (cap, events) = backend.quick_capture("Kupić żółty ser");

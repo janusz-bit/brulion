@@ -7,23 +7,23 @@
 #![forbid(unsafe_code)]
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 use brulion_app_widgets::{
-    CAPTURE_DAYS, IndexPlanningHost, PageRef, SNAPSHOT_VERSION, SnapshotOptions, build_snapshot,
-    capture_days, empty_snapshot, locked_snapshot, snapshot_task_text, snapshot_to_json_compact,
-    widget_action_block, widget_action_failed_message, widget_actions,
+    CAPTURE_DAYS, IndexPlanningHost, PageRef, SNAPSHOT_VERSION, SnapshotOptions, WidgetAction,
+    build_snapshot, capture_days, empty_snapshot, locked_snapshot, snapshot_task_text,
+    snapshot_to_json_compact, widget_action_block, widget_action_failed_message, widget_actions,
     widget_actions_added_message,
 };
 use brulion_dates::{Now, UiLocale};
 use brulion_index::VaultIndex;
 use brulion_markdown::{TaskStatus, VaultConfig, parse_note, set_task_status};
-use brulion_notebook::append_block;
+use brulion_notebook::{DayNote, append_block, day_note};
 use brulion_qtjson::{Value, parse as parse_qtjson};
 use brulion_vault::util::decode_utf8;
 use brulion_vault::{ChangeSource, Vault, WriteOutcome};
-use jiff::civil::{DateTime, Weekday};
+use jiff::civil::{Date, DateTime, Weekday};
 use jiff::tz::TimeZone;
 
 use crate::open_notes::OpenNotes;
@@ -417,9 +417,16 @@ fn check_off_tasks(
     (settled, completed.len())
 }
 
+/// The day an entry was taken down on (`added`: "YYYY-MM-DDTHH:mm"). Another program wrote it: `None`
+/// when it holds no day.
+fn day_added(action: &WidgetAction) -> Option<Date> {
+    action.added.split(['T', ' ']).next()?.parse().ok()
+}
+
 /// Drains queued quick-add actions (`WidgetInbox.kt`) and checked-off tasks (`DoneQueue.kt`)
 /// into the open vault, reindexing every modified file. The device keeps every entry queued until
-/// it is named in `applied_ids`.
+/// it is named in `applied_ids`. An entry goes into today's page, or into that of the day it was taken
+/// down on when that one is encrypted.
 pub fn apply_widget_inbox(
     notes: &mut OpenNotes<'_>,
     ctx: &PlanningContext,
@@ -459,39 +466,53 @@ pub fn apply_widget_inbox(
         };
         let actions = widget_actions(arr);
         if !actions.is_empty() {
-            let mut blocks = Vec::with_capacity(actions.len());
+            let mut by_day: BTreeMap<Date, Vec<(&WidgetAction, String)>> = BTreeMap::new();
+            let mut fail = |action: &WidgetAction| {
+                failed += 1;
+                failed_ids.push(action.id.clone());
+                first_failed_text.get_or_insert_with(|| action.text.clone());
+            };
+            // An entry of a day whose page is encrypted waits for that page, also after midnight: the
+            // next day's may be a plain one. Every other entry is for today.
+            let today = now.date();
+            let mut is_encrypted = HashMap::new();
             for action in &actions {
                 let block = widget_action_block(action);
                 if block.is_empty() {
-                    failed += 1;
-                    failed_ids.push(action.id.clone());
-                    if first_failed_text.is_none() {
-                        first_failed_text = Some(action.text.clone());
-                    }
+                    fail(action);
                     continue;
                 }
-                blocks.push(block);
-                applied += 1;
-                applied_ids.push(action.id.clone());
+                let waits_for = day_added(action).filter(|&day| {
+                    day != today
+                        && *is_encrypted.entry(day).or_insert_with(|| {
+                            matches!(day_note(notes.vault, day), DayNote::Encrypted(_))
+                        })
+                });
+                let day = waits_for.unwrap_or(today);
+                by_day.entry(day).or_default().push((action, block));
             }
-            if applied > 0 {
-                let saved = notes.change_day(now.date(), ctx, |_, existing| {
-                    let text = blocks.iter().fold(existing.to_owned(), |text, block| {
-                        append_block(&text, block)
-                    });
+            for (day, entries) in by_day {
+                let saved = notes.change_day(day, ctx, |_, existing| {
+                    let text = entries
+                        .iter()
+                        .fold(existing.to_owned(), |text, (_, block)| {
+                            append_block(&text, block)
+                        });
                     Ok((text, ()))
                 });
                 match saved {
-                    Ok(day) => modified_paths.push(day.path),
-                    // The day did not take the entries (its page is encrypted and locked, cannot
+                    Ok(page) => {
+                        modified_paths.push(page.path);
+                        applied += entries.len();
+                        applied_ids.extend(entries.iter().map(|(action, _)| action.id.clone()));
+                    }
+                    // The day did not take its entries (its page is encrypted and locked, cannot
                     // be read as UTF-8 or written): they are all reported back.
                     Err(error) => {
-                        applied = 0;
-                        applied_ids.clear();
-                        failed = actions.len();
-                        failed_ids = actions.iter().map(|a| a.id.clone()).collect();
-                        first_failed_text = actions.first().map(|a| a.text.clone());
-                        locked_message = (error.code == "note_locked").then_some(error.message);
+                        entries.iter().for_each(|(action, _)| fail(action));
+                        if error.code == "note_locked" {
+                            locked_message.get_or_insert(error.message);
+                        }
                     }
                 }
             }
@@ -562,7 +583,6 @@ pub fn apply_widget_inbox(
 mod tests {
     use std::sync::Arc;
 
-    use brulion_notebook::day_note;
     use brulion_vault::MemFs;
     use jiff::civil::date;
 

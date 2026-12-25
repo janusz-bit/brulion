@@ -115,8 +115,9 @@ to Obsidian's settings (`daily-notes.json`, `templates.json`, `app.json`; docs/I
 `monthlyFolder` missing from the file follow `journalsFolder` (also one taken from Obsidian).
 
 A daily note encrypted as a whole (`journals/2026-10-14.mdenc`, §11 "Encrypted text") is that day's
-note: nothing is written in plain text into it or beside it (docs/TAURI.md "A day whose page is
-encrypted"). When a day has a plain file too, the plain one is the day's.
+note: what is added to the day is never written in plain text into it or beside it (docs/TAURI.md "A
+day whose page is encrypted", which also names what still makes a plain page of that name). When a
+day has a plain file too, the plain one is the day's.
 
 `flashcards` (Settings → Extensions → Flashcards; §15 "Settings of the cards"): the Spaced Repetition
 plugin's card settings and the tags of decks, kept in the notebook so that every device reads the

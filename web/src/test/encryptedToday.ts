@@ -18,7 +18,8 @@ export const DAY_IS_LOCKED =
 
 /**
  * The mock notebook; today's page in its first notebook is encrypted, and locked until `open`.
- * `isPlain`: that day is a plain one now; `nights`: another encrypted day has come since.
+ * `isPlain`: that day is a plain one now; `nights`: another encrypted day has come since. (The bare
+ * mock knows no encrypted today: it takes what the shell refuses.)
  */
 export function encryptedToday() {
   const base = createMockTransport({ language: 'en', platform: 'linux' });

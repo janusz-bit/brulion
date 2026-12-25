@@ -119,7 +119,11 @@ test('a quick capture goes into the encrypted page of the day or nowhere', async
   await assertOnlyTheEncryptedPage(app, today, [LOCKED_WORD], 'refused while locked');
 
   // So is one of the command line and scripts, by the remote control.
-  await assert.rejects(app.control.call('capture', { text: LOCKED_TEXT }), /zablokowana/);
+  await assert.rejects(app.control.call('capture', { text: LOCKED_TEXT }), (err) => {
+    assert.equal(err.code, 'note_locked');
+    assert.match(err.message, /zablokowana/);
+    return true;
+  });
 
   // Closed, it is in no file, and a quit asks about it.
   await app.key('Escape');

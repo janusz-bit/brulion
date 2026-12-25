@@ -204,7 +204,7 @@ German; English when none of them is asked).
 | 1 | internal or I/O error |
 | 2 | usage: unknown command or option, missing or invalid argument, a path outside the notebook or in `.brulion/` / `.trash/` |
 | 3 | not found: page, block, line, heading, history version |
-| 4 | conflict: stale ref, hash mismatch, ambiguous page name (with candidates), target exists, a file that keeps changing, not UTF-8, an encrypted page (`note_encrypted`) |
+| 4 | conflict: stale ref, hash mismatch, ambiguous page name (with candidates), target exists, a file that keeps changing, not UTF-8, an encrypted page (`note_encrypted`; in the running app also `note_locked`) |
 | 5 | unavailable: no notebook, not a folder, lock timeout, no running app, the app's remote control off, a grant's token the app refused (`unauthorized`), no notebook open in the app |
 | 6 | not understood: a date phrase, a week or month phrase, a recurrence, a query, a calculation; an extension that does not load or fails (`extension_error`) |
 | 7 | refused by policy: `--read-only`, a destructive command without `--allow-destructive` |
@@ -629,7 +629,7 @@ The command line is meant to run next to the app, Syncthing and Nextcloud:
   `capture`, `journal append`, `task add`, `remind add`, `habit tick`, `gym weigh`, `clip save`,
   `page append today`, `uri run` … — ends with `note_encrypted` (exit 4, `details.path`), and no
   plain page is made beside it. `app capture --text` asks the running app instead, which adds to the page while it
-  is unlocked there and answers `note_locked` while it is not. A day that has both files is its plain
+  is unlocked there and answers `note_locked` (exit 4) while it is not. A day that has both files is its plain
   one, as in the app.
 * **History.** The text a write replaces is kept in the device's version history with the reason
   `cli` — `history restore` brings it back, and the app on the same computer shows it as
@@ -1788,7 +1788,8 @@ brulion-cli app wait --idle                      # nothing moving, nothing loadi
   path (it could replace a picture of the notebook; without one the screenshot goes to the
   runtime folder).
 * Exit codes of the app's errors: `bad_params` 2, `not_found`, `off_screen` and `timeout` 3,
-  `stale_handle`, `ambiguous_ref` and `busy` (a conversation's turn runs) 4, `not_ready` (no
+  `stale_handle`, `ambiguous_ref`, `busy` (a conversation's turn runs), `note_locked` (unlock the page
+  in the app, then try again), `note_encrypted` and `conflict` (the note kept changing) 4, `not_ready` (no
   window yet, a window hidden in the tray for a screenshot) and `unauthorized` (a token that is
   no grant) 5, `refused` (a disabled command, a password field's text) 7, `failed` 1; Luau that
   fails in `app eval` or `app load` 6 (`extension_error`).

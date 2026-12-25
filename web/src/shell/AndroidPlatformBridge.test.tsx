@@ -298,7 +298,10 @@ describe('AndroidPlatformBridge share import & error handling', () => {
     expect((append!.params as { text: string }).text).toContain('![[assets/żaba.png]]');
   });
 
-  it('what the widgets took down for a locked today is saved once its page is unlocked', async () => {
+  it.each([
+    ['today', ENCRYPTED_TODAY],
+    ['a day before', 'journals/2026-12-06.mdenc'],
+  ])('what the widgets took down on %s is saved once its page is unlocked', async (_, pageId) => {
     const server = createEncryptedTodayClient();
     await useAppStore.getState().bootstrap(server.client);
     act(() => useAppStore.setState({ platform: 'android' }));
@@ -327,7 +330,7 @@ describe('AndroidPlatformBridge share import & error handling', () => {
     const page = (await server.client.call('page.read', { pageId: 'page-nocny2' })) as PageDetail;
     const show = (unlocked: boolean) =>
       act(async () =>
-        useAppStore.setState({ activePage: { ...page, id: ENCRYPTED_TODAY, unlocked } }),
+        useAppStore.setState({ activePage: { ...page, id: pageId, encrypted: true, unlocked } }),
       );
     const before = passes();
     await show(false);

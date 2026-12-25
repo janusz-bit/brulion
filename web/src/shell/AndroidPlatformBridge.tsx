@@ -816,14 +816,16 @@ export function AndroidPlatformBridge() {
     });
   }, [isAndroid, lockStatus.locked, drainWidgetInbox]);
 
-  // What the widgets took down for a today that was locked goes into its page once that is open.
-  const isEncryptedTodayOpen = useAppStore((s) => {
-    const today = s.journalDays.find((day) => day.isToday && day.encrypted)?.pageId;
-    return [s.activePage, s.splitPage].some((page) => page && page.id === today && page.unlocked);
-  });
+  // What the widgets took down on a day that was locked goes into its page once that is open. (It
+  // may be yesterday's by now, or an earlier one: any encrypted page that opens is tried.)
+  const openEncryptedPages = useAppStore((s) =>
+    [s.activePage, s.splitPage]
+      .flatMap((page) => (page?.encrypted && page.unlocked ? [page.id] : []))
+      .join('\n'),
+  );
   useEffect(() => {
-    if (isEncryptedTodayOpen) void drainWidgetInbox();
-  }, [isEncryptedTodayOpen, drainWidgetInbox]);
+    if (openEncryptedPages) void drainWidgetInbox();
+  }, [openEncryptedPages, drainWidgetInbox]);
 
   // 6. Save a share request into Journal, New page, or Current page (with optional Undo support).
   const saveShareRequest = useCallback(

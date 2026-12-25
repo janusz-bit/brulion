@@ -430,7 +430,11 @@ the journal for today and to the day's page for any other day.
 (`brulion_notebook::day_note`, which answers `Plain` or `Encrypted`; a writer gets a path only from
 the first). The day's folder on the disk is asked, not only the list of the notebook's files: a page
 that a sync brought just now counts, and so do another letter case and another Unicode form of its
-name. Nothing plain is written into it or beside it:
+name. What is added to such a day is never written in plain text into its page or beside it. Not
+covered yet: a page that is made by its name or gets it — from a link or "New page", a rename, a
+move, an extract, an import (Logseq, Trilium) — and a scan or a downloaded picture whose link goes
+into a page that is not there (`append_markdown_embed_to_page`). Each makes a plain page of the day,
+which is the day's from then on.
 
 * **What the app adds to a day** — quick capture, `tasks.add`, a set, a plan or a weigh-in of the
   gym, `page.append` (sharing on Android), the tray's note, the widgets' queue, a `brulion://`
@@ -459,7 +463,10 @@ name. Nothing plain is written into it or beside it:
   over, by the app's lock and by another notebook, and is there again once the page is open or was
   decrypted for good (`encryption.decrypted`); a lock by hand (`byHand`) drops it. A dictated text
   stays in its bar until the page has it.
-* **What waits elsewhere**: the widgets' queue is emptied once today's page is unlocked, and a
+* **What waits elsewhere**: an entry of the widgets' queue belongs to the day it was taken down on
+  (`added`) while that day's page is encrypted: it goes there once that page is unlocked, also after
+  midnight, and never into another day's plain page. Every other entry goes to today, also one whose
+  day has no encrypted page any more (decrypted, deleted, renamed) or that names no day. A
   picture or file shared on Android is copied into the notebook only when the page can take its link.
 * **Who has no key refuses always**: `brulion-cli` and its MCP server (`note_encrypted`, exit 4), an
   extension's `brulion.appendToJournal`, and automations (schedules, webhooks, rules).
