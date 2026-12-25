@@ -240,6 +240,7 @@ export function AppShell() {
   const notebookLuau = useAppStore((s) => luauExtensionsKey(s.extensions));
   const pushToast = useAppStore((s) => s.pushToast);
   const isLocked = useAppStore((s) => s.lockStatus.locked);
+  const openedBehindLock = useAppStore((s) => s.openedBehindLock);
   const unsavedSources = useUnsavedSources((s) => s.asked);
   const pinConfigured = useAppStore((s) => s.lockStatus.pinConfigured);
   const idleTimeoutMinutes = useAppStore((s) => s.lockStatus.idleTimeoutMinutes);
@@ -425,8 +426,9 @@ export function AppShell() {
   }, [ready, platform, activeDestination, activePage?.id, activePage?.title]);
 
   // Load and inject enabled CSS snippets into a managed <style> tag
+  // (A locked shell refuses to list them: those of a notebook with a PIN come after the unlock.)
   useEffect(() => {
-    if (!ready || !client) return;
+    if (!ready || !client || isLocked) return;
     let cancelled = false;
     const loadSnippets = () => {
       void client
@@ -459,11 +461,11 @@ export function AppShell() {
       cancelled = true;
       window.removeEventListener('brulion-snippets-changed', loadSnippets);
     };
-  }, [ready, client, vaultPath]);
+  }, [ready, client, isLocked, vaultPath]);
 
-  // Load custom hotkeys overrides from .brulion/hotkeys.json
+  // Load custom hotkeys overrides from .brulion/hotkeys.json (after the unlock, as the snippets)
   useEffect(() => {
-    if (!ready || !client) return;
+    if (!ready || !client || isLocked) return;
     let cancelled = false;
     const loadHotkeys = () => {
       void client
@@ -481,7 +483,7 @@ export function AppShell() {
       cancelled = true;
       window.removeEventListener('brulion-hotkeys-changed', loadHotkeys);
     };
-  }, [ready, client, vaultPath]);
+  }, [ready, client, isLocked, vaultPath]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -1220,7 +1222,12 @@ export function AppShell() {
         {!isMobileChrome && !focusMode && !hideTabletRail ? <Rail tablet={!isDesktop} /> : null}
 
         {showDesktopTree ? (
-          <ViewErrorBoundary scope="page-tree" layout="panel" frame="shell-tree">
+          <ViewErrorBoundary
+            key={openedBehindLock}
+            scope="page-tree"
+            layout="panel"
+            frame="shell-tree"
+          >
             <PageTree />
           </ViewErrorBoundary>
         ) : null}
@@ -1310,6 +1317,7 @@ export function AppShell() {
                 </Button>
               ) : null}
               <ViewErrorBoundary
+                key={openedBehindLock}
                 scope="view"
                 name={activeDestination}
                 resetKey={viewResetKey}

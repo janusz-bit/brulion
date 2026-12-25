@@ -2,8 +2,9 @@
 //
 // The Canvas view beside what happens elsewhere. A notebook with a PIN opened from it stayed an
 // empty board after the unlock, with the list of the notebook before, and its other lists
-// (templates, attachments …) stayed empty until the next open. A board whose file another program
-// renamed or deleted turned empty without a word.
+// (templates, attachments …) stayed empty until the next open. The side panel kept the bookmarks of
+// the notebook before, and a new one was saved with those over its own. A board whose file another
+// program renamed or deleted turned empty without a word.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -26,6 +27,14 @@ async function openNotebook(app, vault) {
   await openSwitcher(app);
   await app.click({ objectName: `vault-row-${vault}` });
   await until(async () => (await app.vault()) === vault, `the notebook ${vault} is open`);
+}
+
+const bookmarksFile = (vault) => path.join(vault, '.brulion', 'bookmarks.json');
+
+function writeBookmark(vault, title) {
+  fs.mkdirSync(path.dirname(bookmarksFile(vault)), { recursive: true });
+  const items = [{ id: 'bm-1', type: 'file', title, path: 'Galeria.md' }];
+  fs.writeFileSync(bookmarksFile(vault), JSON.stringify({ items }));
 }
 
 /** The board the list at the top of the view names. */
@@ -73,6 +82,8 @@ test('a notebook with a PIN shows its board and its pictures after the unlock', 
     encodePng({ width: 24, height: 16, channels: 4, data: Buffer.alloc(24 * 16 * 4, 200) }),
   );
   fs.writeFileSync(path.join(second, 'Galeria.md'), '# Galeria\n\n![[gęś.png]]\n');
+  writeBookmark(first, 'Zakładka pierwszego');
+  writeBookmark(second, 'Zakładka sejfu');
 
   await openSwitcher(app);
   const form = await app.handleOf('vault-create-form');
@@ -97,6 +108,7 @@ test('a notebook with a PIN shows its board and its pictures after the unlock', 
   await app.waitFor({ objectName: 'applock-modal', gone: true });
 
   await openNotebook(app, first);
+  await app.waitFor({ text: 'Zakładka pierwszego' });
   await app.control.call('navigate', { route: 'canvas' });
   await app.waitFor({ objectName: 'canvas-board' });
   await app.idle();
@@ -123,6 +135,15 @@ test('a notebook with a PIN shows its board and its pictures after the unlock', 
   await app.waitFor({ objectName: 'lock-screen-overlay', gone: true });
   await app.waitFor({ text: 'Z sejfu: gęś', exact: true });
   await until(async () => (await chosen(app)).includes('Sejf'), 'the list is of this notebook');
+
+  // The side panel stayed on the screen as well: it asks for the bookmarks itself, and what it
+  // saves is the whole list.
+  await app.waitFor({ text: 'Zakładka sejfu' });
+  assert.equal(await app.exists({ text: 'Zakładka pierwszego' }), false, 'none of the other notebook');
+  await app.click({ objectName: 'bookmarks-add-group-btn' });
+  const kept = () => JSON.parse(fs.readFileSync(bookmarksFile(second), 'utf8')).items;
+  await until(() => kept().length === 2, 'the panel has saved the new group');
+  assert.equal(kept()[0].title, 'Zakładka sejfu');
 
   await app.control.call('open', { ref: 'Galeria' });
   await app.waitFor({ type: 'img', text: 'gęś.png' });

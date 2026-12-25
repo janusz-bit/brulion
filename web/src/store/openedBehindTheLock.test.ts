@@ -1,3 +1,5 @@
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { createElement } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   BrulionClient,
@@ -7,6 +9,7 @@ import {
   type RpcTransport,
   type ShellEvent,
 } from '@/rpc';
+import { AppShell } from '@/shell/AppShell';
 import { clearAllSessionDrafts, getNewTaskDraft, updateNewTaskDraft } from '@/shell/sessionDrafts';
 import { useAppStore } from './appStore';
 
@@ -79,6 +82,8 @@ function shell() {
   } as RpcTransport;
   return {
     client: new BrulionClient(transport),
+    /** The files of the notebook, changed behind the shell's back. */
+    files: base,
     answered,
     lock: async (locked: boolean) => {
       isLocked = locked;
@@ -117,6 +122,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  cleanup();
   process.off('unhandledRejection', unhandled);
   store().dispose();
   useAppStore.setState(initial, true);
@@ -138,6 +144,54 @@ describe('a notebook that opens locked', () => {
     expect(store().attachmentsHydrated).toBe(true);
     expect(store().backupsInfo).not.toBeNull();
     expect(unhandled).not.toHaveBeenCalled();
+  });
+
+  it('has its own shortcuts and CSS once its PIN is given', async () => {
+    render(createElement(AppShell));
+    await act(async () => void (await store().openVault(SEJF)));
+    await app.files.call('hotkeys.set', { commandId: 'go-calendar', keys: 'Ctrl+Alt+J' });
+    await app.files.call('snippets.save', { name: 'sejf', css: '.sejf { color: teal; }' });
+    const css = () => document.getElementById('brulion-user-snippets')?.textContent ?? '';
+    const press = () => fireEvent.keyDown(document.body, { key: 'j', ctrlKey: true, altKey: true });
+
+    await act(() => app.lock(false));
+    await vi.waitFor(() => expect(css()).toContain('.sejf'));
+    await act(async () => void press());
+    await vi.waitFor(() => expect(store().activeDestination).toBe('calendar'));
+  });
+
+  // The side panel asks for the bookmarks itself, and what it saves is the whole list.
+  it('has its own bookmarks in the side panel, and adds to those', async () => {
+    window.innerWidth = 1280;
+    render(createElement(AppShell));
+    const shown = () => screen.getByTestId('pagetree-bookmarks').textContent;
+    const { items: others } = await app.files.call('bookmarks.list', {});
+    await vi.waitFor(() => expect(shown()).toContain(others[0]!.title));
+    await act(async () => void (await store().openVault(SEJF)));
+    const own = { id: 'bm-1', kind: 'file', title: 'Skrytka żółwia', path: 'Skrytka.md' };
+    await app.files.call('bookmarks.save', { items: [own] });
+
+    await act(() => app.lock(false));
+    await vi.waitFor(() => expect(shown()).toContain('Skrytka żółwia'));
+    expect(shown()).not.toContain(others[0]!.title);
+    fireEvent.click(screen.getByTestId('bookmarks-add-group-btn'));
+    await vi.waitFor(async () => {
+      const { items } = await app.files.call('bookmarks.list', {});
+      expect(items.map((item) => item.kind)).toEqual(['file', 'group']);
+    });
+  });
+
+  it('has what the view on the screen asks for itself', async () => {
+    render(createElement(AppShell));
+    await act(() => store().navigate({ destination: 'pdf' }));
+    const files = () =>
+      Array.from((screen.getByTestId('pdf-file-select') as HTMLSelectElement).options, (o) => o.value);
+    await vi.waitFor(() => expect(files()).toContainEqual(expect.stringMatching(/\.pdf$/)));
+    await act(async () => void (await store().openVault(SEJF)));
+    await vi.waitFor(() => expect(files()).toEqual(['']));
+
+    await act(() => app.lock(false));
+    await vi.waitFor(() => expect(files()).toContainEqual(expect.stringMatching(/\.pdf$/)));
   });
 
   it('reads them once, not after every lock', async () => {

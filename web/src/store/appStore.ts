@@ -1171,6 +1171,12 @@ export interface AppState {
   isDocsVault: boolean;
   previousVaultPath: string | null;
   widgetRevision: number;
+  /**
+   * How many notebooks were opened locked and then unlocked. The side panel and the view on the
+   * screen ask for lists of their own when the notebook changes. Those were refused, and some still
+   * show the notebook before it: `AppShell` makes both anew.
+   */
+  openedBehindLock: number;
 
   // Navigation & tabs
   activeDestination: DestinationKind;
@@ -3717,6 +3723,7 @@ async function readAppLock(get: () => AppState, set: StoreSetter): Promise<void>
   followBoard(get);
   void followConflicts(get);
   if (listsBehindLock === get().vaultPath) {
+    set((state) => ({ openedBehindLock: state.openedBehindLock + 1 }));
     readListsBehindLock(client, get, set).catch((err: unknown) => {
       const reason = normalizeRpcError(err).message;
       void diagLogEvent('app', 'warning', `the lists were not read after the unlock: ${reason}`);
@@ -4614,6 +4621,7 @@ const INITIAL_DATA_STATE = {
   isDocsVault: false,
   previousVaultPath: null as string | null,
   widgetRevision: 0,
+  openedBehindLock: 0,
 
   activeDestination: 'journal' as DestinationKind,
   activePageId: null as string | null,
