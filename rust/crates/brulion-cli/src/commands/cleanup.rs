@@ -43,12 +43,13 @@ fn insert_unread(o: &mut Object, scan: &CleanupScan) {
             let mut entry = Object::new();
             entry.insert("path", file.path.as_str());
             entry.insert("reason", file.reason.name());
+            entry.insert("namesUnknown", file.names_unknown);
             Value::Object(entry)
         })
         .collect();
     o.insert("unread", unread);
     o.insert("lockedNotes", int(scan.locked_notes));
-    o.insert("withheld", int(scan.withheld));
+    o.insert("withheld", int(scan.withheld.len()));
     o.insert("blocked", scan.is_blocked());
 }
 
@@ -118,7 +119,15 @@ pub(super) fn cleanup_list(call: &mut Call<'_>) -> CommandResult {
         text.push('\n');
     }
     if items.is_empty() {
-        text = format!("{}\n", tr!("brulion::cli", "Nothing to clean up"));
+        text = if scan.withheld.is_empty() && !scan.is_blocked() {
+            tr!("brulion::cli", "Nothing to clean up")
+        } else {
+            tr!(
+                "brulion::cli",
+                "Nothing is listed: some files could not be read (see the warnings)"
+            )
+        };
+        text.push('\n');
     }
     warn_unread(call, &scan);
     let mut o = Object::new();
@@ -160,8 +169,7 @@ pub(super) fn cleanup_trash(call: &mut Call<'_>) -> CommandResult {
         return delete_path(call, &spelled);
     }
     insert_unread(&mut details, &scan);
-    let blocked = scan.is_blocked() || !scan.unread.is_empty();
-    let (code, message) = if blocked {
+    let (code, message) = if scan.withheld.contains(&spelled) {
         (
             "may_be_used",
             tr!(

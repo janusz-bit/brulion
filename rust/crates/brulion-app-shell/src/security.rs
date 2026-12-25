@@ -12,7 +12,7 @@
 //!   `lock.lock`, vault switch/close, `encryption.lockNote`, or when they were not used for the
 //!   time set ([`SecurityState::expire_secrets`]).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 use brulion_applock::{Attempts, LockState, Method, Policy, hash_pin, is_valid_pin, verify_pin};
@@ -163,6 +163,10 @@ pub struct SecurityState {
     keyring: Keyring,
     unlocked_notes: HashMap<String, UnlockedNoteEntry>,
     decrypted_fragments: HashMap<(String, String), Plaintext>,
+    /// Keys the clean-up found to notes that are not open, by path.
+    cleanup_keys: HashMap<String, NoteKey>,
+    /// Encrypted texts the remembered passwords do not open, by their hash.
+    cleanup_refused: HashSet<u64>,
     /// `None`: never by themselves.
     secrets_timeout_ms: Option<i64>,
     /// When encrypted notes were last used: opened, written, or typed and moved in.
@@ -230,6 +234,8 @@ impl SecurityState {
             keyring: Keyring::new(KEYRING_KEEPS),
             unlocked_notes: HashMap::new(),
             decrypted_fragments: HashMap::new(),
+            cleanup_keys: HashMap::new(),
+            cleanup_refused: HashSet::new(),
             secrets_timeout_ms: Some(DEFAULT_SECRETS_TIMEOUT_MS),
             secrets_used: Moment::default(),
             closing: HashMap::new(),
@@ -672,6 +678,8 @@ impl SecurityState {
         self.keyring.clear();
         self.unlocked_notes.clear();
         self.decrypted_fragments.clear();
+        self.cleanup_keys.clear();
+        self.cleanup_refused.clear();
         self.closing.clear();
         self.kept_in_windows = false;
     }
@@ -721,6 +729,8 @@ impl SecurityState {
         self.kept_in_windows = true;
         self.keyring.clear();
         self.decrypted_fragments.clear();
+        self.cleanup_keys.clear();
+        self.cleanup_refused.clear();
         for (path, entry) in self.unlocked_notes.drain() {
             self.closing.insert(path, ClosingNote { entry, since: now });
         }
@@ -765,6 +775,7 @@ impl SecurityState {
     pub fn remember_password(&mut self, path: &str, password: &SecureBytes, now: Moment) {
         self.secrets_used = now;
         self.keyring.remember(path, password, now.mono);
+        self.cleanup_refused.clear();
     }
 
     pub fn password_for(&self, path: &str, now: Moment) -> Option<SecureBytes> {
@@ -820,6 +831,7 @@ impl SecurityState {
         self.keyring.forget(path);
         self.unlocked_notes.remove(path);
         self.closing.remove(path);
+        self.cleanup_keys.remove(path);
         self.decrypted_fragments.retain(|(p, _), _| p != path);
     }
 
@@ -848,8 +860,9 @@ impl SecurityState {
     }
 
     /// What the clean-up may read of the encrypted notes: what is open, and what opens with the
-    /// passwords remembered in this session. That is no use of them.
-    pub fn open_to_cleanup(&self, now: Moment) -> CleanupSecrets<'_> {
+    /// passwords remembered in this session. That is no use of them. The keys found, and what no
+    /// password opened, are remembered as long as the passwords, so each scan gets further.
+    pub fn open_to_cleanup(&mut self, now: Moment) -> CleanupSecrets<'_> {
         CleanupSecrets {
             security: self,
             now,
@@ -1006,53 +1019,70 @@ impl SecurityState {
 /// [`SecurityState::open_to_cleanup`].
 #[derive(Debug)]
 pub struct CleanupSecrets<'a> {
-    security: &'a SecurityState,
+    security: &'a mut SecurityState,
     now: Moment,
     tries_left: usize,
 }
 
 impl CleanupSecrets<'_> {
-    /// The first text `open` gives for one of the passwords remembered, as long as tries are left.
-    fn with_passwords(
+    /// What `open` gives for the first of the remembered passwords that opens `sealed`, as long as
+    /// tries are left.
+    fn with_passwords<T>(
         &mut self,
         path: &str,
-        open: impl Fn(&SecureBytes) -> Option<Plaintext>,
-    ) -> Option<Plaintext> {
+        sealed: &str,
+        open: impl Fn(&SecureBytes) -> Option<T>,
+    ) -> Option<T> {
+        let known = brulion_text::fnv1a64(sealed.as_bytes());
+        if self.security.cleanup_refused.contains(&known) {
+            return None;
+        }
         for password in self.security.candidates(path, self.now) {
             self.tries_left = self.tries_left.checked_sub(1)?;
-            if let Some(text) = open(&password) {
-                return Some(text);
+            if let Some(opened) = open(&password) {
+                return Some(opened);
             }
         }
+        self.security.cleanup_refused.insert(known);
         None
     }
 }
 
 impl OpenSecrets for CleanupSecrets<'_> {
     fn note(&mut self, path: &str, file_text: &str) -> Option<Plaintext> {
-        if let Some(entry) = self.security.unlocked_note(path) {
-            let opened = meld::open_note_with_key(file_text, &entry.key);
+        let keys = [
+            self.security.unlocked_note(path).map(|entry| &entry.key),
+            self.security.cleanup_keys.get(path),
+        ];
+        for key in keys.into_iter().flatten() {
+            let opened = meld::open_note_with_key(file_text, key);
             if opened.ok() {
                 return Some(opened.text);
             }
         }
-        self.with_passwords(path, |password| {
-            meld::decrypt_note(file_text, password).ok()
-        })
+        let opened = self.with_passwords(path, file_text, |password| {
+            let opened = meld::open_note(file_text, password, None);
+            opened.ok().then_some(opened)
+        })?;
+        self.security
+            .cleanup_keys
+            .insert(path.to_string(), opened.key);
+        Some(opened.text)
     }
 
     fn passage(&mut self, path: &str, text: &str, span: &EncryptedSpan) -> Option<Plaintext> {
         let payload = text.get(span.payload_from..span.payload_to)?;
-        let revealed = self
-            .security
-            .decrypted_fragments
-            .get(&(path.to_string(), payload.to_string()));
-        if let Some(plain) = revealed {
+        let place = (path.to_string(), payload.to_string());
+        if let Some(plain) = self.security.decrypted_fragments.get(&place) {
             return Some(plain.clone());
         }
-        self.with_passwords(path, |password| {
+        let plain = self.with_passwords(path, payload, |password| {
             fragments::decrypt_fragment(text, span, password).ok()
-        })
+        })?;
+        self.security
+            .decrypted_fragments
+            .insert(place, plain.clone());
+        Some(plain)
     }
 }
 

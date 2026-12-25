@@ -17,6 +17,29 @@ pub fn read_error(file: &str) -> Option<CanvasError> {
     brulion_canvas::read_canvas(file).err()
 }
 
+/// The files named by nodes that are of none of the types Brulion knows, though they have a `file`.
+/// The canvas is read only when its text has such a node.
+pub fn files_of_unknown_nodes(file: &str) -> Vec<String> {
+    let (mut keys, mut types) = (0, 0);
+    for (at, word) in file.match_indices("\"file\"") {
+        if file[at + word.len()..].trim_start().starts_with(':') {
+            keys += 1;
+        } else {
+            types += 1;
+        }
+    }
+    if keys <= types {
+        return Vec::new();
+    }
+    brulion_canvas::read_canvas(file)
+        .map(|c| c.nodes)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|n| !n.is_file() && !n.file.is_empty())
+        .map(|n| n.file)
+        .collect()
+}
+
 /// The cards' text of a canvas file and which lines are whose (empty for a file that is no
 /// canvas).
 pub fn index_text_of_file(file: &str) -> IndexText {

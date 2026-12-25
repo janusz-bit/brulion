@@ -882,7 +882,7 @@ export interface CleanupItemDto {
 export type CleanupItemKind = 'attachment' | 'orphanPage';
 
 export interface CleanupScanResult {
-  /** A locked note, or a file of which a part is missing, may name anything: `items` is empty. */
+  /** `items` is empty: a note is locked, or a file is `names_unknown`. */
   blocked: boolean;
   items: CleanupItemDto[];
   /**
@@ -902,6 +902,8 @@ export interface CleanupTrashParams {
 }
 
 export interface CleanupTrashResult {
+  /** Files that could not be moved. */
+  failedPaths: string[];
   /**
    * Files that were asked for and stay: something names them by now, or a file that may name
    * them cannot be read.
@@ -912,6 +914,8 @@ export interface CleanupTrashResult {
 }
 
 export interface CleanupUnreadDto {
+  /** It may name anything: nothing is offered. */
+  namesUnknown: boolean;
   /** "" is the notebook's own folder. */
   path: string;
   reason: CleanupUnreadReason;

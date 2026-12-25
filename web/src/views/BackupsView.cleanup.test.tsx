@@ -26,10 +26,12 @@ const initial = useAppStore.getState();
 /** The clean-up of a shell that finds `scan` and answers a move with `trashed`. */
 async function show(
   scan: Partial<CleanupScanResult>,
-  trashed: CleanupTrashResult = { trashedCount: 0, trashedPaths: [], keptPaths: [] },
+  trashed: CleanupTrashResult = { trashedCount: 0, trashedPaths: [], keptPaths: [], failedPaths: [] },
   language: UiLanguage = 'pl',
+  answer?: () => Promise<CleanupScanResult>,
 ) {
   const call = vi.fn(async (method: string) => {
+    if (method === 'cleanup.scan' && answer) return answer();
     if (method === 'cleanup.scan') return { ...NOTHING, ...scan };
     if (method === 'cleanup.trash') return trashed;
     if (method === 'trash.list') return { items: [] };
@@ -59,39 +61,39 @@ describe('the clean-up says what it could not read', () => {
     await show({
       items: [ORPHAN],
       unread: [
-        { path: 'Plany/Ogród.canvas', reason: 'damaged' },
-        { path: 'Stara łąka.md', reason: 'notUtf8' },
-        { path: '', reason: 'unreadable' },
+        { path: 'Plany/Ogród.canvas', reason: 'damaged', namesUnknown: false },
+        { path: 'Stara łąka.md', reason: 'notUtf8', namesUnknown: false },
+        { path: '', reason: 'unreadable', namesUnknown: true },
       ],
       withheld: 2,
     });
     const note = screen.getByTestId('cleanup-unread');
-    expect(note).toHaveTextContent('Na liście nie ma tego, czego mogą używać.');
+    expect(note).toHaveTextContent('2 plików nie udało się odczytać. Na liście nie ma tego, czego mogą używać.');
     expect(within(note).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
+      'Folder notatnika · Nie udało się otworzyć',
       'Plany/Ogród.canvas · Uszkodzony albo ze znacznikami konfliktu',
       'Stara łąka.md · Nie jest zapisany jako tekst UTF-8',
-      'Folder notatnika · Nie udało się otworzyć',
     ]);
     expect(screen.getByTestId('cleanup-items-list')).toHaveTextContent('żółw.png');
   });
 
   it('does not claim there is nothing while the list is held back', async () => {
     await show({
-      unread: [{ path: 'Plany/Ogród.canvas', reason: 'cutShort' }],
+      unread: [{ path: 'Plany/Ogród.canvas', reason: 'cutShort', namesUnknown: true }],
       lockedNotes: 2,
       withheld: 4,
       blocked: true,
     });
     const note = screen.getByTestId('cleanup-unread');
-    expect(note).toHaveTextContent('2 notatki mają zablokowany zaszyfrowany tekst.');
-    expect(note).toHaveTextContent('lista pozostaje pusta, dopóki nie da się ich odczytać');
+    expect(note).toHaveTextContent('2 notatki zawierają zaszyfrowany tekst, który jest zablokowany.');
+    expect(note).toHaveTextContent('lista pozostaje pusta, dopóki nie da się go odczytać');
     expect(note).toHaveTextContent('Brakuje jego części');
     expect(screen.queryByText(/Brak nieużywanych załączników/)).toBeNull();
   });
 
   it('says nothing of it when all was read', async () => {
     await show({});
-    expect(screen.queryByTestId('cleanup-unread')).toBeNull();
+    expect(screen.getByTestId('cleanup-unread')).toHaveTextContent(/^$/);
     expect(screen.getByText(/Brak nieużywanych załączników/)).toBeInTheDocument();
   });
 
@@ -99,6 +101,7 @@ describe('the clean-up says what it could not read', () => {
     const unread = Array.from({ length: 25 }, (_, i) => ({
       path: `Stare/${i}.md`,
       reason: 'notUtf8' as const,
+      namesUnknown: false,
     }));
     await show({ unread, withheld: 1 }, undefined, 'en');
     const rows = within(screen.getByTestId('cleanup-unread')).getAllByRole('listitem');
@@ -106,16 +109,34 @@ describe('the clean-up says what it could not read', () => {
     expect(rows[20]).toHaveTextContent('and 5 more files');
   });
 
+  it('claims nothing before the scan has answered, nor when it failed', async () => {
+    let fail: (error: Error) => void = () => {};
+    await show({}, undefined, 'pl', () => new Promise((_, reject) => (fail = reject)));
+    expect(screen.getByRole('status', { name: 'Ładowanie…' })).toBeInTheDocument();
+    expect(screen.queryByText(/Brak nieużywanych załączników/)).toBeNull();
+    await act(async () => fail(new Error('dysk')));
+    expect(screen.queryByText(/Brak nieużywanych załączników/)).toBeNull();
+    expect(toasts()).toEqual(['Error: dysk']);
+  });
+
+  it('drops an answer about the notebook that was open before', async () => {
+    let answer: (scan: CleanupScanResult) => void = () => {};
+    await show({}, undefined, 'pl', () => new Promise((resolve) => (answer = resolve)));
+    act(() => useAppStore.setState({ vaultPath: '/inny notatnik' }));
+    await act(async () => answer({ ...NOTHING, items: [ORPHAN] }));
+    expect(useAppStore.getState().cleanupScan).toBeNull();
+  });
+
   it('tells which files stayed when something uses them by now', async () => {
     const call = await show(
       { items: [ORPHAN] },
-      { trashedCount: 0, trashedPaths: [], keptPaths: [ORPHAN.path] },
+      { trashedCount: 0, trashedPaths: [], keptPaths: [ORPHAN.path], failedPaths: ['assets/ćma.png'] },
     );
     fireEvent.click(screen.getByRole('checkbox'));
     await act(async () => {
       fireEvent.click(screen.getByTestId('cleanup-trash-selected-btn'));
     });
     expect(call).toHaveBeenCalledWith('cleanup.trash', { paths: [ORPHAN.path] });
-    await vi.waitFor(() => expect(toasts()).toEqual(['1 plik zostaje: coś może go używać']));
+    await vi.waitFor(() => expect(toasts()).toEqual(['1 pliku nie udało się przenieść do kosza', '1 plik zostaje: coś może go używać']));
   });
 });

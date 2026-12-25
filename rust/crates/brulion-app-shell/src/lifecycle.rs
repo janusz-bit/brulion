@@ -443,6 +443,7 @@ pub fn cleanup_scan_result(scan: CleanupScan) -> CleanupScanResult {
             .into_iter()
             .map(|file| CleanupUnreadDto {
                 path: file.path,
+                names_unknown: file.names_unknown,
                 reason: match file.reason {
                     UnreadReason::Damaged => CleanupUnreadReason::Damaged,
                     UnreadReason::CutShort => CleanupUnreadReason::CutShort,
@@ -453,7 +454,7 @@ pub fn cleanup_scan_result(scan: CleanupScan) -> CleanupScanResult {
             })
             .collect(),
         locked_notes: scan.locked_notes,
-        withheld: scan.withheld,
+        withheld: scan.withheld.len(),
         blocked,
     }
 }
@@ -470,6 +471,7 @@ pub fn trash_cleanup_paths(
         trashed_count: moved.trashed.len(),
         trashed_paths: moved.trashed,
         kept_paths: moved.kept,
+        failed_paths: moved.failed,
     }
 }
 

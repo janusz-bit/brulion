@@ -9107,7 +9107,7 @@ pub(super) static COMMANDS: &[CommandDef] = &[
     CommandDef {
         id: "cleanup.list",
         summary: "List the notes and attachments nothing refers to, and the files that could not be read",
-        help: "What the app's clean-up offers for the trash. While a file that can name others cannot be read (unread: damaged, cutShort, tooLarge, notUtf8, unreadable), nothing it may name is listed; with blocked: true nothing is listed at all, as a part of a file is missing or notes are encrypted (lockedNotes). withheld: how many files are left out for that.",
+        help: "What the app's clean-up offers for the trash. While a file that can name others cannot be read (unread: damaged, cutShort, tooLarge, notUtf8, unreadable), nothing it may name is listed; with blocked: true nothing is listed at all, as a file may name anything (namesUnknown: a part of it is missing, or it does not open) or notes are encrypted (lockedNotes). withheld: how many files are left out for that.",
         args: &[],
         writes: false,
         destructive: false,

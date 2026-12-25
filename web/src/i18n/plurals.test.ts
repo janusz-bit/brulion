@@ -23,6 +23,91 @@ const COUNTS = [0, 1, 2, 3, 4, 5, 11, 12, 14, 21, 22, 24, 25, 101, 102, 112] as 
 
 /** Expected noun for each count: Polish one / few / many, English and German one / other. */
 const EXPECTED: Partial<Record<PluralKey, Record<UiLanguage, [string, string, string]>>> = {
+  lifecycleCleanupUnread: {
+    pl: [
+      'pliku nie udało się odczytać. Na liście nie ma tego, czego może używać.',
+      'plików nie udało się odczytać. Na liście nie ma tego, czego mogą używać.',
+      'plików nie udało się odczytać. Na liście nie ma tego, czego mogą używać.',
+    ],
+    en: [
+      'file could not be read. What it may use is not listed.',
+      'files could not be read. What they may use is not listed.',
+      'files could not be read. What they may use is not listed.',
+    ],
+    de: [
+      'Datei konnte nicht gelesen werden. Was sie verwenden könnte, steht nicht in der Liste.',
+      'Dateien konnten nicht gelesen werden. Was sie verwenden könnten, steht nicht in der Liste.',
+      'Dateien konnten nicht gelesen werden. Was sie verwenden könnten, steht nicht in der Liste.',
+    ],
+  },
+  lifecycleCleanupUnreadBlocked: {
+    pl: [
+      'pliku nie udało się odczytać. Nie wiadomo, czego używa, więc lista pozostaje pusta, dopóki nie da się go odczytać.',
+      'plików nie udało się odczytać. Nie wiadomo, czego używają, więc lista pozostaje pusta, dopóki nie da się ich odczytać.',
+      'plików nie udało się odczytać. Nie wiadomo, czego używają, więc lista pozostaje pusta, dopóki nie da się ich odczytać.',
+    ],
+    en: [
+      'file could not be read. What it uses is not known, so nothing is listed until it can be read.',
+      'files could not be read. What they use is not known, so nothing is listed until they can be read.',
+      'files could not be read. What they use is not known, so nothing is listed until they can be read.',
+    ],
+    de: [
+      'Datei konnte nicht gelesen werden. Was sie verwendet, ist nicht bekannt; die Liste bleibt leer, bis sie lesbar ist.',
+      'Dateien konnten nicht gelesen werden. Was sie verwenden, ist nicht bekannt; die Liste bleibt leer, bis sie lesbar sind.',
+      'Dateien konnten nicht gelesen werden. Was sie verwenden, ist nicht bekannt; die Liste bleibt leer, bis sie lesbar sind.',
+    ],
+  },
+  lifecycleCleanupLocked: {
+    pl: [
+      'notatka zawiera zaszyfrowany tekst, który jest zablokowany. Nie wiadomo, czego używa, więc lista jest pusta. Odblokuj ją i skanuj ponownie.',
+      'notatki zawierają zaszyfrowany tekst, który jest zablokowany. Nie wiadomo, czego używają, więc lista jest pusta. Odblokuj je i skanuj ponownie.',
+      'notatek zawiera zaszyfrowany tekst, który jest zablokowany. Nie wiadomo, czego używają, więc lista jest pusta. Odblokuj je i skanuj ponownie.',
+    ],
+    en: [
+      'note has locked encrypted text. What it uses is not known, so nothing is listed. Unlock it and scan again.',
+      'notes have locked encrypted text. What they use is not known, so nothing is listed. Unlock them and scan again.',
+      'notes have locked encrypted text. What they use is not known, so nothing is listed. Unlock them and scan again.',
+    ],
+    de: [
+      'Notiz enthält gesperrten verschlüsselten Text. Was sie verwendet, ist nicht bekannt; die Liste bleibt leer. Entsperre sie und prüfe erneut.',
+      'Notizen enthalten gesperrten verschlüsselten Text. Was sie verwenden, ist nicht bekannt; die Liste bleibt leer. Entsperre sie und prüfe erneut.',
+      'Notizen enthalten gesperrten verschlüsselten Text. Was sie verwenden, ist nicht bekannt; die Liste bleibt leer. Entsperre sie und prüfe erneut.',
+    ],
+  },
+  lifecycleCleanupKeptToast: {
+    pl: [
+      'plik zostaje: coś może go używać',
+      'pliki zostają: coś może ich używać',
+      'plików zostaje: coś może ich używać',
+    ],
+    en: [
+      'file stays: something may use it',
+      'files stay: something may use them',
+      'files stay: something may use them',
+    ],
+    de: [
+      'Datei bleibt: Etwas könnte sie verwenden',
+      'Dateien bleiben: Etwas könnte sie verwenden',
+      'Dateien bleiben: Etwas könnte sie verwenden',
+    ],
+  },
+  lifecycleCleanupFailedToast: {
+    pl: [
+      'pliku nie udało się przenieść do kosza',
+      'plików nie udało się przenieść do kosza',
+      'plików nie udało się przenieść do kosza',
+    ],
+    en: [
+      'file could not be moved to trash',
+      'files could not be moved to trash',
+      'files could not be moved to trash',
+    ],
+    de: [
+      'Datei konnte nicht in den Papierkorb verschoben werden',
+      'Dateien konnten nicht in den Papierkorb verschoben werden',
+      'Dateien konnten nicht in den Papierkorb verschoben werden',
+    ],
+  },
   syncConflict: {
     pl: ['konflikt', 'konflikty', 'konfliktów'],
     en: ['conflict', 'conflicts', 'conflicts'],

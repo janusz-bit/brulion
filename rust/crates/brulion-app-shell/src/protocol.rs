@@ -5350,7 +5350,7 @@ pub struct CleanupScanResult {
     pub locked_notes: usize,
     /// How many files are left out only because of `unread` and `locked_notes`.
     pub withheld: usize,
-    /// A locked note, or a file of which a part is missing, may name anything: `items` is empty.
+    /// `items` is empty: a note is locked, or a file is `names_unknown`.
     pub blocked: bool,
 }
 
@@ -5378,6 +5378,8 @@ pub struct CleanupUnreadDto {
     /// "" is the notebook's own folder.
     pub path: String,
     pub reason: CleanupUnreadReason,
+    /// It may name anything: nothing is offered.
+    pub names_unknown: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -5396,6 +5398,8 @@ pub struct CleanupTrashResult {
     /// Files that were asked for and stay: something names them by now, or a file that may name
     /// them cannot be read.
     pub kept_paths: Vec<String>,
+    /// Files that could not be moved.
+    pub failed_paths: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

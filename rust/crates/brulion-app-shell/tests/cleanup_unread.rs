@@ -124,6 +124,11 @@ fn board_over_the_limit() -> String {
     board().replacen("\"nodes\":[", &format!("\"nodes\":[{many}"), 1)
 }
 
+/// Without a byte order mark.
+fn in_utf16(text: &str) -> Vec<u8> {
+    text.encode_utf16().flat_map(u16::to_le_bytes).collect()
+}
+
 #[test]
 fn a_notebook_that_reads_well_offers_every_orphan() {
     let mut app = App::new(&[]);
@@ -210,6 +215,13 @@ fn what_a_whole_file_that_does_not_read_names_is_not_offered() {
 #[test]
 fn nothing_is_offered_while_a_part_of_a_file_is_missing() {
     let whole = board();
+    let utf16 = in_utf16("- [[Łąka]]\n");
+    let utf16_board = in_utf16(&whole);
+    let hole = whole.replacen(&whole[20..70], "", 1);
+    let mut zeros = whole.clone().into_bytes();
+    zeros[40..60].fill(0);
+    let conflict = board_with_conflict();
+    let conflict = &conflict[..conflict.find("{\"id\":\"b\"").expect("the last card")];
     let drawing =
         "---\nexcalidraw-plugin: parsed\n---\n# Excalidraw Data\n## Text Elements\nabc ^a1\n";
     let mut svg = new_drawing_file(FileFormat::Svg, &Drawing::default());
@@ -224,7 +236,19 @@ fn nothing_is_offered_while_a_part_of_a_file_is_missing() {
         ("Ogród.canvas", &whole.as_bytes()[..60], Reason::CutShort),
         ("Ogród.canvas", b"{\"nodes\":[", Reason::CutShort),
         ("Ogród.canvas", &whole.as_bytes()[60..], Reason::CutShort),
-        ("Ogród.canvas", &[0; 400], Reason::CutShort),
+        ("Ogród.canvas", &[0; 400], Reason::Damaged),
+        ("Notatka.md", &[0; 300], Reason::Damaged),
+        ("Notatka.md", &utf16, Reason::Damaged),
+        ("Ogród.canvas", &utf16_board, Reason::Damaged),
+        // A piece out of the middle, zeros in its place, the end lost after a conflict.
+        ("Ogród.canvas", hole.as_bytes(), Reason::CutShort),
+        ("Ogród.canvas", &zeros, Reason::Damaged),
+        ("Ogród.canvas", conflict.as_bytes(), Reason::CutShort),
+        (
+            "Obraz.svg",
+            b"<svg xmlns=\"http://www.w3.org/2000/svg\"><met",
+            Reason::CutShort,
+        ),
         (
             "Rysunek.excalidraw.md",
             drawing.as_bytes(),
@@ -247,9 +271,11 @@ fn nothing_is_offered_while_a_part_of_a_file_is_missing() {
         let scan = app.scan();
         assert_eq!(unread(&scan), [(*path, *reason)], "{i} {path}");
         assert!(scan.items.is_empty(), "{i} {path}: {:?}", offered(&scan));
+        // (These would be offered themselves.)
+        let itself = usize::from(["Notatka.md", "Obraz.svg"].contains(path));
         assert_eq!(
             (scan.withheld, scan.blocked, scan.total_bytes),
-            (4, true, 0),
+            (4 + itself, true, 0),
             "{i} {path}"
         );
         // Mended, it holds nothing back any more.
@@ -257,7 +283,7 @@ fn nothing_is_offered_while_a_part_of_a_file_is_missing() {
         write(&app.fs, path, mended);
         let scan = app.scan();
         let mut left = offered(&scan);
-        left.retain(|p| p != path); // (an empty .svg is a picture nothing uses)
+        left.retain(|p| p != path); // (the file itself, empty now)
         assert_eq!(left, ALL, "{i} {path}");
         assert!(scan.unread.is_empty(), "{i} {path}");
     }
@@ -463,4 +489,122 @@ fn a_file_that_was_never_offered_stays() {
     let moved = app.trash(&["Dom.md", PAGE, "journals/2026-12-24.md"]);
     assert_eq!(moved.trashed_count, 0);
     assert_eq!(moved.kept_paths, ["Dom.md", PAGE]);
+}
+
+/// Every way a note links to a page counts in the texts the index does not have, too.
+#[test]
+fn links_of_open_encrypted_notes_and_conflict_copies() {
+    let texts = [
+        "- [[ Łąka ]]\n",
+        "- [[Łąka |x]]\n",
+        "- [x]( Łąka.md )\n",
+        "---\ntags: [łąka, inna]\n---\n- a\n",
+        "---\ntags:\n  - łąka\n---\n- a\n",
+        "tags:: łąka\n\n- a\n",
+        "```query\npage:\"Łąka\"\n```\n",
+    ];
+    for text in texts {
+        let copy = "Dom.sync-conflict-20261224-101010-ABCDEFG.md";
+        let mut app = App::new(&[(copy, text.as_bytes())]);
+        assert!(!offered(&app.scan()).contains(&PAGE), "copy: {text}");
+
+        let mut app = App::new(&[("Sejf.md", text.as_bytes())]);
+        let _: Value = app.rpc(
+            "encryption.encryptNote",
+            json!({ "pageId": "Sejf.md", "password": PASSWORD }),
+        );
+        let scan = app.scan();
+        assert_eq!(scan.locked_notes, 0, "just encrypted, so open");
+        assert!(!offered(&scan).contains(&PAGE), "encrypted: {text}");
+        assert!(offered(&scan).contains(&ORPHAN_PAGE), "encrypted: {text}");
+    }
+}
+
+/// A locked passage counts wherever it is: in a board that is damaged, too, and in a note that is
+/// open itself.
+#[test]
+fn a_locked_passage_in_a_damaged_board_and_in_an_open_note() {
+    let mut app = App::new(&[("Bank.md", b"- a\n")]);
+    let sealed: Value = app.rpc(
+        "encryption.encryptInline",
+        json!({ "pageId": "Bank.md", "text": "zob. [[Łąka]]", "password": "inne hasło" }),
+    );
+    let fragment = sealed["fragment"].as_str().map_or_else(
+        || {
+            let all = sealed.as_object().unwrap().values();
+            all.filter_map(Value::as_str)
+                .find(|s| s.contains('🔐'))
+                .expect("a passage")
+                .to_owned()
+        },
+        str::to_owned,
+    );
+    let _: Value = app.rpc("encryption.lockNote", json!({}));
+
+    write(&app.fs, "Bank.md", b"- a\n");
+    write(
+        &app.fs,
+        "Ogród.canvas",
+        json!({ "nodes": [{ "id": "a", "type": "text", "text": fragment }] })
+            .to_string()
+            .replace("[{", "[,{")
+            .as_bytes(),
+    );
+    let scan = app.scan();
+    assert_eq!((scan.locked_notes, scan.blocked), (1, true));
+    write(&app.fs, "Ogród.canvas", b"");
+
+    write(&app.fs, "Sejf.md", format!("- {fragment}\n").as_bytes());
+    app.scan();
+    let _: Value = app.rpc(
+        "encryption.encryptNote",
+        json!({ "pageId": "Sejf.md", "password": PASSWORD }),
+    );
+    let scan = app.scan();
+    assert_eq!((scan.locked_notes, scan.blocked), (1, true));
+}
+
+/// More notes than one scan tries passwords on: the next one goes on from there.
+#[test]
+fn many_notes_of_one_password_are_read_after_a_few_scans() {
+    let mut app = App::new(&[]);
+    for i in 0..30 {
+        let page = format!("Sejf {i}.md");
+        write(&app.fs, &page, b"- a\n");
+        app.scan();
+        let _: Value = app.rpc(
+            "encryption.encryptNote",
+            json!({ "pageId": page, "password": PASSWORD }),
+        );
+    }
+    let _: Value = app.rpc("encryption.lockNote", json!({}));
+    assert_eq!(app.scan().locked_notes, 30);
+    let _: Value = app.rpc(
+        "encryption.unlockNote",
+        json!({ "pageId": "Sejf 7.mdenc", "password": PASSWORD }),
+    );
+    let first = app.scan().locked_notes;
+    assert!((1..30).contains(&first), "{first}");
+    let scan = app.scan();
+    assert_eq!((scan.locked_notes, scan.blocked), (0, false));
+    let _: Value = app.rpc("encryption.lockNote", json!({}));
+    assert_eq!(app.scan().locked_notes, 30, "a lock forgets the keys");
+}
+
+/// A card of a plugin's type, and a name in an encoding whose letters hold ASCII bytes.
+#[test]
+fn names_the_index_cannot_have() {
+    let card =
+        format!("{{\"nodes\":[{{\"id\":\"a\",\"type\":\"galeria\",\"file\":\"{PICTURE}\"}}]}}");
+    let mut app = App::new(&[("Ogród.canvas", card.as_bytes())]);
+    assert!(!offered(&app.scan()).contains(&PICTURE));
+
+    // "![[予定.png]]" in Shift JIS.
+    let mut app = App::new(&[
+        ("assets/予定.png", b"png"),
+        ("Notatka.md", b"- ![[\x97\x5C\x92\xE8.png]]\n"),
+    ]);
+    let scan = app.scan();
+    assert!(!offered(&scan).contains(&"assets/予定.png"));
+    assert!(offered(&scan).contains(&ORPHAN_PICTURE));
 }

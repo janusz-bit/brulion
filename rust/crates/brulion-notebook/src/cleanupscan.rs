@@ -9,18 +9,21 @@
 //! nothing is offered.
 
 use std::borrow::Cow;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use brulion_drawing::Drawing;
 use brulion_drawing::drawingfile::{looks_like_drawing_file, read_drawing_file};
 use brulion_drawing::excalidraw::scene_object;
 use brulion_drawing::excalidrawmd::looks_like_excalidraw_markdown;
+use std::sync::Arc;
+
 use brulion_index::canvasglue::CanvasError;
+use brulion_index::query::{QueryFilterKind, find_query_names};
 use brulion_index::{VaultIndex, canvasglue};
 use brulion_markdown::lines::{MaskOptions, mask_inline};
 use brulion_markdown::{
     BlockKind, EncryptedSpan, ParsedNote, find_encrypted_fragments, is_encrypted_note_path,
-    may_contain_encrypted,
+    may_contain_encrypted, parse_note,
 };
 use brulion_qt::ends_with_ignoring_case;
 use brulion_qtjson::{JsonFormat, Value, to_json};
@@ -31,7 +34,7 @@ use brulion_vault::{ChangeSource, Vault, VaultPath};
 use zeroize::Zeroizing;
 
 use crate::cleanup::{UnreferencedFile, is_hidden, is_in_templates_folder, unreferenced_files};
-use crate::filenames::{FileNames, PageNames, Written};
+use crate::filenames::{FileNames, PageNames, Written, json_unescaped};
 
 /// Why a file could not be read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -87,8 +90,8 @@ pub struct CleanupScan {
     /// Notes that are encrypted, or have an encrypted passage, and are locked. They are counted
     /// and not named: what is in them, and that one names a file, is not told.
     pub locked_notes: usize,
-    /// Files not offered only because of `unread` and `locked_notes`.
-    pub withheld: usize,
+    /// Files not offered only because of `unread` and `locked_notes`, sorted by path.
+    pub withheld: Vec<VaultPath>,
 }
 
 impl CleanupScan {
@@ -102,9 +105,10 @@ impl CleanupScan {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct CleanupTrash {
     pub trashed: Vec<VaultPath>,
-    /// Files that stay: something names them by now, a file that may name them cannot be read, or
-    /// they could not be moved.
+    /// Files that stay: something names them by now, or a file that may name them cannot be read.
     pub kept: Vec<VaultPath>,
+    /// Files that could not be moved.
+    pub failed: Vec<VaultPath>,
 }
 
 /// Reads what is encrypted, as far as it is open in this session.
@@ -186,31 +190,31 @@ pub fn scan_cleanup(
     }
     let Reader {
         named,
+        maybe_named,
         mut unread,
         locked_notes,
         ..
     } = reader;
     unread.sort_by(|a, b| a.path.cmp(&b.path));
-    let unread_paths: HashSet<&str> = unread.iter().map(|f| f.path.as_str()).collect();
     let mut out = CleanupScan {
+        unread,
         locked_notes,
         ..CleanupScan::default()
     };
-    let found = items.len();
-    let blocked = locked_notes > 0 || unread.iter().any(|f| f.names_unknown);
-    if !blocked {
-        out.items = items
-            .into_iter()
-            .enumerate()
-            // (Of a note that cannot be read nobody can say what it is.)
-            .filter(|(i, item)| {
-                !named.contains(i) && !unread_paths.contains(item.file.path.as_str())
-            })
-            .map(|(_, item)| item)
-            .collect();
+    let blocked = out.is_blocked();
+    let unread: HashSet<&str> = out.unread.iter().map(|f| f.path.as_str()).collect();
+    for (i, item) in items.iter().enumerate() {
+        if named.contains(&i) {
+            continue;
+        }
+        // (Of a note that cannot be read nobody can say what it is.)
+        if blocked || maybe_named.contains(&i) || unread.contains(item.file.path.as_str()) {
+            out.withheld.push(item.file.path.clone());
+        } else {
+            out.items.push(item.clone());
+        }
     }
-    out.withheld = found - out.items.len();
-    out.unread = unread;
+    out.withheld.sort();
     out
 }
 
@@ -234,10 +238,12 @@ pub fn trash_unreferenced(
         {
             continue;
         }
-        if offered.contains(path.as_str()) && vault.remove(&path, ChangeSource::User) {
+        if !offered.contains(path.as_str()) {
+            out.kept.push(path);
+        } else if vault.remove(&path, ChangeSource::User) {
             out.trashed.push(path);
         } else {
-            out.kept.push(path);
+            out.failed.push(path);
         }
     }
     out
@@ -293,8 +299,11 @@ fn is_svg(path: &str) -> bool {
 struct Reader<'a> {
     items: &'a [CleanupItem],
     names: FileNames,
+    by_path: HashMap<&'a str, usize>,
     /// The numbers of the items something names.
     named: HashSet<usize>,
+    /// Those a file that could not be read may name.
+    maybe_named: HashSet<usize>,
     unread: Vec<UnreadFile>,
     locked_notes: usize,
 }
@@ -358,16 +367,17 @@ fn text_of(bytes: &[u8]) -> FileText<'static> {
     }
 }
 
-/// Is a part of this JSON object missing: does the text not begin with it, or end within it? A text
-/// with conflict marks is whole, though its brackets need not match.
+/// Is a part of this JSON object missing: does the text not begin with it, or end within it, or
+/// close more than it opened? A text with conflict marks is whole when one of its sides is.
 fn is_cut_short(json: &str) -> bool {
+    match conflict_sides(json) {
+        Some(sides) => sides.iter().all(|side| !is_closed_object(side)),
+        None => !is_closed_object(json),
+    }
+}
+
+fn is_closed_object(json: &str) -> bool {
     let json = json.trim_start_matches('\u{FEFF}').trim();
-    if has_conflict_marks(json) {
-        return false;
-    }
-    if !json.starts_with('{') {
-        return true;
-    }
     let mut depth = 0i64;
     let mut in_string = false;
     let mut escaped = false;
@@ -389,14 +399,43 @@ fn is_cut_short(json: &str) -> bool {
             }
         }
     }
-    in_string || depth > 0
+    json.starts_with('{') && !in_string && depth == 0
 }
 
-/// Both sides of a conflict stand in the text, from the first mark to the last.
-fn has_conflict_marks(text: &str) -> bool {
-    let count = |mark: &str| text.lines().filter(|l| l.starts_with(mark)).count();
-    let opened = count("<<<<<<<");
-    opened > 0 && opened == count(">>>>>>>")
+/// The two versions of a text with conflict marks; `None` for one without, or whose marks do not
+/// match.
+fn conflict_sides(text: &str) -> Option<[String; 2]> {
+    let mut sides = [String::new(), String::new()];
+    // Which side the lines belong to: 0 and 1, or neither (the common version of `diff3`).
+    let mut side: Option<Option<usize>> = None;
+    let mut found = false;
+    for line in text.lines() {
+        side = if line.starts_with("<<<<<<<") && side.is_none() {
+            found = true;
+            Some(Some(0))
+        } else if line.starts_with("|||||||") && side == Some(Some(0)) {
+            Some(None)
+        } else if line.starts_with("=======") && matches!(side, Some(Some(0) | None)) {
+            Some(Some(1))
+        } else if line.starts_with(">>>>>>>") && side == Some(Some(1)) {
+            None
+        } else {
+            for (i, out) in sides.iter_mut().enumerate() {
+                if side.is_none_or(|s| s == Some(i)) {
+                    out.push_str(line);
+                    out.push('\n');
+                }
+            }
+            continue;
+        };
+    }
+    (found && side.is_none()).then_some(sides)
+}
+
+/// A drawing or picture in SVG whose end is missing.
+fn is_cut_svg(bytes: &[u8]) -> bool {
+    let end = bytes.trim_ascii_end();
+    !end.is_empty() && !end.ends_with(b"/>") && !end.windows(4).any(|w| w == b"svg>")
 }
 
 impl<'a> Reader<'a> {
@@ -421,7 +460,13 @@ impl<'a> Reader<'a> {
         Self {
             items,
             names,
+            by_path: items
+                .iter()
+                .enumerate()
+                .map(|(i, item)| (item.file.path.as_str(), i))
+                .collect(),
             named: HashSet::new(),
+            maybe_named: HashSet::new(),
             unread: Vec::new(),
             locked_notes: 0,
         }
@@ -444,7 +489,13 @@ impl<'a> Reader<'a> {
         written: Written,
         pages: PageNames,
     ) {
-        let (items, named) = (self.items, &mut self.named);
+        let certain = is_utf8 && pages == PageNames::InLinks;
+        let items = self.items;
+        let named = if certain {
+            &mut self.named
+        } else {
+            &mut self.maybe_named
+        };
         let mut found = |i: usize| {
             if items[i].file.path != path {
                 named.insert(i);
@@ -527,25 +578,43 @@ impl<'a> Reader<'a> {
         if file.text.trim().is_empty() {
             return; // (An empty file is an empty canvas, too: docs/SYNTAX.md.)
         }
+        // Zeros where text should be: a file whose data never reached the disk, or UTF-16 that does
+        // not say so.
+        if file.text.contains('\0') && kind != Kind::Encrypted {
+            self.not_read(path, UnreadReason::Damaged, true);
+            return;
+        }
         if !file.is_utf8 && kind != Kind::Encrypted {
             self.not_read(path, UnreadReason::NotUtf8, false);
         }
         match kind {
             Kind::Encrypted => match secrets.note(path, &file.text) {
-                Some(text) => self.take_secret(path, &text),
+                Some(text) => {
+                    let locked = self.take_secret(path, &text, index, secrets);
+                    self.locked_notes += usize::from(locked);
+                }
                 None => self.locked_notes += 1,
             },
             Kind::Canvas => self.read_canvas(path, &file, index, copy),
-            Kind::Note => self.read_note(path, &file, copy),
+            Kind::Note => self.read_note(path, &file, index, copy),
             // (Its filters name pages; nothing of it is in the index.)
             Kind::Base => self.take_file(path, &file, Written::Plainly, PageNames::InLinks),
             Kind::Scene => self.read_scene(path, &file),
             Kind::Picture => {}
         }
-        if matches!(kind, Kind::Note | Kind::Canvas) {
-            let shown = index.content(path).filter(|_| !copy);
-            let text = shown.as_deref().unwrap_or(&file.text);
-            self.read_passages(path, text, index.note(path).filter(|_| !copy), secrets);
+        if matches!(kind, Kind::Note | Kind::Canvas) && may_contain_encrypted(&file.text) {
+            let indexed = index.content(path).filter(|text| !copy && !text.is_empty());
+            let locked = if let Some(text) = indexed {
+                self.read_passages(path, &text, index.note(path), index, secrets)
+            } else {
+                // (A canvas that did not read, or a copy: the text as it stands.)
+                let text = match kind {
+                    Kind::Canvas => json_unescaped(&file.text),
+                    _ => file.text.to_string(),
+                };
+                self.read_passages(path, &text, None, index, secrets)
+            };
+            self.locked_notes += usize::from(locked);
         }
     }
 
@@ -558,12 +627,49 @@ impl<'a> Reader<'a> {
         self.take_names(path, &file.text, file.is_utf8, written, pages);
     }
 
-    /// The text of an encrypted note or passage that is open.
-    fn take_secret(&mut self, path: &str, text: &str) {
-        self.take_names(path, text, true, Written::Plainly, PageNames::InLinks);
+    /// The text of an encrypted note or passage that is open; does it hold a locked one?
+    fn take_secret(
+        &mut self,
+        path: &str,
+        text: &str,
+        index: &VaultIndex,
+        secrets: &mut dyn OpenSecrets,
+    ) -> bool {
+        let note = self.take_markdown(path, text, index);
+        self.read_passages(path, text, Some(&note), index, secrets)
     }
 
-    fn read_note(&mut self, path: &str, file: &FileText<'_>, copy: bool) {
+    /// What a Markdown text that is not in the index links to, by the rules of the index, and the
+    /// names in it.
+    fn take_markdown(&mut self, path: &str, text: &str, index: &VaultIndex) -> ParsedNote {
+        let note = parse_note(path, text, index.config(), &jiff::tz::TimeZone::UTC);
+        self.take_links(path, text, &note, index);
+        self.take_names(path, text, true, Written::Plainly, PageNames::InLinks);
+        note
+    }
+
+    fn take_links(&mut self, path: &str, text: &str, note: &ParsedNote, index: &VaultIndex) {
+        let links = note
+            .links
+            .iter()
+            .filter_map(|l| index.resolve_link(&l.target, path));
+        let tags = note.tags.iter().filter_map(|t| index.resolve_tag(t));
+        let queries = find_query_names(text, Some(note));
+        let queries = queries.iter().filter_map(|name| match name.kind {
+            QueryFilterKind::Tag => index.resolve_tag(&name.value),
+            QueryFilterKind::Ref | QueryFilterKind::Page => index.resolve_link(&name.value, path),
+            _ => None,
+        });
+        for target in links.chain(tags).chain(queries) {
+            if let Some(&i) = self.by_path.get(&*target)
+                && *target != *path
+            {
+                self.named.insert(i);
+            }
+        }
+    }
+
+    fn read_note(&mut self, path: &str, file: &FileText<'_>, index: &VaultIndex, copy: bool) {
         if looks_like_excalidraw_markdown(file.text.as_bytes()) {
             match read_drawing_file(file.text.as_bytes()) {
                 Ok(read) => {
@@ -574,14 +680,17 @@ impl<'a> Reader<'a> {
                     // The plugin writes the links and pictures of the scene beside it, before it:
                     // they are all there when the end of its block is.
                     let end = file.text.trim_end();
-                    let whole =
-                        has_conflict_marks(end) || end.ends_with("```") || end.ends_with("%%");
+                    let whole = conflict_sides(end).is_some()
+                        || end.ends_with("```")
+                        || end.ends_with("%%");
                     self.not_read_whole(path, file, UnreadReason::Damaged, whole);
                     self.take_file(path, file, Written::Plainly, PageNames::Anywhere);
                 }
             }
-        } else if copy || !file.is_utf8 {
-            self.take_file(path, file, Written::Plainly, PageNames::InLinks);
+        } else if !file.is_utf8 {
+            self.take_file(path, file, Written::Plainly, PageNames::Anywhere);
+        } else if copy {
+            self.take_markdown(path, &file.text, index);
         }
     }
 
@@ -600,8 +709,21 @@ impl<'a> Reader<'a> {
             };
             self.not_read_whole(path, file, reason, !is_cut_short(&file.text));
             self.take_file(path, file, Written::InJson, PageNames::Anywhere);
-        } else if copy || !file.is_utf8 {
-            self.take_file(path, file, Written::InJson, PageNames::InLinks);
+        } else if !file.is_utf8 {
+            self.take_file(path, file, Written::InJson, PageNames::Anywhere);
+        } else {
+            if copy {
+                let cards = canvasglue::index_text_of_file(&file.text);
+                let text: Arc<str> = Arc::from(cards.text);
+                let note = canvasglue::index_note(path, &text, &cards.segments, index.config());
+                self.take_links(path, &text, &note, index);
+                self.take_file(path, file, Written::InJson, PageNames::InLinks);
+            }
+            // Cards of a type Brulion does not know (a plugin's) may show a file, too.
+            for name in canvasglue::files_of_unknown_nodes(&file.text) {
+                let name = format!("[[{name}]]");
+                self.take_names(path, &name, true, Written::Plainly, PageNames::InLinks);
+            }
         }
     }
 
@@ -618,6 +740,10 @@ impl<'a> Reader<'a> {
     /// The drawing in a picture. Its scene is encoded: of one that cannot be read, the text tells
     /// nothing.
     fn read_picture(&mut self, path: &str, bytes: &[u8]) {
+        if is_cut_svg(bytes) {
+            self.not_read(path, UnreadReason::CutShort, true);
+            return;
+        }
         if !looks_like_drawing_file(path, bytes) {
             return;
         }
@@ -654,28 +780,31 @@ impl<'a> Reader<'a> {
         self.not_read(path, reason, !whole);
     }
 
-    /// The encrypted passages of a note or of a canvas's cards; one shown as code is none.
+    /// Reads the encrypted passages of `text`; is one of them locked? One shown as code is none.
     fn read_passages(
         &mut self,
         path: &str,
         text: &str,
         note: Option<&ParsedNote>,
+        index: &VaultIndex,
         secrets: &mut dyn OpenSecrets,
-    ) {
+    ) -> bool {
         if !may_contain_encrypted(text) {
-            return;
+            return false;
         }
-        let mut locked = false;
+        let mut code = CodeAt::new(text, note);
         for span in find_encrypted_fragments(text) {
-            if is_code(text, span.from, note) {
+            if code.is_code(span.from) {
                 continue;
             }
-            match secrets.passage(path, text, &span) {
-                Some(plain) => self.take_secret(path, &plain),
-                None => locked = true,
+            let Some(plain) = secrets.passage(path, text, &span) else {
+                return true; // (nothing is offered then: the others need no look)
+            };
+            if self.take_secret(path, &plain, index, secrets) {
+                return true;
             }
         }
-        self.locked_notes += usize::from(locked);
+        false
     }
 }
 
@@ -692,26 +821,56 @@ fn is_whole(text: &str, vault: &Vault, path: &str) -> bool {
         .is_some_and(|size| size == text.len() || size == text.len() + BYTE_ORDER_MARK)
 }
 
-/// Does `text[at..]` stand in a block of code or in a code span?
-fn is_code(text: &str, at: usize, note: Option<&ParsedNote>) -> bool {
-    let line = text[..at].bytes().filter(|&b| b == b'\n').count();
-    let in_block = note.is_some_and(|note| {
-        note.blocks
-            .iter()
-            .any(|b| b.kind == BlockKind::Code && (b.line..=b.own_end_line).contains(&line))
-    });
-    if in_block {
-        return true;
+/// Which places of a text are code, asked for in rising order.
+struct CodeAt<'t> {
+    text: &'t str,
+    /// The lines of its blocks of code, first and last.
+    blocks: Vec<(usize, usize)>,
+    line: usize,
+    line_start: usize,
+    /// The line with its code spans masked, once it was asked for.
+    masked: Option<String>,
+}
+
+impl<'t> CodeAt<'t> {
+    fn new(text: &'t str, note: Option<&ParsedNote>) -> Self {
+        let blocks = note.map_or(&[][..], |note| &note.blocks);
+        Self {
+            text,
+            blocks: blocks
+                .iter()
+                .filter(|b| b.kind == BlockKind::Code)
+                .map(|b| (b.line, b.own_end_line))
+                .collect(),
+            line: 0,
+            line_start: 0,
+            masked: None,
+        }
     }
-    let start = text[..at].rfind('\n').map_or(0, |n| n + 1);
-    let end = text[at..].find('\n').map_or(text.len(), |n| at + n);
-    let shown = &text[start..end];
-    let masked = mask_inline(
-        shown,
-        MaskOptions {
-            comments: false,
-            html_comments: false,
-        },
-    );
-    masked.as_bytes().get(at - start) != shown.as_bytes().get(at - start)
+
+    fn is_code(&mut self, at: usize) -> bool {
+        while let Some(n) = self.text[self.line_start..at].find('\n') {
+            self.line += 1;
+            self.line_start += n + 1;
+            self.masked = None;
+        }
+        // (Blocks stand in the order of the text.)
+        let block = self.blocks.partition_point(|&(_, last)| last < self.line);
+        if self.blocks.get(block).is_some_and(|b| b.0 <= self.line) {
+            return true;
+        }
+        let rest = &self.text[self.line_start..];
+        let shown = &rest[..rest.find('\n').unwrap_or(rest.len())];
+        let masked = self.masked.get_or_insert_with(|| {
+            mask_inline(
+                shown,
+                MaskOptions {
+                    comments: false,
+                    html_comments: false,
+                },
+            )
+        });
+        let place = at - self.line_start;
+        masked.as_bytes().get(place) != shown.as_bytes().get(place)
+    }
 }

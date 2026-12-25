@@ -2448,6 +2448,8 @@ fn cleanup_list_and_trash() {
     assert_ne!(r.code, 0, "destructive");
     let r = run(&sandbox, "assets/tło.png");
     assert_eq!((r.code, r.error_code().as_str()), (4, "may_be_used"));
+    let r = run(&sandbox, "Łąka.md");
+    assert_eq!((r.code, r.error_code().as_str()), (4, "in_use"));
     write("Plany/Ogród.canvas", board);
     for used in ["assets/tło.png", "Łąka.md", "Dom.md"] {
         let r = run(&sandbox, used);

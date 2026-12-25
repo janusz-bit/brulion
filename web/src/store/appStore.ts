@@ -2765,6 +2765,9 @@ function navigationLeaves(editor: SourceEditor, target: NavigateTarget): boolean
         stripPageTargetFragment(target.pageId ?? '') !== editor.note().id;
 }
 
+/** The number of the last `cleanup.scan` asked for. */
+let cleanupScanNumber = 0;
+
 /** What is typed goes to the shell before the window does. (One whose notebook is not open keeps it.) */
 async function flushBeforeLeaving(ms: number): Promise<void> {
   const { notebookIsAway } = useAppStore.getState();
@@ -10482,9 +10485,12 @@ export const useAppStore = create<AppState>((set, get) => ({
   clearActiveHistoryRead: () => set({ activeHistoryRead: null }),
 
   loadCleanupScan: async () => {
-    const { client } = get();
+    const { client, vaultPath } = get();
     if (!client) return;
+    const scan = ++cleanupScanNumber;
     const res = await client.call('cleanup.scan', {});
+    // An answer about another notebook, or one a later scan has overtaken, is not shown.
+    if (scan !== cleanupScanNumber || get().client !== client || get().vaultPath !== vaultPath) return;
     set({ cleanupScan: res });
   },
 
@@ -10500,6 +10506,13 @@ export const useAppStore = create<AppState>((set, get) => ({
         id: `cleanup-trash-${Date.now()}`,
         message: translatePlural(language, 'lifecycleCleanupTrashedToast', res.trashedCount),
         tone: 'success',
+      });
+    }
+    if (res.failedPaths.length > 0) {
+      get().pushToast({
+        id: `cleanup-failed-${Date.now()}`,
+        message: translatePlural(language, 'lifecycleCleanupFailedToast', res.failedPaths.length),
+        tone: 'danger',
       });
     }
     if (res.keptPaths.length > 0) {

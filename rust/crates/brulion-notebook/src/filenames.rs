@@ -156,7 +156,7 @@ fn ascii_shape(text: &str) -> String {
 }
 
 /// `text` with the escapes of JSON strings read wherever they stand; what is no escape stays.
-fn json_unescaped(text: &str) -> String {
+pub(crate) fn json_unescaped(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(at) = rest.find('\\') {
@@ -209,6 +209,9 @@ pub(crate) struct FileNames {
     folded: Table,
     /// For a text whose encoding is not known: [`ascii_shape`]s.
     shapes: Table,
+    /// The files with a name in an East Asian script: in the encodings of those (Shift JIS, GBK,
+    /// Big5) a letter may hold an ASCII byte, so no shape of the name can be looked for.
+    any_encoding: Vec<usize>,
 }
 
 impl FileNames {
@@ -230,6 +233,9 @@ impl FileNames {
     fn add(&mut self, file: usize, name: &str, is_title: bool) {
         self.folded
             .add(fold_key(name), file, is_title, char::is_alphanumeric);
+        if name.chars().any(|c| ('\u{2E80}'..'\u{1F000}').contains(&c)) {
+            self.any_encoding.push(file);
+        }
         self.shapes
             .add(ascii_shape(name), file, is_title, is_ascii_word);
     }
@@ -259,6 +265,7 @@ impl FileNames {
         found: &mut dyn FnMut(usize),
     ) {
         self.find(text, written, pages, found);
+        self.any_encoding.iter().for_each(|&file| found(file));
         self.each_spelling(text, written, &mut |text| {
             self.shapes
                 .find(&ascii_shape(text), is_ascii_word, pages, found);

@@ -8214,6 +8214,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         return reply<'cleanup.trash'>({
           trashedCount: trashedPaths.length,
           trashedPaths,
+          failedPaths: [],
           keptPaths: p.paths.filter((path) => pages.has(path) && !trashedPaths.includes(path)),
         });
       }

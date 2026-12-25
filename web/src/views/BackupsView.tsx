@@ -19,9 +19,9 @@ import {
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Badge, Button, EmptyState, Modal, SegmentedControl } from '@/components';
+import { Badge, Button, EmptyState, Modal, SegmentedControl, Spinner } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
-import type { CleanupItemDto, CleanupScanResult, CleanupUnreadReason } from '@/rpc';
+import type { CleanupItemDto, CleanupScanResult, CleanupUnreadDto, CleanupUnreadReason } from '@/rpc';
 import { useViewport } from '@/shell/useViewport';
 import {
   backupRevealFile,
@@ -580,33 +580,49 @@ const UNREAD_REASONS = {
   unreadable: 'lifecycleCleanupReasonUnreadable',
 } as const satisfies Record<CleanupUnreadReason, string>;
 
-/** Why the clean-up may offer less than there is: files it could not read, locked notes. */
-function CleanupUnread({ scan }: { scan: CleanupScanResult }) {
+function UnreadFiles({ files }: { files: CleanupUnreadDto[] }) {
   const { t, tp } = useI18n();
-  const { unread, lockedNotes, blocked } = scan;
-  if (unread.length === 0 && lockedNotes === 0) return null;
+  if (files.length === 0) return null;
   return (
-    <div className="lifecycle-unread voice-meta" role="status" data-testid="cleanup-unread">
-      {lockedNotes > 0 ? <p>{tp('lifecycleCleanupLocked', lockedNotes)}</p> : null}
-      {unread.length > 0 ? (
-        <>
-          <p>{t(blocked ? 'lifecycleCleanupUnreadBlocked' : 'lifecycleCleanupUnread')}</p>
-          <ul>
-            {unread.slice(0, UNREAD_SHOWN).map((file) => (
-              <li key={file.path}>
-                <span className="lifecycle-unread__path">
-                  {file.path || t('lifecycleCleanupNotebookFolder')}
-                </span>
-                {' · '}
-                {t(UNREAD_REASONS[file.reason])}
-              </li>
-            ))}
-            {unread.length > UNREAD_SHOWN ? (
-              <li>{tp('lifecycleCleanupUnreadMore', unread.length - UNREAD_SHOWN)}</li>
-            ) : null}
-          </ul>
-        </>
+    <ul>
+      {files.slice(0, UNREAD_SHOWN).map((file) => (
+        <li key={file.path}>
+          <span className="lifecycle-unread__path">
+            {file.path || t('lifecycleCleanupNotebookFolder')}
+          </span>
+          {' · '}
+          {t(UNREAD_REASONS[file.reason])}
+        </li>
+      ))}
+      {files.length > UNREAD_SHOWN ? (
+        <li>{tp('lifecycleCleanupUnreadMore', files.length - UNREAD_SHOWN)}</li>
       ) : null}
+    </ul>
+  );
+}
+
+/**
+ * Why the clean-up may offer less than there is: locked notes, files it could not read. The
+ * sentences stand in live regions that are always there, so a scan that finds something is read out.
+ */
+function CleanupUnread({ scan }: { scan: CleanupScanResult | null }) {
+  const { tp } = useI18n();
+  const lockedNotes = scan?.lockedNotes ?? 0;
+  const blocking = scan?.unread.filter((file) => file.namesUnknown) ?? [];
+  const others = scan?.unread.filter((file) => !file.namesUnknown) ?? [];
+  return (
+    <div className="lifecycle-unread voice-meta" data-testid="cleanup-unread">
+      <div role="status">
+        {lockedNotes > 0 ? <p>{tp('lifecycleCleanupLocked', lockedNotes)}</p> : null}
+        {blocking.length > 0 ? (
+          <p>{tp('lifecycleCleanupUnreadBlocked', blocking.length)}</p>
+        ) : null}
+      </div>
+      <UnreadFiles files={blocking} />
+      <div role="status">
+        {others.length > 0 ? <p>{tp('lifecycleCleanupUnread', others.length)}</p> : null}
+      </div>
+      <UnreadFiles files={others} />
     </div>
   );
 }
@@ -684,17 +700,29 @@ export function BackupsView({ initialTab, embedded = false }: BackupsViewProps) 
     }
   }, [embedded, storeTab]);
 
+  const [scanning, setScanning] = useState(false);
+  const runCleanupScan = useCallback(async () => {
+    setScanning(true);
+    try {
+      await loadCleanupScan();
+    } catch (err) {
+      pushToast({ id: `cleanup-err-${Date.now()}`, message: String(err), tone: 'danger' });
+    } finally {
+      setScanning(false);
+    }
+  }, [loadCleanupScan, pushToast]);
+
   useEffect(() => {
     if (activeTab === 'backups') {
       void loadBackups();
     } else if (activeTab === 'trash') {
       void loadTrash();
     } else if (activeTab === 'cleanup') {
-      void loadCleanupScan();
+      void runCleanupScan();
     } else if (activeTab === 'stats') {
       void loadStatsSummary(activePageId ?? undefined);
     }
-  }, [activeTab, activePageId, loadBackups, loadTrash, loadCleanupScan, loadStatsSummary]);
+  }, [activeTab, activePageId, loadBackups, loadTrash, runCleanupScan, loadStatsSummary]);
 
   useEffect(() => {
     if (!backupsInfo) return;
@@ -1564,7 +1592,8 @@ export function BackupsView({ initialTab, embedded = false }: BackupsViewProps) 
                 size="sm"
                 icon={<Sparkles size={14} />}
                 data-testid="cleanup-scan-btn"
-                onClick={() => void loadCleanupScan()}
+                disabled={scanning}
+                onClick={() => void runCleanupScan()}
               >
                 {t('lifecycleCleanupScanButton')}
               </Button>
@@ -1598,11 +1627,13 @@ export function BackupsView({ initialTab, embedded = false }: BackupsViewProps) 
             </div>
           </div>
 
-          {cleanupScan ? <CleanupUnread scan={cleanupScan} /> : null}
+          <CleanupUnread scan={cleanupScan} />
 
           {cleanupItems.length === 0 ? (
-            // (Not when some were found and are left out: the lines above say so.)
-            cleanupScan?.withheld || cleanupScan?.blocked ? null : (
+            // (Nothing is said to be unused before a scan has answered, nor while some is held back.)
+            cleanupScan === null ? (
+              scanning ? <Spinner label={t('loading')} /> : null
+            ) : cleanupScan.withheld > 0 || cleanupScan.blocked ? null : (
               <EmptyState message={t('lifecycleCleanupEmpty')} />
             )
           ) : (

@@ -54,7 +54,7 @@ test('what a damaged board shows is not offered, and the view names the board', 
   write(BOARD, board);
   await scan(app);
   await app.waitFor(row(ORPHAN));
-  assert.equal(await app.exists({ objectName: 'cleanup-unread' }), false);
+  assert.equal(await app.exists({ text: BOARD }), false);
   assert.equal(await app.exists(row(PICTURE)), false);
 
   // Chosen, and then used by a page from elsewhere: it stays, and the app says so.
