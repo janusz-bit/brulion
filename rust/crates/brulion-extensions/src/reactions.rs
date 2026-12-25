@@ -71,9 +71,8 @@ pub struct Turn {
     /// How deep in a chain of extensions answering each other the call is: what it writes is one
     /// deeper (`events`).
     pub depth: i64,
-    /// The burst it answers, when nobody here had a hand in that: it came by a sync or from another
-    /// program alone.
-    pub outside: Option<u64>,
+    /// Nobody here had a hand in what it tells of: that came by a sync or from another program alone.
+    pub outside: bool,
 }
 
 /// What of a burst no reaction hears of.
@@ -176,8 +175,7 @@ impl Returns {
 #[derive(Debug, Clone, Copy)]
 struct Answers {
     count: u32,
-    /// The burst it answered last: what it writes for one counts once.
-    burst: u64,
+    /// When one was counted last.
     at: Instant,
 }
 
@@ -195,7 +193,6 @@ pub struct Reactions {
     left_out: LeftOut,
     returns: Returns,
     answers: HashMap<String, Answers>,
-    bursts: u64,
 }
 
 impl Reactions {
@@ -208,10 +205,12 @@ impl Reactions {
     /// passed on this often; then not before it was left alone for an hour or the user wrote it
     /// here.
     pub const MAX_RETURNS: u32 = 30;
-    /// An extension that makes pages in answer to so many bursts from outside, with no hour of quiet
-    /// in between, most likely answers another device's extension, which answers it. (A page it
-    /// only writes again counts for [`Self::MAX_RETURNS`].)
+    /// An extension that made pages in answer to the outside so often, with no hour of quiet in
+    /// between, most likely answers another device's extension, which answers it. (A page it only
+    /// writes again counts for [`Self::MAX_RETURNS`].)
     pub const MAX_ANSWERS: u32 = 100;
+    /// Within this time all answers are one: a long sync comes in many bursts, seconds apart.
+    const ANSWERS_APART: Duration = Duration::from_secs(30);
 
     /// The hooks there are now. The calls that wait for a hook that is gone are dropped.
     pub fn set_hooks(&mut self, hooks: Vec<Hook>) {
@@ -378,7 +377,6 @@ impl Reactions {
         self.batch = earlier.batch;
         self.returns = earlier.returns;
         self.answers = earlier.answers;
-        self.bursts = earlier.bursts;
         self.left_out = earlier.left_out;
     }
 
@@ -455,8 +453,7 @@ impl Reactions {
     /// events of it.
     pub fn flush(&mut self) {
         let burst = std::mem::take(&mut self.batch);
-        self.bursts += 1;
-        let outside = burst.is_from_outside().then_some(self.bursts);
+        let outside = burst.is_from_outside();
         let mut journals_left_out = 0;
         let mut changes: HashMap<String, Arc<VariantMap>> = HashMap::new();
         for hook in self.hooks.clone() {
@@ -500,20 +497,14 @@ impl Reactions {
                     hook,
                     event: Arc::clone(&arg),
                     depth: 0,
-                    outside: None,
+                    outside: false,
                 });
             }
         }
     }
 
     /// [`Self::push`] of what one burst has for `hook`; the queue is counted once.
-    fn push_all(
-        &mut self,
-        hook: &Hook,
-        events: Vec<Arc<VariantMap>>,
-        depth: i64,
-        outside: Option<u64>,
-    ) {
+    fn push_all(&mut self, hook: &Hook, events: Vec<Arc<VariantMap>>, depth: i64, outside: bool) {
         let turn = |event| Turn {
             hook: hook.clone(),
             event,
@@ -541,7 +532,7 @@ impl Reactions {
                 join_change(Arc::make_mut(&mut there.event), &turn.event);
                 there.depth = there.depth.max(turn.depth);
                 // (Of several bursts one from here is enough.)
-                there.outside = there.outside.and(turn.outside);
+                there.outside &= turn.outside;
             }),
             "open" | "day" => waiting
                 .next()
@@ -580,20 +571,17 @@ impl Reactions {
         self.turns.iter().any(|t| !held(&t.hook))
     }
 
-    /// `extension` made a page in answer to the burst `outside` ([`Turn::outside`]): true when that was
-    /// once too often ([`Self::MAX_ANSWERS`]).
-    pub fn answered(&mut self, extension: &str, outside: u64, now: Instant) -> bool {
-        let answers = self.answers.entry(extension.to_owned()).or_insert(Answers {
-            count: 0,
-            burst: 0,
-            at: now,
-        });
-        if now.saturating_duration_since(answers.at) >= Returns::QUIET {
-            answers.count = 0;
-        }
-        if answers.burst != outside {
-            (answers.burst, answers.at) = (outside, now);
+    /// `extension` made a page in answer to the outside ([`Turn::outside`]): true when that was once
+    /// too often ([`Self::MAX_ANSWERS`]).
+    pub fn answered(&mut self, extension: &str, now: Instant) -> bool {
+        let first = Answers { count: 1, at: now };
+        let answers = self.answers.entry(extension.to_owned()).or_insert(first);
+        let since = now.saturating_duration_since(answers.at);
+        if since >= Returns::QUIET {
+            *answers = first;
+        } else if since >= Self::ANSWERS_APART {
             answers.count += 1;
+            answers.at = now;
         }
         answers.count > Self::MAX_ANSWERS
     }
@@ -682,27 +670,36 @@ mod tests {
     use super::*;
 
     #[test]
-    fn answers_to_the_outside_count_once_a_burst_until_an_hour_of_quiet() {
+    fn answers_to_the_outside_count_until_an_hour_of_quiet_and_a_long_sync_does_not() {
         let mut reactions = Reactions::default();
         let start = Instant::now();
-        let at = |minutes: u64| start + Duration::from_secs(minutes * 60);
+        let at = |seconds: u64| start + Duration::from_secs(seconds);
         let most = u64::from(Reactions::MAX_ANSWERS);
-        for burst in 1..=most {
-            assert!(!reactions.answered("żółw", burst, at(burst)), "{burst}");
-            assert!(!reactions.answered("żółw", burst, at(burst)), "the same");
+        // A sync of 40 minutes, passed on every 5 seconds.
+        for burst in 0..480 {
+            assert!(
+                !reactions.answered("synchronizacja", at(burst * 5)),
+                "{burst}"
+            );
         }
-        assert!(!reactions.answered("inny", most + 1, at(most)));
-        assert!(reactions.answered("żółw", most + 1, at(most + 59)));
+        // Two devices that answer each other every 30 seconds: over within the hour.
+        for round in 0..most {
+            assert!(!reactions.answered("żółw", at(round * 30)), "{round}");
+        }
+        let end = most * 30;
+        assert!(end < 3600);
+        assert!(reactions.answered("żółw", at(end)));
+        assert!(!reactions.answered("inny", at(end)));
+        assert!(reactions.answered("żółw", at(end + 3599)), "it goes on");
         assert!(
-            !reactions.answered("żółw", most + 2, at(most + 119)),
+            !reactions.answered("żółw", at(end + 7199)),
             "an hour of quiet"
         );
-        for burst in 0..most - 1 {
-            reactions.answered("żółw", most + 3 + burst, at(most + 119));
+        for round in 1..most {
+            assert!(!reactions.answered("żółw", at(end + 7199 + round * 30)));
         }
-        assert!(reactions.answered("żółw", 2 * most + 3, at(most + 119)));
         reactions.begin_anew("żółw");
-        assert!(!reactions.answered("żółw", 2 * most + 4, at(most + 119)));
+        assert!(!reactions.answered("żółw", at(end + 7199 + most * 30)));
     }
 
     #[test]

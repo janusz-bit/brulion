@@ -2192,6 +2192,8 @@ struct VmSession {
     shown: Rc<RefCell<Shown>>,
     /// The extensions whose reactions were stopped ([`Stopped`]), and why; kept in the device state.
     stopped: BTreeMap<String, String>,
+    /// The clock those answers are counted by (tests set another).
+    now: Box<dyn Fn() -> Instant>,
     /// What the user has yet to hear of that.
     untold: Vec<String>,
     /// The calls that wait for an answer, by their number and engine.
@@ -2831,6 +2833,7 @@ impl VmSession {
             reaction_writes,
             shown,
             stopped,
+            now: Box::new(Instant::now),
             untold: Vec::new(),
             parked: RefCell::default(),
             seen,
@@ -4203,9 +4206,6 @@ impl VmSession {
                 seen.read_again.insert(path.to_string());
             }
         }
-        // (Gone: encrypted, deleted or renamed. It must not come back with its old text.)
-        let gone = parked.texts.keys().filter(|p| index.content(p).is_none());
-        seen.read_again.extend(gone.map(|path| path.to_string()));
         self.seen.replace(seen);
     }
 
@@ -4862,10 +4862,7 @@ impl VmSession {
         self.reaction_writes.borrow_mut().counting = false;
         // (One that waits for the model writes later: its request counts, and its limit is lower.)
         let made = self.reaction_writes.borrow().made;
-        if made
-            && let Some(burst) = outside
-            && self.reactions.answered(&extension, burst, Instant::now())
-        {
+        if made && outside && self.reactions.answered(&extension, (self.now)()) {
             let over = (extension, Stopped::Answers);
             self.reaction_writes.borrow_mut().over.push(over);
         }
@@ -10010,6 +10007,12 @@ brulion.command("start", function() brulion.timer(1, { label = "Sesja żółwia"
     fn reactions_that_answer_another_device_with_new_pages_forever_are_stopped() {
         let most = Reactions::MAX_ANSWERS;
         let mut notebook = runaway();
+        // (Half a minute between two looks at the clock.)
+        let looked = std::cell::Cell::new(Instant::now());
+        notebook.session.now = Box::new(move || {
+            looked.set(looked.get() + Duration::from_secs(30));
+            looked.get()
+        });
         // What the user does here, and pages that are only written again, never count.
         for n in 0..=most {
             let of_user = news_of(&mut notebook, &format!("Nowa tutaj {n}"), Origin::App);
@@ -10029,6 +10032,81 @@ brulion.command("start", function() brulion.timer(1, { label = "Sesja żółwia"
         assert_eq!(told.len(), 1, "{told:?}");
         assert!(in_every_language("%1: its reactions kept", &["Zbieg"]).contains(&told[0]));
         stays_off_until_switched_on(notebook, "answers");
+    }
+
+    #[test]
+    fn a_sync_of_hundreds_of_new_pages_stops_no_reaction_that_makes_a_page_for_each() {
+        let code = "brulion.on('change', function(e)\n\
+                        for _, page in e.pages do brulion.write('Karta ' .. page, '- ą\\n') end\n\
+                    end)";
+        let mut notebook = Notebook::new(&[("Karty", "write", code)]);
+        for burst in 0..5 {
+            let paths: Vec<String> = (0..80).map(|n| format!("Żółw {burst} {n}.md")).collect();
+            for path in &paths {
+                notebook.write(path, "- z synchronizacji\n");
+            }
+            let paths: Vec<&str> = paths.iter().map(String::as_str).collect();
+            let told = notebook.changed(&paths, Origin::Sync).notices;
+            assert_eq!(told, Vec::<String>::new());
+        }
+        assert!(notebook.dir.path().join("Karta Żółw 4 79.md").exists());
+        let list = notebook.session.list_dto();
+        let cards = listed(&list, "page:Karty.md");
+        assert_eq!(cards.hooks, ["change"]);
+        assert_eq!(cards.reactions_stopped, None);
+    }
+
+    #[test]
+    fn a_page_of_the_same_title_in_another_folder_is_made_though_one_went_away() {
+        let code = "brulion.command('pisz', function()\n\
+                        brulion.ask('Co?')\n\
+                        brulion.write('Projekty/Notatka', '- nowa')\n\
+                        brulion.write('Projekty/Notatka', '- nowa ą')\n\
+                    end)";
+        let mut notebook = Notebook::new(&[("Pisarz", "write", code)]);
+        notebook.write("Archiwum/Notatka.md", "- stara\n");
+        notebook.session.sync_from_disk();
+        let question = asked(notebook.session.run_command("page:Pisarz.md", "pisz", None));
+        fs::remove_file(notebook.dir.path().join("Archiwum/Notatka.md")).unwrap();
+        notebook.session.sync_from_disk();
+        let answer = json!("tak");
+        let session = &mut notebook.session;
+        let done = session.answer_suspended_question(question, false, false, Some(&answer));
+        assert!(done.ok, "{:?}", done.error);
+        assert_eq!(notebook.text("Projekty/Notatka.md"), "- nowa ą");
+    }
+
+    #[test]
+    fn a_notebook_closed_and_opened_again_begins_no_new_hour() {
+        let notebook = Notebook::new(&[("Słuchacz", "", LISTENER)]);
+        let here = notebook.session.notebook();
+        let id = "page:Słuchacz.md";
+        let shared = SharedVmState::default();
+        let mut shown = Shown::default();
+        shown.one_more(id).unwrap();
+        let of = Arc::clone(&shared.spent);
+        let spent = (ReactionWrites::default(), shown);
+        of.lock().unwrap().insert(here.root.clone(), spent);
+        let (tx, rx) = mpsc::channel();
+        let worker = thread::spawn(move || vm_worker_loop(rx, shared));
+        let list = |notebook: Option<VmNotebook>| {
+            let (reply, answer) = mpsc::channel();
+            tx.send(WorkerCommand::List {
+                notebook,
+                locale: "pl".to_owned(),
+                enabled_map: EnabledMap::new(),
+                dark: false,
+                reply,
+            })
+            .unwrap();
+            answer.recv().unwrap().unwrap();
+        };
+        list(Some(here.clone()));
+        assert!(of.lock().unwrap().is_empty(), "the open notebook has it");
+        list(None);
+        assert_eq!(of.lock().unwrap()[&here.root].1.0[id].len(), 1);
+        drop(tx);
+        worker.join().unwrap();
     }
 
     #[test]

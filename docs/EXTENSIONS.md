@@ -339,9 +339,9 @@ line stays byte for byte, the index, the views and a sync follow.
 
 | Function | Does |
 |---|---|
-| `brulion.write(name, content)` | replaces the page's whole text, or creates the page where new pages go (`"Meetings/Budget"` makes the folder). Returns `true`. Read first what you do not want to lose. When somebody else — the user, a sync — wrote the page after the call began, also while it waited for an answer, nothing is written: an error with `stale:` in it; read the page again. Nor is a page made again that was deleted, renamed or encrypted since, and a name (title, alias) that led to it then and leads to another page now is refused too, here and in `brulion.appendToPage`, until it is read again |
+| `brulion.write(name, content)` | replaces the page's whole text, or creates the page where new pages go (`"Meetings/Budget"` makes the folder). Returns `true`. Read first what you do not want to lose. When somebody else — the user, a sync — wrote the page after the call began, also while it waited for an answer, nothing is written: an error with `stale:` in it; read the page again. Nor is a page made again that was deleted, renamed or encrypted since, and a name (title, alias) that led to it then and leads to another page now is refused too, until it is read again |
 | `brulion.appendToJournal(date, markdown)` | adds `markdown` as written — start an item with `- ` — at the end of that day's note. A missing note is created from the journal template; a template's empty last bullet is filled instead of left above |
-| `brulion.appendToPage(name, markdown)` | the same at the end of any page — `markdown` its last block, an empty last bullet filled —, without reading and writing the whole page; a page that does not exist is made where new pages go |
+| `brulion.appendToPage(name, markdown)` | the same at the end of any page — `markdown` its last block, an empty last bullet filled —, without reading and writing the whole page; a page that does not exist is made where new pages go; refused (`stale:`) when the name led to a page that went away while the call waited, until it is read again |
 | `brulion.replaceBlock(ref, text, task?)` | gives the block's first line the new `text` (one line): its indentation and list marker stay, and so do the Obsidian Tasks dates (`✅ ❌ ➕ 📅 ⏳ 🛫`, a date's time too) wherever they stand — before a tag as well, not in code — and the block id at its end, unless `text` brings its own: they go after the new text, in their order. `task` — one character, as a block's `task` — sets the checkbox as the editor does (`"x"` adds `✅` with today's date; a plain line becomes a task). Returns the block's new `ref` |
 | `brulion.insertBlock(ref, markdown, where?)` | puts the lines of `markdown` `"after"` the block and its children (the default), `"before"` it, or under it as its last `"child"`: every line gets the block's indentation, a child also its first child's indentation beyond it (else one level: a tab where the block is indented with tabs, two spaces otherwise), and new lines end as the note's do (a note without a final line break keeps having none). Returns the `ref` of the first new line |
 | `brulion.removeBlock(ref)` | removes the block with its children; the lines around it stay as they are |
@@ -1117,6 +1117,9 @@ after a lock the rest runs once it is unlocked, after a switch those of the exte
 after Restricted mode or in another notebook none of them. Another interface language loads every
 extension anew: the calls that waited are gone, the changes nobody was told of yet are not.
 
+**Two notes of one title.** Read and write the page an event names by `e.path`, not by `e.page`: a title
+may lead to the other note.
+
 **Twice in a synced notebook.** A sync brings what another device's extensions wrote, and its
 hooks ran there: `"change"`, `"task"` and `"journal"` say `source = "sync"` then (`sources`
 contains it). A hook that writes something for each event — a line in the journal for each task
@@ -1127,9 +1130,11 @@ writes came back changed from outside 30 times, its changes from outside reach n
 stopped for an hour or the page is written in the app here, and the console says so ("An extension
 here and another device or program changed the same note in turns more than 30 times").
 A hook that makes another page for every change it hears of would answer its copy without an end too:
-an extension whose hooks made pages in answer to more than 100 bursts of changes that came from
-outside alone, with no hour in between without one, has its reactions switched off, as above. Look at
-`sources`.
+an extension whose hooks made pages more than 100 times in answer to changes that came from outside
+alone, with no hour in between without one, has its reactions switched off, as above. Times less than
+30 seconds apart count as one, so a long sync does not add up. Not found this way: a pair that stays
+under every limit and only writes to pages there are, each fewer than 30 times. One that answers less
+often than every 36 seconds goes on for more than an hour. Look at `sources`.
 
 A hook may write, may ask a model and may notify (`brulion.notify`: at most 10 an hour of one
 extension, which keeps a `"save"` hook from flooding the user), but never asks a question
@@ -2856,7 +2861,7 @@ Home:7
 | `brulion.require` | 16 pages deep; only extension pages approved and on here; a cycle is an error |
 | `ctx.selection` | 200 000 characters |
 | `brulion.ai` | 200 000 characters and 8 pictures a request, 64 tools, 5 minutes an answer (8 MB at most); 64 requests of one command or action (its questions to the user start no new count), 4 of one extension waiting at a time; on the device also the model's context (a longer request is cut) and 2 048 tokens an answer |
-| Hooks | 256 in all; three failures in a row take one off; hooks answering hooks end after four rounds; 200 `"task"` events of one burst; 5 000 writes, 4 MB added and 30 requests to the model in an hour by one extension, then its reactions are switched off until the user switches it on again, as after pages made in answer to more than 100 bursts from outside; a page written here and outside in turns: 30 times |
+| Hooks | 256 in all; three failures in a row take one off; hooks answering hooks end after four rounds; 200 `"task"` events of one burst; 5 000 writes, 4 MB added and 30 requests to the model in an hour by one extension, then its reactions are switched off until the user switches it on again, as after pages made more than 100 times in answer to changes from outside; 10 messages in an hour, more are not shown; a page written here and outside in turns: 30 times |
 | Values crossing | 64 levels of nesting |
 | `brulion.app` | an item's label 100 characters (one line), tooltip 300, `insert` 20 000; 16 items of one extension in a slot, 64 in all (the bottom navigation 2 in all, the keyboard's toolbar and the share dialogs 4 of one extension, 8 in all); 200 theme tokens per extension; a toast's text 300 characters (cut) |
 

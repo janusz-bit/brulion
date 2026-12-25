@@ -208,14 +208,6 @@ impl SeenPages {
     }
 }
 
-/// Whether `page`, a name as scripts write it (`"Dom"`, `"Prywatne/Dom"`, a path), may mean the note
-/// at `path`.
-fn is_named(path: &str, page: &str) -> bool {
-    let page = page.trim();
-    let title = |path: &str| fold_key(paths::page_title(path));
-    title(path) == title(page) || title(path) == fold_key(page.rsplit('/').next().unwrap_or(page))
-}
-
 /// The notebook as an extension's host.
 pub struct NotebookHost {
     vault: Rc<RefCell<Vault>>,
@@ -762,7 +754,6 @@ impl Host for NotebookHost {
         if path.is_empty() {
             // (From here on the extension knows that it is gone.)
             let mut seen = self.seen.borrow_mut();
-            seen.read_again.retain(|gone| !is_named(gone, page));
             seen.names.insert(fold_key(page.trim()), String::new());
             return None;
         }
@@ -1213,19 +1204,6 @@ impl Host for NotebookHost {
             path = planned.path;
         }
         if path.is_empty() {
-            // A page that was there when the call began and is gone — encrypted, deleted, renamed —
-            // does not come back with what was read of it.
-            if let Some(gone) = self
-                .seen
-                .borrow()
-                .read_again
-                .iter()
-                .find(|p| is_named(p, page))
-            {
-                return Err(format!(
-                    "stale: the page is gone since it was read ({gone})"
-                ));
-            }
             self.may_write(extension, content.len())?;
             let created = create_page(
                 &mut self.vault.borrow_mut(),
