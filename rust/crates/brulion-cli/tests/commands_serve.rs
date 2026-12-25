@@ -111,12 +111,12 @@ fn http_get_loopback(port: u16, path: &str, auth_header: Option<&str>) -> String
     String::from_utf8_lossy(&resp).into_owned()
 }
 
-// ---- 1. Registry completeness (201/201 commands mapped, zero `not_ported`) ----------------------
+// ---- 1. Registry completeness (203/203 commands mapped, zero `not_ported`) ----------------------
 
 #[test]
 fn all_registered_commands_have_real_handlers() {
     let all = commands();
-    assert_eq!(all.len(), 201);
+    assert_eq!(all.len(), 203);
     for cmd in all {
         assert!(
             find_handler(cmd.def.id).is_some(),

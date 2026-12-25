@@ -37,7 +37,7 @@
 //! # What waits for other ports
 //!
 //! * **The notebook** is `brulion_notebook::Notebook`, opened over the real file system by
-//!   [`context::Context::notebook`]; all 200 of 200 registered commands run in Rust.
+//!   [`context::Context::notebook`]; all 203 registered commands run in Rust.
 //! * **The settings file** (QSettings' INI, `brulion-qsettings`): wired by default through
 //!   [`context::IniSettings`] (`ui/language`, `vaults/current`, `vaults/recent` docs fallback,
 //!   `vaults/followOutsideLinks`), with [`context::Context::with_settings`] for test overrides.

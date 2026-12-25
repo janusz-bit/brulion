@@ -767,7 +767,7 @@ line on standard input and output (the stdio transport), tools only. Both eras o
   tunnel instead of an app of this desktop (the instructions name the device, `BRULION_APP_DEVICE`;
   `app today` and `app open` go there too, `app capture` needs its text, a notebook named here is
   not checked against the device's copy).
-* **Excluded from MCP (`mcp: false`, 39 of 200 registered commands in
+* **Excluded from MCP (`mcp: false`, 39 of 203 registered commands in
   `rust/crates/brulion-cli/src/registry/defs.rs`):**
   * 8 convenience aliases (`task done`, `task doing`, `task todo`, `task cancel`, `task defer`,
     `habit tick`, `habit skip`, `card grade`);
@@ -2237,7 +2237,7 @@ latest read, and check dates with `date parse` before writing them.
 `rust/crates/brulion-cli/` (library `brulion_cli` + executable `brulion-cli-rs`, installed as
 `brulion-cli` in Nix and releases): `rust/crates/brulion-cli/src/registry/mod.rs`,
 `rust/crates/brulion-cli/src/registry/defs.rs`, `rust/crates/brulion-cli/src/registry/help.rs`, and
-`rust/crates/brulion-cli/src/registry/schema.rs` (the 200-command registry, help, JSON Schema, and
+`rust/crates/brulion-cli/src/registry/schema.rs` (the 203-command registry, help, JSON Schema, and
 shell completions), `rust/crates/brulion-cli/src/args.rs` (argv and JSON argument parsing),
 `rust/crates/brulion-cli/src/context.rs` (notebook discovery, refs, dates, safe writes),
 `rust/crates/brulion-cli/src/commands/` (`rust/crates/brulion-cli/src/commands/app.rs`: the running
