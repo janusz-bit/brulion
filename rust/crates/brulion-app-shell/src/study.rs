@@ -5223,7 +5223,8 @@ pub(crate) fn habit_of_page(
 /// where another habit has the page's new name.
 pub(crate) fn rename_habit_of_page(
     fs: &dyn VaultFs,
-    vault_root: &str,
+    vault: &mut Vault,
+    index: &VaultIndex,
     habit: HabitOfPage,
     title: &str,
     language: UiLanguage,
@@ -5240,8 +5241,16 @@ pub(crate) fn rename_habit_of_page(
         return Ok(());
     }
     let former = store.habits[idx].name.clone();
-    if fold_key(&former) == old_key {
-        store.give_name(idx, title);
+    // A habit renamed in the view keeps the name typed there, but the page's checks, which may be
+    // its as well ("Bieg #rano" of the page "Bieg"), have another one now: its days stay with it.
+    let is_named_like_the_page = fold_key(&former) == old_key;
+    let name = if is_named_like_the_page {
+        title
+    } else {
+        former.clone()
+    };
+    store.give_name(idx, name);
+    if is_named_like_the_page {
         store.remember_former_name(idx, &former);
     }
     if key != old_key {
@@ -5255,7 +5264,10 @@ pub(crate) fn rename_habit_of_page(
         store.deleted_ids.remove(&followed);
         store.follow(idx, &habit_id(&key), &key);
     }
-    save_habits_store(fs, vault_root, &store, language).map(|_| ())
+    // The checks that were links to the page have its new name by now: they are the habit's, and
+    // their days are copies again, not the file's own.
+    apply_journal_checks(&mut store, vault, index);
+    save_habits_store(fs, vault.root_path(), &store, language).map(|_| ())
 }
 
 /// Delete a habit by id from `.brulion/habits.json`.

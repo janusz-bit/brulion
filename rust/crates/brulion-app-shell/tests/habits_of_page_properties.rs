@@ -724,6 +724,64 @@ fn a_page_renamed_takes_its_habit_and_all_its_days_along() {
 }
 
 #[test]
+fn a_page_written_with_another_title_takes_its_habit_along() {
+    let made = json!({ "habits": [{ "id": "form", "name": "Bieg", "scheduleKind": "daily" }] });
+    let page = "---\nhabit: codziennie\n---\n";
+    let (mut shell, _) = notebook(&[
+        ("Bieg.md", page),
+        ("journals/2026-12-18.md", "- [x] Bieg #nawyk\n"),
+        (STORE, &made.to_string()),
+    ]);
+    log(&mut shell, "Bieg", "2026-12-21", "done");
+    let params = json!({ "pageId": "Bieg.md", "content": page, "title": "Trucht" });
+    rpc(&mut shell, "page.write", params);
+    reopen(&mut shell);
+    let habit = only_habit(&mut shell);
+    assert_eq!(habit.name, "Trucht");
+    assert_eq!(habit.completed_dates, ["2026-12-18", "2026-12-21"]);
+}
+
+#[test]
+fn a_check_of_a_renamed_page_is_taken_back_in_the_journal() {
+    for page in ["---\nhabit: codziennie\n---\n", "habit:: codziennie\n"] {
+        let (mut shell, fs) = notebook(&[("Bieg.md", page)]);
+        for day in ["2026-12-19", "2026-12-20", "2026-12-21"] {
+            log(&mut shell, "Bieg", day, "done");
+        }
+        rename_page(&mut shell, "Bieg.md", "Trucht");
+        let opened =
+            note(&fs, "journals/2026-12-20.md").replace("[x] [[Trucht]]", "[ ] [[Trucht]]");
+        assert!(opened.contains("- [ ] [[Trucht]] #nawyk"), "{opened}");
+        put(&fs, "journals/2026-12-20.md", &opened);
+        put(&fs, "journals/2026-12-19.md", "Bez nawyku\n");
+        reopen(&mut shell);
+        let habit = only_habit(&mut shell);
+        assert_eq!(habit.name, "Trucht");
+        assert_eq!(habit.completed_dates, ["2026-12-21"], "{page:?}");
+    }
+}
+
+#[test]
+fn a_page_renamed_takes_no_day_of_a_habit_that_only_got_a_tag() {
+    for page in ["---\nhabit: codziennie\n---\n", "habit:: codziennie\n"] {
+        let (mut shell, _) = notebook(&[("Bieg.md", page)]);
+        log(&mut shell, "Bieg", "2026-12-20", "done");
+        let id = only_habit(&mut shell).id;
+        let params = json!({ "habitId": id, "name": "Bieg #rano" });
+        rpc(&mut shell, "habits.update", params);
+        log(&mut shell, "Bieg #rano", "2026-12-21", "done");
+        rename_page(&mut shell, "Bieg.md", "Trucht");
+        let habit = only_habit(&mut shell);
+        assert_eq!(habit.name, "Bieg #rano");
+        assert_eq!(
+            habit.completed_dates,
+            ["2026-12-20", "2026-12-21"],
+            "{page:?}"
+        );
+    }
+}
+
+#[test]
 fn a_page_renamed_leaves_a_name_typed_in_the_view_and_another_habit() {
     let page = "---\nhabit: pn\n---\n";
     let (mut shell, fs) = notebook(&[("Bieg.md", page)]);
@@ -737,7 +795,8 @@ fn a_page_renamed_leaves_a_name_typed_in_the_view_and_another_habit() {
     assert_eq!(brief(&shown_of(&mut shell, "Rozruch")), "Rozruch: on [6]");
     assert_eq!(shown(&mut shell).len(), 1);
 
-    // The new name is another habit's already: both keep their days.
+    // The new name is another habit's already: that one takes the checks that are links to the
+    // page, with its own days, and the page's habit stays under its old name.
     let (mut shell, _) = notebook(&[("Bieg.md", page), ("Nawyki.md", "- Trucht\n  habit:: pt\n")]);
     log(&mut shell, "Bieg", "2026-12-14", "done");
     log(&mut shell, "Trucht", "2026-12-18", "done");
@@ -752,6 +811,58 @@ fn a_page_renamed_leaves_a_name_typed_in_the_view_and_another_habit() {
     let all = summary(&mut shell).habits;
     let done: Vec<&String> = all.iter().flat_map(|h| &h.completed_dates).collect();
     assert!(done.iter().any(|day| *day == "2026-12-18"), "{all:?}");
+    let names: Vec<&String> = all.iter().map(|h| &h.name).collect();
+    assert_eq!(names, ["Bieg", "Trucht"]);
+    assert_eq!(brief(&shown_of(&mut shell, "Trucht")), "Trucht: on [5]");
+}
+
+#[test]
+fn the_checks_of_a_renamed_page_are_no_days_of_a_habit_with_a_tag() {
+    let (mut shell, _) = notebook(&[
+        ("Bieg.md", "habit:: pn\n"),
+        ("Nawyki.md", "- Bieg #rano\n  habit:: pt\n"),
+        ("journals/2026-12-18.md", "- [x] Bieg #nawyk\n"),
+    ]);
+    log(&mut shell, "Bieg", "2026-12-21", "done");
+    rename_page(&mut shell, "Bieg.md", "Trucht");
+    let all = summary(&mut shell);
+    assert_eq!(all.habits.len(), 2, "{all:?}");
+    for habit in &all.habits {
+        let days: &[&str] = match habit.name.as_str() {
+            "Trucht" => &["2026-12-18", "2026-12-21"],
+            _ => &[],
+        };
+        assert_eq!(habit.completed_dates, days, "{}", habit.name);
+    }
+}
+
+#[test]
+fn a_renamed_page_is_followed_under_the_name_of_a_deleted_habit() {
+    let page = |days: &str| format!("---\nhabit: {days}\n---\n");
+    let (mut shell, fs) = notebook(&[("Bieg.md", &page("pn")), ("Trucht.md", &page("pt"))]);
+    log(&mut shell, "Bieg", "2026-12-21", "done");
+    let id = id_of(&mut shell, "Trucht");
+    delete(&mut shell, &id);
+    rpc(&mut shell, "page.delete", json!({ "pageId": "Trucht.md" }));
+    rename_page(&mut shell, "Bieg.md", "Trucht");
+    put(&fs, "Trucht.md", &page("sob"));
+    reopen(&mut shell);
+    assert_eq!(brief(&shown_of(&mut shell, "Trucht")), "Trucht: on [6]");
+}
+
+#[test]
+fn a_habit_added_again_follows_its_renamed_page_and_no_new_one() {
+    let (mut shell, fs) = notebook(&[("Bieg.md", "---\nhabit: pn\n---\n")]);
+    let id = only_habit(&mut shell).id;
+    delete(&mut shell, &id);
+    add(&mut shell, "Bieg", &[1], true);
+    rename_page(&mut shell, "Bieg.md", "Trucht");
+    put(&fs, "Bieg.md", "---\nhabit: pt\n---\n");
+    reopen(&mut shell);
+    assert_eq!(brief(&shown_of(&mut shell, "Trucht")), "Trucht: on [1]");
+    put(&fs, "Trucht.md", "---\nhabit: sob\n---\n");
+    reopen(&mut shell);
+    assert_eq!(brief(&shown_of(&mut shell, "Trucht")), "Trucht: on [6]");
 }
 
 #[test]

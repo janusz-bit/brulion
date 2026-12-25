@@ -1426,9 +1426,12 @@ real definition goes before it.
 * A habit's definition in a note is the source of truth for its schedule and `start::`, unless
   another schedule was chosen in the habit form: that one counts until both are the same again.
   A habit renamed in the view goes on following its definition under the old name, also when a page
-  is called as it is now. A page renamed in Brulion takes its habit along, with its days, unless
-  that one had been given another name in the view or another habit has the new one; a page renamed
-  by another program brings a new habit, and the old one keeps its days. The choice is
+  is called as it is now. A page renamed in the app takes its habit along, with its days, unless
+  another habit has the new name: that one then has the checks that link to the page. A habit that
+  was given another name in the view keeps that name, and its days. One that was never saved (no
+  tick or change in the view) is new under the new name: of its checks those that link to the page
+  count. A page renamed by `brulion-cli rename` or another program brings a new habit, and the old
+  one keeps the other days. The choice is
   kept in `.brulion/habits.json`, also when a synced device with Brulion 0.53.0
   writes that file. 0.53.0 did not say there where a schedule came from, so one that is not what
   it read in the note counts as chosen. The schedule the definition writes, chosen again in the
