@@ -235,6 +235,19 @@ describe('the row for a new block', () => {
     },
   );
 
+  it('is not the block above it when it was saved, and left with the keys that go up', async () => {
+    const { shell, unmount } = await openOutliner(['ala']);
+    openRow();
+    type('dr');
+    act(() => void saveOpenFields());
+    type('uga');
+    for (const key of ['Tab', 'ArrowUp', '!']) press(key);
+    unmount();
+    await shell.settle();
+    expect(await shell.note()).toEqual(['ala!', '  druga']);
+    expect(toasts()).toEqual([]);
+  });
+
   it('that goes with its page leaves the next page its own blocks', async () => {
     const { shell } = await openOutliner(['ala', 'druga'], ['beta', 'gamma']);
     openRow();

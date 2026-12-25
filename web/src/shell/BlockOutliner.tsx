@@ -2475,8 +2475,11 @@ export function BlockOutliner({
       setAppendCaret(0);
       return taken;
     },
-    lastSpot: () => {
-      const last = getVisibleBlocks(texts.page.blocks, zoomBlockId).at(-1);
+    lastSpot: async ({ standsFor }) => {
+      const { saved, saving } = (standsFor as SavedRow | undefined) ?? { saved: null, saving: null };
+      // (Asked for before the row was left, so it is done by now.)
+      const own = (saving && !isRetired() ? await saving : saved)?.blockId;
+      const last = getVisibleBlocks(texts.page.blocks, zoomBlockId).findLast((e) => e.block.id !== own);
       if (!last) return null;
       const { id, text } = last.block;
       return { blockId: id, text, start: text.length, end: text.length, base: text };

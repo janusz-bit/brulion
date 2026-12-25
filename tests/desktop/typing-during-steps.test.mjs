@@ -148,3 +148,30 @@ test('a text whose first save is refused lands in its own block once it can be w
     'nothing says that the block was changed in the file',
   );
 });
+
+test('Enter at the start of a text makes an empty block above it, and typing goes on in the text', async () => {
+  const app = await session.app();
+  await openNote(app, 'Od początku', ['- pierwszy', ...LONG], 'pierwszy');
+  await app.key('Home, Return, n, i, e, Space');
+  await caretIn(app, 'nie pierwszy');
+  await app.key('Escape');
+  const lines = ['- ', '- nie pierwszy', ...LONG];
+  await fileBecomes(app, 'Od początku', lines, 'the letters are before the text, not above it');
+  await app.assertNoJsErrors();
+});
+
+test('what another program writes under the typing is there, and so is what was typed', async () => {
+  const app = await session.app();
+  await openNote(app, 'Cudze', ['- pierwszy', '- drugi', '- trzeci'], 'drugi');
+  await app.type(' żółw');
+  // The window may hear of it with the answer of the next command, or before.
+  await app.writeNote('Cudze.md', '- pierwszy\n- drugi cudzy\n- trzeci\n');
+  await app.key('Tab, Space, i, Space, r, y, ś');
+  await app.key('Escape');
+  await until(async () => (await app.read('Cudze.md')).includes('żółw i ryś'), 'the typed text is saved');
+  const lines = (await app.read('Cudze.md')).split('\n').map((line) => line.trim());
+  assert.ok(lines.includes('- drugi cudzy'), lines.join(' | '));
+  assert.ok(lines.includes('- drugi żółw i ryś'), lines.join(' | '));
+  assert.equal(lines.filter((line) => line.includes('żółw')).length, 1);
+  await app.assertNoJsErrors();
+});

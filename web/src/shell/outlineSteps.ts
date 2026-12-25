@@ -181,8 +181,8 @@ export interface StepHost {
   takeRow: () => RowText;
   /** Where the caret goes below the last block: the row, or that block when it is empty. */
   openRow: () => RowText | NextSpot;
-  /** The end of the last block. */
-  lastSpot: () => NextSpot | null;
+  /** The end of the last block above the row (which may be a block of its own by now). */
+  lastSpot: (row: RowText) => Promise<NextSpot | null>;
   /** The row's level after a Tab (`by` 1) or a Shift+Tab. */
   indentRow: (row: RowText, by: number) => number;
   /** Puts the row's text into the note; a failure is told. */
@@ -838,9 +838,9 @@ export class OutlineSteps implements BlockStepKeys {
         if (row.isTask) return { ...row, isTask: false };
         if (indented(-1).indent < row.indent) return indented(-1);
         await add();
-        return host.lastSpot() ?? row;
+        return (await host.lastSpot(row)) ?? row;
       case 'up': {
-        const last = host.lastSpot();
+        const last = await host.lastSpot(row);
         if (!last) return row;
         await add();
         return last;
