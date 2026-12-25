@@ -85,6 +85,23 @@ import { resolveProjectFileLink } from '@/shell/markdownLinks';
 import { enterSends } from '@/shell/composerEnter';
 import { hasBlockingOverlay, useOverlay } from '@/shell/overlayStack';
 import { useSaveMadeFrom } from '@/shell/PropertiesModal';
+import {
+  endOutgoingLine,
+  getOutgoingLine,
+  passOutgoing,
+  queueOutgoing,
+  startOutgoingLine,
+  takeOutgoing,
+  updatePromptDraft,
+  withdrawOutgoing,
+  type PromptPlace,
+} from '@/shell/sessionDrafts';
+import {
+  holdQuitFor,
+  isThreadGone,
+  takeStartFieldAlong,
+  usePromptDraft,
+} from '@/shell/useTypedDrafts';
 import { useFileMentions } from '@/views/m10a/code/useFileMentions';
 import { useAppStore } from '@/store/appStore';
 import { createAnswerOrder } from '@/utils/latestWins';
@@ -160,12 +177,6 @@ const NO_MODEL_PLACEHOLDER = 'local-shell';
 
 /** The height the model popover takes when nothing is in its way. */
 const MODEL_POPOVER_HEIGHT = 420;
-
-/** A message on its way to a thread's agent, or waiting for the one before it to get there. */
-interface OutgoingMessage {
-  text: string;
-  deliver: () => Promise<void>;
-}
 
 /** Where the composer's popovers open, and how tall they may be there. */
 interface ComposerPopoverPlacement {
@@ -599,7 +610,6 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
 
   const [activeTab, setActiveTab] = useState<AgentsPanelTab>('chat');
-  const [draft, setDraft] = useState('');
   const [quickRunningId, setQuickRunningId] = useState<string | null>(null);
   const [mobileThreadsOpen, setMobileThreadsOpen] = useState(false);
   // The control that opened the phone's threads sheet: the focus goes back to it on close, also in
@@ -944,13 +954,6 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
   }, [terminalOpen]);
 
   useEffect(() => {
-    if (!pendingAgentPrompt) return;
-    setActiveTab('chat');
-    setDraft(pendingAgentPrompt);
-    setPendingAgentPrompt(null);
-  }, [pendingAgentPrompt, setPendingAgentPrompt]);
-
-  useEffect(() => {
     if (!nativeTauri) return;
     void loadAutomations();
   }, [nativeTauri, loadAutomations]);
@@ -1070,16 +1073,6 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
 
   // Android's AgentService stays up for the remote threads that run (AndroidPlatformBridge).
   useEffect(() => (nativeTauri ? watchRemoteRuns() : undefined), [nativeTauri]);
-
-  useEffect(() => {
-    const onInsert = (ev: Event) => {
-      const detail = (ev as CustomEvent<{ text?: string; target?: string }>).detail;
-      if (!detail?.text || detail.target !== 'chat') return;
-      setDraft((prev) => (prev ? `${prev} ${detail.text}` : detail.text ?? ''));
-    };
-    window.addEventListener('brulion:dictation-insert', onInsert);
-    return () => window.removeEventListener('brulion:dictation-insert', onInsert);
-  }, []);
 
   useEffect(() => {
     if (!pendingPairOffer) return;
@@ -1310,6 +1303,35 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
 
   const activeThread =
     filteredThreads.find((th) => th.id === activeThreadId) ?? filteredThreads[0] ?? null;
+
+  // The composer's text is the open thread's own, and the start field's where there is none.
+  const composerPlace: PromptPlace = activeThread
+    ? { of: 'thread', vaultPath, threadId: activeThread.id }
+    : { of: 'start', vaultPath, project: activeProjectFilter ?? '' };
+  const { text: draft, setText: setDraft } = usePromptDraft(composerPlace, activeThread?.title);
+
+  // A question handed over by a note goes below what was being written.
+  useEffect(() => {
+    // (Read anew: the effect may run twice for one hand-over.)
+    const prompt = useAppStore.getState().pendingAgentPrompt;
+    if (!prompt) return;
+    // It is shown where it goes: in the composer of this computer.
+    setActiveTab('chat');
+    setActiveRemoteThread(null);
+    setNewRemoteDraft(null);
+    setDraft((now) => (now.trim() ? `${now}\n\n${prompt}` : prompt));
+    setPendingAgentPrompt(null);
+  }, [pendingAgentPrompt, setPendingAgentPrompt, setDraft]);
+
+  useEffect(() => {
+    const onInsert = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ text?: string; target?: string }>).detail;
+      if (!detail?.text || detail.target !== 'chat') return;
+      setDraft((prev) => (prev ? `${prev} ${detail.text}` : detail.text ?? ''));
+    };
+    window.addEventListener('brulion:dictation-insert', onInsert);
+    return () => window.removeEventListener('brulion:dictation-insert', onInsert);
+  }, [setDraft]);
 
   const activeThreadIdForAcp = activeThread?.id ?? null;
   const activeThreadProjectForAcp = activeThread?.project;
@@ -1819,7 +1841,6 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
         (activeComposerMode !== 'notes' && envMode === 'scratch')),
   );
 
-  const outgoingMessagesRef = useRef(new Map<string, OutgoingMessage[]>());
   const submitComposerMessage = async (deliveryMode: 'send' | 'queue' | 'steer' = 'send') => {
     const trimmed = draft.trim();
     if (!trimmed) return;
@@ -1841,8 +1862,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     const submittedText = draft;
     // The messages of one conversation go one after another, as they were written: one sent while
     // the agent still starts for the one before it would be refused.
-    const lineKey = activeThread?.id ?? '';
-    const messagesAhead = outgoingMessagesRef.current.get(lineKey);
+    const messagesAhead = getOutgoingLine(composerPlace);
     if (messagesAhead && !activeThread) {
       return; // (Its thread is only being made: the text waits in the composer.)
     }
@@ -1866,8 +1886,12 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     const finalNotesAccess = finalMode === 'notes' ? true : effectiveNotesAccess;
     const finalEnvMode: 'local' | 'worktree' | 'scratch' | 'notes' =
       finalMode === 'notes' ? 'notes' : resolvedEnvMode;
-    const deliver = async (delivery: 'send' | 'queue' | 'steer') => {
+    const deliver = async (
+      delivery: 'send' | 'queue' | 'steer',
+      onThread: (threadId: string) => void,
+    ) => {
       await sendAgentMessage({
+        onThread,
         threadId: activeThread?.id,
         message: submittedText,
         project: finalProject,
@@ -1901,43 +1925,77 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
       }
     };
     if (messagesAhead) {
-      messagesAhead.push({
+      queueOutgoing(messagesAhead, {
         text: submittedText,
-        deliver: () => deliver(effectiveDelivery === 'steer' ? 'steer' : 'queue'),
+        deliver: (onThread) =>
+          deliver(effectiveDelivery === 'steer' ? 'steer' : 'queue', onThread),
       });
       return;
     }
-    const line: OutgoingMessage[] = [
-      { text: submittedText, deliver: () => deliver(effectiveDelivery) },
-    ];
-    outgoingMessagesRef.current.set(lineKey, line);
+    const line = startOutgoingLine(composerPlace, activeThread?.title ?? '', {
+      text: submittedText,
+      deliver: (onThread) => deliver(effectiveDelivery, onThread),
+    });
     const notebook = useAppStore.getState().vaultPath;
-    // Those that did not go come back into the composer, before what was typed since.
-    const putBack = () => {
-      const texts = line.map((message) => message.text);
-      setDraft((cur) => [...texts, cur].filter((text) => text.trim()).join('\n\n'));
+    const threadId = activeThread?.id;
+    const startField = threadId
+      ? null
+      : takeStartFieldAlong(notebook, finalProject, submittedText);
+    // A quit waits until the agent has the message, and asks about it if that takes longer.
+    const settle = holdQuitFor();
+    const onThread = (id: string) => {
+      startField?.onThread(id);
+      takeOutgoing(line);
+      if (line.messages.length === 1) settle();
+    };
+    // Those that did not go come back into the composer, before what was typed since; not into
+    // that of a thread deleted meanwhile.
+    const putBack = async () => {
+      // (In the line until the threads are read, for a quit to ask about them. What is sent
+      // meanwhile stands behind them and goes on, unless its notebook is not open any more.)
+      const failed = line.messages.length;
+      const isGone = threadId !== undefined && (await isThreadGone(notebook, threadId));
+      const isLeft = useAppStore.getState().vaultPath !== notebook;
+      const back = withdrawOutgoing(line, isLeft ? line.messages.length : failed).map(
+        (message) => message.text,
+      );
+      if (isGone || line.isDropped) return;
+      updatePromptDraft(composerPlace, (now) => ({
+        text: [...back, now.text].filter((text) => text.trim()).join('\n\n'),
+        // (The thread may have been renamed since the message was written.)
+        name: line.name,
+      }));
     };
     try {
-      for (let next = line[0]; next; next = line[0]) {
-        await next.deliver();
-        line.shift();
-        const { activeAiStream: answering, vaultPath } = useAppStore.getState();
-        // (The built-in AI has no line: it takes the next message once it is done.)
-        const builtInAiAnswers = answering?.threadId === lineKey && !answering.acpSessionId;
-        if (line.length > 0 && (builtInAiAnswers || vaultPath !== notebook)) {
-          putBack();
-          break;
+      // (Nothing more goes to a thread that was deleted: it would be made anew.)
+      for (
+        let next = line.messages[0];
+        next && !line.isDropped;
+        next = line.messages[0]
+      ) {
+        try {
+          await next.deliver(onThread);
+          passOutgoing(line);
+          const { activeAiStream: answering, vaultPath } = useAppStore.getState();
+          // (The built-in AI has no line: it takes the next message once it is done.)
+          const builtInAiAnswers =
+            answering?.threadId === (threadId ?? '') && !answering.acpSessionId;
+          if (line.messages.length > 0 && (builtInAiAnswers || vaultPath !== notebook)) {
+            await putBack();
+          }
+        } catch (err) {
+          await putBack();
+          pushToast({
+            id: `agents-send-err-${Date.now()}`,
+            message: err instanceof Error ? err.message : String(err),
+            tone: 'danger',
+          });
         }
       }
-    } catch (err) {
-      putBack();
-      pushToast({
-        id: `agents-send-err-${Date.now()}`,
-        message: err instanceof Error ? err.message : String(err),
-        tone: 'danger',
-      });
     } finally {
-      outgoingMessagesRef.current.delete(lineKey);
+      startField?.stop();
+      endOutgoingLine(line);
+      settle();
     }
   };
 
@@ -1946,12 +2004,22 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     await submitComposerMessage(isActiveThreadBusy && linkedThreadAcpSessionId ? 'queue' : 'send');
   };
 
+  /** A new thread with nothing said in it, which takes what stands in the start field. */
+  const startThread = async (params: Parameters<typeof sendAgentMessage>[0]) => {
+    const startField = takeStartFieldAlong(vaultPath, params.project ?? '', params.message ?? '');
+    try {
+      await sendAgentMessage({ ...params, onThread: startField.onThread });
+    } finally {
+      startField.stop();
+    }
+  };
+
   const startNewThread = async () => {
     setActiveRemoteThread(null);
     setNewRemoteDraft(null);
     setDraftNotesAccess(true);
     setComposerModeOverride('notes');
-    await sendAgentMessage({
+    await startThread({
       message: '',
       project: activeProjectFilter ?? t('agentsUnifiedSectionNotes'),
       ...(newThreadModel ? { model: newThreadModel } : {}),
@@ -1971,7 +2039,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     setEnvMode('scratch');
     setDraftNotesAccess(false);
     setComposerModeOverride('t3code');
-    await sendAgentMessage({
+    await startThread({
       message: '',
       project: 'scratch',
       ...(newThreadModel ? { model: newThreadModel } : {}),
@@ -2436,7 +2504,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     setEnvMode(nextEnvMode);
     setDraftNotesAccess(false);
     setComposerModeOverride('t3code');
-    await sendAgentMessage({
+    await startThread({
       message: '',
       project: chosenProject ?? t('agentsUnifiedSectionNotes'),
       ...(newThreadModel ? { model: newThreadModel } : {}),

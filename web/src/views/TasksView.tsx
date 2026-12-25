@@ -62,6 +62,8 @@ import {
 import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
 import { InlineMarkdown } from '@/shell/InlineMarkdown';
 import { markdownToPreviewText } from '@/shell/plainText';
+import { isNewTaskOnItsWay, setNewTaskOnItsWay } from '@/shell/sessionDrafts';
+import { holdQuitFor, useNewTaskDraft } from '@/shell/useTypedDrafts';
 import { useAppStore } from '@/store/appStore';
 import { isRowInSight, keepRowAboveCard, scrollPane } from './keepRowAboveCard';
 import { TaskDependencyChips } from './TaskDependencyChips';
@@ -199,9 +201,17 @@ export function TasksView() {
   const pushToast = useAppStore((s) => s.pushToast);
 
   const nativeTauri = isTauriRuntime();
-  const [newTaskText, setNewTaskText] = useState('');
-  const [newTaskDue, setNewTaskDue] = useState<'today' | 'tomorrow'>('today');
-  const [newTaskReminder, setNewTaskReminder] = useState<string | null>(null);
+  // What is being typed for a new task stays until it is added.
+  const {
+    text: newTaskText,
+    due: newTaskDue,
+    reminder: newTaskReminder,
+    vaultPath: newTaskVaultPath,
+    setText: setNewTaskText,
+    setDue: setNewTaskDue,
+    setReminder: setNewTaskReminder,
+    added: newTaskAdded,
+  } = useNewTaskDraft();
   const [reminderPickerOpen, setReminderPickerOpen] = useState(false);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
@@ -846,7 +856,7 @@ export function TasksView() {
 
   const handleAdd = async (event: FormEvent) => {
     event.preventDefault();
-    if (!newTaskText.trim()) return;
+    if (!newTaskText.trim() || isNewTaskOnItsWay(newTaskVaultPath)) return;
     const trimmedReminder = newTaskReminder?.trim() ?? '';
     const reminderArg = trimmedReminder
       ? /^\d{4}-\d{2}-\d{2}\b/.test(trimmedReminder)
@@ -855,10 +865,11 @@ export function TasksView() {
           ? `${getIsoDateOffset(1)} ${trimmedReminder}`
           : trimmedReminder
       : undefined;
+    setNewTaskOnItsWay(newTaskVaultPath, true);
+    const settle = holdQuitFor();
     try {
       await addTask(newTaskText, newTaskDue, reminderArg);
-      setNewTaskText('');
-      setNewTaskReminder(null);
+      newTaskAdded(newTaskText);
       setReminderPickerOpen(false);
     } catch (err) {
       pushToast({
@@ -866,6 +877,9 @@ export function TasksView() {
         message: normalizeRpcError(err).message,
         tone: 'danger',
       });
+    } finally {
+      setNewTaskOnItsWay(newTaskVaultPath, false);
+      settle();
     }
   };
 

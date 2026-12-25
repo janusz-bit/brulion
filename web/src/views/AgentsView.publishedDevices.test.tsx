@@ -236,6 +236,27 @@ describe('AgentsView: threads a phone publishes to this computer', () => {
     ).toBeGreaterThan(looksBefore);
   });
 
+  it('leaves the phone’s thread for the one of this computer that gets a note’s passage', async () => {
+    installMockTauriHarness((cmd) => {
+      if (cmd === 'acp_remote_overview') return { devices: [publishedPhone('running')] };
+      if (cmd === 'acp_remote_thread_read') return new Promise(() => {});
+      return nativeStub(cmd);
+    });
+    render(<App client={new BrulionClient(createPlatformTransport('linux'))} />);
+    const agents = await openAgentsViewDesktop();
+    fireEvent.click(
+      await within(agents).findByTestId(`agents-remote-thread-${PHONE_ID}-0`),
+    );
+    expect(within(agents).getByTestId('remote-thread-composer')).toBeInTheDocument();
+
+    // "Ask AI" on a note in the split pane beside this view.
+    act(() => useAppStore.getState().setPendingAgentPrompt('Zapytaj o żywopłot'));
+    await waitFor(() =>
+      expect(within(agents).getByTestId('chat-composer-input')).toHaveValue('Zapytaj o żywopłot'),
+    );
+    expect(within(agents).queryByTestId('remote-thread-composer')).not.toBeInTheDocument();
+  });
+
   it('keeps looking at the published devices on its own every few seconds', async () => {
     let phone: RemoteHostStateDto | null = null;
     const intervals = vi.spyOn(window, 'setInterval');
