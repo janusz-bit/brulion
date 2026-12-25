@@ -169,6 +169,9 @@ rustPlatform.buildRustPackage (finalAttrs: {
       # Opening links and attachments in other applications (fallback when the desktop
       # session provides no xdg-open of its own).
       --suffix PATH : ${lib.makeBinPath [ xdg-utils ]}
+      # Cap glibc malloc arenas to reduce RSS fragmentation across Rust/GTK/WebKitGTK threads;
+      # --set-default preserves any user override and propagates to WebKitWebProcess/NetworkProcess.
+      --set-default MALLOC_ARENA_MAX 2
     )
   '';
 

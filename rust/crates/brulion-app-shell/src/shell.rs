@@ -1491,6 +1491,18 @@ impl AppShell {
             .search_step(&mut || clock.monotonic_ms() >= deadline)
     }
 
+    /// Releases idle spell-check dictionaries and shrinks empty transient buffers without touching
+    /// the open vault, tabs, unsaved editor sessions, or unwritten journal drafts.
+    ///
+    /// Returns the number of compiled Hunspell dictionaries reverted to on-disk metadata.
+    pub fn release_idle_memory(&mut self) -> usize {
+        let unloaded = self.spell.release_memory();
+        if self.events.is_empty() {
+            self.events.shrink_to_fit();
+        }
+        unloaded
+    }
+
     /// How the open notebook's index was loaded: how many notes came from the index cache and
     /// how many were parsed, and whether the cache (and its full-text section) was used.
     pub fn index_load_stats(&self) -> Option<&LoaderStats> {
@@ -11397,5 +11409,110 @@ mod tests {
             .handle_rpc("replace.undo", json!({ "token": token }))
             .expect_err("the replace before the last one");
         assert_eq!(gone.code, "not_found");
+    }
+
+    #[test]
+    fn release_idle_memory_preserves_unsaved_editor_and_vault_state() {
+        struct TempDictDir(std::path::PathBuf);
+        impl Drop for TempDictDir {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let dict_dir =
+            std::env::temp_dir().join(format!("brulion-shell-mem-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dict_dir);
+        std::fs::create_dir_all(&dict_dir).expect("create dict dir");
+        let _cleanup = TempDictDir(dict_dir.clone());
+        let aff = brulion_spell::encode_dictionary_text(
+            "SET ISO8859-2\nTRY aąbcćdeęfghijklłmnńoópqrsśtuvwxyzźż\n",
+            b"ISO8859-2",
+        )
+        .expect("encode aff");
+        let dic = brulion_spell::encode_dictionary_text("3\nzażółć\ngęślą\njaźń\n", b"ISO8859-2")
+            .expect("encode dic");
+        std::fs::write(dict_dir.join("pl_PL.aff"), aff).expect("write pl_PL.aff");
+        std::fs::write(dict_dir.join("pl_PL.dic"), dic).expect("write pl_PL.dic");
+
+        let fs = Arc::new(MemFs::new());
+        assert!(fs.create_dir_all("/v"));
+        assert!(fs.write_file("/v/Draft.md", b"- original\n", None));
+        let config = ShellConfig {
+            platform: PlatformKind::Linux,
+            language: UiLanguage::Pl,
+            vault_path: Some("/v".to_owned()),
+            spell_dictionary_dirs: vec![dict_dir.to_string_lossy().into_owned()],
+            spell_enabled: Some(true),
+            spell_languages: Some(vec!["pl".to_owned()]),
+            ..ShellConfig::default()
+        };
+        let clock = Arc::new(brulion_host::testing::FixedClock::new(
+            jiff::civil::date(2026, 12, 25).at(10, 0, 0, 0),
+            1_798_192_800_000,
+        ));
+        let mut shell = AppShell::new(fs, clock, config);
+
+        // Open a page and keep an unsaved block edit in its editor session.
+        let opened = shell
+            .handle_rpc("editor.open", json!({ "pageId": "Draft.md" }))
+            .expect("editor.open");
+        let first_block_id = opened["blocks"][0]["id"]
+            .as_str()
+            .expect("first block id")
+            .to_owned();
+        shell
+            .handle_rpc(
+                "editor.command",
+                json!({
+                    "pageId": "Draft.md",
+                    "command": { "type": "updateBlock", "blockId": first_block_id, "text": "zażółć unsaved" }
+                }),
+            )
+            .expect("editor.command updateBlock");
+
+        // Trigger dictionary compilation from disk via spell.check.
+        let before = shell
+            .handle_rpc("spell.check", json!({ "text": "zażółć gęślą jaźń błedne" }))
+            .expect("spell.check before release");
+        assert_eq!(before["enabled"], true);
+
+        let before_blocks = shell
+            .handle_rpc("editor.blocks", json!({ "pageId": "Draft.md" }))
+            .expect("editor.blocks before release");
+        let before_vault = shell
+            .handle_rpc("vault.status", json!({}))
+            .expect("vault.status before release");
+        let _ = shell.drain_events();
+
+        let unloaded = shell.release_idle_memory();
+        assert_eq!(unloaded, 1, "disk-backed pl_PL dictionary should unload");
+        assert_eq!(
+            shell.release_idle_memory(),
+            0,
+            "second release is a no-op once unloaded"
+        );
+
+        let after_blocks = shell
+            .handle_rpc("editor.blocks", json!({ "pageId": "Draft.md" }))
+            .expect("editor.blocks after release");
+        let after_vault = shell
+            .handle_rpc("vault.status", json!({}))
+            .expect("vault.status after release");
+        assert_eq!(after_blocks, before_blocks);
+        assert_eq!(after_blocks["blocks"][0]["text"], "zażółć unsaved");
+        assert_eq!(after_vault, before_vault);
+
+        // Spell check transparently reloads the dictionary and keeps Polish diacritics accurate.
+        let after = shell
+            .handle_rpc("spell.check", json!({ "text": "zażółć gęślą jaźń błedne" }))
+            .expect("spell.check after release");
+        assert_eq!(after["enabled"], true);
+        let words: Vec<&str> = after["marks"]
+            .as_array()
+            .expect("marks")
+            .iter()
+            .filter_map(|m| m["word"].as_str())
+            .collect();
+        assert_eq!(words, vec!["błedne"]);
     }
 }
