@@ -4455,6 +4455,10 @@ pub struct CanvasNode {
     pub background_style: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub portal: Option<CanvasPortalInfo>,
+    /// The node as the file has it, when that says more than the other fields (another program's
+    /// keys, a kind of its own). It goes with the node, so that one put back after a save has all of it again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -4476,6 +4480,9 @@ pub struct CanvasEdge {
     pub to_end: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
+    /// As [`CanvasNode::source`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -4502,6 +4509,44 @@ pub struct CanvasReadParams {
 #[serde(rename_all = "camelCase")]
 pub struct CanvasSaveParams {
     pub canvas: CanvasDocument,
+    /// The board `canvas` was made from, as `canvas.read` or an earlier `canvas.save` gave it, or as
+    /// it was last sent. What differs between the two goes into the file, and what the file has got
+    /// meanwhile from elsewhere stays: the answer is both, merged card by card. Left out, the board
+    /// there is replaced whole. The order of the cards is `canvas`'s, or the file's when that changed
+    /// since `base`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<CanvasDocument>,
+    /// Sent by the view that has this board on the screen and shows the answer: the `vault.changed` of
+    /// a board that had a file already has the reason `canvas`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub from_view: bool,
+    /// The notebook the board is of. When another one is open, nothing is written and the call fails
+    /// with code `other_vault`, as `page.write` does: a window may still hold a board of the notebook
+    /// that was open before, and saves it by itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vault_path: Option<String>,
+}
+
+/// What a `canvas.save` did to the board's file. Anything but `none` is told by one `vault.changed`
+/// with the reason `pages`, or `canvas` ([`CanvasSaveParams::from_view`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub enum CanvasFileChange {
+    /// It said all of it already.
+    None,
+    Changed,
+    /// There was none.
+    Created,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct CanvasSaveResult {
+    /// The board as its file has it now.
+    pub canvas: CanvasDocument,
+    pub change: CanvasFileChange,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -7551,6 +7596,8 @@ pub enum VaultChangeReason {
     Pages,
     Tasks,
     Journal,
+    /// A board was saved by the view that shows it ([`CanvasSaveParams::from_view`]).
+    Canvas,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

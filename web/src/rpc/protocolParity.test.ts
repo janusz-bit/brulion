@@ -583,8 +583,9 @@ const RPC_CONTRACT_MATRIX: RpcContractMatrix = {
       },
     },
     validate: (res) => {
-      expect(res.id).toBe('canvas-main');
-      expect(res.nodes).toHaveLength(1);
+      expect(res.canvas.id).toBe('canvas-main');
+      expect(res.change).toBe('changed');
+      expect(res.canvas.nodes).toHaveLength(1);
     },
   },
   'conflicts.list': {

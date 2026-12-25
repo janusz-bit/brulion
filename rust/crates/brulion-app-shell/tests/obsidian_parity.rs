@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use brulion_app_shell::{
     AppShell, BackupsCreateResult, BackupsRestoreResult, BasesEvaluateResult, BasesListResult,
-    BasesSaveResult, BookmarksListResult, CanvasDocument, CanvasListResult,
+    BasesSaveResult, BookmarksListResult, CanvasDocument, CanvasListResult, CanvasSaveResult,
     EncryptionNoteTransformResult, EncryptionUnlockNoteResult, FormatConvertResult,
     GraphDataResult, HotkeysListResult, PageBacklinksResult, PageDetail, PageExtractResult,
     PageLinkMentionResult, PageMergeResult, PageRandomResult, PageRichBlocksResult,
@@ -181,7 +181,7 @@ fn lossless_canvas_roundtrip_preserves_groups_links_subpaths_edges_and_style_att
 
     // Move only node 2 and save back — node 0's unknown `styleAttributes` must survive byte-for-byte!
     doc.nodes[2].x = 340.0;
-    let _: CanvasDocument = serde_json::from_value(
+    let _: CanvasSaveResult = serde_json::from_value(
         shell
             .handle_rpc("canvas.save", json!({ "canvas": doc }))
             .unwrap(),

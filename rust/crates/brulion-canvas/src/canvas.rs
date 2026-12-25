@@ -154,6 +154,21 @@ impl Node {
             None => true,
         }
     }
+
+    /// The node as the file has it, when that says more than the fields here (another program's
+    /// keys); [`read_node`] reads it back.
+    pub fn source_beyond_model(&self) -> Option<&str> {
+        source_beyond(self.origin.as_deref(), |key| {
+            NODE_KEYS.iter().any(|(known, _)| *known == key)
+        })
+    }
+}
+
+/// The object as written, when it has keys the model does not know.
+fn source_beyond(origin: Option<&Origin>, known: impl Fn(&str) -> bool) -> Option<&str> {
+    let origin = origin?;
+    let beyond = origin.members.iter().any(|m| !known(&m.key));
+    beyond.then_some(origin.source.as_str())
 }
 
 /// One edge (a connection between two nodes).
@@ -192,6 +207,11 @@ impl Edge {
             Some(was) => !self.same_as(was),
             None => true,
         }
+    }
+
+    /// [`Node::source_beyond_model`] of an edge; [`read_edge`] reads it back.
+    pub fn source_beyond_model(&self) -> Option<&str> {
+        source_beyond(self.origin.as_deref(), |key| EDGE_KEYS.contains(&key))
     }
 
     /// An arrow at the start only when `from_end` is "arrow".
@@ -833,6 +853,18 @@ pub fn read_canvas(text: &str) -> ReadResult {
     }
     c.layout = Some(Arc::new(layout));
     Ok(c)
+}
+
+/// One node as a file has it ([`Node::source_beyond_model`]); `None` when the text is no node.
+pub fn read_node(source: &str) -> Option<Node> {
+    let mut read = read_canvas(&format!("{{\"nodes\":[{source}]}}")).ok()?;
+    (read.nodes.len() == 1).then(|| read.nodes.remove(0))
+}
+
+/// One edge as a file has it ([`Edge::source_beyond_model`]); `None` when the text is no edge.
+pub fn read_edge(source: &str) -> Option<Edge> {
+    let mut read = read_canvas(&format!("{{\"edges\":[{source}]}}")).ok()?;
+    (read.edges.len() == 1).then(|| read.edges.remove(0))
 }
 
 /// The canvas as a file. A canvas read from a file keeps its layout: what lies outside the `nodes`

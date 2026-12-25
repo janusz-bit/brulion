@@ -6,6 +6,11 @@ export function fileNameOf(path: string): string {
   return parts[parts.length - 1] || path;
 }
 
+/** What a board is called by the path or the id it was opened with. */
+export function boardNameOf(id: string): string {
+  return fileNameOf(id).replace(/\.canvas$/i, '');
+}
+
 /** The title of a note of the open notebook that a draft is for, or its path without the `.md`. */
 export function draftPageTitle(
   { activePage, pagesMeta, tree }: Pick<AppState, 'activePage' | 'pagesMeta' | 'tree'>,

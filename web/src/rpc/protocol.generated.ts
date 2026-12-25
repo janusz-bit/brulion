@@ -732,10 +732,18 @@ export interface CanvasEdge {
   fromSide?: string;
   id: string;
   label?: string;
+  /** As [`CanvasNode::source`]. */
+  source?: string;
   toEnd?: string;
   toNode: string;
   toSide?: string;
 }
+
+/**
+ * What a `canvas.save` did to the board's file. Anything but `none` is told by one `vault.changed`
+ * with the reason `pages`, or `canvas` ([`CanvasSaveParams::from_view`]).
+ */
+export type CanvasFileChange = 'changed' | 'none' | 'created';
 
 export interface CanvasInterdimensionalEdge {
   color?: string;
@@ -767,6 +775,11 @@ export interface CanvasNode {
   label?: string;
   pageId?: string;
   portal?: CanvasPortalInfo;
+  /**
+   * The node as the file has it, when that says more than the other fields (another program's
+   * keys, a kind of its own). It goes with the node, so that one put back after a save has all of it again.
+   */
+  source?: string;
   subpath?: string;
   text: string;
   url?: string;
@@ -822,7 +835,32 @@ export interface CanvasReadParams {
 }
 
 export interface CanvasSaveParams {
+  /**
+   * The board `canvas` was made from, as `canvas.read` or an earlier `canvas.save` gave it, or as
+   * it was last sent. What differs between the two goes into the file, and what the file has got
+   * meanwhile from elsewhere stays: the answer is both, merged card by card. Left out, the board
+   * there is replaced whole. The order of the cards is `canvas`'s, or the file's when that changed
+   * since `base`.
+   */
+  base?: CanvasDocument;
   canvas: CanvasDocument;
+  /**
+   * Sent by the view that has this board on the screen and shows the answer: the `vault.changed` of
+   * a board that had a file already has the reason `canvas`.
+   */
+  fromView?: boolean;
+  /**
+   * The notebook the board is of. When another one is open, nothing is written and the call fails
+   * with code `other_vault`, as `page.write` does: a window may still hold a board of the notebook
+   * that was open before, and saves it by itself.
+   */
+  vaultPath?: string;
+}
+
+export interface CanvasSaveResult {
+  /** The board as its file has it now. */
+  canvas: CanvasDocument;
+  change: CanvasFileChange;
 }
 
 export interface CanvasSummaryDto {
@@ -4965,7 +5003,8 @@ export type VaultChangeReason =
   | 'deleted'
   | 'pages'
   | 'tasks'
-  | 'journal';
+  | 'journal'
+  | 'canvas';
 
 export interface VaultCloseResult {
   closed: boolean;
@@ -5310,7 +5349,7 @@ export interface RpcMethods {
   'calendar.range': { params: CalendarRangeParams; result: CalendarRangeResult };
   'canvas.list': { params: NoParams; result: CanvasListResult };
   'canvas.read': { params: CanvasReadParams; result: CanvasDocument };
-  'canvas.save': { params: CanvasSaveParams; result: CanvasDocument };
+  'canvas.save': { params: CanvasSaveParams; result: CanvasSaveResult };
   'cleanup.scan': { params: NoParams; result: CleanupScanResult };
   'cleanup.trash': { params: CleanupTrashParams; result: CleanupTrashResult };
   'commands.list': { params: CommandsListParams; result: CommandsListResult };
