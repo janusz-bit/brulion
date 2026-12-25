@@ -10,6 +10,9 @@ interface PointerAt extends Pointer {
   clientX: number;
   clientY: number;
   timeStamp: number;
+  /** Of what touches, in pixels, where the device says it. */
+  width?: number;
+  height?: number;
 }
 
 interface Press {
@@ -18,6 +21,12 @@ interface Press {
   again: () => void;
   /** It had only just begun when it gave way: the finger's own, and what came after it a palm. */
   isFirst?: boolean;
+}
+
+/** Whether `a` is clearly the larger touch: a palm beside a finger. */
+function isLarger(a: PointerAt, b: PointerAt): boolean {
+  const [large, small] = [a, b].map(({ width = 0, height = 0 }) => Math.max(width, height));
+  return small! > 0 && large! > 1.5 * small!;
 }
 
 /** Within this many milliseconds a finger and the palm of its hand are put down. */
@@ -59,7 +68,8 @@ export class GesturePointer {
     if (this.isOn) abandon();
     if (!isAnother || at.pointerType !== 'touch') this.resting = [];
     else if (this.current) {
-      const isFirst = at.timeStamp - this.current.at.timeStamp < SAME_HAND_MS;
+      const isFirst =
+        at.timeStamp - this.current.at.timeStamp < SAME_HAND_MS && !isLarger(this.current.at, at);
       this.resting.push({ ...this.current, isFirst });
     }
     this.current = { at, again };
@@ -88,16 +98,22 @@ export class GesturePointer {
   /**
    * `pointer` is up. Answers what that ends: the gesture, as its own pointer; or a `palm`, which rested
    * beside the finger that was put down right before it, and that one may still go somewhere. When it
-   * is that finger, which gave way and went nowhere, its press has the gesture again, and ends it.
+   * is that finger (the `first`), which gave way and went nowhere, its press has the gesture again, and
+   * ends it. The other one may be the finger all the same, unless it is larger: it still rests then,
+   * and draws once it goes somewhere.
    */
-  lift(pointer: Pointer): 'gesture' | 'palm' | null {
+  lift(pointer: Pointer): 'gesture' | 'first' | 'palm' | null {
     const isIts = this.isOn && !this.isOther(pointer);
     const first = this.resting.find((press) => press.isFirst);
     if (first && (!this.isOn || this.isAtRest)) {
       if (isIts) return 'palm';
       if (first.at.pointerId === pointer.pointerId) {
+        const other = this.current;
         first.again();
-        if (this.isOn && !this.isOther(pointer)) return 'gesture';
+        if (this.isOn && !this.isOther(pointer)) {
+          this.resting = other && !isLarger(other.at, first.at) ? [other] : [];
+          return 'first';
+        }
       }
     }
     if (isIts) return 'gesture';
@@ -111,13 +127,13 @@ export class GesturePointer {
   }
 
   /**
-   * Lets go of the pointer, whichever it is. Answers whether there was a gesture. `isPalm`: it was
-   * none of the user's, and the touches that gave way to it may still go somewhere.
+   * Lets go of the pointer, whichever it is. Answers whether there was a gesture. `othersRest`: the
+   * touches that gave way to it, a palm perhaps, may still go somewhere.
    */
-  drop(isPalm = false): boolean {
+  drop(othersRest = false): boolean {
     const wasOn = this.isOn;
     this.current = null;
-    if (!isPalm) this.resting = [];
+    if (!othersRest) this.resting = [];
     return wasOn;
   }
 }
@@ -168,6 +184,7 @@ export function useGesture(
       lifted: (gone: Pointer) => {
         const what = pointer.lift(gone);
         if (what === 'gesture') end('lifted');
+        else if (what === 'first' && pointer.drop(true)) finishNow.current('lifted');
         else if (what === 'palm' && pointer.drop(true)) abandonNow.current();
       },
       lost: (gone: Pointer) => void (isIts(gone) && end()),

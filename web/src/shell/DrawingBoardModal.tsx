@@ -322,6 +322,7 @@ function scaleElementInBounds(
       svgPath: undefined,
     };
   }
+  let width = Math.max(4, el.width * sx);
   let height = Math.max(4, el.height * sy);
   let { fontSize } = el;
   if (el.kind === 'text' && fontSize) {
@@ -330,13 +331,15 @@ function scaleElementInBounds(
     const most = Math.max(256, fontSize);
     const letters = Math.min(most, Math.max(least, fontSize * sy));
     height = (el.height * letters) / fontSize;
+    // (Pulled up or down alone, it is as much wider as its letters are.)
+    if (newBox.width === oldBox.width) width = (el.width * letters) / fontSize;
     fontSize = letters;
   }
   return {
     ...el,
     x: mapX(el.x),
     y: mapY(el.y),
-    width: Math.max(4, el.width * sx),
+    width,
     height,
     fontSize,
     svgPath: undefined,

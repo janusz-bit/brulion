@@ -1108,6 +1108,20 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
             />
           ) : null}
 
+
+          <InkZoomPill
+            zoom={zoom}
+            onZoomIn={() => setZoom((z) => Math.min(MAX_ZOOM, Number((z * 1.25).toFixed(2))))}
+            onZoomOut={() => setZoom((z) => Math.max(MIN_ZOOM, Number((z / 1.25).toFixed(2))))}
+            onFit={() => {
+              setZoom(1);
+              setPan({ x: 0, y: 0 });
+            }}
+            onReset={() => {
+              setZoom(1);
+              setPan({ x: 0, y: 0 });
+            }}
+          />
           <DrawingSelectionBar
             canvas={svgRef}
             view={view}
@@ -1142,20 +1156,6 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
               const idSet = new Set(selectedIds);
               pushElements(elements.filter((e) => !idSet.has(e.id)));
               setSelectedIds([]);
-            }}
-          />
-
-          <InkZoomPill
-            zoom={zoom}
-            onZoomIn={() => setZoom((z) => Math.min(MAX_ZOOM, Number((z * 1.25).toFixed(2))))}
-            onZoomOut={() => setZoom((z) => Math.max(MIN_ZOOM, Number((z / 1.25).toFixed(2))))}
-            onFit={() => {
-              setZoom(1);
-              setPan({ x: 0, y: 0 });
-            }}
-            onReset={() => {
-              setZoom(1);
-              setPan({ x: 0, y: 0 });
             }}
           />
 

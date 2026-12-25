@@ -66,7 +66,7 @@ describe('placeSelectionBar', () => {
     });
   });
 
-  it('covers a message where nothing else is free, never the tools or the zoom', () => {
+  it('covers a message where nothing else is free, and neither the tools nor the zoom where it has a place', () => {
     // 360x800: the bar takes two rows, and the message three.
     const phone = box(21, 123, 318, 380);
     const over = {

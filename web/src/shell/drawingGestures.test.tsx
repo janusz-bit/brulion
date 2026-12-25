@@ -71,16 +71,19 @@ interface Pointer {
   button?: number;
   /** When it is, in ms. */
   at?: number;
+  /** How wide what touches is, in px, if the device says it. */
+  wide?: number;
 }
 function pointer(
   event: string,
   [clientX, clientY]: [number, number],
-  { id = 1, type = 'mouse', button = 0, at = 0 }: Pointer = {},
+  { id = 1, type = 'mouse', button = 0, at = 0, wide }: Pointer = {},
   on: EventTarget = canvas(),
 ) {
   const made = new MouseEvent(event, { bubbles: true, clientX, clientY, button });
   Object.defineProperty(made, 'pointerId', { value: id });
   Object.defineProperty(made, 'pointerType', { value: type });
+  if (wide) Object.defineProperty(made, 'width', { value: wide });
   // (React takes the clock's time for a 0.)
   Object.defineProperty(made, 'timeStamp', { value: 1000 + at });
   fireEvent(on as Element, made);
@@ -245,9 +248,9 @@ describe.each(BOARDS)('A gesture on the %s', (which) => {
     async (palm) => {
       await open(which);
       tool('freedraw');
-      pointer('pointerdown', [10, 10], FINGER);
+      pointer('pointerdown', [10, 10], { ...FINGER, wide: 20 });
       pointer('pointermove', [13, 10], FINGER);
-      pointer('pointerdown', [400, 400], PALM);
+      pointer('pointerdown', [400, 400], { ...PALM, wide: 40 });
       if (palm.startsWith('first')) pointer(palm === 'first' ? 'pointerup' : 'pointercancel', [400, 400], PALM);
       pointer('pointerup', [13, 10], FINGER);
       // The palm slides, too, once the finger is up.
@@ -268,6 +271,46 @@ describe.each(BOARDS)('A gesture on the %s', (which) => {
     pointer('pointermove', [60, 40], FINGER);
     pointer('pointerup', [60, 40], FINGER);
     expect(drawn().map((el) => [el.getAttribute('x'), el.getAttribute('width')])).toEqual([['10', '50']]);
+  });
+
+  it('is of a finger that comes right after its palm, also once the palm is up', async () => {
+    await open(which);
+    tool('freedraw');
+    const fingerAfterPalm = (palm: number | undefined, finger: number | undefined) => {
+      pointer('pointerdown', [400, 400], { ...PALM, wide: palm });
+      pointer('pointerdown', [10, 90], { ...FINGER, at: 100, wide: finger });
+    };
+    const last = () => drawn().at(-1)!.getAttribute('d');
+    fingerAfterPalm(undefined, undefined);
+    pointer('pointerup', [400, 400], PALM);
+    pointer('pointermove', [60, 120], FINGER);
+    pointer('pointerup', [60, 120], FINGER);
+    expect(last()).toBe('M 10.0 90.0 L 60.0 120.0');
+    // By their sizes: the palm leaves nothing, and the finger its dot.
+    const before = drawn().length;
+    fingerAfterPalm(40, 20);
+    pointer('pointerup', [400, 400], PALM);
+    pointer('pointermove', [60, 120], FINGER);
+    pointer('pointerup', [60, 120], FINGER);
+    expect(drawn()).toHaveLength(before + 1);
+    expect(last()).toBe('M 10.0 90.0 L 60.0 120.0');
+    fingerAfterPalm(40, 20);
+    pointer('pointerup', [10, 90], FINGER);
+    pointer('pointerup', [400, 400], PALM);
+    expect(drawn()).toHaveLength(before + 2);
+    expect(last()).toMatch(/^M 10\.0 90\.0/);
+  });
+
+  it('of a finger that taps leaves its dot after the palm slid and was taken back', async () => {
+    await open(which);
+    tool('freedraw');
+    pointer('pointerdown', [10, 10], FINGER);
+    pointer('pointerdown', [400, 400], PALM);
+    pointer('pointermove', [404, 400], PALM);
+    pointer('pointercancel', [404, 400], PALM);
+    pointer('pointerup', [10, 10], FINGER);
+    expect(drawn()).toHaveLength(1);
+    expect(whereDrawn()).not.toMatch(/40[04]/);
   });
 
   it('of a finger beside a thumb that has long been there leaves its dot, and the thumb nothing', async () => {
@@ -391,6 +434,18 @@ describe.each(BOARDS)('A gesture on the %s', (which) => {
     await act(() => new Promise((resolve) => setTimeout(resolve, 520)));
     fireEvent.click(button('delete-selection-btn'), { detail: 1 });
     expect(drawn()).toHaveLength(2);
+  });
+
+  it('that selects brings the bar over the zoom, where it may have its place', async () => {
+    await open(which);
+    tool('rect');
+    drag([100, 100], [180, 140]);
+    tool('select');
+    drag([110, 110], [110, 110]);
+    const zoom = document.querySelector('.ink-zoom')!;
+    const bar = screen.getByTestId('drawing-selection-bar');
+    // (Both on one level: the later one lies over the other.)
+    expect(zoom.compareDocumentPosition(bar)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   });
 
   it('that selects with a tap presses no button after a press on the bar that came to nothing', async () => {
@@ -691,7 +746,15 @@ describe('A gesture on the drawing board', () => {
     const size = () => Number(drawn()[0]!.getAttribute('font-size'));
     pull([184, 129], [184, 154], 'se');
     expect(size()).toBeCloseTo(40, 5);
-    // Wider alone, they stay.
+    const boxWidth = () =>
+      Number(screen.getByTestId('drawing-selection-box').querySelector('rect')!.getAttribute('width'));
+    const wide = boxWidth();
+    // Pulled down alone, they take their box with them; wider alone, they stay.
+    pull([140, 154], [140, 204], 's');
+    expect(size()).toBeCloseTo(80, 5);
+    expect(boxWidth() - 8).toBeCloseTo(2 * (wide - 8), 5);
+    fireEvent.click(undo());
+    drag([110, 110], [110, 110]);
     pull([184, 129], [284, 129], 'e');
     expect(size()).toBeCloseTo(40, 5);
     pull([284, 154], [284, 5000], 'se');
