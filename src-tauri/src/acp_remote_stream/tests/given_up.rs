@@ -26,14 +26,6 @@ impl Phone {
         self.take_back(sent)
     }
 
-    /// The answer being written begins with `words`.
-    fn waits_for_words(&self, session: &str, words: &str) {
-        until("the answer has begun", || {
-            let messages = self.poll(session).map(|poll| poll.messages);
-            messages.is_some_and(|m| m.last().is_some_and(|m| m.text == words))
-        });
-    }
-
     /// The thread has `texts`, and says at the end that `why` is the reason.
     fn waits_for_reason(&self, thread: &str, texts: &[&str], why: &LinkFailure) {
         until("the thread says why", || {
@@ -294,6 +286,7 @@ fn waiting_messages_without_a_window_share_the_reason() {
     let working = phone.write(Some(&thread), "czekaj", "").unwrap();
     phone.assert_taken(&working);
     let session = working.session_id.unwrap();
+    phone.waits_for_words(&session, "Zaczynam…");
     for text in ["raz", "dwa — żółć"] {
         let text = text.to_owned();
         phone
@@ -311,6 +304,7 @@ fn waiting_messages_without_a_window_share_the_reason() {
         "pierwsza",
         "Odpowiedź: pierwsza",
         "czekaj",
+        "Zaczynam…",
         "raz",
         "dwa — żółć",
     ];

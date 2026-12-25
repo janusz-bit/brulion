@@ -643,6 +643,14 @@ impl Phone {
             .collect()
     }
 
+    /// The answer being written begins with `words`.
+    fn waits_for_words(&self, session: &str, words: &str) {
+        until("the answer has begun", || {
+            let messages = self.poll(session).map(|poll| poll.messages);
+            messages.is_some_and(|m| m.last().is_some_and(|m| m.text == words))
+        });
+    }
+
     fn wait_for_answer(&self, session: &str, text: &str) {
         until(&format!("the answer “{text}”"), || {
             self.answers(session).iter().any(|answer| answer == text)
@@ -836,6 +844,7 @@ fn messages_that_waited_for_an_agent_that_is_gone_go_back_in_their_order() {
     let working = phone.write(None, "czekaj", "").unwrap();
     let thread = working.thread_id.clone().unwrap();
     phone.assert_taken(&working);
+    phone.waits_for_words(working.session_id.as_ref().unwrap(), "Zaczynam…");
     let queued: Vec<_> = ["druga", "druga", "trzecia"]
         .map(|text| phone.write(Some(&thread), text, "queue").unwrap())
         .into();
