@@ -405,12 +405,16 @@ export function ScanView() {
     }
   }, [cameraRequests, facing, isAndroid, stopCamera]);
 
+  // Asked anew for each scanner opened, and never again while it is open: an unticked box stays so.
+  useEffect(() => {
+    if (open) setInsertLink(Boolean(insertTargetPageId));
+  }, [open, insertTargetPageId]);
+
   useEffect(() => {
     if (!open) {
       stopCamera();
       return;
     }
-    setInsertLink(Boolean(insertTargetPageId));
     setConfirmDiscard(false);
     if (mode === 'capture' && !isAndroid) {
       void startCamera();
@@ -423,7 +427,7 @@ export function ScanView() {
     return () => {
       stopCamera();
     };
-  }, [open, mode, isAndroid, insertTargetPageId, startCamera, stopCamera]);
+  }, [open, mode, isAndroid, startCamera, stopCamera]);
 
   const resetAndClose = useCallback(() => {
     stopCamera();
@@ -899,6 +903,8 @@ export function ScanView() {
             e.preventDefault();
             if (totalCount > 0) void handleSavePdf();
           } else if (mode === 'capture' && (e.key === ' ' || e.key === 'Enter') && cameraState === 'live') {
+            // On a button these keys press that button (the shutter is one, too).
+            if (e.target instanceof Element && e.target.closest('button')) return;
             e.preventDefault();
             handleCaptureShutter();
           } else if (e.key.toLowerCase() === 'i') {

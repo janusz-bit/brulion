@@ -305,6 +305,41 @@ describe('ScanView camera lifecycle', () => {
   });
 });
 
+describe('ScanView keys and the box for the link', () => {
+  it('Enter and Space press the button that has the focus, and take a photo only where none has', async () => {
+    const context = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+    const gum = nextGum();
+    openScanner('pl');
+    gum.resolve(fakeStream('klawisze').stream);
+    await waitFor(() => expect(shutter()).not.toBeDisabled());
+    const fire = () => document.querySelector('.scan-stage__flash')!.getAttribute('data-fire');
+    for (const button of ['scan-import-btn', 'scan-switch-camera-btn', 'scan-close-btn', 'scan-add-page-btn']) {
+      for (const key of ['Enter', ' ']) {
+        // (Not prevented: the browser goes on to press the button.)
+        expect(fireEvent.keyDown(screen.getByTestId(button), { key }), `${button} ${key}`).toBe(true);
+        expect(fire(), `${button} ${key}`).toBeNull();
+      }
+    }
+    fireEvent.keyDown(screen.getByTestId('scan-stage'), { key: 'Enter' });
+    expect(fire()).toBe('true');
+    context.mockRestore();
+  });
+
+  it('an unticked box for the link stays unticked through the pages', async () => {
+    useAppStore.setState({ language: 'pl', platform: 'linux' });
+    useAppStore.getState().openScanView({ insertIntoPageId: 'Notatki/Żółw.md' });
+    render(<ScanView />);
+    const box = screen.getByTestId('scan-insert-checkbox');
+    expect(box).toBeChecked();
+    fireEvent.click(box);
+    const file = new File(['x'], 'Paragon źródło.jpg', { type: 'image/jpeg' });
+    fireEvent.change(screen.getByTestId('scan-file-input'), { target: { files: [file] } });
+    fireEvent.click(await screen.findByTestId('scan-keep-page-btn'));
+    await flush();
+    expect(box).not.toBeChecked();
+  });
+});
+
 describe('ScanView Android vs desktop camera handling', () => {
   it('never calls getUserMedia or enumerateDevices on Android, hides dead retry/settings hint, and imports Polish photos', async () => {
     getUserMedia.mockImplementation(async () => {
