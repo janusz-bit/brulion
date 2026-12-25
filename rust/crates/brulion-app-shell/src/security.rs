@@ -169,7 +169,7 @@ pub struct SecurityState {
     /// Passages the clean-up read in notes that are not open, by path and payload.
     cleanup_passages: HashMap<(String, String), Plaintext>,
     /// How many of the remembered passwords were tried on an encrypted text and did not open it, by
-    /// the text's hash.
+    /// the hash of its path and itself.
     cleanup_refused: HashMap<u64, usize>,
     /// `None`: never by themselves.
     secrets_timeout_ms: Option<i64>,
@@ -1050,7 +1050,8 @@ impl CleanupSecrets<'_> {
         rounds: u32,
         open: impl Fn(&SecureBytes) -> Option<T>,
     ) -> Option<T> {
-        let known = brulion_text::fnv1a64(sealed.as_bytes());
+        // (By the path, too: a page's own password is the first to be tried on its texts.)
+        let known = brulion_text::fnv1a64(format!("{path}\0{sealed}").as_bytes());
         let refused = self.security.cleanup_refused.get(&known).copied();
         let candidates = self.security.candidates(path, self.now);
         for password in candidates.iter().skip(refused.unwrap_or(0)) {

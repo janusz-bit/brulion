@@ -764,6 +764,8 @@ fn links_of_a_card_that_leaves_a_formula_or_a_comment_open() {
     for text in [
         "$$\n![[Zdjęcie żółwia.png]] [[Łąka]]",
         "Uwaga <!-- [[Łąka]] ![[Zdjęcie żółwia.png]]",
+        "Wzór:\n$$\nx^2\nZob. #Łąka i ![[Zdjęcie żółwia.png]]",
+        "$$\n![[Zdjęcie żółwia.png]]\n```query\npage:\"Łąka\"\n```\nx",
     ] {
         let board = json!({ "nodes": [{ "id": "a", "type": "text", "text": text }] }).to_string();
         let note = App::new(&[("Dom.md", text.as_bytes())]).scan();
@@ -856,4 +858,44 @@ fn what_the_cleanup_read_goes_with_a_lock_and_with_time() {
         }
         assert_eq!(app.scan().locked_notes, 3, "by time: {ends_by_time}");
     }
+}
+
+/// The same passage in two notes of different passwords: each note's own is tried first.
+#[test]
+fn one_passage_in_notes_of_two_passwords() {
+    let mut app = App::new(&[("Bank.md", b"- a\n")]);
+    let sealed: Value = app.rpc(
+        "encryption.encryptInline",
+        json!({ "pageId": "Bank.md", "text": "zob. [[Łąka]]", "password": "dwa" }),
+    );
+    let fragment = sealed
+        .as_object()
+        .expect("an answer")
+        .values()
+        .filter_map(Value::as_str)
+        .find(|s| s.contains('🔐'))
+        .expect("a passage")
+        .to_owned();
+    write(&app.fs, "Bank.md", b"- a\n");
+    for (name, password) in [("Ania", "raz"), ("Basia", "dwa")] {
+        write(
+            &app.fs,
+            &format!("{name}.md"),
+            format!("- {fragment}\n").as_bytes(),
+        );
+        app.scan();
+        let _: Value = app.rpc(
+            "encryption.encryptNote",
+            json!({ "pageId": format!("{name}.md"), "password": password }),
+        );
+    }
+    let _: Value = app.rpc("encryption.lockNote", json!({}));
+    for (name, password) in [("Ania", "raz"), ("Basia", "dwa")] {
+        let _: Value = app.rpc(
+            "encryption.unlockNote",
+            json!({ "pageId": format!("{name}.mdenc"), "password": password }),
+        );
+    }
+    let last = (0..4).map(|_| app.scan().locked_notes).last();
+    assert_eq!(last, Some(0));
 }

@@ -860,7 +860,18 @@ export function BackupsView({ initialTab, embedded = false }: BackupsViewProps) 
     if (selectedPaths.length === 0) return;
     setBusy(true);
     try {
-      if (await trashCleanupItems(selectedPaths, evenIfUncertain)) setSelectedPaths([]);
+      let isDone = await trashCleanupItems(selectedPaths, evenIfUncertain);
+      // (The list was read again since. It may know by now what the move did not: nothing is left to
+      // ask about, and what is still on it is moved.)
+      const { cleanupScan: scan } = useAppStore.getState();
+      if (!isDone && scan && !scan.uncertain) {
+        const listed = new Set(scan.items.map((item) => item.path));
+        isDone = await trashCleanupItems(
+          selectedPaths.filter((path) => listed.has(path)),
+          evenIfUncertain,
+        );
+      }
+      if (isDone) setSelectedPaths([]);
       else setConfirmTrash(true);
     } catch (err) {
       pushToast({ id: `cleanup-err-${Date.now()}`, message: String(err), tone: 'danger' });
@@ -1642,7 +1653,7 @@ export function BackupsView({ initialTab, embedded = false }: BackupsViewProps) 
 
           <CleanupUnread scan={cleanupScan} />
 
-          {confirmTrash && cleanupScan?.uncertain && selectedPaths.length > 0 ? (
+          {confirmTrash && selectedPaths.length > 0 ? (
             <InlineConfirm
               prompt={tp('lifecycleCleanupConfirm', selectedPaths.length)}
               confirmLabel={t('lifecycleCleanupTrashSelected', { count: selectedPaths.length })}

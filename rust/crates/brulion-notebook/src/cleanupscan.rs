@@ -771,8 +771,12 @@ impl<'a> Reader<'a> {
                 self.take_links(path, &text, &note, index);
                 self.take_file(path, file, Written::InJson, PageNames::InLinks);
             }
+            let beside = canvasglue::beside_index(&file.text);
+            for text in beside.open_texts {
+                self.take_markdown(path, &text, index);
+            }
             // Cards of a type Brulion does not know (a plugin's) may show a file, too.
-            for name in canvasglue::files_of_unknown_nodes(&file.text) {
+            for name in beside.files {
                 let name = format!("[[{name}]]");
                 self.take_names(path, &name, true, Written::Plainly, PageNames::InLinks);
             }

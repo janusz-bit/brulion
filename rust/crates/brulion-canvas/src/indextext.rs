@@ -109,6 +109,14 @@ fn sanitized(text: &str) -> (String, usize) {
     (t, closing)
 }
 
+/// The text of a card that leaves a formula or a comment open, as the index has it but for the end
+/// that closes it; `None` for any other.
+pub fn open_text(text: &str) -> Option<String> {
+    let (mut text, closing) = sanitized(text);
+    text.truncate(text.len() - closing);
+    (closing > 0).then_some(text)
+}
+
 fn wiki_safe(s: &str) -> bool {
     !s.contains(['[', ']', '|', '#', '^', '\n', '\r'])
 }

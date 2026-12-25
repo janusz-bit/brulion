@@ -17,21 +17,38 @@ pub fn read_error(file: &str) -> Option<CanvasError> {
     brulion_canvas::read_canvas(file).err()
 }
 
-/// The files named by nodes that are of none of the types Brulion knows, though they have a `file`.
-/// (No guess from the text whether there is such a node: a card without a file, or a `type` within
-/// a plugin's own data, looks like one, too.)
-pub fn files_of_unknown_nodes(file: &str) -> Vec<String> {
+/// What the index does not know of a canvas that it read.
+#[derive(Debug, Default)]
+pub struct BesideIndex {
+    /// The files named by nodes that are of none of the types Brulion knows, though they have a
+    /// `file`.
+    pub files: Vec<String>,
+    /// The Markdown of the cards that leave a formula or a comment open. The index has it with the
+    /// end that closes it, which makes code of what a note would read (`#tags`, queries).
+    pub open_texts: Vec<String>,
+}
+
+/// (No guess from the text whether there is a node of another type: a card without a file, or a
+/// `type` within a plugin's own data, looks like one, too.)
+pub fn beside_index(file: &str) -> BesideIndex {
     let mut words = file.match_indices("\"file\"");
-    if !words.any(|(at, word)| file[at + word.len()..].trim_start().starts_with(':')) {
-        return Vec::new();
+    let has_file = words.any(|(at, word)| file[at + word.len()..].trim_start().starts_with(':'));
+    if !has_file && !["$$", "<!--", "\\u"].iter().any(|sign| file.contains(sign)) {
+        return BesideIndex::default();
     }
-    brulion_canvas::read_canvas(file)
+    let mut out = BesideIndex::default();
+    for node in brulion_canvas::read_canvas(file)
         .map(|c| c.nodes)
         .unwrap_or_default()
-        .into_iter()
-        .filter(|n| !n.is_file() && !n.file.is_empty())
-        .map(|n| n.file)
-        .collect()
+    {
+        if !node.is_file() && !node.is_link() && !node.is_group() {
+            out.open_texts.extend(brulion_canvas::open_text(&node.text));
+        }
+        if !node.is_file() && !node.file.is_empty() {
+            out.files.push(node.file);
+        }
+    }
+    out
 }
 
 /// The cards' text of a canvas file and which lines are whose (empty for a file that is no

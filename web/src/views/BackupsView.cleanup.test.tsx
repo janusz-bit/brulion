@@ -125,6 +125,40 @@ describe('the clean-up says what it could not read', () => {
     expect(screen.queryByTestId('cleanup-trash-confirm')).toBeNull();
   });
 
+  it('moves at once what the list is certain of by the time it was asked about', async () => {
+    let moves = 0;
+    const answers = [
+      { trashedCount: 0, trashedPaths: [], keptPaths: [], failedPaths: [], needsConfirmation: true },
+      { trashedCount: 1, trashedPaths: [ORPHAN.path], keptPaths: [], failedPaths: [], needsConfirmation: false },
+    ];
+    const call = await show({ items: [ORPHAN] });
+    call.mockImplementation(async (method: string) => {
+      if (method === 'cleanup.trash') return answers[moves++]!;
+      if (method === 'cleanup.scan') return { ...NOTHING, items: moves > 1 ? [] : [ORPHAN] };
+      return { items: [] } as never;
+    });
+    fireEvent.click(screen.getByRole('checkbox'));
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('cleanup-trash-selected-btn'));
+    });
+    await vi.waitFor(() => expect(moves).toBe(2));
+    expect(call).not.toHaveBeenCalledWith('cleanup.trash', expect.objectContaining({ evenIfUncertain: true }));
+    await vi.waitFor(() => expect(toasts()).toEqual(['Przeniesiono do kosza: 1']));
+    expect(screen.queryByTestId('cleanup-trash-confirm')).toBeNull();
+  });
+
+  it('asks when the move is not certain again, though the list is', async () => {
+    await show(
+      { items: [ORPHAN] },
+      { trashedCount: 0, trashedPaths: [], keptPaths: [], failedPaths: [], needsConfirmation: true },
+    );
+    fireEvent.click(screen.getByRole('checkbox'));
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('cleanup-trash-selected-btn'));
+    });
+    expect(await screen.findByTestId('cleanup-trash-confirm')).toBeInTheDocument();
+  });
+
   it('does not ask by itself about another choice', async () => {
     const other = { ...ORPHAN, path: 'assets/ćma.png', title: 'ćma.png' };
     let scans = 0;
