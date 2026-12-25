@@ -17,7 +17,7 @@ import {
   type RpcTransport,
 } from '@/rpc';
 import type * as Rpc from '@/rpc';
-import { useAppStore } from '@/store/appStore';
+import { leaveWindow, useAppStore } from '@/store/appStore';
 import { AgentsView } from './AgentsView';
 import { RemoteThreadCanvas } from './RemoteThreadCanvas';
 
@@ -818,5 +818,33 @@ describe('AgentsView ACP status and session reads', () => {
       'data-publish-state',
       'publishing',
     );
+  });
+});
+
+describe('AgentsView composer: a quit while the built-in AI answers', () => {
+  // (Other tests of this file put their own in its place, which `dispose` leaves.)
+  const realSend = useAppStore.getState().sendAgentMessage;
+
+  it('asks nothing: the message is with it', async () => {
+    installTauri((cmd) => {
+      if (cmd === 'ai_get_config') {
+        return { ...(nativeStub(cmd) as object), provider: 'anthropic', hasApiKey: true };
+      }
+      if (cmd === 'acp_thread_send') return { routed: false, needsAcpSetup: false };
+      if (cmd.startsWith('ai_send_message')) return new Promise(() => {});
+      return nativeStub(cmd);
+    });
+    const thread = makeThread();
+    await bootstrap([thread], thread.id);
+    useAppStore.setState({ sendAgentMessage: realSend });
+    render(<AgentsView />);
+    fireEvent.change(await screen.findByTestId('chat-composer-input'), {
+      target: { value: POLISH },
+    });
+    fireEvent.click(screen.getByTestId('chat-send'));
+    await waitFor(() => expect(useAppStore.getState().activeAiStream).not.toBeNull());
+    let left: boolean | undefined;
+    act(() => void leaveWindow().then((leave) => (left = leave)));
+    await waitFor(() => expect(left).toBe(true), { timeout: 3000 });
   });
 });
