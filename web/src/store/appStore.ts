@@ -5627,6 +5627,9 @@ export const useAppStore = create<AppState>((set, get) => ({
         ...taskListParams,
         filter: taskFilter,
       };
+      // (Nothing that was read before a lock is shown after it: the unlock reads it again.)
+      const isOver = () =>
+        !epoch.isCurrent() || get().vaultPath !== expectedVaultPath || get().lockStatus.locked;
       const shouldFetchGraph = activeDestination === 'graph' || get().inspectorTab === 'graph';
       const coreEditorTicket = editorMutationGuard.watch();
       const coreDerivedTicket = derivedRefreshGuard.watch();
@@ -5642,7 +5645,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           client.call('notifications.list', {}).catch(() => null),
           client.call('agents.list', {}).catch(() => null),
         ]);
-      if (!epoch.isCurrent() || get().vaultPath !== expectedVaultPath) return;
+      if (isOver()) return;
 
       const todayIso = journal.days.find((d) => d.isToday)?.date ?? journal.todaySummary.date;
       const fallbackRange =
@@ -5665,7 +5668,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           .catch(() => null),
         client.call('journal.dayContext', todayIso ? { date: todayIso } : {}).catch(() => null),
       ]);
-      if (!epoch.isCurrent() || get().vaultPath !== expectedVaultPath) return;
+      if (isOver()) return;
 
       const editorMutatedDuringCore =
         !coreEditorTicket.isCurrent() || inFlightEditorCommands.length > 0;
@@ -5753,7 +5756,7 @@ export const useAppStore = create<AppState>((set, get) => ({
               client.call('encryption.status', { pageId: activePageId }).catch(() => null),
               client.call('comments.list', { pageId: activePageId }).catch(() => null),
             ]);
-          if (!epoch.isCurrent() || get().vaultPath !== expectedVaultPath) return;
+          if (isOver()) return;
           if (get().activeDestination !== 'page' || get().activePageId !== activePageId) return;
           const editorMutatedDuringPageRead =
             !pageReadEditorTicket.isCurrent() ||
@@ -5785,7 +5788,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         const splitLockAsked = askLock();
         try {
           const splitPage = await client.call('page.read', { pageId: currentSplitId });
-          if (!epoch.isCurrent() || get().vaultPath !== expectedVaultPath) return;
+          if (isOver()) return;
           const editorMutatedDuringSplitRead =
             !splitReadEditorTicket.isCurrent() ||
             inFlightEditorCommands.length > 0 ||

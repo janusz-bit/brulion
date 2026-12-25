@@ -212,3 +212,25 @@ describe('a notebook that opens locked', () => {
     expect(store().templates).toEqual([]);
   });
 });
+
+describe('a notebook that is read again while the app locks', () => {
+  for (const method of ['tree.list', 'journal.dayContext', 'page.backlinks'] as const) {
+    it(`shows nothing of what was read before the lock (${method})`, async () => {
+      const page = await app.client.call('page.create', { title: 'Żółw' });
+      await store().openPage(page.id);
+      app.hold(method);
+      const read = store().refreshCoreData();
+      await vi.waitFor(() => expect(app.waiting()).toBe(1));
+      await app.lock(true);
+      const { tree, taskSections, calendarItems, activePage } = store();
+      await app.letGo();
+      await read;
+      expect(store().tree).toBe(tree);
+      expect(store().taskSections).toBe(taskSections);
+      expect(store().calendarItems).toBe(calendarItems);
+      expect(store().activePage).toBe(activePage);
+      await app.lock(false);
+      await vi.waitFor(() => expect(store().tree).not.toBe(tree));
+    });
+  }
+});
