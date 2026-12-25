@@ -67,3 +67,21 @@ it('sends what is typed in a row that was left', async () => {
   await retire();
   expect((await shell.note()).map((line) => line.trim())).toEqual(['ala', 'raz', 'dwa']);
 });
+
+it.each([0, 1, 2, 3, 4, 5, 6, 7, 8])(
+  'sends each text of a block that was left once, %i of its steps answered',
+  async (answers) => {
+    const { shell } = await openOutliner(['ala', 'ma', 'kota']);
+    openBlock(1);
+    type('!');
+    for (const text of ['raz', 'dwa', 'trzy']) {
+      press('Enter');
+      type(text);
+    }
+    openBlock(0);
+    for (let n = 0; n < answers; n += 1) await shell.answer();
+    await retire();
+    const note = (await shell.note()).join(' ');
+    for (const text of ['ma!', 'raz', 'dwa', 'trzy']) expect(note.split(text), note).toHaveLength(2);
+  },
+);

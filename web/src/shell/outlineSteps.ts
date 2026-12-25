@@ -242,8 +242,13 @@ interface StepRun extends StepContext {
   isComposing: boolean;
   /** What the field showed when the composition began. */
   composedIn: string;
-  /** A change of the text in its block that the step does not take along (`takeChange`). */
-  correction: { from: string; to: string } | null;
+  /**
+   * The changes of the text in its block that the step does not take along (`takeChange`), each made of
+   * the text the field shows.
+   */
+  corrections: { from: string; to: string }[];
+  /** Where the keys carried out so far have led, once the block was left (`endAway`). */
+  place: Spot | RowText | null;
   /** What `frozen` is made from, after the block was left (`StepHost.leftWith`). */
   madeFrom: (() => string) | null;
   /** The row the block was left in (`StepHost.takeRow`). */
@@ -343,6 +348,16 @@ function opsAtCaret({ text, start, end }: TextSpot, to: string, caret: number): 
   return isTyped || isErased ? extractSplitChangeOps(text, to) : null;
 }
 
+/** The text of the block with all its corrections; `null` for none. */
+function correctedText({ corrections }: StepRun): string | null {
+  const [first, ...more] = corrections;
+  if (!first) return null;
+  return more.reduce((text, { from, to }) => {
+    const both = mergedOver(from, { text: to, start: 0, end: 0 }, text);
+    return both?.text ?? to;
+  }, first.to);
+}
+
 const typedText = (keys: HeldKey[]) =>
   keys.map(({ op }) => (op?.type === 'insert' ? op.text : '')).join('');
 
@@ -395,7 +410,8 @@ export class OutlineSteps implements BlockStepKeys {
       keys: [...(key ? heldKey(key) : []), ...this.waiting],
       isComposing: false,
       composedIn: '',
-      correction: null,
+      corrections: [],
+      place: null,
       row: null,
       madeFrom: null,
       saved: null,
@@ -575,10 +591,9 @@ export class OutlineSteps implements BlockStepKeys {
     }
     if (run.after || (!TYPED_ON.has(run.kind) && !isKeyless(run.kind))) {
       // The text stays in its block while the caret goes on: into the one that Enter makes, say.
-      const [was, now] = [run.correction, { text: to, start: 0, end: 0 }];
-      // (The field shows the text without the one before: another word keeps both.)
-      const both = was && isApart(from, was.to, to) ? mergedOver(from, now, was.to) : null;
-      run.correction = { from, to: both?.text ?? to };
+      // (The same word corrected again is as it was corrected last.)
+      const others = run.corrections.filter((known) => isApart(from, known.to, to));
+      run.corrections = [...others, { from, to }];
       return false;
     }
     const place = (at: number) => Math.max(0, Math.min(to.length, at + to.length - from.length));
@@ -652,7 +667,7 @@ export class OutlineSteps implements BlockStepKeys {
   /** What the keys that wait type, which no field shows. */
   heldTexts(): string[] {
     if (!this.run) return [];
-    const corrected = this.run.correction ? [this.run.correction.to] : [];
+    const corrected = [correctedText(this.run) ?? []].flat();
     const { keys, frozen, field, isComposing, composedIn } = this.run;
     const composed = isComposing && frozen && field ? extractSplitChangeOps(composedIn, field.value) : [];
     const typed = typedText([...keys, ...composed.map((op) => ({ op }))]);
@@ -661,11 +676,13 @@ export class OutlineSteps implements BlockStepKeys {
 
   /** The text a block was left with, unless it is in the note. */
   private unsavedOf(run: StepRun): string | null {
-    if (run.correction && !run.hasLanded) return `${run.correction.to}${typedText(run.keys)}`;
-    const { text, base } = run.row ? { text: run.row.text, base: '' } : run.now();
     const typed = typedText(run.keys);
+    const corrected = run.hasLanded ? null : correctedText(run);
+    if (corrected !== null) return `${corrected}${typed}`;
+    const place = run.place ?? run.row ?? run.now();
+    const { text, base } = isRow(place) ? { text: place.text, base: '' } : place;
     // (It counts as made from the text of a save as soon as that is asked for.)
-    const isInNote = text === base && (run.row !== null || run.host.isInNote(run.blockId, text));
+    const isInNote = text === base && (isRow(place) || run.host.isInNote(place.blockId, text));
     return !isInNote ? `${text}${typed}` : typed || null;
   }
 
@@ -679,12 +696,15 @@ export class OutlineSteps implements BlockStepKeys {
     const runs = [...this.left, ...(run && this.isMoving(run.blockId) ? [run] : [])];
     // (The keys of the row need no answer.)
     return runs
-      .filter(({ kind }) => kind !== 'wait')
+      .filter(({ kind, place }) => (place ? !isRow(place) : kind !== 'wait'))
       .map((of) => {
         this.left.delete(of);
         if (of === run) this.run = null;
-        const text = of.correction?.to ?? of.now().text;
-        return { spot: { ...of.now(), text, base: of.sent }, typed: typedText(of.keys) };
+        const typed = typedText(of.keys);
+        const { place } = of;
+        if (place && !isRow(place)) return { spot: place, typed };
+        const text = correctedText(of) ?? of.now().text;
+        return { spot: { ...of.now(), text, base: of.sent }, typed };
       });
   }
 
@@ -710,9 +730,8 @@ export class OutlineSteps implements BlockStepKeys {
       this.takeChange(run, run.composedIn, run.field.value);
     }
     run.hasLanded = true;
-    if (run.correction) {
-      run.host.correct(run.blockId, run.correction.from, run.correction.to);
-    }
+    const corrected = correctedText(run);
+    if (corrected !== null) run.host.correct(run.blockId, run.corrections[0]!.from, corrected);
     if (isHere) this.run = null;
     else if (!this.left.has(run)) return;
     if (after === 'gone') {
@@ -821,7 +840,8 @@ export class OutlineSteps implements BlockStepKeys {
     };
     if (run.row) place = run.row;
     else if (after === 'row') place = host.openRow();
-    for (const [at, key] of run.keys.entries()) {
+    for (let key = run.keys[0]; key; run.keys.shift(), key = run.keys[0]) {
+      run.place = place;
       if (!place) {
         if (key.op?.type !== 'insert') continue;
         place = host.openRow();
@@ -837,6 +857,8 @@ export class OutlineSteps implements BlockStepKeys {
         continue;
       }
       landing.after = 'stays';
+      // (The step sends the text first.)
+      run.place = { ...place, base: place.text };
       try {
         const isSaved = await host.perform(asked, step);
         if (landing.after === 'stays' && isSaved) place = { ...place, base: place.text };
@@ -845,12 +867,14 @@ export class OutlineSteps implements BlockStepKeys {
       }
       const { after: next } = landing as { after: AfterStep };
       if (next === 'gone') {
-        this.sayUnsaved(run, 'the note is locked', run.keys.slice(at + 1));
+        this.sayUnsaved(run, 'the note is locked', run.keys.slice(1));
         return;
       }
       if (next === 'row') place = host.openRow();
       else if (next !== 'stays') place = next;
     }
+    run.keys = [];
+    run.place = place;
     if (!place) return;
     if (isRow(place)) {
       if (place.text.trim() !== '' || place.standsFor) await host.addRow(place);

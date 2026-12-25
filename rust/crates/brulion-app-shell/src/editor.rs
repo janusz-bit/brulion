@@ -314,7 +314,22 @@ impl PageEditorSession {
                     .resolve_block_index(block_id)
                     .ok_or_else(|| RpcError::not_found(format!("Block not found: {block_id}")))?;
                 let before = self.doc.version();
-                self.doc.toggle_task(idx, today, 0);
+                let entry = self.doc.at(idx);
+                let marked = match_task_marker(&entry.body, 0)
+                    .filter(|_| entry.kind == BlockKind::Paragraph);
+                if let Some(mark) = marked {
+                    // (A paragraph that reads as a task: the core would mark it once more.)
+                    let is_over = matches!(mark.status, TaskStatus::Done | TaskStatus::Cancelled);
+                    let status = if is_over {
+                        TaskStatus::Todo
+                    } else {
+                        TaskStatus::Done
+                    };
+                    self.ready_for_task_mark(idx);
+                    self.doc.set_task_status(idx, status, today, 0);
+                } else {
+                    self.doc.toggle_task(idx, today, 0);
+                }
                 let changed = self.record_delta(&before);
                 Ok(self.finish_outcome(changed))
             }
@@ -366,10 +381,17 @@ impl PageEditorSession {
                     let byte_offset = utf16_to_byte_offset(display_text, *offset);
                     prefix_len.saturating_add(byte_offset)
                 };
+                let entry = self.doc.at(idx);
+                let holds_code = matches!(
+                    entry.kind,
+                    BlockKind::Code | BlockKind::ListItem | BlockKind::Paragraph
+                );
+                let doc_cursor = behind_closing_line(&entry.body, doc_cursor);
+                let code = holds_code
+                    .then(|| code_with_line_break(&entry.body, doc_cursor))
+                    .flatten();
                 let mut focus = None;
-                if let Some((body, caret)) =
-                    code_with_line_break(&self.doc.at(idx).body, doc_cursor)
-                {
+                if let Some((body, caret)) = code {
                     self.doc.set_body(idx, &body);
                     let shown_from = body.len() - split_task_marker(&body).1.len();
                     focus = Some(EditorFocus {
@@ -596,6 +618,8 @@ impl PageEditorSession {
                             self.doc.set_body(idx, &cleaned);
                         }
                     }
+                    // (A word in front of a table, of code or of a heading is none of its marks.)
+                    "now" | "waiting" | "later" if !takes_task_word(self.doc.at(idx).kind) => {}
                     "now" | "waiting" | "later" => {
                         let kw = normalized.to_ascii_uppercase();
                         let cleaned = strip_completion_tokens(&stripped);
@@ -610,12 +634,7 @@ impl PageEditorSession {
                             "deferred" => TaskStatus::Deferred,
                             _ => TaskStatus::Todo,
                         };
-                        // (The core makes a task of any other block itself, with a mark of its own.)
-                        if self.doc.at(idx).kind == BlockKind::ListItem
-                            && match_task_marker(&existing, 0).is_none()
-                        {
-                            self.doc.set_body(idx, &format!("[ ] {existing}"));
-                        }
+                        self.ready_for_task_mark(idx);
                         self.doc.set_task_status(idx, target, today, 0);
                     }
                 }
@@ -1502,6 +1521,20 @@ impl PageEditorSession {
         (last, caret)
     }
 
+    /// A list item gets a mark for the core to change; any other block is marked by the core itself,
+    /// so one that is written there already goes.
+    fn ready_for_task_mark(&mut self, idx: usize) {
+        let entry = self.doc.at(idx);
+        let is_item = entry.kind == BlockKind::ListItem;
+        let (mark, text) = split_task_marker(&entry.body);
+        let body = match (is_item, mark.is_empty()) {
+            (true, true) => format!("[ ] {text}"),
+            (false, false) => text.to_owned(),
+            _ => return,
+        };
+        self.doc.set_body(idx, &body);
+    }
+
     /// Readies the task markers of `idx` and the block above, whose texts are about to be joined.
     fn join_markers(&mut self, idx: usize) {
         // Avoid inserting a literal `[ ] ` marker in the middle of the previous block when merging
@@ -1644,6 +1677,11 @@ fn split_task_marker(body: &str) -> (&str, &str) {
     body.split_at(at)
 }
 
+/// Whether "NOW", "WAITING" or "LATER" before the text of such a block makes it a task.
+fn takes_task_word(kind: BlockKind) -> bool {
+    matches!(kind, BlockKind::ListItem | BlockKind::Paragraph)
+}
+
 /// Whether `text` written right behind a task's `marker` would take it along ("- [ ]kup"): an empty
 /// task may have no blank there ("- [ ]", as another editor trims it).
 fn is_glued(marker: &str, text: &str) -> bool {
@@ -1736,31 +1774,52 @@ fn inside_own_fence(body: &str, from: usize, to: usize) -> bool {
             || !missing_closing_fence(&body[to..]).is_empty())
 }
 
-/// `body` with a line break at `at`, when Enter there is one of code written in it, and the place
-/// after it: between its fence lines, or behind a lone opening line, which gets its closing one.
-/// `None`: Enter is what it is in any text.
-fn code_with_line_break(body: &str, at: usize) -> Option<(String, usize)> {
+/// `at`, or the end of its line when that is the closing line of code written in `body`: nothing
+/// is cut inside of it.
+fn behind_closing_line(body: &str, at: usize) -> usize {
     let at = snap_to_character(body, at.min(body.len()));
-    let (before, after) = body.split_at(at);
+    let start = body[..at].rfind('\n').map_or(0, |i| i + 1);
+    let end = body[at..].find('\n').map_or(body.len(), |i| at + i);
+    let text_from = body.len() - split_task_marker(body).1.len();
+    let is_open =
+        |to: usize| to > text_from && !missing_closing_fence(&body[text_from..to]).is_empty();
+    if at > start && is_open(start) && !is_open(end) {
+        end
+    } else {
+        at
+    }
+}
+
+/// `body` with a line break at `at`, when Enter there is one of code written in it, and the place
+/// after it: between its fence lines, or behind an opening line at its end, which gets its closing
+/// one. `None`: Enter is what it is in any text.
+fn code_with_line_break(body: &str, at: usize) -> Option<(String, usize)> {
+    // (A comment holds no code, whatever its lines look like.)
+    if body.starts_with("%%") {
+        return None;
+    }
+    let (mark, text) = split_task_marker(body);
+    let at = snap_to_character(text, at.saturating_sub(mark.len()).min(text.len()));
+    let (before, after) = text.split_at(at);
     let closing = missing_closing_fence(before);
     if closing.is_empty() {
         return None;
     }
-    if !body.contains('\n') {
-        // (In the middle of the line it is cut as a text.)
-        return after
-            .trim()
-            .is_empty()
-            .then(|| (format!("{before}\n\n{closing}"), at + 1));
-    }
-    let broken = format!("{before}\n{after}");
-    let is_closed = missing_closing_fence(body).is_empty();
-    let whole = if is_closed {
-        with_closed_fence(&broken)
+    let line = before.rfind('\n').map_or(0, |i| i + 1);
+    let is_opening_line = missing_closing_fence(&before[..line]).is_empty();
+    let is_closed = missing_closing_fence(text).is_empty();
+    let whole = if is_opening_line && !is_closed {
+        // (In the middle of the line it is cut as a text, and a task "```" is one.)
+        if !after.trim().is_empty() || !mark.is_empty() {
+            return None;
+        }
+        format!("{before}\n\n{closing}")
+    } else if is_closed {
+        with_closed_fence(&format!("{before}\n{after}"))
     } else {
-        broken
+        format!("{before}\n{after}")
     };
-    Some((whole, at + 1))
+    Some((format!("{mark}{whole}"), mark.len() + at + 1))
 }
 
 fn format_new_block_body(text: &str, is_task: bool) -> String {
@@ -2905,6 +2964,67 @@ mod tests {
             let undone = run(&mut session, mode, &[EditorCommand::Undo]);
             assert_eq!(undone.source, note, "one step of the undo");
         }
+        // A fence opened below other text takes in nothing of the note after it.
+        for note in ["x\n\nB\n\n- c\n", "- x\n  - B\n- c\n"] {
+            let mut session = PageEditorSession::from_source(note);
+            let id = id_of(&session, "x");
+            let split = EditorCommand::SplitBlock {
+                block_id: id.clone(),
+                offset: 7,
+            };
+            let typed = update(&id, "zad\n```", "x");
+            let outcome = run(&mut session, NoteMode::Document, &[typed, split]);
+            assert_eq!(outcome.focus.map(|focus| focus.offset), Some(8));
+            let read = PageEditorSession::from_source(&outcome.source);
+            let texts: Vec<String> = read
+                .to_editor_blocks(None, today, UiLanguage::Pl)
+                .into_iter()
+                .map(|block| block.text)
+                .collect();
+            // (Below a paragraph the code is a block of its own once the note is read again.)
+            assert_eq!(
+                texts.join("\n"),
+                "zad\n```\n\n```\nB\nc",
+                "{}",
+                outcome.source
+            );
+        }
+        // Enter behind the code leaves it, and nothing is cut inside its closing line.
+        for (note, text, offset) in [
+            ("- [ ] ```\n  a\n  ```\n- B\n", "```\na\n```", 9),
+            (
+                "- p\n  ```\n  a\n  ```\n  po\n- B\n",
+                "p\n```\na\n```\npo",
+                9,
+            ),
+        ] {
+            let mut session = PageEditorSession::from_source(note);
+            let split = EditorCommand::SplitBlock {
+                block_id: id_of(&session, text),
+                offset,
+            };
+            let outcome = run(&mut session, NoteMode::Outline, &[split]);
+            assert_eq!(outcome.focus, None);
+            let blocks = session.to_editor_blocks(None, today, UiLanguage::Pl);
+            assert_eq!(blocks.len(), 3, "{}", outcome.source);
+            assert!(
+                blocks[0].text.ends_with("```\na\n```"),
+                "{:?}",
+                blocks[0].text
+            );
+        }
+        for note in ["<div>\n```\n</div>\n", "%%\n```\n%%\n"] {
+            let mut session = PageEditorSession::from_source(note);
+            let block = session
+                .to_editor_blocks(None, today, UiLanguage::Pl)
+                .remove(0);
+            let split = EditorCommand::SplitBlock {
+                offset: block.text.encode_utf16().count(),
+                block_id: block.id,
+            };
+            let outcome = run(&mut session, NoteMode::Document, &[split]);
+            assert_eq!(outcome.focus, None, "{note:?}");
+        }
         // Behind the closing line, and in a text that only names a fence, it is no line break.
         for (note, offset) in [("- a ``` b\n", 5), ("tekst\n", 3)] {
             let mut session = PageEditorSession::from_source(note);
@@ -2929,6 +3049,9 @@ mod tests {
             ("x\n\nB\n", "done", "- [x] x ✅ 2026-12-25\n\nB\n"),
             ("- x\n- B\n", "todo", "- [ ] x\n- B\n"),
             ("- [ ] x\n- B\n", "doing", "- [/] x\n- B\n"),
+            ("[ ] x\n\nB\n", "doing", "- [/] x\n\nB\n"),
+            ("TODO x\n\nB\n", "todo", "- [ ] x\n\nB\n"),
+            ("x\n\nB\n", "now", "NOW x\n\nB\n"),
         ] {
             let mut session = PageEditorSession::from_source(note);
             let set = EditorCommand::SetTaskStatus {
@@ -2939,15 +3062,36 @@ mod tests {
             let outcome = session.apply_command(&set, NoteMode::Document, today);
             assert_eq!(outcome.unwrap().source, expected, "{note:?} {status}");
         }
-        // Code is no task, and takes in nothing of the note after it.
-        let note = "```\nkod\n```\n\nB\n";
-        let mut session = PageEditorSession::from_source(note);
-        let set = EditorCommand::SetTaskStatus {
-            block_id: id_of(&session, "```\nkod\n```"),
-            status: "todo".to_owned(),
-        };
-        let outcome = run(&mut session, NoteMode::Document, &[set]);
-        assert_eq!(outcome.source, note);
+        let today = Date::new(2026, 12, 25).expect("valid date");
+        // The box of a paragraph that reads as a task.
+        for (note, expected) in [
+            ("[ ] x\n", "- [x] x ✅ 2026-12-25\n"),
+            ("[x] x\n", "- [ ] x\n"),
+        ] {
+            let mut session = PageEditorSession::from_source(note);
+            let toggle = EditorCommand::ToggleBlockTask {
+                block_id: id_of(&session, "x"),
+            };
+            let outcome = session.apply_command(&toggle, NoteMode::Document, today);
+            assert_eq!(outcome.unwrap().source, expected);
+        }
+        // Code, tables and headings are no tasks, and take in nothing of the note after them.
+        for note in [
+            "```\nkod\n```\n\nB\n",
+            "| a |\n| --- |\n| b |\n\nB\n",
+            "# x\n\nB\n",
+        ] {
+            for status in ["todo", "done", "now", "later"] {
+                let mut session = PageEditorSession::from_source(note);
+                let blocks = session.to_editor_blocks(None, today, UiLanguage::Pl);
+                let set = EditorCommand::SetTaskStatus {
+                    block_id: blocks[0].id.clone(),
+                    status: status.to_owned(),
+                };
+                let outcome = run(&mut session, NoteMode::Document, &[set]);
+                assert_eq!(outcome.source, note, "{status}");
+            }
+        }
     }
 
     /// Nothing is joined to a table or a block of code, nor one of these to a text.

@@ -507,6 +507,18 @@ describe('a click while keys wait', () => {
 });
 
 describe('a word the keyboard corrects while Enter is on its way', () => {
+  it('three times in two words, is as each was corrected last', async () => {
+    const { shell } = await openOutliner(['x']);
+    openBlock(0);
+    type(' teh dont');
+    press('Enter');
+    for (const value of ['x the dont', 'x teh don’t', 'x thé dont']) {
+      fireEvent.change(activeField()!, { target: { value, selectionStart: value.length } });
+    }
+    await leave(shell);
+    expect((await shell.note())[0]).toBe('x thé don’t');
+  });
+
   it('and another word, has both corrected', async () => {
     const { shell } = await openOutliner(['x']);
     openBlock(0);
