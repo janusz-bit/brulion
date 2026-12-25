@@ -905,6 +905,7 @@ describe('ScanView page previews', () => {
     fireEvent.click(screen.getByTestId('scan-look-gray'));
     fireEvent.change(screen.getByTestId('scan-title-input'), { target: { value: 'Umowa: najem / żółć' } });
     save();
+    await waitFor(() => expect(screen.getByTestId('scan-save-btn')).toHaveTextContent('Zapisuję stronę 2 z 2…'));
     await waitFor(() => expect(useAppStore.getState().scanViewOpen).toBe(false));
     expect(shell.pdf).toHaveBeenCalledExactlyOnceWith(['page:2631x3508:color:0', 'page:2631x3508:document:0']);
     expect(links).toEqual(['Umowa-najem-żółć.pdf blob:pdf']);

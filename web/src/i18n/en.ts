@@ -5726,6 +5726,7 @@ export const en: TranslationDict = {
     scanInsertIntoNote: 'Insert a link into the current note',
     scanSavePdf: 'Save as PDF',
     scanSaving: 'Saving PDF…',
+    scanSavingPage: 'Saving page {page} of {total}…',
     scanSavedToast: 'Saved {path}',
     scanDownloadedToast: 'Downloaded {name}',
     scanBrowserDownloads: 'The browser downloads the PDF. It is not added to the notebook.',

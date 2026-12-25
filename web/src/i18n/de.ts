@@ -5737,6 +5737,7 @@ export const de: TranslationDict = {
     scanInsertIntoNote: 'Link in die aktuelle Notiz einfügen',
     scanSavePdf: 'Als PDF speichern',
     scanSaving: 'PDF wird gespeichert…',
+    scanSavingPage: 'Seite {page} von {total} wird gespeichert…',
     scanSavedToast: '{path} gespeichert',
     scanDownloadedToast: '{name} heruntergeladen',
     scanBrowserDownloads: 'Der Browser lädt das PDF herunter. Es kommt nicht ins Notizbuch.',

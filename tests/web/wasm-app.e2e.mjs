@@ -5685,7 +5685,7 @@ const SCAN_SHAPES = {
 };
 
 /** A sheet with a Polish word on a dark desk, drawn in the page: nothing real is photographed. */
-async function drawnPhoto(page, { width, height }) {
+async function drawnPhoto(page, { width, height }, marks = SHEET_MARKS) {
   const dataUrl = await page.evaluate(
     ({ width, height, sheet, marks }) => {
       const canvas = document.createElement('canvas');
@@ -5703,6 +5703,7 @@ async function drawnPhoto(page, { width, height }) {
       const side = Math.min(w, h) * 0.12;
       const corners = { tl: [x, y], tr: [x + w - side, y], br: [x + w - side, y + h - side], bl: [x, y + h - side] };
       for (const [corner, [cx, cy]] of Object.entries(corners)) {
+        if (!marks[corner]) continue;
         ctx.fillStyle = `rgb(${marks[corner].join(',')})`;
         ctx.fillRect(cx, cy, side, side);
       }
@@ -5712,7 +5713,7 @@ async function drawnPhoto(page, { width, height }) {
       ctx.fillText('ZAŻÓŁĆ', x + w / 2, y + h / 2);
       return canvas.toDataURL('image/png');
     },
-    { width, height, sheet: SHEET, marks: SHEET_MARKS },
+    { width, height, sheet: SHEET, marks },
   );
   return {
     name: `zdjęcie-żółtej-kartki-${width}x${height}.png`,
@@ -6006,10 +6007,12 @@ test('scanner: each thumbnail is the page’s result, however soon the page was 
   await expect(page.getByTestId('app-shell')).toBeVisible();
   await openScanner(page);
   const input = page.getByTestId('scan-file-input');
+  // One light mark: the core takes a dark one at the sheet's corner for the desk.
+  const photo = (shape) => drawnPhoto(page, shape, { tl: SHEET_MARKS.bl });
   const thumbSizes = () =>
     page.locator('.scan-thumb__img').evaluateAll((images) => images.map((i) => `${i.naturalWidth}x${i.naturalHeight}`));
   // The sheet the core finds is 1800×1600 and 2400×1200 of the photos; a preview's longer side is 1024.
-  await input.setInputFiles([await drawnPhoto(page, SCAN_SHAPES.upright), await drawnPhoto(page, SCAN_SHAPES.lying)]);
+  await input.setInputFiles([await photo(SCAN_SHAPES.upright), await photo(SCAN_SHAPES.lying)]);
   const near = ([width, height], at) => async () => {
     const [w, h] = ((await thumbSizes())[at] ?? '0x0').split('x').map(Number);
     return Math.max(Math.abs(w - width), Math.abs(h - height));
@@ -6018,7 +6021,7 @@ test('scanner: each thumbnail is the page’s result, however soon the page was 
   await expect.poll(near([1024, 512], 1)).toBeLessThan(16);
 
   await page.getByTestId('scan-add-page-btn').click();
-  await input.setInputFiles(await drawnPhoto(page, SCAN_SHAPES.upright));
+  await input.setInputFiles(await photo(SCAN_SHAPES.upright));
   await page.getByTestId('scan-rotate-right-btn').click();
   await page.getByTestId('scan-keep-page-btn').click();
   await expect.poll(near([910, 1024], 2)).toBeLessThan(16);
@@ -6030,8 +6033,9 @@ test('scanner: each thumbnail is the page’s result, however soon the page was 
   const shapes = jpegs.map((jpeg) => jpegFrame(jpeg)).map(({ width, height }) => width / height);
   [1800 / 1600, 2400 / 1200, 1600 / 1800].forEach((ratio, i) => expect(Math.abs(shapes[i] / ratio - 1), `page ${i + 1}`).toBeLessThan(0.03));
   const turned = await scanPageColours(page, jpegs[2]);
-  // Turned to the right, the sheet's red corner is at the top right.
-  expect(turned.tr[0] - turned.tr[1], `the top right corner is ${turned.tr}`).toBeGreaterThan(120);
+  // Turned to the right, the sheet's yellow corner is at the top right.
+  expect(turned.tr[0] - turned.tr[2], `the top right corner is ${turned.tr}`).toBeGreaterThan(120);
+  expect(turned.tl[0] - turned.tl[2], `the top left corner is ${turned.tl}`).toBeLessThan(30);
   errors.assertClean();
 });
 

@@ -5756,6 +5756,7 @@ export const pl = {
     scanInsertIntoNote: 'Wstaw link do bieżącej notatki',
     scanSavePdf: 'Zapisz jako PDF',
     scanSaving: 'Zapisuję PDF…',
+    scanSavingPage: 'Zapisuję stronę {page} z {total}…',
     scanSavedToast: 'Zapisano {path}',
     scanDownloadedToast: 'Pobrano {name}',
     scanBrowserDownloads: 'Przeglądarka pobierze PDF. Nie trafi on do notatnika.',

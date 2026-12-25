@@ -118,6 +118,8 @@ export function ScanView() {
   const [loupePos, setLoupePos] = useState<{ x: number; y: number } | null>(null);
   const [adjustOpen, setAdjustOpen] = useState(false);
   const [saving, setSaving] = useState(false);
+  /** How far a save is: a page takes a second or two. */
+  const [savingPage, setSavingPage] = useState<{ page: number; total: number } | null>(null);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [liveMsg, setLiveMsg] = useState('');
   const [dragThumbIdx, setDragThumbIdx] = useState<number | null>(null);
@@ -250,6 +252,7 @@ export function ScanView() {
     stopCamera();
     savingRef.current = false;
     setSaving(false);
+    setSavingPage(null);
     setWork(NO_WORK);
     setTitle('');
     setMode('capture');
@@ -532,7 +535,8 @@ export function ScanView() {
     const ticket = opening.watch();
     try {
       const jpegDataUrls: string[] = [];
-      for (const page of saved) {
+      for (const [i, page] of saved.entries()) {
+        if (saved.length > 1) setSavingPage({ page: i + 1, total: saved.length });
         const picture = await pagePicture(page, SAVED_SIDE);
         // Closed meanwhile, which asks first: nothing is saved.
         if (!ticket.isCurrent()) return;
@@ -542,6 +546,7 @@ export function ScanView() {
         }
         jpegDataUrls.push(picture);
       }
+      setSavingPage(null);
 
       if (isTauriRuntime()) {
         const res = await docscanSavePagesPdf({
@@ -576,6 +581,7 @@ export function ScanView() {
       if (ticket.isCurrent()) {
         savingRef.current = false;
         setSaving(false);
+        setSavingPage(null);
       }
     }
   };
@@ -1291,7 +1297,7 @@ export function ScanView() {
                   data-testid="scan-save-btn"
                   onClick={() => void handleSavePdf()}
                 >
-                  {saving ? t('scanSaving') : t('scanSavePdf')}
+                  {savingPage ? t('scanSavingPage', savingPage) : saving ? t('scanSaving') : t('scanSavePdf')}
                 </Button>
               </div>
             </>

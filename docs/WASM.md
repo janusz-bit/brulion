@@ -485,7 +485,9 @@ it stays out of the Tauri entry chunk):
   `conflicts.resolve`), so subsequent runs with no changes transfer nothing.
 - **Attachments** — `WasmAppShell` (`src-wasm/src/bridge.rs`, `src-wasm/src/lib.rs`) exposes
   path-validated vault-file helpers (`listVaultFiles`, `readVaultFile`, `writeVaultFile`,
-  `deleteVaultFile`, `reloadVault`) on `window.__BRULION_WASM__`, enabling lossless byte-for-byte
+  `deleteVaultFile`, `reloadVault`) and the scanner's functions (`scanFindCorners`, `scanRenderPage`,
+  `scanPagesPdf`: the same `brulion-app-scan` code as the native apps, `src-wasm/src/scan.rs`; the
+  finished PDF is downloaded) on `window.__BRULION_WASM__`, enabling lossless byte-for-byte
   sync of binary attachments (images, PDFs, audio, etc.) in the browser WASM build. When running
   in an RPC-only fallback without direct vault-file access, non-Markdown attachments are explicitly
   skipped and reported in the sync result (`skipped`, `skippedPaths`, and summary message).

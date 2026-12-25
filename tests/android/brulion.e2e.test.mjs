@@ -35,6 +35,7 @@ import {
   resolvePrivateShell,
   shellQuote,
 } from './lib/index-cache.mjs';
+import { grayBlocks, jpegsInPdf } from '../desktop/lib/jpeg.mjs';
 import { navigateMobileDestination, runAndroidQaSweep } from './lib/sweep.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -1730,6 +1731,86 @@ e2e('Settings shows live Android battery optimisation status and refreshes on fo
     await app.waitForSelector(tid('settings-nav-reminders'), { timeoutMs: 15_000 });
     await app.tap(tid('mobile-back-btn'));
     await app.waitForSelector(tid('journal-day-today'), { timeoutMs: 15_000 });
+  } finally {
+    await app.forceStop().catch(() => {});
+  }
+});
+
+e2e('a scan of large photos is saved straightened, in its look and in order', async (t) => {
+  await app.launch();
+  await app.waitForSelector(tid('journal-day-today'), { timeoutMs: 60_000 });
+  await navigateMobileDestination(app, { id: 'attachments', reach: 'drawer', testid: 'attachments-view' }, { adb });
+  await app.tap(tid('attachments-scan-camera-btn'));
+  await app.waitForSelector(tid('scan-dropzone'));
+
+  // Two photos of 12 megapixels of a yellow sheet lying askew on a dark desk, a red mark at its top
+  // left; the second one taken upside down. (The system's picker is not the app's: its answer, the
+  // files, is given to the app's field.)
+  await app.evaluate(async (field) => {
+    const files = new DataTransfer();
+    for (const [name, upsideDown] of [['pierwsza żółta.jpg', false], ['druga źrebię.jpg', true]]) {
+      const canvas = document.createElement('canvas');
+      canvas.width = 3000;
+      canvas.height = 4000;
+      const ctx = canvas.getContext('2d');
+      if (upsideDown) ctx.setTransform(-1, 0, 0, -1, 3000, 4000);
+      ctx.fillStyle = 'rgb(70, 40, 25)';
+      ctx.fillRect(0, 0, 3000, 4000);
+      ctx.fillStyle = 'rgb(238, 214, 120)';
+      ctx.beginPath();
+      for (const [x, y] of [[780, 490], [2580, 830], [2220, 3460], [360, 3090]]) ctx.lineTo(x, y);
+      ctx.fill();
+      ctx.fillStyle = 'rgb(120, 10, 10)';
+      ctx.beginPath();
+      ctx.arc(1040, 850, 60, 0, 2 * Math.PI);
+      ctx.fill();
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.92));
+      files.items.add(new File([blob], name, { type: 'image/jpeg' }));
+    }
+    const input = document.querySelector(field);
+    input.files = files.files;
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  }, tid('scan-file-input'));
+
+  await app.waitForSelector(tid('scan-thumb-1'), { timeoutMs: 60_000 });
+  for (const page of [0, 1]) {
+    await app.tap(tid(`scan-thumb-btn-${page}`));
+    // The core has found the sheet: the corner stands off its first place, at 6 %.
+    await app.waitFor((handle) => Math.abs(parseFloat(document.querySelector(handle)?.style.left) - 6) > 2, {
+      args: [tid('scan-handle-tl')],
+      timeoutMs: 60_000,
+      message: `the corners of page ${page + 1} to be found`,
+    });
+    await app.tap(tid('scan-look-bw'));
+  }
+  await app.screenshot('scan-pages');
+  await app.tap(tid('scan-title-input'));
+  await app.insertText('Umowa żółć');
+  const started = Date.now();
+  await app.tap(tid('scan-save-btn'));
+  await app.waitForGone(tid('scan-view'), { timeoutMs: 120_000, message: 'the scan to be saved' });
+  t.diagnostic(`two pages of 12 megapixels were saved in ${Date.now() - started} ms`);
+
+  const file = `${(await app.rpc('vault.status')).path}/assets/Umowa żółć.pdf`;
+  await app.disconnect();
+  try {
+    const files = await resolvePrivateShell(adb, path.posix.dirname(file));
+    const pages = jpegsInPdf(Buffer.from(await files.run(`base64 ${shellQuote(file)}`), 'base64')).map(grayBlocks);
+    assert.equal(pages.length, 2);
+    // The mark tells which page is which; were the desk still there, it would be dark at its edge.
+    for (const [page, [x, y]] of [[pages[0], [0.16, 0.11]], [pages[1], [0.84, 0.89]]]) {
+      assert.ok(Math.abs(page.width / page.height - 0.7) < 0.04, `the page is ${page.width}x${page.height}`);
+      assert.ok(Math.max(page.width, page.height) > 2400, `the page is sharp: ${page.width}x${page.height}`);
+      const columns = Math.ceil(page.width / 8);
+      const dark = page.means.flatMap((mean, i) => {
+        const at = [((i % columns) * 8 + 4) / page.width, (Math.floor(i / columns) * 8 + 4) / page.height];
+        return mean < 128 && Math.min(...at, 1 - at[0], 1 - at[1]) > 0.02 ? [at] : [];
+      });
+      assert.ok(dark.length > 20, 'the mark is on the page');
+      const stray = dark.filter(([atX, atY]) => Math.hypot(atX - x, atY - y) > 0.08);
+      assert.deepEqual(stray, [], `only the mark at ${x},${y} is dark`);
+    }
+    await files.run(`rm ${shellQuote(file)}`);
   } finally {
     await app.forceStop().catch(() => {});
   }
