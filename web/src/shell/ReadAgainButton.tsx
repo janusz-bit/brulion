@@ -1,4 +1,4 @@
-import { useState, type MouseEvent, type RefObject } from 'react';
+import { useLayoutEffect, useRef, useState, type MouseEvent, type RefObject } from 'react';
 import { Button, Spinner } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { useAppStore } from '@/store/appStore';
@@ -24,6 +24,16 @@ export function ReadAgainButton({
   const { t } = useI18n();
   const pushToast = useAppStore((s) => s.pushToast);
   const [reading, setReading] = useState(false);
+
+  // The file may be read without a click, as it changed: the button goes with the focus on it.
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    const button = buttonRef.current;
+    return () => {
+      // oxlint-disable-next-line react-hooks/exhaustive-deps -- where the focus goes by then
+      if (document.activeElement === button) focusWhenRead.current?.focus();
+    };
+  }, [focusWhenRead]);
 
   const handleClick = async (event: MouseEvent<HTMLButtonElement>) => {
     if (reading) return;
@@ -51,6 +61,7 @@ export function ReadAgainButton({
 
   return (
     <Button
+      ref={buttonRef}
       variant="secondary"
       size="sm"
       // Not `loading`: a button that is disabled loses the focus.
