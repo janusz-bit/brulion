@@ -5,6 +5,8 @@ import { normalizePolishCountdown, translate, translatePlural } from '@/i18n';
 import { caldavSyncResultText } from '@/i18n/caldavSyncText';
 import { createNewPage as createNewPageRpc } from '@/rpc/createNewPage';
 import { createAnswerOrder, createLatestWins, type LatestTicket } from '@/utils/latestWins';
+import { releaseCaptureDrafts } from '@/shell/captureDraft';
+import { localTodayIso } from '@/shell/localDay';
 import { findVaultAttachment } from '@/shell/assetUrls';
 import { sentIsSaved } from '@/shell/androidRetire';
 import { canvasRefusal } from '@/shell/canvasErrors';
@@ -19,8 +21,6 @@ import {
   settleWithin,
   unsavedTexts,
 } from '@/shell/draftFlush';
-import { releaseCaptureDrafts } from '@/shell/captureDraft';
-import { localTodayIso } from '@/shell/localDay';
 import {
   allocateDrawingDraftId,
   canvasDraftKey,
@@ -4998,8 +4998,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           }
           case 'vault.changed': {
             if (event.reason === 'deleted' || event.reason === 'created') {
-              // A notebook deleted, or made anew at a path, starts without the drafts kept there. (One
-              // that was only taken off the list keeps them: `removed`.)
+              // A notebook deleted, or made anew at a path, starts without the drafts kept there.
               forgetNotebookSessionDrafts(event.vaultPath);
             }
             if (event.reason !== 'closed' && get().vaultPath) {

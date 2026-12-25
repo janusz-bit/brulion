@@ -618,9 +618,8 @@ with `base`, above), so every edition does the same:
   `other_vault` when another one is open, as it does for `page.write`.
 
 **Work that is in no file yet.** A drawing before "Save drawing", a comment or an answer before it is
-sent, a table before it is inserted, a note being written on a PDF, a quick capture that must not be
-stored ("A day whose page is encrypted"), a message to an agent, a new task and the last changes of a
-board that could not be saved are drafts in the memory of their window
+sent, a table before it is inserted, a note being written on a PDF, a message to an agent, a new task
+and the last changes of a board that could not be saved are drafts in the memory of their window
 (`web/src/shell/sessionDrafts.ts`), one map of each kind over all notebooks. They wait there when
 their view goes away, and nothing of them is written to the disk, where a draft of an encrypted note
 would be in plain text. Whoever ends that memory asks first (`unsavedDrafts`):
@@ -631,8 +630,9 @@ would be in plain text. Whoever ends that memory asks first (`unsavedDrafts`):
   comment and the rest as they are. "Discard" goes without them, and they stay in memory until the
   window ends: when another window is told to stay, the next quit asks about them anew, and a draft
   that changed since is asked about in any case (`letGoOfDrafts`, `keepDraftsAgain`). Closing the main
-  window to the tray asks nothing: nothing is lost. The quick capture's window hides when it is closed
-  and keeps its draft; it is shown again to ask before a quit.
+  window to the tray asks nothing: nothing is lost. A quick capture that must not be stored ("A day
+  whose page is encrypted") is such a draft, too: the capture's window hides when it is closed and
+  keeps it, and is shown again to ask before a quit.
 * **A save that is on its way** (the button was pressed, the shell has not answered: `draftSave`) is
   waited for as the saves of typed texts are, before anything is asked. One that is refused, or takes
   longer than the quit waits, is asked about. A lock and the way to another notebook wait for it too,
