@@ -841,3 +841,46 @@ fn without_an_open_notebook_it_is_an_error() {
     let mut shell = AppShell::new(Arc::new(MemFs::new()), clock, ShellConfig::default());
     assert!(shell.apply_external_changes(&[changed("a.md")]).is_err());
 }
+
+/// A folder stood in the place of the note for a moment, and the watcher told of it. The note is
+/// back by now, which the watcher tells in its next batch: what is typed meanwhile is saved.
+#[test]
+fn a_note_back_in_the_place_of_a_folder_is_saved_before_the_watcher_tells_of_it() {
+    let mut fx = Fixture::new();
+    let page = "Wspólna strona.md";
+    let folder = ExternalChange::new(ExternalChangeKind::Created, page);
+    let read = rpc(&mut fx.shell, "page.read", json!({ "pageId": page }));
+    let block = read["blocks"].as_array().unwrap().last().unwrap().clone();
+    let text = block["text"].as_str().unwrap();
+    let type_on = |shell: &mut AppShell, typed: &str| {
+        let command = json!({
+            "type": "updateBlock",
+            "blockId": block["id"],
+            "text": format!("{text}{typed}"),
+            "baseText": text,
+        });
+        shell.handle_rpc(
+            "editor.command",
+            json!({ "pageId": page, "command": command }),
+        )
+    };
+    let aside = abs("odłożone");
+    assert!(fx.mem.rename(&abs(page), &aside));
+    fx.mem.mkdir_p(&abs(page));
+    assert_eq!(fx.apply(&[folder]).0, ExternalChangesApplied::Incremental);
+    let refused = type_on(&mut fx.shell, " Źdźbło").unwrap_err();
+    assert_eq!(
+        refused.message,
+        format!("Cannot read the note {page}: nothing was written")
+    );
+
+    assert!(fx.mem.remove_dir(&abs(page)));
+    assert!(fx.mem.rename(&aside, &abs(page)));
+    type_on(&mut fx.shell, " Źdźbło trawy").expect("the note is back");
+    let bytes = fx.mem.read(&abs(page), 1 << 20).unwrap().unwrap();
+    assert_eq!(
+        String::from_utf8(bytes).unwrap(),
+        "# Wspólna strona\n- Odwołania do [[Notatka 01 łąka]]. Żółw i kaczeńce. Źdźbło trawy\n"
+    );
+    assert_same_as_reload(&mut fx, &[page]);
+}

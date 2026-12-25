@@ -190,6 +190,30 @@ fn rescan_folder_replaced_by_file() {
 }
 
 #[test]
+fn a_note_back_in_the_place_of_a_folder_is_written_before_the_watcher_tells_of_it() {
+    let mut f = Fixture::new();
+    f.write("a.md", "a");
+    assert!(f.open());
+    // Another program moves the note away and makes a folder of its name.
+    assert!(f.remove_behind("a.md"));
+    assert!(f.fs.mkdir_p(&f.abs("a.md")));
+    f.v().rescan();
+    assert_eq!(f.folders(), strings(&["a.md"]));
+    assert!(!f.v().write_text("a.md", "b", ChangeSource::User));
+    assert_eq!(f.v().error_string(), "Cannot write a.md: it is a folder");
+    // The note is back, and no event told so yet.
+    assert!(f.remove_behind("a.md"));
+    f.write("a.md", "a");
+    assert!(
+        f.v().write_text("a.md", "b", ChangeSource::User),
+        "{}",
+        f.v().error_string()
+    );
+    assert_eq!(f.text("a.md"), "b");
+    assert!(f.folders().is_empty());
+}
+
+#[test]
 fn rescan_distinct_case_variants() {
     let mut f = Fixture::new();
     f.write("A.md", "duże");
