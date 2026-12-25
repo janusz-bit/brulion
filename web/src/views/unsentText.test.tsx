@@ -459,6 +459,7 @@ describe('a message on its way to the agent', () => {
     const notebook = state().vaultPath;
     type(FIRST);
     pressSend();
+    await waitFor(() => expect(sends()).toBe(1));
     openNotebook(NOTEBOOK_B);
     type(SECOND);
     pressSend();

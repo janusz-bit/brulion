@@ -184,6 +184,7 @@ export function AcpDelegateModal({
     const trimmedPrompt = prompt.trim();
     if (!targetAgentId || !trimmedPrompt || submitting) return;
     setError(null);
+    discard.reset();
     setSubmitting(true);
     try {
       await onSubmit({
@@ -212,6 +213,8 @@ export function AcpDelegateModal({
       role="presentation"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) {
+          // (The press would take the focus from the answer to the question.)
+          event.preventDefault();
           handleEscape();
         }
       }}

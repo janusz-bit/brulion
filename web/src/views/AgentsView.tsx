@@ -800,11 +800,13 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
   const [notesAccessBusy, setNotesAccessBusy] = useState(false);
   const [envMode, setEnvMode] = useState<'local' | 'worktree' | 'scratch'>('local');
   const [baseBranch, setBaseBranch] = useState('');
+  /** The open dialog that hands a task over, from the thread it was opened on, whatever is open now. */
   const [delegateModal, setDelegateModal] = useState<{
-    open: boolean;
+    vaultPath: string;
+    parent: AgentThread;
     fromMessageId?: string;
     initialPrompt?: string;
-  }>({ open: false });
+  } | null>(null);
   const [headerRenaming, setHeaderRenaming] = useState(false);
   const [headerRenameDraft, setHeaderRenameDraft] = useState('');
   const [showScrollToBottom, setShowScrollToBottom] = useState(false);
@@ -1295,16 +1297,17 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     ? threads.filter((th) => th.project === activeProjectFilter)
     : threads;
 
-  // With no thread chosen in this list the first one is shown, and stays while others come up; not
-  // over a start field that is written in or whose message is on its way: the shell lists the new
-  // thread a moment before it says that it is that one's.
+  // With no thread chosen in this list the first one is shown, and stays while others come up. It does
+  // not come over a start field that is written in or whose message is on its way: the shell lists
+  // the new thread a moment before it says that it is that one's.
   const startPlace: PromptToSend['place'] = { of: 'start', vaultPath, project: activeProjectFilter ?? '' };
   const isStartInUse = useSyncExternalStore(watchFieldDrafts, () => isPromptInUse(startPlace));
   const shownThreadIdRef = useRef<string | null>(null);
   const threadOf = (id: string | null) => filteredThreads.find((th) => th.id === id);
   const activeThread =
     threadOf(activeThreadId) ??
-    (isStartInUse ? null : (threadOf(shownThreadIdRef.current) ?? filteredThreads[0] ?? null));
+    threadOf(shownThreadIdRef.current) ??
+    (isStartInUse ? null : (filteredThreads[0] ?? null));
   shownThreadIdRef.current = activeThread?.id ?? null;
 
   // The composer's text is the open thread's own, and the start field's where there is none.
@@ -1792,9 +1795,11 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
   };
 
   const handleDelegateSubmit = async (payload: AcpDelegateSubmitPayload) => {
-    if (!activeThread) return;
+    if (!delegateModal) return;
+    // (The task stays in the dialog, which says so.)
+    if (delegateModal.vaultPath !== vaultPath) throw new Error(t('notebookNotOpen'));
     const res = await delegateAgentThread({
-      parentThreadId: activeThread.id,
+      parentThreadId: delegateModal.parent.id,
       ...(delegateModal.fromMessageId ? { fromMessageId: delegateModal.fromMessageId } : {}),
       targetAgentId: payload.targetAgentId,
       prompt: payload.prompt,
@@ -1852,7 +1857,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     if (trimmed.startsWith('/delegate') && activeThread) {
       const task = trimmed.slice('/delegate'.length).trim();
       setDraft('');
-      setDelegateModal({ open: true, initialPrompt: task });
+      setDelegateModal({ vaultPath, parent: activeThread, initialPrompt: task });
       return;
     }
     if (isActiveThreadBusy && !linkedThreadAcpSessionId) {
@@ -3851,7 +3856,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     isActiveThreadBusy,
     blocked:
       acpManagerOpen ||
-      delegateModal.open ||
+      delegateModal !== null ||
       mobileThreadsOpen ||
       branchPopoverOpen ||
       headerRenaming ||
@@ -4596,7 +4601,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                 data-testid="agents-delegate-btn"
                 aria-label={t('agentsDelegateTitle')}
                 title={t('agentsDelegateTitle')}
-                onClick={() => setDelegateModal({ open: true })}
+                onClick={() => setDelegateModal({ vaultPath, parent: activeThread })}
               >
                 <GitFork size={14} aria-hidden="true" />
                 <span>{t('agentsDelegateBtn')}</span>
@@ -4964,7 +4969,8 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                             data-testid={`msg-delegate-${msg.id}`}
                             onClick={() =>
                               setDelegateModal({
-                                open: true,
+                                vaultPath,
+                                parent: activeThread,
                                 fromMessageId: msg.id,
                               })
                             }
@@ -6221,17 +6227,17 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
         nativeTauri={nativeTauri}
       />
 
-      {activeThread ? (
+      {delegateModal ? (
         <AcpDelegateModal
-          open={delegateModal.open}
-          onClose={() => setDelegateModal({ open: false })}
-          parentThread={activeThread}
+          open
+          onClose={() => setDelegateModal(null)}
+          parentThread={delegateModal.parent}
           fromMessageId={delegateModal.fromMessageId}
           initialPrompt={delegateModal.initialPrompt}
           agents={acpAgents}
           defaultAgentId={undefined}
           branches={(codeWs.gitStatus.branches ?? []).map((b) => b.name)}
-          isCodeProject={!isNotesThread(activeThread) && !isScratchThread(activeThread)}
+          isCodeProject={!isNotesThread(delegateModal.parent) && !isScratchThread(delegateModal.parent)}
           onSubmit={handleDelegateSubmit}
         />
       ) : null}

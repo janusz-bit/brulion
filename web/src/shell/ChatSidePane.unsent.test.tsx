@@ -63,7 +63,7 @@ afterEach(async () => {
   cleanup();
   await stopDesktopAgents(desktop);
   desktop = null;
-  act(() => state().setChatSidePaneOpen(false));
+  act(() => useAppStore.setState({ chatSidePaneOpen: false, chatPaneThreadId: null }));
   clearAllSessionDrafts();
 });
 
@@ -101,6 +101,19 @@ describe('what is typed in the chat beside the page', () => {
     ]);
   });
 
+  it('is there in a new chat after another opening, and that is one until it has a thread', async () => {
+    const { accept } = await start([GARDEN]);
+    newChat();
+    type(TYPED);
+    fireEvent.keyDown(field(), { key: 'Escape' });
+    act(() => state().setChatSidePaneOpen(true));
+    expect(field()).toHaveValue(TYPED);
+    await send();
+    expect(sent(0).threadId).toBeUndefined();
+    await accept(0, 'thread-pane');
+    expect(state().chatPaneThreadId).toBe('thread-pane');
+  });
+
   it('is named once by a quit, also after the pane was closed', async () => {
     await start([GARDEN]);
     type(TYPED);
@@ -125,6 +138,15 @@ describe('what is typed in the chat beside the page', () => {
     expect(field()).toHaveValue('');
     act(() => useAppStore.setState({ lockStatus }));
     expect(field()).toHaveValue(TYPED);
+  });
+
+  it('leaves the thread that Agents shows beside it', async () => {
+    await start([GARDEN], { active: null });
+    render(<AgentsView />);
+    fireEvent.change(screen.getByTestId('chat-composer-input'), { target: { value: OTHER } });
+    newChat();
+    type(TYPED);
+    expect(screen.getByTestId('chat-composer-input')).toHaveValue(OTHER);
   });
 
   it('takes a dictated text once while Agents shows the same thread', async () => {
@@ -196,6 +218,16 @@ describe('a message sent from the chat beside the page', () => {
     act(() => useAppStore.setState({ activeAiStream: null }));
     await send();
     expect(sent(1)).toMatchObject({ threadId: 'thread-pane', prompt: OTHER });
+  });
+
+  it('leaves the pane with the thread that was opened in Agents meanwhile', async () => {
+    const { accept } = await start([GARDEN, HOUSE]);
+    type(TYPED);
+    await send();
+    select(HOUSE.id);
+    type(OTHER);
+    await accept(0, GARDEN.id);
+    expect(field()).toHaveValue(OTHER);
   });
 
   it('leaves the pane with a new chat that was begun meanwhile', async () => {

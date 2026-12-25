@@ -54,8 +54,8 @@ const sends = new Set<Promise<unknown>>();
 
 /**
  * A message is being sent to an agent, which may take as long as the agent needs to start or the
- * other computer to answer. Only a quit waits for it (`sendsOnTheirWay`): it needs neither the keys
- * nor a file, so a lock, a replace and another notebook go at once.
+ * other computer to answer. Only a quit waits for it (`sendsOnTheirWay`). A lock, a replace and
+ * another notebook go at once: one that cannot go on after that is refused, and back in its field.
  */
 export function sendOnItsWay(send: Promise<unknown>): void {
   sends.add(send);

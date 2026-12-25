@@ -314,6 +314,27 @@ describe('AcpDelegateModal', () => {
       expect(onClose).toHaveBeenCalledTimes(1);
     });
 
+    it('drops the question when the task is handed over after all, also when that fails', async () => {
+      const onSubmit = vi.fn(async () => {
+        throw new Error('Żółw odmawia');
+      });
+      open({ initialPrompt: TASK, onSubmit });
+      fireEvent.keyDown(input(), { key: 'Escape' });
+      fireEvent.keyDown(input(), { key: 'Enter', ctrlKey: true });
+      expect(question()).toBeNull();
+      expect(await screen.findByTestId('acp-delegate-error')).toHaveTextContent('Żółw odmawia');
+      expect(question()).toBeNull();
+      expect(screen.getByTestId('acp-delegate-submit-btn')).toBeEnabled();
+      expect(input()).toHaveValue(TASK);
+    });
+
+    it('keeps the focus of the question over the press beside it', () => {
+      open({ initialPrompt: TASK });
+      // (Not prevented, a press moves the focus to the page.)
+      const goesOn = fireEvent.mouseDown(screen.getByTestId('acp-delegate-modal').parentElement!);
+      expect(goesOn).toBe(false);
+    });
+
     it('waits for a task that is being handed over', async () => {
       let handedOver!: () => void;
       const onClose = open({

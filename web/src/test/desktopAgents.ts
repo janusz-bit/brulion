@@ -5,6 +5,7 @@ import { vi } from 'vitest';
 import {
   BrulionClient,
   createMockTransport,
+  type AcpAgentInfoDto,
   type AgentThread,
   type RemoteHostStateDto,
   type RpcTransport,
@@ -59,6 +60,8 @@ export interface DesktopAgents {
   hold: (cmd: string) => void;
   /** Those that wait, in the order they came. */
   held: Record<string, HeldCall[]>;
+  /** The threads the built-in AI's answers were written to. */
+  recorded: unknown[];
   /** The shell tells its window that something about a thread is another now. */
   tell: (threadId: string) => Promise<void>;
   /** The agent has taken the held send `n` for this thread. */
@@ -67,7 +70,7 @@ export interface DesktopAgents {
 
 /**
  * Starts the store over that shell. `provider`: of the built-in AI ('none': there is none), which
- * answers where no agent does (`agents: false`).
+ * answers where no agent does (`agents: false`). `installed`: the agents this computer has.
  */
 export async function startDesktopAgents(
   threads: AgentThread[],
@@ -76,12 +79,14 @@ export async function startDesktopAgents(
     agents = true,
     provider = 'none',
     devices = [] as RemoteHostStateDto[],
+    installed = [] as AcpAgentInfoDto[],
   } = {},
 ): Promise<DesktopAgents> {
   const list = [...threads];
   const held: Record<string, HeldCall[]> = {};
   const hold = (cmd: string) => void (held[cmd] ??= []);
   if (agents) hold('acp_thread_send');
+  const recorded: unknown[] = [];
   let nextId = 1;
   const answer = (cmd: string, args: Record<string, unknown> = {}): unknown => {
     const waiting = held[cmd];
@@ -91,6 +96,8 @@ export async function startDesktopAgents(
         return nextId++;
       case 'acp_thread_send':
         return { routed: false };
+      case 'acp_discover_agents':
+        return { agents: installed };
       case 'acp_remote_overview':
         return { devices };
       case 'ai_get_config':
@@ -125,6 +132,7 @@ export async function startDesktopAgents(
           if (at >= 0) list.splice(at, 1);
           return { deleted: at >= 0, threadId: params.threadId };
         case 'agents.recordTurn': {
+          recorded.push(params.threadId);
           const said = { id: `r${Date.now()}`, role: 'assistant' as const, timestamp: '10:02' };
           const thread = at >= 0 ? list[at]! : makeThread(String(params.threadId), 'Nowy wątek');
           const next = {
@@ -156,6 +164,7 @@ export async function startDesktopAgents(
     list,
     hold,
     held,
+    recorded,
     tell: (threadId) =>
       act(async () => {
         const event = { type: 'agent.status', threadId, state: 'idle', waitingCount: 0, runningCount: 0 };

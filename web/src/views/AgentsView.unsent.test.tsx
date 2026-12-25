@@ -36,6 +36,16 @@ const HOST: RemoteHostStateDto = {
   projects: [{ id: 'brulion', name: 'brulion', path: '/home/jan/brulion' }],
 };
 
+const CLAUDE = {
+  id: 'claude',
+  name: 'Claude Code',
+  command: 'claude-agent-acp',
+  args: [],
+  installed: true,
+  resolvedPath: '/usr/local/bin/claude-agent-acp',
+  protocol: 'acp',
+};
+
 const state = useAppStore.getState;
 let desktop: DesktopAgents | null = null;
 
@@ -132,6 +142,21 @@ describe('the thread that is written to stays open', () => {
     );
     await beat(20);
     expectHouse();
+  });
+
+  it('when it was open already behind the start field of a project', async () => {
+    const { list, accept } = await start([GARDEN]);
+    act(() => state().setActiveProjectFilter('Alfa'));
+    type(FIRST);
+    await send();
+    act(() => state().setActiveProjectFilter(null));
+    select(GARDEN.id);
+    type(HALF);
+    list.unshift(makeThread('acp-1', FIRST, { project: 'Alfa' }));
+    await accept(0, 'acp-1');
+    expect(state().agentThreads).toHaveLength(2);
+    expect(state().activeThreadId).toBe(GARDEN.id);
+    expect(field()).toHaveValue(HALF);
   });
 
   it('while a thread is started on another computer', async () => {
@@ -252,6 +277,70 @@ describe('a message the built-in AI is answering', () => {
     expect(unsavedDrafts()).toEqual([]);
     expect(sendsOnTheirWay()).toEqual([]);
     expect(await leaveWindow()).toBe(true);
+  });
+});
+
+describe('a message to the built-in AI whose notebook is left', () => {
+  it.each(['ai_get_config', 'ai_send_message_stream'])(
+    'writes nothing into the other one, and is back in its field (%s)',
+    async (cmd) => {
+      const { hold, recorded } = await start([GARDEN], { agents: false, provider: 'anthropic' });
+      const { vaultPath } = state();
+      hold(cmd);
+      type(FIRST);
+      await send();
+      await held(cmd);
+      act(() =>
+        useAppStore.setState({ vaultPath: '/home/jan/Drugi', agentThreads: [], activeThreadId: null }),
+      );
+      await act(async () =>
+        desktop!.held[cmd]![0]!.resolve(
+          cmd === 'ai_get_config' ? aiConfig('anthropic') : AI_ANSWER,
+        ),
+      );
+      await beat(20);
+      expect(recorded).toEqual([]);
+      expect(state().agentThreads).toEqual([]);
+      expect(unsavedDrafts()).toMatchObject([
+        { kind: 'prompt', vaultPath, threadId: GARDEN.id, name: GARDEN.title },
+      ]);
+    },
+  );
+});
+
+describe('a task being written in the dialog of “/delegate”', () => {
+  const task = () => screen.getByTestId<HTMLTextAreaElement>('acp-delegate-prompt-input');
+  const handOver = () => {
+    fireEvent.click(screen.getByTestId('acp-delegate-submit-btn'));
+    return beat();
+  };
+
+  it('stays, with the thread it is handed over from, when another one opens behind it', async () => {
+    const { hold, held: calls } = await start([GARDEN, HOUSE], { installed: [CLAUDE] });
+    hold('acp_thread_delegate');
+    type(`/delegate ${HALF}`);
+    await send();
+    fireEvent.change(task(), { target: { value: WHOLE } });
+    select(HOUSE.id);
+    expect(task()).toHaveValue(WHOLE);
+    await handOver();
+    await held('acp_thread_delegate');
+    expect(calls.acp_thread_delegate![0]!.args).toMatchObject({
+      parentThreadId: GARDEN.id,
+      prompt: WHOLE,
+    });
+  });
+
+  it('is not handed over in another notebook', async () => {
+    const { hold, held: calls } = await start([GARDEN], { installed: [CLAUDE] });
+    hold('acp_thread_delegate');
+    type(`/delegate ${HALF}`);
+    await send();
+    act(() => useAppStore.setState({ vaultPath: '/home/jan/Drugi', agentThreads: [] }));
+    await handOver();
+    expect(calls.acp_thread_delegate).toEqual([]);
+    expect(await screen.findByTestId('acp-delegate-error')).toBeInTheDocument();
+    expect(task()).toHaveValue(HALF);
   });
 });
 

@@ -144,7 +144,7 @@ export interface PromptToSend {
 export async function sendPrompt(message: PromptToSend): Promise<void> {
   const { place, text, name, project } = message;
   const { vaultPath: notebook } = place;
-  const { activeThreadId: openedAtSend } = useAppStore.getState();
+  const openedAtSend = useAppStore.getState();
   const ahead = getOutgoingLine(place);
   // (Its thread is only being made: the text waits in the composer.)
   if (ahead && place.of === 'start') return;

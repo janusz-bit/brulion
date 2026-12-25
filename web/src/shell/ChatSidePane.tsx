@@ -48,6 +48,8 @@ export function ChatSidePane({ compact = false }: { compact?: boolean }) {
   const threads = useAppStore((s) => s.agentThreads);
   const activeThreadId = useAppStore((s) => s.activeThreadId);
   const vaultPath = useAppStore((s) => s.vaultPath);
+  const paneThreadId = useAppStore((s) => s.chatPaneThreadId);
+  const setPaneThreadId = useAppStore((s) => s.setChatPaneThreadId);
   const activeAiStream = useAppStore((s) => s.activeAiStream);
   const aiConfig = useAppStore((s) => s.aiConfig);
   const aiConfigLoading = useAppStore((s) => s.aiConfigLoading);
@@ -68,8 +70,6 @@ export function ChatSidePane({ compact = false }: { compact?: boolean }) {
 
   const [paneWidth, setPaneWidth] = useState(380);
   const [dragging, setDragging] = useState(false);
-  /** The thread chosen in the pane: none (`null`: the one open in Agents) or a new one (''). */
-  const [paneThreadId, setPaneThreadId] = useState<string | null>(null);
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const logRef = useRef<HTMLDivElement | null>(null);
@@ -187,8 +187,10 @@ export function ChatSidePane({ compact = false }: { compact?: boolean }) {
           ...(isBehind ? { deliveryMode: 'queue' } : {}),
           onThread: (id) => {
             sent.onThread?.(id);
-            // (Unless another was chosen in the pane since.)
-            setPaneThreadId((now) => (now === paneThreadId ? id : now));
+            // A new chat is that thread now, unless another was chosen in the pane since. (One that
+            // follows Agents goes on following.)
+            const { chatPaneThreadId: now } = useAppStore.getState();
+            if (now !== null && now === paneThreadId) setPaneThreadId(id);
           },
         }),
     });
