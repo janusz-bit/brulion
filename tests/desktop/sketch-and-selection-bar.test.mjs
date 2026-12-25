@@ -233,6 +233,7 @@ const BOARDS = {
     canvas: 'drawing-svg-canvas',
     one: '1 elem.',
     save: 'drawing-save-btn',
+    saveStays: true,
     async open(app) {
       await app.control.call('command', { id: 'open-drawing' });
       await app.waitFor({ objectName: 'drawing-svg-canvas' });
@@ -288,9 +289,9 @@ for (const size of ['1200x800', '1028x749', '1024x656', '412x915', '360x800']) {
         await assertBarIsFree(app, board.canvas, shape, place);
       }
       // And with a message on the canvas, or over it. (CI's Mac and Windows give a phone's window less
-      // of a height: "Save" is then under the bottom bar, or has scrolled the canvas away.)
+      // of a height: the sketch's "Save" is then under the bottom bar. The drawing board's stays.)
       const { width, height } = (await app.state()).window;
-      if (width > 412 || height >= Number(size.split('x')[1])) {
+      if (board.saveStays || width > 412 || height >= Number(size.split('x')[1])) {
         await app.click({ objectName: board.save });
         await app.waitFor({ type: 'status', text: 'Zapisano rysunek' });
         await assertBarIsFree(app, board.canvas, shape, 'with a message');
