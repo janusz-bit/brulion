@@ -30,6 +30,10 @@ const COVERED: &[(&str, &str)] = &[
         "src-tauri/src/remote_threads.rs",
         include_str!("../../../../src-tauri/src/remote_threads.rs"),
     ),
+    (
+        "src-tauri/src/send_failure.rs",
+        include_str!("../../../../src-tauri/src/send_failure.rs"),
+    ),
 ];
 
 const POLISH_LETTERS: &str = "ąćęłńóśźżĄĆĘŁŃÓŚŹŻ";

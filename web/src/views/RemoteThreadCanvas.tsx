@@ -86,6 +86,8 @@ import { enterSends } from '@/shell/composerEnter';
 import {
   getPromptDraft,
   isPromptOnItsWay,
+  messageIdFor,
+  messageTaken,
   movePromptDraft,
   setPromptOnItsWay,
   type PromptPlace,
@@ -1407,6 +1409,7 @@ export function RemoteThreadCanvas({
         deviceId: host.deviceId,
         path,
         text,
+        id: messageIdFor(promptPlace, text, sentPictures),
         ...(mode ? { mode } : {}),
         ...(sentPictures.length > 0
           ? { pictures: sentPictures.map((p) => ({ name: p.name, data: p.data })) }
@@ -1414,6 +1417,7 @@ export function RemoteThreadCanvas({
       });
       // Only what was sent leaves its composer, also one left meanwhile: what was typed or
       // attached since stays.
+      messageTaken(promptPlace);
       setDraft((current) => textAfterSend(current, sentDraft));
       const sentIds = new Set(sentPictures.map((p) => p.id));
       setPictures((list) => list.filter((p) => !sentIds.has(p.id)));
@@ -2792,6 +2796,8 @@ export function RemoteNewThreadComposer({
       const res = await acpRemoteThreadStart({
         deviceId: host.deviceId,
         text: trimmed,
+        // (Another choice makes another thread, in the same words too.)
+        id: messageIdFor(startPlace, trimmed, [], [project, partner, envMode, baseBranch].join('\n')),
         ...(project ? { project } : {}),
         ...(partner ? { partner } : {}),
         ...(project && envMode === 'worktree' ? { createWorktree: true } : {}),
@@ -2801,6 +2807,7 @@ export function RemoteNewThreadComposer({
         throw new Error(res.message || 'Failed to start remote thread');
       }
       // The new thread has the text now; what was typed since follows it there.
+      messageTaken(startPlace);
       setPrompt((current) => textAfterSend(current, sent));
       movePromptDraft(
         startPlace,

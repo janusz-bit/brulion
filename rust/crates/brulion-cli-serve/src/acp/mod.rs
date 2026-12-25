@@ -11,6 +11,7 @@ pub mod host;
 pub mod terminals;
 pub mod trust;
 pub mod usage;
+pub mod worktree_asks;
 
 /// Builds a JSON error response matching `brulion::cli::apiError`:
 /// `{"error": {"code": <code>, "message": <message>}}`.

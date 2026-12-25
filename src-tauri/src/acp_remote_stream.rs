@@ -10,12 +10,16 @@
 #![forbid(unsafe_code)]
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use brulion_acp::remote::{End, RemoteStream, StreamEvent, normalize_remote_base};
+use brulion_acp::remote::{
+    End, REPLACED_STREAM, RemoteErrorKind, RemoteStream, RemoteTurn, StreamEvent,
+    cancel_remote_turn, fetch_remote_turn, normalize_remote_base,
+};
 use brulion_acp::{APP_FEATURE, CODE_FEATURE, SCRATCH_FEATURE};
 use brulion_host::{
     Clock, Header, Http, HttpCallback, HttpError, HttpRequest, HttpResponse, HttpResult, RequestId,
@@ -23,11 +27,14 @@ use brulion_host::{
 use brulion_tr::tr;
 use tauri_plugin_http::reqwest;
 
-use crate::acp_agents::build_no_redirect_http_client;
-
 /// How long a message may wait for the computer to take it, with no word from there, until it is
 /// given back to the user.
 pub(crate) const UNSENT_LIMIT_MS: u64 = 60_000;
+/// So many times longer while the computer answers and only its agent says nothing yet: one started
+/// for the first time may have to be downloaded there (`npx`).
+const AGENT_START_FACTOR: u64 = 4;
+/// So many times longer at most, however much the agent says without taking the message.
+const WAIT_IN_ALL_FACTOR: u64 = 15;
 /// The waits between tries after a failure: a network that is back is found within seconds.
 const RETRY_DELAYS_MS: [i32; 12] = [
     500, 1000, 2000, 5000, 5000, 5000, 5000, 5000, 5000, 5000, 5000, 15_000,
@@ -51,6 +58,8 @@ pub(crate) struct RemoteAgentTarget {
 pub(crate) struct HttpAnswer {
     id: u64,
     result: HttpResult,
+    /// The request may have reached the computer: false when no connection was made.
+    has_left: bool,
 }
 
 pub(crate) type AnswerSink = Arc<dyn Fn(HttpAnswer) + Send + Sync>;
@@ -59,8 +68,14 @@ pub(crate) type AnswerSink = Arc<dyn Fn(HttpAnswer) + Send + Sync>;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum LinkFailure {
     /// The message waited for [`UNSENT_LIMIT_MS`]; `reached`: the computer answers, its agent says
-    /// nothing.
+    /// nothing ([`AGENT_START_FACTOR`]).
     Unsent { reached: bool },
+    /// The computer may have the message: the connection was lost before it said so.
+    Doubtful,
+    /// The computer has the message; how its turn went is not to be learned.
+    AnswerLost,
+    /// The user stopped the turn before its message left this device.
+    Stopped,
     Ended {
         why: End,
         detail: String,
@@ -69,10 +84,32 @@ pub(crate) enum LinkFailure {
 }
 
 impl LinkFailure {
+    pub(crate) fn connection_lost() -> Self {
+        LinkFailure::Ended {
+            why: End::Unreachable,
+            detail: String::new(),
+            code: String::new(),
+        }
+    }
+
     /// For the user, in their language; never the token or an address.
     pub(crate) fn text(&self, target: &RemoteAgentTarget) -> String {
         let device = || target.device_name.clone();
         match self {
+            LinkFailure::Doubtful => tr!(
+                "brulion::acp_remote_stream",
+                "The connection to “%1” was lost. It may have the message already.",
+                device()
+            ),
+            LinkFailure::AnswerLost => tr!(
+                "brulion::acp_remote_stream",
+                "“%1” has the message, but the answer did not come back.",
+                device()
+            ),
+            LinkFailure::Stopped => tr!(
+                "brulion::acp_remote_stream",
+                "Stopped. The message was not sent."
+            ),
             LinkFailure::Unsent { reached: false } => tr!(
                 "brulion::acp_remote_stream",
                 "Could not reach “%1”. The message was not sent.",
@@ -119,13 +156,18 @@ impl LinkFailure {
                     "brulion::acp_remote_stream",
                     "“%1” refused the message: %2",
                     device(),
-                    detail.clone()
+                    short(detail)
+                ),
+                (End::AgentEnded, _) if detail == REPLACED_STREAM => tr!(
+                    "brulion::acp_remote_stream",
+                    "Another thread started the agent on “%1” again.",
+                    device()
                 ),
                 (End::AgentEnded, _) if !detail.is_empty() => tr!(
                     "brulion::acp_remote_stream",
                     "The agent on “%1” ended: %2",
                     device(),
-                    detail.clone()
+                    short(detail)
                 ),
                 _ => tr!(
                     "brulion::acp_remote_stream",
@@ -137,17 +179,55 @@ impl LinkFailure {
     }
 }
 
+/// What a computer says is shown and saved: a line of it, however much it sends.
+fn short(detail: &str) -> String {
+    const MOST_CHARS: usize = 300;
+    let line = detail.lines().find(|l| !l.trim().is_empty());
+    let line = line.unwrap_or_default().trim();
+    let mut out: String = line.chars().take(MOST_CHARS).collect();
+    if out.len() < line.len() {
+        out.push('…');
+    }
+    out
+}
+
+/// Numbers the requests of all links: a late answer of one that is over is no answer of the next.
+static LAST_REQUEST: AtomicU64 = AtomicU64::new(0);
+
 /// The app's HTTP client as the stream asks for it. It follows no redirect: every request carries
 /// the device's token.
 struct SessionHttp {
     client: reqwest::Client,
     answers: AnswerSink,
-    next_id: Cell<u64>,
     waiting: RefCell<HashMap<u64, HttpCallback>>,
+    /// The batches of lines on their way.
+    sends: RefCell<HashSet<u64>>,
 }
 
-async fn run_request(client: reqwest::Client, request: HttpRequest) -> HttpResult {
-    let failed = |e: reqwest::Error| {
+/// Every request makes a connection of its own: one kept from before may be dead by now, and a
+/// message lost with it would look like one that may have arrived.
+fn new_client() -> Result<reqwest::Client, String> {
+    reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(60))
+        .pool_max_idle_per_host(0)
+        .build()
+        .map_err(|e| format!("Cannot build HTTP client for remote ACP: {e}"))
+}
+
+fn is_send(request: &HttpRequest) -> bool {
+    request.method == "POST" && request.url.ends_with("/send")
+}
+
+async fn run_request(
+    client: reqwest::Client,
+    request: HttpRequest,
+    has_left: &mut bool,
+) -> HttpResult {
+    *has_left = true;
+    let mut failed = |e: reqwest::Error| {
+        *has_left = !e.is_connect();
         if e.is_timeout() {
             HttpError::Timeout
         } else {
@@ -163,10 +243,10 @@ async fn run_request(client: reqwest::Client, request: HttpRequest) -> HttpResul
     if request.timeout_ms > 0 {
         builder = builder.timeout(Duration::from_millis(u64::from(request.timeout_ms)));
     }
-    let mut response = builder.send().await.map_err(failed)?;
+    let mut response = builder.send().await.map_err(&mut failed)?;
     let status = response.status().as_u16();
     let mut body = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(failed)? {
+    while let Some(chunk) = response.chunk().await.map_err(&mut failed)? {
         if body.len() + chunk.len() > MAX_ANSWER_BYTES {
             return Err(HttpError::Network("the answer is too large".to_owned()));
         }
@@ -181,13 +261,20 @@ async fn run_request(client: reqwest::Client, request: HttpRequest) -> HttpResul
 
 impl Http for SessionHttp {
     fn send(&self, request: HttpRequest, done: HttpCallback) -> RequestId {
-        let id = self.next_id.get();
-        self.next_id.set(id + 1);
+        let id = LAST_REQUEST.fetch_add(1, Ordering::Relaxed) + 1;
+        if is_send(&request) {
+            self.sends.borrow_mut().insert(id);
+        }
         self.waiting.borrow_mut().insert(id, done);
         let (client, answers) = (self.client.clone(), Arc::clone(&self.answers));
         tauri::async_runtime::spawn(async move {
-            let result = run_request(client, request).await;
-            answers(HttpAnswer { id, result });
+            let mut has_left = false;
+            let result = run_request(client, request, &mut has_left).await;
+            answers(HttpAnswer {
+                id,
+                result,
+                has_left,
+            });
         });
         RequestId(id)
     }
@@ -204,6 +291,8 @@ impl Http for SessionHttp {
 struct Waiting {
     /// Since when nothing came from the computer.
     since: u64,
+    /// Since when it waits at all.
+    from: u64,
     /// Its number among the lines sent; none while the session it goes to is being made.
     line: Option<i64>,
 }
@@ -212,6 +301,9 @@ pub(crate) struct RemoteLink {
     target: RemoteAgentTarget,
     http: Rc<SessionHttp>,
     stream: RemoteStream,
+    /// The computer may have the lines before this one without this side hearing so: an answer to a
+    /// batch got lost.
+    doubtful_before: Cell<i64>,
     clock: Arc<dyn Clock + Send + Sync>,
     waiting: Cell<Option<Waiting>>,
 }
@@ -225,10 +317,10 @@ impl RemoteLink {
     ) -> Result<Self, String> {
         // (A request brings its own time limit.)
         let http = Rc::new(SessionHttp {
-            client: build_no_redirect_http_client(10, 60)?,
+            client: new_client()?,
             answers,
-            next_id: Cell::new(1),
             waiting: RefCell::new(HashMap::new()),
+            sends: RefCell::new(HashSet::new()),
         });
         let stream = RemoteStream::new(
             Rc::clone(&http) as Rc<dyn Http>,
@@ -244,6 +336,7 @@ impl RemoteLink {
             target,
             http,
             stream,
+            doubtful_before: Cell::new(0),
             clock,
             waiting: Cell::new(None),
         })
@@ -273,6 +366,7 @@ impl RemoteLink {
     pub(crate) fn expect_prompt(&self) {
         self.waiting.set(Some(Waiting {
             since: self.clock.monotonic_ms(),
+            from: self.clock.monotonic_ms(),
             line: None,
         }));
     }
@@ -280,6 +374,21 @@ impl RemoteLink {
     /// Its turn was stopped or is over: nobody waits for it any more.
     pub(crate) fn forget_prompt(&self) {
         self.waiting.set(None);
+    }
+
+    /// Nothing goes through the stream any more.
+    pub(crate) fn is_ended(&self) -> bool {
+        self.stream.is_ended()
+    }
+
+    /// What the computer says against the message, as the user is told.
+    pub(crate) fn refusal_text(&self, detail: &str) -> String {
+        let refused = LinkFailure::Ended {
+            why: End::Refused,
+            detail: detail.to_owned(),
+            code: String::new(),
+        };
+        refused.text(&self.target)
     }
 
     /// The computer does not have the message yet.
@@ -300,7 +409,77 @@ impl RemoteLink {
         is_taken
     }
 
+    /// The line of the message that is waited for; none: it was not written yet.
+    pub(crate) fn prompt_line(&self) -> Option<i64> {
+        self.waiting.get().and_then(|waiting| waiting.line)
+    }
+
+    /// The computer said that it has this line.
+    pub(crate) fn has_taken(&self, line: i64) -> bool {
+        self.stream.taken() > line
+    }
+
+    /// The computer may have the message without having said so.
+    pub(crate) fn is_doubtful(&self) -> bool {
+        self.prompt_line()
+            .is_some_and(|line| self.is_line_doubtful(line))
+    }
+
+    /// As [`Self::is_doubtful`], for this line.
+    pub(crate) fn is_line_doubtful(&self, line: i64) -> bool {
+        line < self.doubtful_before.get() && !self.has_taken(line)
+    }
+
+    /// As [`Self::is_doubtful`], or the message is on its way in this moment.
+    pub(crate) fn may_have_arrived(&self) -> bool {
+        let is_sending = !self.http.sends.borrow().is_empty();
+        self.is_doubtful()
+            || self
+                .prompt_line()
+                .is_some_and(|line| is_sending && line < self.stream.posted())
+    }
+
+    /// Asks the computer for the last turn of the agent's session `session`, `wait` seconds for its
+    /// end; `None`: it knows of none. Also when the stream is over.
+    pub(crate) fn ask_turn(
+        &self,
+        session: &str,
+        wait: i32,
+        done: impl FnOnce(Result<Option<RemoteTurn>, ()>) + 'static,
+    ) {
+        let base = normalize_remote_base(&self.target.base_url);
+        fetch_remote_turn(
+            &*self.http,
+            &base,
+            self.target.token.trim(),
+            session,
+            wait,
+            Box::new(move |turn, error| {
+                done(match error.kind {
+                    RemoteErrorKind::None => Ok(Some(turn)),
+                    RemoteErrorKind::Refused if error.status == 404 => Ok(None),
+                    _ => Err(()),
+                });
+            }),
+        );
+    }
+
+    pub(crate) fn cancel_turn(&self, session: &str) {
+        let base = normalize_remote_base(&self.target.base_url);
+        cancel_remote_turn(&*self.http, &base, self.target.token.trim(), session);
+    }
+
     pub(crate) fn answered(&self, answer: HttpAnswer) {
+        if self.http.sends.borrow_mut().remove(&answer.id) {
+            let is_lost = match &answer.result {
+                Ok(response) => response.status >= 500,
+                Err(_) => answer.has_left,
+            };
+            if is_lost {
+                // (One batch is on its way at a time.)
+                self.doubtful_before.set(self.stream.posted());
+            }
+        }
         let done = self.http.waiting.borrow_mut().remove(&answer.id);
         if let Some(done) = done {
             done(answer.result);
@@ -326,10 +505,17 @@ impl RemoteLink {
     pub(crate) fn overdue(&self) -> Option<LinkFailure> {
         let waiting = self.waiting.get()?;
         let waited = self.clock.monotonic_ms().saturating_sub(waiting.since);
-        (waited >= self.target.unsent_limit_ms).then(|| LinkFailure::Unsent {
-            // (All sent so far has arrived: it is the agent that does not answer.)
-            reached: self.stream.is_started() && self.stream.taken() == self.stream.written(),
-        })
+        // (All sent so far has arrived: it is the agent that does not answer.)
+        let reached = self.stream.is_started() && self.stream.taken() == self.stream.written();
+        let factor = if reached { AGENT_START_FACTOR } else { 1 };
+        if !self.http.sends.borrow().is_empty() && waited < self.target.unsent_limit_ms * 2 {
+            // (Its last try tells within its own time limit whether it left this device.)
+            return None;
+        }
+        let in_all = self.clock.monotonic_ms().saturating_sub(waiting.from);
+        let is_over = waited >= self.target.unsent_limit_ms * factor
+            || in_all >= self.target.unsent_limit_ms * WAIT_IN_ALL_FACTOR;
+        is_over.then_some(LinkFailure::Unsent { reached })
     }
 
     /// How long the session's thread may sleep, `most` milliseconds at most.

@@ -216,6 +216,8 @@ export interface AgentsRecordTurnParams {
   threadId?: string;
   title?: string;
   userMessage?: string;
+  /** The user's message with this id leaves the thread: it was not sent, and is in its field again. */
+  withdrawMessageId?: string;
   workLog?: string;
   worktreePath?: string;
 }

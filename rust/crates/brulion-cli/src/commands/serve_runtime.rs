@@ -34,6 +34,7 @@ use brulion_cli_serve::acp::host::{
     AcpHost, AgentProcess, AgentSpawner, CommandProcess, CommandSpawner, GitBackend, GitBranchList,
     GitChangesReport, GitCommitRequest, GitFileChange, GitFileTexts, GitFileTextsRequest, GitOp,
     GitOutcome, GitPullRequest, GitRepoInfo, GitRestoreReport, GitStatusReport, GitWorktreeList,
+    program_file_name,
 };
 use brulion_cli_serve::acp::terminals::{PtyFactory, PtyProcess};
 use brulion_cli_serve::acp::trust::LocalApiWhois;
@@ -507,7 +508,8 @@ impl AgentSpawner for StdAgentSpawner {
         }
         let mut child = cmd
             .spawn()
-            .map_err(|e| format!("cannot start {program}: {e}"))?;
+            // The device and the log hear this: no folder of this computer.
+            .map_err(|e| format!("cannot start {}: {e}", program_file_name(program)))?;
         let stdin = child.stdin.take();
         let stdout = child.stdout.take();
         let stderr = child.stderr.take();

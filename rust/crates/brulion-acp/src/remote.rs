@@ -128,7 +128,7 @@ pub struct RemoteAgent {
     pub id: String,
     /// As the chat shows it ("Claude Code").
     pub name: String,
-    /// What the host runs (for a sign-in in a terminal there).
+    /// The file name of the program the host runs; an older host gives the whole command.
     pub command: String,
 }
 
@@ -613,6 +613,9 @@ pub fn answer_remote_question(
 
 // ---- RemoteStream ---------------------------------------------------------------------------------------
 
+/// What a host says of a stream it ended as the device opened another one for the same agent.
+pub const REPLACED_STREAM: &str = "replaced by a new stream of the device";
+
 /// Why a stream ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum End {
@@ -666,6 +669,8 @@ struct StreamState {
     queue: VecDeque<Vec<u8>>,
     /// Lines the host confirmed (the `from` of the next batch).
     sent: i64,
+    /// The end of the last batch that was sent, whether the host confirmed it or not.
+    posted: i64,
     sending: bool,
     /// A flush waits for the host's timer.
     flush_due: bool,
@@ -861,6 +866,7 @@ fn flush(core: &Rc<StreamCore>) {
                 _ => Value::from(from_utf8(line)),
             });
         }
+        st.posted = st.sent + messages.len() as i64;
         let body = obj([
             ("from", st.sent.into()),
             ("messages", Value::Array(messages)),
@@ -986,6 +992,7 @@ impl RemoteStream {
                     opening: false,
                     queue: VecDeque::new(),
                     sent: 0,
+                    posted: 0,
                     sending: false,
                     flush_due: false,
                     after: 0,
@@ -1054,6 +1061,11 @@ impl RemoteStream {
     pub fn written(&self) -> i64 {
         let st = self.core.state_mut();
         st.sent + st.queue.len() as i64
+    }
+
+    /// How many of them were sent to the host, which may not have said that it has them.
+    pub fn posted(&self) -> i64 {
+        self.core.state_mut().posted
     }
 
     /// How many of them the host said it has: those with a smaller number arrived.

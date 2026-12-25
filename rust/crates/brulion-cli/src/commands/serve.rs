@@ -21,8 +21,8 @@ use brulion_cli_serve::acp::agent::{
 use brulion_cli_serve::acp::host::{
     AcpCommandOutput, AcpHost, AcpHostOptions, DEFAULT_PORT as ACP_DEFAULT_PORT,
     HostTransportAction, PairTrustChecker, PairTrustOp, STATE_FILE_NAME, SyncHook, SyncTicket,
-    acp_clients, acp_grant, acp_pair, acp_revoke, agents_from_args, format_cannot_listen,
-    host_started_envelope, parse_host_listen,
+    acp_clients, acp_grant, acp_pair, acp_revoke, format_cannot_listen, host_started_envelope,
+    load_host_agents, parse_host_agents, parse_host_listen,
 };
 use brulion_cli_serve::acp::trust::{TailnetTrust, TailnetTrustOptions, WhoisLookup};
 use brulion_cli_serve::acp::usage::{AcpUsageRequest, run_acp_usage};
@@ -1237,8 +1237,21 @@ pub(crate) fn serve_acp_host(
     }
 
     let std_state_fs = StdStateFs::new();
-    let agents = match agents_from_args(args, &std_state_fs) {
-        Ok(list) => list,
+    let agents_raw = args.value("agents").to_qstring();
+    if !agents_raw.trim().is_empty() {
+        let expanded = ctx.expand_home(agents_raw.trim());
+        options.agents_file = clean_path(&ctx.absolute_file_path(&expanded));
+    }
+    // Read here for the refusal of a bad agent; the server reads the file again as it changes.
+    let loaded = parse_host_agents(&args.value("agent").to_qstring()).and_then(|inline| {
+        let all = load_host_agents(&options.agents_file, &inline, &std_state_fs)?;
+        Ok((inline, all))
+    });
+    let agents = match loaded {
+        Ok((inline, all)) => {
+            options.agents = inline;
+            all
+        }
         Err(msg) => {
             return fail_run(
                 ctx,
@@ -1248,8 +1261,6 @@ pub(crate) fn serve_acp_host(
             );
         }
     };
-    options.agents = agents;
-
     let state_file = match host_state_file(ctx, args) {
         Ok(f) => f,
         Err(err) => return fail_run(ctx, command, err, streams),
@@ -1338,7 +1349,7 @@ pub(crate) fn serve_acp_host(
     }
 
     let has_app_link = !options.app_socket.is_empty() && !options.app_token.is_empty();
-    if options.agents.is_empty() && !has_app_link {
+    if agents.is_empty() && !has_app_link {
         return fail_run(
             ctx,
             command,
@@ -1509,7 +1520,6 @@ pub(crate) fn serve_acp_host(
 
     let listen_address = options.address.clone();
     let loopback_only = options.address.is_loopback();
-    let agents_for_envelope = options.agents.clone();
     let tools_enabled = options.tools;
     let app_socket_path = options.app_socket.clone();
     let app_chats_enabled = !app_socket_path.is_empty();
@@ -1598,7 +1608,7 @@ pub(crate) fn serve_acp_host(
         &vault_root,
         &host,
         &listen_address,
-        &agents_for_envelope,
+        &agents,
         tools_enabled,
         app_chats_enabled,
         sync_enabled,

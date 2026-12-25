@@ -17,13 +17,14 @@ use brulion_cli_serve::acp::host::{
     GitFileTextsRequest, GitOp, GitOutcome, GitPullRequest, GitRepoInfo, GitRestoreReport,
     GitStatusReport, GitTicket, GitWorktreeList, HostAgent, HostState, HostStateStore,
     HostTransportAction, HostTurnState, SyncHook, SyncTicket, acp_clients, acp_grant, acp_pair,
-    acp_revoke, agents_from_args, code_file_path_with, format_cannot_listen, format_pairing_code,
-    host_started_envelope, keep_last, new_device_token, new_pairing_code, pairing_link,
-    parse_host_agent, parse_host_listen, rewrite_for_agent, secret_hash, served_here,
-    split_command, terminal_qr_code, text_lines, tools_server,
+    acp_revoke, code_file_path_with, command_program_name, format_cannot_listen,
+    format_pairing_code, host_started_envelope, keep_last, load_host_agents, new_device_token,
+    new_pairing_code, pairing_link, parse_host_agent, parse_host_agents, parse_host_listen,
+    rewrite_for_agent, secret_hash, served_here, split_command, terminal_qr_code, text_lines,
+    tools_server,
 };
 use brulion_cli_serve::acp::terminals::{PtyFactory, PtyProcess};
-use brulion_cli_serve::host::{ClockHandle, FsHandle, MemStateFs};
+use brulion_cli_serve::host::{ClockHandle, FsHandle, MemStateFs, StateFs};
 use brulion_cli_serve::http::ConnId;
 use brulion_gitcli::{Branch, BranchStatus, Change, ForkTarget, Status, Worktree};
 use brulion_host::{Clock, testing::FixedClock};
@@ -343,6 +344,7 @@ struct FakeGitState {
     prs: Vec<GitPullRequest>,
     restores: Vec<String>,
     pending_checkpoint_ticket: Option<GitTicket>,
+    pending_worktree_ticket: Option<GitTicket>,
     checkpoints_taken: Vec<String>,
 }
 
@@ -378,6 +380,9 @@ impl GitBackend for FakeGitBackend {
             branch: branch.to_owned(),
             ..Worktree::default()
         });
+        if let Some(ticket) = self.state.borrow().pending_worktree_ticket {
+            return GitOp::Pending(ticket);
+        }
         GitOp::Ready(GitOutcome {
             ok: true,
             message: "worktree created".to_owned(),
@@ -548,7 +553,7 @@ impl HostHarness {
         if options.state_file.is_empty() {
             options.state_file = "/state/acp-remote.json".to_owned();
         }
-        if options.agents.is_empty() {
+        if options.agents.is_empty() && options.agents_file.is_empty() {
             options.agents.push(HostAgent {
                 id: "fake".to_owned(),
                 name: "Fake".to_owned(),
@@ -756,12 +761,10 @@ fn agents_parsing_rewriting_and_helpers() {
         vec!["/usr/bin/a", "two words", r#"a"b"#, "plain"]
     );
 
-    let mut args = Object::new();
-    args.insert("agent", "codex");
-    let mem = MemStateFs::new();
-    let list = agents_from_args(&args, &mem).expect("agents_from_args");
-    assert_eq!(list.len(), 1);
+    let list = parse_host_agents("codex; moj=/usr/bin/a;").expect("parse_host_agents");
+    assert_eq!(list.len(), 2);
     assert_eq!(list[0].id, "codex");
+    assert_eq!(list[1].command, "/usr/bin/a");
 
     // tools_server + rewrite_for_agent + served_here.
     let srv = tools_server("/usr/bin/brulion-cli", "/vault");
@@ -815,6 +818,231 @@ fn agents_parsing_rewriting_and_helpers() {
     let (all, not_trunc) = keep_last(b"abc", 5);
     assert!(!not_trunc);
     assert_eq!(all, b"abc");
+}
+
+fn agents_json(entries: &[(&str, &str, &str)]) -> Vec<u8> {
+    let list = entries
+        .iter()
+        .map(|(id, name, command)| {
+            let mut o = Object::new();
+            o.insert("id", *id);
+            o.insert("name", *name);
+            o.insert("command", *command);
+            Value::Object(o)
+        })
+        .collect();
+    to_json(&Value::Array(list), JsonFormat::Compact).into_bytes()
+}
+
+const AGENTS_FILE: &str = "/state/agents.json";
+
+#[test]
+fn agents_file_takes_every_field_as_it_is() {
+    let mut mem = MemStateFs::new();
+    let long_id = "a".repeat(64);
+    mem.insert_file(
+        AGENTS_FILE,
+        agents_json(&[
+            ("moj", "a=b: żółw", "/usr/bin/a --x=y:z"),
+            ("claude", "", "/opt/claude-agent-acp"),
+            ("codex", "", ""),
+            (&long_id, "", "/usr/bin/b"),
+        ]),
+    );
+    let inline = parse_host_agents("inny=/usr/bin/c").expect("inline");
+    let agents = load_host_agents(AGENTS_FILE, &inline, &mem).expect("load");
+    let fields: Vec<(&str, &str, &str)> = agents
+        .iter()
+        .map(|a| (a.id.as_str(), a.name.as_str(), a.command.as_str()))
+        .collect();
+    assert_eq!(
+        fields,
+        vec![
+            ("moj", "a=b: żółw", "/usr/bin/a --x=y:z"),
+            ("claude", "Claude Code", "/opt/claude-agent-acp"),
+            ("codex", "Codex", "npx -y @agentclientprotocol/codex-acp"),
+            (long_id.as_str(), long_id.as_str(), "/usr/bin/b"),
+            ("inny", "inny", "/usr/bin/c"),
+        ]
+    );
+
+    // The same id twice, and entries that are none; no error tells what a command holds.
+    let twice = parse_host_agents("moj=/usr/bin/c").expect("inline");
+    assert!(load_host_agents(AGENTS_FILE, &twice, &mem).is_err());
+    let too_long = "a".repeat(65);
+    for (id, command) in [
+        ("bad id", "/usr/bin/a --key s3cret"),
+        ("moj=x", "/usr/bin/a --key s3cret"),
+        (too_long.as_str(), "/usr/bin/a --key s3cret"),
+        ("nieznany", ""),
+    ] {
+        mem.insert_file(AGENTS_FILE, agents_json(&[(id, "", command)]));
+        let err = load_host_agents(AGENTS_FILE, &[], &mem).expect_err(id);
+        assert!(err.contains("entry 1") && !err.contains("s3cret"), "{err}");
+    }
+    let err = parse_host_agent("bad id=/usr/bin/a --key s3cret").unwrap_err();
+    assert!(!err.contains("s3cret"), "{err}");
+}
+
+#[test]
+fn a_command_is_told_as_its_program_only() {
+    for (command, name) in [
+        ("/opt/my tools/agent --key s3cret", "my"),
+        ("\"/opt/my tools/agent\" --key s3cret", "agent"),
+        ("C:\\Tools\\agent.exe --key s3cret", "agent.exe"),
+        ("npx -y pkg", "npx"),
+        ("", ""),
+    ] {
+        assert_eq!(command_program_name(command), name);
+    }
+}
+
+/// The ids and commands `GET info` gives.
+fn offered(h: &mut HostHarness, token: &str) -> Vec<(String, String)> {
+    let info = h.json_req("GET", "/acp/v1/info", Some(token), None);
+    assert_eq!(info.status, 200);
+    info.json()
+        .value("agents")
+        .items()
+        .iter()
+        .map(|a| (a.get("id").to_qstring(), a.get("command").to_qstring()))
+        .collect()
+}
+
+fn pairs(list: &[(&str, &str)]) -> Vec<(String, String)> {
+    list.iter()
+        .map(|(a, b)| ((*a).to_owned(), (*b).to_owned()))
+        .collect()
+}
+
+#[test]
+fn agents_file_is_read_again_while_the_server_runs() {
+    let mut h = HostHarness::new(AcpHostOptions {
+        agents: parse_host_agents("staly=/bin/staly").expect("inline"),
+        agents_file: AGENTS_FILE.to_owned(),
+        ..AcpHostOptions::default()
+    });
+    let log: Rc<RefCell<Vec<String>>> = Rc::default();
+    let sink = log.clone();
+    h.host.set_log(Box::new(move |line| {
+        sink.borrow_mut().push(line.to_owned())
+    }));
+    h.mem.borrow_mut().insert_file(
+        AGENTS_FILE,
+        agents_json(&[("moj", "Mój", "/opt/bin/moj --key s3cret")]),
+    );
+    h.start();
+    let (token, _) = h.pair_device("Telefon");
+    assert_eq!(
+        offered(&mut h, &token),
+        pairs(&[("moj", "moj"), ("staly", "staly")])
+    );
+    let stream = h.open_stream(&token, "moj", &[]);
+
+    // An agent added is there for the next request, without `info` asked first.
+    h.mem.borrow_mut().insert_file(
+        AGENTS_FILE,
+        agents_json(&[
+            ("moj", "Mój", "/opt/bin/moj --key s3cret"),
+            ("nowy", "Nowy", "/opt/bin/nowy"),
+        ]),
+    );
+    h.open_stream(&token, "nowy", &[]);
+    assert_eq!(
+        offered(&mut h, &token),
+        pairs(&[("moj", "moj"), ("nowy", "nowy"), ("staly", "staly")])
+    );
+
+    // Changed and removed: the running stream of the removed one goes on.
+    h.mem
+        .borrow_mut()
+        .insert_file(AGENTS_FILE, agents_json(&[("nowy", "Nowy", "/opt/bin/ny")]));
+    assert_eq!(
+        offered(&mut h, &token),
+        pairs(&[("nowy", "ny"), ("staly", "staly")])
+    );
+    let mut body = Object::new();
+    body.insert("agent", "moj");
+    assert_eq!(
+        h.json_req("POST", "/acp/v1/streams", Some(&token), Some(&body))
+            .status,
+        404
+    );
+    let mut msg = Object::new();
+    msg.insert("jsonrpc", "2.0");
+    msg.insert("id", 1_i64);
+    msg.insert("method", "initialize");
+    assert_eq!(h.send_to_stream(&token, &stream, 0, vec![msg]).status, 200);
+    assert_eq!(h.agent_log.borrow().written[&stream].len(), 1);
+    assert!(h.agent_log.borrow().terminated.is_empty());
+
+    // Broken, then gone: the last good list stays, each said once and without the content.
+    let kept = pairs(&[("nowy", "ny"), ("staly", "staly")]);
+    let said = |log: &Rc<RefCell<Vec<String>>>| {
+        log.borrow()
+            .iter()
+            .filter(|l| l.contains("the agents stay as they were"))
+            .count()
+    };
+    h.mem
+        .borrow_mut()
+        .insert_file(AGENTS_FILE, b"[{\"id\": \"s3cret");
+    assert_eq!(offered(&mut h, &token), kept);
+    assert_eq!(offered(&mut h, &token), kept);
+    assert_eq!(said(&log), 1);
+    h.mem.borrow_mut().remove_file(AGENTS_FILE).expect("remove");
+    assert_eq!(offered(&mut h, &token), kept);
+    assert_eq!(offered(&mut h, &token), kept);
+    assert_eq!(said(&log), 2);
+
+    // Back, and empty: only the agent of the command line.
+    h.mem.borrow_mut().insert_file(AGENTS_FILE, b"[]");
+    assert_eq!(offered(&mut h, &token), pairs(&[("staly", "staly")]));
+
+    // The log names the agents, never their commands or folders.
+    let lines = log.borrow().join("\n");
+    assert!(lines.contains(": starting Mój"), "{lines}");
+    assert!(!lines.contains("s3cret"), "{lines}");
+    assert!(!lines.contains("/opt/bin"), "{lines}");
+    assert!(!lines.contains("/vault"), "{lines}");
+}
+
+#[test]
+fn agents_that_come_later_work_on_a_server_started_with_none() {
+    let options = AcpHostOptions {
+        agents_file: AGENTS_FILE.to_owned(),
+        ..AcpHostOptions::default()
+    };
+    // Without a link to the app such a server is of no use, and a broken file is said at once.
+    let mut alone = HostHarness::new(options.clone());
+    alone.mem.borrow_mut().insert_file(AGENTS_FILE, b"[]");
+    assert!(alone.host.start(alone.port).is_err());
+    alone.mem.borrow_mut().insert_file(AGENTS_FILE, b"{");
+    assert!(alone.host.start(alone.port).is_err());
+
+    let mut h = HostHarness::new(AcpHostOptions {
+        app_socket: "/run/brulion.sock".to_owned(),
+        app_token: "grant".to_owned(),
+        ..options
+    });
+    h.mem.borrow_mut().insert_file(AGENTS_FILE, b"[]");
+    h.start();
+    let (token, _) = h.pair_device("Telefon");
+    assert!(offered(&mut h, &token).is_empty());
+    h.mem.borrow_mut().insert_file(
+        AGENTS_FILE,
+        agents_json(&[("nowy", "Nowy", "\"/opt/my tools/nowy\" --acp")]),
+    );
+    let stream = h.open_stream(&token, "nowy", &[]);
+    assert_eq!(
+        h.agent_log.borrow().spawned,
+        vec![(
+            stream,
+            "/opt/my tools/nowy".to_owned(),
+            vec!["--acp".to_owned()],
+            "/vault".to_owned()
+        )]
+    );
 }
 
 #[test]
@@ -2064,6 +2292,219 @@ fn chats_send_takes_pictures_of_four_formats() {
     let resp = h.take_response(conn).expect("answered");
     assert_eq!(resp.status, 400);
     assert_eq!(resp.error_code(), "bad_pictures");
+}
+
+/// The app answers `request` with `answer` (the rest of the line after its id).
+fn app_answers(h: &mut HostHarness, request: &Object, answer: &str) {
+    let line = format!("{{\"id\":{},{answer}}}\n", request.value("id").to_int());
+    h.host.app_received(line.as_bytes());
+}
+
+fn json_object(text: &str) -> Object {
+    parse(text.as_bytes()).expect("valid json").to_object()
+}
+
+fn post_open(h: &mut HostHarness, token: &str, target: &str, body: &str) -> ConnId {
+    h.open_request(
+        "POST",
+        target,
+        &[
+            ("Authorization", &format!("Bearer {token}")),
+            ("Content-Type", "application/json"),
+        ],
+        body.as_bytes(),
+    )
+}
+
+const SENT: [(&str, &str, &str); 2] = [
+    (
+        "/acp/v1/chats/send",
+        "chatSend",
+        r#"{"path":"AI/thread--t1.md","text":"Kup żółty ser","id":"wiadomosc-1"}"#,
+    ),
+    (
+        "/acp/v1/chats/start",
+        "chatStart",
+        r#"{"text":"Kup żółty ser","id":"wiadomosc-1"}"#,
+    ),
+];
+
+#[test]
+fn a_messages_id_goes_to_the_app_with_the_device_it_is_of() {
+    let mut h = host_with_linked_app();
+    let (token, device) = h.pair_device("Telefon");
+    for (target, method, body) in SENT {
+        let conn = post_open(&mut h, &token, target, body);
+        let request = next_app_request(&mut h).expect("goes to the app");
+        assert_eq!(request.value("method").to_qstring(), method);
+        let params = request.value("params").to_object();
+        assert_eq!(params.value("id").to_qstring(), "wiadomosc-1");
+        assert_eq!(params.value("from").to_qstring(), device);
+        app_answers(
+            &mut h,
+            &request,
+            r#""ok":true,"result":{"path":"AI/thread--t1.md"}"#,
+        );
+        assert_eq!(h.take_response(conn).expect("answered").status, 200);
+
+        // The device cannot say it is another one, and what is no id does not reach the app.
+        let conn = post_open(
+            &mut h,
+            &token,
+            target,
+            &body.replace("\"id\"", "\"from\":\"dev_obcy\",\"id\""),
+        );
+        let request = next_app_request(&mut h).expect("goes to the app");
+        let params = request.value("params").to_object();
+        assert_eq!(params.value("from").to_qstring(), device);
+        app_answers(&mut h, &request, r#""ok":true,"result":{"path":"AI/a.md"}"#);
+        let _ = h.take_response(conn);
+        for bad in ["\"za krótki\"", "\"../../etc/passwd\"", "7"] {
+            let conn = post_open(
+                &mut h,
+                &token,
+                target,
+                &body.replace("\"wiadomosc-1\"", bad),
+            );
+            let resp = h.take_response(conn).expect("answered at once");
+            assert_eq!(
+                (resp.status, resp.error_code().as_str()),
+                (400, "bad_request"),
+                "{bad}"
+            );
+            assert!(next_app_request(&mut h).is_none());
+        }
+    }
+}
+
+#[test]
+fn an_app_that_knows_no_ids_gets_the_message_without_one() {
+    let mut h = host_with_linked_app();
+    let (token, _) = h.pair_device("Telefon");
+    for (target, method, body) in SENT {
+        for param in ["id", "from"] {
+            let conn = post_open(&mut h, &token, target, body);
+            let request = next_app_request(&mut h).expect("goes to the app");
+            app_answers(
+                &mut h,
+                &request,
+                &format!(
+                    r#""ok":false,"error":{{"code":"bad_params","message":"{method} takes no parameter {param}","details":{{"param":"{param}"}}}}"#
+                ),
+            );
+            assert!(h.take_response(conn).is_none(), "not refused to the device");
+            let again = next_app_request(&mut h).expect("asked again");
+            assert_eq!(again.value("method").to_qstring(), method);
+            let params = again.value("params").to_object();
+            assert_eq!(params.value("text").to_qstring(), "Kup żółty ser");
+            assert!(!params.contains_key("id") && !params.contains_key("from"));
+            app_answers(
+                &mut h,
+                &again,
+                r#""ok":true,"result":{"path":"AI/thread--t1.md"}"#,
+            );
+            assert_eq!(h.take_response(conn).expect("answered").status, 200);
+        }
+        // Refused for anything else, it is refused.
+        let conn = post_open(&mut h, &token, target, body);
+        let request = next_app_request(&mut h).expect("goes to the app");
+        app_answers(
+            &mut h,
+            &request,
+            r#""ok":false,"error":{"code":"bad_params","message":"text is a string","details":{"param":"text"}}"#,
+        );
+        assert_eq!(h.take_response(conn).expect("answered").status, 400);
+        assert!(next_app_request(&mut h).is_none());
+    }
+}
+
+/// A host with one project, `kod`, and its git.
+fn host_with_a_project() -> (HostHarness, Rc<RefCell<FakeGitState>>) {
+    let git = Rc::new(RefCell::new(FakeGitState::default()));
+    let mut h = HostHarness::new(AcpHostOptions {
+        projects_file: "/state/code-projects.json".to_owned(),
+        ..AcpHostOptions::default()
+    });
+    h.mem.borrow_mut().insert_dir("/projects/kod");
+    h.mem.borrow_mut().insert_file(
+        "/state/code-projects.json",
+        r#"[{"id":"kod","name":"Kod żółwia","path":"/projects/kod"}]"#
+            .as_bytes()
+            .to_vec(),
+    );
+    h.host.set_git(Box::new(FakeGitBackend::new(git.clone())));
+    h.start();
+    (h, git)
+}
+
+const WORKTREES: &str = "/acp/v1/projects/kod/worktrees";
+
+#[test]
+fn a_worktree_asked_for_again_under_its_id_is_made_once() {
+    let (mut h, git) = host_with_a_project();
+    let (token, _) = h.pair_device("Telefon");
+    let (other, _) = h.pair_device("Tablet");
+    let made = || git.borrow().worktrees.len();
+    let ask = |h: &mut HostHarness, token: &str, id: &str, base: &str| {
+        let body = json_object(&format!(r#"{{"title":"Dodaj rabat — żółć"{id}{base}}}"#));
+        let resp = h.json_req("POST", WORKTREES, Some(token), Some(&body));
+        assert_eq!(resp.status, 201, "{}", from_utf8(&resp.body));
+        let folder = resp.json().value("folder").to_qstring();
+        assert!(!resp.json().value("branch").to_qstring().is_empty());
+        folder
+    };
+    const ID: &str = r#","id":"start-0001""#;
+    let first = ask(&mut h, &token, ID, "");
+    h.mem.borrow_mut().insert_dir(&first);
+    assert_eq!(ask(&mut h, &token, ID, ""), first);
+    assert_eq!(made(), 1);
+
+    // Another device's, one from another branch, and one with no id: each its own.
+    assert_ne!(ask(&mut h, &other, ID, ""), first);
+    assert_ne!(ask(&mut h, &token, ID, r#","base":"dev""#), first);
+    assert_ne!(ask(&mut h, &token, "", ""), first);
+    assert_eq!(made(), 4);
+
+    // One whose folder is not there any more is made again.
+    const REMOVED: &str = r#","id":"start-0002""#;
+    ask(&mut h, &token, REMOVED, "");
+    ask(&mut h, &token, REMOVED, "");
+    assert_eq!(made(), 6);
+
+    let bad = json_object(r#"{"title":"Rabat","id":"zły id"}"#);
+    let resp = h.json_req("POST", WORKTREES, Some(&token), Some(&bad));
+    assert_eq!(
+        (resp.status, resp.error_code().as_str()),
+        (400, "bad_request")
+    );
+    assert_eq!(made(), 6);
+}
+
+#[test]
+fn a_worktree_asked_for_again_while_it_is_made_waits_for_it() {
+    let (mut h, git) = host_with_a_project();
+    let (token, _) = h.pair_device("Telefon");
+    const BODY: &str = r#"{"title":"Rabat","id":"start-0001"}"#;
+    for (ticket, ok, status) in [(71, false, 409), (72, true, 201)] {
+        let before = git.borrow().worktrees.len();
+        git.borrow_mut().pending_worktree_ticket = Some(ticket);
+        let first = post_open(&mut h, &token, WORKTREES, BODY);
+        let second = post_open(&mut h, &token, WORKTREES, BODY);
+        assert!(h.take_response(second).is_none());
+        assert_eq!(git.borrow().worktrees.len(), before + 1);
+        h.host.complete_git_outcome(
+            ticket,
+            GitOutcome {
+                ok,
+                message: "żółw".to_owned(),
+                value: String::new(),
+                url: String::new(),
+            },
+        );
+        for conn in [first, second] {
+            assert_eq!(h.take_response(conn).expect("answered").status, status);
+        }
+    }
 }
 
 #[test]

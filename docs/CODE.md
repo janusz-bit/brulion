@@ -421,6 +421,40 @@ needs the folder on this device: for one on another computer it says to add it a
 No checkpoint of a folder of this device's is taken for such a turn (`WorkspaceAgents::runsHere()`):
 the agent changes nothing here.
 
+**A message on its way.** A message to an agent of a paired computer (`brulion-cli acp serve`, whether
+or not the app runs there) reaches it once, or it goes back into its field with the reason; the thread
+never waits for ever. The session's thread in `src-tauri/src/acp_agents.rs` talks to the computer
+through `RemoteLink` (`acp_remote_stream.rs`) over `brulion_acp::remote::RemoteStream`, which numbers the
+lines from 0 as the host does, sends a batch again after a lost answer and never delivers one twice.
+
+* The computer **has** a message when it confirmed the line of its `session/prompt`. The thread holds the
+  message from the start; one that is given back leaves it (`agents.recordTurn`'s `withdrawMessageId`)
+  when its window takes it (`acp_message_take_back`), so it is in one place at every moment. A window
+  that was closed or loaded anew takes nothing: after ten seconds the thread says why it was not sent.
+* It is **given back** when nobody answers at the computer's address for a minute; when the computer
+  answers and its agent says nothing for four (one started for the first time may be downloaded there);
+  and at once when the computer refuses: the pairing was taken back, no such agent, too many of them, the
+  agent cannot be started, wants a sign-in or makes no session, another version of the API. The words are
+  `LinkFailure::text`'s, in the user's language, with the computer's name and never an address or a
+  token; what the computer says itself is cut to a line of 300 characters.
+* One that **may have arrived** — it left this device, and the connection was lost before the computer
+  said that it has it — is not given back: sent again, its work could be done twice. While the computer
+  can be asked, it is (`GET sessions/<id>/turn`, by the turn's id): it has the turn, and its answer is
+  waited for there, or it has not, and the message goes again. If it cannot be asked, or was started
+  again and does not remember, the thread keeps the message and says that it may be there already.
+* A turn whose **stream was taken away** goes on there: `acp serve` runs one stream of an agent for a
+  device, so a second thread here with the same agent takes it. The first asks for its turn, gets the
+  whole answer and then sends what waits in its line. A question the agent asks meanwhile is not
+  answered from here: the thread says that the answer did not come back.
+* A computer that was **started again**, or gave the stream up while nothing was said in it, is found out by
+  the next message: that goes through a second stream into the same session of the agent
+  (`session/load`; without it the conversation so far goes along), or starts a session anew.
+* Messages **waiting for the agent's turn** go back too when the agent is gone, and so does one whose turn
+  was stopped, or taken over by the next message, before it left this device.
+* A message **no window waits for** (sent from the command line, or from a phone into a thread here) has
+  no field: it stays in its thread, with the reason under it. So does one on its way when the app is
+  quit all the same, without a reason.
+
 ## Mentions with #
 
 In a thread's composer "#" (at the start or after a space or "(", `codefiles::hashAt()`) offers, as
@@ -812,7 +846,8 @@ phone                         host (acp serve of a paired computer)        deskt
 * **Its inbox** (`GET devices/inbox?wait=25`, one long poll after another once a publication was
   taken): the `chats/…` requests other devices send with `device=<its id>` — `chats/send`, `start`,
   `stop`, `answer`, `option`, `resume` — run by the same handlers `acp serve` reaches in the desktop
-  app (`host_chat_send` …), without the asker's `from`, and each answered with `POST devices/done`:
+  app (`host_chat_send` …), without the asker's `from` (a message with an `id` keeps it, after the
+  host's: whose id it is), and each answered with `POST devices/done`:
   `ok` with the thread's `path` and the request's flag (`stopped`, `answered`, `resumed` — never the
   whole thread: 16 KiB at most pass), or `ok: false` with the handler's `code` and `message`
   (`busy`, `not_found`, `no_question` …; an endpoint this version does not know: `not_found`),

@@ -29,6 +29,8 @@ import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
 import { ChatMarkdownBody } from '@/shell/ChatMarkdownBody';
 import { enterSends } from '@/shell/composerEnter';
 import { useSaveMadeFrom } from '@/shell/PropertiesModal';
+import { updatePromptDraft, type PromptPlace } from '@/shell/sessionDrafts';
+import { holdQuitFor } from '@/shell/useTypedDrafts';
 import { isAiConfigConfigured, useAppStore } from '@/store/appStore';
 import {
   ChatChanges,
@@ -71,6 +73,13 @@ export function ChatSidePane({ compact = false }: { compact?: boolean }) {
   const [draft, setDraft] = useState('');
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const logRef = useRef<HTMLDivElement | null>(null);
 
   const currentThread = useMemo(() => {
@@ -165,17 +174,45 @@ export function ChatSidePane({ compact = false }: { compact?: boolean }) {
       if (isStreamingThis) return;
       const text = draft.trim();
       if (!text) return;
+      const sent = draft;
+      const { vaultPath } = useAppStore.getState();
+      let threadId = paneThreadId;
       setDraft('');
-      await sendAgentMessage({
-        ...(paneThreadId ? { threadId: paneThreadId } : {}),
-        message: text,
-        project: contextLabel,
-        mode: 'notes',
-      });
+      const settle = holdQuitFor();
+      try {
+        await sendAgentMessage({
+          ...(paneThreadId ? { threadId: paneThreadId } : {}),
+          message: text,
+          project: contextLabel,
+          mode: 'notes',
+          onThread: (id) => {
+            threadId = id;
+          },
+        });
+      } catch (err) {
+        // (What was not sent stands before what was typed since; of a pane closed meanwhile, in the
+        // field of the thread in Agents.)
+        const before = (now: string) => [sent, now].filter((part) => part.trim()).join('\n\n');
+        if (mountedRef.current && useAppStore.getState().vaultPath === vaultPath) setDraft(before);
+        else {
+          const place: PromptPlace = threadId
+            ? { of: 'thread', vaultPath, threadId }
+            : { of: 'start', vaultPath, project: '' };
+          updatePromptDraft(place, (now) => ({ text: before(now.text) }));
+        }
+        pushToast({
+          id: `chat-pane-send-err-${Date.now()}`,
+          message: err instanceof Error ? err.message : String(err),
+          tone: 'danger',
+        });
+        return;
+      } finally {
+        settle();
+      }
       const latestId = useAppStore.getState().activeThreadId;
       if (latestId) setPaneThreadId(latestId);
     },
-    [isStreamingThis, draft, sendAgentMessage, paneThreadId, contextLabel],
+    [isStreamingThis, draft, sendAgentMessage, paneThreadId, contextLabel, pushToast],
   );
 
   const handleKeyDown = (e: KeyboardEvent) => {

@@ -40,12 +40,12 @@ use std::sync::{Arc, Condvar, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use brulion_acp::appchats::{
-    CHAT_PICTURE_TOKEN_CHARS, MAX_LIVE_TEXT_CHARS, MAX_LIVE_THOUGHTS_CHARS, MAX_REMOTE_CHATS,
-    MAX_REMOTE_PAGE_BYTES, RemoteChat, RemoteChatChoice, RemoteChatDetail, RemoteChatOption,
-    RemoteChatPartner, RemoteChatQuestion, RemoteChatStep, RemoteChatTool, RemoteChats,
-    RemotePicture, chat_picture_display_name, chat_picture_file_name, is_chat_picture_path,
-    is_remote_chat_path, keep_end, pictures_json, remote_picture_mime, remote_pictures_from_json,
-    split_chat_pictures, with_chat_pictures,
+    CHAT_PICTURE_TOKEN_CHARS, MAX_LIVE_TEXT_CHARS, MAX_LIVE_THOUGHTS_CHARS, MAX_MESSAGE_ID_CHARS,
+    MAX_REMOTE_CHATS, MAX_REMOTE_PAGE_BYTES, MIN_MESSAGE_ID_CHARS, RemoteChat, RemoteChatChoice,
+    RemoteChatDetail, RemoteChatOption, RemoteChatPartner, RemoteChatQuestion, RemoteChatStep,
+    RemoteChatTool, RemoteChats, RemotePicture, chat_picture_display_name, chat_picture_file_name,
+    is_chat_picture_path, is_message_id, is_remote_chat_path, keep_end, pictures_json,
+    remote_picture_mime, remote_pictures_from_json, split_chat_pictures, with_chat_pictures,
 };
 use brulion_acp::isotime::iso_ms;
 use brulion_acp::{
@@ -78,12 +78,15 @@ use crate::acp_agents::{
     LocalAcpSessionStartSpec, build_no_redirect_http_client, bump_chat_live_revision,
     chat_live_revision,
 };
+use crate::acp_delivery::{Offer, Ticket};
 use crate::ai::{AiChatMessageInput, AiStreamRuntime, AiStreamSendArgs, ai_send_message_stream};
+use crate::asked_once::{AskedKey, AskedOnce};
 use crate::backend::AppBackend;
 use crate::code_mode::{CodeModeRuntime, CodeOkDto};
 use crate::code_pty::{PtyKeyModifiersDto, PtyRowDto, encode_dom_key_input, snapshot_screen};
 use crate::paths::{AiProviderKind, PersistedAcpDevice};
 use crate::rpc::SHELL_EVENT;
+use crate::send_failure::{Asked, SendFailure, host_words, no_target_text};
 
 pub const EVENT_REMOTE_TERMINAL_OUTPUT: &str = "brulion://remote-terminal-output";
 
@@ -321,6 +324,8 @@ struct AcpThreadLink {
     vault: Option<String>,
     /// The session's messages the thread holds already (their ids).
     mirrored: HashSet<String>,
+    /// The user's messages of the session, each with its id in the thread.
+    user_messages: HashMap<String, String>,
     /// The session's failure is written into the thread.
     failure_noted: bool,
     /// A [`spawn_acp_thread_mirror`] thread follows the session.
@@ -438,6 +443,7 @@ fn register_acp_thread_link_with_notes<R: Runtime>(
         thread_id: thread_id.to_owned(),
         vault,
         mirrored: initial_mirrored,
+        user_messages: HashMap::new(),
         failure_noted: false,
         watched: false,
         requested_notes_access,
@@ -1028,8 +1034,18 @@ fn mirror_acp_session<R: Runtime>(app: &AppHandle<R>, session_id: &str) -> AcpMi
                     "thinking": message.thoughts,
                 })
             };
-            if record_turn(app, params).is_err() {
+            let Ok(recorded) = record_turn(app, params) else {
                 return AcpMirror::Pending;
+            };
+            if message.role == "user"
+                && let Some(id) = recorded["thread"]["messages"]
+                    .as_array()
+                    .and_then(|messages| messages.last()?["id"].as_str())
+            {
+                let mut guard = links.links.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(l) = guard.iter_mut().rev().find(|l| l.session_id == session_id) {
+                    l.user_messages.insert(message.id.clone(), id.to_owned());
+                }
             }
         }
         let mut guard = links.links.lock().unwrap_or_else(|e| e.into_inner());
@@ -1135,6 +1151,63 @@ pub(crate) fn handoff_before_prompt<R: Runtime>(
         thread.messages.pop();
     }
     build_handoff_context(&thread)
+}
+
+/// Takes a message that was not sent out of its thread. False: it stays there, as its notebook is not
+/// open now, or the thread is gone.
+pub(crate) fn take_message_out<R: Runtime>(app: &AppHandle<R>, offer: &Offer) -> bool {
+    let links = acp_thread_links(app);
+    let _mirror_guard = links.mirror_lock.lock().unwrap_or_else(|e| e.into_inner());
+    let link = {
+        let mut guard = links.links.lock().unwrap_or_else(|e| e.into_inner());
+        let link = guard
+            .iter_mut()
+            .rev()
+            .find(|l| l.session_id == offer.session_id);
+        let Some(link) = link.filter(|l| l.vault == read_active_vault_path_from_backend(app))
+        else {
+            return false;
+        };
+        // (Not written into the thread yet: it never will be.)
+        link.mirrored.insert(offer.message_id.clone());
+        link.clone()
+    };
+    let is_there = read_saved_threads(app)
+        .is_some_and(|threads| threads.iter().any(|t| t.id == link.thread_id));
+    if !is_there {
+        return false;
+    }
+    link.user_messages.get(&offer.message_id).is_none_or(|id| {
+        let params = json!({ "threadId": link.thread_id, "withdrawMessageId": id });
+        record_turn(app, params).is_ok()
+    })
+}
+
+/// A message that no window took back stays in its thread, which says why it was not sent.
+pub(crate) fn tell_why_unsent<R: Runtime>(app: &AppHandle<R>, offer: &Offer) {
+    let link = {
+        let links = acp_thread_links(app);
+        let guard = links.links.lock().unwrap_or_else(|e| e.into_inner());
+        guard
+            .iter()
+            .rev()
+            .find(|l| l.session_id == offer.session_id)
+            .cloned()
+    };
+    let Some(link) = link else { return };
+    let threads = (link.vault == read_active_vault_path_from_backend(app))
+        .then(|| read_saved_threads(app))
+        .flatten();
+    if !threads.is_some_and(|threads| threads.iter().any(|t| t.id == link.thread_id)) {
+        return;
+    }
+    let params = json!({
+        "threadId": link.thread_id,
+        "assistantMessage": failed_ai_reply_text(&offer.reason),
+    });
+    if record_turn(app, params).is_err() {
+        log::warn!("A thread could not be told why its message was not sent");
+    }
 }
 
 /// Follows the ACP session `session_id` on a thread of its own — unless one does already —
@@ -2506,13 +2579,54 @@ fn validate_remote_worktree_dir(project_root: &str, requested_worktree: &str) ->
     None
 }
 
+/// Runs `run` once for the `id` a device gave its message (`from`: that device): asked again, it
+/// is answered as the first time, so a message whose answer was lost on the way arrives once.
+/// Every way in comes through here: the control protocol (`acp serve`) and the publisher's inbox.
+fn once_per_id<R: Runtime>(
+    app: &AppHandle<R>,
+    method: &'static str,
+    params: &Value,
+    run: impl FnOnce() -> Result<Value, (String, String)>,
+) -> Result<Value, (String, String)> {
+    let Some(id) = params.get("id").filter(|id| !id.is_null()) else {
+        return run();
+    };
+    let Some(id) = id.as_str().filter(|id| is_message_id(id)) else {
+        return Err((
+            control_error::BAD_PARAMS.to_owned(),
+            format!(
+                "id is {MIN_MESSAGE_ID_CHARS} to {MAX_MESSAGE_ID_CHARS} letters, digits, \"-\" and \"_\""
+            ),
+        ));
+    };
+    let from = params
+        .get("from")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    if app.try_state::<AskedOnce>().is_none() {
+        // (Another thread may have been first: then this one's is dropped.)
+        app.manage(AskedOnce::default());
+    }
+    let key = AskedKey {
+        method,
+        from: from.to_owned(),
+        id: id.to_owned(),
+    };
+    app.state::<AskedOnce>().run(key, run)
+}
+
 /// Handles IPC `chatStart`: starts either a live desktop ACP coding/notes session (standalone or
 /// delegated from a `parent` thread) or a built-in AI conversation, returning
 /// `{ path: "AI/...", thread, sessionId?, threadPath?, notesAccess?, envMode?, workingDir?, worktreePath?, branch?, parent?, page? }`.
+/// With an `id`, once ([`once_per_id`]).
 pub(crate) fn host_chat_start<R: Runtime>(
     app: &AppHandle<R>,
     params: &Value,
 ) -> Result<Value, (String, String)> {
+    once_per_id(app, "chatStart", params, || start_chat(app, params))
+}
+
+fn start_chat<R: Runtime>(app: &AppHandle<R>, params: &Value) -> Result<Value, (String, String)> {
     let text = params
         .get("text")
         .or_else(|| params.get("message"))
@@ -2663,6 +2777,7 @@ pub(crate) fn host_chat_start<R: Runtime>(
                 None,
                 page_context.as_ref().map(|(_, ctx)| ctx.as_str()),
                 wake.then_some(parent.id.as_str()),
+                false,
             )
             .map_err(|msg| {
                 let code = if msg.contains("not found") {
@@ -3310,15 +3425,18 @@ fn is_acp_or_code_thread(thread: &AgentThread) -> bool {
 /// resumes or hands off its ACP session rather than falling through to built-in Notes AI.
 /// Its `pictures` (`[{name, data}]`, base64 — PNG, JPEG, WebP or GIF) are kept among the
 /// notebook's attachments and named in the message, one line each; an AI agent gets them with
-/// the prompt.
+/// the prompt. With an `id`, once ([`once_per_id`]).
 pub(crate) fn host_chat_send<R: Runtime>(
     app: &AppHandle<R>,
     params: &Value,
 ) -> Result<Value, (String, String)> {
+    once_per_id(app, "chatSend", params, || send_chat(app, params))
+}
+
+fn send_chat<R: Runtime>(app: &AppHandle<R>, params: &Value) -> Result<Value, (String, String)> {
     let raw_path = params
         .get("path")
         .or_else(|| params.get("threadId"))
-        .or_else(|| params.get("id"))
         .or_else(|| params.get("chat"))
         .and_then(Value::as_str)
         .map(str::trim)
@@ -3441,6 +3559,7 @@ pub(crate) fn host_chat_send<R: Runtime>(
             None,
             acp_pictures,
             wake_parent.as_deref(),
+            false,
         )
         .map_err(|msg| {
             let code = if msg.contains("turn is already running") {
@@ -3979,6 +4098,8 @@ pub(crate) fn host_chat_partners<R: Runtime>(
         "default": true,
     })];
     if let Some(acp) = app.try_state::<AcpAgentsRuntime>() {
+        // A device that hears of an agent here may start it on the share's server.
+        crate::acp_agents::refresh_shared_agents_later(app);
         for agent in acp.discover_installed_agents() {
             partners.push(json!({
                 "id": format!("acp:{}", agent.id),
@@ -5024,6 +5145,14 @@ fn cache_load_transcript(
     })
 }
 
+/// What the last overview called a device.
+fn cache_device_name(cache_path: &Path, device_id: &str) -> Option<String> {
+    let _guard = REMOTE_CACHE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let cache = load_remote_cache_locked(cache_path);
+    let name = cache.hosts.get(device_id)?.name.trim();
+    (!name.is_empty()).then(|| name.to_owned())
+}
+
 fn cache_remove_thread(cache_path: Option<&Path>, device_id: &str, chat_path: &str) {
     let Some(path) = cache_path else {
         return;
@@ -5162,6 +5291,63 @@ async fn http_get_bounded(
     Ok((status, out))
 }
 
+/// Why a POST has no answer.
+enum PostFailure {
+    /// The connection was not made: the host has nothing of it.
+    NotReached(String),
+    /// It was, and no answer came whole: the host may have done what was asked.
+    Lost(String),
+    /// An answer that is not taken (a redirect, one too large).
+    BadAnswer(String),
+}
+
+impl PostFailure {
+    fn of(error: tauri_plugin_http::reqwest::Error) -> Self {
+        let not_reached = error.is_connect() || error.is_builder();
+        let why = error.without_url().to_string();
+        if not_reached {
+            Self::NotReached(why)
+        } else {
+            Self::Lost(why)
+        }
+    }
+}
+
+async fn post_json(
+    client: &tauri_plugin_http::reqwest::Client,
+    url: &str,
+    token: &str,
+    body: &Value,
+    timeout_secs: u64,
+) -> Result<(u16, Vec<u8>), PostFailure> {
+    let mut req = client
+        .post(url)
+        .header("Accept", "application/json")
+        .header("Content-Type", "application/json")
+        .body(body.to_string())
+        .timeout(Duration::from_secs(timeout_secs));
+    if !token.trim().is_empty() {
+        req = req.header("Authorization", format!("Bearer {}", token.trim()));
+    }
+    let mut resp = req.send().await.map_err(PostFailure::of)?;
+    let status = resp.status().as_u16();
+    if (300..400).contains(&status) {
+        return Err(PostFailure::BadAnswer(format!(
+            "Refused HTTP {status} redirect from remote host"
+        )));
+    }
+    let mut out = Vec::new();
+    while let Some(chunk) = resp.chunk().await.map_err(PostFailure::of)? {
+        if out.len().saturating_add(chunk.len()) > REMOTE_HTTP_MAX_BODY_BYTES {
+            return Err(PostFailure::BadAnswer(
+                "Remote host response exceeded maximum size".to_owned(),
+            ));
+        }
+        out.extend_from_slice(&chunk);
+    }
+    Ok((status, out))
+}
+
 async fn http_post_json_bounded(
     client: &tauri_plugin_http::reqwest::Client,
     url: &str,
@@ -5169,33 +5355,13 @@ async fn http_post_json_bounded(
     body: &Value,
     timeout_secs: u64,
 ) -> Result<(u16, Vec<u8>), String> {
-    let payload = serde_json::to_vec(body).map_err(|e| format!("Failed encoding JSON: {e}"))?;
-    let mut req = client
-        .post(url)
-        .header("Accept", "application/json")
-        .header("Content-Type", "application/json")
-        .body(payload)
-        .timeout(Duration::from_secs(timeout_secs));
-    if !token.trim().is_empty() {
-        req = req.header("Authorization", format!("Bearer {}", token.trim()));
-    }
-    let mut resp = req.send().await.map_err(|e| e.without_url().to_string())?;
-    let status = resp.status().as_u16();
-    if (300..400).contains(&status) {
-        return Err(format!("Refused HTTP {status} redirect from remote host"));
-    }
-    let mut out = Vec::new();
-    while let Some(chunk) = resp
-        .chunk()
+    post_json(client, url, token, body, timeout_secs)
         .await
-        .map_err(|e| e.without_url().to_string())?
-    {
-        if out.len().saturating_add(chunk.len()) > REMOTE_HTTP_MAX_BODY_BYTES {
-            return Err("Remote host response exceeded maximum size".to_owned());
-        }
-        out.extend_from_slice(&chunk);
-    }
-    Ok((status, out))
+        .map_err(|failure| match failure {
+            PostFailure::NotReached(why) | PostFailure::Lost(why) | PostFailure::BadAnswer(why) => {
+                why
+            }
+        })
 }
 
 async fn http_delete_bounded(
@@ -6540,6 +6706,10 @@ pub struct AcpThreadSendResultDto {
     pub needs_acp_setup: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub setup_reason: Option<String>,
+    /// The agent runs on a paired computer, which may not have the message yet:
+    /// `acp_message_delivery` tells what became of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delivery_id: Option<String>,
 }
 
 impl AcpThreadSendResultDto {
@@ -6563,6 +6733,7 @@ impl AcpThreadSendResultDto {
             session_info: None,
             needs_acp_setup: false,
             setup_reason: None,
+            delivery_id: None,
         }
     }
 
@@ -6570,6 +6741,7 @@ impl AcpThreadSendResultDto {
         Self {
             needs_acp_setup: true,
             setup_reason: Some(reason),
+            delivery_id: None,
             ..Self::unrouted()
         }
     }
@@ -6715,6 +6887,21 @@ pub async fn acp_thread_session<R: Runtime>(
     .map_err(|e| format!("ACP thread session lookup failed: {e}"))?
 }
 
+/// What tells a window that sends a message to `session_id` whether the message got there: the id it
+/// asks with, and the ticket that goes with the message. Only an agent of a paired computer needs
+/// it; one of this computer has the message at once.
+fn delivery_ticket(
+    acp: &AcpAgentsRuntime,
+    session_id: &str,
+    asks_delivery: bool,
+) -> (Option<String>, Option<Ticket>) {
+    if !asks_delivery || !acp.is_session_remote(session_id) {
+        return (None, None);
+    }
+    let (id, ticket) = acp.deliveries.issue();
+    (Some(id), Some(ticket))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn acp_thread_send_blocking<R: Runtime>(
     app: &AppHandle<R>,
@@ -6733,6 +6920,7 @@ fn acp_thread_send_blocking<R: Runtime>(
     session_options: Option<BTreeMap<String, String>>,
     pictures: Vec<AcpPromptPicture>,
     wake_parent: Option<&str>,
+    asks_delivery: bool,
 ) -> Result<AcpThreadSendResultDto, String> {
     let trimmed_prompt = prompt.trim();
     if trimmed_prompt.is_empty() && pictures.is_empty() {
@@ -6782,6 +6970,37 @@ fn acp_thread_send_blocking<R: Runtime>(
 
     let mut force_handoff = false;
     let mut restarted_for_handoff = false;
+
+    // A paired computer that was started again, or lost its network for long, ends its session here
+    // in the very moment in which the next message is written: that one goes to a new session. (The
+    // session took nothing: it answers only what it took.)
+    // (One of this computer's agents that dies says so, as ever.)
+    let has_just_ended = |session_id: &str| {
+        allow_auto_start
+            && effective_target_device.is_some()
+            && acp.session_live_by_id(session_id).is_none()
+    };
+    let send_anew = |pictures: Vec<AcpPromptPicture>| {
+        acp_thread_send_blocking(
+            app,
+            thread_id,
+            prompt,
+            project,
+            mode,
+            model,
+            agent_id,
+            notes_access,
+            env_mode,
+            base_branch,
+            target_device_id,
+            None,
+            auto_start,
+            session_options.clone(),
+            pictures,
+            wake_parent,
+            asks_delivery,
+        )
+    };
 
     // 1. Check for an existing reusable live ACP session.
     if let Some(resolved) = resolve_live_acp_session_for_thread(
@@ -6854,30 +7073,21 @@ fn acp_thread_send_blocking<R: Runtime>(
                     if let Some(parent_to_wake) = wake_parent {
                         set_acp_link_wake_parent(app, &session.session_id, parent_to_wake);
                     }
-                    let (status_out, queued_prompts_out) = if pictures.is_empty() {
-                        let qres = acp.session_queue_sync(
-                            &session.session_id,
-                            trimmed_prompt.to_owned(),
-                            steer,
-                        )?;
-                        (qres.status, qres.queued_prompts)
-                    } else {
-                        acp.session_send_with_pictures(
-                            &session.session_id,
-                            trimmed_prompt.to_owned(),
-                            &delivery,
-                            pictures,
-                        )?;
-                        let poll = acp.session_poll_by_id(&session.session_id);
-                        (
-                            poll.as_ref()
-                                .map(|p| p.status.clone())
-                                .unwrap_or_else(|| session.status.clone()),
-                            poll.as_ref()
-                                .map(|p| p.queued_prompts.clone())
-                                .unwrap_or_default(),
-                        )
-                    };
+                    let (delivery_id, ticket) =
+                        delivery_ticket(&acp, &session.session_id, asks_delivery);
+                    if let Err(err) = acp.session_send_with_ticket(
+                        &session.session_id,
+                        trimmed_prompt.to_owned(),
+                        &delivery,
+                        pictures.clone(),
+                        ticket,
+                    ) {
+                        return if has_just_ended(&session.session_id) {
+                            send_anew(pictures)
+                        } else {
+                            Err(err)
+                        };
+                    }
                     let poll = acp.session_poll_by_id(&session.session_id);
                     let tid = trimmed_tid
                         .clone()
@@ -6893,7 +7103,11 @@ fn acp_thread_send_blocking<R: Runtime>(
                         thread_id: tid,
                         agent_id: Some(session.agent_id),
                         agent_name: Some(session.agent_name),
-                        status: Some(status_out),
+                        status: Some(
+                            poll.as_ref()
+                                .map(|p| p.status.clone())
+                                .unwrap_or_else(|| session.status.clone()),
+                        ),
                         notes_access: Some(
                             poll.as_ref()
                                 .map(|p| p.notes_access)
@@ -6910,10 +7124,14 @@ fn acp_thread_send_blocking<R: Runtime>(
                             .and_then(|p| p.acp_session_id.clone())
                             .or_else(|| saved.and_then(|t| t.acp_session_id.clone())),
                         queued: !steer,
-                        queued_prompts: queued_prompts_out,
+                        queued_prompts: poll
+                            .as_ref()
+                            .map(|p| p.queued_prompts.clone())
+                            .unwrap_or_default(),
                         session_info: poll.and_then(|p| p.session_info),
                         needs_acp_setup: false,
                         setup_reason: None,
+                        delivery_id,
                     });
                 }
                 return Err("A turn is already running in this ACP session".to_owned());
@@ -7010,12 +7228,21 @@ fn acp_thread_send_blocking<R: Runtime>(
                     set_acp_link_wake_parent(app, &session.session_id, parent_to_wake);
                 }
 
-                acp.session_send_with_pictures(
+                let (delivery_id, ticket) =
+                    delivery_ticket(&acp, &session.session_id, asks_delivery);
+                if let Err(err) = acp.session_send_with_ticket(
                     &session.session_id,
                     trimmed_prompt.to_owned(),
                     "",
-                    pictures,
-                )?;
+                    pictures.clone(),
+                    ticket,
+                ) {
+                    return if saved.is_some() && has_just_ended(&session.session_id) {
+                        send_anew(pictures)
+                    } else {
+                        Err(err)
+                    };
+                }
                 let _ = mirror_acp_session(app, &session.session_id);
                 ensure_acp_thread_mirror(app, &session.session_id);
 
@@ -7052,6 +7279,7 @@ fn acp_thread_send_blocking<R: Runtime>(
                     session_info: poll.and_then(|p| p.session_info),
                     needs_acp_setup: false,
                     setup_reason: None,
+                    delivery_id,
                 });
             }
         }
@@ -7226,6 +7454,7 @@ fn acp_thread_send_blocking<R: Runtime>(
             Value::String(real_acp_sid.clone()),
         );
     }
+    let (delivery_id, ticket) = delivery_ticket(&acp, &started.session_id, asks_delivery);
     let bind_and_send = (|| -> Result<String, String> {
         // (An agent takes seconds to start: the thread is not made anew in the notebook opened
         // meanwhile.)
@@ -7254,11 +7483,12 @@ fn acp_thread_send_blocking<R: Runtime>(
             set_acp_link_wake_parent(app, &started.session_id, parent_to_wake);
         }
 
-        acp.session_send_with_pictures(
+        acp.session_send_with_ticket(
             &started.session_id,
             trimmed_prompt.to_owned(),
             "",
             pictures,
+            ticket,
         )?;
         Ok(target_thread_id)
     })();
@@ -7305,6 +7535,7 @@ fn acp_thread_send_blocking<R: Runtime>(
         session_info: poll.and_then(|p| p.session_info),
         needs_acp_setup: false,
         setup_reason: None,
+        delivery_id,
     })
 }
 
@@ -7349,6 +7580,7 @@ pub async fn acp_thread_send<R: Runtime>(
             session_options,
             Vec::new(),
             None,
+            true,
         )
     })
     .await
@@ -7520,6 +7752,7 @@ fn acp_thread_delegate_blocking<R: Runtime>(
     target_device_id: Option<&str>,
     extra_context: Option<&str>,
     wake_parent: Option<&str>,
+    asks_delivery: bool,
 ) -> Result<AcpThreadSendResultDto, String> {
     let trimmed_parent = parent_thread_id.trim();
     if trimmed_parent.is_empty() {
@@ -7732,6 +7965,7 @@ fn acp_thread_delegate_blocking<R: Runtime>(
         );
     }
 
+    let (delivery_id, ticket) = delivery_ticket(&acp, &started.session_id, asks_delivery);
     let bind_and_send = (|| -> Result<String, String> {
         let created = record_turn(app, Value::Object(child_params)).map_err(|(_, msg)| msg)?;
         let child_thread_id = created
@@ -7755,7 +7989,13 @@ fn acp_thread_delegate_blocking<R: Runtime>(
             set_acp_link_wake_parent(app, &started.session_id, parent_to_wake);
         }
 
-        acp.session_send_with_mode(&started.session_id, trimmed_prompt.to_owned(), "")?;
+        acp.session_send_with_ticket(
+            &started.session_id,
+            trimmed_prompt.to_owned(),
+            "",
+            Vec::new(),
+            ticket,
+        )?;
         Ok(child_thread_id)
     })();
     let child_thread_id = match bind_and_send {
@@ -7801,6 +8041,7 @@ fn acp_thread_delegate_blocking<R: Runtime>(
         session_info: poll.and_then(|p| p.session_info),
         needs_acp_setup: false,
         setup_reason: None,
+        delivery_id,
     })
 }
 
@@ -7834,6 +8075,7 @@ pub async fn acp_thread_delegate<R: Runtime>(
             target_device_id.as_deref(),
             None,
             None,
+            true,
         )
     })
     .await
@@ -7999,22 +8241,46 @@ async fn read_remote_thread(
     })
 }
 
+/// A message, or a new thread's first one, as the window gives it.
+struct RemoteMessage<'a> {
+    text: &'a str,
+    /// The window's own id for it: the same one when it is sent again.
+    id: Option<&'a str>,
+}
+
+impl RemoteMessage<'_> {
+    fn name_in(&self, body: &mut serde_json::Map<String, Value>) -> Result<(), SendFailure> {
+        match self.id {
+            None => Ok(()),
+            Some(id) if is_message_id(id) => {
+                body.insert("id".to_owned(), Value::String(id.to_owned()));
+                Ok(())
+            }
+            Some(_) => Err(SendFailure::Invalid("Invalid message id".to_owned())),
+        }
+    }
+}
+
 /// `chats/send`'s body for a remote thread: `Err` for a message of neither text nor pictures,
 /// for pictures the host would refuse (said as it says it: [`BAD_PICTURES`]) and for pictures to
 /// a device that publishes through a host (its inbox takes none).
 fn remote_send_body(
     target: &RemoteTarget,
     path: &str,
-    text: &str,
+    message: &RemoteMessage<'_>,
     mode: Option<&str>,
     pictures: &[RemotePictureInput],
-) -> Result<serde_json::Map<String, Value>, String> {
-    if text.trim().is_empty() && pictures.is_empty() {
-        return Err("Message text cannot be empty".to_owned());
+) -> Result<serde_json::Map<String, Value>, SendFailure> {
+    let refused = |why: &str| SendFailure::Pictures(format!("{BAD_PICTURES}: {why}"));
+    if message.text.trim().is_empty() && pictures.is_empty() {
+        return Err(SendFailure::Invalid(
+            "Message text cannot be empty".to_owned(),
+        ));
     }
     let mut body = serde_json::Map::new();
     body.insert("path".to_owned(), Value::String(path.to_owned()));
-    body.insert("text".to_owned(), Value::String(text.to_owned()));
+    body.insert("text".to_owned(), Value::String(message.text.to_owned()));
+    message.name_in(&mut body)?;
     if let Some(m) = mode
         .map(str::trim)
         .filter(|m| matches!(*m, "queue" | "steer"))
@@ -8023,15 +8289,15 @@ fn remote_send_body(
     }
     if !pictures.is_empty() {
         if target.relay.is_some() {
-            return Err(format!(
-                "{BAD_PICTURES}: A device that publishes its conversations takes no pictures"
+            return Err(refused(
+                "A device that publishes its conversations takes no pictures",
             ));
         }
-        let list = serde_json::to_vec(pictures).map_err(|e| e.to_string())?;
+        let list = serde_json::to_vec(pictures).map_err(|e| refused(&e.to_string()))?;
         let checked = parse_qt_json(&list)
             .map_err(|_| "pictures is a list".to_owned())
             .and_then(|value| remote_pictures_from_json(&value))
-            .map_err(|why| format!("{BAD_PICTURES}: {why}"))?;
+            .map_err(|why| refused(&why))?;
         let sent = QtValue::Array(pictures_json(&checked));
         body.insert("pictures".to_owned(), qt_to_serde(&sent));
     }
@@ -8039,37 +8305,86 @@ fn remote_send_body(
     Ok(body)
 }
 
+/// POSTs `body` to `endpoint` of the target's host and gives what it answered. `asked` and `text`
+/// (the message, which no error repeats) are for the words of a failure.
+async fn ask_remote_host(
+    target: &RemoteTarget,
+    endpoint: &str,
+    asked: Asked,
+    text: &str,
+    body: serde_json::Map<String, Value>,
+    timeout_secs: u64,
+) -> Result<Vec<u8>, SendFailure> {
+    let dev = &target.host;
+    let client = build_no_redirect_http_client(5, timeout_secs).map_err(SendFailure::Invalid)?;
+    let url = endpoint_url(&dev.url, endpoint);
+    let refused = |status: u16, code: String, words: &str| SendFailure::Refused {
+        asked,
+        status,
+        code,
+        words: host_words(status, words, &[&dev.token, &dev.url, text]),
+    };
+    match post_json(
+        &client,
+        &url,
+        &dev.token,
+        &Value::Object(body),
+        timeout_secs,
+    )
+    .await
+    {
+        Ok((200 | 201, answer)) => Ok(answer),
+        Ok((status, answer)) => {
+            let (code, words) = extract_api_error_message(status, &answer);
+            Err(refused(status, code, &words))
+        }
+        Err(PostFailure::NotReached(_)) => Err(SendFailure::NotReached),
+        Err(PostFailure::Lost(_)) => Err(SendFailure::Lost),
+        Err(PostFailure::BadAnswer(_)) => Err(SendFailure::Unreadable),
+    }
+}
+
 /// `acp_remote_thread_send` for a target: the message, with its pictures, to its host.
 async fn send_remote_message(
     target: &RemoteTarget,
     path: &str,
-    text: String,
+    message: RemoteMessage<'_>,
     mode: Option<&str>,
     pictures: &[RemotePictureInput],
-) -> Result<RemoteActionResultDto, String> {
-    let dev = &target.host;
+) -> Result<RemoteActionResultDto, SendFailure> {
     let trimmed_path = path.trim();
     if !is_remote_chat_path(trimmed_path) {
-        return Err("Invalid remote thread path".to_owned());
+        return Err(SendFailure::Invalid(
+            "Invalid remote thread path".to_owned(),
+        ));
     }
-    let body = remote_send_body(target, trimmed_path, &text, mode, pictures)?;
+    let body = remote_send_body(target, trimmed_path, &message, mode, pictures)?;
     let timeout = if pictures.is_empty() {
         DEFAULT_ACTION_TIMEOUT_SECS
     } else {
         PICTURES_ACTION_TIMEOUT_SECS
     };
-    let client = build_no_redirect_http_client(5, timeout)?;
-    let url = endpoint_url(&dev.url, "chats/send");
-    let (status, resp_body) =
-        http_post_json_bounded(&client, &url, &dev.token, &Value::Object(body), timeout).await?;
-    if status != 200 {
-        let (code, msg) = extract_api_error_message(status, &resp_body);
+    ask_remote_host(
+        target,
+        "chats/send",
+        Asked::Message,
+        message.text,
+        body,
+        timeout,
+    )
+    .await
+    .map_err(|failure| match failure {
         // (413: more than the host reads of a message at all — its pictures.)
-        if code == BAD_PICTURES || (status == 413 && !pictures.is_empty()) {
-            return Err(format!("{BAD_PICTURES}: {msg}"));
+        SendFailure::Refused {
+            status,
+            code,
+            words,
+            ..
+        } if code == BAD_PICTURES || (status == 413 && !pictures.is_empty()) => {
+            SendFailure::Pictures(format!("{BAD_PICTURES}: {words}"))
         }
-        return Err(msg);
-    }
+        other => other,
+    })?;
     Ok(RemoteActionResultDto {
         ok: true,
         path: trimmed_path.to_owned(),
@@ -8078,10 +8393,31 @@ async fn send_remote_message(
     })
 }
 
+/// The words for a message or a new thread `target` did not take ([`SendFailure::text`]): its
+/// computer by the name it was paired under, a device that publishes through one by the name the
+/// last overview gave it.
+fn send_failure_text<R: Runtime>(
+    app: &AppHandle<R>,
+    target: &RemoteTarget,
+    failure: &SendFailure,
+) -> String {
+    let host = target.host.name.trim();
+    let device = target.relay.as_deref().map(|id| {
+        app_remote_threads_cache_path(app)
+            .and_then(|path| cache_device_name(&path, &target.device_id()))
+            .unwrap_or_else(|| id.to_owned())
+    });
+    let device = device.as_deref().unwrap_or(host);
+    failure.text(if host.is_empty() { device } else { host }, device)
+}
+
 /// Sends, queues, or steers a message in a remote thread (`POST /acp/v1/chats/send`), with the
 /// pictures attached to it (`pictures`: `[{name, data}]`, base64 — PNG, JPEG, WebP or GIF within
-/// the host's limits; refused ones fail with an error that starts with `bad_pictures:`).
+/// the host's limits; refused ones fail with an error that starts with `bad_pictures:`). Any
+/// other error is for the user, in their language. `id`: the message's own; sent again under the
+/// same one it arrives once.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn acp_remote_thread_send<R: Runtime>(
     app: AppHandle<R>,
     device_id: String,
@@ -8089,16 +8425,32 @@ pub async fn acp_remote_thread_send<R: Runtime>(
     text: String,
     mode: Option<String>,
     pictures: Option<Vec<RemotePictureInput>>,
+    id: Option<String>,
 ) -> Result<RemoteActionResultDto, String> {
-    let target = find_remote_target(&app, &device_id)?;
+    let target = find_send_target(&app, &device_id)?;
     send_remote_message(
         &target,
         &path,
-        text,
+        RemoteMessage {
+            text: &text,
+            id: id.as_deref(),
+        },
         mode.as_deref(),
         pictures.as_deref().unwrap_or_default(),
     )
     .await
+    .map_err(|failure| send_failure_text(&app, &target, &failure))
+}
+
+/// [`find_remote_target`] for a message: `Err` in the user's language.
+fn find_send_target<R: Runtime>(
+    app: &AppHandle<R>,
+    device_id: &str,
+) -> Result<RemoteTarget, String> {
+    find_remote_target(app, device_id).map_err(|_| {
+        let own = split_remote_device_id(device_id).is_ok_and(|(host, _)| host == OWN_HOST_ID);
+        no_target_text(own)
+    })
 }
 
 /// `acp_remote_thread_picture` for a target: `GET chats/picture?name=` of its host, taken only
@@ -8146,8 +8498,106 @@ pub async fn acp_remote_thread_picture<R: Runtime>(
     fetch_remote_picture(&target, &picture_path).await
 }
 
+/// A new thread asked of another computer.
+struct RemoteStart<'a> {
+    message: RemoteMessage<'a>,
+    project: Option<&'a str>,
+    partner: Option<&'a str>,
+    worktree: Option<&'a str>,
+    /// The thread's branch, or the one a new worktree starts from.
+    branch: Option<&'a str>,
+    create_worktree: bool,
+}
+
+/// `acp_remote_thread_start` for a target. The worktree is asked for under the message's id too:
+/// a start sent again works in the one made for the first.
+async fn start_remote_thread(
+    target: &RemoteTarget,
+    start: RemoteStart<'_>,
+) -> Result<RemoteStartResultDto, SendFailure> {
+    const TIMEOUT_SECS: u64 = 60;
+    let text = start.message.text;
+    if text.trim().is_empty() {
+        return Err(SendFailure::Invalid(
+            "First message text cannot be empty".to_owned(),
+        ));
+    }
+    let given = |value: Option<&str>| {
+        value
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+    };
+    let project = given(start.project);
+    let mut worktree = given(start.worktree);
+    let mut branch = given(start.branch);
+
+    if start.create_worktree
+        && let Some(project) = &project
+    {
+        let mut body = serde_json::Map::new();
+        body.insert(
+            "title".to_owned(),
+            Value::String(first_line_trimmed(text, 120)),
+        );
+        start.message.name_in(&mut body)?;
+        if let Some(base) = &branch {
+            body.insert("base".to_owned(), Value::String(base.clone()));
+        }
+        let endpoint = format!("projects/{project}/worktrees");
+        let answer =
+            ask_remote_host(target, &endpoint, Asked::Worktree, text, body, TIMEOUT_SECS).await?;
+        let made: Value = serde_json::from_slice(&answer).map_err(|_| SendFailure::Unreadable)?;
+        // (Without its folder the thread would work in the project's own.)
+        let Some(folder) = made.get("folder").and_then(Value::as_str) else {
+            return Err(SendFailure::Unreadable);
+        };
+        worktree = Some(folder.to_owned());
+        if let Some(made_on) = made.get("branch").and_then(Value::as_str) {
+            branch = Some(made_on.to_owned());
+        }
+    }
+
+    let mut body = serde_json::Map::new();
+    body.insert("text".to_owned(), Value::String(text.to_owned()));
+    start.message.name_in(&mut body)?;
+    for (key, value) in [
+        ("project", &project),
+        ("partner", &given(start.partner)),
+        ("worktree", &worktree),
+        ("branch", &branch),
+    ] {
+        if let Some(value) = value {
+            body.insert(key.to_owned(), Value::String(value.clone()));
+        }
+    }
+    target.name_in(&mut body);
+    let answer = ask_remote_host(
+        target,
+        "chats/start",
+        Asked::Thread,
+        text,
+        body,
+        TIMEOUT_SECS,
+    )
+    .await?;
+    let path = serde_json::from_slice::<Value>(&answer)
+        .ok()
+        .and_then(|v| v.get("path").and_then(Value::as_str).map(str::to_owned))
+        .filter(|path| is_remote_chat_path(path))
+        .ok_or(SendFailure::Unreadable)?;
+    Ok(RemoteStartResultDto {
+        ok: true,
+        path,
+        worktree,
+        branch,
+        message: None,
+    })
+}
+
 /// Starts a new thread on a paired remote computer (`POST /acp/v1/chats/start`), optionally
-/// creating a fresh git worktree first (`POST /acp/v1/projects/<id>/worktrees`).
+/// creating a fresh git worktree first (`POST /acp/v1/projects/<id>/worktrees`). `id` and the
+/// errors: as [`acp_remote_thread_send`]'s.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn acp_remote_thread_start<R: Runtime>(
@@ -8159,99 +8609,23 @@ pub async fn acp_remote_thread_start<R: Runtime>(
     worktree: Option<String>,
     branch: Option<String>,
     create_worktree: Option<bool>,
+    id: Option<String>,
 ) -> Result<RemoteStartResultDto, String> {
-    let target = find_remote_target(&app, &device_id)?;
-    let dev = &target.host;
-    if text.trim().is_empty() {
-        return Err("First message text cannot be empty".to_owned());
-    }
-    let client = build_no_redirect_http_client(5, 60)?;
-
-    let proj_trimmed = project
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned);
-    let mut eff_worktree = worktree
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned);
-    let mut eff_branch = branch
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned);
-
-    if create_worktree.unwrap_or(false)
-        && let Some(ref proj_id) = proj_trimmed
-    {
-        let mut wt_body = serde_json::Map::new();
-        wt_body.insert(
-            "title".to_owned(),
-            Value::String(first_line_trimmed(&text, 120)),
-        );
-        if let Some(ref base) = eff_branch {
-            wt_body.insert("base".to_owned(), Value::String(base.clone()));
-        }
-        let wt_url = endpoint_url(&dev.url, &format!("projects/{proj_id}/worktrees"));
-        let (wt_status, wt_resp) =
-            http_post_json_bounded(&client, &wt_url, &dev.token, &Value::Object(wt_body), 60)
-                .await?;
-        if wt_status != 200 && wt_status != 201 {
-            let (_code, msg) = extract_api_error_message(wt_status, &wt_resp);
-            return Err(format!("Failed to create remote worktree: {msg}"));
-        }
-        if let Ok(parsed) = serde_json::from_slice::<Value>(&wt_resp) {
-            if let Some(folder) = parsed.get("folder").and_then(Value::as_str) {
-                eff_worktree = Some(folder.to_owned());
-            }
-            if let Some(br) = parsed.get("branch").and_then(Value::as_str) {
-                eff_branch = Some(br.to_owned());
-            }
-        }
-    }
-
-    let mut body = serde_json::Map::new();
-    body.insert("text".to_owned(), Value::String(text));
-    if let Some(p) = proj_trimmed {
-        body.insert("project".to_owned(), Value::String(p));
-    }
-    if let Some(pt) = partner.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        body.insert("partner".to_owned(), Value::String(pt.to_owned()));
-    }
-    if let Some(ref wt) = eff_worktree {
-        body.insert("worktree".to_owned(), Value::String(wt.clone()));
-    }
-    if let Some(ref br) = eff_branch {
-        body.insert("branch".to_owned(), Value::String(br.clone()));
-    }
-    target.name_in(&mut body);
-
-    let url = endpoint_url(&dev.url, "chats/start");
-    let (status, resp_body) =
-        http_post_json_bounded(&client, &url, &dev.token, &Value::Object(body), 60).await?;
-    if status != 200 {
-        let (_code, msg) = extract_api_error_message(status, &resp_body);
-        return Err(msg);
-    }
-    let parsed: Value = serde_json::from_slice(&resp_body)
-        .map_err(|_| "Malformed JSON in chats/start response".to_owned())?;
-    let path = parsed
-        .get("path")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_owned();
-    if !is_remote_chat_path(&path) {
-        return Err("Remote computer returned no thread path".to_owned());
-    }
-    Ok(RemoteStartResultDto {
-        ok: true,
-        path,
-        worktree: eff_worktree,
-        branch: eff_branch,
-        message: None,
-    })
+    let target = find_send_target(&app, &device_id)?;
+    let start = RemoteStart {
+        message: RemoteMessage {
+            text: &text,
+            id: id.as_deref(),
+        },
+        project: project.as_deref(),
+        partner: partner.as_deref(),
+        worktree: worktree.as_deref(),
+        branch: branch.as_deref(),
+        create_worktree: create_worktree.unwrap_or(false),
+    };
+    start_remote_thread(&target, start)
+        .await
+        .map_err(|failure| send_failure_text(&app, &target, &failure))
 }
 
 /// Stops a running turn on a paired remote computer (`POST /acp/v1/chats/stop`).
@@ -9996,7 +10370,9 @@ impl InboxAnswer {
 /// desktop app's `acp serve` reaches over its socket), and words the answer as a host words its
 /// own app's: `{path, text}` for `chats/page`, otherwise the conversation's `path` and the
 /// request's flag/title — never the full internal thread object.
-fn answer_inbox_request(app: &dyn PublisherApp, item: &InboxItem) -> InboxAnswer {
+///
+/// `host`: the id of the host it came through.
+fn answer_inbox_request(app: &dyn PublisherApp, host: &str, item: &InboxItem) -> InboxAnswer {
     let Some(method) = inbox_method(&item.endpoint) else {
         return InboxAnswer::refused("not_found", "No such request here");
     };
@@ -10004,10 +10380,14 @@ fn answer_inbox_request(app: &dyn PublisherApp, item: &InboxItem) -> InboxAnswer
     let Some(map) = params.as_object_mut() else {
         return InboxAnswer::refused("bad_request", "A JSON object is needed");
     };
-    // Who asked is the host's to know (it checked what that device may do); the handlers take
-    // neither that nor the device's own id.
-    map.remove("from");
+    // Who asked is the host's to know (it checked what that device may do), and so is the
+    // device's own id. A message's `id` is one of the device that asked, through this host.
+    let from = map.remove("from");
     map.remove("device");
+    if matches!(method, "chatSend" | "chatStart") && map.contains_key("id") {
+        let from = from.as_ref().and_then(Value::as_str).unwrap_or_default();
+        map.insert("from".to_owned(), Value::String(format!("{host}/{from}")));
+    }
     match app.call(method, &params) {
         Ok(answered) => {
             let mut result = serde_json::Map::new();
@@ -10348,7 +10728,7 @@ fn run_inbox_loop(app: Arc<dyn PublisherApp>, link: Arc<PublishLink>, timings: P
                 let items = inbox_items(&said);
                 let idle = items.is_empty();
                 for item in items {
-                    let done = answer_inbox_request(app.as_ref(), &item);
+                    let done = answer_inbox_request(app.as_ref(), &link.host.id, &item);
                     let _ = tauri::async_runtime::block_on(report_inbox_done(
                         &client,
                         &link.host,
@@ -11078,6 +11458,9 @@ mod tests {
                         };
                         log.lock().unwrap().push(request.clone());
                         let (status, body) = handler(&request);
+                        if body == no_answer() {
+                            return;
+                        }
                         let response = if status == 204 {
                             b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n".to_vec()
                         } else if let Some(raw) = body.get("__raw").and_then(Value::as_str) {
@@ -11133,6 +11516,16 @@ mod tests {
                 .cloned()
                 .collect()
         }
+    }
+
+    /// What a [`FakeHost`]'s handler says when its answer is lost on the way.
+    fn no_answer() -> Value {
+        json!({ "__lost": true })
+    }
+
+    /// A message with no id of its own.
+    fn plain(text: &str) -> RemoteMessage<'_> {
+        RemoteMessage { text, id: None }
     }
 
     fn api_error_body(code: &str, message: &str) -> Value {
@@ -11822,6 +12215,7 @@ mod tests {
 
     #[test]
     fn a_message_goes_to_its_host_with_its_pictures_or_is_refused_before_it_leaves() {
+        let _isolated = brulion_tr::isolate_thread();
         let host = FakeHost::start(|request| {
             if request.target != "chats/send" {
                 return (404, api_error_body("not_found", "Not found"));
@@ -11847,10 +12241,11 @@ mod tests {
             tauri::async_runtime::block_on(send_remote_message(
                 &own,
                 THREAD_PATH,
-                text.to_owned(),
+                plain(text),
                 mode,
                 pictures,
             ))
+            .map_err(|failure| failure.text("nixos", "nixos"))
         };
 
         // Text alone: the request as it always was — no `pictures` named.
@@ -11935,7 +12330,7 @@ mod tests {
         assert_eq!(host.asked("POST", "chats/send").len(), 3);
 
         // The host's own refusal of pictures — or of a body larger than it reads — is told
-        // apart from any other; a refusal of something else keeps the host's words.
+        // apart from any other.
         let picture = [picture_input("a.png", PNG_BYTES)];
         assert_eq!(
             send("odrzuć", None, &picture).unwrap_err(),
@@ -11948,9 +12343,12 @@ mod tests {
         );
         assert_eq!(
             send("zajęty", None, &picture).unwrap_err(),
-            "A turn is already running in this conversation"
+            "The agent on “nixos” is still working in this thread. Queue the message, or wait until it is done."
         );
-        assert_eq!(send("za dużo", None, &[]).unwrap_err(), "HTTP 413");
+        assert_eq!(
+            send("za dużo", None, &[]).unwrap_err(),
+            "“nixos” refused the message: HTTP 413"
+        );
 
         // A device that publishes through the host takes none: nothing is asked of the host.
         let relayed = RemoteTarget {
@@ -11961,21 +12359,301 @@ mod tests {
         let error = tauri::async_runtime::block_on(send_remote_message(
             &relayed,
             THREAD_PATH,
-            "Co tu widać?".to_owned(),
+            plain("Co tu widać?"),
             None,
             &picture,
         ))
-        .unwrap_err();
+        .unwrap_err()
+        .text("nixos", "Pixel Żanety");
         assert!(error.starts_with("bad_pictures: "), "{error}");
         assert_eq!(host.asked("POST", "chats/send").len(), before);
         // (Its text goes as before, the device named.)
         assert_eq!(
             Value::Object(
-                remote_send_body(&relayed, THREAD_PATH, "Jeszcze masło", Some("steer"), &[])
-                    .unwrap()
+                remote_send_body(
+                    &relayed,
+                    THREAD_PATH,
+                    &plain("Jeszcze masło"),
+                    Some("steer"),
+                    &[]
+                )
+                .unwrap()
             ),
             json!({ "path": THREAD_PATH, "text": "Jeszcze masło", "mode": "steer", "device": "dev_phone" })
         );
+    }
+
+    #[test]
+    fn a_message_or_start_not_taken_says_why_in_the_users_language() {
+        let _isolated = brulion_tr::isolate_thread();
+        brulion_tr::set_translator(brulion_tr::catalog_translator("pl"));
+        const PROMPT: &str = "Popraw testy żółwia";
+        let answers: Vec<(u16, Value, &str)> = vec![
+            (0, no_answer(), "Utracono połączenie z „nixos”."),
+            (
+                401,
+                api_error_body("unauthorized", "Pair this device"),
+                "„nixos” nie przyjmuje już tego urządzenia. Sparuj je ponownie.",
+            ),
+            (
+                503,
+                api_error_body("app_unavailable", "The app does not answer"),
+                "Brulion na „nixos” nie odpowiada. Sprawdź, czy jest uruchomiony.",
+            ),
+            (
+                502,
+                api_error_body("failed", "Agent  się\nzepsuł"),
+                "„nixos” odrzucił wiadomość: Agent się zepsuł",
+            ),
+            (
+                400,
+                api_error_body("bad_request", "bat_phone_token is refused"),
+                "„nixos” odrzucił wiadomość: HTTP 400",
+            ),
+            (
+                400,
+                api_error_body("bad_request", "Not taken: Popraw testy żółwia"),
+                "„nixos” odrzucił wiadomość: HTTP 400",
+            ),
+            (
+                502,
+                json!("Bad gateway"),
+                "„nixos” odrzucił wiadomość: HTTP 502",
+            ),
+        ];
+        let text_of = |host: &FakeHost, is_start: bool| {
+            let target = RemoteTarget {
+                host: host.device("dev_nixos", "nixos"),
+                relay: None,
+            };
+            let failure = if is_start {
+                tauri::async_runtime::block_on(start_remote_thread(
+                    &target,
+                    start_of(plain(PROMPT), false),
+                ))
+                .unwrap_err()
+            } else {
+                tauri::async_runtime::block_on(send_remote_message(
+                    &target,
+                    THREAD_PATH,
+                    plain(PROMPT),
+                    None,
+                    &[],
+                ))
+                .unwrap_err()
+            };
+            failure.text("nixos", "nixos")
+        };
+        for (status, body, want) in answers {
+            let host = FakeHost::start(move |_| (status, body.clone()));
+            assert_eq!(text_of(&host, false), want);
+            assert_eq!(text_of(&host, true), want);
+        }
+
+        // Nobody listens there.
+        let port = TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let gone = FakeHost {
+            url: format!("http://127.0.0.1:{port}"),
+            log: Arc::default(),
+        };
+        let want = "Nie udało się połączyć z „nixos”. Wiadomość nie została wysłana.";
+        assert_eq!(text_of(&gone, false), want);
+        assert_eq!(text_of(&gone, true), want);
+
+        // A host whose answer names no thread.
+        let odd = FakeHost::start(|_| (200, json!({})));
+        assert_eq!(
+            text_of(&odd, true),
+            "Brulion na „nixos” jest za stary albo za nowy dla tego. Zaktualizuj oba."
+        );
+    }
+
+    fn start_of(message: RemoteMessage<'_>, create_worktree: bool) -> RemoteStart<'_> {
+        RemoteStart {
+            message,
+            project: Some("sklep"),
+            partner: Some("acp:claude"),
+            worktree: None,
+            branch: Some("main"),
+            create_worktree,
+        }
+    }
+
+    #[test]
+    fn a_message_and_a_start_carry_their_id_to_the_host() {
+        const ID: &str = "0123456789abcdef";
+        let host = FakeHost::start(|request| match request.target.as_str() {
+            "projects/sklep/worktrees" => (
+                201,
+                json!({ "folder": "/drzewa/sklep/rabat", "branch": "brulion/rabat" }),
+            ),
+            _ => (200, json!({ "path": THREAD_PATH })),
+        });
+        let target = RemoteTarget {
+            host: host.device("dev_nixos", "nixos"),
+            relay: None,
+        };
+        let message = |id| RemoteMessage {
+            text: "Dodaj rabat — żółć",
+            id: Some(id),
+        };
+        tauri::async_runtime::block_on(send_remote_message(
+            &target,
+            THREAD_PATH,
+            message(ID),
+            None,
+            &[],
+        ))
+        .unwrap();
+        assert_eq!(host.asked("POST", "chats/send")[0].body["id"], ID);
+
+        let started = tauri::async_runtime::block_on(start_remote_thread(
+            &target,
+            start_of(message(ID), true),
+        ))
+        .unwrap();
+        assert_eq!(started.path, THREAD_PATH);
+        assert_eq!(started.worktree.as_deref(), Some("/drzewa/sklep/rabat"));
+        assert_eq!(started.branch.as_deref(), Some("brulion/rabat"));
+        assert_eq!(
+            host.asked("POST", "projects/sklep/worktrees")[0].body,
+            json!({ "title": "Dodaj rabat — żółć", "base": "main", "id": ID })
+        );
+        assert_eq!(
+            host.asked("POST", "chats/start")[0].body,
+            json!({
+                "text": "Dodaj rabat — żółć",
+                "project": "sklep",
+                "partner": "acp:claude",
+                "worktree": "/drzewa/sklep/rabat",
+                "branch": "brulion/rabat",
+                "id": ID,
+            })
+        );
+
+        // An id that is none does not leave.
+        let failure = tauri::async_runtime::block_on(send_remote_message(
+            &target,
+            THREAD_PATH,
+            message("krótki"),
+            None,
+            &[],
+        ))
+        .unwrap_err();
+        assert!(matches!(failure, SendFailure::Invalid(_)), "{failure:?}");
+        assert_eq!(host.asked("POST", "chats/send").len(), 1);
+    }
+
+    #[test]
+    fn an_inbox_request_with_an_id_names_who_asked_through_which_host() {
+        let app = FakePhoneApp::default();
+        let ask = |host: &str, endpoint: &str, body: Value| {
+            answer_inbox_request(
+                &app,
+                host,
+                &InboxItem {
+                    id: "req_1".to_owned(),
+                    endpoint: endpoint.to_owned(),
+                    body,
+                },
+            );
+            app.calls.lock().unwrap().pop().unwrap().1
+        };
+        let message = json!({ "path": THREAD_PATH, "text": "Kup ser", "from": "dev_laptop", "id": "0123456789" });
+        assert_eq!(
+            ask("dev_nixos", "chats/send", message),
+            json!({ "path": THREAD_PATH, "text": "Kup ser", "from": "dev_nixos/dev_laptop", "id": "0123456789" })
+        );
+        let start = json!({ "text": "Kup ser", "from": "dev_laptop", "id": "0123456789" });
+        assert_eq!(ask("self", "chats/start", start)["from"], "self/dev_laptop");
+        // Without one, and for anything else, the handlers are not told who asked.
+        let plain = json!({ "path": THREAD_PATH, "text": "Kup ser", "from": "dev_laptop" });
+        assert!(ask("dev_nixos", "chats/send", plain).get("from").is_none());
+    }
+
+    /// An app with a notebook and no AI set up: its own assistant answers at once.
+    fn app_with_a_notebook(dir: &Path) -> tauri::App<tauri::test::MockRuntime> {
+        let vault = dir.join("Notatnik ąćę");
+        let docs = dir.join("docs");
+        fs::create_dir_all(&vault).unwrap();
+        fs::create_dir_all(&docs).unwrap();
+        let app = tauri::test::mock_app();
+        app.manage(Mutex::new(AppBackend::with_paths(
+            Some(dir.join("shell-state.json")),
+            Some(vault),
+            Some(docs),
+        )));
+        app
+    }
+
+    #[test]
+    fn a_start_and_a_message_asked_again_under_their_id_are_done_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = app_with_a_notebook(dir.path());
+        let app = app.handle();
+        let ask = |from: &str| json!({ "text": "Zrób listę — żółty ser", "id": "start-0001", "from": from });
+
+        let first = host_chat_start(app, &ask("dev_laptop")).unwrap();
+        let again = host_chat_start(app, &ask("dev_laptop")).unwrap();
+        assert_eq!(first["path"], again["path"]);
+        assert_eq!(load_saved_threads(app).len(), 1);
+        // The same id of another device is that device's.
+        let other = host_chat_start(app, &ask("dev_telefon")).unwrap();
+        assert_ne!(first["path"], other["path"]);
+        assert_eq!(load_saved_threads(app).len(), 2);
+
+        let path = first["path"].as_str().unwrap().to_owned();
+        let sent_of = |text: &str| {
+            load_saved_threads(app)
+                .iter()
+                .flat_map(|t| &t.messages)
+                .filter(|m| m.role == AgentMessageRole::User && m.text == text)
+                .count()
+        };
+        let message = |mode: &str| {
+            json!({
+                "path": path, "text": "Jeszcze masło", "mode": mode,
+                "id": "send-0001", "from": "dev_laptop",
+            })
+        };
+        // (Its mode may be another one by the time it is sent again.)
+        for mode in ["now", "queue"] {
+            assert_eq!(host_chat_send(app, &message(mode)).unwrap()["path"], path);
+        }
+        assert_eq!(sent_of("Jeszcze masło"), 1);
+
+        // One that failed did nothing: it goes under the same id once it can.
+        let mut lost = message("now");
+        lost["id"] = json!("send-0002");
+        lost["text"] = json!("I mąkę");
+        lost["path"] = json!("AI/thread--nie-ma.md");
+        assert_eq!(
+            host_chat_send(app, &lost).unwrap_err().0,
+            control_error::NOT_FOUND
+        );
+        lost["path"] = json!(path);
+        host_chat_send(app, &lost).unwrap();
+        assert_eq!(sent_of("I mąkę"), 1);
+
+        // No id is taken for one: neither done nor remembered.
+        for bad in [
+            json!("krótki"),
+            json!("../../ucieczka"),
+            json!("a".repeat(65)),
+            json!(7),
+        ] {
+            let mut odd = message("now");
+            odd["id"] = bad;
+            assert_eq!(
+                host_chat_send(app, &odd).unwrap_err().0,
+                control_error::BAD_PARAMS
+            );
+        }
+        assert_eq!(sent_of("Jeszcze masło"), 1);
     }
 
     #[test]
@@ -14695,6 +15373,7 @@ for line in sys.stdin:
             None,
             Vec::new(),
             None,
+            false,
         )
         .unwrap();
         assert_eq!(sent.agent_id.as_deref(), Some("drugi"));
@@ -14997,6 +15676,7 @@ for line in sys.stdin:
 
         let page_ans = answer_inbox_request(
             &app,
+            "dev_nixos",
             &InboxItem {
                 id: "req_page".to_owned(),
                 endpoint: "chats/page".to_owned(),
@@ -15033,6 +15713,7 @@ for line in sys.stdin:
         };
         let too_large = answer_inbox_request(
             &oversized_app,
+            "dev_nixos",
             &InboxItem {
                 id: "req_big".to_owned(),
                 endpoint: "chats/page".to_owned(),
@@ -15050,6 +15731,7 @@ for line in sys.stdin:
         };
         let escaped_too_large = answer_inbox_request(
             &escaped_oversized_app,
+            "dev_nixos",
             &InboxItem {
                 id: "req_big_escaped".to_owned(),
                 endpoint: "chats/page".to_owned(),
@@ -15062,6 +15744,7 @@ for line in sys.stdin:
         // `chats/delete` and `chats/rename` return `{path, deleted}` and `{path, title}`.
         let del_ans = answer_inbox_request(
             &app,
+            "dev_nixos",
             &InboxItem {
                 id: "req_del".to_owned(),
                 endpoint: "chats/delete".to_owned(),
@@ -15073,6 +15756,7 @@ for line in sys.stdin:
 
         let ren_ans = answer_inbox_request(
             &app,
+            "dev_nixos",
             &InboxItem {
                 id: "req_ren".to_owned(),
                 endpoint: "chats/rename".to_owned(),

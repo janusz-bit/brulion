@@ -705,6 +705,8 @@ fn refused_for_good() {
     stream.run_timers();
     (host.take("send").unwrap().done)(json_response(200, r#"{"received":1}"#));
     assert_eq!((stream.written(), stream.taken()), (2, 1));
+    stream.write(&line(&message(3, "m")));
+    assert_eq!((stream.written(), stream.posted()), (3, 2));
 }
 
 #[test]

@@ -88,6 +88,7 @@ import { useSaveMadeFrom } from '@/shell/PropertiesModal';
 import {
   endOutgoingLine,
   getOutgoingLine,
+  moveOutgoingLine,
   passOutgoing,
   queueOutgoing,
   startOutgoingLine,
@@ -1888,7 +1889,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
       finalMode === 'notes' ? 'notes' : resolvedEnvMode;
     const deliver = async (
       delivery: 'send' | 'queue' | 'steer',
-      onThread: (threadId: string) => void,
+      onThread: (threadId: string, isTaken: boolean) => void,
     ) => {
       await sendAgentMessage({
         onThread,
@@ -1943,8 +1944,16 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
       : takeStartFieldAlong(notebook, finalProject, submittedText);
     // A quit waits until the agent has the message, and asks about it if that takes longer.
     const settle = holdQuitFor();
-    const onThread = (id: string) => {
+    let ownThreadId = threadId;
+    const onThread = (id: string, isTaken: boolean) => {
       startField?.onThread(id);
+      if (!isTaken) {
+        // (On its way to a paired computer, for a minute maybe: the user goes on in the thread.)
+        ownThreadId = id;
+        const { title } = useAppStore.getState().agentThreads.find((th) => th.id === id) ?? {};
+        moveOutgoingLine(line, { of: 'thread', vaultPath: notebook, threadId: id }, title ?? '');
+        return;
+      }
       takeOutgoing(line);
       if (line.messages.length === 1) settle();
     };
@@ -1954,13 +1963,13 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
       // (In the line until the threads are read, for a quit to ask about them. What is sent
       // meanwhile stands behind them and goes on, unless its notebook is not open any more.)
       const failed = line.messages.length;
-      const isGone = threadId !== undefined && (await isThreadGone(notebook, threadId));
+      const isGone = ownThreadId !== undefined && (await isThreadGone(notebook, ownThreadId));
       const isLeft = useAppStore.getState().vaultPath !== notebook;
       const back = withdrawOutgoing(line, isLeft ? line.messages.length : failed).map(
         (message) => message.text,
       );
       if (isGone || line.isDropped) return;
-      updatePromptDraft(composerPlace, (now) => ({
+      updatePromptDraft(line.place, (now) => ({
         text: [...back, now.text].filter((text) => text.trim()).join('\n\n'),
         // (The thread may have been renamed since the message was written.)
         name: line.name,

@@ -22,6 +22,7 @@ import {
   findDrawingDraftFor,
   forgetNotebookSessionDrafts,
   forgetThreadPrompts,
+  giveBackPrompt,
   renameThreadPrompts,
   forgetPageDrafts,
   forgetSecretSessionDrafts,
@@ -55,6 +56,7 @@ import { NON_NOTE_FILE_RE, resolvePageByWikilink, wikiLinkPagePart } from '@/she
 import {
   acpSessionCancel,
   acpThreadDelegate,
+  acpMessageDelivery,
   acpThreadSend,
   acpThreadSession,
   acpThreadSetNotesAccess,
@@ -116,6 +118,7 @@ import {
   takeAndroidActivation,
   webhookList,
   type AccentName,
+  type AcpDeliveryDto,
   type AcpEventDto,
   type AcpThreadDelegateArgs,
   type AcpThreadNotesAccessDto,
@@ -532,6 +535,8 @@ interface StartAcpTurnStreamParams {
   explicitNotesAccess?: boolean;
   explicitEnvMode?: string;
   explicitTargetDeviceId?: string;
+  /** What becomes of the message on its way to a paired computer; `null`: the agent has it. */
+  delivery: Promise<AcpDeliveryDto> | null;
   unsubAcp: () => void;
   earlyEvents: AcpEventDto[];
   bindSubscription: (targetSessionId: string, onEvent: (ev: AcpEventDto) => void) => void;
@@ -539,6 +544,30 @@ interface StartAcpTurnStreamParams {
 
 function workingThreadsCount(threads: readonly AgentThread[]): number {
   return threads.filter((th) => th.state === 'working').length;
+}
+
+/**
+ * The message of a thread that waited for its turn, or was written in a dialog, goes into the
+ * thread's own field when the paired computer cannot be given it, and the user hears why.
+ */
+function giveBackToThread(
+  get: () => AppState,
+  notebook: string,
+  threadId: string,
+  text: string,
+  delivery: Promise<AcpDeliveryDto>,
+): void {
+  void delivery.then(({ givenBack, reason, order }) => {
+    const { vaultPath, agentThreads, pushToast } = get();
+    if (reason) pushToast({ id: `agents-not-sent-${threadId}`, message: reason, tone: 'danger' });
+    if (!givenBack) return;
+    const thread = agentThreads.find((th) => th.id === threadId);
+    if (vaultPath === notebook && !thread) return; // (Deleted meanwhile, and its messages with it.)
+    giveBackPrompt({ of: 'thread', vaultPath: notebook, threadId }, thread?.title ?? '', {
+      order,
+      text,
+    });
+  });
 }
 
 /** Answers the thread of the turn; `null` where another notebook was opened meanwhile. */
@@ -558,6 +587,7 @@ async function startAcpTurnStream(params: StartAcpTurnStreamParams): Promise<str
     explicitNotesAccess,
     explicitEnvMode,
     explicitTargetDeviceId,
+    delivery,
     unsubAcp,
     earlyEvents,
     bindSubscription,
@@ -721,13 +751,15 @@ async function startAcpTurnStream(params: StartAcpTurnStreamParams): Promise<str
   activeAcpThreadStreamCleanup = teardown;
 
   const finalizeAcpTurn = async (outcome: {
-    kind: 'done' | 'error' | 'cancelled';
+    kind: 'done' | 'error' | 'cancelled' | 'givenBack';
     text?: string;
     error?: string;
   }) => {
     if (settled) return;
     settled = true;
     teardown();
+    // (A message given back is no turn that failed: the thread does not hold it.)
+    if ((await delivery)?.givenBack) outcome = { kind: 'givenBack' };
 
     const activeStream = get().activeAiStream;
     const streamSnapshot = activeStream?.streamId === streamId ? activeStream : null;
@@ -762,6 +794,23 @@ async function startAcpTurnStream(params: StartAcpTurnStreamParams): Promise<str
       // Another notebook is open: nothing of this thread belongs there. The shell writes the
       // answer into its own once that is open again.
       set((state) => (state.activeAiStream?.streamId === streamId ? { activeAiStream: null } : {}));
+    } else if (outcome.kind === 'givenBack') {
+      set((state) => {
+        const threads = refreshed
+          ? isNewestList
+            ? refreshed.threads
+            : state.agentThreads.map((th) => (th.id === targetThreadId ? (refreshedThread ?? th) : th))
+          : state.agentThreads.map((th) =>
+              th.id === targetThreadId
+                ? { ...th, messages: th.messages.slice(0, baseMessageCount - 1) }
+                : th,
+            );
+        return {
+          ...(state.activeAiStream?.streamId === streamId ? { activeAiStream: null } : {}),
+          agentThreads: threads,
+          runningAgentsCount: workingThreadsCount(threads),
+        };
+      });
     } else if (backendRecordedReply && refreshed && refreshedThread) {
       set((state) => ({
         ...(state.activeAiStream?.streamId === streamId ? { activeAiStream: null } : {}),
@@ -989,6 +1038,9 @@ async function startAcpTurnStream(params: StartAcpTurnStreamParams): Promise<str
     }
   };
 
+  void delivery?.then(({ givenBack }) => {
+    if (givenBack) void finalizeAcpTurn({ kind: 'givenBack' });
+  });
   bindSubscription(acpSessionId, handleAcpEvent);
   for (const queued of earlyEvents) {
     handleAcpEvent(queued);
@@ -1533,9 +1585,11 @@ export interface AppState {
     sessionOptions?: Record<string, string>;
     /**
      * Called once the thread that has the message, or was just made, is in the list: maybe long
-     * before the call answers, while the reply is still coming.
+     * before the call answers, while the reply is still coming. Not `isTaken`: the agent runs on a
+     * paired computer, and the message is on its way there. The call answers when it is there, and
+     * fails with the reason when it cannot be sent: then the thread does not keep it.
      */
-    onThread?: (threadId: string) => void;
+    onThread?: (threadId: string, isTaken: boolean) => void;
   }) => Promise<void>;
   acpSetupNotice: string | null;
   clearAcpSetupNotice: () => void;
@@ -7531,8 +7585,12 @@ export const useAppStore = create<AppState>((set, get) => ({
           throw err;
         }
 
+        const delivery = acpRouted.deliveryId ? acpMessageDelivery(acpRouted.deliveryId) : null;
         if (acpRouted.routed && acpRouted.queued) {
           unsubAcp();
+          if (delivery && acpRouted.threadId) {
+            giveBackToThread(get, notebook, acpRouted.threadId, trimmedMessage, delivery);
+          }
           set({ acpSetupNotice: null });
           const ticket = agentsListOrder.begin();
           void client
@@ -7577,6 +7635,7 @@ export const useAppStore = create<AppState>((set, get) => ({
             explicitNotesAccess: effectiveNotesAccess,
             explicitEnvMode: effectiveEnvMode,
             explicitTargetDeviceId: effectiveTargetDeviceId,
+            delivery,
             unsubAcp,
             earlyEvents,
             bindSubscription: (sid, handler) => {
@@ -7584,7 +7643,14 @@ export const useAppStore = create<AppState>((set, get) => ({
               onAcpEvent = handler;
             },
           });
-          if (streamedThreadId) params.onThread?.(streamedThreadId);
+          if (streamedThreadId) params.onThread?.(streamedThreadId, !delivery);
+          const outcome = await delivery;
+          if (outcome?.givenBack) throw new Error(outcome.reason);
+          if (outcome?.reason) {
+            // (Its thread keeps it, and says the same.)
+            const id = `agents-not-sent-${streamedThreadId}`;
+            get().pushToast({ id, message: outcome.reason, tone: 'danger' });
+          }
           return;
         }
 
@@ -7683,7 +7749,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           agentThreads: workingThreads,
           runningAgentsCount: workingThreads.filter((th) => th.state === 'working').length,
         });
-        params.onThread?.(targetThreadId);
+        params.onThread?.(targetThreadId, true);
 
         const activePageId = get().activePageId ?? get().activePage?.id ?? undefined;
         const streamId = `stream-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -8047,7 +8113,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           : [res.thread, ...state.agentThreads],
       }));
     }
-    params.onThread?.(res.thread.id);
+    params.onThread?.(res.thread.id, true);
   },
 
   setThreadNotesAccess: async (threadId, notesAccess) => {
@@ -8153,6 +8219,11 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
 
     if (acpRouted.routed && acpRouted.sessionId) {
+      const delivery = acpRouted.deliveryId ? acpMessageDelivery(acpRouted.deliveryId) : null;
+      if (delivery && acpRouted.threadId) {
+        // (The dialog the task was written in is closed by then: it goes to the thread made for it.)
+        giveBackToThread(get, notebook, acpRouted.threadId, trimmedPrompt, delivery);
+      }
       await startAcpTurnStream({
         get,
         set,
@@ -8168,6 +8239,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         explicitEnvMode:
           acpRouted.envMode ?? (args.envMode === 'worktree' ? 'worktree' : parentThread?.envMode),
         explicitTargetDeviceId: args.targetDeviceId ?? parentThread?.targetDeviceId,
+        delivery,
         unsubAcp,
         earlyEvents,
         bindSubscription: (sid, handler) => {
@@ -8488,10 +8560,21 @@ export const useAppStore = create<AppState>((set, get) => ({
         })
         .catch(() => {});
     }
-    await get().sendAgentMessage({
-      threadId,
-      message: answer.displayLabel,
-    });
+    const notebook = get().vaultPath;
+    try {
+      await get().sendAgentMessage({ threadId, message: answer.displayLabel });
+    } catch (err) {
+      // (The question takes one answer: what was not sent waits in the thread's field.)
+      const { agentThreads, pushToast } = get();
+      const title = agentThreads.find((th) => th.id === threadId)?.title ?? '';
+      const text = answer.displayLabel;
+      giveBackPrompt({ of: 'thread', vaultPath: notebook, threadId }, title, { order: 0, text });
+      pushToast({
+        id: `agents-not-sent-${threadId}`,
+        message: err instanceof Error ? err.message : String(err),
+        tone: 'danger',
+      });
+    }
   },
 
   setChatSidePaneOpen: (open) =>

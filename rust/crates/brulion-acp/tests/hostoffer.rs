@@ -134,6 +134,17 @@ fn limits() {
         )
     )));
     assert_eq!(one[0].agents.len(), MAX_OFFERED_AGENTS);
+    // An id as long as the app allows for an agent of the user's own.
+    let (longest, too_long) = ("a".repeat(64), "a".repeat(65));
+    let offers = host_offers(&config(&format!(
+        "[{}]",
+        entry(
+            "http://pc.tail1.ts.net",
+            "pc",
+            &format!(r#"[{{"id":"{too_long}"}},{{"id":"{longest}"}}]"#)
+        )
+    )));
+    assert_eq!(offers[0].agents, vec![agent(&longest, &longest)]);
     assert_eq!(brulion_util::strings::utf16_len(&one[0].agents[0].name), 80);
 }
 

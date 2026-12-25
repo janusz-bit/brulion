@@ -16,7 +16,6 @@ use brulion_qt::simplified;
 use brulion_qtjson::{Object, Value};
 use brulion_qurl::Url;
 use brulion_tailscale::is_tailnet_host;
-use brulion_util::strings::utf16_len;
 use brulion_util::unicode::{is_space, to_lower};
 use unicode_properties::{GeneralCategory, UnicodeGeneralCategory};
 
@@ -39,7 +38,7 @@ pub struct HostOffer {
 pub const HOST_OFFERS_KEY: &str = "agentHosts";
 /// The most computers, and agents of one, read from a notebook.
 pub const MAX_HOST_OFFERS: usize = 8;
-pub const MAX_OFFERED_AGENTS: usize = 16;
+pub const MAX_OFFERED_AGENTS: usize = 32;
 
 /// `QChar::isPrint`: none of the "other" categories (control, format, surrogate, private use,
 /// unassigned).
@@ -65,7 +64,7 @@ fn shown_name(given: &str) -> String {
 
 fn valid_id(id: &str) -> bool {
     !id.is_empty()
-        && utf16_len(id) <= 40
+        && id.len() <= 64
         && id
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')

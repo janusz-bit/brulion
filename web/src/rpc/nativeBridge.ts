@@ -9233,6 +9233,21 @@ export interface AcpThreadSendResultDto {
   sessionInfo?: AcpSessionInfoDto;
   needsAcpSetup?: boolean;
   setupReason?: string;
+  /**
+   * The agent runs on a paired computer, which may not have the message yet: `acpMessageDelivery`
+   * tells what became of it.
+   */
+  deliveryId?: string;
+}
+
+/** What became of a message for an agent of a paired computer. */
+export interface AcpDeliveryDto {
+  /** It was not sent, and is in its thread no more: it belongs into its field again. */
+  givenBack: boolean;
+  /** Why, in the user's language; not `givenBack`: it was not sent, and its thread keeps it. */
+  reason?: string;
+  /** Of several messages given back, the one with the smaller number was written first. */
+  order: number;
 }
 
 export interface AcpThreadSendArgs {
@@ -9317,6 +9332,39 @@ function normalizeAcpThreadSendResult(
     ...(typeof res.setupReason === 'string' && res.setupReason.length > 0
       ? { setupReason: res.setupReason }
       : {}),
+    ...(typeof res.deliveryId === 'string' && res.deliveryId.length > 0
+      ? { deliveryId: res.deliveryId }
+      : {}),
+  };
+}
+
+/**
+ * Answers once it is known what became of the message `deliveryId`: the paired computer has it, or
+ * it is given back, and this window has it alone. Ask once, and at once: a message nobody asks
+ * about stays in its thread.
+ */
+export async function acpMessageDelivery(deliveryId: string): Promise<AcpDeliveryDto> {
+  let isTakenBack = false;
+  let delivery: Partial<AcpDeliveryDto> | null | undefined;
+  try {
+    delivery = await invoke<Partial<AcpDeliveryDto> | null | undefined>('acp_message_delivery', {
+      deliveryId,
+    });
+    // (A page that is gone by now takes nothing, and the thread keeps the message.)
+    if (delivery?.givenBack === true) {
+      isTakenBack = (await invoke<boolean>('acp_message_take_back', { deliveryId })) === true;
+    }
+  } catch (err) {
+    // (Its thread keeps a message nobody takes back.)
+    const reason = err instanceof Error ? err.message : String(err);
+    void diagLogEvent('app', 'warning', `a message's delivery is not known: ${reason}`);
+  }
+  return {
+    givenBack: isTakenBack,
+    ...(typeof delivery?.reason === 'string' && delivery.reason.length > 0
+      ? { reason: delivery.reason }
+      : {}),
+    order: typeof delivery?.order === 'number' ? delivery.order : 0,
   };
 }
 
@@ -9565,11 +9613,14 @@ export async function acpRemoteThreadRead(args: {
  * Sends, queues or steers a message in a remote thread, with the pictures attached to it. Pictures
  * the host refuses (no PNG, JPEG, WebP or GIF, or too large) fail with an error that starts with
  * `bad_pictures:`.
+ * `id`: the message's own; sent again under the same one it arrives once. An error is for the user,
+ * in their language.
  */
 export async function acpRemoteThreadSend(args: {
   deviceId: string;
   path: string;
   text: string;
+  id?: string;
   mode?: '' | 'queue' | 'steer';
   pictures?: RemotePictureInput[];
 }): Promise<RemoteActionResultDto> {
@@ -9580,6 +9631,7 @@ export async function acpRemoteThreadSend(args: {
     deviceId: args.deviceId,
     path: args.path,
     text: args.text,
+    ...(args.id ? { id: args.id } : {}),
     ...(args.mode ? { mode: args.mode } : {}),
     ...(args.pictures && args.pictures.length > 0 ? { pictures: args.pictures } : {}),
   });
@@ -9599,9 +9651,11 @@ export async function acpRemoteThreadPicture(args: {
   });
 }
 
+/** Starts a thread on another computer. `id` and its errors: as `acpRemoteThreadSend`'s. */
 export async function acpRemoteThreadStart(args: {
   deviceId: string;
   text: string;
+  id?: string;
   project?: string;
   partner?: string;
   worktree?: string;
@@ -9614,6 +9668,7 @@ export async function acpRemoteThreadStart(args: {
   return invoke<RemoteStartResultDto>('acp_remote_thread_start', {
     deviceId: args.deviceId,
     text: args.text,
+    ...(args.id ? { id: args.id } : {}),
     ...(args.project ? { project: args.project } : {}),
     ...(args.partner ? { partner: args.partner } : {}),
     ...(args.worktree ? { worktree: args.worktree } : {}),
