@@ -1108,7 +1108,6 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
             />
           ) : null}
 
-
           <InkZoomPill
             zoom={zoom}
             onZoomIn={() => setZoom((z) => Math.min(MAX_ZOOM, Number((z * 1.25).toFixed(2))))}
@@ -1122,6 +1121,8 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
               setPan({ x: 0, y: 0 });
             }}
           />
+          <InkStatusBadges stylus={stylus} />
+
           <DrawingSelectionBar
             canvas={svgRef}
             view={view}
@@ -1158,8 +1159,6 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
               setSelectedIds([]);
             }}
           />
-
-          <InkStatusBadges stylus={stylus} />
 
           {elements.length === 0 && !draft ? (
             <div className="drawing-empty-hint" aria-hidden="true">

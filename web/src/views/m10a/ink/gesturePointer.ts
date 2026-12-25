@@ -19,7 +19,10 @@ interface Press {
   at: PointerAt;
   /** Begins the gesture of this press anew. */
   again: () => void;
-  /** It had only just begun when it gave way: the finger's own, and what came after it a palm. */
+  /**
+   * It had only just begun when it gave way, and was not the clearly larger touch: it is taken for the
+   * finger, and what came after it for the palm.
+   */
   isFirst?: boolean;
 }
 
@@ -87,8 +90,15 @@ export class GesturePointer {
       this.resting = others;
     }
     if (this.isOther(pointer)) return false;
-    if (this.current && hasGone(this.current.at, pointer)) this.isAtRest = false;
+    // (A palm that slides beside a finger at rest does not keep the gesture from that one.)
+    if (this.current && hasGone(this.current.at, pointer) && !this.besidePalm()) this.isAtRest = false;
     return true;
+  }
+
+  /** The touch at rest beside which the one at the canvas is a palm, by their sizes. */
+  private besidePalm(): Press | undefined {
+    const { current } = this;
+    return current ? this.resting.find(({ at }) => isLarger(current.at, at)) : undefined;
   }
 
   isOther({ pointerId }: Pointer): boolean {
@@ -104,7 +114,7 @@ export class GesturePointer {
    */
   lift(pointer: Pointer): 'gesture' | 'first' | 'palm' | null {
     const isIts = this.isOn && !this.isOther(pointer);
-    const first = this.resting.find((press) => press.isFirst);
+    const first = this.besidePalm() ?? this.resting.find((press) => press.isFirst);
     if (first && (!this.isOn || this.isAtRest)) {
       if (isIts) return 'palm';
       if (first.at.pointerId === pointer.pointerId) {

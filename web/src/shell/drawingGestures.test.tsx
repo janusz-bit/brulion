@@ -301,16 +301,60 @@ describe.each(BOARDS)('A gesture on the %s', (which) => {
     expect(last()).toMatch(/^M 10\.0 90\.0/);
   });
 
+  it.each([
+    ['first', 0],
+    ['second', 100],
+    ['long after', 1000],
+  ])('is of the finger, though the palm, which is larger, comes %s and slides before it', async (order, at) => {
+    await open(which);
+    tool('freedraw');
+    const finger: Pointer = { ...FINGER, wide: 20 };
+    const palm: Pointer = { ...PALM, wide: 90 };
+    const both = (palmAt: number, fingerAt: number) => {
+      const downs = [
+        () => pointer('pointerdown', [400, 400], { ...palm, at: palmAt }),
+        () => pointer('pointerdown', [10, 90], { ...finger, at: fingerAt }),
+      ];
+      (order === 'first' ? downs : downs.reverse()).forEach((down) => down());
+      pointer('pointermove', [430, 400], palm);
+    };
+    const times = (): [number, number] => (order === 'first' ? [0, 100] : [at, 0]);
+    both(...times());
+    pointer('pointermove', [60, 120], finger);
+    pointer('pointerup', [60, 120], finger);
+    pointer('pointerup', [430, 400], palm);
+    expect(drawn().map((el) => el.getAttribute('d'))).toEqual(['M 10.0 90.0 L 60.0 120.0']);
+    // And when the palm is up before the finger goes on.
+    both(...times());
+    pointer('pointerup', [430, 400], palm);
+    pointer('pointermove', [60, 120], finger);
+    pointer('pointerup', [60, 120], finger);
+    expect(drawn()).toHaveLength(2);
+    expect(drawn()[1]).toHaveAttribute('d', 'M 10.0 90.0 L 60.0 120.0');
+  });
+
+  it('goes on after a palm that slid and was taken back', async () => {
+    await open(which);
+    tool('freedraw');
+    pointer('pointerdown', [10, 90], FINGER);
+    pointer('pointerdown', [400, 400], PALM);
+    pointer('pointermove', [430, 400], PALM);
+    pointer('pointercancel', [430, 400], PALM);
+    pointer('pointermove', [60, 120], FINGER);
+    pointer('pointerup', [60, 120], FINGER);
+    expect(drawn().map((el) => el.getAttribute('d'))).toEqual(['M 10.0 90.0 L 60.0 120.0']);
+  });
+
   it('of a finger that taps leaves its dot after the palm slid and was taken back', async () => {
     await open(which);
     tool('freedraw');
     pointer('pointerdown', [10, 10], FINGER);
     pointer('pointerdown', [400, 400], PALM);
-    pointer('pointermove', [404, 400], PALM);
-    pointer('pointercancel', [404, 400], PALM);
+    pointer('pointermove', [410, 400], PALM);
+    pointer('pointercancel', [410, 400], PALM);
     pointer('pointerup', [10, 10], FINGER);
     expect(drawn()).toHaveLength(1);
-    expect(whereDrawn()).not.toMatch(/40[04]/);
+    expect(whereDrawn()).not.toMatch(/4[01]0/);
   });
 
   it('of a finger beside a thumb that has long been there leaves its dot, and the thumb nothing', async () => {
@@ -441,11 +485,14 @@ describe.each(BOARDS)('A gesture on the %s', (which) => {
     tool('rect');
     drag([100, 100], [180, 140]);
     tool('select');
-    drag([110, 110], [110, 110]);
-    const zoom = document.querySelector('.ink-zoom')!;
+    // (A pen brings its badge.)
+    drag([110, 110], [110, 110], PEN);
     const bar = screen.getByTestId('drawing-selection-bar');
-    // (Both on one level: the later one lies over the other.)
-    expect(zoom.compareDocumentPosition(bar)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    // (All on one level: the later one lies over the others.)
+    for (const under of ['.ink-dock', '.ink-zoom', '.ink-status']) {
+      const other = document.querySelector(under)!;
+      expect(other.compareDocumentPosition(bar), under).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    }
   });
 
   it('that selects with a tap presses no button after a press on the bar that came to nothing', async () => {
@@ -749,6 +796,13 @@ describe('A gesture on the drawing board', () => {
     const boxWidth = () =>
       Number(screen.getByTestId('drawing-selection-box').querySelector('rect')!.getAttribute('width'));
     const wide = boxWidth();
+    // By a corner the pointer says how wide, also where it goes straight down.
+    for (const x of [183, 184, 185]) {
+      pull([184, 154], [x, 164], 'se');
+      expect(Math.abs(boxWidth() - wide)).toBeLessThanOrEqual(1);
+      fireEvent.click(undo());
+      drag([110, 110], [110, 110]);
+    }
     // Pulled down alone, they take their box with them; wider alone, they stay.
     pull([140, 154], [140, 204], 's');
     expect(size()).toBeCloseTo(80, 5);

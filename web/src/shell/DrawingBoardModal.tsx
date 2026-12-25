@@ -305,6 +305,7 @@ function scaleElementInBounds(
   el: DrawingElementDto,
   oldBox: { x: number; y: number; width: number; height: number },
   newBox: { x: number; y: number; width: number; height: number },
+  isSideways: boolean,
 ): DrawingElementDto {
   const sx = newBox.width / Math.max(1, oldBox.width);
   const sy = newBox.height / Math.max(1, oldBox.height);
@@ -331,8 +332,8 @@ function scaleElementInBounds(
     const most = Math.max(256, fontSize);
     const letters = Math.min(most, Math.max(least, fontSize * sy));
     height = (el.height * letters) / fontSize;
-    // (Pulled up or down alone, it is as much wider as its letters are.)
-    if (newBox.width === oldBox.width) width = (el.width * letters) / fontSize;
+    // (By its upper or lower handle, which pulls no side, it is as much wider as its letters are.)
+    if (!isSideways) width = (el.width * letters) / fontSize;
     fontSize = letters;
   }
   return {
@@ -1523,8 +1524,9 @@ export function DrawingBoardModal() {
           h = nh;
         }
         const nextBox = { x, y, width: w, height: h };
+        const isSideways = /[ew]/.test(tr.dir);
         replaceCurrentElements(
-          tr.snapshot.map((el) => (idSet.has(el.id) ? scaleElementInBounds(el, ob, nextBox) : el)),
+          tr.snapshot.map((el) => (idSet.has(el.id) ? scaleElementInBounds(el, ob, nextBox, isSideways) : el)),
         );
       } else if (tr.kind === 'rotate') {
         const curAngle = Math.atan2(pt.y - tr.center.y, pt.x - tr.center.x);
