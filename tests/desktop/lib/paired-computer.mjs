@@ -175,6 +175,7 @@ export class PairedComputer {
   async stop() {
     await this.goAway().catch(() => {});
     await this.stopServer();
-    fs.rmSync(this.folder, { recursive: true, force: true });
+    // (Windows: the folder is busy until the agents, told by the end of their input, have ended.)
+    fs.rmSync(this.folder, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
   }
 }

@@ -21,7 +21,10 @@ const update = (sessionId, text) =>
 let sessions = 0;
 let waiting = null;
 
-createInterface({ input: process.stdin }).on('line', (line) => {
+const lines = createInterface({ input: process.stdin });
+// (Its server is gone, killed maybe: one still waiting would stay for ever, and keep its folder.)
+lines.on('close', () => clearInterval(waiting?.timer));
+lines.on('line', (line) => {
   const { id, method, params } = JSON.parse(line);
   appendFileSync(heard, `${JSON.stringify({ method, params })}\n`);
   switch (method) {
