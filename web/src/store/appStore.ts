@@ -4242,7 +4242,11 @@ async function readOpenedNotebook(
   try {
     await get().refreshCoreData();
   } catch (err) {
-    if (normalizeRpcError(err).code !== 'locked') throw err;
+    if (normalizeRpcError(err).code !== 'locked') {
+      // (No lock refused it: a later one is an ordinary lock, whose unlock makes nothing anew.)
+      listsBehindLock = null;
+      throw err;
+    }
     return false;
   }
   await reloadVaultSecondaryData(client, vaultPath, get, set, dayTicket);

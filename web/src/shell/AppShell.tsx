@@ -1317,7 +1317,8 @@ export function AppShell() {
                 </Button>
               ) : null}
               <ViewErrorBoundary
-                key={openedBehindLock}
+                // (`CanvasView` follows the lock by itself, and its sketch is nowhere else.)
+                key={activeDestination === 'canvas' ? 'canvas' : openedBehindLock}
                 scope="view"
                 name={activeDestination}
                 resetKey={viewResetKey}

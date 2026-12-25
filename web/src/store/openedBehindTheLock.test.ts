@@ -194,6 +194,61 @@ describe('a notebook that opens locked', () => {
     await vi.waitFor(() => expect(files()).toContainEqual(expect.stringMatching(/\.pdf$/)));
   });
 
+  const openSketch = async () => {
+    render(createElement(AppShell));
+    await act(() => store().navigate({ destination: 'canvas' }));
+    fireEvent.click(await screen.findByText(/^(Sketch \/ drawing|Szkic \/ Rysunek)$/));
+  };
+
+  it('leaves the sketch of the notebook before it, though it is not saved', async () => {
+    const { vaultPath: first } = store();
+    await openSketch();
+    const paper = await screen.findByTestId('drawing-svg');
+    const strokes = () => screen.getByTestId('drawing-stroke-count').textContent;
+    const none = strokes();
+    for (const [type, at] of [['pointerdown', 10], ['pointermove', 60], ['pointerup', 90]] as const) {
+      fireEvent(paper, new MouseEvent(type, { bubbles: true, clientX: at, clientY: at }));
+    }
+    const drawn = strokes();
+    expect(drawn).not.toBe(none);
+    await act(async () => void (await store().openVault(SEJF)));
+    await act(() => app.lock(false));
+    await vi.waitFor(() => expect(store().templates.length).toBeGreaterThan(0));
+    await act(async () => void (await store().openVault(first)));
+    expect(store().vaultPath).toBe(first);
+    expect(strokes()).toBe(drawn);
+  });
+
+  it('has its own pictures to lay under a sketch', async () => {
+    await openSketch();
+    await act(async () => void (await store().openVault(SEJF)));
+    const own = { path: 'assets/tło sejfu.png', name: 'tło sejfu.png', kind: 'image' };
+    const call = app.client.call.bind(app.client);
+    vi.spyOn(app.client, 'call').mockImplementation((async (method: never, params: never) => {
+      const answer = await call(method, params);
+      return method === 'attachments.list' ? { ...(answer as object), items: [own] } : answer;
+    }) as never);
+    await act(() => app.lock(false));
+    fireEvent.click(screen.getByTestId('drawing-backdrop-btn'));
+    await vi.waitFor(() =>
+      expect(screen.getByTestId('drawing-backdrop-dialog')).toHaveTextContent('tło sejfu.png'),
+    );
+  });
+
+  it('is not taken for one when its first read failed for another reason', async () => {
+    const call = app.client.call.bind(app.client);
+    const broken = vi.spyOn(app.client, 'call').mockImplementation((async (method: never, params: never) => {
+      if (method === 'tree.list') throw new RpcCallError('Dysk nie odpowiada.', 'io');
+      return call(method, params);
+    }) as never);
+    await expect(store().openVault('/łąka')).rejects.toThrow('Dysk');
+    broken.mockRestore();
+    await store().refreshCoreData();
+    await app.lock(true);
+    await app.lock(false);
+    expect(store().openedBehindLock).toBe(0);
+  });
+
   it('reads them once, not after every lock', async () => {
     await store().openVault(SEJF);
     await app.lock(false);
