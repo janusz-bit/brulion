@@ -4127,6 +4127,12 @@ pub fn parse_theme_tokens(tokens: &serde_json::Value) -> Result<ThemeLayer, (Str
     theme_layer_from(&map).map_err(|why| (control_error::BAD_PARAMS.to_owned(), why))
 }
 
+/// The commands or views of an extension as `extensions.list` gives them: `{id, title}`.
+fn pairs<'a>(of: impl Iterator<Item = (&'a String, &'a String)>) -> serde_json::Value {
+    of.map(|(id, title)| serde_json::json!({ "id": id, "title": title }))
+        .collect()
+}
+
 /// Adds to the answer of `extensions.list` what only the VM knows of each: whether it runs and what
 /// is wrong with it, and what the code of a page registered.
 fn add_what_the_vm_knows(answer: &mut serde_json::Value, known: &[ExtensionRuntimeDto]) {
@@ -4148,8 +4154,20 @@ fn add_what_the_vm_knows(answer: &mut serde_json::Value, known: &[ExtensionRunti
         entry["state"] = vm.state.as_str().into();
         entry["message"] = vm.errors.join("\n").into();
         entry["permissions"] = serde_json::json!(vm.permissions);
-        entry["commands"] = serde_json::json!(vm.commands);
-        entry["views"] = serde_json::json!(vm.views);
+        // (What the list knows of a built-in one or a plugin stays: it has descriptions and icons.)
+        let of_vm = [
+            (
+                "commands",
+                pairs(vm.commands.iter().map(|c| (&c.id, &c.label))),
+            ),
+            ("views", pairs(vm.views.iter().map(|v| (&v.id, &v.title)))),
+        ];
+        for (key, known) in of_vm {
+            let listed = entry[key].as_array().is_some_and(|of| !of.is_empty());
+            if !listed || vm.live.is_some() {
+                entry[key] = known;
+            }
+        }
         entry["hooks"] = serde_json::json!(vm.hooks);
         if let Some(path) = &vm.path {
             entry["path"] = path.as_str().into();
@@ -9328,6 +9346,7 @@ done
 
     #[test]
     fn an_extension_is_listed_with_its_state_and_the_events_it_hears() {
+        use crate::extensions_vm::{ExtensionCommandRefDto, ExtensionViewRefDto};
         let extension = |id: &str, path: Option<&str>| ExtensionRuntimeDto {
             id: id.to_owned(),
             name: "Żółw".to_owned(),
@@ -9337,8 +9356,14 @@ done
             state: "running".to_owned(),
             permissions: vec!["write".to_owned()],
             path: path.map(str::to_owned),
-            commands: Vec::new(),
-            views: Vec::new(),
+            commands: vec![ExtensionCommandRefDto {
+                id: "licz".to_owned(),
+                label: "Policz żółwie".to_owned(),
+            }],
+            views: vec![ExtensionViewRefDto {
+                id: "panel".to_owned(),
+                title: "Staw".to_owned(),
+            }],
             errors: Vec::new(),
             hooks: vec!["change".to_owned(), "open".to_owned()],
             reactions_stopped: None,
@@ -9359,7 +9384,9 @@ done
             extension("plik", Some(".brulion/extensions/plik.luau")),
         ];
         let mut answer = serde_json::json!({ "extensions": [
-            { "id": "fiszki", "trusted": true }, { "id": "page:Zbieg.md" }, { "id": "plik" },
+            { "id": "fiszki", "trusted": true,
+              "commands": [{ "id": "powtorki", "title": "Powtórki", "description": "Zacznij" }],
+              "views": [{ "id": "talia", "title": "Talia", "icon": "layers" }] }, { "id": "page:Zbieg.md" }, { "id": "plik" },
             { "id": "nieznane" }
         ], "live": [{ "id": "żywe", "state": "running" }, { "id": "fiszki" }] });
         add_what_the_vm_knows(&mut answer, &known);
@@ -9368,11 +9395,20 @@ done
             all[0],
             serde_json::json!({
                 "id": "fiszki", "trusted": true, "title": "Żółw", "kind": "builtin",
-                "state": "running", "message": "", "permissions": ["write"], "commands": [],
-                "views": [], "hooks": ["change", "open"]
+                "state": "running", "message": "", "permissions": ["write"],
+                "commands": [{ "id": "powtorki", "title": "Powtórki", "description": "Zacznij" }],
+                "views": [{ "id": "talia", "title": "Talia", "icon": "layers" }],
+                "hooks": ["change", "open"]
             })
         );
         assert_eq!(all[1]["kind"], "page");
+        // What only the VM knows has the same shape.
+        for page in [&all[1], &all[2]] {
+            let commands = serde_json::json!([{ "id": "licz", "title": "Policz żółwie" }]);
+            assert_eq!(page["commands"], commands);
+            let views = serde_json::json!([{ "id": "panel", "title": "Staw" }]);
+            assert_eq!(page["views"], views);
+        }
         assert_eq!(all[1]["path"], "Zbieg.md");
         assert_eq!(all[1]["message"], "pierwszy\ndrugi");
         assert_eq!(all[1]["hooks"], serde_json::json!([]));
