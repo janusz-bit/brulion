@@ -75,7 +75,7 @@ next round runs on the new `origin/main` until one finds 0 bugs.
 
 - [ ] **P1: encrypted notes — a new page with the name of an encrypted one is made beside it in plain text**
   - **Scope:** `planned_page` and `create_page` in `rust/crates/brulion-notebook/src/pages.rs` and their callers: `page.create` and `page.followLink` (`shell.rs`), `create_page_from_template` (`lifecycle.rs`), `notebookhost.rs` (`brulion.write`, `append_to_page`), `plan.rs` of the automations (`brulion://new`), `brulion-cli` (`page create`, `template apply`, `clip save`, `extensions.rs`). After #1064.
-  - **Problem:** reproduced by two models over `MemFs` and with `brulion-cli` (#1064): with `Dom.mdenc` in place, following `[[Dom]]` makes an empty `Dom.md`, and later links lead there; `page.create` with the title `2026-12-24` in the journal's folder makes the day's plain page. What is written there next stands in plain text.
+  - **Problem:** reproduced by two models over `MemFs` and with `brulion-cli` (#1064): with `Dom.mdenc` in place, following `[[Dom]]` makes an empty `Dom.md`, and later links lead there; `page.create` with the title `2026-12-24` in the journal's folder makes the day's plain page. What is written there next stands in plain text. So do (seen over `MemFs`, #1064) renaming a page to the date (`page.rename`), moving one of that name into the journal's folder (`page.move`) and extracting with the date as title (`page.extract`), and, read in the code, the browser edition's text import (`web/src/rpc/browserParity.ts`) where new pages go into the journal's folder.
   - **Acceptance criteria:** the encrypted page is the page of that name: links open it, creating it answers that it exists, nothing plain is written beside it.
   - **Test plan:** Rust over `MemFs`: each caller with an encrypted page of the name, in another case of the letters, in NFD and with the older ending `.encrypted`; `tests/desktop`: a link to an encrypted page clicked, the folder read from the disk.
 
@@ -91,12 +91,6 @@ next round runs on the new `origin/main` until one finds 0 bugs.
   - **Acceptance criteria:** `habit list`, `tick` and `set` answer for ten daily habits over ten years; a plugin of a notebook keeps its limits.
   - **Test plan:** a CLI test over such a generated notebook that fails with today's limits.
 
-- [ ] **P1: outline — editing an item changes its code when the code stands before the item's text** *(proposed by PR #1075, 2026-12-25)*
-  - **Scope:** `derive_item` in `rust/crates/brulion-markdown/src/blockdocument.rs` (`chars_for_columns(t, lm.content_col)`), its tests, `rust/crates/brulion-app-editor`.
-  - **Problem:** confirmed in `blockdocument.rs` (same on `main` before #1075): in an item like `10. Kompilacja` with a fenced `make` block indented by 2 columns, any letter typed in the row writes the code anew without the columns up to `lm.content_col` — the recipe's tab is gone and the Makefile is broken. The same happens where a tab spans `lm.content_col`.
-  - **Acceptance criteria:** fenced code inside a list item is shown and written relative to the column of the line that opens it, preserving indentation inside the code block (including tabs spanning `lm.content_col`) across edits and round-trips.
-  - **Test plan:** Rust tests in `brulion-markdown` / `brulion-app-editor` covering `10. Kompilacja` with a fenced `make` block indented by 2 columns and a tab spanning `lm.content_col` (failing before fix).
-
 - [ ] **P1: agents — a quit loses what waits for an agent while another notebook is open, or the app is locked** *(proposed by PR #1073, 2026-12-25)*
   - **Scope:** `write_owed_on_exit` and `owe_the_rest` in `src-tauri/src/remote_threads.rs`, `keep_conversations_on_exit` in `src-tauri/src/acp_agents.rs`, `persist_agent_thread_without` in `rust/crates/brulion-app-shell/src/shell.rs`.
   - **Problem:** older than #1073, named there under "Known limits". The messages that wait in the line of a thread, the half of an answer that was being written and what the thread is still to be told are in memory alone; a quit writes them only into the notebook that is open and unlocked.
@@ -108,6 +102,24 @@ next round runs on the new `origin/main` until one finds 0 bugs.
   - **Problem:** the desktop tests on Windows lost the app right after a start in jobs 159732493120 (#1067), 160030726272 (#1068) and 160036483931 (#1064), in three different test files; the branches share nothing there. Twice the exit code is known: 3221225477 (0xC0000005, an access violation), 1.4 and 1.7 s after the start, just after "first app.bootstrap answered". None of the 202 complete Windows jobs from 2026-12-21 to 2026-12-24 00:52 UTC has it, three of the about sixty since then do; in between `src-tauri` changed on `main` only with #1057 (`7299c67ff`: `notebook_windows.rs`, `tray.rs`, `commands.rs`, `lib.rs`), which v0.54.0 has. That is a pointer, not a proof; the runner image is the same (windows-2022, 20261213.394). Each job starts the app over a hundred times, so it is rare, and nobody has reproduced it at will.
   - **Acceptance criteria:** a dump of the crash says where it is, the cause is named and mended (or the library's fault is reported and worked around), and at least 2,000 starts in a row on Windows end none of them this way.
   - **Test plan:** `desktop-e2e.yml` on Windows: Windows Error Reporting keeps dumps of `brulion.exe` (`LocalDumps`) and uploads them with the artifact when a test failed; a script, started by hand, that starts and ends the app many times.
+
+- [ ] **P1: blocks — Vim `A` (or `cc`), Enter and a letter before `vim.feed` answers loses the letter** *(proposed by PR #1066, 2026-12-25)*
+  - **Scope:** `readVimKeys` in `web/src/shell/BlockOutliner.tsx:4079`.
+  - **Problem:** seen on `main` during #1066 (probe with answers 80 ms late) and unchanged by #1066: `A`, Enter, `X` at once on `"raz"` drops `X` without a word before `vim.feed` answers.
+  - **Acceptance criteria:** `A`, Enter, `X` at once on `"raz"` yields `"raz"`, `"X"`.
+  - **Test plan:** `OutlinerVimBlocks.test.tsx` with a delayed `vim.feed` response.
+
+- [ ] **P1: blocks — Enter, then a click back into the same block before the answer puts typed text in the new block** *(proposed by PR #1066, 2026-12-25)*
+  - **Scope:** `placeCaret` in `web/src/shell/outlineSteps.ts:619`.
+  - **Problem:** seen on `main` during #1066 (probe with answers 80 ms late) and unchanged by #1066: `"raz"`, Enter, click behind `"r"`, `X` before the split answers puts `X` into the new block instead of `"rXaz"`.
+  - **Acceptance criteria:** `"raz"`, Enter, click behind `"r"`, `X` produces `"rXaz"` and an empty block below.
+  - **Test plan:** `BlockOutliner.typedOn.test.tsx` with a delayed split response.
+
+- [ ] **P1: CI — PDF desktop test measures a page while it is still taking its width** *(proposed by PR #1066, 2026-12-25)*
+  - **Scope:** `pageBox` in `tests/desktop/pdf-aspect-and-drawer.test.mjs:28`.
+  - **Problem:** seen on macOS CI during #1066 (`the PDF tab draws a portrait page taller than wide`): `pageBox` returns as soon as `width >= 50 && height >= 50`, before the pane finishes laying out.
+  - **Acceptance criteria:** card and canvas boxes are returned only when two consecutive readings match; assertions stay unchanged.
+  - **Test plan:** `tests/desktop/pdf-aspect-and-drawer.test.mjs` with stage width changing between two calls.
 
 - [ ] **P1: cleanup — offers pages and pictures that only a query, a cover or a bookmark shows** *(proposed by PR #1080, 2026-12-25)*
   - **Scope:** `rust/crates/brulion-notebook/src/cleanup.rs:51`, `cleanupscan.rs` (`find_query_names`), `rust/crates/brulion-views/src/cells.rs:453`, `rust/crates/brulion-app-shell/src/obsidian_features.rs:1105`.
@@ -126,12 +138,6 @@ next round runs on the new `origin/main` until one finds 0 bugs.
   - **Problem:** shown in review with a simulated shell, not as a race in the app; older than #1068. A new drawing that is saved while another notebook is being opened is written there. `page.write` and `canvas.save` refuse that with `other_vault`.
   - **Acceptance criteria:** a save names the notebook its drawing was begun in, and is refused in another one; the drawing stays unsaved and says so.
   - **Test plan:** Rust: `drawing.save` with another notebook's path; Vitest: a save on its way while the notebook changes.
-
-- [ ] **P2: a day whose journal page is encrypted gets a second, plain page**
-  - **Scope:** `ensure_journal` and `journal_file_for` in `rust/crates/brulion-notebook/src/journals.rs` and their callers (`planning.rs:1114`, `gym.rs:272`, `shell.rs:1759`, `notebookhost.rs:988`, quick capture). After #1040.
-  - **Problem:** found in review of #1045, seen in the desktop app: with `journals/2026-12-23.mdenc` in place, a set logged from the sidebar makes `journals/2026-12-23.md` beside it and says that all went well. `ensure_journal` looks for the plain file only, so every writer of the journal does the same, and what the user adds to a day they encrypted stands in plain text.
-  - **Acceptance criteria:** a day that is encrypted takes what is added when it is unlocked, and the answer names the lock when it is not; no plain page appears beside it; nothing typed is lost.
-  - **Test plan:** Rust over `MemFs`: each writer with an encrypted day, locked and unlocked; `tests/desktop`: quick capture into such a day, the folder read from the disk.
 
 - [ ] **P3: small faults found in the independent reviews of 2026-12-23**
   - **Scope:** one line each; every point stands by itself and can be its own pull request.
@@ -226,23 +232,11 @@ next round runs on the new `origin/main` until one finds 0 bugs.
   - **Acceptance criteria:** the point taken no longer happens, and its line here goes.
   - **Test plan:** for each point a test that fails before, in the suite of its own area.
 
-- [ ] **P2: blocks — a task being typed with its marker is cut in the wrong place, and an empty task without a blank loses its marker**
-  - **Scope:** `SplitBlock`, `paste_markdown` and `put_typed` in `rust/crates/brulion-app-shell/src/editor.rs`, `handleSplitBlock` and `runVimKey` in `web/src/shell/BlockOutliner.tsx`. After #1057.
-  - **Problem:** found in the review of #1040 with tests of the shell and of the window; older than it. (1) Type "TODO kup mleko", put the caret after "kup" and press Enter: the window saves the text and sends the place counted in what was typed, the shell counts from after the marker, so the note gets `- TODO kup mlek` and `- TODO o`. A paste there lands the same number of letters too far. (2) An empty task whose line has no blank at its end (`- [ ]`, trimmed by another editor, or "TODO" and Esc in Vim mode) turns into plain text once something is typed into it: `- [ ]kup mleko`. (3) A text typed as list source ("- [ ] kup" in a paragraph) that is saved again once the shell no longer knows the first save (the note opened anew) is still doubled in a note with CRLF when it has several lines, and when the shell changed its number.
-  - **Acceptance criteria:** Enter and a paste cut the text where the caret is, with every marker; an empty task stays a task; a text saved twice is in the note once in these cases too.
-  - **Test plan:** Rust: the split and the paste at each place of "TODO kup mleko" and "[ ] kup mleko", an empty task of every marker without a blank, the CRLF and the numbered case; Vitest: what the window sends; `tests/desktop`: Enter in the middle of a task just typed, and a click into `- [ ]`.
-
-- [ ] **P2: blocks — after a refused save a block's text can land in a new block, with a message that is not true**
-  - **Scope:** the base text of an open block in `web/src/shell/BlockOutliner.tsx` (`draftBasesRef`, set before the save is answered), compared with `web/src/shell/typedField.ts`; the cells of `web/src/views/BasesView.tsx`, `web/src/shell/InlineRichBlock.tsx`, `web/src/shell/RichPageBlocks.tsx`. After #1057, which mended it for the typed fields. Older than it.
-  - **Problem:** reproduced in the last check of #1057. A block takes a text for saved as soon as it is sent. Leave the app with Home, let that save fail, type on and leave again: the second save is compared with a text the note never had, so what was typed goes into a new block below, and a message says that the block was changed in the file. Nothing is lost, but the note has a block nobody made. In a table's cell and in the two rich views the second save waits instead until the first is answered.
-  - **Acceptance criteria:** after a save that fails, the next one carries the whole text and lands in the same block; a change from outside between the two is still told and nothing of it is written over.
-  - **Test plan:** Vitest: two saves, the first refused or never answered, with and without a change of the note between them, for the block, the cell and both rich views; `tests/desktop`: the file made read-only for the first save.
-
-- [ ] **P2: blocks — letters typed right after a Backspace that joins two blocks are lost**
-  - **Scope:** `handleMergePrevious` in `web/src/shell/BlockOutliner.tsx`, the draft of `web/src/shell/BlockItem.tsx`. After #1057.
-  - **Problem:** found in the review of #1040 in the desktop app, in builds with and without it, and again in 3 of 3 runs of a build with #1057. In a note of about 1500 blocks: End, Enter, type "kot", Home, Backspace, then "quw" 30 ms apart: the note has `- pierwszykot` or `- pierwszyuwkot` instead of `- pierwszyquwkot`. What is typed before the answer to the join goes into the block that the join takes away. Letters typed slowly are kept. Nothing tells of the loss. (The same after Tab is mended by #1057: 4 of 4 runs kept every letter; it has no test in the running app.)
-  - **Acceptance criteria:** what is typed while a save, an indent or a join is under way is in the note, once and in its place.
-  - **Test plan:** Vitest: a transport that answers late, letters typed before the answer, for Tab and for the join, with and without a marker; `tests/desktop`: both cases in a note of 1500 blocks.
+- [ ] **P1: bookmarks — the side panel saves its whole list over a file it has not read** *(proposed by PR #1082, 2026-12-25)*
+  - **Scope:** `PageTree` in `web/src/shell/PageTree.tsx`; `list_bookmarks` and `save_bookmarks` in `rust/crates/brulion-app-shell/src/obsidian_features.rs`.
+  - **Problem:** read in the code, older than #1082. "Add", "new group" and "remove" send the whole list the panel holds (`persistBookmarks`), and `save_bookmarks` writes it as the whole `.brulion/bookmarks.json`. The panel's list is not the file's (1) between the opening of a notebook and the answer of `bookmarks.list`: it is still that of the notebook before; (2) after that call failed: the error is swallowed and the old list stays; (3) when the file is damaged, half synced or over 2 MB: `list_bookmarks` answers an empty list, as for no file, and the next "add" replaces it; (4) when a sync changed the file meanwhile: the panel reads it only when the notebook changes. Each time bookmarks are lost without a word, and there is no copy in `.trash`.
+  - **Acceptance criteria:** a change of the bookmarks keeps every bookmark that is in the file at that moment, of the notebook that is open; a file that cannot be read is told and not written over, as for the habits and the macros (`store_unreadable`); until the list is read the buttons do nothing or wait.
+  - **Test plan:** Rust: a damaged and a cut file refuse the save and stay byte for byte; a save made from an older list keeps what came in since. Vitest: "add" before the answer, after a refusal, and after another program added one ("Źdźbło"). `tests/desktop`: half of `bookmarks.json` on the disk, "new group", the file unchanged and the message shown.
 
 - [ ] **P3: habits — a day of the journal and `.brulion/habits.json` still differ in rare cases**
   - **Scope:** `own_habit_days_of`, `merged_with_notes`, `HabitChecks` and `habits.toggle` in `rust/crates/brulion-app-shell/src/study.rs`, `docs/SYNTAX.md` "Habits". After #1049, whose reviews found them.

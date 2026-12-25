@@ -2269,6 +2269,9 @@ fn handle_client_events<R: Runtime>(
                     let mut guard = ctx.snapshot.lock().unwrap_or_else(|e| e.into_inner());
                     guard.status = "error".to_owned();
                     guard.error = Some(detail.clone());
+                    if !guard.queued_prompts.is_empty() {
+                        guard.queue_held = true;
+                    }
                 }
                 if let Some(reply) = ctx.startup_tx.take() {
                     let _ = reply.send(Err(detail.clone()));

@@ -844,7 +844,14 @@ describe('Vim keys in the outliner when the title heading is hidden', () => {
       };
       const clickSome = async () => {
         const rows = Array.from(container.querySelectorAll<HTMLElement>('.block-content'));
-        if (rows.length > 0) await act(() => user.click(pick(next, rows)));
+        if (rows.length > 0) {
+          await act(() => user.click(pick(next, rows)));
+          return;
+        }
+        // (A walk over its time limit goes on after its page is gone: it ends here, or `look` would
+        // ask for ever and let nothing else run.)
+        expect(container.isConnected, 'the page of this walk is gone').toBe(true);
+        await turn();
       };
       /** The person looks at the screen: everything is answered, a block has the keyboard. */
       const look = async () => {

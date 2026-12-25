@@ -1,6 +1,6 @@
 ---
 name: ui-copy
-description: Check and write Brulion's interface text against the copy standard (docs/UI-COPY.md): voice, sentence case, terms, plural forms, placeholders, punctuation, English/Polish/German parity, and that the text says what the code does. Use it when adding or changing any user-visible string: a key of web/src/i18n/{en,pl,de}.ts, a tr! text in Rust, a label, placeholder, tooltip, aria-label, toast, error or empty state.
+description: "Check and write Brulion's interface text against the copy standard (docs/UI-COPY.md): voice, sentence case, terms, plural forms, placeholders, punctuation, English/Polish/German parity, and that the text says what the code does. Use it when adding or changing any user-visible string: a key of web/src/i18n/{en,pl,de}.ts, a tr! text in Rust, a label, placeholder, tooltip, aria-label, toast, error or empty state."
 ---
 
 # Checking and writing Brulion UI copy

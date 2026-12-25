@@ -447,6 +447,9 @@ function openBoard(vaultPath: string, doc: CanvasDocument): OpenBoard {
   return { vaultPath, key, history: boardHistory(getCanvasDraft(key)?.canvas ?? doc) };
 }
 
+/** How long a file may be away before another board is opened in its place. */
+const EMPTIED_BOARD_WAIT_MS = 2000;
+
 export function CanvasView() {
   const { t, tp } = useI18n();
   const client = useAppStore((s) => s.client);
@@ -602,6 +605,34 @@ export function CanvasView() {
     };
   }, [boardKey, fitDocumentToView]);
 
+  /** The notebook whose first board was opened, or had not to be. */
+  const firstOpenedRef = useRef<string | null>(null);
+  /** The boards last listed, of this notebook. One that is open and not among them may be new. */
+  const listedRef = useRef<{
+    vaultPath: string;
+    keys: Set<string>;
+    asked: number;
+    tree: typeof tree;
+  } | null>(null);
+  /** "Save board" reads the list again; a board that saves itself does not. */
+  const [listAsked, setListAsked] = useState(0);
+  /** The board whose file has no cards any more, though the screen had some. */
+  const [emptiedKey, setEmptiedKey] = useState<string | null>(null);
+  const isEmptied = emptiedKey === boardKey && draft.nodes.length === 0;
+  useEffect(() => {
+    if (emptiedKey === null) return;
+    if (!isEmptied) {
+      setEmptiedKey(null);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setEmptiedKey(null);
+      firstOpenedRef.current = null;
+      setListAsked((count) => count + 1);
+    }, EMPTIED_BOARD_WAIT_MS);
+    return () => window.clearTimeout(timer);
+  }, [emptiedKey, isEmptied]);
+
   const [composed, setComposed] = useState(0);
   const { isComposing, onCompositionStart, onCompositionEnd } = useComposition(() =>
     setComposed((count) => count + 1),
@@ -634,6 +665,9 @@ export function CanvasView() {
     setSelectedNodeIds((ids) => ids.filter((id) => there.has(id)));
     setEditingNodeId((id) => (id !== null && there.has(id) ? id : null));
     if (now.history.doc.nodes.length === 0) fitDocumentToView(history.doc, false);
+    // (Its file may be gone, renamed or deleted elsewhere: the boards are listed as for a first one,
+    // but a moment later, as a sync that replaces the file takes it away first.)
+    else if (history.doc.nodes.length === 0) setEmptiedKey(now.key);
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- the blank board's title is no reason
   }, [activeCanvas, vaultPath, dirty, composed, isComposing, editingNodeId, fitDocumentToView]);
 
@@ -662,18 +696,20 @@ export function CanvasView() {
     [loadCanvas, pushToast, t],
   );
 
-  /** The boards last listed, of this notebook. One that is open and not among them may be new. */
-  const listedRef = useRef<{ vaultPath: string; keys: Set<string>; asked: number } | null>(null);
-  /** "Save board" reads the list again; a board that saves itself does not. */
-  const [listAsked, setListAsked] = useState(0);
+  // A locked app lists no boards. (It opens a notebook with a PIN locked, behind this view.)
+  const isLocked = useAppStore((s) => s.lockStatus.locked);
 
   useEffect(() => {
-    if (!client) return;
+    // (A notebook left before its first board was open gets it when it is opened again.)
+    if (firstOpenedRef.current !== vaultPath) firstOpenedRef.current = null;
+    if (!client || isLocked) return;
+    const isFirstWanted = firstOpenedRef.current === null;
     const listed = listedRef.current?.vaultPath === vaultPath ? listedRef.current : null;
     // (An empty one that was not saved has no file.)
     const isFile = justSaved || openRef.current.history.doc.nodes.length > 0;
-    const isNewest = listed?.asked === listAsked;
-    if (listed && isNewest && (listed.keys.has(boardKey) || !isFile)) return;
+    // (The tree is read again when files changed: another program may have made a board.)
+    const isNewest = listed?.asked === listAsked && listed.tree === tree;
+    if (!isFirstWanted && listed && isNewest && (listed.keys.has(boardKey) || !isFile)) return;
     let cancelled = false;
     void client
       .call('canvas.list', {})
@@ -684,19 +720,33 @@ export function CanvasView() {
           vaultPath,
           keys: new Set(res.canvases.map((c) => canvasDraftKey(vaultPath, c.id))),
           asked: listAsked,
+          tree,
         };
         // The first one is opened where there is none yet, not in the place of a new one.
-        if (listed || res.canvases.length === 0) return;
+        if (!isFirstWanted) return;
+        const settle = () => {
+          if (useAppStore.getState().vaultPath === vaultPath) firstOpenedRef.current = vaultPath;
+        };
+        if (res.canvases.length === 0) {
+          settle();
+          return;
+        }
         // A board opened explicitly (link, switcher, tab, file tree) is still being read: its
         // answer decides what is shown, never the first listed board.
         const isAnotherAsked = () => {
           const { canvasRequestedId: asked } = useAppStore.getState();
           return asked !== null && canvasDraftKey(vaultPath, asked) !== boardKey;
         };
-        if (isAnotherAsked()) return;
+        if (isAnotherAsked()) {
+          settle();
+          return;
+        }
         // (The one that was open last is shown as it was until it is read, and its file may be gone.)
         await canvasIsRead();
+        if (isAnotherAsked()) settle();
+        // (Also when the tree changed meanwhile: the boards are listed again, and the first opened.)
         if (cancelled || isAnotherAsked()) return;
+        settle();
         const { activeCanvas: current } = useAppStore.getState();
         const matchesListed = Boolean(
           current &&
@@ -717,7 +767,7 @@ export function CanvasView() {
     return () => {
       cancelled = true;
     };
-  }, [client, vaultPath, justSaved, boardKey, listAsked, switchCanvas]);
+  }, [client, isLocked, vaultPath, tree, justSaved, boardKey, listAsked, switchCanvas]);
 
   const allPages = useMemo(() => {
     const list: Array<{ id: string; title: string }> = [];
@@ -1128,12 +1178,10 @@ export function CanvasView() {
     }));
   };
 
-  const handleUpdateEdge = (edgeId: string, patch: Partial<CanvasEdge>) => {
-    replaceCurrentDraft((prev) => ({
-      ...prev,
-      edges: prev.edges.map((e) => (e.id === edgeId ? { ...e, ...patch } : e)),
-    }));
-  };
+  const withEdge = (edgeId: string, patch: Partial<CanvasEdge>) => (prev: CanvasDocument) => ({
+    ...prev,
+    edges: prev.edges.map((e) => (e.id === edgeId ? { ...e, ...patch } : e)),
+  });
 
   const handleNewCanvas = async () => {
     if (!client) return;
@@ -1812,7 +1860,12 @@ export function CanvasView() {
                   className="bases-input"
                   placeholder={t('canvasEdgeLabelPlaceholder')}
                   value={selectedEdge.label ?? ''}
-                  onChange={(e) => handleUpdateEdge(selectedEdge.id, { label: e.target.value })}
+                  // (What is typed until the field is left is one step to undo.)
+                  onFocus={() => change(beginStep)}
+                  onBlur={() => change(endStep)}
+                  onChange={(e) =>
+                    replaceCurrentDraft(withEdge(selectedEdge.id, { label: e.target.value }))
+                  }
                 />
                 <div className="drawing-swatches" role="group" aria-label={t('canvasCardColorAria')}>
                   {NODE_COLORS.map((swatch) => {
@@ -1827,9 +1880,11 @@ export function CanvasView() {
                         aria-label={swatch.label}
                         aria-pressed={active}
                         onClick={() =>
-                          handleUpdateEdge(selectedEdge.id, {
-                            color: swatch.code === 'default' ? undefined : swatch.code,
-                          })
+                          pushDraft(
+                            withEdge(selectedEdge.id, {
+                              color: swatch.code === 'default' ? undefined : swatch.code,
+                            }),
+                          )
                         }
                       />
                     );

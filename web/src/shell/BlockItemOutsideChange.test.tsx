@@ -24,7 +24,7 @@ type Spies = Pick<
   | 'onFocusBlock'
   | 'onBlurBlock'
   | 'draftSyncVersion'
-  | 'splitCapture'
+  | 'stepKeys'
 >;
 
 /**
@@ -66,6 +66,36 @@ function requestQuit(): Promise<unknown>[] {
 }
 
 describe('a block another program changes', () => {
+  it('keeps the caret where it was in the text', () => {
+    const ui = (text: string) => <BlockItem block={block(text)} editable isFocused />;
+    const { rerender } = render(ui('kupić ser'));
+    input().setSelectionRange(5, 5);
+    fireEvent.select(input());
+    rerender(ui('kupić ser żółty'));
+    expect([input().value, input().selectionStart]).toEqual(['kupić ser żółty', 5]);
+    rerender(ui('Dziś kupić ser żółty'));
+    expect([input().value, input().selectionStart]).toEqual(['Dziś kupić ser żółty', 10]);
+  });
+
+  it.each([
+    ['saved', '', 'cudzy', 5],
+    ['typed on since', 'ż', 'ala!ż', 5],
+  ])('shows what the note reads after a save, unless it was typed into (%s)', (_name, typed, shown, at) => {
+    const ui = (text: string, version: number, over?: string) => (
+      <BlockItem block={block(text)} editable isFocused draftSyncVersion={version} draftSyncOver={over} />
+    );
+    const { rerender } = render(ui('ala', 0));
+    const type = (value: string) =>
+      fireEvent.change(input(), { target: { value, selectionStart: value.length } });
+    type('ala!');
+    if (typed) type(`ala!${typed}`);
+    rerender(ui('cudzy', 1, 'ala!'));
+    expect([input().value, input().selectionStart]).toEqual([shown, at]);
+    // One for every editor is for this one too.
+    rerender(ui('cudzy', 2));
+    expect(input().value).toBe('cudzy');
+  });
+
   it.each([
     ['', false],
     [' (StrictMode)', true],
@@ -91,6 +121,8 @@ describe('a block another program changes', () => {
   it('hands over a bracket pair typed in the very moment its view is closed', () => {
     const onDraftOrphaned = vi.fn();
     const typeAndClose = (closeView: () => void) => {
+      // (At the end: a bracket before a letter gets no pair.)
+      input().setSelectionRange(NEW.length, NEW.length);
       fireEvent.keyDown(input(), { key: '(' });
       closeView();
     };
@@ -213,15 +245,27 @@ describe('a render that is thrown away', () => {
 
 describe('a composition while the block is being split', () => {
   it('is no reason to miss the text that came meanwhile', async () => {
-    let capturing = true;
-    const splitCapture = {
-      isCapturing: () => capturing,
-      applyOp: vi.fn(),
+    let holding = true;
+    const stepKeys: BlockItemProps['stepKeys'] = {
+      isHolding: () => holding,
+      isMoving: () => holding,
+      ownsText: () => holding,
+      waitsFor: () => holding,
+      holdKey: vi.fn(() => true),
+      holdChange: vi.fn(() => false),
+      holdText: vi.fn(),
+      copy: vi.fn(),
+      noteCopyKey: vi.fn(),
+      isPasteOutdated: () => false,
+      placeCaret: vi.fn(),
       setComposing: vi.fn(),
-      cancel: () => void (capturing = false),
-    } as unknown as NonNullable<BlockItemProps['splitCapture']>;
+      leave: () => {
+        holding = false;
+        return true;
+      },
+    };
     const onCommitText = vi.fn();
-    const props = { splitCapture, onCommitText };
+    const props = { stepKeys, onCommitText };
     const { rerender } = render(<Harness text={OLD} {...props} focused />);
     fireEvent.compositionStart(input());
     await act(async () => rerender(<Harness text={NEW} {...props} focused />));

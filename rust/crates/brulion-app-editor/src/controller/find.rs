@@ -101,13 +101,19 @@ impl PageController {
         let line_start = starts[line];
         let file_line = &current[line_start..line_end(&current, line_start)];
         let body_line = body_lines[in_block];
-        if !file_line.ends_with(body_line) {
+        let text = body_line.trim_start_matches(' ');
+        let Some(before) = file_line.strip_suffix(text) else {
             return row_only;
-        }
-        let hidden_in_line = file_line.len() - body_line.len();
+        };
+        // (Code in a list item: blanks that stand for a part of a tab are not in the file.)
+        let blanks = body_line.len() - text.len();
+        let in_file = before.len() - before.trim_end_matches(' ').len();
+        let only_shown = blanks.saturating_sub(in_file);
+        let hidden_in_line = file_line.len() - (body_line.len() - only_shown);
         let Some(column) = (start - line_start).checked_sub(hidden_in_line) else {
             return row_only; // in the marker or the indentation
         };
+        let column = only_shown + column;
         let body_at = column
             + body_lines[..in_block]
                 .iter()

@@ -159,6 +159,28 @@ fn find_in_hidden_parts_says_the_row_only() {
     assert_eq!(page.locate_text(usize::MAX, usize::MAX).row, -1);
 }
 
+// Code in a list item, with a tab that goes past the column where the item's text begins: the row
+// shows the rest of the tab as blanks, which the file does not have.
+#[test]
+fn find_in_code_behind_a_tab_marks_what_is_shown() {
+    let f = Fixture::new("1. Krok\n   ```\n\tżółw = 1\n\t  zolw = 2\n   ```\n");
+    assert_eq!(f.edit(0), "Krok\n```\n żółw = 1\n   zolw = 2\n```");
+    let mut find = f.find("zolw =");
+    assert_eq!(find.count(), 2);
+    find.take_events();
+    for expected in ["zolw =", "żółw ="] {
+        find.next();
+        assert_eq!(shown(&f, &targets(&mut find).pop().unwrap()), expected);
+    }
+    let text = f.text();
+    let page = f.page.borrow();
+    // The file's own blanks are shown; the tab is the row's only.
+    let blanks = page.locate_text(text.find("  zolw").unwrap(), "  zolw".len());
+    assert_eq!(blanks.from, f.edit(0).find("  zolw").unwrap() as isize);
+    let tab = page.locate_text(text.find("\tżółw").unwrap(), "\tżółw".len());
+    assert_eq!((tab.row, tab.editable), (0, false));
+}
+
 // A match in a table: its cell — the header row -1, the body's rows from 0, the column by the
 // unescaped pipes before it, with or without the leading pipe; the delimiter row no cell.
 #[test]
@@ -589,7 +611,9 @@ const PIECES: &[&str] = &[
 
 fn page_text() -> impl Strategy<Value = String> {
     let line = (
-        prop::sample::select(vec!["- ", "\t- ", "- [ ] ", "", "# ", "1. "]),
+        prop::sample::select(vec![
+            "- ", "\t- ", "- [ ] ", "", "# ", "1. ", "  ~~~", "\t", " \t ",
+        ]),
         prop::collection::vec(prop::sample::select(PIECES.to_vec()), 1..6),
         prop::sample::select(vec!["\n", "\r\n"]),
     );

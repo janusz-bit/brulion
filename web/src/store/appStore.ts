@@ -59,7 +59,7 @@ import {
   type SourceEditor,
 } from '@/shell/sourceSaves';
 import { slugifyHeading } from '@/shell/OfmBlocks';
-import { isThreadGone } from '@/shell/useTypedDrafts';
+import { holdQuitFor, isThreadGone } from '@/shell/useTypedDrafts';
 import {
   canonicalExtensionId,
   isDestinationEnabled,
@@ -653,13 +653,19 @@ function giveBackToThread(
       get().pushToast({ id, message: reason, tone: 'danger' });
     }
     if (!givenBack) return;
-    const thread = get().agentThreads.find((th) => th.id === threadId);
-    giveBackPrompt({ of: 'thread', vaultPath: notebook, threadId }, thread?.title ?? '', {
-      order,
-      text,
-    });
-    // (Of a thread deleted meanwhile the messages went with it.)
-    if (await isThreadGone(notebook, threadId)) forgetThreadPrompts(notebook, threadId);
+    // (It is in no field until the thread was looked for: a quit waits for that.)
+    const settle = holdQuitFor();
+    try {
+      // (Of a thread deleted meanwhile the messages went with it.)
+      if (await isThreadGone(notebook, threadId)) return;
+      const thread = get().agentThreads.find((th) => th.id === threadId);
+      giveBackPrompt({ of: 'thread', vaultPath: notebook, threadId }, thread?.title ?? '', {
+        order,
+        text,
+      });
+    } finally {
+      settle();
+    }
   });
 }
 
@@ -1250,6 +1256,12 @@ export interface AppState {
   isDocsVault: boolean;
   previousVaultPath: string | null;
   widgetRevision: number;
+  /**
+   * How many notebooks were opened locked and then unlocked. The side panel and the view on the
+   * screen ask for lists of their own when the notebook changes. Those were refused, and some still
+   * show the notebook before it: `AppShell` makes both anew.
+   */
+  openedBehindLock: number;
 
   // Navigation & tabs
   activeDestination: DestinationKind;
@@ -2832,7 +2844,7 @@ function followNotebook(get: () => AppState, vaultPath: string): void {
   // A locked shell answers nothing of the notebook: `unlockVault` reads it again.
   if (get().lockStatus.locked) return;
   isCoreBehindCanvas = false;
-  void get().refreshCoreData();
+  readNotebookAgain(get, 'a change of its files');
   followHabits(get);
   // (The shell tells of a notebook it opened before it answers the call that opened it: the boards
   // here are of the one before then. Those of the new one follow the answer: `boardsFollowStore`.)
@@ -3876,6 +3888,18 @@ async function readAppLock(get: () => AppState, set: StoreSetter): Promise<void>
   followHabits(get);
   followBoard(get);
   void followConflicts(get);
+  if (listsBehindLock === get().vaultPath) {
+    set((state) => ({ openedBehindLock: state.openedBehindLock + 1 }));
+    readListsBehindLock(client, get, set).catch((err: unknown) => {
+      const reason = normalizeRpcError(err).message;
+      void diagLogEvent('app', 'warning', `the lists were not read after the unlock: ${reason}`);
+    });
+  } else if (refusedByLock.size > 0) {
+    // (Both swallow a refusal and note it again.)
+    const again = [...refusedByLock];
+    refusedByLock.clear();
+    for (const list of again) void get()[list]();
+  }
 }
 
 /** `refreshCoreData` after something that is done, for a caller that does not wait for it. */
@@ -4372,6 +4396,60 @@ async function hydrateBootstrapData(args: {
   await Promise.all(jobs);
 }
 
+/**
+ * The notebook that was opened while the app was locked, as one with a PIN is: the shell refused its
+ * lists, which the core data does not have (templates, attachments, flashcards, extensions …). They
+ * are read after the unlock.
+ */
+let listsBehindLock: string | null = null;
+/** That notebook is to show its journal, which a locked shell does not open. */
+let isJournalBehindLock = false;
+/** The lists of an open notebook that a lock kept from the store: they are read after the unlock. */
+const refusedByLock = new Set<'loadUserMacros' | 'loadExtensionContributions'>();
+
+/** The first look at a notebook that was opened. `false`: it is locked, and read after the unlock. */
+async function readOpenedNotebook(
+  client: BrulionClient,
+  get: () => AppState,
+  set: StoreSetter,
+  dayTicket: LatestTicket,
+): Promise<boolean> {
+  const { vaultPath } = get();
+  listsBehindLock = vaultPath;
+  isJournalBehindLock = false;
+  try {
+    await get().refreshCoreData();
+  } catch (err) {
+    if (normalizeRpcError(err).code !== 'locked') {
+      // (No lock refused it: a later one is an ordinary lock, whose unlock makes nothing anew.)
+      listsBehindLock = null;
+      throw err;
+    }
+    return false;
+  }
+  await reloadVaultSecondaryData(client, vaultPath, get, set, dayTicket);
+  return listsBehindLock !== vaultPath;
+}
+
+async function readListsBehindLock(
+  client: BrulionClient,
+  get: () => AppState,
+  set: StoreSetter,
+): Promise<void> {
+  // (A page of the notebook before it is no page of this one. First of all: later the user may have
+  // opened something else.)
+  if (isJournalBehindLock || (get().activeDestination === 'page' && !get().activePageId)) {
+    await get().navigate({ destination: 'journal' });
+    isJournalBehindLock = false;
+  }
+  // (`AppShell` asked for these two when the notebook changed, and was refused as well. Before the
+  // rest, so a lock that comes meanwhile is met by the lists below too, and all is read after the
+  // unlock.)
+  await Promise.all([get().loadUserMacros(), get().loadExtensionContributions()]);
+  if (listsBehindLock !== get().vaultPath || get().lockStatus.locked) return;
+  await reloadVaultSecondaryData(client, get().vaultPath, get, set, calendarPickGuard.begin());
+}
+
 async function reloadVaultSecondaryData(
   client: BrulionClient,
   expectedVaultPath: string,
@@ -4385,6 +4463,13 @@ async function reloadVaultSecondaryData(
   dayTicket: LatestTicket,
 ): Promise<void> {
   const lockAsked = askLock();
+  let isRefused = false;
+  const unread = (err: unknown) => {
+    const { code, message } = normalizeRpcError(err);
+    if (code === 'locked') isRefused = true;
+    else void diagLogEvent('app', 'warning', `a list of the opened notebook was not read: ${message}`);
+    return null;
+  };
   const conflictsTicket = conflictsGuard.begin();
   const agentsTicket = agentsListOrder.begin();
   const [
@@ -4398,25 +4483,37 @@ async function reloadVaultSecondaryData(
     backupsRes,
     attachmentsRes,
     lockRes,
-    canvasRes,
     periodicRes,
     templatesRes,
   ] = await Promise.all([
-    client.call('commands.list', {}).catch(() => null),
-    client.call('habits.summary', {}).catch(() => null),
-    client.call('flashcards.due', {}).catch(() => null),
-    client.call('agents.list', {}).catch(() => null),
-    client.call('sync.status', {}).catch(() => null),
-    client.call('conflicts.list', {}).catch(() => null),
-    client.call('extensions.list', {}).catch(() => null),
-    client.call('backups.list', {}).catch(() => null),
-    client.call('attachments.list', { kind: 'all' }).catch(() => null),
+    client.call('commands.list', {}).catch(unread),
+    client.call('habits.summary', {}).catch(unread),
+    client.call('flashcards.due', {}).catch(unread),
+    client.call('agents.list', {}).catch(unread),
+    client.call('sync.status', {}).catch(unread),
+    client.call('conflicts.list', {}).catch(unread),
+    client.call('extensions.list', {}).catch(unread),
+    client.call('backups.list', {}).catch(unread),
+    client.call('attachments.list', { kind: 'all' }).catch(unread),
     client.call('lock.status', {}).catch(() => null),
-    readCanvas(client, 'canvas-main').catch(() => null),
-    client.call('periodic.list', {}).catch(() => null),
-    client.call('templates.list', {}).catch(() => null),
+    client.call('periodic.list', {}).catch(unread),
+    client.call('templates.list', {}).catch(unread),
+    // (Set at once: a card put on the empty board before the last answer would be covered by it.
+    // `CanvasView` may have opened a board of this notebook by now, or be reading one.)
+    readCanvas(client, 'canvas-main').then((canvas) => {
+      const { vaultPath, lockStatus, activeCanvas, canvasRequestedId } = get();
+      if (vaultPath !== expectedVaultPath || lockStatus.locked) return;
+      if (!activeCanvas && canvasRequestedId === null) set({ activeCanvas: canvas });
+    }, unread),
   ]);
   if (get().vaultPath !== expectedVaultPath) return;
+  // Nothing of the notebook is put behind a lock that came meanwhile: the unlock reads it again.
+  const lockStatus = answeredLock(get(), lockAsked, lockRes);
+  if (lockStatus.locked) {
+    set({ lockStatus });
+    return;
+  }
+  if (!isRefused && listsBehindLock === expectedVaultPath) listsBehindLock = null;
   set((state) => ({
     ...(cmdList ? { commands: cmdList.commands, recentCommandIds: cmdList.recentIds } : {}),
     ...(habitsRes ? habitsPatch(habitsRes) : {}),
@@ -4460,11 +4557,7 @@ async function reloadVaultSecondaryData(
         }
       : {}),
     attachmentsHydrated: true,
-    lockStatus: answeredLock(state, lockAsked, lockRes),
-    // (`CanvasView` may have opened a board of this notebook by now, or be reading one.)
-    ...(canvasRes && !state.activeCanvas && state.canvasRequestedId === null
-      ? { activeCanvas: canvasRes }
-      : {}),
+    lockStatus,
     ...(periodicRes ? { periodicNotes: periodicRes } : {}),
     ...(templatesRes ? { templates: templatesRes.templates } : {}),
     ...(dayTicket.isCurrent()
@@ -4716,6 +4809,7 @@ const INITIAL_DATA_STATE = {
   isDocsVault: false,
   previousVaultPath: null as string | null,
   widgetRevision: 0,
+  openedBehindLock: 0,
 
   activeDestination: 'journal' as DestinationKind,
   activePageId: null as string | null,
@@ -5163,6 +5257,13 @@ export const useAppStore = create<AppState>((set, get) => ({
             break;
           }
           case 'vault.changed': {
+            if (event.reason === 'created' && event.vaultPath === get().vaultPath) {
+              // Told after `createVault` had its answer: what was typed since is the new notebook's.
+              // (What was kept there before stays with it. The answer does not say whether the
+              // folder had a notebook already, whose drafts would be lost.)
+              followNotebook(get, event.vaultPath);
+              break;
+            }
             if (event.reason === 'deleted' || event.reason === 'created') {
               // A notebook deleted, or made anew at a path, starts without the drafts kept there.
               forgetNotebookSessionDrafts(event.vaultPath);
@@ -5746,6 +5847,9 @@ export const useAppStore = create<AppState>((set, get) => ({
         ...taskListParams,
         filter: taskFilter,
       };
+      // (Nothing that was read before a lock is shown after it: the unlock reads it again.)
+      const isOver = () =>
+        !epoch.isCurrent() || get().vaultPath !== expectedVaultPath || get().lockStatus.locked;
       const shouldFetchGraph = activeDestination === 'graph' || get().inspectorTab === 'graph';
       const coreEditorTicket = editorMutationGuard.watch();
       const coreDerivedTicket = derivedRefreshGuard.watch();
@@ -5762,7 +5866,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           client.call('notifications.list', {}).catch(() => null),
           client.call('agents.list', {}).catch(() => null),
         ]);
-      if (!epoch.isCurrent() || get().vaultPath !== expectedVaultPath) return;
+      if (isOver()) return;
 
       const todayIso = journal.days.find((d) => d.isToday)?.date ?? journal.todaySummary.date;
       const fallbackRange =
@@ -5785,7 +5889,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           .catch(() => null),
         client.call('journal.dayContext', todayIso ? { date: todayIso } : {}).catch(() => null),
       ]);
-      if (!epoch.isCurrent() || get().vaultPath !== expectedVaultPath) return;
+      if (isOver()) return;
 
       const editorMutatedDuringCore =
         !coreEditorTicket.isCurrent() || inFlightEditorCommands.length > 0;
@@ -5874,7 +5978,7 @@ export const useAppStore = create<AppState>((set, get) => ({
               client.call('encryption.status', { pageId: activePageId }).catch(() => null),
               client.call('comments.list', { pageId: activePageId }).catch(() => null),
             ]);
-          if (!epoch.isCurrent() || get().vaultPath !== expectedVaultPath) return;
+          if (isOver()) return;
           if (get().activeDestination !== 'page' || get().activePageId !== activePageId) return;
           const lockedMeanwhile = withoutLockedText(get(), page, lockAsked) !== page;
           const editorMutatedDuringPageRead =
@@ -5909,7 +6013,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         const splitLockAsked = askLock();
         try {
           const splitPage = await client.call('page.read', { pageId: currentSplitId });
-          if (!epoch.isCurrent() || get().vaultPath !== expectedVaultPath) return;
+          if (isOver()) return;
           const editorMutatedDuringSplitRead =
             !splitReadEditorTicket.isCurrent() ||
             inFlightEditorCommands.length > 0 ||
@@ -6174,7 +6278,12 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
 
     if (target.destination === 'journal') {
-      void get().loadPeriodicNotes();
+      get()
+        .loadPeriodicNotes()
+        .catch((err: unknown) => {
+          const reason = normalizeRpcError(err).message;
+          void diagLogEvent('app', 'warning', `the periodic notes were not read: ${reason}`);
+        });
     } else if (target.destination === 'calendar') {
       const targetDate = target.date;
       const existingRange = get().calendarRange;
@@ -6223,8 +6332,9 @@ export const useAppStore = create<AppState>((set, get) => ({
       if (target.canvasId) {
         tabTitle = target.canvasId.split('/').pop() || target.canvasId;
       }
-      // (The board that was open last is there again, not an empty one in its place.)
-      const canvasId = target.canvasId ?? get().activeCanvas?.id ?? 'canvas-main';
+      // (The board that is on its way, or was open last, not an empty one in its place.)
+      const { activeCanvas, canvasRequestedId } = get();
+      const canvasId = target.canvasId ?? canvasRequestedId ?? activeCanvas?.id ?? 'canvas-main';
       get()
         .loadCanvas(canvasId)
         .catch((err: unknown) => sayCanvasNotOpened(get, canvasId, err));
@@ -9006,9 +9116,14 @@ export const useAppStore = create<AppState>((set, get) => ({
     try {
       const res = await client.call('macros.list', {});
       if (!ticket.isCurrent()) return get().userMacros;
+      if (get().lockStatus.locked) {
+        refusedByLock.add('loadUserMacros');
+        return get().userMacros;
+      }
       set({ userMacros: res.macros, macrosFileProblem: res.fileProblem ?? null });
       return res.macros;
-    } catch {
+    } catch (err) {
+      if (normalizeRpcError(err).code === 'locked') refusedByLock.add('loadUserMacros');
       return get().userMacros;
     }
   },
@@ -9220,9 +9335,14 @@ export const useAppStore = create<AppState>((set, get) => ({
     try {
       const res = await client.call('extensions.contributions', {});
       if (!ticket.isCurrent()) return get().extensionContributions;
+      if (get().lockStatus.locked) {
+        refusedByLock.add('loadExtensionContributions');
+        return get().extensionContributions;
+      }
       set({ extensionContributions: res.items });
       return res.items;
-    } catch {
+    } catch (err) {
+      if (normalizeRpcError(err).code === 'locked') refusedByLock.add('loadExtensionContributions');
       return get().extensionContributions;
     }
   },
@@ -10253,9 +10373,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (needsFullHydration) {
       await get().bootstrap(client);
     } else {
-      await get().refreshCoreData();
-      await reloadVaultSecondaryData(client, status.path, get, set, dayTicket);
-      if (get().activeDestination === 'page') {
+      const isRead = await readOpenedNotebook(client, get, set, dayTicket);
+      if (isRead && get().activeDestination === 'page') {
         await get().navigate({ destination: 'journal' });
       }
     }
@@ -10281,9 +10400,11 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (needsFullHydration) {
       await get().bootstrap(client);
     } else {
-      await get().refreshCoreData();
-      await reloadVaultSecondaryData(client, status.path, get, set, dayTicket);
-      await get().navigate({ destination: 'journal' });
+      if (await readOpenedNotebook(client, get, set, dayTicket)) {
+        await get().navigate({ destination: 'journal' });
+      } else {
+        isJournalBehindLock = true;
+      }
     }
     return true;
   },
@@ -10326,9 +10447,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       if (needsFullHydration) {
         await get().bootstrap(client);
       } else {
-        await get().refreshCoreData();
-        await reloadVaultSecondaryData(client, status.path, get, set, dayTicket);
-        if (get().activeDestination === 'page') {
+        const isRead = await readOpenedNotebook(client, get, set, dayTicket);
+        if (isRead && get().activeDestination === 'page') {
           await get().navigate({ destination: 'journal' });
         }
       }
@@ -10386,15 +10506,17 @@ export const useAppStore = create<AppState>((set, get) => ({
       reloadListsOfReopenedVault(prevVaultPath, get);
       docsVaultTransitionInFlight = false;
 
+      let isRead = true;
       if (needsFullHydration) {
         await get().bootstrap(client);
       } else {
-        await get().refreshCoreData();
-        await reloadVaultSecondaryData(client, status.path, get, set, dayTicket);
+        isRead = await readOpenedNotebook(client, get, set, dayTicket);
       }
 
       if (res.isDocsVault && res.welcomePageId) {
         await get().openPage(res.welcomePageId);
+      } else if (!isRead) {
+        isJournalBehindLock = true;
       } else if (!res.isDocsVault) {
         await get().navigate({ destination: 'journal' });
       }

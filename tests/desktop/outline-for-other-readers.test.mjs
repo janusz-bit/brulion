@@ -5,7 +5,8 @@
 //   * Alt+Up on the tenth item: its number loses a digit, and its wrapped line stayed where it was;
 //   * code typed into a block and left without its closing line: it took in the blocks after it,
 //     and they were gone from the outline once the note was read again. The line that the app
-//     writes for it belongs to the note, not to the field: typing goes on in the code.
+//     writes for it belongs to the note, not to the field: typing goes on in the code;
+//   * a word typed above code that stands before the block's text: the code lost its indentation.
 import assert from 'node:assert/strict';
 import { after, afterEach, test } from 'node:test';
 import { until, useApp } from './lib/app.mjs';
@@ -109,6 +110,27 @@ test('typing goes on in the code after Tab, Shift+Tab and Alt+Up', async () => {
     app,
     name,
     '- Żółw i gęś\n  ~~~js\n  let ż = 1; // ą // ę // ń\n  ~~~\n\t- Karma dla żółwia\n- Ryba\n',
+  );
+  await app.assertNoJsErrors();
+});
+
+test('a word typed in a block leaves the indentation of its code as it was', async () => {
+  const app = await session.app();
+  const name = 'Przepis na wydanie';
+  await app.writeNote(
+    `${name}.md`,
+    '10. Kompilacja\n  ```make\n  all: żółw\n  \tcc -o żółw a.c\n  ```\n11. Gotowe\n',
+  );
+  await openNote(app, name);
+  await app.openBlock({ text: 'Kompilacja' }, 'Kompilacja ```make all: żółw cc -o żółw a.c ```');
+  await app.key('Control+Home');
+  await app.key('End');
+  await app.type(' i testy');
+  await app.key('Escape');
+  await noteBecomes(
+    app,
+    name,
+    '10. Kompilacja i testy\n    ```make\n    all: żółw\n    \tcc -o żółw a.c\n    ```\n11. Gotowe\n',
   );
   await app.assertNoJsErrors();
 });

@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { EditorBlock, EditorCommand, EditorStateResult } from '@/rpc';
+import { blockChanges, type EditorBlock, type EditorCommand, type EditorStateResult } from '@/rpc';
 import type { ToastItem } from '@/components';
 import { useAppStore } from '@/store/appStore';
 import { BlockOutliner, type BlockOutlinerProps } from './BlockOutliner';
@@ -131,12 +131,14 @@ describe('BlockOutliner: failures of fire-and-forget commands', () => {
         if (failing.has(command.type)) {
           throw new Error(POLISH_ERROR);
         }
+        const before = current;
         apply(command);
         return {
           pageId,
           mode: 'outline',
           source: current.map((b) => `- ${b.text}`).join('\n'),
           blocks: current,
+          changes: blockChanges(before, current),
         } as EditorStateResult;
       }),
     });

@@ -158,6 +158,9 @@ def parse_frontmatter(text: str) -> tuple[dict[str, str], list[str]]:
             val = " ".join(parts)
             if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
                 val = val[1:-1]
+            elif re.search(r":(\s|$)|\s#", val):
+                # YAML ends a plain value there: a strict parser refuses the file or cuts the text.
+                errors.append(f"frontmatter '{key}': a value with ': ' or ' #' needs quotes")
 
         data[key] = val
 
@@ -940,6 +943,15 @@ def run_self_tests() -> None:
             "---\nname: dup-key\nname: dup-key\ndescription: Use when testing.\n---\n",
         )
         expect("self-test: duplicate frontmatter key fails", bool(check_skill_file(p_dup)))
+
+        p_colon = write_skill(
+            "colon", "---\nname: colon\ndescription: Checks text: its words. Use when testing.\n---\n"
+        )
+        expect("self-test: unquoted ': ' in a value fails", bool(check_skill_file(p_colon)))
+        p_quoted = write_skill(
+            "quoted", '---\nname: quoted\ndescription: "Checks text: its words. Use when testing."\n---\n'
+        )
+        expect("self-test: quoted ': ' in a value passes", not check_skill_file(p_quoted))
 
         p_nodesc = write_skill("no-desc", "---\nname: no-desc\n---\n")
         expect("self-test: missing description fails", bool(check_skill_file(p_nodesc)))

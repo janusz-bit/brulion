@@ -1687,13 +1687,32 @@ pub struct EditorStateResult {
     pub draft_kept_as: Option<String>,
     /// After a `pasteMarkdown` and after a command that makes a block (`appendBlock`,
     /// `insertBlockAfter`, `insertBlockBefore`): the block and caret (UTF-16 code units of its
-    /// text) to edit next.
+    /// text) to edit next. After a `splitBlock` only when it put a line break into the block's code.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub focus: Option<EditorFocus>,
     /// The note is encrypted and locked, so `blocks` and `source` are empty. After an
     /// `editor.command`: its time was over a moment ago, and the change is saved.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub locked: bool,
+    /// After an `editor.command`: the blocks it made, took away or gave another text. A block that
+    /// is otherwise in `blocks` than the window had it, and not here, was changed by somebody else
+    /// (another program, another view of the page).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub changes: Vec<BlockChange>,
+}
+
+/// What a command itself did to a block (`EditorStateResult::changes`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct BlockChange {
+    pub block_id: String,
+    /// The block's `text` when the command came to it; none: the command made the block.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+    /// Its `text` after the command; none: the command took the block away.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
 }
 
 /// Markdown to paste into a block just made (`appendBlock`, `insertBlockAfter`): the rules of
