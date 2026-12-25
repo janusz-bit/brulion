@@ -3832,6 +3832,7 @@ impl VmSession {
                     ));
                 }
 
+                let runs_as = m.runs_as.as_ref().unwrap_or(&m.id);
                 ExtensionRuntimeDto {
                     id: m.id.clone(),
                     name: m.name.clone(),
@@ -3848,12 +3849,12 @@ impl VmSession {
                         .reactions
                         .hooks()
                         .iter()
-                        .filter(|h| h.extension == m.id)
+                        .filter(|h| h.extension == *runs_as)
                         .map(|h| h.event.clone())
                         .collect::<BTreeSet<_>>()
                         .into_iter()
                         .collect(),
-                    reactions_stopped: self.stopped.get(&m.id).cloned(),
+                    reactions_stopped: self.stopped.get(runs_as).cloned(),
                     live: m.live.as_ref().map(|(_, who)| one_line_label(who, "agent")),
                 }
             })
@@ -4520,7 +4521,17 @@ impl VmSession {
         let mut hooks: Vec<Hook> = self.engine.hooks("").into_iter().map(Hook::luau).collect();
         hooks.extend(self.wasm_engine.hooks("").into_iter().map(Hook::wasm));
         for extension in self.feed.take_switched_on() {
-            self.let_react_again(&extension);
+            // (A page in place of a built-in one runs, and was stopped, under that one's id.)
+            let running =
+                |m: &&LoadedExtensionMeta| m.id == extension && m.state == RunState::Running;
+            match self.meta.iter().find(running) {
+                Some(m) => {
+                    let id = m.runs_as.clone().unwrap_or(extension);
+                    self.let_react_again(&id);
+                }
+                // (It has yet to be loaded.)
+                None => self.feed.switched_on(&extension),
+            }
         }
         hooks.retain(|h| !self.stopped.contains_key(&h.extension));
         self.reactions.set_hooks(hooks);
@@ -9968,6 +9979,43 @@ brulion.command("start", function() brulion.timer(1, { label = "Sesja żółwia"
         let round = notebook.changed(&["Żółw.md"], Origin::App);
         assert_eq!((round.waiting.len(), round.notices.len()), (1, 1));
         assert!(notebook.session.untold.is_empty(), "told once");
+    }
+
+    #[test]
+    fn a_page_in_place_of_a_built_in_one_reacts_again_once_it_is_switched_on() {
+        let dir = tempdir().expect("temp vault");
+        let code = "brulion.on('change', function(e)\n\
+                        if e.pages[1] == 'Żółw' then brulion.write('Duża', string.rep('x', 4000001)) end\n\
+                        brulion.write('Spis', '- ' .. e.pages[1])\n\
+                    end)";
+        let page = format!(
+            "---\ntags: [extension]\noverrides: nawyki\npermissions: [write]\n---\n\n\
+             ```luau\n{code}\n```\n"
+        );
+        fs::write(dir.path().join("Moje.md"), page).expect("the page");
+        approve(dir.path(), "Moje.md");
+        let id = "page:Moje.md";
+        let mut notebook = Notebook::opened(dir, switches(&[(id, true)]));
+        let state = |notebook: &Notebook| {
+            let list = notebook.session.list_dto();
+            let page = listed(&list, id);
+            (page.hooks.clone(), page.reactions_stopped.clone())
+        };
+        let runs = (vec!["change".to_owned()], None);
+        assert_eq!(state(&notebook), runs);
+        assert_eq!(news_of(&mut notebook, "Żółw", Origin::App).len(), 1);
+        assert_eq!(state(&notebook), (Vec::new(), Some("writes".to_owned())));
+
+        // As the app does it: off, then on, and the reactions' thread may look in between.
+        notebook.session.set_enabled_map(&switches(&[(id, false)]));
+        notebook.session.settle(1);
+        notebook.session.feed.switched_on(id);
+        notebook.session.settle(1);
+        notebook.session.set_enabled_map(&switches(&[(id, true)]));
+        notebook.session.settle(1);
+        assert_eq!(state(&notebook), runs);
+        news_of(&mut notebook, "Gęś", Origin::App);
+        assert_eq!(notebook.text("Spis.md"), "- Gęś");
     }
 
     #[test]

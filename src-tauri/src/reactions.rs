@@ -219,6 +219,7 @@ impl FeedState {
         // (The same notebook opened again: its session and what listens there stay.)
         let same = notebook.is_some() && notebook == self.notebook;
         let report = std::mem::take(&mut self.report);
+        let switched_on = std::mem::take(&mut self.switched_on);
         *self = Self {
             opening: notebook.is_some() && self.allowed != Some(false),
             notebook,
@@ -229,6 +230,7 @@ impl FeedState {
             locked: self.locked,
             switches: self.switches,
             read_all: same,
+            switched_on: if same { switched_on } else { BTreeSet::new() },
             // (Of the same notebook the VM still knows what happened in Restricted Mode.)
             drop_waiting: self.drop_waiting || self.allowed == Some(false),
             ..Self::default()
@@ -1937,6 +1939,25 @@ mod tests {
         for damaged in [StoreValue::from("żółw"), StoreValue::Null] {
             assert_eq!(ReactionTimers::from_store(&damaged, 0).to_store(), None);
         }
+    }
+
+    #[test]
+    fn what_was_switched_on_waits_through_a_sync_and_not_for_another_notebook() {
+        let feed = ReactionFeed::default();
+        let notebook = |root: &str| {
+            Some(VmNotebook {
+                root: root.to_owned(),
+                device_state: String::new(),
+            })
+        };
+        feed.notebook_opened(notebook("/Żółw"));
+        feed.switched_on("page:Moje.md");
+        // (A sync opens the notebook anew.)
+        feed.notebook_opened(notebook("/Żółw"));
+        assert_eq!(feed.take_switched_on().len(), 1);
+        feed.switched_on("page:Moje.md");
+        feed.notebook_opened(notebook("/Gęś"));
+        assert!(feed.take_switched_on().is_empty());
     }
 
     #[test]

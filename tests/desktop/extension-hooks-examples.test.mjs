@@ -157,6 +157,8 @@ test('nothing runs while the app is locked, and it catches up after the unlock',
       return until(async () => !(await app.state()).locked, 'the lock screen goes', 12_000);
     }, 'the PIN opens the app', 60_000);
   } finally {
+    // Beside every window again: the next file looks at the first picture of one.
+    await x11.warpPointer(x11.width - 1, x11.height - 1);
     x11.close();
   }
   await until(

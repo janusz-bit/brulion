@@ -209,7 +209,7 @@ impl Reactions {
     /// between, most likely answers another device's extension, which answers it. (A page it only
     /// writes again counts for [`Self::MAX_RETURNS`].)
     pub const MAX_ANSWERS: u32 = 100;
-    /// Within this time all answers are one: a long sync comes in many bursts, seconds apart.
+    /// Within this time all answers are one: a sync comes in many bursts, seconds apart.
     const ANSWERS_APART: Duration = Duration::from_secs(30);
 
     /// The hooks there are now. The calls that wait for a hook that is gone are dropped.

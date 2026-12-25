@@ -425,6 +425,12 @@ export const de: TranslationDict = {
     'Das ist Luau-Code. Er läuft in der Desktop- und Android-App, nicht im Browser.',
   extReactionsNotInBrowser:
     'Auf Ereignisse im Notizbuch reagiert sie in der Desktop- und Android-App, nicht im Browser.',
+  extReactionsStoppedWrites:
+    'Ihre Reaktionen sind auf diesem Gerät aus: Sie haben mehr geschrieben, als in einer Stunde erlaubt ist. Damit sie wieder laufen, schalte die Erweiterung aus und wieder ein.',
+  extReactionsStoppedModel:
+    'Ihre Reaktionen sind auf diesem Gerät aus: Sie haben das KI-Modell öfter gefragt, als in einer Stunde erlaubt ist. Damit sie wieder laufen, schalte die Erweiterung aus und wieder ein.',
+  extReactionsStoppedAnswers:
+    'Ihre Reaktionen sind auf diesem Gerät aus: Sie haben immer wieder Seiten als Antwort auf Änderungen von einem anderen Gerät oder Programm angelegt. Damit sie wieder laufen, schalte die Erweiterung aus und wieder ein.',
   extCommandWorking: '„{name}“ arbeitet noch…',
   extCommandFailed: 'Der Befehl von „{name}“ konnte nicht ausgeführt werden',
   extCommandNotOffered:

@@ -1132,7 +1132,9 @@ here and another device or program changed the same note in turns more than 30 t
 A hook that makes another page for every change it hears of would answer its copy without an end too:
 an extension whose hooks made pages more than 100 times in answer to changes that came from outside
 alone, with no hour in between without one, has its reactions switched off, as above. Times less than
-30 seconds apart count as one, so a long sync does not add up. Not found this way: a pair that stays
+30 seconds apart count as one. That finds an honest hook too, one that makes a page for every page a
+sync brings, when pages keep coming for more than 50 minutes: switch the extension off and on, or
+make the pages from a command. Not found this way: a pair that stays
 under every limit and makes no pages, which may go on asking a model up to 30 times an hour. One that answers less
 often than every 36 seconds goes on for more than an hour. Look at `sources`.
 

@@ -33,6 +33,18 @@ import { useLatestWins } from '@/utils/latestWins';
 import { bareVmCommandId } from './extensionCommandId';
 import '@/styles/views/ExtensionsView.css';
 
+/** Why the reactions of an extension were stopped on this device (`reactionsStopped`). */
+const REACTIONS_STOPPED: Partial<
+  Record<
+    string,
+    'extReactionsStoppedWrites' | 'extReactionsStoppedModel' | 'extReactionsStoppedAnswers'
+  >
+> = {
+  writes: 'extReactionsStoppedWrites',
+  model: 'extReactionsStoppedModel',
+  answers: 'extReactionsStoppedAnswers',
+};
+
 type ExtensionFilter = 'all' | 'enabled' | 'builtIn';
 type ExtensionsSectionTab = 'installed' | 'live' | 'console';
 
@@ -1105,6 +1117,7 @@ export function ExtensionsView() {
                 const vmViews = vmExt?.views ?? [];
                 const vmErrors = vmExt?.errors ?? [];
                 const loadedForRun = 'loadedForRun' in ext && ext.loadedForRun;
+                const reactionsStopped = REACTIONS_STOPPED[vmExt?.reactionsStopped ?? ''];
                 // The commands of a page's Luau, and of live code in whatever place it runs, only
                 // the VM knows.
                 const commands =
@@ -1168,6 +1181,15 @@ export function ExtensionsView() {
                           {!isNative && 'reactions' in ext && (ext.reactions?.length ?? 0) > 0 ? (
                             <p className="extension-row__desc" data-testid={`ext-no-reactions-${ext.id}`}>
                               {t('extReactionsNotInBrowser')}
+                            </p>
+                          ) : null}
+                          {reactionsStopped !== undefined ? (
+                            <p
+                              className="extension-row__desc"
+                              role="note"
+                              data-testid={`ext-reactions-stopped-${ext.id}`}
+                            >
+                              {t(reactionsStopped)}
                             </p>
                           ) : null}
                         </div>

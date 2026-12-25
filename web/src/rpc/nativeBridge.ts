@@ -941,8 +941,6 @@ export interface ExtensionRuntimeDto {
   commands: ExtensionCommandRefDto[];
   views: ExtensionViewRefDto[];
   errors: string[];
-  /** The events it reacts to now (`brulion.on`). */
-  hooks?: string[];
   /** Its reactions were stopped on this device: `writes`, `model` or `answers`. */
   reactionsStopped?: string;
   /** Loaded for this run of the app (`brulion-cli app load`): who sent it. */
@@ -3938,6 +3936,9 @@ export async function extVmList(locale?: string): Promise<ExtVmListDto> {
             errors: Array.isArray(ext.errors)
               ? ext.errors.filter((e): e is string => typeof e === 'string')
               : [],
+            ...(typeof ext.reactionsStopped === 'string'
+              ? { reactionsStopped: ext.reactionsStopped }
+              : {}),
             ...(typeof ext.live === 'string' ? { live: ext.live } : {}),
           }))
       : [];

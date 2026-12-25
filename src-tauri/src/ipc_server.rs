@@ -4158,6 +4158,20 @@ fn add_what_the_vm_knows(answer: &mut serde_json::Value, known: &[ExtensionRunti
             entry["reactionsStopped"] = why.as_str().into();
         }
     }
+    // (One that takes the place of a page or of a built-in one is told of in that one's row.)
+    let live = answer
+        .get_mut("live")
+        .and_then(serde_json::Value::as_array_mut);
+    for entry in live.into_iter().flatten() {
+        let of = |k: &&ExtensionRuntimeDto| k.live.is_some() && entry["id"] == k.id.as_str();
+        let Some(vm) = known.iter().find(of) else {
+            continue;
+        };
+        entry["hooks"] = serde_json::json!(vm.hooks);
+        if let Some(why) = &vm.reactions_stopped {
+            entry["reactionsStopped"] = why.as_str().into();
+        }
+    }
 }
 
 fn theme_catalog_json() -> serde_json::Value {
@@ -6022,16 +6036,16 @@ fn dispatch_sync_method<R: Runtime>(
                 .try_state::<ExtensionsVmRuntime>()
                 .map(|vm| vm.list_live_blocking())
                 .unwrap_or_default();
-            if app.try_state::<ExtensionsVmRuntime>().is_some() {
-                let known = crate::extensions_vm::list_blocking(app, None)
-                    .map_err(|e| MethodFailure::new(control_error::FAILED, e))?;
-                add_what_the_vm_knows(&mut out, &known.extensions);
-            }
             if let Some(obj) = out.as_object_mut() {
                 obj.insert(
                     "live".to_owned(),
                     serde_json::to_value(live).unwrap_or_else(|_| serde_json::json!([])),
                 );
+            }
+            if app.try_state::<ExtensionsVmRuntime>().is_some() {
+                let known = crate::extensions_vm::list_blocking(app, None)
+                    .map_err(|e| MethodFailure::new(control_error::FAILED, e))?;
+                add_what_the_vm_knows(&mut out, &known.extensions);
             }
             Ok(out)
         }
@@ -9334,7 +9348,12 @@ done
         stopped.hooks.clear();
         stopped.reactions_stopped = Some("model".to_owned());
         stopped.errors = vec!["pierwszy".to_owned(), "drugi".to_owned()];
+        let mut live = extension("żywe", None);
+        live.live = Some("agent".to_owned());
+        live.hooks.clear();
+        live.reactions_stopped = Some("writes".to_owned());
         let known = [
+            live,
             extension("fiszki", None),
             stopped,
             extension("plik", Some(".brulion/extensions/plik.luau")),
@@ -9342,7 +9361,7 @@ done
         let mut answer = serde_json::json!({ "extensions": [
             { "id": "fiszki", "trusted": true }, { "id": "page:Zbieg.md" }, { "id": "plik" },
             { "id": "nieznane" }
-        ] });
+        ], "live": [{ "id": "żywe", "state": "running" }, { "id": "fiszki" }] });
         add_what_the_vm_knows(&mut answer, &known);
         let all = &answer["extensions"];
         assert_eq!(
@@ -9360,6 +9379,13 @@ done
         assert_eq!(all[1]["reactionsStopped"], "model");
         assert_eq!(all[2]["kind"], "file");
         assert_eq!(all[3], serde_json::json!({ "id": "nieznane" }));
+        assert_eq!(
+            answer["live"],
+            serde_json::json!([
+                { "id": "żywe", "state": "running", "hooks": [], "reactionsStopped": "writes" },
+                { "id": "fiszki" }
+            ])
+        );
     }
 
     #[test]

@@ -424,6 +424,12 @@ export const en: TranslationDict = {
     'This is Luau code. It runs in the desktop and Android apps, not in the browser.',
   extReactionsNotInBrowser:
     'It reacts to events in the notebook in the desktop and Android apps, not in the browser.',
+  extReactionsStoppedWrites:
+    'Its reactions are off on this device: they wrote more than they may in an hour. To let them run again, switch the extension off and on.',
+  extReactionsStoppedModel:
+    'Its reactions are off on this device: they asked the AI model more often than they may in an hour. To let them run again, switch the extension off and on.',
+  extReactionsStoppedAnswers:
+    'Its reactions are off on this device: they kept making pages in answer to changes from another device or program. To let them run again, switch the extension off and on.',
   extCommandWorking: '“{name}” is still working…',
   extCommandFailed: 'Could not run the command of “{name}”',
   extCommandNotOffered:

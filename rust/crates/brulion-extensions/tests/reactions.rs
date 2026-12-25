@@ -558,6 +558,36 @@ fn a_page_found_to_be_gone_is_refused_by_its_other_names_too() {
 }
 
 #[test]
+fn a_name_that_led_nowhere_is_no_permission_for_the_page_it_leads_to_later() {
+    let mut app = App::open(&[("Inna.md", "- inna\n")]);
+    app.load("pisarz", "brulion.on('change', function(e) end)");
+    let code = "if not brulion.read('Sejf') then brulion.write('Dom/Sejf', '- tajne') end";
+    let done = app.nb.engine.evaluate("pisarz", code, "test");
+    assert!(done.ok(), "{}", done.error);
+    // The call waits; meanwhile that page is encrypted, and another of its title comes.
+    let before = app.nb.index.borrow().names_now();
+    let secret = format!("{}/Dom/Sejf.md", common::nb::ROOT);
+    assert!(brulion_vault::VaultFs::remove_file(&app.nb.fs, &secret));
+    app.nb.index.borrow_mut().remove("Dom/Sejf.md");
+    let other = format!("{}/Praca/Sejf.md", common::nb::ROOT);
+    assert!(app.nb.fs.write_file(&other, "- praca\n".as_bytes(), None));
+    app.nb
+        .index
+        .borrow_mut()
+        .update("Praca/Sejf.md", "- praca\n");
+    let now = app.nb.index.borrow().names_now();
+    let seen = std::rc::Rc::clone(&app.nb.host.borrow().seen);
+    seen.borrow_mut().others_changed_names(before, &now);
+
+    let refused = app
+        .nb
+        .engine
+        .evaluate("pisarz", "brulion.appendToPage('Sejf', '- x')", "test");
+    assert!(refused.error.contains("stale:"), "{}", refused.error);
+    assert_eq!(app.nb.on_disk("Praca/Sejf.md"), "- praca\n");
+}
+
+#[test]
 fn a_gone_page_in_a_folder_named_like_a_heading_leads_to_no_other() {
     // ("C# i ja/Bieg.md" is a path while the page is there, and then a link to "C".)
     let mut app = App::open(&[

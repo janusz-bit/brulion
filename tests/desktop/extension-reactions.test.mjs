@@ -166,6 +166,58 @@ test('it heard none of its own writes, and hears nothing once it is switched off
   await app.assertNoJsErrors();
 });
 
+test('reactions that write too much are stopped, the page says why, and off and on brings them back', async () => {
+  const app = await session.app();
+  const id = 'page:Rozszerzenia/Kopie.md';
+  const code = `brulion.on("change", function(e)
+    for _, page in e.pages do
+        if page == "Pamiętnik" then brulion.write("Duża", string.rep("x", 4000001)) end
+        if page ~= "Kopie" then brulion.appendToPage("Kopie zmian", "- " .. page) end
+    end
+end)`;
+  await app.writeNote(
+    'Rozszerzenia/Kopie.md',
+    `---\ntags: [extension]\npermissions: [write]\n---\n\n\`\`\`luau\n${code}\n\`\`\`\n`,
+  );
+  await app.control.call('navigate', { route: 'extensions' });
+  await app.waitFor({ objectName: `ext-approve-btn-${id}` }, 30_000);
+  await app.click({ objectName: `ext-approve-btn-${id}` });
+  await app.waitFor({ objectName: 'ext-approval-summary' }, 20_000);
+  await app.click({ objectName: 'ext-approval-run' });
+  await app.waitFor({ objectName: 'ext-approval', gone: true }, 30_000);
+  const listed = async () =>
+    (await app.control.call('extensions', {})).extensions.find((e) => e.id === id);
+  await until(async () => (await listed()).hooks.length === 1, 'it listens');
+  const copies = async () => {
+    const file = path.join(await app.vault(), 'Kopie zmian.md');
+    return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+  };
+
+  await app.writeNote('Pamiętnik.md', '- żółw\n');
+  await until(async () => (await listed()).reactionsStopped === 'writes', 'its reactions are off', 30_000);
+  await app.waitFor({ text: 'Kopie: jego reakcje zapisały więcej, niż mogą w ciągu godziny.' }, 10_000);
+  await app.writeNote('Cisza.md', '- cisza\n');
+  await sleep(2_500);
+  assert.ok(!(await copies()).includes('Cisza'));
+
+  await app.control.call('navigate', { route: 'calendar' });
+  await app.waitFor({ route: 'calendar' }, 15_000);
+  await app.control.call('navigate', { route: 'extensions' });
+  await app.waitFor({ objectName: `ext-reactions-stopped-${id}` }, 30_000);
+  for (const on of [false, true]) {
+    const [row] = await app.find({ type: 'switch', text: 'Kopie' });
+    await app.click({ handle: row.handle });
+    await until(
+      async () => (await app.find({ type: 'switch', text: 'Kopie' }))[0]?.checked === on,
+      `the switch is ${on}`,
+    );
+  }
+  await app.waitFor({ objectName: `ext-reactions-stopped-${id}`, gone: true }, 15_000);
+  await app.writeNote('Znów.md', '- gęś\n');
+  await until(async () => (await copies()).includes('- Znów'), 'it reacts again', 30_000);
+  await app.assertNoJsErrors();
+});
+
 /** Today's journal file, among those of other days. */
 async function todaysFile(app) {
   const folder = path.join(await app.vault(), 'journals');

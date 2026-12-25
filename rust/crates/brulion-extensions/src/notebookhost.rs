@@ -206,6 +206,8 @@ impl SeenPages {
     pub fn others_changed_names(&mut self, before: Arc<NameTable>, now: &Arc<NameTable>) {
         if !Arc::ptr_eq(&before, now) {
             self.before.push(NamesBefore(before));
+            // (A name that led nowhere when it was read may lead to a page that came since.)
+            self.names.retain(|_, led| !led.is_empty());
         }
     }
 
