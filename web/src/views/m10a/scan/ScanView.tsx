@@ -736,20 +736,28 @@ export function ScanView() {
           await refuseLockedPage(client, pageOfShell, name, {
             lockedMessage: (locked) => t('androidSharePageLocked', { page: locked }),
           });
+          // (A sync may have brought the encrypted page of a day that was not written yet.)
+          if (isUnwritten) await client.call('page.read', { pageId: pageOfShell });
         }
         const res = await docscanSavePagesPdf({
           jpegDataUrls,
           ...(title.trim() ? { outputName: title.trim() } : {}),
           ...(page && !pageOfShell ? { insertIntoPageId: page } : {}),
         });
+        let unlinked = '';
         if (client && pageOfShell) {
           const text = `- ${res.markdownEmbed}`;
-          await client.call('page.append', { pageId: pageOfShell, text, separator: 'line' });
+          await client
+            .call('page.append', { pageId: pageOfShell, text, separator: 'line' })
+            .catch((err: unknown) => (unlinked = err instanceof Error ? err.message : String(err)));
         }
+        // (The scan is saved: another try would save it twice.)
         pushToast({
           id: `scan-saved-${Date.now()}`,
-          message: t('scanSavedToast', { path: res.savedPath }),
-          tone: 'success',
+          message: unlinked
+            ? t('scanSavedNoLink', { path: res.savedPath, reason: unlinked })
+            : t('scanSavedToast', { path: res.savedPath }),
+          tone: unlinked ? 'danger' : 'success',
         });
         await loadAttachments();
         await refreshCoreData();

@@ -497,8 +497,14 @@ fn page_for_embed(vault_root: &str, page_id: &str) -> Result<(Vault, Resolved), 
     }
     let mut vault = open_native_vault(vault_root)?;
     refuse_encrypted_day(&mut vault, &resolved.rel)?;
-    if let Some(bytes) = vault.read_binary(&resolved.rel) {
-        utf8_text(&resolved.rel, &bytes)?;
+    match vault.read_binary(&resolved.rel) {
+        Some(bytes) => {
+            utf8_text(&resolved.rel, &bytes)?;
+        }
+        None if is_there => {
+            return Err(format!("EIO: cannot read target page: {}", resolved.rel));
+        }
+        None => {}
     }
     if !is_there {
         ensure_parent_within_canonical(&resolved.abs, &canonical_root)?;
@@ -1243,7 +1249,8 @@ pub fn save_webpicture_to_vault_blocking(
 
     let markdown_embed = format!("![[{saved_rel}]]");
     if let Some(page_id) = page_id {
-        append_markdown_embed_to_page(vault_root, page_id, &markdown_embed)?;
+        append_markdown_embed_to_page(vault_root, page_id, &markdown_embed)
+            .map_err(|e| format!("Saved {saved_rel}, but its link is in no note: {e}"))?;
     }
 
     Ok(WebPictureDownloadResultDto {
@@ -1375,7 +1382,8 @@ pub fn docscan_to_pdf_blocking(
 
     let markdown_embed = format!("![[{saved_rel}]]");
     if let Some(page_id) = page_id {
-        append_markdown_embed_to_page(vault_root, page_id, &markdown_embed)?;
+        append_markdown_embed_to_page(vault_root, page_id, &markdown_embed)
+            .map_err(|e| format!("Saved {saved_rel}, but its link is in no note: {e}"))?;
     }
 
     Ok(DocScanToPdfResultDto {

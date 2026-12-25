@@ -784,12 +784,29 @@ describe('the quick capture, when another notebook is opened', () => {
     save();
     await settle();
     expect(added()).toEqual([]);
+    expect(screen.getByTestId('capture-error')).toHaveTextContent('The notebook is not open yet.');
     await act(async () => answer());
     await waitFor(() => expect(state().ready).toBe(true));
+    expect(screen.queryByTestId('capture-error')).toBeNull();
     expect(field()).toHaveValue(TYPED);
     save();
     await waitFor(() => expect(field()).toHaveValue(''));
     expect(added()).toEqual([`${SECOND} tasks.add`]);
+  });
+
+  it('reads the notebook again when that failed and the text is to be saved', async () => {
+    const app = await openFollower('quick-capture');
+    app.failing.add('tree.list');
+    await app.opened(SECOND);
+    await waitFor(() => expect(state().error).not.toBeNull());
+    app.failing.clear();
+    typeInto(field(), TYPED);
+    save();
+    await waitFor(() => expect(state().ready).toBe(true));
+    expect(field()).toHaveValue(TYPED);
+    save();
+    await waitFor(() => expect(field()).toHaveValue(''));
+    expect(app.answered).toContain(`${SECOND} journal.capture`);
   });
 
   it('keeps the draft of one that was only taken off the list', async () => {

@@ -693,9 +693,11 @@ describe('ScanView page previews', () => {
         markdownEmbed: '![[assets/Skan.pdf]]',
       });
       let isUnlocked = false;
-      const call = vi.fn(async (method: string) =>
-        method === 'encryption.status' ? { isUnlocked } : {},
-      );
+      let refused = isUnwritten ? 'page.read' : '';
+      const call = vi.fn(async (method: string) => {
+        if (method === refused) throw new Error('strona tego dnia jest zaszyfrowana');
+        return method === 'encryption.status' ? { isUnlocked } : {};
+      });
       useAppStore.setState({
         client: { call } as never,
         loadAttachments: async () => {},
@@ -719,9 +721,22 @@ describe('ScanView page previews', () => {
         expect(shell.save).not.toHaveBeenCalled();
         isUnlocked = true;
       }
+      if (isUnwritten) {
+        save();
+        await waitFor(() => expect(toasts()).toEqual(['strona tego dnia jest zaszyfrowana']));
+        expect(shell.save).not.toHaveBeenCalled();
+      }
+      // The page may be locked once the scan is saved: it is said where that is, and not saved twice.
+      refused = isOfShell ? 'page.append' : '';
       await waitFor(() => expect(screen.getByTestId('scan-save-btn')).toBeEnabled());
       save();
       await waitFor(() => expect(useAppStore.getState().scanViewOpen).toBe(false));
+      expect(shell.save).toHaveBeenCalledOnce();
+      expect(toasts().at(-1)).toBe(
+        isOfShell
+          ? 'Zapisano assets/Skan.pdf, ale link nie trafił do żadnej notatki: strona tego dnia jest zaszyfrowana'
+          : 'Zapisano assets/Skan.pdf',
+      );
       const { insertIntoPageId } = shell.save.mock.calls[0]![0] as { insertIntoPageId?: string };
       expect(insertIntoPageId).toBe(isOfShell ? undefined : pageId);
       expect(appended()).toEqual(

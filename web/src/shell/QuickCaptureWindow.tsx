@@ -305,7 +305,8 @@ export function QuickCaptureBody({
   useLayoutEffect(() => {
     setDraftRestored(openCaptureDraft(draftVault));
   }, [draftVault]);
-  useLayoutEffect(() => setSaveError(null), [vaultPath]);
+  const ready = useAppStore((s) => s.ready);
+  useLayoutEffect(() => setSaveError(null), [vaultPath, ready]);
 
   // A text that was handed over goes after the draft that is there.
   const givenRef = useRef('');
@@ -442,8 +443,14 @@ export function QuickCaptureBody({
   })();
 
   const handleSave = useCallback(async () => {
-    // (Before the notebook is read it is not known where the text would go.)
-    if (saving || !useAppStore.getState().ready) return;
+    if (saving) return;
+    const { ready: isRead, error, vaultPath: opening, bootstrap } = useAppStore.getState();
+    if (!isRead) {
+      // (Before the notebook is read it is not known where the text would go.)
+      setSaveError(t('captureNotebookNotOpen'));
+      if (error && opening) void bootstrap();
+      return;
+    }
     let recorded = voiceNote;
     if (voiceRef.current?.isRecording()) {
       recorded = await voiceRef.current.stopIfRecording();
