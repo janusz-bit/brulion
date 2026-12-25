@@ -31,251 +31,74 @@ import { Button, Modal, SegmentedControl, Spinner } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { isEncryptedPageId, refuseLockedPage } from '@/shell/androidShareSave';
 import { ToastSlot } from '@/shell/toastSlot';
-import { useLatestWins } from '@/utils/latestWins';
+import { useLatestWins, type LatestTicket } from '@/utils/latestWins';
 import {
   diagLogEvent,
   docscanDetectCorners,
-  docscanProcessPage,
+  docscanPagesPdf,
   docscanSavePagesPdf,
   isTauriRuntime,
-  type NormalizedCornerDto,
 } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { M10aInlineConfirm } from '../shared/M10aPrimitives';
+import {
+  allPages,
+  clamp01,
+  CORNERS_ORDER,
+  FULL_FRAME_QUAD,
+  newScanPage,
+  NO_WORK,
+  outlinesPage,
+  photoShare,
+  previewKey,
+  tupleToQuad,
+  turnedShare,
+  withCornerMoved,
+  withDraftKept,
+  withoutPages,
+  withPageChanged,
+  type ScanCorner,
+  type ScanLook,
+  type ScanPage,
+  type ScanWork,
+} from './scanPages';
+import { downloadPdf, lookFilter, pagePicture, PREVIEW_SIDE, SAVED_SIDE, wholePhoto } from './scanPicture';
 import '@/styles/views/ScanView.css';
 
-export type ScanLook = 'original' | 'color' | 'gray' | 'bw';
-export type ScanCorner = 'tl' | 'tr' | 'br' | 'bl';
-export type ScanQuad = Record<ScanCorner, { x: number; y: number }>;
 export type CameraState = 'requesting' | 'live' | 'denied' | 'unavailable' | 'error';
 
-export interface ScanPage {
-  id: string;
-  sourceUrl: string;
-  previewUrl: string;
-  width: number;
-  height: number;
-  quad: ScanQuad;
-  look: ScanLook;
-  rotation: 0 | 90 | 180 | 270;
-  brightness: number;
-  contrast: number;
-  /** The imported file's name, to say which one could not be read. */
-  name?: string;
-  /** What `previewUrl` was made from (`previewKey`). */
-  previewKey?: string;
+/** The longer side of the photo its corners are looked for on. */
+const DETECT_SIDE = 900;
+
+function reason(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
 }
 
-const DEFAULT_QUAD: ScanQuad = {
-  tl: { x: 0.06, y: 0.06 },
-  tr: { x: 0.94, y: 0.06 },
-  br: { x: 0.94, y: 0.94 },
-  bl: { x: 0.06, y: 0.94 },
-};
-
-const FULL_FRAME_QUAD: ScanQuad = {
-  tl: { x: 0, y: 0 },
-  tr: { x: 1, y: 0 },
-  br: { x: 1, y: 1 },
-  bl: { x: 0, y: 1 },
-};
-
-const CORNERS_ORDER: ScanCorner[] = ['tl', 'tr', 'br', 'bl'];
-
-/** The longer side of a preview: it is only ever shown small. */
-const PREVIEW_SIDE = 1024;
-
-function clamp01(v: number): number {
-  return Math.min(1, Math.max(0, v));
+function logFailure(what: string, err: unknown) {
+  void diagLogEvent('app', 'warning', `${what}: ${reason(err)}`);
 }
 
-/** Where a point of the photo, in shares of it, is drawn once it is turned clockwise by `rotation`. */
-function turnedShare({ x, y }: { x: number; y: number }, rotation: ScanPage['rotation']) {
-  switch (rotation) {
-    case 90:
-      return { x: 1 - y, y: x };
-    case 180:
-      return { x: 1 - x, y: 1 - y };
-    case 270:
-      return { x: y, y: 1 - x };
-    default:
-      return { x, y };
-  }
-}
+/** So long without a byte, and a photo is given up: one in a cloud that is not there never comes. */
+const READ_STALLED_MS = 30_000;
 
-/** The point of the photo that is drawn at `shown` of the turned photo. */
-function photoShare(shown: { x: number; y: number }, rotation: ScanPage['rotation']) {
-  return turnedShare(shown, ((360 - rotation) % 360) as ScanPage['rotation']);
-}
-
-/** A page's look and adjustments as a filter: the stage and the canvas draw with the same one. */
-function lookFilter({ look, brightness, contrast }: ScanPage): string {
-  const bPct = Math.max(20, 100 + brightness);
-  const cPct = Math.max(20, 100 + contrast);
-  switch (look) {
-    case 'gray':
-      return `grayscale(100%) brightness(${bPct + 8}%) contrast(${cPct + 18}%)`;
-    case 'bw':
-      return `grayscale(100%) brightness(${bPct + 14}%) contrast(${cPct + 85}%)`;
-    case 'color':
-      return `saturate(118%) brightness(${bPct + 6}%) contrast(${cPct + 16}%)`;
-    default:
-      return `brightness(${bPct}%) contrast(${cPct}%)`;
-  }
-}
-
-function quadToTuple(
-  quad: ScanQuad,
-): [NormalizedCornerDto, NormalizedCornerDto, NormalizedCornerDto, NormalizedCornerDto] {
-  return [quad.tl, quad.tr, quad.br, quad.bl];
-}
-
-function tupleToQuad(
-  arr: [NormalizedCornerDto, NormalizedCornerDto, NormalizedCornerDto, NormalizedCornerDto],
-): ScanQuad {
-  return {
-    tl: { x: clamp01(arr[0].x), y: clamp01(arr[0].y) },
-    tr: { x: clamp01(arr[1].x), y: clamp01(arr[1].y) },
-    br: { x: clamp01(arr[2].x), y: clamp01(arr[2].y) },
-    bl: { x: clamp01(arr[3].x), y: clamp01(arr[3].y) },
-  };
-}
-
-function bytesToBase64(bytes: Uint8Array): string {
-  let binary = '';
-  const chunk = 8192;
-  for (let i = 0; i < bytes.length; i += chunk) {
-    const slice = bytes.subarray(i, Math.min(i + chunk, bytes.length));
-    binary += String.fromCharCode(...slice);
-  }
-  return btoa(binary);
-}
-
-async function imageUrlToRgba(
-  url: string,
-  maxSide = 1280,
-): Promise<{ rgbaBase64: string; width: number; height: number } | null> {
-  if (typeof document === 'undefined') return null;
-  return new Promise((resolve) => {
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
-    img.onload = () => {
-      const scale = Math.min(1, maxSide / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
-      const w = Math.max(1, Math.round((img.naturalWidth || 1) * scale));
-      const h = Math.max(1, Math.round((img.naturalHeight || 1) * scale));
-      const canvas = document.createElement('canvas');
-      canvas.width = w;
-      canvas.height = h;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) {
-        resolve(null);
-        return;
-      }
-      ctx.drawImage(img, 0, 0, w, h);
-      const data = ctx.getImageData(0, 0, w, h).data;
-      resolve({ rgbaBase64: bytesToBase64(new Uint8Array(data.buffer)), width: w, height: h });
+function readAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    let stalled = 0;
+    const waitOn = () => {
+      window.clearTimeout(stalled);
+      stalled = window.setTimeout(() => {
+        reject(new Error(`${file.name}: nothing was read for ${READ_STALLED_MS / 1000} s`));
+        reader.abort();
+      }, READ_STALLED_MS);
     };
-    img.onerror = () => resolve(null);
-    img.src = url;
+    reader.onprogress = waitOn;
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(reader.error ?? new Error(file.name));
+    reader.onloadend = () => window.clearTimeout(stalled);
+    waitOn();
+    reader.readAsDataURL(file);
   });
-}
-
-/**
- * Pure-browser Canvas processor (crop/rotate/filter/brightness/contrast) used both for live
- * previews and as a seamless fallback when running outside Tauri.
- */
-async function renderPageClientCanvas(
-  page: ScanPage,
-  asJpeg = false,
-  maxSide = Infinity,
-): Promise<string | null> {
-  if (typeof document === 'undefined') return page.sourceUrl;
-  return new Promise((resolve) => {
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
-    img.onload = () => {
-      const iw = img.naturalWidth || 800;
-      const ih = img.naturalHeight || 1100;
-      const minX = Math.min(page.quad.tl.x, page.quad.bl.x) * iw;
-      const maxX = Math.max(page.quad.tr.x, page.quad.br.x) * iw;
-      const minY = Math.min(page.quad.tl.y, page.quad.tr.y) * ih;
-      const maxY = Math.max(page.quad.bl.y, page.quad.br.y) * ih;
-      const cropW = Math.max(16, Math.round(maxX - minX));
-      const cropH = Math.max(16, Math.round(maxY - minY));
-
-      const swapped = page.rotation === 90 || page.rotation === 270;
-      const outW = swapped ? cropH : cropW;
-      const outH = swapped ? cropW : cropH;
-
-      const scale = Math.min(1, maxSide / Math.max(outW, outH));
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.max(1, Math.round(outW * scale));
-      canvas.height = Math.max(1, Math.round(outH * scale));
-      const ctx = canvas.getContext('2d');
-      if (!ctx) {
-        resolve(page.sourceUrl);
-        return;
-      }
-
-      ctx.save();
-      ctx.translate(canvas.width / 2, canvas.height / 2);
-      ctx.rotate((page.rotation * Math.PI) / 180);
-      ctx.filter = lookFilter(page);
-      const [w, h] = [cropW * scale, cropH * scale];
-      ctx.drawImage(img, minX, minY, cropW, cropH, -w / 2, -h / 2, w, h);
-      ctx.restore();
-
-      try {
-        resolve(canvas.toDataURL(asJpeg ? 'image/jpeg' : 'image/png', asJpeg ? 0.88 : undefined));
-      } catch {
-        resolve(page.sourceUrl);
-      }
-    };
-    img.onerror = () => resolve(null);
-    img.src = page.sourceUrl;
-  });
-}
-
-/** Everything a page's preview is made from (its photo never changes). */
-function previewKey({ look, rotation, brightness, contrast, quad }: ScanPage): string {
-  const corners = quadToTuple(quad)
-    .map(({ x, y }) => `${x.toFixed(4)},${y.toFixed(4)}`)
-    .join(',');
-  return `${look}:${rotation}:${brightness}:${contrast}:${corners}`;
-}
-
-function logPreviewFailure(err: unknown) {
-  void diagLogEvent('app', 'warning', `a scanned page's preview failed: ${err instanceof Error ? err.message : String(err)}`);
-}
-
-/** The page as it will look, for its thumbnail; null when the engine cannot read the photo. */
-async function renderPagePreview(page: ScanPage): Promise<string | null> {
-  try {
-    if (isTauriRuntime() && page.brightness === 0 && page.contrast === 0) {
-      const rgba = await imageUrlToRgba(page.sourceUrl, PREVIEW_SIDE);
-      if (rgba) {
-        try {
-          const processed = await docscanProcessPage({
-            rgbaBase64: rgba.rgbaBase64,
-            width: rgba.width,
-            height: rgba.height,
-            corners: quadToTuple(page.quad),
-            look: page.look === 'gray' ? 'document' : page.look,
-            rotationSteps: Math.round(page.rotation / 90),
-          });
-          return processed.pngDataUrl;
-        } catch (err) {
-          // The canvas below draws it.
-          logPreviewFailure(err);
-        }
-      }
-    }
-    return await renderPageClientCanvas(page, false, PREVIEW_SIDE);
-  } catch (err) {
-    // The thumbnail stays the photo.
-    logPreviewFailure(err);
-    return page.sourceUrl;
-  }
 }
 
 export function ScanView() {
@@ -289,12 +112,19 @@ export function ScanView() {
   const loadAttachments = useAppStore((s) => s.loadAttachments);
   const refreshCoreData = useAppStore((s) => s.refreshCoreData);
   const pushToast = useAppStore((s) => s.pushToast);
+  const dismissToast = useAppStore((s) => s.dismissToast);
 
   const [mode, setMode] = useState<'capture' | 'edit'>('capture');
   const [title, setTitle] = useState('');
-  const [pages, setPages] = useState<ScanPage[]>([]);
-  const [currentId, setCurrentId] = useState<string | null>(null);
-  const [draftPage, setDraftPage] = useState<ScanPage | null>(null);
+  const [work, showWork] = useState<ScanWork>(NO_WORK);
+  const { pages, draft: draftPage, currentId } = work;
+  /** The pages as they are by now, for what comes back between two renders; none once closed. */
+  const workRef = useRef(NO_WORK);
+  const setWork = useCallback((change: (prev: ScanWork) => ScanWork) => {
+    workRef.current = change(workRef.current);
+    showWork(workRef.current);
+  }, []);
+  const hasPage = (id: string) => allPages(workRef.current).some((p) => p.id === id);
   const [insertLink, setInsertLink] = useState<boolean>(Boolean(insertTargetPageId));
 
   const [cameraState, setCameraState] = useState<CameraState>(
@@ -306,12 +136,15 @@ export function ScanView() {
   const [torchOn, setTorchOn] = useState(false);
   const [flashFire, setFlashFire] = useState(false);
 
-  const [detecting, setDetecting] = useState(false);
   const [dragOver, setDragOver] = useState(false);
-  const [draggingCorner, setDraggingCorner] = useState<ScanCorner | null>(null);
+  const [dragged, setDragged] = useState<{ corner: ScanCorner; pointerId: number } | null>(null);
   const [loupePos, setLoupePos] = useState<{ x: number; y: number } | null>(null);
   const [adjustOpen, setAdjustOpen] = useState(false);
+  /** Photos that were chosen and are still being read. */
+  const [reading, setReading] = useState(0);
   const [saving, setSaving] = useState(false);
+  /** How far a save is: a page takes a second or two. */
+  const [savingPage, setSavingPage] = useState<{ page: number; total: number } | null>(null);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [liveMsg, setLiveMsg] = useState('');
   const [dragThumbIdx, setDragThumbIdx] = useState<number | null>(null);
@@ -322,12 +155,26 @@ export function ScanView() {
   const streamRef = useRef<MediaStream | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const frameRef = useRef<HTMLDivElement | null>(null);
+  const cancelRef = useRef<HTMLButtonElement | null>(null);
   const seqRef = useRef(0);
+  const readingRef = useRef(0);
+  readingRef.current = reading;
+  const savingRef = useRef(false);
+  const undoToasts = useRef<string[]>([]);
+  /** Photos that could not be read, so far: a save stops when one is missing. */
+  const unreadable = useRef(0);
+  /** Settles when "Discard the pages?" is answered. */
+  const question = useRef<{ answered: Promise<void>; answer: () => void } | null>(null);
 
   const activePage = useMemo(() => {
     if (draftPage) return draftPage;
     return pages.find((p) => p.id === currentId) ?? null;
   }, [draftPage, pages, currentId]);
+  const detecting = Boolean(activePage?.search);
+  const totalCount = allPages(work).length;
+
+  /** This opening of the scanner: what comes back after it was closed must not reach the next one. */
+  const opening = useLatestWins();
 
   /**
    * Invalidated by every `stopCamera()` (and so by every `startCamera()`, closing, leaving capture
@@ -406,13 +253,16 @@ export function ScanView() {
     }
   }, [cameraRequests, facing, isAndroid, stopCamera]);
 
+  // Asked anew for each scanner opened, and never again while it is open: an unticked box stays so.
+  useEffect(() => {
+    if (open) setInsertLink(Boolean(insertTargetPageId));
+  }, [open, insertTargetPageId]);
+
   useEffect(() => {
     if (!open) {
       stopCamera();
       return;
     }
-    setInsertLink(Boolean(insertTargetPageId));
-    setConfirmDiscard(false);
     if (mode === 'capture' && !isAndroid) {
       void startCamera();
     } else {
@@ -424,88 +274,69 @@ export function ScanView() {
     return () => {
       stopCamera();
     };
-  }, [open, mode, isAndroid, insertTargetPageId, startCamera, stopCamera]);
+  }, [open, mode, isAndroid, startCamera, stopCamera]);
+
+  const askDiscard = useCallback(() => {
+    let answer = () => {};
+    const answered = new Promise<void>((resolve) => (answer = resolve));
+    question.current = { answered, answer };
+    setConfirmDiscard(true);
+  }, []);
+
+  const endQuestion = useCallback(() => {
+    question.current?.answer();
+    question.current = null;
+    setConfirmDiscard(false);
+  }, []);
+
+  /** Nothing of this opening is left for the next one. */
+  const reset = useCallback(() => {
+    opening.invalidate();
+    savingRef.current = false;
+    setSaving(false);
+    setSavingPage(null);
+    setWork(() => NO_WORK);
+    setReading(0);
+    setDragged(null);
+    setLoupePos(null);
+    setTitle('');
+    setMode('capture');
+    endQuestion();
+    // "Undo" of a deleted page has no scanner to put it back into.
+    for (const id of undoToasts.current.splice(0)) dismissToast(id);
+  }, [dismissToast, endQuestion, opening, setWork]);
+
+  useEffect(() => {
+    if (!open) reset();
+    // (The shell unmounts the scanner when it closes.)
+    return reset;
+  }, [open, reset]);
 
   const resetAndClose = useCallback(() => {
     stopCamera();
-    setPages([]);
-    setDraftPage(null);
-    setCurrentId(null);
-    setTitle('');
-    setMode('capture');
-    setConfirmDiscard(false);
+    reset();
     closeScanView();
-  }, [closeScanView, stopCamera]);
+  }, [closeScanView, reset, stopCamera]);
 
   const requestClose = useCallback(() => {
     if (confirmDiscard) {
-      setConfirmDiscard(false);
+      endQuestion();
       return;
     }
-    if (pages.length > 0 || draftPage) {
-      setConfirmDiscard(true);
+    if (pages.length > 0 || draftPage || reading > 0) {
+      askDiscard();
     } else {
       resetAndClose();
     }
-  }, [confirmDiscard, draftPage, pages.length, resetAndClose]);
+  }, [askDiscard, confirmDiscard, draftPage, endQuestion, pages.length, reading, resetAndClose]);
 
-  const runCornerDetect = useCallback(
-    async (page: ScanPage) => {
-      setDetecting(true);
-      setLiveMsg(t('scanDetecting'));
-      try {
-        if (isTauriRuntime()) {
-          const rgba = await imageUrlToRgba(page.sourceUrl, 900);
-          if (rgba) {
-            const res = await docscanDetectCorners(rgba.rgbaBase64, rgba.width, rgba.height);
-            const nextQuad = tupleToQuad(res.corners);
-            if (!res.detected) {
-              setLiveMsg(t('scanDetectFailed'));
-            }
-            return nextQuad;
-          }
-        }
-        return DEFAULT_QUAD;
-      } catch {
-        setLiveMsg(t('scanDetectFailed'));
-        return FULL_FRAME_QUAD;
-      } finally {
-        setDetecting(false);
-      }
-    },
-    [t],
-  );
-
-  const ingestImageUrl = useCallback(
-    async (
-      sourceUrl: string,
-      { name, width = 800, height = 1100 }: { name?: string; width?: number; height?: number } = {},
-    ) => {
-      seqRef.current += 1;
-      const newPage: ScanPage = {
-        id: `scan-page-${seqRef.current}`,
-        sourceUrl,
-        previewUrl: sourceUrl,
-        width,
-        height,
-        quad: DEFAULT_QUAD,
-        look: 'color',
-        rotation: 0,
-        brightness: 0,
-        contrast: 0,
-        ...(name ? { name } : {}),
-      };
-      setDraftPage(newPage);
-      setCurrentId(null);
-      setMode('edit');
-      const quad = await runCornerDetect(newPage);
-      // The page may have been kept meanwhile; corners the person has moved stay theirs.
-      const found = (p: ScanPage) => (p.id === newPage.id && p.quad === DEFAULT_QUAD ? { ...p, quad } : p);
-      setDraftPage((prev) => prev && found(prev));
-      setPages((prev) => prev.map(found));
-    },
-    [runCornerDetect],
-  );
+  /** A new page goes on the stage; the one there before is kept. */
+  const showNewPage = useCallback((sourceUrl: string, name?: string) => {
+    seqRef.current += 1;
+    const draft = newScanPage(`scan-page-${seqRef.current}`, sourceUrl, name);
+    setWork((prev) => ({ ...withDraftKept(prev), draft, currentId: null }));
+    setMode('edit');
+  }, [setWork]);
 
   const handleCaptureShutter = useCallback(() => {
     const video = videoRef.current;
@@ -521,159 +352,205 @@ export function ScanView() {
     if (!ctx) return;
     ctx.drawImage(video, 0, 0, w, h);
     const dataUrl = canvas.toDataURL('image/jpeg', 0.92);
-    void ingestImageUrl(dataUrl, { width: w, height: h });
-  }, [cameraState, ingestImageUrl]);
+    showNewPage(dataUrl);
+  }, [cameraState, showNewPage]);
+
+  /** Files are read one after another, in the order in which they were chosen. */
+  const imports = useRef<Promise<void>>(Promise.resolve());
 
   const handleImportFiles = useCallback(
     (files: FileList | File[] | null) => {
       if (!files || files.length === 0) return;
-      const list = Array.from(files);
-      const images = list.filter((f) => f.type.startsWith('image/') || /\.(jpe?g|png|webp)$/i.test(f.name));
-      if (images.length === 0) {
+      const images: File[] = [];
+      for (const file of Array.from(files)) {
+        if (file.type.startsWith('image/') || /\.(jpe?g|png|webp)$/i.test(file.name)) {
+          images.push(file);
+          continue;
+        }
         pushToast({
-          id: `scan-bad-${Date.now()}`,
-          message: t('scanUnsupportedFile', { name: list[0]?.name ?? '' }),
+          id: `scan-bad-${file.name}`,
+          message: t('scanUnsupportedFile', { name: file.name }),
           tone: 'warning',
         });
-        return;
       }
-      for (const file of images) {
-        const reader = new FileReader();
-        reader.onload = () => {
-          if (typeof reader.result === 'string') {
-            if (images.length === 1) {
-              void ingestImageUrl(reader.result, { name: file.name });
-            } else {
-              seqRef.current += 1;
-              const pageObj: ScanPage = {
-                id: `scan-page-${seqRef.current}`,
-                sourceUrl: reader.result,
-                previewUrl: reader.result,
-                width: 800,
-                height: 1100,
-                quad: DEFAULT_QUAD,
-                look: 'color',
-                rotation: 0,
-                brightness: 0,
-                contrast: 0,
-                name: file.name,
-              };
-              setPages((prev) => [...prev, pageObj]);
-              setCurrentId(pageObj.id);
-              setDraftPage(null);
-              setMode('edit');
-            }
+      const ticket = opening.watch();
+      const takeIn = async () => {
+        for (const file of images) {
+          const url = await readAsDataUrl(file).catch((err: unknown) => {
+            logFailure('a picture for the scanner could not be read', err);
+            return null;
+          });
+          if (!ticket.isCurrent()) return;
+          setReading((n) => n - 1);
+          if (url === null) {
+            unreadable.current += 1;
+            pushToast({
+              id: `scan-bad-${file.name}`,
+              message: t('scanUnreadableFile', { name: file.name }),
+              tone: 'warning',
+            });
+            continue;
           }
-        };
-        reader.readAsDataURL(file);
-      }
+          showNewPage(url, file.name);
+          // Several at once are pages already; the last is on the stage.
+          if (images.length > 1) {
+            setWork((prev) => ({ ...withDraftKept(prev), currentId: prev.draft?.id ?? null }));
+          }
+        }
+      };
+      setReading((n) => n + images.length);
+      imports.current = imports.current.then(takeIn);
     },
-    [ingestImageUrl, pushToast, t],
+    [opening, pushToast, setWork, showNewPage, t],
   );
 
   const patchActivePage = useCallback(
     (patch: Partial<ScanPage>) => {
-      if (draftPage) {
-        setDraftPage((prev) => (prev ? { ...prev, ...patch } : prev));
-      } else if (currentId) {
-        setPages((prev) => prev.map((p) => (p.id === currentId ? { ...p, ...patch } : p)));
-      }
+      const id = activePage?.id;
+      if (id) setWork((prev) => withPageChanged(prev, id, (p) => ({ ...p, ...patch })));
     },
-    [currentId, draftPage],
+    [activePage?.id, setWork],
   );
-
-  /**
-   * The pages there are, for what comes back after one has gone. None once the scanner is closed:
-   * the shell unmounts it, and one opened again numbers its pages anew.
-   */
-  const livePages = useRef(new Set<string>());
-  useEffect(() => {
-    livePages.current = new Set(open ? [...pages, ...(draftPage ? [draftPage] : [])].map((p) => p.id) : []);
-    return () => {
-      livePages.current = new Set();
-    };
-  }, [open, pages, draftPage]);
 
   /** A picture the engine cannot read is said so, and is no page. */
   const dropUnreadable = useCallback(
     (page: ScanPage) => {
-      if (!livePages.current.delete(page.id)) return;
+      if (!allPages(workRef.current).some((p) => p.id === page.id)) return;
+      unreadable.current += 1;
       pushToast({
         id: `scan-bad-${page.id}`,
         // A photo of the camera has no name.
         message: page.name ? t('scanUnreadableFile', { name: page.name }) : t('scanUnreadablePhoto'),
         tone: 'warning',
       });
-      setDraftPage((prev) => (prev?.id === page.id ? null : prev));
-      setPages((prev) => prev.filter((p) => p.id !== page.id));
+      setWork((prev) => withoutPages(prev, new Set([page.id])));
     },
-    [pushToast, t],
+    [pushToast, setWork, t],
   );
 
   // The page on the stage is gone: the last one there is, else back to the camera.
   useEffect(() => {
     if (mode !== 'edit' || activePage) return;
     const last = pages[pages.length - 1];
-    if (last) setCurrentId(last.id);
+    if (last) setWork((prev) => ({ ...prev, currentId: last.id }));
     else setMode('capture');
-  }, [mode, activePage, pages]);
+  }, [mode, activePage, pages, setWork]);
 
-  // Every page gets its preview, on the stage or not: one at a time (a phone's memory), the one on
-  // the stage first. A page changed while its preview was made is made again.
-  const previewBusy = useRef(false);
-  const [previewsMade, setPreviewsMade] = useState(0);
-  const stalePage = [activePage, ...pages, draftPage].find((p) => p && p.previewKey !== previewKey(p));
-  const staleSignature = stalePage ? `${stalePage.id}:${previewKey(stalePage)}` : '';
+  // A drag ends with its page: another one on the stage is not under that finger.
+  const stagePageId = mode === 'edit' ? activePage?.id : undefined;
+  useEffect(() => {
+    setDragged(null);
+    setLoupePos(null);
+  }, [stagePageId]);
+
+  const lookForCorners = async (page: ScanPage) => {
+    const { search } = page;
+    if (!search) return;
+    const isOnStage = page.id === activePage?.id;
+    if (isOnStage) setLiveMsg(t('scanDetecting'));
+    let found: ScanPage['quad'] | null = null;
+    try {
+      const photo = await wholePhoto(page.sourceUrl, DETECT_SIDE);
+      if (!photo) {
+        dropUnreadable(page);
+        return;
+      }
+      const res = await docscanDetectCorners(photo.jpegDataUrl);
+      const quad = res.detected ? tupleToQuad(res.corners) : null;
+      if (quad && outlinesPage(quad)) found = quad;
+    } catch (err) {
+      logFailure("a scanned page's corners could not be looked for", err);
+    }
+    if (!hasPage(page.id)) {
+      // (Another message may stand there by now.)
+      setLiveMsg((said) => (said === t('scanDetecting') ? '' : said));
+      return;
+    }
+    if (isOnStage) setLiveMsg(found ? '' : t('scanDetectFailed'));
+    if (!found && search.asked) {
+      pushToast({ id: 'scan-no-corners', message: t('scanDetectFailed'), tone: 'warning' });
+    }
+    setWork((prev) =>
+      withPageChanged(prev, page.id, (p) => {
+        // Corners the person has moved meanwhile stay theirs.
+        return { ...p, search: null, quad: found && p.quad === search.from ? found : p.quad };
+      }),
+    );
+  };
+
+  const makePreview = async (page: ScanPage) => {
+    const key = previewKey(page);
+    let previewUrl: string | null;
+    try {
+      previewUrl = await pagePicture(page, PREVIEW_SIDE);
+    } catch (err) {
+      // The thumbnail stays the photo.
+      logFailure("a scanned page's preview failed", err);
+      previewUrl = page.sourceUrl;
+    }
+    if (previewUrl === null) {
+      dropUnreadable(page);
+      return;
+    }
+    const made = previewUrl;
+    setWork((prev) =>
+      withPageChanged(prev, page.id, (p) =>
+        previewKey(p) === key ? { ...p, previewUrl: made, previewKey: key } : p,
+      ),
+    );
+  };
+
+  // Every page gets its corners looked for and its preview made, on the stage or not: one thing at
+  // a time (a phone's memory), the page on the stage first. A page changed while its preview was
+  // made is made again.
+  const pageStep = useRef<Promise<void> | null>(null);
+  const [pageStepsDone, setPageStepsDone] = useState(0);
+  const waiting = saving
+    ? undefined
+    : [activePage, ...allPages(work)].find((p) => p && (p.search || p.previewKey !== previewKey(p)));
+  const waitingFor = waiting ? `${waiting.id}:${waiting.search ? 'corners' : previewKey(waiting)}` : '';
 
   useEffect(() => {
-    if (!open || !stalePage || previewBusy.current) return;
-    // A moment's pause: a corner being dragged changes the page many times a second.
-    const timer = window.setTimeout(() => {
-      previewBusy.current = true;
-      const key = previewKey(stalePage);
-      void renderPagePreview(stalePage).then((previewUrl) => {
-        previewBusy.current = false;
-        if (previewUrl === null) {
-          dropUnreadable(stalePage);
-        } else {
-          const made = (p: ScanPage) =>
-            p.id === stalePage.id && previewKey(p) === key ? { ...p, previewUrl, previewKey: key } : p;
-          setPages((prev) => prev.map(made));
-          setDraftPage((prev) => prev && made(prev));
-        }
-        setPreviewsMade((n) => n + 1);
-      });
-    }, 120);
+    if (!open || !waiting || pageStep.current) return;
+    // A moment's pause before a preview: a corner being dragged changes the page many times a second.
+    const timer = window.setTimeout(
+      () => {
+        pageStep.current = (waiting.search ? lookForCorners(waiting) : makePreview(waiting))
+          .catch((err: unknown) => logFailure('a step for a scanned page failed', err))
+          .finally(() => {
+            pageStep.current = null;
+            setPageStepsDone((n) => n + 1);
+          });
+      },
+      waiting.search ? 0 : 120,
+    );
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, staleSignature, previewsMade]);
+  }, [open, waitingFor, pageStepsDone]);
 
   const handleKeepPage = useCallback(() => {
-    if (draftPage) {
-      setPages((prev) => [...prev, draftPage]);
-      setDraftPage(null);
-      setCurrentId(null);
-    }
+    setWork((prev) => ({ ...withDraftKept(prev), currentId: null }));
     setMode('capture');
-  }, [draftPage]);
+  }, [setWork]);
 
   const handleRetake = useCallback(() => {
-    if (draftPage) {
-      setDraftPage(null);
-    }
+    setWork((prev) => ({ ...prev, draft: null }));
     setMode('capture');
-  }, [draftPage]);
+  }, [setWork]);
+
+  const movePage = (from: number, to: number) =>
+    setWork((prev) => {
+      const next = [...prev.pages];
+      const [moved] = next.splice(from, 1);
+      if (moved) next.splice(to, 0, moved);
+      return { ...prev, pages: next };
+    });
 
   const handleMovePage = useCallback(
     (index: number, dir: -1 | 1) => {
       const target = index + dir;
       if (target < 0 || target >= pages.length) return;
-      setPages((prev) => {
-        const next = [...prev];
-        const [item] = next.splice(index, 1);
-        if (item) next.splice(target, 0, item);
-        return next;
-      });
+      movePage(index, target);
       setLiveMsg(t('scanPageMoved', { position: target + 1, total: pages.length }));
     },
     [pages.length, t],
@@ -684,134 +561,160 @@ export function ScanView() {
       const idx = pages.findIndex((p) => p.id === id);
       if (idx < 0) return;
       const removed = pages[idx]!;
-      setPages((prev) => prev.filter((p) => p.id !== id));
-      if (currentId === id) {
-        const fallback = pages[idx + 1] ?? pages[idx - 1] ?? null;
-        setCurrentId(fallback?.id ?? null);
-        if (!fallback) setMode('capture');
-      }
+      const fallback = pages[idx + 1] ?? pages[idx - 1] ?? null;
+      setWork((prev) => ({
+        ...withoutPages(prev, new Set([id])),
+        ...(prev.currentId === id ? { currentId: fallback?.id ?? null } : {}),
+      }));
+      const toastId = `scan-del-${id}-${Date.now()}`;
+      undoToasts.current.push(toastId);
       pushToast({
-        id: `scan-del-${Date.now()}`,
+        id: toastId,
         message: t('scanPageDeletedToast'),
         tone: 'neutral',
         actionLabel: t('undoAction'),
         onAction: () => {
-          setPages((prev) => {
-            const copy = [...prev];
-            copy.splice(Math.min(idx, copy.length), 0, removed);
-            return copy;
+          setWork((prev) => {
+            const kept = [...withDraftKept(prev).pages];
+            kept.splice(Math.min(idx, kept.length), 0, removed);
+            return { pages: kept, draft: null, currentId: removed.id };
           });
-          setCurrentId(removed.id);
           setMode('edit');
         },
       });
     },
-    [currentId, pages, pushToast, t],
+    [pages, pushToast, setWork, t],
   );
 
-  const handleSavePdf = useCallback(async () => {
-    const allPages = draftPage ? [...pages, draftPage] : pages;
-    if (allPages.length === 0) return;
-    setSaving(true);
-    try {
-      const jpegDataUrls: string[] = [];
-      for (const pg of allPages) {
-        const jpg = await renderPageClientCanvas(pg, true);
-        if (jpg === null) {
-          dropUnreadable(pg);
-          return;
-        }
-        jpegDataUrls.push(jpg);
-      }
-
-      if (isTauriRuntime()) {
-        const { client, activePage } = useAppStore.getState();
-        const page = insertLink ? insertTargetPageId : null;
-        // (The shell has the key of an encrypted page and the template of a note that is not written
-        // yet, not the code that writes the PDF.)
-        const isUnwritten = activePage?.id === page && Boolean(activePage?.unwritten);
-        const pageOfShell = page && client && (isEncryptedPageId(page) || isUnwritten) ? page : null;
-        if (client && pageOfShell) {
-          const name = pageOfShell.replace(/^.*\//, '').replace(/\.[^.]+$/, '');
-          await refuseLockedPage(client, pageOfShell, name, {
-            lockedMessage: (locked) => t('androidSharePageLocked', { page: locked }),
-          });
-          // (A sync may have brought the encrypted page of a day that was not written yet.)
-          if (isUnwritten) await client.call('page.read', { pageId: pageOfShell });
-        }
-        const res = await docscanSavePagesPdf({
-          jpegDataUrls,
-          ...(title.trim() ? { outputName: title.trim() } : {}),
-          ...(page && !pageOfShell ? { insertIntoPageId: page } : {}),
-        });
-        let unlinked = '';
-        if (client && pageOfShell) {
-          const text = `- ${res.markdownEmbed}`;
-          await client
-            .call('page.append', { pageId: pageOfShell, text, separator: 'line' })
-            .catch((err: unknown) => (unlinked = err instanceof Error ? err.message : String(err)));
-        }
-        // (The scan is saved: another try would save it twice.)
-        pushToast({
-          id: `scan-saved-${Date.now()}`,
-          message: unlinked
-            ? t('scanSavedNoLink', { path: res.savedPath, reason: unlinked })
-            : t('scanSavedToast', { path: res.savedPath }),
-          tone: unlinked ? 'danger' : 'success',
-        });
-        await loadAttachments();
-        await refreshCoreData();
-      } else {
-        // Browser fallback: download first processed JPEG while preserving diacritics
-        const safeName =
-          (title.trim() || 'scan')
-            .replace(/[<>:"/\\|?*\p{Cc}]+/gu, '-')
-            .replace(/\s+/g, '-')
-            .replace(/-+/g, '-')
-            .replace(/^-|-$/g, '') || 'scan';
-        const link = document.createElement('a');
-        link.href = jpegDataUrls[0]!;
-        link.download = `${safeName}.jpg`;
-        link.click();
-        pushToast({
-          id: `scan-saved-web-${Date.now()}`,
-          message: t('scanSavedToast', { path: `${safeName}.jpg` }),
-          tone: 'success',
-        });
-      }
-      resetAndClose();
-    } catch (err) {
-      pushToast({
-        id: `scan-save-err-${Date.now()}`,
-        message: err instanceof Error ? err.message : String(err),
-        tone: 'danger',
-      });
-    } finally {
-      setSaving(false);
+  /** Every photo chosen is a page by then, and each has had its corners looked for. */
+  const pagesToSave = async (ticket: LatestTicket): Promise<ScanPage[]> => {
+    let awaited: Promise<void> | null = null;
+    while (awaited !== imports.current) {
+      awaited = imports.current;
+      await awaited;
     }
-  }, [
-    draftPage,
-    dropUnreadable,
-    insertLink,
-    insertTargetPageId,
-    loadAttachments,
-    pages,
-    pushToast,
-    refreshCoreData,
-    resetAndClose,
-    t,
-    title,
-  ]);
+    // (The step that goes on: two photos at once are much for a phone.)
+    await pageStep.current;
+    for (;;) {
+      const page = allPages(workRef.current).find((p) => p.search);
+      if (!page || !ticket.isCurrent()) return allPages(workRef.current);
+      await lookForCorners(page);
+    }
+  };
+
+  /** Writes the pages; false when nothing was. */
+  const savePages = async (saved: ScanPage[], ticket: LatestTicket): Promise<boolean> => {
+    const jpegDataUrls: string[] = [];
+    for (const [i, page] of saved.entries()) {
+      if (saved.length > 1) setSavingPage({ page: i + 1, total: saved.length });
+      const picture = await pagePicture(page, SAVED_SIDE);
+      // Closed meanwhile, which asks first: nothing is saved.
+      if (!ticket.isCurrent()) return false;
+      if (picture === null) {
+        dropUnreadable(page);
+        return false;
+      }
+      jpegDataUrls.push(picture);
+    }
+    setSavingPage(null);
+    const pdf = isTauriRuntime() ? null : await docscanPagesPdf(jpegDataUrls);
+    const { client, activePage } = useAppStore.getState();
+    const target = !pdf && insertLink ? insertTargetPageId : null;
+    // (The shell has the key of an encrypted page and the template of a note that is not written
+    // yet, not the code that writes the PDF.)
+    const isUnwritten = activePage?.id === target && Boolean(activePage?.unwritten);
+    const pageOfShell = target && client && (isEncryptedPageId(target) || isUnwritten) ? target : null;
+    if (client && pageOfShell) {
+      const name = pageOfShell.replace(/^.*\//, '').replace(/\.[^.]+$/, '');
+      await refuseLockedPage(client, pageOfShell, name, {
+        lockedMessage: (locked) => t('androidSharePageLocked', { page: locked }),
+      });
+      // (A sync may have brought the encrypted page of a day that was not written yet.)
+      if (isUnwritten) await client.call('page.read', { pageId: pageOfShell });
+    }
+    // Nothing is written behind an open "Discard the pages?".
+    while (question.current) await question.current.answered;
+    if (!ticket.isCurrent()) return false;
+
+    if (!pdf) {
+      const res = await docscanSavePagesPdf({
+        jpegDataUrls,
+        ...(title.trim() ? { outputName: title.trim() } : {}),
+        ...(target && !pageOfShell ? { insertIntoPageId: target } : {}),
+      });
+      let unlinked = '';
+      if (client && pageOfShell) {
+        await client
+          .call('page.append', { pageId: pageOfShell, text: `- ${res.markdownEmbed}`, separator: 'line' })
+          .catch((err: unknown) => (unlinked = reason(err)));
+      }
+      pushToast({
+        id: `scan-saved-${Date.now()}`,
+        message: unlinked
+          ? t('scanSavedNoLink', { path: res.savedPath, reason: unlinked })
+          : t('scanSavedToast', { path: res.savedPath }),
+        tone: unlinked ? 'danger' : 'success',
+      });
+      // The scan is saved whatever becomes of the lists: another try would save it twice.
+      await Promise.all([loadAttachments(), refreshCoreData()]).catch((err: unknown) =>
+        logFailure('the lists were not read again after a scan was saved', err),
+      );
+    } else {
+      const name = downloadPdf(pdf, title);
+      pushToast({
+        id: `scan-saved-web-${Date.now()}`,
+        message: t('scanDownloadedToast', { name }),
+        tone: 'success',
+      });
+    }
+    return true;
+  };
+
+  const handleSavePdf = async () => {
+    if ((totalCount === 0 && reading === 0) || savingRef.current) return;
+    savingRef.current = true;
+    setSaving(true);
+    // The parts that rest during a save lose the focus: it waits on "Cancel", and comes back.
+    const focused = document.activeElement;
+    if (focused instanceof HTMLElement && focused.closest('[data-rests]')) cancelRef.current?.focus();
+    const ticket = opening.watch();
+    const missing = unreadable.current;
+    let isSaved = false;
+    try {
+      const saved = await pagesToSave(ticket);
+      // Without a photo that was chosen it is another scan than the person thinks: they see it first.
+      if (!ticket.isCurrent() || saved.length === 0 || unreadable.current !== missing) return;
+      isSaved = await savePages(saved, ticket);
+      if (!isSaved || !ticket.isCurrent()) return;
+      // A photo chosen during the save is a page that is not saved yet.
+      const ids = new Set(saved.map((p) => p.id));
+      if (allPages(workRef.current).every((p) => ids.has(p.id)) && readingRef.current === 0) resetAndClose();
+      else setWork((prev) => withoutPages(prev, ids));
+    } catch (err) {
+      if (!ticket.isCurrent()) return;
+      pushToast({ id: `scan-save-err-${Date.now()}`, message: t('scanSaveFailed', { error: reason(err) }), tone: 'danger' });
+    } finally {
+      if (ticket.isCurrent()) {
+        savingRef.current = false;
+        setSaving(false);
+        setSavingPage(null);
+        const isWaiting = [cancelRef.current, document.body].some((el) => el === document.activeElement);
+        if (!isSaved && isWaiting && focused instanceof HTMLElement) window.setTimeout(() => focused.focus(), 0);
+      }
+    }
+  };
 
   const handleCornerPointerDown = (corner: ScanCorner, e: ReactPointerEvent<HTMLButtonElement>) => {
     e.preventDefault();
     e.stopPropagation();
+    // One finger moves one corner; another that comes down meanwhile moves none.
+    if (dragged) return;
     e.currentTarget.setPointerCapture?.(e.pointerId);
-    setDraggingCorner(corner);
+    setDragged({ corner, pointerId: e.pointerId });
   };
 
   const handleFramePointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (!draggingCorner || !activePage || !frameRef.current) return;
+    if (!dragged || e.pointerId !== dragged.pointerId || !activePage || !frameRef.current) return;
     const rect = frameRef.current.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
     const shown = {
@@ -819,13 +722,14 @@ export function ScanView() {
       y: clamp01((e.clientY - rect.top) / rect.height),
     };
     patchActivePage({
-      quad: { ...activePage.quad, [draggingCorner]: photoShare(shown, activePage.rotation) },
+      quad: withCornerMoved(activePage.quad, dragged.corner, photoShare(shown, activePage.rotation)),
     });
     setLoupePos(shown);
   };
 
-  const handleFramePointerUp = () => {
-    setDraggingCorner(null);
+  const handleFramePointerUp = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.pointerId !== dragged?.pointerId) return;
+    setDragged(null);
     setLoupePos(null);
   };
 
@@ -844,7 +748,7 @@ export function ScanView() {
     e.preventDefault();
     const shown = { x: clamp01(pt.x + dx), y: clamp01(pt.y + dy) };
     patchActivePage({
-      quad: { ...activePage.quad, [corner]: photoShare(shown, activePage.rotation) },
+      quad: withCornerMoved(activePage.quad, corner, photoShare(shown, activePage.rotation)),
     });
   };
 
@@ -867,7 +771,6 @@ export function ScanView() {
   };
 
   const activeIdx = activePage && !draftPage ? pages.findIndex((p) => p.id === activePage.id) : -1;
-  const totalCount = pages.length + (draftPage ? 1 : 0);
 
   const cornerLabel = (c: ScanCorner) => {
     switch (c) {
@@ -916,14 +819,20 @@ export function ScanView() {
           if (e.key === 'Escape' && confirmDiscard) {
             e.preventDefault();
             e.stopPropagation();
-            setConfirmDiscard(false);
+            endQuestion();
             return;
           }
           if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
           if ((e.ctrlKey || e.metaKey) && (e.key === 'Enter' || e.key.toLowerCase() === 's')) {
             e.preventDefault();
-            if (totalCount > 0) void handleSavePdf();
-          } else if (mode === 'capture' && (e.key === ' ' || e.key === 'Enter') && cameraState === 'live') {
+            void handleSavePdf();
+            return;
+          }
+          // The pages being saved are as they were when that began.
+          if (saving) return;
+          if (mode === 'capture' && (e.key === ' ' || e.key === 'Enter') && cameraState === 'live') {
+            // On a button these keys press that button (the shutter is one, too).
+            if (e.target instanceof Element && e.target.closest('button')) return;
             e.preventDefault();
             handleCaptureShutter();
           } else if (e.key.toLowerCase() === 'i') {
@@ -960,6 +869,7 @@ export function ScanView() {
             value={title}
             placeholder={t('scanTitlePlaceholder')}
             aria-label={t('scanTitleLabel')}
+            readOnly={saving}
             data-testid="scan-title-input"
             onChange={(e) => setTitle(e.target.value)}
           />
@@ -1021,7 +931,7 @@ export function ScanView() {
                     />
                   </>
                 ) : (
-                  <div className="scan-dropzone" data-testid="scan-dropzone">
+                  <div className="scan-dropzone" data-testid="scan-dropzone" data-rests inert={saving}>
                     {isAndroid ? (
                       <ImagePlus size={28} aria-hidden="true" />
                     ) : (
@@ -1069,6 +979,8 @@ export function ScanView() {
               ) : activePage ? (
                 <div
                   ref={frameRef}
+                  data-rests
+                  inert={saving}
                   className="scan-stage__frame"
                   data-sized={size ? 'true' : undefined}
                   data-turn={activePage.rotation}
@@ -1121,7 +1033,7 @@ export function ScanView() {
                         type="button"
                         className="scan-handle"
                         data-testid={`scan-handle-${corner}`}
-                        data-dragging={draggingCorner === corner ? 'true' : undefined}
+                        data-dragging={dragged?.corner === corner ? 'true' : undefined}
                         aria-label={cornerLabel(stands)}
                         aria-describedby="scan-corner-hint"
                         style={{ left: `${pt.x * 100}%`, top: `${pt.y * 100}%` }}
@@ -1147,7 +1059,7 @@ export function ScanView() {
 
             {mode === 'capture' ? (
               isAndroid ? null : (
-                <div className="scan-capturebar">
+                <div className="scan-capturebar" data-rests inert={saving}>
                 <Button
                   variant="secondary"
                   size="sm"
@@ -1194,7 +1106,7 @@ export function ScanView() {
                 </div>
               )
             ) : (
-              <div className="scan-toolrow">
+              <div className="scan-toolrow" data-rests inert={saving}>
                 <Button
                   variant="ghost"
                   size="sm"
@@ -1216,7 +1128,7 @@ export function ScanView() {
           </div>
 
           {mode === 'edit' && activePage ? (
-            <aside className="scan-side" aria-label={t('scanTitle')}>
+            <aside className="scan-side" aria-label={t('scanTitle')} data-rests inert={saving}>
               <section className="scan-side__group">
                 <h3 className="scan-side__label">{t('scanCornersLabel')}</h3>
                 <div className="scan-side__row">
@@ -1226,9 +1138,7 @@ export function ScanView() {
                     icon={<ScanSearch size={14} />}
                     disabled={detecting}
                     data-testid="scan-auto-detect-btn"
-                    onClick={() =>
-                      void runCornerDetect(activePage).then((q) => patchActivePage({ quad: q }))
-                    }
+                    onClick={() => patchActivePage({ search: { from: activePage.quad, asked: true } })}
                   >
                     {t('scanAutoDetect')}
                   </Button>
@@ -1386,7 +1296,7 @@ export function ScanView() {
           ) : null}
         </div>
 
-        <div className="scan-filmstrip" data-testid="scan-filmstrip" role="list">
+        <div className="scan-filmstrip" data-testid="scan-filmstrip" role="list" data-rests inert={saving}>
           {pages.map((pg, idx) => {
             const isActiveThumb = pg.id === currentId && !draftPage;
             return (
@@ -1402,12 +1312,7 @@ export function ScanView() {
                 onDragOver={(e) => e.preventDefault()}
                 onDrop={() => {
                   if (dragThumbIdx !== null && dragThumbIdx !== idx) {
-                    setPages((prev) => {
-                      const copy = [...prev];
-                      const [moved] = copy.splice(dragThumbIdx, 1);
-                      if (moved) copy.splice(idx, 0, moved);
-                      return copy;
-                    });
+                    movePage(dragThumbIdx, idx);
                     setLiveMsg(t('scanPageMoved', { position: idx + 1, total: pages.length }));
                   }
                   setDragThumbIdx(null);
@@ -1420,8 +1325,7 @@ export function ScanView() {
                   aria-label={t('scanPageThumbAria', { page: idx + 1, total: pages.length })}
                   data-testid={`scan-thumb-btn-${idx}`}
                   onClick={() => {
-                    setDraftPage(null);
-                    setCurrentId(pg.id);
+                    setWork((prev) => ({ ...withDraftKept(prev), currentId: pg.id }));
                     setMode('edit');
                   }}
                 >
@@ -1466,13 +1370,7 @@ export function ScanView() {
             type="button"
             className="scan-thumb scan-thumb--add scan-thumb__add"
             data-testid="scan-add-page-btn"
-            onClick={() => {
-              if (draftPage) {
-                setPages((prev) => [...prev, draftPage]);
-                setDraftPage(null);
-              }
-              setMode('capture');
-            }}
+            onClick={handleKeepPage}
           >
             <Plus size={18} aria-hidden="true" />
             <span>{t('scanAddPage')}</span>
@@ -1482,27 +1380,33 @@ export function ScanView() {
         <footer className="scan-view__foot">
           {confirmDiscard ? (
             <M10aInlineConfirm
-              message={t('scanDiscardConfirm', { count: totalCount })}
+              message={t('scanDiscardConfirm', { count: totalCount + reading })}
               confirmLabel={t('scanDiscard')}
               cancelLabel={t('scanKeepScanning')}
               onConfirm={resetAndClose}
-              onCancel={() => setConfirmDiscard(false)}
+              onCancel={endQuestion}
               testId="scan-discard-confirm"
             />
           ) : (
             <>
-              <label className="scan-view__insert">
-                <input
-                  type="checkbox"
-                  checked={insertLink}
-                  disabled={!insertTargetPageId}
-                  data-testid="scan-insert-checkbox"
-                  onChange={(e) => setInsertLink(e.target.checked)}
-                />
-                <span>{t('scanInsertIntoNote')}</span>
-              </label>
+              {isTauriRuntime() ? (
+                <label className="scan-view__insert">
+                  <input
+                    type="checkbox"
+                    checked={insertLink}
+                    disabled={!insertTargetPageId || saving}
+                    data-testid="scan-insert-checkbox"
+                    onChange={(e) => setInsertLink(e.target.checked)}
+                  />
+                  <span>{t('scanInsertIntoNote')}</span>
+                </label>
+              ) : (
+                <span className="scan-view__insert" data-testid="scan-browser-note">
+                  {t('scanBrowserDownloads')}
+                </span>
+              )}
               <div className="scan-view__foot-actions">
-                <Button variant="ghost" size="sm" onClick={requestClose}>
+                <Button ref={cancelRef} variant="ghost" size="sm" onClick={requestClose}>
                   {t('cancel')}
                 </Button>
                 <Button
@@ -1514,7 +1418,7 @@ export function ScanView() {
                   data-testid="scan-save-btn"
                   onClick={() => void handleSavePdf()}
                 >
-                  {saving ? t('scanSaving') : t('scanSavePdf')}
+                  {savingPage ? t('scanSavingPage', savingPage) : saving ? t('scanSaving') : t('scanSavePdf')}
                 </Button>
               </div>
             </>

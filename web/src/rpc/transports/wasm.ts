@@ -33,6 +33,12 @@ export interface WasmBridge {
   deleteVaultFile?(relPath: string): boolean;
   /** Re-open the active user vault so `VaultIndex` and event listeners observe batch writes. */
   reloadVault?(): void;
+  /** The scanner: the corners of the page on a photo, as JSON of `DocScanCornersDto`. */
+  scanFindCorners?(jpeg: Uint8Array): string;
+  /** The scanner: a page as a JPEG; the options are JSON of `DocScanPageOptions`. */
+  scanRenderPage?(jpeg: Uint8Array, optionsJson: string): Uint8Array;
+  /** The scanner: the pages (JPEGs) as one PDF. */
+  scanPagesPdf?(pages: Uint8Array[]): Uint8Array;
 }
 
 /**

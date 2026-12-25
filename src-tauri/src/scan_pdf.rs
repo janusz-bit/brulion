@@ -8,13 +8,9 @@ use std::process::{Command, Stdio};
 use std::sync::Mutex;
 
 use brulion_app_pdf::search::find_pdf_text;
-use brulion_app_pdf::thumbnails::encode_png_with_text;
-use brulion_app_scan::image::{rgb_to_rgba, rgba_over_white, rotate_ccw_90, rotate_cw_90};
+use brulion_app_scan::{PageLook, PageSettings, find_corners, render_page};
 use brulion_attachments::excerpt as attachment_excerpt;
-use brulion_docscan::{
-    Look, Point as ScanPoint, Quad, apply_look, detect_document, jpeg_info, scan_pdf, straighten,
-    to_gray,
-};
+use brulion_docscan::{MAX_PAGE_SIDE, Point as ScanPoint, jpeg_info, scan_pdf};
 use brulion_pdfoutline::{
     Limits as PdfLimits, NewAnnotation, NewAnnotationKind, add_annotations, read_annotations,
     read_outline,
@@ -22,7 +18,6 @@ use brulion_pdfoutline::{
 use brulion_qt::base64;
 use brulion_qt::geom::Rect as PdfRect;
 use brulion_util::paths as vault_paths;
-use brulion_util::pixels::Pixels;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use serde::{Deserialize, Serialize};
@@ -34,7 +29,6 @@ use crate::media_semantic::{
     append_scan_to_page, check_page_is_there,
 };
 
-const MAX_SCAN_RGBA_BYTES: usize = 32 * 1024 * 1024;
 const MAX_SCAN_PDF_PAGES: usize = 100;
 const MAX_PDF_FILE_BYTES: u64 = 100 * 1024 * 1024;
 const DEFAULT_PAGE_WIDTH_PT: f64 = 595.0;
@@ -63,8 +57,7 @@ pub struct DocScanCornersDto {
 pub struct DocScanProcessedPageDto {
     pub width: u32,
     pub height: u32,
-    pub png_data_url: String,
-    pub look: String,
+    pub jpeg_data_url: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -189,139 +182,54 @@ fn decode_base64_payload(raw: &str) -> Result<Vec<u8>, String> {
 // 1. Document Scanner core logic (`brulion-app-scan` + `brulion-docscan`)
 // ---------------------------------------------------------------------------
 
-pub fn docscan_detect_corners_blocking(
-    rgba_base64: &str,
-    width: u32,
-    height: u32,
-) -> Result<DocScanCornersDto, String> {
-    if width == 0 || height == 0 || width > 8192 || height > 8192 {
-        return Err("EINVAL: invalid image dimensions for corner detection".to_owned());
-    }
-    let rgba = decode_base64_payload(rgba_base64)?;
-    if rgba.len() > MAX_SCAN_RGBA_BYTES {
-        return Err("EINVAL: image buffer exceeds 32 MiB limit".to_owned());
-    }
-    let rgb = rgba_over_white(width as i32, height as i32, &rgba);
-    if rgb.is_null() {
-        return Err("EINVAL: RGBA pixel buffer size does not match width × height × 4".to_owned());
-    }
-    let gray = to_gray(&rgb);
-    let w = f64::from(width);
-    let h = f64::from(height);
-    if let Some(quad) = detect_document(&gray) {
-        let corners = [
-            NormalizedCornerDto {
-                x: (quad[0].x / w).clamp(0.0, 1.0),
-                y: (quad[0].y / h).clamp(0.0, 1.0),
-            },
-            NormalizedCornerDto {
-                x: (quad[1].x / w).clamp(0.0, 1.0),
-                y: (quad[1].y / h).clamp(0.0, 1.0),
-            },
-            NormalizedCornerDto {
-                x: (quad[2].x / w).clamp(0.0, 1.0),
-                y: (quad[2].y / h).clamp(0.0, 1.0),
-            },
-            NormalizedCornerDto {
-                x: (quad[3].x / w).clamp(0.0, 1.0),
-                y: (quad[3].y / h).clamp(0.0, 1.0),
-            },
-        ];
-        Ok(DocScanCornersDto {
-            detected: true,
-            corners,
-        })
-    } else {
-        Ok(DocScanCornersDto {
-            detected: false,
-            corners: [
-                NormalizedCornerDto { x: 0.06, y: 0.06 },
-                NormalizedCornerDto { x: 0.94, y: 0.06 },
-                NormalizedCornerDto { x: 0.94, y: 0.94 },
-                NormalizedCornerDto { x: 0.06, y: 0.94 },
-            ],
-        })
-    }
+pub fn docscan_detect_corners_blocking(jpeg_data_url: &str) -> Result<DocScanCornersDto, String> {
+    let (detected, corners) =
+        find_corners(&decode_base64_payload(jpeg_data_url)?).map_err(|e| e.to_string())?;
+    Ok(DocScanCornersDto {
+        detected,
+        corners: corners.map(|p| NormalizedCornerDto { x: p.x, y: p.y }),
+    })
 }
 
+/// What the window asks for a scanned page; what is left out is as the photo is.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct DocScanPageOptions {
+    pub corners: Option<[NormalizedCornerDto; 4]>,
+    /// `original` (without a word), `color`, `document` or `bw`.
+    pub look: Option<String>,
+    pub rotation_steps: i32,
+    pub brightness: i32,
+    pub contrast: i32,
+    /// The longest side of the result, at most [`MAX_PAGE_SIDE`].
+    pub max_side: Option<u32>,
+}
+
+/// The page's picture for its thumbnail and for the PDF alike ([`render_page`]).
 pub fn docscan_process_page_blocking(
-    rgba_base64: &str,
-    width: u32,
-    height: u32,
-    corners: Option<[NormalizedCornerDto; 4]>,
-    look: Option<&str>,
-    rotation_steps: i32,
+    jpeg_data_url: &str,
+    options: &DocScanPageOptions,
 ) -> Result<DocScanProcessedPageDto, String> {
-    if width == 0 || height == 0 || width > 8192 || height > 8192 {
-        return Err("EINVAL: invalid image dimensions".to_owned());
-    }
-    let rgba = decode_base64_payload(rgba_base64)?;
-    if rgba.len() > MAX_SCAN_RGBA_BYTES {
-        return Err("EINVAL: image buffer exceeds 32 MiB limit".to_owned());
-    }
-    let rgb = rgba_over_white(width as i32, height as i32, &rgba);
-    if rgb.is_null() {
-        return Err("EINVAL: RGBA pixel buffer size mismatch".to_owned());
-    }
-
-    let w = f64::from(width);
-    let h = f64::from(height);
-    let quad: Quad = match corners {
-        Some(c) => [
-            ScanPoint::new(c[0].x.clamp(0.0, 1.0) * w, c[0].y.clamp(0.0, 1.0) * h),
-            ScanPoint::new(c[1].x.clamp(0.0, 1.0) * w, c[1].y.clamp(0.0, 1.0) * h),
-            ScanPoint::new(c[2].x.clamp(0.0, 1.0) * w, c[2].y.clamp(0.0, 1.0) * h),
-            ScanPoint::new(c[3].x.clamp(0.0, 1.0) * w, c[3].y.clamp(0.0, 1.0) * h),
-        ],
-        None => [
-            ScanPoint::new(0.0, 0.0),
-            ScanPoint::new(w, 0.0),
-            ScanPoint::new(w, h),
-            ScanPoint::new(0.0, h),
-        ],
+    let name = options.look.as_deref().unwrap_or("original");
+    let settings = PageSettings {
+        corners: options
+            .corners
+            .map(|corners| corners.map(|c| ScanPoint::new(c.x, c.y))),
+        look: PageLook::named(name)
+            .ok_or_else(|| format!("EINVAL: no look of a scanned page is called '{name}'"))?,
+        quarter_turns: options.rotation_steps,
+        brightness: options.brightness,
+        contrast: options.contrast,
+        max_side: options.max_side.map_or(MAX_PAGE_SIDE, |side| {
+            side.clamp(16, MAX_PAGE_SIDE as u32) as i32
+        }),
     };
-
-    let mut page = straighten(&rgb, &quad, 1800);
-    if page.is_null() {
-        page = rgb;
-    }
-
-    let look_norm = look.unwrap_or("document").trim().to_ascii_lowercase();
-    let chosen_look = match look_norm.as_str() {
-        "original" | "color" => Look::Original,
-        "bw" | "blackwhite" | "b&w" => Look::BlackWhite,
-        _ => Look::Document,
-    };
-    page = apply_look(&page, chosen_look);
-
-    let rot = rotation_steps.rem_euclid(4);
-    for _ in 0..rot {
-        page = rotate_cw_90(&page);
-    }
-    if rotation_steps < 0 && rot == 3 {
-        // Keep rotate_ccw_90 referenced as well for symmetry
-        let _ = rotate_ccw_90;
-    }
-
-    let out_w = page.width.max(1) as u32;
-    let out_h = page.height.max(1) as u32;
-    let out_rgba = rgb_to_rgba(&page);
-    let pixels = Pixels {
-        width: out_w,
-        height: out_h,
-        rgba: out_rgba,
-    };
-    let png_bytes = encode_png_with_text(&pixels, &[("Software", "Brulion Scan")]);
-    if png_bytes.is_empty() {
-        return Err("Failed encoding processed scan page to PNG".to_owned());
-    }
-    let png_data_url = format!("data:image/png;base64,{}", base64::encode(&png_bytes));
-
+    let photo = decode_base64_payload(jpeg_data_url)?;
+    let page = render_page(&photo, &settings).map_err(|e| e.to_string())?;
     Ok(DocScanProcessedPageDto {
-        width: out_w,
-        height: out_h,
-        png_data_url,
-        look: look_norm,
+        width: page.width,
+        height: page.height,
+        jpeg_data_url: format!("data:image/jpeg;base64,{}", base64::encode(&page.jpeg)),
     })
 }
 
@@ -977,36 +885,19 @@ pub fn pdf_add_visual_annotation_blocking(
 // ---------------------------------------------------------------------------
 
 #[tauri::command]
-pub async fn docscan_detect_corners(
-    rgba_base64: String,
-    width: u32,
-    height: u32,
-) -> Result<DocScanCornersDto, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        docscan_detect_corners_blocking(&rgba_base64, width, height)
-    })
-    .await
-    .map_err(|e| format!("Docscan corner detection task failed: {e}"))?
+pub async fn docscan_detect_corners(jpeg_data_url: String) -> Result<DocScanCornersDto, String> {
+    tauri::async_runtime::spawn_blocking(move || docscan_detect_corners_blocking(&jpeg_data_url))
+        .await
+        .map_err(|e| format!("Docscan corner detection task failed: {e}"))?
 }
 
 #[tauri::command]
 pub async fn docscan_process_page(
-    rgba_base64: String,
-    width: u32,
-    height: u32,
-    corners: Option<[NormalizedCornerDto; 4]>,
-    look: Option<String>,
-    rotation_steps: Option<i32>,
+    jpeg_data_url: String,
+    options: DocScanPageOptions,
 ) -> Result<DocScanProcessedPageDto, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        docscan_process_page_blocking(
-            &rgba_base64,
-            width,
-            height,
-            corners,
-            look.as_deref(),
-            rotation_steps.unwrap_or(0),
-        )
+        docscan_process_page_blocking(&jpeg_data_url, &options)
     })
     .await
     .map_err(|e| format!("Docscan process page task failed: {e}"))?
@@ -1118,24 +1009,65 @@ pub async fn pdf_add_visual_annotation<R: Runtime>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use brulion_app_scan::image::render_sample_photo;
-    use brulion_docscan::{Size, SizeF, full_quad};
+    use brulion_app_scan::image::{render_sample_photo, rgb_to_rgba};
+    use brulion_docscan::Size;
+    use image::ExtendedColorType;
+    use image::codecs::jpeg::JpegEncoder;
 
+    /// A photo of a sheet lying askew on a brown desk, as the window sends it.
+    fn askew_photo() -> String {
+        let quad = [(80.0, 60.0), (320.0, 90.0), (300.0, 440.0), (40.0, 400.0)]
+            .map(|(x, y)| ScanPoint::new(x, y));
+        let sample = render_sample_photo(Size::new(400, 500), &quad).expect("sample photo");
+        jpeg_data_url(400, 500, &rgb_to_rgba(&sample))
+    }
+
+    fn jpeg_data_url(width: u32, height: u32, rgba: &[u8]) -> String {
+        let rgb: Vec<u8> = rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .flat_map(|c| [c[0], c[1], c[2]])
+            .collect();
+        let mut jpeg = Vec::new();
+        JpegEncoder::new_with_quality(&mut jpeg, 95)
+            .encode(&rgb, width, height, ExtendedColorType::Rgb8)
+            .expect("jpeg");
+        format!("data:image/jpeg;base64,{}", base64::encode(&jpeg))
+    }
+
+    /// The scanner's way from the photo to the PDF: the page there is the one that was shown.
     #[test]
-    fn docscan_detects_straightens_and_filters_sample_photo() {
-        let quad = full_quad(SizeF::new(320.0, 240.0), 24.0);
-        let sample = render_sample_photo(Size::new(320, 240), &quad).expect("sample photo");
-        let rgba = rgb_to_rgba(&sample);
-        let b64 = base64::encode(&rgba);
+    fn a_scanned_page_goes_straightened_and_in_its_look_into_the_pdf() {
+        let photo = askew_photo();
+        let found = docscan_detect_corners_blocking(&photo).expect("detect corners");
+        assert!(found.detected);
+        // As the window asks for it (camelCase, what is not set left out).
+        let options: DocScanPageOptions = serde_json::from_value(serde_json::json!({
+            "corners": found.corners, "look": "bw", "rotationSteps": 1, "maxSide": 300,
+        }))
+        .expect("options");
+        let page = docscan_process_page_blocking(&photo, &options).expect("process page");
+        assert_eq!(page.width, 300, "turned, the long side lies");
+        assert!(page.height < 300);
 
-        let detected = docscan_detect_corners_blocking(&b64, 320, 240).expect("detect corners");
-        assert_eq!(detected.corners.len(), 4);
-
-        let processed =
-            docscan_process_page_blocking(&b64, 320, 240, Some(detected.corners), Some("bw"), 1)
-                .expect("process page");
-        assert!(processed.png_data_url.starts_with("data:image/png;base64,"));
-        assert!(processed.width > 0 && processed.height > 0);
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path().to_string_lossy().to_string();
+        let saved = docscan_save_pages_pdf_blocking(
+            &root,
+            std::slice::from_ref(&page.jpeg_data_url),
+            Some("Umowa żółć"),
+            None,
+        )
+        .expect("save");
+        let pdf = fs::read(dir.path().join(&saved.saved_path)).expect("pdf");
+        let kept = extract_embedded_jpegs(&pdf);
+        assert_eq!(kept, [decode_base64_payload(&page.jpeg_data_url).unwrap()]);
+        assert_eq!(
+            jpeg_info(&kept[0]).expect("jpeg").components,
+            1,
+            "gray only"
+        );
     }
 
     #[test]
@@ -1281,28 +1213,32 @@ trailer << /Size 5 /Root 1 0 R >>\nstartxref\n291\n%%EOF\n";
 
     #[test]
     fn docscan_validation_fallback_looks_and_save_pdf_with_note_embed() {
-        // Dimension and buffer validation.
-        assert!(docscan_detect_corners_blocking("", 0, 100).is_err());
-        assert!(docscan_detect_corners_blocking("", 100, 0).is_err());
-        assert!(docscan_detect_corners_blocking("", 8193, 100).is_err());
-        assert!(docscan_detect_corners_blocking("AAAA", 10, 10).is_err());
-        assert!(docscan_process_page_blocking("", 0, 10, None, None, 0).is_err());
-        assert!(docscan_process_page_blocking("AAAA", 10, 10, None, None, 0).is_err());
+        let page = |photo: &str, options: serde_json::Value| {
+            let options = serde_json::from_value(options).expect("options");
+            docscan_process_page_blocking(photo, &options)
+        };
+        // What is no photo is said to be none.
+        for bad in ["", "AAAA", "data:image/jpeg;base64,xyz", "zażółć"] {
+            assert!(docscan_detect_corners_blocking(bad).is_err(), "{bad}");
+            assert!(page(bad, serde_json::json!({})).is_err(), "{bad}");
+        }
 
-        // Uniform white 32x24 RGBA image -> fallback quad with `detected == false`.
-        let rgba = vec![255u8; 32 * 24 * 4];
-        let b64 = base64::encode(&rgba);
-        let fallback = docscan_detect_corners_blocking(&b64, 32, 24).expect("fallback corners");
+        // A uniform white photo: no page is found, and the corners stand inside its edges.
+        let white = jpeg_data_url(32, 24, &[255u8; 32 * 24 * 4]);
+        let fallback = docscan_detect_corners_blocking(&white).expect("fallback corners");
         assert!(!fallback.detected);
         assert!((fallback.corners[0].x - 0.06).abs() < 1e-6);
 
-        // Processing without corners with original look and negative rotation (-1 => 270 deg CW).
-        let proc_orig =
-            docscan_process_page_blocking(&b64, 32, 24, None, Some("original"), -1).unwrap();
-        assert_eq!(proc_orig.look, "original");
-        assert!(proc_orig.png_data_url.starts_with("data:image/png;base64,"));
-        assert_eq!(proc_orig.width, 24);
-        assert_eq!(proc_orig.height, 32);
+        // Without corners the whole photo, a negative turn the other way round.
+        let turned = page(&white, serde_json::json!({ "rotationSteps": -1 })).expect("page");
+        assert!(turned.jpeg_data_url.starts_with("data:image/jpeg;base64,"));
+        assert_eq!((turned.width, turned.height), (24, 32));
+        // Crossed corners and an unknown look are refused, not answered with another page.
+        let crossed = serde_json::json!([
+            { "x": 0.9, "y": 0.1 }, { "x": 0.1, "y": 0.1 }, { "x": 0.9, "y": 0.9 }, { "x": 0.1, "y": 0.9 },
+        ]);
+        assert!(page(&white, serde_json::json!({ "corners": crossed })).is_err());
+        assert!(page(&white, serde_json::json!({ "look": "sepia" })).is_err());
 
         // Save PDF validation: empty pages, > MAX_SCAN_PDF_PAGES, invalid JPEG bytes.
         let dir = tempfile::tempdir().expect("tempdir");

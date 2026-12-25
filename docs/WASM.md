@@ -483,6 +483,9 @@ it stays out of the Tauri entry chunk):
   local copy at the original path and save & upload the remote version as a deterministic
   `.sync-conflict-YYYYMMDD-HHMMSS-BROWSER.<ext>` sibling copy (recognized by `conflicts.list` /
   `conflicts.resolve`), so subsequent runs with no changes transfer nothing.
+- **Scanner:** `scanFindCorners`, `scanRenderPage` and `scanPagesPdf` on `window.__BRULION_WASM__`
+  are the same `brulion-app-scan` code as in the native apps (`src-wasm/src/scan.rs`). The finished
+  PDF is downloaded; it does not go into the notebook, and no note gets a link.
 - **Attachments** — `WasmAppShell` (`src-wasm/src/bridge.rs`, `src-wasm/src/lib.rs`) exposes
   path-validated vault-file helpers (`listVaultFiles`, `readVaultFile`, `writeVaultFile`,
   `deleteVaultFile`, `reloadVault`) on `window.__BRULION_WASM__`, enabling lossless byte-for-byte
