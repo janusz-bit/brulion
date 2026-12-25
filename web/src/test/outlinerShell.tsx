@@ -11,6 +11,7 @@ import {
 } from '@/rpc';
 import { BlockOutliner } from '@/shell/BlockOutliner';
 import { unsavedTexts } from '@/shell/draftFlush';
+import { withoutTitleHeading } from '@/shell/titleHeading';
 import { useAppStore } from '@/store/appStore';
 
 /**
@@ -146,7 +147,7 @@ export class OutlinerShell {
     if (target !== null && !before.some((b) => b.id === target)) {
       throw new RpcCallError(`Block not found: ${target}`, 'not_found');
     }
-    const read = (text: string) => text.replace(/^(?:TODO|\[ \]) /, '');
+    const read = (text: string) => text.replace(/^(?:TODO|\[ \]) +/, '');
     if (this.readsMarks && command.type === 'updateBlock') {
       const { text, baseText } = command;
       const isAsShown = before.some((b) => b.id === target && b.text === baseText);
@@ -248,7 +249,9 @@ const pause = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 function Note() {
   const page = useAppStore((s) => s.activePage);
-  return page ? <BlockOutliner pageId={page.id} pageTitle={page.title} blocks={page.blocks} /> : null;
+  if (!page) return null;
+  const blocks = withoutTitleHeading(page.blocks, page.title);
+  return <BlockOutliner pageId={page.id} pageTitle={page.title} blocks={blocks} />;
 }
 
 /** The outliner of a note with `lines`; `nextLines` are those of another page (`showPage`). */

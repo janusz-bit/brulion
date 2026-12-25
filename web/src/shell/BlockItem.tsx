@@ -454,7 +454,10 @@ export interface BlockItemProps {
   onRichBlocksReload?: () => void | Promise<void>;
   onOpenPage?: (pageId: string) => void;
   onOpenImage?: (src: string, alt: string, vaultPath?: string) => void;
+  /** With another one the editor shows what the block reads, whatever it holds. */
   draftSyncVersion?: number;
+  /** The version is for an editor that holds this text: one typed into since keeps what it has. */
+  draftSyncOver?: string;
   canNavigateUp?: boolean;
   onEscapeBlock?: (blockId: string) => void;
   onLiveDraftChange?: (blockId: string, text: string | null) => void;
@@ -843,6 +846,7 @@ export function BlockItem({
   onOpenPage,
   onOpenImage,
   draftSyncVersion = 0,
+  draftSyncOver,
   canNavigateUp = true,
   onEscapeBlock,
   onLiveDraftChange,
@@ -994,10 +998,13 @@ export function BlockItem({
     text: block.text,
     version: draftSyncVersion,
     shown: block.text,
+    isTypedOn: false,
   });
-  const forced = followed.version !== draftSyncVersion;
-  if ((forced || followed.text !== block.text) && !hostsSplitComposition()) {
-    setFollowed({ text: block.text, version: draftSyncVersion, shown: draft });
+  const isTypedOn = draftSyncOver !== undefined && draft !== draftSyncOver;
+  const forced = followed.version !== draftSyncVersion && !isTypedOn;
+  const isAsked = followed.version !== draftSyncVersion || followed.text !== block.text;
+  if (isAsked && !hostsSplitComposition()) {
+    setFollowed({ text: block.text, version: draftSyncVersion, shown: draft, isTypedOn });
     const isUntyped = !keptRef.current && draft === baseRef.current;
     const isLeft = draft === lastCommittedRef.current && !isSaving?.(block.id);
     if (forced || isUntyped || isLeft) setDraft(block.text);
@@ -1029,6 +1036,7 @@ export function BlockItem({
   useLayoutEffect(() => {
     if (lastSyncVersionRef.current === draftSyncVersion || hostsSplitComposition()) return;
     lastSyncVersionRef.current = draftSyncVersion;
+    if (followed.isTypedOn) return;
     const requestedCaret = pendingCaretOffsetRef.current;
     if (requestedCaret !== null && requestedCaret !== undefined) {
       const clamped = Math.max(0, Math.min(block.text.length, requestedCaret));
@@ -1107,10 +1115,10 @@ export function BlockItem({
    * meanwhile: what differs from it then was typed since. A step that did not save it leaves it a
    * draft.
    */
-  const takeStep = (step: StepAnswer) => {
-    if (!step || !isTyped(draft)) return;
+  const takeStep = (step: StepAnswer, text = draft) => {
+    if (!step || !isTyped(text)) return;
     const kept: KeptDraft = {
-      text: draft,
+      text,
       isSaved: false,
       isOfStep: true,
       before: keptRef.current,
@@ -1424,14 +1432,28 @@ export function BlockItem({
     setAcIndex(0);
   }, [triggerKey]);
 
+  /**
+   * An edit that the editor makes itself. The field has it at once, not at React's next turn: a step
+   * or a save that comes with it, and the next key, take the text from there.
+   */
   const commitProgrammaticDraft = (
     nextText: string,
     nextStart: number,
     nextEnd: number = nextStart,
     options?: { focus?: boolean; edit?: TextEdit },
   ) => {
-    const clampedStart = Math.max(0, Math.min(nextText.length, nextStart));
+    // While the keys wait it is one of them, and nothing stays selected: a letter composed would take
+    // its place, whatever key was pressed after it.
+    const isHeld = stepKeys?.isHolding(block.id);
+    if (isHeld && !stepKeys?.holdChange(block.id, draftRef.current, nextText)) return;
+    const from = isHeld ? nextEnd : nextStart;
+    const clampedStart = Math.max(0, Math.min(nextText.length, from));
     const clampedEnd = Math.max(clampedStart, Math.min(nextText.length, nextEnd));
+    const el = textareaRef.current;
+    if (el) {
+      el.value = nextText;
+      if (document.activeElement === el) el.setSelectionRange(clampedStart, clampedEnd);
+    }
     pendingProgrammaticSelectionRef.current = {
       expectedDraft: nextText,
       start: clampedStart,
@@ -1471,7 +1493,7 @@ export function BlockItem({
       commitProgrammaticDraft(cleaned, nextCaret, nextCaret, { focus: true });
       setDismissedTriggerKey(null);
       if (!block.isTask) {
-        void onToggleTask?.(block.id, cleaned);
+        takeStep(onToggleTask?.(block.id, cleaned), cleaned);
       } else {
         void saveDraft(cleaned);
       }
@@ -1652,21 +1674,12 @@ export function BlockItem({
     const el = textareaRef.current;
     const start = selectionRange?.start ?? el?.selectionStart ?? 0;
     const end = selectionRange?.end ?? el?.selectionEnd ?? start;
-    if (end <= start) return;
+    // (While the keys wait, one of them may cut the text in the middle of what is selected.)
+    if (end <= start || stepKeys?.isHolding(block.id)) return;
     const { nextText, nextStart, nextEnd } = applySelectionFormat(draft, start, end, action);
     // (Before the save: the browser's shell can tell the lock, which asks for the draft, within it.)
-    draftRef.current = nextText;
-    setDraft(nextText);
-    setCaret(nextEnd);
-    setSelectionRange({ start: nextStart, end: nextEnd });
+    commitProgrammaticDraft(nextText, nextStart, nextEnd, { focus: true });
     void saveDraft(nextText);
-    requestAnimationFrame(() => {
-      const inputEl = textareaRef.current;
-      if (inputEl) {
-        inputEl.focus();
-        inputEl.setSelectionRange(nextStart, nextEnd);
-      }
-    });
   };
 
   const handleDraftChange = (val: string, el: HTMLTextAreaElement) => {
@@ -1737,6 +1750,9 @@ export function BlockItem({
       end: el.selectionEnd ?? selStart,
     });
     if (next.text === current) return;
+    // (While the keys wait the step has the text, and this change with it.)
+    const keys = stepKeysRef.current;
+    if (keys?.isHolding(block.id) && !keys.holdChange(block.id, current, next.text)) return;
     const direction = el.selectionDirection;
     // At once, not at React's next turn: a key that comes before the field shows the replacement
     // would be typed into the old text and take the replacement away again.
@@ -2842,7 +2858,7 @@ export function BlockItem({
             aria-checked={Boolean(block.done)}
             aria-label={block.text}
             {...taskLongPress.bind(null)}
-            onClick={() => void onToggleTask?.(block.id, isFocused ? draft : undefined)}
+            onClick={() => takeStep(onToggleTask?.(block.id, isFocused ? draft : undefined))}
             onContextMenu={(e) => {
               if (!onOpenTaskStatusMenu) return;
               e.preventDefault();

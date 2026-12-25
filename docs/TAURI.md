@@ -479,7 +479,9 @@ Three rules keep this simple (`web/src/shell/`):
   a new block.
 * **A text is on its way once.** While a step is on its way its block's text is the step's
   (`OutlineSteps.ownsText`): a save asked for meanwhile (Home, a suggestion taken) is made once the
-  step has landed, of what the field holds then.
+  step has landed, of what the field holds then. An edit the editor makes itself (an option of the
+  slash menu, a suggestion, the Markdown of a paste, an input rule) is in the field at once, so that a
+  command given with it has the text after it, and while the keys wait it is one of them.
 * **Only the shell says what a command did.** Its answer names the blocks the command made, took away
   or gave another text (`changes` of `EditorStateResult`). These are kept for a block until its
   editor begins anew from what the block reads (`PageNow`; a view opened while the one before has

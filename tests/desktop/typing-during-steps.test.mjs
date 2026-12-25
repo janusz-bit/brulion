@@ -197,3 +197,22 @@ test('what is typed after Enter below a heading that repeats the title is in the
   await fileBecomes(app, 'Tytuł', lines, 'the new paragraph has its text');
   await app.assertNoJsErrors();
 });
+
+test('the task of the slash menu takes the text without the command, and what is typed at once', async () => {
+  const app = await session.app();
+  await openNote(app, 'Polecenia', ['- raz', '- kup mleko', '- koniec'], 'raz');
+  await app.key('Return');
+  await app.type('/todo');
+  const menuIsOpen = () => until(() => app.exists({ objectName: 'editor-autocomplete' }), 'the slash menu is open');
+  await menuIsOpen();
+  await app.key('Return, x');
+  await caretIn(app, 'x');
+  await app.openBlock({ text: 'kup mleko', exact: true });
+  await app.key('End');
+  await app.type(' /todo');
+  await menuIsOpen();
+  await app.key('Return, ż');
+  await app.key('Escape');
+  await fileBecomes(app, 'Polecenia', ['- raz', '- [ ] x', '- [ ] kup mleko ż', '- koniec'], 'no command is left');
+  await app.assertNoJsErrors();
+});

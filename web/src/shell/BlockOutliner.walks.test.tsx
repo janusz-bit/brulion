@@ -314,6 +314,8 @@ async function walkAbout(seed: number, { refuses, others, hangs }: Around = {}) 
   let page = PAGE;
   let isRefusing = false;
   shell.refuses = () => isRefusing;
+  let isQuick = false;
+  shell.holds = () => !isQuick;
   const hung = random(2) === 0 ? PAGE : NEXT_PAGE;
   const hangsAt = hangs ? random(30) : Infinity;
   const typed: string[] = [];
@@ -321,11 +323,18 @@ async function walkAbout(seed: number, { refuses, others, hangs }: Around = {}) 
   const takenAway = new Set<string>();
   const pressed: string[] = [];
   const steps =
-    'Enter Enter Tab Shift+Tab Home+Backspace ArrowUp ArrowDown End Alt+Up Alt+Down Ctrl+Enter [[Lek+Enter TODO'.split(
+    'Enter Enter Tab Shift+Tab Home+Backspace ArrowUp ArrowDown End Alt+Up Alt+Down Ctrl+Enter [[Lek+Enter TODO /todo /todo paste pair format caret'.split(
       ' ',
     );
   let links = 0;
+  let commands = 0;
   let same = 0;
+  const nextLetter = () => {
+    typed.push(String.fromCodePoint(0x4e00 + typed.length));
+    return typed.at(-1)!;
+  };
+  // (As in a browser: what the key starts goes on before React draws what it changed.)
+  const pressAtOnce = (key: string) => act(async () => press(key));
   const click = () => {
     const row = document.querySelector('[data-testid="outliner-append-trigger"]');
     if (row && random(4) === 0) {
@@ -416,12 +425,54 @@ async function walkAbout(seed: number, { refuses, others, hangs }: Around = {}) 
         // (A suggestion is taken when the list is open; else the letters stay and Enter is one.)
         links += 1;
         type('[[Lek');
-        press('Enter');
+        await pressAtOnce('Enter');
+      } else if (step === '/todo') {
+        type(' /todo');
+        // (No list is open while the keys wait, and in a link begun it is that one's: the letters stay.)
+        const { value, selectionStart: at } = activeField()!;
+        const isInLink = value.lastIndexOf('[[', at) > value.lastIndexOf(']]', at - 1);
+        const isOpen = !isInLink && document.querySelector('[role="option"]') !== null;
+        if (isOpen) await pressAtOnce('Enter');
+        else commands += 1;
+      } else if (step === 'paste') {
+        const letter = nextLetter();
+        pressed.push(letter);
+        const as = { 'text/plain': letter, 'text/html': `<b>${letter}</b>` };
+        const getData = (kind: string) => as[kind as keyof typeof as] ?? '';
+        const clipboardData = { getData, types: Object.keys(as), items: [], files: [] };
+        if (fireEvent.paste(activeField()!, { clipboardData })) press(letter);
+      } else if (step === 'caret') {
+        // (A click into the field that is open.)
+        const field = activeField()!;
+        // (Behind a letter of the walk's own: a link is counted as it stands.)
+        const places = Array.from(field.value, (letter, i) => (/[☀\u4e00-\u9fff]/.test(letter) ? i + 1 : 0));
+        const at = places[random(places.length)] ?? 0;
+        field.setSelectionRange(at, at);
+        fireEvent.click(field);
+      } else if (step === 'pair') {
+        await pressAtOnce('(');
+        // (Somebody else may have taken the block away by then, and its field.)
+        if (!activeField()) continue;
+        pressed.push(nextLetter());
+        press(typed.at(-1)!);
+      } else if (step === 'format') {
+        const field = activeField()!;
+        act(() => field.setSelectionRange(0, field.value.length));
+        fireEvent.select(field);
+        const bold = document.querySelector('[data-testid="selection-toolbar-bold"]');
+        if (bold) fireEvent.click(bold);
+        // (What is selected still would give way to a letter composed next.)
+        const { length } = field.value;
+        act(() => field.setSelectionRange(length, length));
       } else pressNamed(step);
     }
     if (refuses && random(8) === 0) {
       isRefusing = !isRefusing;
       pressed.push(isRefusing ? '<refuses>' : '<takes>');
+    }
+    if (random(10) === 0) {
+      isQuick = !isQuick;
+      pressed.push(isQuick ? '<answers at once>' : '<answers late>');
     }
     if (others && random(5) === 0) await somebodyElse();
     const turns = random(4);
@@ -465,12 +516,15 @@ async function walkAbout(seed: number, { refuses, others, hangs }: Around = {}) 
       text
         .replace(/[☀\u4e00-\u9fff]/g, '')
         .replace(link, '')
-        .replace(/TODO| ?✅ 2026-12-2[45]/g, '')
-        .replace(/[\s[\]]/g, ''),
+        .replaceAll('/todo', '')
+        // (A date may have been typed into.)
+        .replace(/TODO|✅|2026-12-2[45]/g, '')
+        .replace(/[\s[\]()*]/g, ''),
     ).toSorted();
   expect(sorted(notes), what).toEqual(sorted([...NOTE, ...NEXT_NOTE].join('')));
   const kept = notes.match(link)?.length ?? 0;
   expect(kept, what).toBeLessThanOrEqual(links);
+  expect(notes.split('/todo').length - 1, what).toBeLessThanOrEqual(commands);
   const suns = notes.split(SAME).length - 1;
   expect(suns, what).toBeLessThanOrEqual(same);
   if (toasts().length === 0) expect([kept, suns], what).toEqual([links, same]);

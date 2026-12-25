@@ -13,7 +13,7 @@ import {
   shown,
   type,
 } from '@/test/outlinerShell';
-import { flushActiveEdits, saveOpenFields } from './draftFlush';
+import { flushActiveEdits, saveOpenFields, unsavedTexts } from './draftFlush';
 
 /**
  * What is typed while the shell carries out an Enter, a Tab, a join or an undo is in the note, once
@@ -728,5 +728,165 @@ describe('an undo and a redo', () => {
     expect(shown()).toBe('ala ma żabę!|');
     await leave(shell);
     expect(await shell.note()).toEqual(['ala ma żabę!']);
+  });
+});
+
+describe('a block made a task with the slash command', () => {
+  it.each([
+    ['/zad', 'x|', 'waits'],
+    ['/zad', 'x|', 'comes at once'],
+    ['kup mleko /zad', 'kup mleko x|', 'waits'],
+    ['kup mleko /zad', 'kup mleko x|', 'comes at once'],
+    ['/zad|kup żółw', 'x|kup żółw', 'comes at once'],
+  ])('is saved without the command: %j becomes %j, the answer %s', async (typed, on, answer) => {
+    const { shell } = await openOutliner(['ala', 'ma']);
+    shell.holds = () => answer === 'waits';
+    const field = openBlock(1);
+    const at = typed.split('|')[0]!.length;
+    fireEvent.change(field, {
+      target: { value: typed.replace('|', ''), selectionStart: at, selectionEnd: at },
+    });
+    // (The step has its turn before React's next one, as in a browser: a plain press() hides the fault.)
+    await act(async () => {
+      press('Enter');
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    type('x');
+    expect(shown()).toBe(on);
+    await shell.settle();
+    expect(shown()).toBe(on);
+    await leave(shell);
+    expect(await shell.note()).toEqual(['ala', on.replace('|', '')]);
+    expect(state().activePage!.blocks[1]!.isTask).toBe(true);
+    expect(JSON.stringify(shell.commands)).not.toContain('/zad');
+    expect(toasts()).toEqual([]);
+  });
+});
+
+describe('a caret inside the mark of a task just typed', () => {
+  it.each([
+    ['[ ] kup', 3, ' x'],
+    ['TODO kup', 4, ' x'],
+  ])('is before the text for what is typed during a Tab (%j at %i)', async (text, at, keys) => {
+    const { shell } = await openOutliner(['ala', 'ma']);
+    shell.readsMarks = true;
+    fireEvent.change(openBlock(1), { target: { value: text, selectionStart: at, selectionEnd: at } });
+    press('Tab');
+    type(keys);
+    await shell.settle();
+    expect(shown()).toBe(`${keys}|kup`);
+    await leave(shell);
+    expect(await shell.note()).toEqual(['ala', `  ${keys}kup`]);
+  });
+});
+
+describe('the text of a step that is refused', () => {
+  it.each(['Tab', 'Enter'])('is a draft still after %s, and saved when the block is left', async (key) => {
+    const { shell } = await openOutliner(['ala', 'ma']);
+    openBlock(1);
+    type(' żółw');
+    shell.refuses = () => true;
+    press(key);
+    await shell.settle();
+    shell.refuses = () => false;
+    expect(shown()).toBe('ma żółw|');
+    expect(unsavedTexts()).toEqual(['ma żółw']);
+    await leave(shell);
+    expect(await shell.note()).toEqual(['ala', 'ma żółw']);
+  });
+});
+
+it('joins nothing to the heading that says the title and is not shown', async () => {
+  const { shell } = await openOutliner(['ala']);
+  const heading = `# ${state().activePage!.title}`;
+  await shell.base.call('page.write', { pageId: PAGE, content: `${heading}\n\n- ala\n- ma\n` });
+  await showPage(PAGE);
+  openBlock(0, 0);
+  press('Tab');
+  press('Home');
+  press('Backspace');
+  type('xy');
+  await leave(shell);
+  expect(await shell.note()).toEqual([heading, '  xyala', 'ma']);
+});
+
+it('leaves the caret in the block of the Enter that is done again', async () => {
+  const { shell } = await openOutliner(['ala', 'koniec']);
+  openBlock(0);
+  press('Enter');
+  await shell.settle();
+  type('ma');
+  for (const key of ['z', 'z', 'y', 'y']) {
+    press(key, { ctrlKey: true });
+    await shell.settle();
+  }
+  expect(shown()).toBe('ma|');
+  type('!');
+  await leave(shell);
+  expect(await shell.note()).toEqual(['ala', 'ma!', 'koniec']);
+});
+
+describe('a click back into the block an arrow key leaves', () => {
+  it.each([
+    ['ArrowDown', 1, ''],
+    ['ArrowDown', 1, 'x'],
+    ['ArrowUp', 1, ''],
+    ['ArrowUp', 1, 'x'],
+    ['ArrowDown', 2, ''],
+    ['ArrowDown', 2, 'x'],
+  ])('keeps the typing in that block (%s in %i, "%s" typed before it)', async (key, row, between) => {
+    const { shell } = await openOutliner(['ala', 'ma', 'kota']);
+    const field = openBlock(row);
+    type('!');
+    press(key);
+    type(between);
+    field.setSelectionRange(1, 1);
+    fireEvent.click(field);
+    type('żó');
+    await shell.settle();
+    type('ł');
+    await leave(shell);
+    const expected = ['ala', 'ma', 'kota'];
+    expected[row] = `${expected[row]![0]}żół${expected[row]!.slice(1)}!`;
+    const other = row + (key === 'ArrowDown' ? 1 : -1);
+    if (between) expected[other] = `${expected[other] ?? ''}${between}`;
+    expect(await shell.note()).toEqual(expected);
+    expect(toasts()).toEqual([]);
+  });
+
+  it('has each letter once when another step follows', async () => {
+    const { shell } = await openOutliner(['ala', 'ma', 'kota']);
+    // (The task gets its date, which Enter takes along.)
+    shell.readsMarks = true;
+    const field = openBlock(1);
+    type('!');
+    act(() => void flushActiveEdits());
+    press('Enter', { ctrlKey: true });
+    type(' ż');
+    press('Enter');
+    type('ó');
+    press('ArrowUp');
+    field.setSelectionRange(1, 1);
+    fireEvent.click(field);
+    press('ArrowDown', { altKey: true });
+    await shell.settle();
+    await leave(shell);
+    expect(await shell.note()).toEqual(['ala', 'ó ✅ 2026-12-24', 'ma! ż', 'kota']);
+    expect(toasts()).toEqual([]);
+  });
+
+  it.each(['', 'x'])('does so when the arrow waited for a step before it ("%s" typed)', async (between) => {
+    const { shell } = await openOutliner(['ala', 'ma', 'kota']);
+    const field = openBlock(1);
+    press('Tab');
+    type('!');
+    press('ArrowUp');
+    type(between);
+    field.setSelectionRange(1, 1);
+    fireEvent.click(field);
+    type('żół');
+    await leave(shell);
+    expect(await shell.note()).toEqual([`ala${between}`, '  mżóła!', 'kota']);
+    expect(toasts()).toEqual([]);
   });
 });

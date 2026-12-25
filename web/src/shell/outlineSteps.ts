@@ -35,6 +35,7 @@ import {
   extractSplitChangeOps,
   isApart,
   mergedOver,
+  placeInReading,
   type SplitKeyLike,
   type TextOp,
   type TextSpot,
@@ -172,6 +173,8 @@ export interface StepHost {
   isInNote: (blockId: string, text: string) => boolean;
   /** What the text in the block's field is made from, when it is typed. */
   baseOf: (blockId: string) => string | undefined;
+  /** The block was left with `text` in its field, which stays open: it is typed on from that. */
+  goesOnFrom: (blockId: string, text: string) => void;
   /**
    * `spot` as its block reads now, when nothing was typed over what that read before; in the block
    * it was joined to, when the steps waited for did that.
@@ -262,6 +265,10 @@ interface StepRun extends StepContext {
 /** The keys that waited leave the caret in the text it was in. */
 const staysInText = ({ key, op }: HeldKey) =>
   !key || key.key === 'Tab' || (op !== undefined && !key.key?.startsWith('Arrow'));
+
+/** An arrow key that may take the caret into the block above or below. */
+const isArrowAway = ({ key }: HeldKey) =>
+  !key?.altKey && (key?.key === 'ArrowUp' || key?.key === 'ArrowDown');
 
 /** Nothing was typed while the keys wait: no key, and no word of the text corrected. */
 const isUntouched = ({ keys, frozen }: StepRun) => keys.length === 0 && frozen?.text === frozen?.base;
@@ -360,6 +367,18 @@ function correctedText({ corrections }: StepRun): string | null {
 
 const typedText = (keys: HeldKey[]) =>
   keys.map(({ op }) => (op?.type === 'insert' ? op.text : '')).join('');
+
+/** Puts `next` into the field as typing does. */
+function write(field: HTMLTextAreaElement, next: TextSpot) {
+  const isTyped = field.value !== next.text;
+  if (isTyped) {
+    // Past the setter React puts on the node, so that the field's own `input` handler sees it.
+    const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
+    setValue?.call(field, next.text);
+  }
+  field.setSelectionRange(next.start, next.end);
+  if (isTyped) field.dispatchEvent(new InputEvent('input', { bubbles: true }));
+}
 
 /** Draws what `change` changes, and what its effects change (the caret), before anything else. */
 function atOnce(change: () => void) {
@@ -548,6 +567,16 @@ export class OutlineSteps implements BlockStepKeys {
     const field = run?.host.focusedField();
     // (In a block edited again the caret is asked for with the first key, `lookAgain`.)
     if (!run?.frozen || !field || run.isComposing || (run.kind === 'back' && isUntouched(run))) return;
+    const isLeaving = run.kind === 'up' || run.kind === 'down' || run.keys.some(isArrowAway);
+    // (The row for a new block, where the keys only wait, is no block to come back to.)
+    if (isLeaving && run.kind !== 'wait') {
+      // (Back into the block the arrow leaves: that is where the person sees the caret.)
+      const { value: text, selectionStart: start, selectionEnd: end } = field;
+      this.leaveAny();
+      run.host.goesOnFrom(blockId, text);
+      void this.begin('back', { blockId, text, start, end, base: text }, null);
+      return;
+    }
     if (!run.keys.every(staysInText)) return;
     const { selectionStart: start, selectionEnd: end } = field;
     run.keys.push({ op: { type: 'place', of: run.frozen.text, start, end } });
@@ -596,7 +625,7 @@ export class OutlineSteps implements BlockStepKeys {
       run.corrections = [...others, { from, to }];
       return false;
     }
-    const place = (at: number) => Math.max(0, Math.min(to.length, at + to.length - from.length));
+    const place = (at: number) => placeInReading(from, at, to);
     const changed = { text: to, start: place(spot.start), end: place(spot.end) };
     run.frozen = { ...run.frozen!, ...asNoteReads(from, changed, run.frozen!.text) };
     return true;
@@ -649,6 +678,10 @@ export class OutlineSteps implements BlockStepKeys {
     const isIdle = run.kind === 'back' && isUntouched(run) && !run.isComposing;
     if (isIdle || (!run.frozen && !TAKES_TEXT.has(run.kind))) {
       run.isReleased = true;
+      // (What it has sent already is known until it is in the note.)
+      const { text } = run.now();
+      const isSent = () => run.saved === null && !run.host.isInNote(run.blockId, text);
+      if (!isIdle) textOnItsWay(run.done, () => (isSent() ? text : null));
       return;
     }
     run.holdTyping();
@@ -731,7 +764,13 @@ export class OutlineSteps implements BlockStepKeys {
     }
     run.hasLanded = true;
     const corrected = correctedText(run);
-    if (corrected !== null) run.host.correct(run.blockId, run.corrections[0]!.from, corrected);
+    if (corrected !== null) {
+      const { from } = run.corrections[0]!;
+      // (The note never had a text that was refused: it is corrected before it is sent again.)
+      const isRefused = after === 'stays' && run.saved === null && run.frozen !== null;
+      if (isRefused) run.frozen = { ...run.frozen!, ...asNoteReads(from, run.frozen!, corrected) };
+      else run.host.correct(run.blockId, from, corrected);
+    }
     if (isHere) this.run = null;
     else if (!this.left.has(run)) return;
     if (after === 'gone') {
@@ -742,11 +781,14 @@ export class OutlineSteps implements BlockStepKeys {
       this.sayUnsaved(run, 'the note is locked', run.keys, own);
       return;
     }
-    if (isHere && this.goOn(run, after)) return;
+    // (Until its keys are back in a field: what is drawn before that may take the field away.)
     this.left.add(run);
+    if (isHere && this.goOn(run, after)) return;
     run.ending = this.endAway(run, after)
       .catch(run.host.report)
       .finally(() => this.left.delete(run));
+    // (Those of a block that was left are known since then.)
+    if (isHere) textOnItsWay(run.ending, () => this.unsavedOf(run));
   }
 
   private sayUnsaved(run: StepRun, why: string, keys: HeldKey[], before = '') {
@@ -759,16 +801,22 @@ export class OutlineSteps implements BlockStepKeys {
     const { host } = run;
     const field = () => host.focusedField()?.getAttribute('data-block-input');
     if (after === 'stays') {
-      if (run.keys.length === 0) return true;
+      if (run.keys.length === 0 && run.corrections.length === 0) return this.left.delete(run);
       // (The keys are pressed in the blocks as the answer has them.)
       atOnce(() => {});
       if (!field()) return false;
       // (Where it was when they began to wait: a click since is one of the keys.)
       const [input, { frozen }] = [host.focusedField(), run];
-      if (frozen && input?.value === frozen.text) input.setSelectionRange(frozen.start, frozen.end);
+      this.left.delete(run);
+      const shown = run.corrections[0]?.from ?? frozen?.text;
+      if (frozen && input && shown !== undefined && [run.blockId, run.fieldOf].includes(field()!)) {
+        // (Somebody else may have changed the text it shows.)
+        atOnce(() => write(input, asNoteReads(shown, frozen, input.value)));
+      }
     } else {
       atOnce(() => host.show(after, run.blockId));
       if (after === 'row' ? !field() : field() !== after.blockId) return false;
+      this.left.delete(run);
     }
     this.pressing = run.kind === 'wait' ? 'first' : 'later';
     try {
@@ -807,14 +855,7 @@ export class OutlineSteps implements BlockStepKeys {
     const field = host.focusedField();
     if (!op || !field) return;
     const { value: text, selectionStart: start, selectionEnd: end } = field;
-    const next = applyTextOp({ text, start, end }, op);
-    if (next.text !== text) {
-      // Past the setter React puts on the node, so that the field's own `input` handler sees it.
-      const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
-      setValue?.call(field, next.text);
-    }
-    field.setSelectionRange(next.start, next.end);
-    if (next.text !== text) field.dispatchEvent(new InputEvent('input', { bubbles: true }));
+    write(field, applyTextOp({ text, start, end }, op));
   }
 
   /**

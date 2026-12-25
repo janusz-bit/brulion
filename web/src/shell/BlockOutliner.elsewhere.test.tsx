@@ -506,7 +506,115 @@ describe('a click while keys wait', () => {
   });
 });
 
+// (One of these is the moment between the answer and the keys pressed again.)
+it.each([0, 1, 2, 3, 4, 5, 6, 7])(
+  'a step that lands as another page is shown leaves what is typed behind it once (%i)',
+  async (turns) => {
+    const { shell } = await openOutliner(['ala', 'ma'], ['beta']);
+    openBlock(0);
+    type('!');
+    // (Nothing is above to join to: the step lands without asking the shell.)
+    for (const key of ['Home', 'Backspace', 'ż', 'Home', 'Backspace', 'ó']) press(key);
+    await act(async () => {
+      for (let turn = 0; turn < turns; turn += 1) await Promise.resolve();
+      await useAppStore.getState().openPage(NEXT_PAGE);
+    });
+    await leave(shell);
+    expect(await shell.note()).toEqual(['óżala!', 'ma']);
+    expect(isKeptBeside()).toBe(false);
+  },
+);
+
+it('keys that wait are pressed where the caret was in a text that somebody else changed', async () => {
+  const { shell } = await openOutliner(['ala', 'ma']);
+  fireEvent.select(openBlock(1));
+  await writes(shell, 'ma', 'mają');
+  // (The step's own answer brings the change.)
+  press('Tab');
+  press('Home');
+  press('Backspace');
+  type('ż');
+  // (A browser that draws the field's text again puts the caret at its end.)
+  const field = activeField()!;
+  field.setSelectionRange(2, 2);
+  fireEvent.select(field);
+  await shell.settle();
+  await leave(shell);
+  expect(await shell.note()).toEqual(['alażmają']);
+});
+
+it('a row whose text was refused has it before the next letter', async () => {
+  const { shell } = await openOutliner(['ala']);
+  openRow();
+  type('dwa');
+  shell.refuses = () => true;
+  act(() => void flushActiveEdits());
+  shell.refuses = () => false;
+  await act(async () => {
+    shell.waiting.shift()!.answer();
+    // (As soon as the refusal is known, and before React's next turn.)
+    for (let turn = 0; turn < 40; turn += 1) await Promise.resolve();
+    expect(activeField()!.value).toBe('dwa');
+  });
+  type('ż');
+  await leave(shell);
+  expect((await shell.note()).join(' ')).toContain('dwa');
+});
+
+it('a text sent with a Tab is known as not saved when the shell answers no more', async () => {
+  const { shell, unmount } = await openOutliner(['ala', 'ma']);
+  openBlock(1);
+  type('ż');
+  shell.refuses = () => true;
+  shell.hangs = () => true;
+  press('Tab');
+  fireEvent.blur(activeField()!);
+  openRow();
+  unmount();
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 5)));
+  expect(unsavedTexts().join(' ')).toContain('maż');
+});
+
 describe('a word the keyboard corrects while Enter is on its way', () => {
+  it.each([
+    ['typed on', '?', false],
+    ['left at once', '?', true],
+    ['', '', false],
+  ])('is corrected in the text the shell refused, %s', async (_name, more, isLeft) => {
+    const { shell } = await openOutliner(['raz', 'x', 'trzy']);
+    openBlock(1);
+    type(' teh');
+    shell.refuses = () => true;
+    press('ArrowUp');
+    fireEvent.change(activeField()!, { target: { value: 'x the', selectionStart: 5 } });
+    type(more);
+    if (isLeft) openBlock(2);
+    shell.refuses = () => false;
+    await shell.answer();
+    await leave(shell);
+    expect(await shell.note()).toEqual(['raz', `x the${more}`, 'trzy']);
+    expect(isKeptBeside()).toBe(false);
+  });
+
+  it.each([
+    ['', 'TODO kup teh', 'TODO kup the', ['raz', 'kup the', 'nowy', 'trzy']],
+    ['zeta', 'TODO kup teh ', 'TODO kup the ', ['raz', 'kup the ', 'nowyzeta', 'trzy']],
+  ])('is corrected in a task typed with its mark (before "%s")', async (rest, typed, to, note) => {
+    const { shell } = await openOutliner(['raz', rest || 'y', 'trzy']);
+    shell.readsMarks = true;
+    openBlock(1, 0);
+    if (!rest) press('Delete');
+    type(typed);
+    press('Enter');
+    fireEvent.change(activeField()!, {
+      target: { value: `${to}${rest}`, selectionStart: to.length, selectionEnd: to.length },
+    });
+    type('nowy');
+    await leave(shell);
+    expect(await shell.note()).toEqual(note);
+    expect(isKeptBeside()).toBe(false);
+  });
+
   it('three times in two words, is as each was corrected last', async () => {
     const { shell } = await openOutliner(['x']);
     openBlock(0);

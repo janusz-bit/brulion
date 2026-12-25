@@ -78,6 +78,25 @@ describe('a block another program changes', () => {
   });
 
   it.each([
+    ['saved', '', 'cudzy', 5],
+    ['typed on since', 'ż', 'ala!ż', 5],
+  ])('shows what the note reads after a save, unless it was typed into (%s)', (_name, typed, shown, at) => {
+    const ui = (text: string, version: number, over?: string) => (
+      <BlockItem block={block(text)} editable isFocused draftSyncVersion={version} draftSyncOver={over} />
+    );
+    const { rerender } = render(ui('ala', 0));
+    const type = (value: string) =>
+      fireEvent.change(input(), { target: { value, selectionStart: value.length } });
+    type('ala!');
+    if (typed) type(`ala!${typed}`);
+    rerender(ui('cudzy', 1, 'ala!'));
+    expect([input().value, input().selectionStart]).toEqual([shown, at]);
+    // One for every editor is for this one too.
+    rerender(ui('cudzy', 2));
+    expect(input().value).toBe('cudzy');
+  });
+
+  it.each([
     ['', false],
     [' (StrictMode)', true],
   ])('hands nothing over when its view is closed at once%s', (_name, strict) => {

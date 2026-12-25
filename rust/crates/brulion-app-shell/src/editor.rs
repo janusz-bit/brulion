@@ -20,7 +20,7 @@ use brulion_markdown::{
     lines::mask_inline_code,
     set_note_mode_key,
     taskdeps::{add_task_dependency, generate_task_id, remove_task_dependency, set_task_id},
-    tasks::match_task_marker,
+    tasks::{match_task_marker, status_char},
     tokenedit::{
         replace_token_range, set_block_priority, set_block_recurrence, set_first_line_token,
     },
@@ -1521,15 +1521,16 @@ impl PageEditorSession {
         (last, caret)
     }
 
-    /// A list item gets a mark for the core to change; any other block is marked by the core itself,
-    /// so one that is written there already goes.
+    /// Readies the block's mark for the core to change: a list item gets one, and a paragraph that
+    /// reads as a task becomes the list item the core would make of it. (Its mark is not taken away
+    /// first: "```", "# x" or "key:: x" left alone is a block of another kind, which takes none.)
     fn ready_for_task_mark(&mut self, idx: usize) {
         let entry = self.doc.at(idx);
         let is_item = entry.kind == BlockKind::ListItem;
-        let (mark, text) = split_task_marker(&entry.body);
-        let body = match (is_item, mark.is_empty()) {
-            (true, true) => format!("[ ] {text}"),
-            (false, false) => text.to_owned(),
+        let text = split_task_marker(&entry.body).1;
+        let body = match (is_item, match_task_marker(&entry.body, 0)) {
+            (true, None) => format!("[ ] {text}"),
+            (false, Some(m)) => format!("- [{}] {text}", status_char(m.status)),
             _ => return,
         };
         self.doc.set_body(idx, &body);
@@ -1810,7 +1811,7 @@ fn code_with_line_break(body: &str, at: usize) -> Option<(String, usize)> {
     let is_closed = missing_closing_fence(text).is_empty();
     let whole = if is_opening_line && !is_closed {
         // (In the middle of the line it is cut as a text, and a task "```" is one.)
-        if !after.trim().is_empty() || !mark.is_empty() {
+        if !after.trim().is_empty() || (line == 0 && !mark.is_empty()) {
             return None;
         }
         format!("{before}\n\n{closing}")
@@ -2989,6 +2990,16 @@ mod tests {
                 outcome.source
             );
         }
+        // In a task too, whose children stay blocks.
+        let mut session = PageEditorSession::from_source("- [ ] x\n  - B\n- c\n");
+        let id = id_of(&session, "x");
+        let split = EditorCommand::SplitBlock {
+            block_id: id.clone(),
+            offset: 7,
+        };
+        let typed = update(&id, "zad\n```", "x");
+        let outcome = run(&mut session, NoteMode::Outline, &[typed, split]);
+        assert_eq!(outcome.source, "- [ ] zad\n  ```\n\n  ```\n  - B\n- c\n");
         // Enter behind the code leaves it, and nothing is cut inside its closing line.
         for (note, text, offset) in [
             ("- [ ] ```\n  a\n  ```\n- B\n", "```\na\n```", 9),
@@ -3074,6 +3085,42 @@ mod tests {
             };
             let outcome = session.apply_command(&toggle, NoteMode::Document, today);
             assert_eq!(outcome.unwrap().source, expected);
+        }
+        // Its text stays a text, also when it would be a block of another kind without the mark.
+        for text in [
+            "```",
+            "# żółw",
+            "---",
+            "<div>",
+            "autor:: gęś",
+            "- x",
+            "> x",
+            "$$",
+        ] {
+            for mark in ["[ ]", "TODO"] {
+                let note = format!("wstęp\n\n{mark} {text}\n\nB\n\n- [ ] c\n");
+                let after = "\n\nB\n\n- [ ] c\n";
+                let id = |session: &PageEditorSession| {
+                    session.to_editor_blocks(None, today, UiLanguage::Pl)[1]
+                        .id
+                        .clone()
+                };
+                let mut session = PageEditorSession::from_source(&note);
+                let toggle = EditorCommand::ToggleBlockTask {
+                    block_id: id(&session),
+                };
+                let outcome = session.apply_command(&toggle, NoteMode::Document, today);
+                let done = format!("wstęp\n\n- [x] {text} ✅ 2026-12-25{after}");
+                assert_eq!(outcome.unwrap().source, done);
+                let undone = run(&mut session, NoteMode::Document, &[EditorCommand::Undo]);
+                assert_eq!(undone.source, note);
+                let set = EditorCommand::SetTaskStatus {
+                    block_id: id(&session),
+                    status: "doing".to_owned(),
+                };
+                let outcome = run(&mut session, NoteMode::Document, &[set]);
+                assert_eq!(outcome.source, format!("wstęp\n\n- [/] {text}{after}"));
+            }
         }
         // Code, tables and headings are no tasks, and take in nothing of the note after them.
         for note in [

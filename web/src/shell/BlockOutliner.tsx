@@ -21,6 +21,7 @@ import {
   type KeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
+import { flushSync } from 'react-dom';
 import { BrulionIcon } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import {
@@ -342,9 +343,10 @@ interface PageNow {
    * What the outliner's own commands made of a block's text, as the shell tells it
    * (`EditorStateResult.changes`): a draft made from `from` by then is made from `to`, with the same
    * changes. A text that is there without being told was written by somebody else, and what is typed
-   * over an older one is kept beside it by the shell.
+   * over an older one is kept beside it by the shell. (`isReading`: `to` is `from` as the note reads
+   * it, a task typed with its mark say.)
    */
-  moved: Map<string, Array<{ from: string; to: string }>>;
+  moved: Map<string, Array<{ from: string; to: string; isReading: boolean }>>;
   /** The block `holder` that has the `text` of one that the steps of a block that was left took away. */
   joined: Map<string, { holder: string; text: string }>;
   /**
@@ -455,7 +457,9 @@ function madeOver(texts: BlockTexts, blockId: string, typed: TypedText): TypedTe
   const moved = texts.page.moved.get(blockId) ?? [];
   // (A block may have had the same text more than once: an undo brings it back.)
   const last = moved.findLastIndex(({ from, to }) => from === typed.base || to === typed.base);
-  for (const { from, to } of moved.slice(Math.max(0, last))) {
+  // (Until something changes it after that, the shell takes a text as it was typed.)
+  const isStill = moved.at(-1)?.isReading && last === moved.length - 1;
+  for (const { from, to } of isStill ? [] : moved.slice(Math.max(0, last))) {
     const merged = made.base === from ? mergedOver(from, made, to) : null;
     if (merged) made = { ...merged, base: to };
   }
@@ -528,7 +532,7 @@ function noteLanded(
   if (draftKeptAs || reads === undefined) return;
   noteMoved(texts, holder, base, reads);
   if (holder === blockId) {
-    if (whole !== text) noteMoved(texts, blockId, text, reads);
+    noteMoved(texts, blockId, text, reads, whole === text);
     return;
   }
   noteMoved(texts, blockId, own.base, own.text);
@@ -574,9 +578,15 @@ function noteBlocks(texts: BlockTexts, blocks: EditorBlock[], changes: BlockChan
   }
 }
 
-function noteMoved(texts: BlockTexts, blockId: string, from: string | undefined, to: string) {
+function noteMoved(
+  texts: BlockTexts,
+  blockId: string,
+  from: string | undefined,
+  to: string,
+  isReading = false,
+) {
   if (from === undefined || from === to) return;
-  texts.page.moved.set(blockId, [...(texts.page.moved.get(blockId) ?? []), { from, to }]);
+  texts.page.moved.set(blockId, [...(texts.page.moved.get(blockId) ?? []), { from, to, isReading }]);
 }
 
 /**
@@ -585,6 +595,14 @@ function noteMoved(texts: BlockTexts, blockId: string, from: string | undefined,
  * field, or one of a block that was left.
  */
 type SaveHow = 'leaving' | 'staying' | 'step' | 'left';
+
+/** How often a block's editor was told to show what the note reads (`BlockItem`'s `draftSyncOver`). */
+interface BlockSync {
+  count: number;
+  over: string | undefined;
+  /** The page's `draftSyncVersion` then: a later one is for every editor, whatever it holds. */
+  since: number;
+}
 
 /** A block's text on its way to the note. */
 interface BlockSave {
@@ -937,7 +955,9 @@ export function BlockOutliner({
   // A text for the block that is given the caret, which the note does not have yet.
   const [pendingDraft, setPendingDraft] = useState<Spot | null>(null);
   const [draftSyncVersion, setDraftSyncVersion] = useState(0);
-  const [blockSyncVersions, setBlockSyncVersions] = useState<Record<string, number>>({});
+  const [blockSyncs, setBlockSyncs] = useState<Record<string, BlockSync>>({});
+  const draftSyncVersionRef = useRef(draftSyncVersion);
+  draftSyncVersionRef.current = draftSyncVersion;
 
   // Ephemeral trailing Logseq-style dynamic block composer
   const [appendActive, setAppendActive] = useState(false);
@@ -1018,9 +1038,10 @@ export function BlockOutliner({
   );
   /** Has the block's editor take the text the note has, whatever it holds. */
   const syncBlock = useCallback(
-    (blockId: string) => {
+    (blockId: string, over?: string) => {
       const key = `${visit}:${blockId}`;
-      setBlockSyncVersions((prev) => ({ ...prev, [key]: (prev[key] ?? 0) + 1 }));
+      const since = draftSyncVersionRef.current;
+      setBlockSyncs((prev) => ({ ...prev, [key]: { count: (prev[key]?.count ?? 0) + 1, over, since } }));
     },
     [visit],
   );
@@ -1450,7 +1471,7 @@ export function BlockOutliner({
       const showAsSaved = () => {
         // (Nor when a step or a newer save has what is typed.)
         if (steps.ownsText(blockId) || save.isReplaced || (texts.live.get(blockId) ?? text) !== text) return;
-        syncBlock(blockId);
+        syncBlock(blockId, text);
       };
       // The block will read `text` once this lands: what is typed next is made from it. (Not what is
       // typed into a block again while the steps it was left with go on: `moved`.)
@@ -1956,10 +1977,10 @@ export function BlockOutliner({
           const isFree = appendDraftRef.current === '' && !steps.isHolding(APPEND_BLOCK_INPUT);
           if (rowIsHere() && isFree) {
             standForBlock(saving.block);
-            // (At once in the refs too: the next lock or clean-up may come before the row is drawn.)
+            // (At once: the next lock, clean-up or key may come before React draws the row.)
             appendPendingRef.current = pending;
             appendDraftRef.current = pending.text;
-            setAppendDraft(pending.text);
+            flushSync(() => setAppendDraft(pending.text));
           } else {
             sayTextNotSaved(err, pending.text, true);
           }
@@ -2403,8 +2424,13 @@ export function BlockOutliner({
       case 'undo':
       case 'redo': {
         if ((await save()) === null) return true;
-        await send({ type: kind }, (_changes, before) => {
+        await send({ type: kind }, (changes, before) => {
           const after = texts.page.blocks;
+          // An Enter done again: the caret goes on in the block it makes below, as after the Enter.
+          const made = new Set(changes.filter((c) => c.from === undefined).map((c) => c.blockId));
+          const next = after.findLast((b) => made.has(b.id));
+          const isBelow = next && after.indexOf(next) > after.findIndex((b) => b.id === here);
+          if (kind === 'redo' && isBelow) return { ...spotIn(next), fieldGoes: true };
           const above = before.slice(0, Math.max(0, before.findIndex((b) => b.id === here))).reverse();
           const same = after.find((b) => b.id === here);
           if (same?.text === text) return { ...step.now(), base: text };
@@ -2480,6 +2506,7 @@ export function BlockOutliner({
       return reads === text || (landed?.text === text && landed.reads === reads);
     },
     baseOf: (blockId) => texts.bases.get(blockId),
+    goesOnFrom: (blockId, text) => void texts.bases.set(blockId, text),
     followed: (spot) => {
       const holder = holderOf(texts, spot.blockId);
       const reads = texts.page.blocks.find((b) => b.id === holder)?.text;
@@ -4131,6 +4158,9 @@ export function BlockOutliner({
     nextEnd: number = nextStart,
     options?: { focus?: boolean },
   ) => {
+    // (While the keys wait it is one of them.)
+    const isHeld = steps.isHolding(APPEND_BLOCK_INPUT);
+    if (isHeld && !steps.holdChange(APPEND_BLOCK_INPUT, appendDraftRef.current, nextText)) return;
     const clampedStart = Math.max(0, Math.min(nextText.length, nextStart));
     const clampedEnd = Math.max(clampedStart, Math.min(nextText.length, nextEnd));
     appendPendingSelectionRef.current = {
@@ -5309,6 +5339,8 @@ export function BlockOutliner({
     const plain = appendPlainPasteArm.consume();
     const imageFiles = extractImageFilesFromDataTransfer(event.clipboardData);
     if (imageFiles.length === 0) {
+      // (While the keys wait the browser's own paste is one of them.)
+      if (steps.isHolding(APPEND_BLOCK_INPUT)) return;
       if (pastePlainBlocksIntoAppendRow(event, plain)) return;
       if (!plain) pasteRichTextIntoAppendRow(event);
       return;
@@ -5537,6 +5569,7 @@ export function BlockOutliner({
             (selectedBounds !== null && visIdx === selectedBounds.hi) ||
             (vimVisualRange !== null && visIdx === vimVisualRange.end);
           const isSelectionAnchor = selectionRange !== null && visIdx === selectionRange.anchor;
+          const blockSync = blockSyncs[`${visit}:${block.id}`];
 
           return (
             <BlockItem
@@ -5661,7 +5694,8 @@ export function BlockOutliner({
               inlineCalcs={inlineCalcs}
               onOpenPage={onOpenPage ?? ((id) => runSafely(openPage(id)))}
               onOpenImage={onOpenImage}
-              draftSyncVersion={draftSyncVersion + (blockSyncVersions[`${visit}:${block.id}`] ?? 0)}
+              draftSyncVersion={draftSyncVersion + (blockSync?.count ?? 0)}
+              draftSyncOver={blockSync?.since === draftSyncVersion ? blockSync.over : undefined}
               canNavigateUp={visIdx > 0}
               onEscapeBlock={handleEscapeBlock}
               onLiveDraftChange={handleLiveDraftChange}
