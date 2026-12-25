@@ -1301,6 +1301,70 @@ end)"#;
         wait_until("the next call", || list() == format!("{typed}- Zażółć\n"));
     }
 
+    /// A reaction read the page at `path`, asks the model, and writes the page with the answer;
+    /// `gone` is done to the page meanwhile.
+    fn taken_away_while_the_model_answers(path: &str, gone: impl FnOnce(&Stage)) -> Stage {
+        let name = path.rsplit('/').next().unwrap().trim_end_matches(".md");
+        let server = ModelServer::start(Reply::Later(completion("Zażółć")));
+        let code = format!(
+            "brulion.on('route', function(e)\n\
+                 local text = brulion.read('{name}')\n\
+                 local answer = brulion.ai('Co dalej?')\n\
+                 brulion.write('{name}', text .. '- ' .. answer .. '\\n')\n\
+             end)"
+        );
+        let stage = Stage::new(&[("Dopisuje", "ai, write", &code)], Some(&server));
+        let file = stage.root.join(path);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, "- hasło do banku: żółw123\n").unwrap();
+        stage.rpc("vault.open", json!({ "path": stage.root }));
+        let feed = with_reactions(&stage, &[], false);
+        for view in ["journals", "calendar"] {
+            let route = crate::reactions::WindowRoute {
+                view: view.to_owned(),
+                ..crate::reactions::WindowRoute::default()
+            };
+            feed.window(false, Some(route));
+        }
+        wait_until("the model is asked", || server.asked() == 1);
+        gone(&stage);
+        assert!(!file.exists());
+        server.release();
+        wait_until("the write is refused", || {
+            let vm = stage.app.state::<ExtensionsVmRuntime>();
+            let lines = vm.console_lines(Some(0), 100).lines;
+            lines.iter().any(|l| l.text.contains("stale:"))
+        });
+        stage
+    }
+
+    #[test]
+    fn a_page_encrypted_while_the_model_answers_does_not_come_back_in_plain_text() {
+        for path in ["Sekret.md", "Prywatne/Sekret.md"] {
+            let stage = taken_away_while_the_model_answers(path, |stage| {
+                stage.rpc(
+                    "encryption.encryptNote",
+                    json!({ "pageId": path, "password": "bardzo tajne 1" }),
+                );
+            });
+            assert!(!stage.root.join("Sekret.md").exists(), "{path}");
+            assert!(!stage.root.join(path).exists());
+            assert!(stage.root.join(path.replace(".md", ".mdenc")).exists());
+        }
+    }
+
+    #[test]
+    fn a_page_deleted_or_renamed_while_the_model_answers_stays_so() {
+        let deleted = taken_away_while_the_model_answers("Lista.md", |stage| {
+            stage.rpc("page.delete", json!({ "pageId": "Lista.md" }));
+        });
+        assert!(!deleted.root.join("Lista.md").exists());
+        let renamed = taken_away_while_the_model_answers("Lista.md", |stage| {
+            fs::rename(stage.root.join("Lista.md"), stage.root.join("Nowa.md")).unwrap();
+        });
+        assert!(!renamed.root.join("Lista.md").exists());
+    }
+
     #[test]
     fn a_view_shown_reads_what_was_saved_though_nobody_listens_to_changes() {
         let stage = Stage::new(

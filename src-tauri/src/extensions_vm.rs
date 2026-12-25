@@ -4129,6 +4129,9 @@ impl VmSession {
                 read_again.insert(path.to_string());
             }
         }
+        // (Gone: encrypted, deleted or renamed. It must not come back with its old text.)
+        let gone = parked.texts.keys().filter(|p| index.content(p).is_none());
+        read_again.extend(gone.map(|path| path.to_string()));
         *self.read_again.borrow_mut() = read_again;
     }
 

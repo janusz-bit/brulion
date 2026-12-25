@@ -158,6 +158,14 @@ pub type MayWriteFn = Box<dyn FnMut(&str, usize) -> Result<(), String>>;
 /// What somebody else made of a page: its path, the note as the index held it and as it is.
 pub type OutsideChangeFn = Box<dyn FnMut(&str, Option<ReplacedNote>, Option<ReplacedNote>)>;
 
+/// Whether `page`, a name as scripts write it (`"Dom"`, `"Prywatne/Dom"`, a path), may mean the note
+/// at `path`.
+fn is_named(path: &str, page: &str) -> bool {
+    let page = page.trim();
+    let title = |path: &str| fold_key(paths::page_title(path));
+    title(path) == title(page) || title(path) == fold_key(page.rsplit('/').next().unwrap_or(page))
+}
+
 /// The notebook as an extension's host.
 pub struct NotebookHost {
     vault: Rc<RefCell<Vault>>,
@@ -179,8 +187,8 @@ pub struct NotebookHost {
     pub on_notify: Option<NotifyFn>,
     pub on_log: Option<TextFn>,
     pub on_status: Option<TextFn>,
-    /// Pages somebody changed while the call that runs waited for an answer: what it read of them
-    /// before is old, though the index is not. `write` refuses them until they are read again.
+    /// Pages somebody changed, or took away, while the call that runs waited for an answer: what it
+    /// read of them before is old, though the index is not. `write` refuses them until they are read again.
     pub read_again: Rc<RefCell<HashSet<String>>>,
     /// Asked before every write (never in a dry run); its error is the script's, and nothing is
     /// written.
@@ -541,7 +549,7 @@ impl NotebookHost {
         }
         {
             let mut vault = self.vault.borrow_mut();
-            match vault.write_text_if_unchanged(path, edited, content, ChangeSource::User) {
+            match vault.replace_text_if_unchanged(path, edited, content, ChangeSource::User) {
                 WriteOutcome::Written => {}
                 WriteOutcome::Changed => return Ok(false),
                 WriteOutcome::Failed => return Err(vault.error_string().to_string()),
@@ -666,6 +674,9 @@ impl Host for NotebookHost {
     fn read(&mut self, page: &str) -> Option<String> {
         let path = self.path_of(page);
         if path.is_empty() {
+            // (From here on the extension knows that it is gone.)
+            let mut read_again = self.read_again.borrow_mut();
+            read_again.retain(|gone| !is_named(gone, page));
             return None;
         }
         if let Some(at) = self.dry_write_index(&path) {
@@ -1110,6 +1121,13 @@ impl Host for NotebookHost {
             path = planned.path;
         }
         if path.is_empty() {
+            // A page that was there when the call began and is gone — encrypted, deleted, renamed —
+            // does not come back with what was read of it.
+            if let Some(gone) = self.read_again.borrow().iter().find(|p| is_named(p, page)) {
+                return Err(format!(
+                    "stale: the page is gone since it was read ({gone})"
+                ));
+            }
             self.may_write(extension, content.len())?;
             let created = create_page(
                 &mut self.vault.borrow_mut(),

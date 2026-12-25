@@ -2496,6 +2496,19 @@ impl Vault {
         self.write_if(raw_path, content.as_bytes(), true, &same, source)
     }
 
+    /// [`Self::write_text_if_unchanged`] of a file that has to be there still: one that was deleted,
+    /// renamed or encrypted since is not made again.
+    pub fn replace_text_if_unchanged(
+        &mut self,
+        raw_path: &str,
+        content: &str,
+        expected: &str,
+        source: ChangeSource,
+    ) -> WriteOutcome {
+        let same = |there: Option<&[u8]>| there.is_some_and(|b| util::decode_utf8(b) == expected);
+        self.write_if(raw_path, content.as_bytes(), true, &same, source)
+    }
+
     /// [`Self::write_text_if_unchanged`] for a file's bytes, where `None` expects no file: one that
     /// appeared since, or is gone, is a change too.
     pub fn write_binary_if_unchanged(

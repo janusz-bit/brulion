@@ -410,6 +410,24 @@ fn a_page_changed_since_it_was_read_is_not_written_over() {
 }
 
 #[test]
+fn a_page_taken_away_since_the_index_read_it_is_not_made_again() {
+    let mut app = App::open(&[("Lista.md", "- [ ] kupić żółwia\n")]);
+    app.load("pisarz", WRITER);
+    // Encrypted by the app at this moment: the plain file is gone, and the index still has it.
+    let file = format!("{}/Lista.md", common::nb::ROOT);
+    assert!(brulion_vault::VaultFs::remove_file(&app.nb.fs, &file));
+    for _ in 0..2 {
+        let refused = app.nb.command("pisarz", "zapisz", &VariantMap::new());
+        assert!(refused.error.contains("stale:"), "{}", refused.error);
+        assert!(!app.nb.vault.borrow_mut().exists("Lista.md"));
+    }
+    // An extension that looked and found nothing may make a new one.
+    let code = "if not brulion.read('Lista') then brulion.write('Lista', '- nowa') end";
+    assert!(app.nb.engine.evaluate("pisarz", code, "test").ok());
+    assert_eq!(app.nb.on_disk("Lista.md"), "- nowa");
+}
+
+#[test]
 fn a_day_is_not_made_for_a_line_that_may_not_be_written_and_its_template_counts() {
     let mut app = App::open(&[]);
     app.load("pisarz", "brulion.command('nic', function() end)");
