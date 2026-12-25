@@ -13,6 +13,19 @@ compared with `ef90077`) and a smooth graph (L16, compared with `64d0380` on a G
 
 ### What got better
 
+* **Linux and NixOS memory management** (2026-12-25, unit-tested; live desktop RSS/PSS delta
+  pending CI/Linux desktop measurement). Defaulted `MALLOC_ARENA_MAX=2` (with `mallopt` on glibc
+  and `--set-default` in `nix/packages/{tauri,ci-app-wrap}.nix`, preserving user overrides), added
+  throttled background `malloc_trim(0)` after startup indexing, vault switches/closes, `--hidden`
+  startup, and hide-to-tray, switched WebKitGTK app windows to `CacheModel::DocumentViewer` with
+  back/forward page cache disabled and background `clear_cache()`, and allowed compiled disk-backed
+  Hunspell dictionaries to unload back to `OnDisk` when disabled, switched away from, or idle
+  (reloading transparently on the next check). `MemoryPressureSettings` remains documented only
+  (`docs/TAURI.md` "Memory management on Linux and NixOS") because `WebContext` accepts it only at
+  construction time inside `wry`. Earlier Linux measurements of `MALLOC_ARENA_MAX=2` alone are
+  recorded below ("Fewer malloc arenas"); end-to-end Tauri RSS/PSS measurements of this change
+  against Windows have not yet been run.
+
 * **A faster cold start, the window at once** (2026-12-14). Starting Brulion used to open and
   index the whole notebook before the window appeared or the page could even load; with 3,000
   notes the window stayed away for over three seconds (a debug build on a computer; a phone takes

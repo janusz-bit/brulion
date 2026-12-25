@@ -653,6 +653,11 @@ impl AppBackend {
         self.shell.warm_search_index(budget_ms)
     }
 
+    /// Releases idle spell-check dictionaries and empty transient buffers in the shell.
+    pub fn release_idle_memory(&mut self) -> usize {
+        self.shell.release_idle_memory()
+    }
+
     /// One step of keeping the open notebook's index cache file up to date, for the keeper
     /// thread ([`crate::index_cache::spawn_keeper`]; see
     /// [`brulion_app_shell::AppShell::index_cache_step`]).
@@ -1247,6 +1252,10 @@ impl AppBackend {
                     if self.active_vault_path.as_ref() != Some(&status.path) {
                         // The echoes name paths in the notebook that was left.
                         self.own_write_echoes.clear();
+                        if self.active_vault_path.is_some() {
+                            self.shell.release_idle_memory();
+                            crate::process_memory::schedule_trim("vault-switch");
+                        }
                     }
                     self.active_vault_path = Some(status.path.clone());
                     self.native_sync_status = None;
@@ -1266,6 +1275,8 @@ impl AppBackend {
                 self.native_sync_status = None;
                 self.persisted.last_vault = None;
                 self.own_write_echoes.clear();
+                self.shell.release_idle_memory();
+                crate::process_memory::schedule_trim("vault-close");
                 self.persist_state();
             }
             "vault.delete" => {

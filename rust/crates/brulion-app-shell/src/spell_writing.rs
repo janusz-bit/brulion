@@ -51,22 +51,56 @@ enum DictionarySlot {
     /// Discovered `.aff`/`.dic` pair on disk, compiled lazily on first check.
     OnDisk(SpellDictionary),
     /// Compiled Hunspell dictionary ready for immediate checking and suggestions.
-    Loaded(Arc<HunspellDictionary>),
+    /// `source` retains the on-disk metadata so the compiled dictionary can revert to
+    /// [`Self::OnDisk`] when disabled, switched away from, or released while idle.
+    /// `None` when injected directly via [`SpellState::insert_dictionary`].
+    Loaded {
+        source: Option<SpellDictionary>,
+        dict: Arc<HunspellDictionary>,
+    },
     /// Failed to read or parse — avoid retrying on every keystroke.
     Failed,
 }
 
 impl DictionarySlot {
     fn is_available(&self) -> bool {
-        matches!(self, Self::OnDisk(_) | Self::Loaded(_))
+        matches!(self, Self::OnDisk(_) | Self::Loaded { .. })
+    }
+
+    #[cfg(test)]
+    fn is_loaded(&self) -> bool {
+        matches!(self, Self::Loaded { .. })
     }
 
     fn dictionary_name(&self) -> Option<&str> {
         match self {
             Self::OnDisk(dict) => Some(dict.name.as_str()),
-            Self::Loaded(dict) => Some(dict.name()),
+            Self::Loaded { dict, .. } => Some(dict.name()),
             Self::Failed => None,
         }
+    }
+
+    /// Reverts a disk-backed compiled dictionary back to [`Self::OnDisk`], returning `true` when
+    /// memory was released. Injected dictionaries (`source: None`) stay loaded.
+    fn evict_to_disk(&mut self) -> bool {
+        let should_evict = matches!(
+            self,
+            Self::Loaded {
+                source: Some(_),
+                ..
+            }
+        );
+        if !should_evict {
+            return false;
+        }
+        let Self::Loaded {
+            source: Some(meta), ..
+        } = std::mem::replace(self, Self::Failed)
+        else {
+            unreachable!("checked above");
+        };
+        *self = Self::OnDisk(meta);
+        true
     }
 }
 
@@ -168,6 +202,7 @@ impl SuggestionCache {
 
     fn clear(&mut self) {
         self.entries.clear();
+        self.entries.shrink_to_fit();
     }
 
     #[cfg(test)]
@@ -275,9 +310,60 @@ impl SpellState {
     /// host adapters that supply dictionaries directly).
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn insert_dictionary(&mut self, dict: Arc<HunspellDictionary>) {
-        self.real_dictionaries
-            .insert(dict.language().to_owned(), DictionarySlot::Loaded(dict));
+        self.real_dictionaries.insert(
+            dict.language().to_owned(),
+            DictionarySlot::Loaded { source: None, dict },
+        );
         self.forget_suggestions();
+    }
+
+    /// Reverts all disk-backed compiled Hunspell dictionaries back to [`DictionarySlot::OnDisk`],
+    /// clears cached suggestions, and drops the cached notebook vocabulary list.
+    ///
+    /// Availability (`has_dictionary`) stays `true` so the next check transparently recompiles
+    /// the dictionary from disk. Injected test dictionaries (`source: None`) stay loaded.
+    /// Returns the number of compiled dictionaries unloaded.
+    pub fn release_memory(&mut self) -> usize {
+        let mut unloaded = 0;
+        for slot in self.real_dictionaries.values_mut() {
+            if slot.evict_to_disk() {
+                unloaded += 1;
+            }
+        }
+        self.suggestions.clear();
+        self.personal = None;
+        unloaded
+    }
+
+    /// Reverts disk-backed compiled dictionaries that are no longer needed (either because spell
+    /// checking is disabled or because their language is not in `self.languages`).
+    fn evict_unused_dictionaries(&mut self) -> usize {
+        let enabled = self.is_enabled();
+        let active: HashSet<String> = if enabled {
+            self.languages
+                .iter()
+                .filter_map(|lang| clean_language_tag(lang))
+                .collect()
+        } else {
+            HashSet::new()
+        };
+        let mut unloaded = 0;
+        for (lang, slot) in &mut self.real_dictionaries {
+            if (!enabled || !active.contains(lang)) && slot.evict_to_disk() {
+                unloaded += 1;
+            }
+        }
+        if !enabled {
+            self.personal = None;
+        }
+        unloaded
+    }
+
+    #[cfg(test)]
+    fn is_dictionary_loaded(&self, lang: &str) -> bool {
+        clean_language_tag(lang)
+            .and_then(|tag| self.real_dictionaries.get(&tag))
+            .is_some_and(DictionarySlot::is_loaded)
     }
 
     /// Drops the remembered corrections: the dictionaries, the languages or the word lists
@@ -308,6 +394,7 @@ impl SpellState {
                 self.languages_explicit = true;
             }
         }
+        self.evict_unused_dictionaries();
     }
 
     /// Updates default languages when the UI language changes and the user did not set an explicit
@@ -316,6 +403,7 @@ impl SpellState {
         if !self.languages_explicit {
             self.languages = default_languages_for_ui(ui_language);
             self.forget_suggestions();
+            self.evict_unused_dictionaries();
         }
     }
 
@@ -374,7 +462,7 @@ impl SpellState {
         let tag = clean_language_tag(lang)?;
         let slot = self.real_dictionaries.get(&tag)?;
         match slot {
-            DictionarySlot::Loaded(dict) => Some(Arc::clone(dict)),
+            DictionarySlot::Loaded { dict, .. } => Some(Arc::clone(dict)),
             DictionarySlot::Failed => None,
             DictionarySlot::OnDisk(meta) => {
                 let meta = meta.clone();
@@ -386,8 +474,13 @@ impl SpellState {
                 ) {
                     Ok(compiled) => {
                         let shared = Arc::new(compiled);
-                        self.real_dictionaries
-                            .insert(tag, DictionarySlot::Loaded(Arc::clone(&shared)));
+                        self.real_dictionaries.insert(
+                            tag,
+                            DictionarySlot::Loaded {
+                                source: Some(meta),
+                                dict: Arc::clone(&shared),
+                            },
+                        );
                         Some(shared)
                     }
                     Err(err) => {
@@ -540,6 +633,7 @@ impl SpellState {
                 self.dictionary = next;
             }
         }
+        self.evict_unused_dictionaries();
         Ok(self.config_snapshot())
     }
 
@@ -1982,5 +2076,203 @@ note/S
             source_mode: Some(false),
         });
         assert!(!ignored.matched);
+    }
+
+    struct TempDictDir(std::path::PathBuf);
+
+    impl TempDictDir {
+        fn new(label: &str) -> Self {
+            static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let path = std::env::temp_dir().join(format!(
+                "brulion-spell-mem-{label}-{}-{n}",
+                std::process::id()
+            ));
+            let _ = std::fs::remove_dir_all(&path);
+            std::fs::create_dir_all(&path).expect("create dictionary dir");
+            Self(path)
+        }
+
+        fn path(&self) -> &std::path::Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TempDictDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn write_test_dictionaries(dir: &std::path::Path) {
+        std::fs::create_dir_all(dir).expect("create dictionary dir");
+        let pl_aff = encode_dictionary_text(
+            "SET ISO8859-2\nTRY aąbcćdeęfghijklłmnńoópqrsśtuvwxyzźż\n",
+            b"ISO8859-2",
+        )
+        .expect("encode pl aff");
+        let pl_dic = encode_dictionary_text("3\nzażółć\ngęślą\njaźń\n", b"ISO8859-2")
+            .expect("encode pl dic");
+        std::fs::write(dir.join("pl_PL.aff"), pl_aff).expect("write pl_PL.aff");
+        std::fs::write(dir.join("pl_PL.dic"), pl_dic).expect("write pl_PL.dic");
+
+        let en_aff = b"SET UTF-8\nTRY esianrtolcdugmphbyfvkwz\n";
+        let en_dic = b"2\nhello\nworld\n";
+        std::fs::write(dir.join("en_US.aff"), en_aff).expect("write en_US.aff");
+        std::fs::write(dir.join("en_US.dic"), en_dic).expect("write en_US.dic");
+    }
+
+    #[test]
+    fn disk_backed_dictionary_unloads_and_reloads_transparently_with_polish_diacritics() {
+        let dir = TempDictDir::new("reload");
+        write_test_dictionaries(dir.path());
+        let mut spell = SpellState::from_config(
+            &[dir.path().to_path_buf()],
+            UiLanguage::Pl,
+            Some(true),
+            Some(vec!["pl".to_owned()]),
+        );
+        let index = VaultIndex::new(Default::default());
+
+        // Lazy: discovered on disk, not compiled yet.
+        assert!(spell.has_dictionary("pl"));
+        assert!(!spell.is_dictionary_loaded("pl"));
+
+        let first = spell.check_text(
+            &SpellCheckParams {
+                text: "zażółć gęślą jaźń błedne".to_owned(),
+                languages: Some(vec!["pl".to_owned()]),
+            },
+            &index,
+        );
+        assert!(spell.is_dictionary_loaded("pl"));
+        assert_eq!(
+            first
+                .marks
+                .iter()
+                .map(|m| m.word.as_str())
+                .collect::<Vec<_>>(),
+            vec!["błedne"]
+        );
+
+        // Release unloads compiled dictionary back to OnDisk while keeping availability `true`.
+        assert_eq!(spell.release_memory(), 1);
+        assert!(spell.has_dictionary("pl"));
+        assert!(!spell.is_dictionary_loaded("pl"));
+        assert!(spell.personal.is_none());
+        assert_eq!(spell.suggestions.len(), 0);
+        // Second release is a no-op.
+        assert_eq!(spell.release_memory(), 0);
+
+        // Next check transparently reloads from disk and validates Polish diacritics identically.
+        let reloaded = spell.check_text(
+            &SpellCheckParams {
+                text: "zażółć gęślą jaźń błedne".to_owned(),
+                languages: Some(vec!["pl".to_owned()]),
+            },
+            &index,
+        );
+        assert!(spell.is_dictionary_loaded("pl"));
+        assert_eq!(
+            reloaded
+                .marks
+                .iter()
+                .map(|m| m.word.as_str())
+                .collect::<Vec<_>>(),
+            vec!["błedne"]
+        );
+    }
+
+    #[test]
+    fn switching_languages_or_disabling_evicts_unused_disk_dictionaries() {
+        let dir = TempDictDir::new("evict");
+        write_test_dictionaries(dir.path());
+        let mut spell = SpellState::from_config(
+            &[dir.path().to_path_buf()],
+            UiLanguage::Pl,
+            Some(true),
+            Some(vec!["pl".to_owned(), "en".to_owned()]),
+        );
+        let index = VaultIndex::new(Default::default());
+
+        // Compile both pl and en.
+        let _ = spell.check_text(
+            &SpellCheckParams {
+                text: "zażółć hello".to_owned(),
+                languages: None,
+            },
+            &index,
+        );
+        assert!(spell.is_dictionary_loaded("pl"));
+        assert!(spell.is_dictionary_loaded("en"));
+
+        // Switching to en-only evicts pl back to OnDisk while keeping en loaded and pl available.
+        spell
+            .set_config(
+                &SpellSetConfigParams {
+                    enabled: None,
+                    languages: Some(vec!["en".to_owned()]),
+                    dictionary_words: None,
+                },
+                None,
+            )
+            .expect("switch to en");
+        assert!(!spell.is_dictionary_loaded("pl"));
+        assert!(spell.has_dictionary("pl"));
+        assert!(spell.is_dictionary_loaded("en"));
+
+        // Disabling evicts en too and clears cached personal vocabulary.
+        spell
+            .set_config(
+                &SpellSetConfigParams {
+                    enabled: Some(false),
+                    languages: None,
+                    dictionary_words: None,
+                },
+                None,
+            )
+            .expect("disable spellcheck");
+        assert!(!spell.is_dictionary_loaded("en"));
+        assert!(spell.has_dictionary("en"));
+        assert!(spell.personal.is_none());
+
+        // restore_preferences & sync_ui_language also evict inactive dictionaries.
+        spell.restore_preferences(Some(true), Some(vec!["pl".to_owned(), "en".to_owned()]));
+        let _ = spell.check_text(
+            &SpellCheckParams {
+                text: "zażółć hello".to_owned(),
+                languages: None,
+            },
+            &index,
+        );
+        assert!(spell.is_dictionary_loaded("pl"));
+        assert!(spell.is_dictionary_loaded("en"));
+        spell.restore_preferences(Some(false), None);
+        assert!(!spell.is_dictionary_loaded("pl"));
+        assert!(!spell.is_dictionary_loaded("en"));
+
+        // UI language sync (when languages are not explicit) evicts previously active language.
+        let mut auto_spell =
+            SpellState::from_config(&[dir.path().to_path_buf()], UiLanguage::Pl, None, None);
+        let _ = auto_spell.check_text(
+            &SpellCheckParams {
+                text: "zażółć hello".to_owned(),
+                languages: None,
+            },
+            &index,
+        );
+        assert!(auto_spell.is_dictionary_loaded("pl"));
+        auto_spell.sync_ui_language(UiLanguage::En);
+        assert!(!auto_spell.is_dictionary_loaded("pl"));
+        assert!(auto_spell.has_dictionary("pl"));
+    }
+
+    #[test]
+    fn release_memory_keeps_injected_dictionaries_without_disk_source() {
+        let mut spell = SpellState::default();
+        spell.insert_dictionary(polish_iso8859_2_hunspell());
+        assert!(spell.is_dictionary_loaded("pl"));
+        assert_eq!(spell.release_memory(), 0);
+        assert!(spell.is_dictionary_loaded("pl"));
     }
 }
