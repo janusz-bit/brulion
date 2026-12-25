@@ -29,8 +29,8 @@ const hasGone = (from: PointerAt, to: PointerAt) =>
 export class GesturePointer {
   private current: Press | null = null;
   private isAtRest = true;
-  /** The touch that gave way to the one at the canvas. */
-  private gaveWay: Press | null = null;
+  /** The touches that gave way to the one at the canvas, and are still down. */
+  private resting: Press[] = [];
 
   get isOn(): boolean {
     return this.current !== null;
@@ -43,7 +43,7 @@ export class GesturePointer {
   /**
    * `at` begins a gesture. Answers false, and changes nothing, while another one is at it. A touch
    * gives way to a pen, and to another touch as long as it rests: the thumb that holds the phone, or
-   * a palm. Of two that rest the first to go somewhere has the gesture (`again`). `abandon` undoes
+   * a palm. Of those that rest the first to go somewhere has the gesture (`again`). `abandon` undoes
    * what the one before did, also of a pointer whose end was not heard: it is down again.
    */
   begin(at: PointerAt, abandon: () => void, again: () => void): boolean {
@@ -51,7 +51,8 @@ export class GesturePointer {
     const givesWay = this.isTouch && (at.pointerType === 'pen' || this.isAtRest);
     if (isAnother && !givesWay) return false;
     if (this.isOn) abandon();
-    this.gaveWay = isAnother && at.pointerType === 'touch' ? this.current : null;
+    if (!isAnother || at.pointerType !== 'touch') this.resting = [];
+    else if (this.current) this.resting.push(this.current);
     this.current = { at, again };
     this.isAtRest = true;
     return true;
@@ -59,9 +60,13 @@ export class GesturePointer {
 
   /** `pointer` has moved. Answers false when the gesture is another one's. */
   follow(pointer: PointerAt): boolean {
-    const { gaveWay } = this;
-    const isItsMove = gaveWay && gaveWay.at.pointerId === pointer.pointerId;
-    if (isItsMove && this.isAtRest && hasGone(gaveWay.at, pointer)) gaveWay.again();
+    const rested = this.resting.find(({ at }) => at.pointerId === pointer.pointerId);
+    if (rested && (!this.isOn || this.isAtRest) && hasGone(rested.at, pointer)) {
+      const others = this.resting.filter((press) => press !== rested);
+      if (this.current) others.push(this.current);
+      rested.again();
+      this.resting = others;
+    }
     if (this.isOther(pointer)) return false;
     if (this.current && hasGone(this.current.at, pointer)) this.isAtRest = false;
     return true;
@@ -71,11 +76,19 @@ export class GesturePointer {
     return this.current !== null && this.current.at.pointerId !== pointerId;
   }
 
-  /** Lets go of the pointer, whichever it is. Answers whether there was a gesture. */
-  drop(): boolean {
+  /** A pointer that is not the gesture's is up, or was taken back. */
+  forget({ pointerId }: Pointer): void {
+    this.resting = this.resting.filter(({ at }) => at.pointerId !== pointerId);
+  }
+
+  /**
+   * Lets go of the pointer, whichever it is. Answers whether there was a gesture. `isPalm`: it was
+   * none of the user's, and the touches that gave way to it may still go somewhere.
+   */
+  drop(isPalm = false): boolean {
     const wasOn = this.isOn;
     this.current = null;
-    this.gaveWay = null;
+    if (!isPalm) this.resting = [];
     return wasOn;
   }
 }
@@ -116,14 +129,19 @@ export function useGesture(
       if (wasOn) finishNow.current(how);
       return wasOn;
     };
+    /** Whether `gone` is the gesture's; another one is forgotten. */
+    const isIts = (gone: Pointer) => {
+      const isIts = pointer.isOn && !pointer.isOther(gone);
+      if (!isIts) pointer.forget(gone);
+      return isIts;
+    };
     return {
-      lifted: (gone: Pointer) => void (pointer.isOther(gone) || end('lifted')),
-      lost: (gone: Pointer) => void (pointer.isOther(gone) || end()),
+      lifted: (gone: Pointer) => void (isIts(gone) && end('lifted')),
+      lost: (gone: Pointer) => void (isIts(gone) && end()),
       cancelled: (gone: Pointer) => {
-        if (pointer.isOther(gone)) return;
-        const { isTouch } = pointer;
-        if (!isTouch) end();
-        else if (pointer.drop()) abandonNow.current();
+        if (!isIts(gone)) return;
+        if (!pointer.isTouch) end();
+        else if (pointer.drop(true)) abandonNow.current();
       },
       end: () => end(),
     };

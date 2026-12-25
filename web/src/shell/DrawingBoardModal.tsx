@@ -1888,6 +1888,8 @@ export function DrawingBoardModal() {
     const onBoard = beginGesture(e, () => startScaleHandle(dir, e));
     const selected = onBoard && selectedBoundsIn(onBoard);
     if (!selected) return;
+    // (A palm that came down meanwhile let go of the selection.)
+    setSelectedIds(selectedIds);
     const pt = toCanvasPoint(e);
     transformRef.current = {
       kind: 'scale',
@@ -1905,6 +1907,8 @@ export function DrawingBoardModal() {
     const onBoard = beginGesture(e, () => startRotateHandle(e));
     const selected = onBoard && selectedBoundsIn(onBoard);
     if (!selected) return;
+    // (A palm that came down meanwhile let go of the selection.)
+    setSelectedIds(selectedIds);
     const pt = toCanvasPoint(e);
     const center = {
       x: selected.x + selected.width / 2,

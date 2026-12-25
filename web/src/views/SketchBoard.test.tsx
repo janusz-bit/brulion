@@ -322,6 +322,27 @@ describe('a sketch after "Clear"', () => {
     expect(sent[3]).toMatchObject({ path: 'assets/Łąka.svg', expectedHash: expect.any(String) });
   });
 
+  it('has the paper it was drawn on again', async () => {
+    render(<DrawingBoard />);
+    drag('rect', [80, 10], [140, 60]);
+    await save();
+    clear();
+    fireEvent.click(screen.getByTestId('drawing-paper-btn'));
+    fireEvent.click(screen.getByTestId('drawing-paper-grid'));
+    drag('line', [10, 20], [140, 50]);
+    await save();
+    fireEvent.click(screen.getByText('Undo'));
+    fireEvent.click(screen.getByText('Undo'));
+    expect(asked()).toEqual([]);
+    drag('line', [10, 20], [140, 50]);
+    await save();
+    expect(sent.map(({ path, paperPattern }) => [path === sent[0]!.path, paperPattern])).toEqual([
+      [true, 'blank'],
+      [false, 'grid'],
+      [true, 'blank'],
+    ]);
+  });
+
   it('knows its file when the one before was dropped from a long history', async () => {
     render(<DrawingBoard />);
     drag('rect', [80, 10], [140, 60]);

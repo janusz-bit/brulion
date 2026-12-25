@@ -51,9 +51,9 @@ import { keepGestureInDraft, type BoardWork } from '@/shell/gestureDraft';
 import {
   clearedStep,
   dropFirstStep,
-  setSketchFile,
   shownSketch,
   sketchOfStep,
+  sketchWasSaved,
   startSketches,
   turnToSketch,
 } from '@/shell/sketches';
@@ -235,11 +235,35 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
     const sketch = sketchOfStep(draftId, history, historyIdx);
     if (sketch === shownSketch(draftId)) return;
     const target = { filePath: savePath, format: saveFormat };
-    const its = turnToSketch(draftId, sketch, { savedFile, baseline, target });
+    const its = turnToSketch(draftId, sketch, {
+      savedFile,
+      baseline,
+      target,
+      paper,
+      paperSpacing,
+      backdrop,
+    });
     setSavedFile(its?.savedFile ?? null);
     setBaseline(its?.baseline ?? sketchBaseline([], 'blank', DEFAULT_PAPER_SPACING, null));
     setTarget(its?.target ?? { filePath: sketchPath(saveFormat, '', null), format: saveFormat });
-  }, [draftId, history, historyIdx, savedFile, baseline, savePath, saveFormat]);
+    // (The next one begins on the paper of the one before.)
+    if (its) {
+      setPaper(its.paper);
+      setPaperSpacing(its.paperSpacing);
+      setBackdrop(its.backdrop);
+    }
+  }, [
+    draftId,
+    history,
+    historyIdx,
+    savedFile,
+    baseline,
+    savePath,
+    saveFormat,
+    paper,
+    paperSpacing,
+    backdrop,
+  ]);
 
   const rectOriginRef = useRef<DrawingPointDto | null>(null);
   // The point of the sketch that the hand holds.
@@ -744,7 +768,7 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
     if (end && 'saved' in end && !isShown) {
       // Another sketch is on the board, and in the draft, by now. This one may come back.
       const { saved } = end;
-      setSketchFile(sketch, {
+      sketchWasSaved(sketch, {
         savedFile: { path: saved.diskPath, hash: saved.diskHash },
         baseline: saved.baseline,
         target: targetAfterSave(saved.target, saved),

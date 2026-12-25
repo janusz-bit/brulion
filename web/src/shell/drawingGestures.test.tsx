@@ -255,6 +255,26 @@ describe.each(BOARDS)('A gesture on the %s', (which) => {
     ]);
   });
 
+  it.each(['is taken back by the system', 'has two places', 'has two places and is lifted'])(
+    'is of the finger that was first, though the palm after it %s',
+    async (how) => {
+      await open(which);
+      const finger: Pointer = { id: 6, type: 'touch' };
+      tool('rect');
+      pointer('pointerdown', [10, 10], finger);
+      pointer('pointerdown', [400, 400], PALM);
+      if (how === 'is taken back by the system') pointer('pointercancel', [400, 400], PALM);
+      else pointer('pointerdown', [450, 400], { id: 7, type: 'touch' });
+      if (how === 'has two places and is lifted') pointer('pointerup', [400, 400], PALM);
+      pointer('pointermove', [30, 30], finger);
+      pointer('pointermove', [60, 40], finger);
+      pointer('pointerup', [60, 40], finger);
+      pointer('pointermove', [480, 440], { id: 7, type: 'touch' });
+      pointer('pointerup', [480, 440], { id: 7, type: 'touch' });
+      expect(drawn().map((el) => el.getAttribute('width'))).toEqual(['50']);
+    },
+  );
+
   it('that selects with a tap presses no button of the bar that comes up under it', async () => {
     await open(which);
     tool('rect');
@@ -529,6 +549,19 @@ describe('A gesture on the drawing board', () => {
     await settle();
     expect(useAppStore.getState().drawingBoardOpen).toBe(false);
     expect(unsavedDrafts()).toHaveLength(0);
+  });
+
+  it('at a handle keeps the selection, though a palm came down before it went anywhere', async () => {
+    await open('drawing board', [rect('a', 100)]);
+    tool('select');
+    drag([110, 110], [110, 110]);
+    const finger: Pointer = { id: 6, type: 'touch' };
+    pointer('pointerdown', [184, 144], finger, screen.getByTestId('drawing-handle-se'));
+    pointer('pointerdown', [400, 400], PALM);
+    pointer('pointermove', [204, 144], finger);
+    pointer('pointerup', [204, 144], finger);
+    expect(drawn()[0]).toHaveAttribute('width', '100');
+    expect(screen.getByTestId('drawing-selection-bar')).toBeInTheDocument();
   });
 
   it('of the pen at a handle begins without what the palm moved', async () => {

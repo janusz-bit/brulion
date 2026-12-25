@@ -21,6 +21,12 @@ const MOST_INSIDE: usize = 3;
 /// How often the parts of a filter may be made: each goes into those that name it.
 const MOST_FILTERED: u64 = 1_000;
 
+/// A shape that is drawn with a filter, or in dashes, is the work of so many plain ones.
+const FILTERED: u64 = 500;
+const DASHED: u64 = 200;
+/// The layers of the noise that a filter makes.
+const MOST_OCTAVES: f64 = 16.0;
+
 const SVG_URL: &str = "data:image/svg+xml;base64,";
 
 /// Whether the picture `url` (a data URL as [`crate::svgwrite::safe_image_data_url`] lets through)
@@ -55,6 +61,8 @@ enum Times {
     Shapes,
     /// At each point of those shapes: a marker.
     Points,
+    /// Once, as a filter, which is more work than its parts.
+    Filter,
 }
 
 /// What a declaration or an attribute names, and how often it is drawn.
@@ -66,6 +74,8 @@ struct Reference {
     /// Its place in `targets`.
     target: usize,
     times: Times,
+    /// How often it is named in one place (`mask:url(#a),url(#a)`).
+    count: u64,
 }
 
 struct Picture {
@@ -76,11 +86,13 @@ struct Picture {
     targets: Vec<Vec<usize>>,
     /// Ordered by `at`.
     references: Vec<Reference>,
-    /// Of the elements before each one: the points of their paths, the `<use>`s, and what the
-    /// pictures in them come to.
+    /// Of the elements before each one: the points of their paths, the `<use>`s, what the pictures in
+    /// them come to, and more.
     points: Vec<u64>,
     uses: Vec<u64>,
     pictures: Vec<u64>,
+    /// The work of each, beyond that of a plain shape.
+    work: Vec<u64>,
 }
 
 struct Count<'a> {
@@ -110,12 +122,14 @@ impl Count<'_> {
                     None => {
                         let end = picture.ends[target];
                         // (A circle never ends, and is too deep.)
-                        let cost = (end - target) as u64 + self.added(target, end, depth + 1)?;
+                        let cost = (end - target) as u64
+                            + (picture.work[end] - picture.work[target])
+                            + self.added(target, end, depth + 1)?;
                         self.known.insert(target, cost);
                         cost
                     }
                 };
-                let times = picture.times(reference)?;
+                let times = picture.times(reference)?.saturating_mul(reference.count);
                 sum = sum.saturating_add(cost.saturating_mul(times));
             }
             if sum > MOST_REPEATED {
@@ -129,8 +143,10 @@ impl Count<'_> {
 impl Picture {
     fn times(&self, reference: &Reference) -> Option<u64> {
         let (from, to) = (reference.at, self.ends[reference.at]);
-        if reference.times == Times::Once {
-            return Some(1);
+        match reference.times {
+            Times::Once => return Some(1),
+            Times::Filter => return Some(FILTERED),
+            _ => {}
         }
         // (What a `<use>` shows takes it over as well.)
         if self.uses[to] > self.uses[from] {
@@ -153,6 +169,7 @@ struct Reading {
     points: Vec<u64>,
     uses: Vec<u64>,
     pictures: Vec<u64>,
+    work: Vec<u64>,
     named: Vec<(usize, Named)>,
     classes: Vec<(usize, String)>,
     sheet: Sheet,
@@ -161,7 +178,9 @@ struct Reading {
 /// The rules of the style sheets that name an element.
 #[derive(Default)]
 struct Sheet {
-    by_class: HashMap<String, Vec<Rc<HashSet<Named>>>>,
+    by_class: HashMap<String, Vec<Rc<Vec<Named>>>>,
+    /// One of them draws in dashes: whom it is for is not looked at.
+    has_dashes: bool,
     /// Of rules for whatever elements else.
     others: HashSet<String>,
 }
@@ -174,6 +193,7 @@ fn read(svg: &[u8], inside: usize) -> Option<Picture> {
         points: vec![0],
         uses: vec![0],
         pictures: vec![0],
+        work: vec![0],
         ..Reading::default()
     };
     let mut open: Vec<(usize, String)> = Vec::new();
@@ -261,7 +281,7 @@ impl Reading {
         if !is_followed {
             return None;
         }
-        let (mut points, mut pictures) = (0, 0);
+        let (mut points, mut pictures, mut work) = (0, 0, 0);
         for (whole, value) in attributes {
             let attribute = local(whole);
             match attribute.as_str() {
@@ -279,8 +299,12 @@ impl Reading {
                     Address::Elsewhere => {}
                 },
                 "srcset" | "background" | "poster" => return None,
+                "stroke-dasharray" => work = DASHED,
                 "style" => {
                     let style = tokens(value)?;
+                    if style.to_ascii_lowercase().contains("dasharray") {
+                        work = DASHED;
+                    }
                     for declaration in style.split(';') {
                         let found = declared(declaration)?;
                         self.named
@@ -304,6 +328,7 @@ impl Reading {
         self.uses.push(self.uses[at] + u64::from(name == "use"));
         self.pictures
             .push(self.pictures[at].saturating_add(pictures));
+        self.work.push(self.work[at] + work);
         Some(())
     }
 
@@ -313,8 +338,13 @@ impl Reading {
             is_plain,
             ends,
             sheet,
+            mut work,
             ..
         } = self;
+        if sheet.has_dashes {
+            let each = |(at, work): (usize, u64)| work + at as u64 * DASHED / 10;
+            work = work.into_iter().enumerate().map(each).collect();
+        }
         let is_drawn = |at: &usize| !is_plain[*at];
         // A rule for whatever elements may be for every one, also inside what it names.
         let is_for_all = |id: &String| ids.get(id).is_some_and(|those| those.iter().any(is_drawn));
@@ -339,29 +369,34 @@ impl Reading {
                     at: *at,
                     target,
                     times,
+                    count: 1,
                 });
             }
         }
-        // (A rule names what it names once, however many elements it is for.)
-        let mut by_class: HashMap<&str, HashSet<(usize, Times)>> = HashMap::new();
+        // What the rules for each class name, and how often: that is looked up once, however many
+        // elements the class has.
+        let mut by_class: HashMap<&str, HashMap<(usize, Times), u64>> = HashMap::new();
         let mut steps = 0u64;
         for (class, rules) in &sheet.by_class {
-            let mut found = HashSet::new();
+            let mut found = HashMap::new();
             for rule in rules {
                 steps += rule.len() as u64;
                 if steps > MOST_STEPS {
                     return None;
                 }
-                found.extend(rule.iter().filter_map(place));
+                for named in rule.iter().filter_map(place) {
+                    *found.entry(named).or_default() += 1;
+                }
             }
             by_class.insert(class, found);
         }
         for (at, class) in &self.classes {
-            for &(target, times) in by_class.get(class.as_str()).into_iter().flatten() {
+            for (&(target, times), &count) in by_class.get(class.as_str()).into_iter().flatten() {
                 references.push(Reference {
                     at: *at,
                     target,
                     times,
+                    count,
                 });
                 steps += 1;
                 if steps > MOST_STEPS {
@@ -377,6 +412,7 @@ impl Reading {
             points: self.points,
             uses: self.uses,
             pictures: self.pictures,
+            work,
         })
     }
 }
@@ -431,7 +467,7 @@ fn is_plain_name(name: &str) -> bool {
     !name.is_empty()
         && name
             .chars()
-            .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.' | ':'))
+            .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.' | ':' | '=' | '+' | '/'))
 }
 
 /// CSS without its comments, and with each string as an empty one, but for the address in a `url()`,
@@ -513,18 +549,32 @@ fn named_by(property: &str, value: &str) -> Option<Vec<Named>> {
         "marker" | "marker-mid" => Times::Points,
         // (At its first point and at its last.)
         "marker-start" | "marker-end" | "fill" | "stroke" => Times::Shapes,
+        "filter" => Times::Filter,
         _ => Times::Once,
     };
     let mut found = Vec::new();
     let small = value.to_ascii_lowercase();
-    for (at, _) in small.match_indices("url(") {
-        let inside = &value[at + 4..];
-        let inside = inside[..inside.find(')')?].trim();
-        let is_font = |url: &str| {
-            url.starts_with("data:font/")
-                || url.starts_with("data:application/") && url.contains("font")
-        };
-        if is_font(inside) {
+    // What the element around it has, which is not looked up.
+    let takes_over = matches!(property, "mask" | "filter" | "clip-path" | "all")
+        || property.starts_with("-webkit-mask")
+        || property.starts_with("mask-");
+    if takes_over
+        && ["inherit", "revert", "var("]
+            .iter()
+            .any(|word| small.contains(word))
+    {
+        return None;
+    }
+    let mut from = 0;
+    while let Some(at) = small[from..].find("url(") {
+        let begin = from + at + 4;
+        let end = begin + value[begin..].find(')')?;
+        from = end;
+        let inside = value[begin..end].trim();
+        let is_font = inside.starts_with("data:font/")
+            || (inside.starts_with("data:application/")
+                && inside.chars().take(60).collect::<String>().contains("font"));
+        if is_font {
             continue;
         }
         match address(inside)? {
@@ -541,14 +591,15 @@ fn named_by(property: &str, value: &str) -> Option<Vec<Named>> {
 impl Sheet {
     fn read(&mut self, css: &str) -> Option<()> {
         let css = tokens(css)?;
+        self.has_dashes |= css.to_ascii_lowercase().contains("dasharray");
         // The blocks that are open, each with its selector and what its declarations name.
-        let mut open: Vec<(&str, HashSet<Named>)> = Vec::new();
+        let mut open: Vec<(&str, Vec<Named>)> = Vec::new();
         let mut from = 0;
         for (at, mark) in css.match_indices(['{', '}', ';']) {
             let text = css[from..at].trim();
             from = at + 1;
             if mark == "{" {
-                open.push((text, HashSet::new()));
+                open.push((text, Vec::new()));
                 continue;
             }
             self.declaration(open.last_mut(), text)?;
@@ -565,11 +616,7 @@ impl Sheet {
         Some(())
     }
 
-    fn declaration(
-        &mut self,
-        block: Option<&mut (&str, HashSet<Named>)>,
-        text: &str,
-    ) -> Option<()> {
+    fn declaration(&mut self, block: Option<&mut (&str, Vec<Named>)>, text: &str) -> Option<()> {
         if text.starts_with('@') {
             // (`@import` from the net is not asked for.)
             return named_by("", text)?.is_empty().then_some(());
@@ -582,13 +629,13 @@ impl Sheet {
         Some(())
     }
 
-    fn rule(&mut self, selector: &str, found: HashSet<Named>, is_alone: bool) {
+    fn rule(&mut self, selector: &str, found: Vec<Named>, is_alone: bool) {
         if found.is_empty() {
             return;
         }
         let class_of = |part: &str| {
             let class = part.trim().strip_prefix('.')?;
-            let is_simple = is_plain_name(class) && !class.contains(['.', ':']);
+            let is_simple = is_plain_name(class) && !class.contains(['.', ':', '=', '+', '/']);
             is_simple.then(|| class.to_owned())
         };
         let classes: Option<HashSet<String>> = selector.split(',').map(class_of).collect();
@@ -624,6 +671,10 @@ impl Filter {
             Some(result) => filter.results.get(result).copied().unwrap_or(1),
             None => filter.last,
         };
+        let octaves = of("numOctaves").map_or(Some(1.0), |n| n.parse::<f64>().ok())?;
+        if octaves > MOST_OCTAVES {
+            return None;
+        }
         if name == "femergenode" {
             let more = taken(self, "in");
             self.last = self.last.saturating_add(more);
@@ -688,6 +739,50 @@ mod tests {
         }
     }
 
+    #[test]
+    fn what_is_much_work_is_no_plain_shape() {
+        // The same mask in many layers.
+        let css: String = (0..=6)
+            .map(|to| {
+                format!(
+                    ".c{to}{{mask:{}}}",
+                    vec![format!("url(#a{to})"); 10].join(",")
+                )
+            })
+            .collect();
+        let layers: String = (1..=6)
+            .map(|to| format!("<mask id=\"a{to}\"><b class=\"c{}\"/></mask>", to - 1))
+            .collect();
+        assert!(!is_shown(&format!(
+            "<style>{css}</style><b id=\"a0\"/>{layers}<b class=\"c6\"/>"
+        )));
+        let line = |more: &str| format!("<path id=\"p\" d=\"M0 0h9999\" {more}/>");
+        let uses = "<use href=\"#p\"/>".repeat(1000);
+        assert!(is_shown(&format!("{}{uses}", line(""))));
+        assert!(!is_shown(&format!(
+            "{}{uses}",
+            line("stroke-dasharray=\".11\"")
+        )));
+        assert!(!is_shown(&format!(
+            "{}{uses}",
+            line("style=\"stroke-dasharray:.11\"")
+        )));
+        assert!(!is_shown(&format!(
+            "<style>#p{{stroke-dasharray:.11}}</style>{}{}",
+            line(""),
+            uses.repeat(10)
+        )));
+        let blur = "<filter id=\"f\"><feGaussianBlur stdDeviation=\"2\"/></filter>";
+        assert!(!is_shown(&format!(
+            "{blur}{}{uses}",
+            line("filter=\"url(#f)\"")
+        )));
+        assert!(is_shown(&format!(
+            "{blur}{}",
+            "<rect filter=\"url(#f)\"/>".repeat(60)
+        )));
+    }
+
     /// Whatever may name an element in a way that is not followed: a browser stands still with most of
     /// them, nested.
     #[test]
@@ -712,6 +807,11 @@ mod tests {
             "<style>@import url(data:text/css;base64,AA);</style>",
             "<style>@import \"data:text/css;base64,AA\";</style>",
             "<style>.a{mask:url(#a</style>",
+            "<g mask=\"inherit\"/>",
+            "<g style=\"filter:INHERIT\"/>",
+            "<style>.a{all:inherit}</style>",
+            "<rect mask=\"url(#a/*x*/b)\"/>",
+            "<filter><feTurbulence numOctaves=\"200\"/></filter>",
             "<?xml-stylesheet href=\"data:text/css,\"?><b/>",
         ] {
             assert!(!is_shown(body), "{body}");
@@ -864,8 +964,9 @@ mod tests {
              <clipPath id=\"k\"><use xlink:href=\"#p\" style=\"overflow:visible;\"/></clipPath>{}",
             "<g class=\"st1\"><path class=\"st0\"/></g>".repeat(500)
         )));
-        // Mermaid, draw.io and Excalidraw.
+        // Mermaid, draw.io, Excalidraw and R.
         for body in [
+            "<clipPath id='cpMC4wMHw3+/A=='><rect/></clipPath><g clip-path='url(#cpMC4wMHw3+/A==)'/>",
             "<style>#root{font-family:\"trebuchet ms\",arial;fill:#333;}#root .edge{stroke-width:1px;}\
              @keyframes dash{to{stroke-dashoffset:0;}}#root :root{--font:\"trebuchet ms\";}</style>\
              <marker id=\"root_pointEnd\"><path d=\"M 0 0 L 10 5\"/></marker>\
@@ -903,6 +1004,12 @@ mod tests {
         let rules = "rect{fill:url(#g)}".repeat(50_000);
         let stops = "<stop id=\"g\"/>".repeat(50_000);
         assert!(is_shown(&format!("<style>{rules}</style>{stops}")));
+        for fonts in [
+            "url(data:font/".repeat(140_000),
+            format!("{}font)", "url(data:application/".repeat(90_000)),
+        ] {
+            is_shown(&format!("<style>.a{{src:{fonts})}}</style>"));
+        }
         assert!(began.elapsed().as_secs() < 40, "{:?}", began.elapsed());
     }
 }

@@ -5,13 +5,17 @@
  */
 import type { DrawingElementDto } from '@/rpc';
 import type { DrawingFileVersion, DrawingFormat } from './drawingFile';
+import type { InkBackdrop, InkPaper } from '@/views/m10a/ink/InkControls';
 import type { DrawingBaselineSnapshot } from './sessionDrafts';
 
-/** What a sketch is saved to, and what it is compared with. */
+/** What a sketch is on and is saved to, and what it is compared with. */
 export interface SketchFile {
   savedFile: DrawingFileVersion | null;
   baseline: DrawingBaselineSnapshot;
   target: { filePath: string; format: DrawingFormat };
+  paper: InkPaper;
+  paperSpacing: number;
+  backdrop: InkBackdrop | null;
 }
 
 let last = 0;
@@ -73,6 +77,10 @@ export function turnToSketch(draftId: string, sketch: number, file: SketchFile):
 }
 
 /** A save of a sketch that is not on the board has ended. */
-export function setSketchFile(sketch: number, file: SketchFile): void {
-  files.set(sketch, file);
+export function sketchWasSaved(
+  sketch: number,
+  saved: Pick<SketchFile, 'savedFile' | 'baseline' | 'target'>,
+): void {
+  const file = files.get(sketch);
+  if (file) files.set(sketch, { ...file, ...saved });
 }
