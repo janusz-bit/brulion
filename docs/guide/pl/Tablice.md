@@ -25,7 +25,7 @@ Tablica to plik `.canvas` w otwartym formacie **JSON Canvas** — tym samym, kt�
 
 ## Poruszanie się
 - **Przesuwanie tablicy**: przytrzymaj `Spację` i przeciągnij albo przeciągnij środkowym przyciskiem myszy. Na ekranie dotykowym przeciągnij jednym palcem.
-- **Powiększ** i **Pomniejsz** są na pasku narzędzi, a **Dopasuj** pokazuje całą tablicę.
+- **Powiększ** i **Pomniejsz** są na pasku narzędzi, a **Dopasuj** pokazuje całą tablicę, o ile mieści się przy 35%.
 - Na telefonie **Narzędzia** na pasku pokazują przyciski cofania, siatki, eksportu i powiększenia.
 
 ## Zaznaczanie i edycja
@@ -34,7 +34,7 @@ Tablica to plik `.canvas` w otwartym formacie **JSON Canvas** — tym samym, kt�
 - Kliknij dwukrotnie kartę tekstową albo grupę, żeby zmienić jej tekst; `Esc` albo kliknięcie obok kończy edycję.
 - Gdy zaznaczona jest jedna karta, na pasku narzędzi są **Połącz**, kolory i **Usuń kartę**. Gdy zaznaczona jest linia, są pole etykiety, kolory i **Usuń**.
 - Gdy zaznaczonych jest kilka kart, pasek na tablicy wyrównuje je, rozmieszcza równo, koloruje, duplikuje albo usuwa.
-- **Cofnij** i **Ponów** (`Ctrl+Z`, `Ctrl+Shift+Z`) działają dla każdej zmiany. `Ctrl+D` duplikuje zaznaczone karty, a `Del` je usuwa.
+- **Cofnij** i **Ponów** (`Ctrl+Z`, `Ctrl+Shift+Z`) działają dla każdej zmiany oprócz etykiety i koloru linii. `Ctrl+D` duplikuje zaznaczone karty, a `Del` je usuwa.
 - Strzałki przesuwają zaznaczone karty o jeden punkt, z `Shift` o dziesięć, a przy włączonej siatce o jej krok; `Esc` czyści zaznaczenie.
 
 ## Linki, wyszukiwanie i zmiana nazw
@@ -46,7 +46,7 @@ Tablica to plik `.canvas` w otwartym formacie **JSON Canvas** — tym samym, kt�
 
 ## Zapis, synchronizacja i eksport
 - Tablica zapisuje się sama chwilę po każdej zmianie. Gdy inne urządzenie albo Obsidian zmieni ją, kiedy jest otwarta, obie wersje łączą się karta po karcie. Jeśli jej plik jest uszkodzony albo zsynchronizowany tylko w części, zostaje taki, jaki jest: Brulion mówi o tym, zatrzymuje Twoje zmiany i zapisuje je, gdy plik da się znowu odczytać.
-- Gdy ta sama tablica zmieniła się na dwóch urządzeniach, synchronizacja scala ją karta po karcie (karta przesunięta na jednym i poprawiona na drugim zachowuje obie zmiany). Gdy to niemożliwe, wybierz w oknie **Konflikty synchronizacji**, którą wersję zachować, albo zachowaj obie.
+- Gdy ta sama tablica zmieniła się na dwóch urządzeniach, synchronizacja scala ją karta po karcie (karta przesunięta na jednym i poprawiona na drugim zachowuje obie zmiany). Gdy to niemożliwe, wybierz w oknie **Konflikty synchronizacji**, którą wersję zachować. **Zachowaj obie** łączy karty obu na jednej tablicy; gdy jeden z plików jest uszkodzony, można zachować tylko jedną wersję.
 - **Eksportuj** na pasku narzędzi → **Eksportuj PNG** albo **Eksportuj SVG** pobiera obraz całej tablicy albo **Tylko zaznaczone karty**.
 
 > [!example] Spróbuj

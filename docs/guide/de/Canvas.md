@@ -25,7 +25,7 @@ Ein Canvas ist eine `.canvas`-Datei im offenen Format **JSON Canvas** — demsel
 
 ## Navigieren
 - **Das Canvas verschieben**: Halte die Leertaste (`Space`) gedrückt und ziehe, oder ziehe mit der mittleren Maustaste. Auf einem Touchscreen ziehst du mit einem Finger.
-- **Vergrößern** und **Verkleinern** sind in der Werkzeugleiste, und **Einpassen** zeigt das ganze Canvas.
+- **Vergrößern** und **Verkleinern** sind in der Werkzeugleiste, und **Einpassen** zeigt das ganze Canvas, soweit es bei 35 % Platz hat.
 - Auf einem Telefon zeigt **Werkzeuge** in der Werkzeugleiste die Schaltflächen für Rückgängig, Raster, Export und Zoom.
 
 ## Auswählen und bearbeiten
@@ -34,7 +34,7 @@ Ein Canvas ist eine `.canvas`-Datei im offenen Format **JSON Canvas** — demsel
 - Doppelklicke auf eine Textkarte oder eine Gruppe, um ihren Text zu bearbeiten; `Esc` oder ein Klick daneben beendet die Bearbeitung.
 - Ist eine Karte ausgewählt, hat die Werkzeugleiste **Verbinden**, Farben und **Karte löschen**. Ist eine Linie ausgewählt, hat sie ein Feld für die Beschriftung, Farben und **Löschen**.
 - Sind mehrere Karten ausgewählt, kannst du sie mit einer Leiste auf dem Canvas ausrichten, gleichmäßig verteilen, färben, duplizieren oder löschen.
-- **Rückgängig** und **Wiederholen** (`Ctrl+Z`, `Ctrl+Shift+Z`) gelten für jede Änderung. `Ctrl+D` dupliziert die ausgewählten Karten, `Del` löscht sie.
+- **Rückgängig** und **Wiederholen** (`Ctrl+Z`, `Ctrl+Shift+Z`) gelten für jede Änderung außer der Beschriftung und der Farbe einer Linie. `Ctrl+D` dupliziert die ausgewählten Karten, `Del` löscht sie.
 - Die Pfeiltasten verschieben die ausgewählten Karten um einen Punkt, mit `Shift` um zehn und bei eingeschaltetem Raster um einen Rasterschritt; `Esc` hebt die Auswahl auf.
 
 ## Links, Suche und Umbenennen
@@ -46,7 +46,7 @@ Ein Canvas ist eine `.canvas`-Datei im offenen Format **JSON Canvas** — demsel
 
 ## Speichern, Synchronisierung und Export
 - Ein Canvas speichert sich kurz nach jeder Änderung von selbst. Ändert ein anderes Gerät oder Obsidian es, während du es offen hast, werden beide Versionen Karte für Karte zusammengeführt. Ist seine Datei beschädigt oder erst teilweise synchronisiert, bleibt sie, wie sie ist: Brulion sagt es, behält deine Änderungen und speichert sie, sobald die Datei wieder lesbar ist.
-- Hat sich dasselbe Canvas auf zwei Geräten geändert, führt die Synchronisierung es Karte für Karte zusammen (eine Karte, die auf dem einen Gerät verschoben und auf dem anderen bearbeitet wurde, behält beide Änderungen). Wenn das nicht geht, wählst du unter **Synchronisationskonflikte**, welche Version du behältst, oder behältst beide.
+- Hat sich dasselbe Canvas auf zwei Geräten geändert, führt die Synchronisierung es Karte für Karte zusammen (eine Karte, die auf dem einen Gerät verschoben und auf dem anderen bearbeitet wurde, behält beide Änderungen). Wenn das nicht geht, wählst du unter **Synchronisationskonflikte**, welche Version du behältst. **Beide behalten** legt die Karten beider auf ein Canvas; ist eine der Dateien beschädigt, lässt sich nur eine Version behalten.
 - **Exportieren** in der Werkzeugleiste → **PNG exportieren** oder **SVG exportieren** lädt ein Bild des ganzen Canvas herunter, oder **Nur ausgewählte Karten**.
 
 > [!example] Ausprobieren
