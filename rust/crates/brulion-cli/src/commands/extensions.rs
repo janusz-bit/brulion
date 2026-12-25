@@ -1298,6 +1298,18 @@ pub(crate) fn extension_run(call: &mut Call<'_>) -> CommandResult {
                     "timer" => {
                         event.insert("label".into(), vtext(""));
                         event.insert("seconds".into(), Variant::Int(0));
+                        event.insert("late".into(), Variant::Bool(false));
+                    }
+                    "route" => {
+                        let view = if page_path.is_empty() {
+                            "journals"
+                        } else {
+                            event.insert("page".into(), vtext(&page_name));
+                            event.insert("path".into(), vtext(&page_path));
+                            "page"
+                        };
+                        event.insert("view".into(), vtext(view));
+                        event.insert("previous".into(), vtext(""));
                     }
                     _ => {}
                 }
