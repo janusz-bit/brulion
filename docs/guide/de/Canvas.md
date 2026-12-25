@@ -52,4 +52,4 @@ Ein Canvas ist eine `.canvas`-Datei im offenen Format **JSON Canvas** — demsel
 - **Mehr** → **Als PNG-Bild exportieren** oder **Als SVG-Bild exportieren** speichert ein Bild des ganzen Canvas daneben. Ein HTML-Export des Notizbuchs zeigt Canvas als Bilder.
 
 > [!example] Ausprobieren
-> Das Beispiel-Notizbuch (*Einstellungen → Über → Beispiel-Notizbuch*) enthält ein Canvas, *Renovierungsplan.canvas* — öffne es aus der Liste in der Ansicht **Canvas** und verschiebe ein paar Karten.
+> Drücke in der Ansicht **Canvas** auf **Neues Board**, doppelklicke auf zwei leere Stellen, um zwei Karten hinzuzufügen, und verschiebe sie.

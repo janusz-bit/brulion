@@ -34,6 +34,8 @@ function shell() {
   let isLocked = false;
   /** Lets the answers go that wait. */
   let held: Array<() => void> | null = null;
+  let heldMethod: RpcMethodName = 'templates.list';
+  let lockingMethod: RpcMethodName | null = null;
   const refuse = () => {
     if (isLocked) throw new RpcCallError('Aplikacja jest zablokowana.', 'locked');
   };
@@ -42,18 +44,23 @@ function shell() {
       if (method === 'lock.status') {
         return { ...(await base.call('lock.status', {})), locked: isLocked } as never;
       }
-      if (method === 'vault.open') {
-        const status = await base.call(method, params);
+      if (method === 'vault.open' || method === 'vault.create') {
         const { path } = params as { path: string };
+        const status = await base.call('vault.open', { path });
         isLocked = path === SEJF;
         send({ type: 'vault.changed', vaultPath: path, reason: 'opened' });
         if (isLocked) send({ type: 'lock.changed', locked: true });
         await new Promise((r) => setTimeout(r, 5));
         return { ...(status as object), path } as never;
       }
+      if (method === lockingMethod) {
+        lockingMethod = null;
+        isLocked = true;
+        send({ type: 'lock.changed', locked: true });
+      }
       refuse();
       const answer = await base.call(method, params);
-      if (held && method === 'templates.list') await new Promise<void>((r) => held!.push(r));
+      if (held && method === heldMethod) await new Promise<void>((r) => held!.push(r));
       answered.push(method);
       return answer;
     },
@@ -74,8 +81,13 @@ function shell() {
       send({ type: 'lock.changed', locked });
       await new Promise((r) => setTimeout(r, 0));
     },
-    hold: () => {
+    hold: (method: RpcMethodName = 'templates.list') => {
       held = [];
+      heldMethod = method;
+    },
+    /** The app locks when it is asked for `method` next. */
+    lockAt: (method: RpcMethodName) => {
+      lockingMethod = method;
     },
     waiting: () => held?.length ?? 0,
     letGo: async () => {
@@ -146,6 +158,48 @@ describe('a notebook that opens locked', () => {
     expect(store().lockStatus.locked).toBe(true);
     await app.lock(false);
     await vi.waitFor(() => expect(store().templates.length).toBeGreaterThan(0));
+  });
+
+  it('shows no macros nor extensions that come after the app locked again', async () => {
+    for (const method of ['macros.list', 'extensions.contributions'] as const) {
+      await store().openVault(SEJF);
+      useAppStore.setState({ userMacros: [], extensionContributions: [] });
+      app.hold(method);
+      await app.lock(false);
+      await vi.waitFor(() => expect(app.waiting()).toBe(1));
+      await app.lock(true);
+      const { userMacros, extensionContributions } = store();
+      await app.letGo();
+      expect(store().userMacros).toBe(userMacros);
+      expect(store().extensionContributions).toBe(extensionContributions);
+      await app.lock(false);
+      await vi.waitFor(() => expect(store().userMacros.length).toBeGreaterThan(0));
+      await vi.waitFor(() => expect(store().templates.length).toBeGreaterThan(0));
+    }
+    expect(unhandled).not.toHaveBeenCalled();
+  });
+
+  it('shows its journal after the PIN when it was to be made in a folder that has one', async () => {
+    await store().navigate({ destination: 'graph' });
+    await store().createVault('Sejf', SEJF);
+    expect(store().lockStatus.locked).toBe(true);
+    expect(store().toasts).toEqual([]);
+    await app.lock(false);
+    await vi.waitFor(() => expect(store().activeDestination).toBe('journal'));
+    await vi.waitFor(() => expect(store().templates.length).toBeGreaterThan(0));
+    expect(unhandled).not.toHaveBeenCalled();
+  });
+
+  it('leaves no refusal unheard when the app locks while its journal is opened', async () => {
+    await store().createVault('Sejf', SEJF);
+    app.hold('extensions.contributions');
+    await app.lock(false);
+    await vi.waitFor(() => expect(app.waiting()).toBe(1));
+    app.lockAt('periodic.list');
+    await app.letGo();
+    expect(store().lockStatus.locked).toBe(true);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(unhandled).not.toHaveBeenCalled();
   });
 
   it('gives nothing to another notebook that was opened meanwhile', async () => {

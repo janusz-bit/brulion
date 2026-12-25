@@ -52,4 +52,4 @@ Tablica to plik `.canvas` w otwartym formacie **JSON Canvas** — tym samym, kt�
 - **Więcej** → **Eksportuj jako obraz PNG** albo **Eksportuj jako obraz SVG** zapisuje obraz całej tablicy obok niej. Eksport notatnika do HTML pokazuje tablice jako obrazy.
 
 > [!example] Spróbuj
-> Przykładowy brulion (*Ustawienia → O aplikacji → Przykładowy brulion*) ma tablicę *Plan remontu.canvas* — otwórz ją z listy w widoku **Tablica** i poprzesuwaj karty.
+> W widoku **Tablica** naciśnij **Nowa tablica**, kliknij dwukrotnie w dwóch pustych miejscach, żeby dodać dwie karty, i poprzesuwaj je.
