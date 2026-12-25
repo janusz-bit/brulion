@@ -2435,7 +2435,7 @@ fn cleanup_list_and_trash() {
     assert_eq!(unread.value("path").to_qstring(), "Plany/Ogród.canvas");
     assert_eq!(unread.value("reason").to_qstring(), "damaged");
     assert_eq!(r.warnings(), ["unread_file"]);
-    assert!(!r.flag("blocked"));
+    assert!(!r.flag("uncertain"));
 
     // Moved: what is listed, and nothing else.
     let trash = ["--allow-destructive", "cleanup", "trash"];
@@ -2467,14 +2467,18 @@ fn cleanup_list_and_trash() {
     assert_eq!(sandbox.run(&dir, &dry).code, 0);
     assert!(exists(&dir, "Sierota.md"));
 
-    // Half of the board: nobody knows the rest. A locked note is counted, never named.
-    write("Plany/Ogród.canvas", &board[..30]);
+    // Half of the board: what its text names is kept, and the rest is told. A locked note is
+    // counted, never named.
+    let half = &board[..board.find(".png").expect("the picture") + 4];
+    write("Plany/Ogród.canvas", half);
     let r = sandbox.run(&dir, &["cleanup", "list"]);
-    assert!(r.flag("blocked") && r.array("items").is_empty());
+    assert_eq!(paths(&r), ["Sierota.md"]);
+    assert!(r.flag("uncertain"));
     write("Plany/Ogród.canvas", board);
     write("Sejf.mdenc", "{\"version\":\"3.0\"}");
     let r = sandbox.run(&dir, &["cleanup", "list"]);
-    assert!(r.flag("blocked") && r.array("items").is_empty());
+    assert_eq!(paths(&r), ["Sierota.md"]);
+    assert!(r.flag("uncertain"));
     assert_eq!(r.warnings(), ["locked_notes"]);
     assert!(!r.describe().contains("Sejf"), "{}", r.describe());
 }

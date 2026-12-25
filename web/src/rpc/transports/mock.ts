@@ -8169,7 +8169,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           unread: [],
           lockedNotes: 0,
           withheld: 0,
-          blocked: false,
+          uncertain: false,
         });
       }
 

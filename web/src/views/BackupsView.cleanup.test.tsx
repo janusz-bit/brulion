@@ -18,7 +18,7 @@ const NOTHING: CleanupScanResult = {
   unread: [],
   lockedNotes: 0,
   withheld: 0,
-  blocked: false,
+  uncertain: false,
 };
 
 const initial = useAppStore.getState();
@@ -68,7 +68,7 @@ describe('the clean-up says what it could not read', () => {
       withheld: 2,
     });
     const note = screen.getByTestId('cleanup-unread');
-    expect(note).toHaveTextContent('2 plików nie udało się odczytać. Na liście nie ma tego, czego mogą używać.');
+    expect(note).toHaveTextContent('2 plików nie udało się odczytać. Na liście nie ma tego, co wymienia ich tekst.');
     expect(within(note).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
       'Folder notatnika · Nie udało się otworzyć',
       'Plany/Ogród.canvas · Uszkodzony albo ze znacznikami konfliktu',
@@ -77,17 +77,36 @@ describe('the clean-up says what it could not read', () => {
     expect(screen.getByTestId('cleanup-items-list')).toHaveTextContent('żółw.png');
   });
 
-  it('does not claim there is nothing while the list is held back', async () => {
-    await show({
+  it('says that listed files may be used where it could not read, and asks once more', async () => {
+    const call = await show({
+      items: [ORPHAN],
       unread: [{ path: 'Plany/Ogród.canvas', reason: 'cutShort', namesUnknown: true }],
       lockedNotes: 2,
-      withheld: 4,
-      blocked: true,
+      uncertain: true,
     });
     const note = screen.getByTestId('cleanup-unread');
     expect(note).toHaveTextContent('2 notatki zawierają zaszyfrowany tekst, który jest zablokowany.');
-    expect(note).toHaveTextContent('lista pozostaje pusta, dopóki nie da się go odczytać');
+    expect(note).toHaveTextContent('Pliki z tej listy mogą być w nim używane.');
     expect(note).toHaveTextContent('Brakuje jego części');
+    expect(screen.getByRole('checkbox')).not.toBeChecked();
+
+    fireEvent.click(screen.getByRole('checkbox'));
+    fireEvent.click(screen.getByTestId('cleanup-trash-selected-btn'));
+    expect(screen.getByTestId('cleanup-trash-confirm')).toHaveTextContent(
+      'Nie wszystko udało się odczytać, więc ten plik może być nadal używany.',
+    );
+    expect(call).not.toHaveBeenCalledWith('cleanup.trash', expect.anything());
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('cleanup-trash-confirm-btn'));
+    });
+    expect(call).toHaveBeenCalledWith('cleanup.trash', { paths: [ORPHAN.path] });
+  });
+
+  it('does not claim there is nothing while some is held back', async () => {
+    await show({
+      unread: [{ path: 'Plany/Ogród.canvas', reason: 'damaged', namesUnknown: false }],
+      withheld: 4,
+    });
     expect(screen.queryByText(/Brak nieużywanych załączników/)).toBeNull();
   });
 

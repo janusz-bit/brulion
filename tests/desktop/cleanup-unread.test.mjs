@@ -43,12 +43,19 @@ test('what a damaged board shows is not offered, and the view names the board', 
   await app.waitFor({ text: BOARD });
   assert.equal(await app.exists(row(PICTURE)), false);
 
-  // Half of the file: nobody knows what the rest names.
-  write(BOARD, board.slice(0, 40));
+  // Half of the file: what is left of its text still counts, the rest is told with the list, and
+  // asked about before a move.
+  write(BOARD, board.slice(0, board.indexOf('.png') + 5));
   await scan(app);
-  await app.waitFor({ ...row(ORPHAN), gone: true });
   await app.waitFor({ text: 'Brakuje jego części' });
+  await app.waitFor(row(ORPHAN));
   assert.equal(await app.exists(row(PICTURE)), false);
+  await app.click(row(ORPHAN));
+  await app.click({ objectName: 'cleanup-trash-selected-btn' });
+  await app.waitFor({ objectName: 'cleanup-trash-confirm-btn' });
+  await app.click({ text: 'Anuluj', type: 'button' });
+  await app.click(row(ORPHAN)); // (not chosen any more)
+  assert.ok(fs.existsSync(path.join(vault, ORPHAN)));
 
   // The whole board: nothing left to say, and the orphan is offered again.
   write(BOARD, board);

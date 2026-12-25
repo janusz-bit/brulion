@@ -33,7 +33,7 @@ fn scan(call: &mut Call<'_>) -> Option<CleanupScan> {
     ))
 }
 
-/// What kept files off the list: `unread`, `lockedNotes`, `withheld` and `blocked`, as in the
+/// What kept files off the list: `unread`, `lockedNotes`, `withheld` and `uncertain`, as in the
 /// app's `cleanup.scan`.
 fn insert_unread(o: &mut Object, scan: &CleanupScan) {
     let unread: Vec<Value> = scan
@@ -50,7 +50,7 @@ fn insert_unread(o: &mut Object, scan: &CleanupScan) {
     o.insert("unread", unread);
     o.insert("lockedNotes", int(scan.locked_notes));
     o.insert("withheld", int(scan.withheld.len()));
-    o.insert("blocked", scan.is_blocked());
+    o.insert("uncertain", scan.is_uncertain());
 }
 
 fn warn_unread(call: &mut Call<'_>, scan: &CleanupScan) {
@@ -58,21 +58,28 @@ fn warn_unread(call: &mut Call<'_>, scan: &CleanupScan) {
         let mut details = Object::new();
         details.insert("path", file.path.as_str());
         details.insert("reason", file.reason.name());
+        details.insert("namesUnknown", file.names_unknown);
         let path = if file.path.is_empty() {
             "."
         } else {
             &file.path
         };
-        call.warn(
-            "unread_file",
-            &tr!(
+        let message = if file.names_unknown {
+            tr!(
                 "brulion::cli",
-                "Cannot read %1 (%2): files it may use are not listed",
+                "Cannot read all of %1 (%2): files listed here may be used there",
                 path,
                 file.reason.name()
-            ),
-            details,
-        );
+            )
+        } else {
+            tr!(
+                "brulion::cli",
+                "Cannot read %1 (%2): what its text names is not listed",
+                path,
+                file.reason.name()
+            )
+        };
+        call.warn("unread_file", &message, details);
     }
     if scan.locked_notes > 0 {
         let mut details = Object::new();
@@ -81,7 +88,7 @@ fn warn_unread(call: &mut Call<'_>, scan: &CleanupScan) {
             "locked_notes",
             &tr!(
                 "brulion::cli",
-                "Notes with encrypted text: %1. What they use is not known here, so nothing is listed; the app reads them while they are unlocked",
+                "Notes with locked encrypted text: %1. Files listed here may be used there; the app reads them while they are unlocked",
                 scan.locked_notes
             ),
             details,
@@ -119,7 +126,7 @@ pub(super) fn cleanup_list(call: &mut Call<'_>) -> CommandResult {
         text.push('\n');
     }
     if items.is_empty() {
-        text = if scan.withheld.is_empty() && !scan.is_blocked() {
+        text = if scan.withheld.is_empty() {
             tr!("brulion::cli", "Nothing to clean up")
         } else {
             tr!(

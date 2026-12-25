@@ -272,6 +272,27 @@ impl FileNames {
         });
     }
 
+    /// The files whose names a JSON text that was cut may hold a piece of, at its end or its start.
+    pub(crate) fn find_at_cuts(&self, text: &str, found: &mut dyn FnMut(usize)) {
+        const LEAST: usize = 3; // characters; fewer fit any name
+        let text = json_unescaped(text);
+        let bounds = ['"', '/', '[', ']', '|', '\n'];
+        let piece = |p: Option<&str>| {
+            p.map(fold_key)
+                .filter(|p| p.trim().chars().count() >= LEAST)
+        };
+        let start = piece(text.split(bounds).next());
+        let end = piece(text.rsplit(bounds).next());
+        let names = self.folded.by_word.values().flatten();
+        for name in names.chain(&self.folded.wordless) {
+            if end.as_ref().is_some_and(|p| name.key.starts_with(p))
+                || start.as_ref().is_some_and(|p| name.key.ends_with(p))
+            {
+                found(name.file);
+            }
+        }
+    }
+
     fn each_spelling(&self, text: &str, written: Written, read: &mut dyn FnMut(&str)) {
         let unescaped;
         let text = match written {

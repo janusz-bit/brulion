@@ -882,8 +882,6 @@ export interface CleanupItemDto {
 export type CleanupItemKind = 'attachment' | 'orphanPage';
 
 export interface CleanupScanResult {
-  /** `items` is empty: a note is locked, or a file is `names_unknown`. */
-  blocked: boolean;
   items: CleanupItemDto[];
   /**
    * How many notes are encrypted, or have an encrypted passage, and are locked. Which ones is
@@ -891,9 +889,11 @@ export interface CleanupScanResult {
    */
   lockedNotes: number;
   totalBytes: number;
+  /** Files of `items` may be used all the same: a note is locked, or a file is `names_unknown`. */
+  uncertain: boolean;
   /** Files that can name others and could not be read: what they may name is not in `items`. */
   unread: CleanupUnreadDto[];
-  /** How many files are left out only because of `unread` and `locked_notes`. */
+  /** How many files are left out only because one of `unread` may name them. */
   withheld: number;
 }
 
@@ -914,7 +914,7 @@ export interface CleanupTrashResult {
 }
 
 export interface CleanupUnreadDto {
-  /** It may name anything: nothing is offered. */
+  /** It may name more than its text at hand does: files of `items` may be used there. */
   namesUnknown: boolean;
   /** "" is the notebook's own folder. */
   path: string;

@@ -414,7 +414,7 @@ pub fn scan_vault_cleanup(
 
 /// `cleanup.scan`'s answer.
 pub fn cleanup_scan_result(scan: CleanupScan) -> CleanupScanResult {
-    let blocked = scan.is_blocked();
+    let uncertain = scan.is_uncertain();
     let items: Vec<CleanupItemDto> = scan
         .items
         .into_iter()
@@ -455,7 +455,7 @@ pub fn cleanup_scan_result(scan: CleanupScan) -> CleanupScanResult {
             .collect(),
         locked_notes: scan.locked_notes,
         withheld: scan.withheld.len(),
-        blocked,
+        uncertain,
     }
 }
 

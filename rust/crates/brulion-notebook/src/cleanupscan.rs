@@ -2,11 +2,12 @@
 //! (`cleanup.*`) and `brulion-cli cleanup` both ask here.
 //!
 //! [`unreferenced_files`] knows what the index has read. This looks at the rest: the files that can
-//! name others and that the index reads no links from. While such a file cannot be read, nothing it
-//! may name is offered. When its whole text is at hand (a canvas with conflict marks, a note that is
-//! not UTF-8), that is what the text names; when a part of it is missing or hidden (a canvas cut in
-//! the middle, a file that does not open, a locked encrypted note), it may name anything, and
-//! nothing is offered.
+//! name others and that the index reads no links from. What the text of such a file names is not
+//! offered, whether the text reads as what it should be or not (a canvas with conflict marks, a
+//! note that is not UTF-8, half a canvas): one file too many kept costs less than one too few. What
+//! cannot be known (the missing half, a file that does not open, a locked encrypted note) holds
+//! nothing back: it is told with the list ([`CleanupScan::is_uncertain`]), so one encrypted note
+//! does not take the whole clean-up away.
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
@@ -70,7 +71,7 @@ pub struct UnreadFile {
     /// A folder that cannot be listed is here, too; "" is the notebook's own.
     pub path: VaultPath,
     pub reason: UnreadReason,
-    /// It may name anything: nothing is offered.
+    /// It may name more than its text at hand does: files that are offered may be used there.
     pub names_unknown: bool,
 }
 
@@ -90,13 +91,13 @@ pub struct CleanupScan {
     /// Notes that are encrypted, or have an encrypted passage, and are locked. They are counted
     /// and not named: what is in them, and that one names a file, is not told.
     pub locked_notes: usize,
-    /// Files not offered only because of `unread` and `locked_notes`, sorted by path.
+    /// Files not offered only because one of `unread` may name them, sorted by path.
     pub withheld: Vec<VaultPath>,
 }
 
 impl CleanupScan {
-    /// Nothing is offered: a file that could not be read may name anything.
-    pub fn is_blocked(&self) -> bool {
+    /// Files that are offered may be used all the same: where, could not be read.
+    pub fn is_uncertain(&self) -> bool {
         self.locked_notes > 0 || self.unread.iter().any(|f| f.names_unknown)
     }
 }
@@ -201,14 +202,13 @@ pub fn scan_cleanup(
         locked_notes,
         ..CleanupScan::default()
     };
-    let blocked = out.is_blocked();
     let unread: HashSet<&str> = out.unread.iter().map(|f| f.path.as_str()).collect();
     for (i, item) in items.iter().enumerate() {
         if named.contains(&i) {
             continue;
         }
         // (Of a note that cannot be read nobody can say what it is.)
-        if blocked || maybe_named.contains(&i) || unread.contains(item.file.path.as_str()) {
+        if maybe_named.contains(&i) || unread.contains(item.file.path.as_str()) {
             out.withheld.push(item.file.path.clone());
         } else {
             out.items.push(item.clone());
@@ -582,6 +582,21 @@ impl<'a> Reader<'a> {
         // not say so.
         if file.text.contains('\0') && kind != Kind::Encrypted {
             self.not_read(path, UnreadReason::Damaged, true);
+            let units = |from_bytes: fn([u8; 2]) -> u16| {
+                let units = file.text.as_bytes().as_chunks().0.iter();
+                String::from_utf16_lossy(&units.map(|&u| from_bytes(u)).collect::<Vec<_>>())
+            };
+            let written = match kind {
+                Kind::Canvas | Kind::Scene => Written::InJson,
+                _ => Written::Plainly,
+            };
+            for text in [
+                file.text.replace('\0', ""),
+                units(u16::from_le_bytes),
+                units(u16::from_be_bytes),
+            ] {
+                self.take_names(path, &text, false, written, PageNames::Anywhere);
+            }
             return;
         }
         if !file.is_utf8 && kind != Kind::Encrypted {
@@ -777,6 +792,12 @@ impl<'a> Reader<'a> {
             (true, false) => UnreadReason::NotUtf8,
             (true, true) => reason,
         };
+        if !whole {
+            let (names, maybe_named) = (&self.names, &mut self.maybe_named);
+            names.find_at_cuts(&file.text, &mut |i| {
+                maybe_named.insert(i);
+            });
+        }
         self.not_read(path, reason, !whole);
     }
 
@@ -792,19 +813,19 @@ impl<'a> Reader<'a> {
         if !may_contain_encrypted(text) {
             return false;
         }
+        let mut locked = false;
         let mut code = CodeAt::new(text, note);
         for span in find_encrypted_fragments(text) {
             if code.is_code(span.from) {
                 continue;
             }
             let Some(plain) = secrets.passage(path, text, &span) else {
-                return true; // (nothing is offered then: the others need no look)
+                locked = true;
+                continue;
             };
-            if self.take_secret(path, &plain, index, secrets) {
-                return true;
-            }
+            locked |= self.take_secret(path, &plain, index, secrets);
         }
-        false
+        locked
     }
 }
 

@@ -134,7 +134,7 @@ fn a_notebook_that_reads_well_offers_every_orphan() {
     let mut app = App::new(&[]);
     let scan = app.scan();
     assert_eq!(offered(&scan), ALL);
-    assert!(scan.unread.is_empty() && !scan.blocked);
+    assert!(scan.unread.is_empty() && !scan.uncertain);
     assert_eq!((scan.locked_notes, scan.withheld), (0, 0));
 
     // What a board that reads names is not offered, with a byte order mark, too.
@@ -142,7 +142,7 @@ fn a_notebook_that_reads_well_offers_every_orphan() {
         let mut app = App::new(&[("Plany/Ogród.canvas", text.as_bytes())]);
         let scan = app.scan();
         assert_eq!(offered(&scan), ORPHANS);
-        assert!(scan.unread.is_empty() && !scan.blocked);
+        assert!(scan.unread.is_empty() && !scan.uncertain);
     }
     // An empty board names nothing.
     for text in ["", " \n", "{}", "{\"nodes\":[],\"edges\":[]}"] {
@@ -203,7 +203,7 @@ fn what_a_whole_file_that_does_not_read_names_is_not_offered() {
             _ => 2,
         };
         assert_eq!(
-            (scan.withheld, scan.blocked),
+            (scan.withheld, scan.uncertain),
             (withheld, false),
             "{i} {path}"
         );
@@ -211,9 +211,9 @@ fn what_a_whole_file_that_does_not_read_names_is_not_offered() {
     }
 }
 
-/// A part is missing, and nobody can say what it named.
+/// A part is missing: what the rest names stays, and the scan says that there may be more.
 #[test]
-fn nothing_is_offered_while_a_part_of_a_file_is_missing() {
+fn what_is_left_of_a_file_names_is_not_offered_and_the_rest_is_told() {
     let whole = board();
     let utf16 = in_utf16("- [[Łąka]]\n");
     let utf16_board = in_utf16(&whole);
@@ -232,52 +232,71 @@ fn nothing_is_offered_while_a_part_of_a_file_is_missing() {
         .expect("a scene")
         + payload.len();
     svg.splice(at..at + 8, *b"%%%%%%%%");
-    let rows: &[(&str, &[u8], Reason)] = &[
-        ("Ogród.canvas", &whole.as_bytes()[..60], Reason::CutShort),
-        ("Ogród.canvas", b"{\"nodes\":[", Reason::CutShort),
-        ("Ogród.canvas", &whole.as_bytes()[60..], Reason::CutShort),
-        ("Ogród.canvas", &[0; 400], Reason::Damaged),
-        ("Notatka.md", &[0; 300], Reason::Damaged),
-        ("Notatka.md", &utf16, Reason::Damaged),
-        ("Ogród.canvas", &utf16_board, Reason::Damaged),
+    let rows: &[(&str, &[u8], Reason, &[&str])] = &[
+        (
+            "Ogród.canvas",
+            &whole.as_bytes()[..60],
+            Reason::CutShort,
+            &[PICTURE],
+        ),
+        ("Ogród.canvas", b"{\"nodes\":[", Reason::CutShort, &[]),
+        (
+            "Ogród.canvas",
+            &whole.as_bytes()[60..],
+            Reason::CutShort,
+            &[PICTURE, PAGE],
+        ),
+        ("Ogród.canvas", &[0; 400], Reason::Damaged, &[]),
+        ("Notatka.md", &[0; 300], Reason::Damaged, &[]),
+        ("Notatka.md", &utf16, Reason::Damaged, &[PAGE]),
+        (
+            "Ogród.canvas",
+            &utf16_board,
+            Reason::Damaged,
+            &[PICTURE, PAGE],
+        ),
         // A piece out of the middle, zeros in its place, the end lost after a conflict.
-        ("Ogród.canvas", hole.as_bytes(), Reason::CutShort),
-        ("Ogród.canvas", &zeros, Reason::Damaged),
-        ("Ogród.canvas", conflict.as_bytes(), Reason::CutShort),
+        ("Ogród.canvas", hole.as_bytes(), Reason::CutShort, &[PAGE]),
+        ("Ogród.canvas", &zeros, Reason::Damaged, &[PAGE]),
+        (
+            "Ogród.canvas",
+            conflict.as_bytes(),
+            Reason::CutShort,
+            &[PICTURE],
+        ),
         (
             "Obraz.svg",
             b"<svg xmlns=\"http://www.w3.org/2000/svg\"><met",
             Reason::CutShort,
+            &[],
         ),
         (
             "Rysunek.excalidraw.md",
             drawing.as_bytes(),
             Reason::CutShort,
+            &[],
         ),
         (
             "Rysunek.excalidraw",
-            b"{\"type\":\"excalidraw\",\"elements\":[{\"li",
+            b"{\"type\":\"excalidraw\",\"elements\":[{\"link\":\"[[\\u0141\\u0105ka]]\",",
             Reason::CutShort,
+            &[PAGE],
         ),
-        ("Rysunek.svg", &svg, Reason::Damaged),
+        ("Rysunek.svg", &svg, Reason::Damaged, &[]),
         (
             ".brulion/config.json",
             b"{\"templatesFolder\": \"Szab",
             Reason::Damaged,
+            &[],
         ),
     ];
-    for (i, (path, bytes, reason)) in rows.iter().enumerate() {
+    for (i, (path, bytes, reason, kept)) in rows.iter().enumerate() {
         let mut app = App::new(&[(path, bytes)]);
         let scan = app.scan();
         assert_eq!(unread(&scan), [(*path, *reason)], "{i} {path}");
-        assert!(scan.items.is_empty(), "{i} {path}: {:?}", offered(&scan));
-        // (These would be offered themselves.)
-        let itself = usize::from(["Notatka.md", "Obraz.svg"].contains(path));
-        assert_eq!(
-            (scan.withheld, scan.blocked, scan.total_bytes),
-            (4 + itself, true, 0),
-            "{i} {path}"
-        );
+        assert!(scan.unread[0].names_unknown && scan.uncertain, "{i} {path}");
+        let expected: Vec<&str> = ALL.into_iter().filter(|p| !kept.contains(p)).collect();
+        assert_eq!(offered(&scan), expected, "{i} {path}");
         // Mended, it holds nothing back any more.
         let mended: &[u8] = if path.ends_with(".json") { b"{}" } else { b"" };
         write(&app.fs, path, mended);
@@ -290,7 +309,7 @@ fn nothing_is_offered_while_a_part_of_a_file_is_missing() {
 }
 
 #[test]
-fn nothing_is_offered_while_a_file_does_not_open() {
+fn a_file_that_does_not_open_is_told() {
     for path in [
         "Notatka.md",
         "Ogród.canvas",
@@ -304,7 +323,8 @@ fn nothing_is_offered_while_a_file_does_not_open() {
         assert!(app.fs.set_permissions(&full, false, true, false), "{path}");
         let scan = app.scan();
         assert_eq!(unread(&scan), [(path, Reason::Unreadable)], "{path}");
-        assert!(scan.items.is_empty() && scan.blocked, "{path}");
+        assert!(scan.uncertain, "{path}");
+        assert_eq!(offered(&scan), ALL, "{path}");
     }
 }
 
@@ -369,7 +389,7 @@ fn an_ordinary_word_in_a_base_or_a_drawing_keeps_no_page() {
 }
 
 #[test]
-fn a_locked_note_offers_nothing_and_is_not_named() {
+fn locked_notes_are_counted_and_not_named() {
     let text = format!("- [[Łąka]] ![[{PICTURE}]]\n");
     let mut app = App::new(&[
         ("Sejf.md", text.as_bytes()),
@@ -385,16 +405,13 @@ fn a_locked_note_offers_nothing_and_is_not_named() {
 
     let answer: Value = app.rpc("cleanup.scan", json!({}));
     let scan: CleanupScanResult = serde_json::from_value(answer.clone()).unwrap();
-    assert_eq!((scan.locked_notes, scan.blocked), (2, true));
-    assert!(scan.items.is_empty() && scan.unread.is_empty());
+    assert_eq!((scan.locked_notes, scan.uncertain), (2, true));
+    assert_eq!(offered(&scan), ALL);
+    assert!(scan.unread.is_empty());
     let told = answer.to_string();
-    for secret in ["ejf", "Łąka", "Sierota", "żółwia"] {
+    for secret in ["ejf", "[["] {
         assert!(!told.contains(secret), "{told}");
     }
-    let refused = app.trash(&[ORPHAN_PICTURE]);
-    assert_eq!(refused.trashed_count, 0);
-    assert_eq!(refused.kept_paths, [ORPHAN_PICTURE]);
-
     // One password opens both notes, as it does in the app: what they name stays, the rest is
     // offered.
     let done: Value = app.rpc(
@@ -403,12 +420,12 @@ fn a_locked_note_offers_nothing_and_is_not_named() {
     );
     assert_eq!(done["ok"], true);
     let scan = app.scan();
-    assert_eq!((scan.locked_notes, scan.blocked), (0, false));
+    assert_eq!((scan.locked_notes, scan.uncertain), (0, false));
     assert_eq!(offered(&scan), [ORPHAN_PICTURE]);
 }
 
 #[test]
-fn a_locked_passage_offers_nothing_unless_it_is_shown_as_code() {
+fn a_locked_passage_is_counted_unless_it_is_shown_as_code() {
     let mut app = App::new(&[("Bank.md", b"- a\n")]);
     let sealed: Value = app.rpc(
         "encryption.encryptInline",
@@ -430,8 +447,7 @@ fn a_locked_passage_offers_nothing_unless_it_is_shown_as_code() {
     ] {
         write(&app.fs, path, text.as_bytes());
         let scan = app.scan();
-        assert_eq!((scan.locked_notes, scan.blocked), (1, true), "{path}");
-        assert!(scan.items.is_empty(), "{path}");
+        assert_eq!((scan.locked_notes, scan.uncertain), (1, true), "{path}");
         write(&app.fs, path, b"");
     }
     for text in [
@@ -471,10 +487,12 @@ fn what_got_a_link_since_the_scan_stays() {
     );
 
     // A board that names the page came in, half of it.
-    write(&app.fs, "Ogród.canvas", &board().as_bytes()[..60]);
-    let moved = app.trash(&[PAGE, ORPHAN_PAGE]);
+    let half = board();
+    let half = &half[..half.find("Łąka").expect("the link") + 6];
+    write(&app.fs, "Ogród.canvas", half.as_bytes());
+    let moved = app.trash(&[PAGE]);
     assert_eq!(moved.trashed_count, 0);
-    assert_eq!(moved.kept_paths, [PAGE, ORPHAN_PAGE]);
+    assert_eq!(moved.kept_paths, [PAGE]);
     // And whole.
     write(&app.fs, "Ogród.canvas", board().as_bytes());
     let moved = app.trash(&[PAGE, ORPHAN_PAGE]);
@@ -551,7 +569,7 @@ fn a_locked_passage_in_a_damaged_board_and_in_an_open_note() {
             .as_bytes(),
     );
     let scan = app.scan();
-    assert_eq!((scan.locked_notes, scan.blocked), (1, true));
+    assert_eq!((scan.locked_notes, scan.uncertain), (1, true));
     write(&app.fs, "Ogród.canvas", b"");
 
     write(&app.fs, "Sejf.md", format!("- {fragment}\n").as_bytes());
@@ -561,7 +579,7 @@ fn a_locked_passage_in_a_damaged_board_and_in_an_open_note() {
         json!({ "pageId": "Sejf.md", "password": PASSWORD }),
     );
     let scan = app.scan();
-    assert_eq!((scan.locked_notes, scan.blocked), (1, true));
+    assert_eq!((scan.locked_notes, scan.uncertain), (1, true));
 }
 
 /// More notes than one scan tries passwords on: the next one goes on from there.
@@ -586,7 +604,7 @@ fn many_notes_of_one_password_are_read_after_a_few_scans() {
     let first = app.scan().locked_notes;
     assert!((1..30).contains(&first), "{first}");
     let scan = app.scan();
-    assert_eq!((scan.locked_notes, scan.blocked), (0, false));
+    assert_eq!((scan.locked_notes, scan.uncertain), (0, false));
     let _: Value = app.rpc("encryption.lockNote", json!({}));
     assert_eq!(app.scan().locked_notes, 30, "a lock forgets the keys");
 }

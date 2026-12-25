@@ -5348,10 +5348,10 @@ pub struct CleanupScanResult {
     /// How many notes are encrypted, or have an encrypted passage, and are locked. Which ones is
     /// not told.
     pub locked_notes: usize,
-    /// How many files are left out only because of `unread` and `locked_notes`.
+    /// How many files are left out only because one of `unread` may name them.
     pub withheld: usize,
-    /// `items` is empty: a note is locked, or a file is `names_unknown`.
-    pub blocked: bool,
+    /// Files of `items` may be used all the same: a note is locked, or a file is `names_unknown`.
+    pub uncertain: bool,
 }
 
 /// Why the clean-up could not read a file.
@@ -5378,7 +5378,7 @@ pub struct CleanupUnreadDto {
     /// "" is the notebook's own folder.
     pub path: String,
     pub reason: CleanupUnreadReason,
-    /// It may name anything: nothing is offered.
+    /// It may name more than its text at hand does: files of `items` may be used there.
     pub names_unknown: bool,
 }
 

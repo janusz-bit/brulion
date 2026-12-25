@@ -41,6 +41,7 @@ import {
   type WasmBridge,
 } from '@/rpc';
 import { useAppStore, type MaintenanceTab } from '@/store/appStore';
+import { InlineConfirm } from './SettingsM7Primitives';
 import { BackupRestoreDialog, type BackupRestoreTarget } from './BackupRestoreDialog';
 
 export interface BackupsViewProps {
@@ -608,17 +609,17 @@ function UnreadFiles({ files }: { files: CleanupUnreadDto[] }) {
 function CleanupUnread({ scan }: { scan: CleanupScanResult | null }) {
   const { tp } = useI18n();
   const lockedNotes = scan?.lockedNotes ?? 0;
-  const blocking = scan?.unread.filter((file) => file.namesUnknown) ?? [];
+  const inPart = scan?.unread.filter((file) => file.namesUnknown) ?? [];
   const others = scan?.unread.filter((file) => !file.namesUnknown) ?? [];
   return (
     <div className="lifecycle-unread voice-meta" data-testid="cleanup-unread">
       <div role="status">
         {lockedNotes > 0 ? <p>{tp('lifecycleCleanupLocked', lockedNotes)}</p> : null}
-        {blocking.length > 0 ? (
-          <p>{tp('lifecycleCleanupUnreadBlocked', blocking.length)}</p>
+        {inPart.length > 0 ? (
+          <p>{tp('lifecycleCleanupUnreadPart', inPart.length)}</p>
         ) : null}
       </div>
-      <UnreadFiles files={blocking} />
+      <UnreadFiles files={inPart} />
       <div role="status">
         {others.length > 0 ? <p>{tp('lifecycleCleanupUnread', others.length)}</p> : null}
       </div>
@@ -700,6 +701,8 @@ export function BackupsView({ initialTab, embedded = false }: BackupsViewProps) 
     }
   }, [embedded, storeTab]);
 
+  /** The question before a move while something that may use the files could not be read. */
+  const [confirmTrash, setConfirmTrash] = useState(false);
   const [scanning, setScanning] = useState(false);
   const runCleanupScan = useCallback(async () => {
     setScanning(true);
@@ -846,6 +849,7 @@ export function BackupsView({ initialTab, embedded = false }: BackupsViewProps) 
   };
 
   const handleTrashSelected = async () => {
+    setConfirmTrash(false);
     if (selectedPaths.length === 0) return;
     setBusy(true);
     try {
@@ -1620,7 +1624,9 @@ export function BackupsView({ initialTab, embedded = false }: BackupsViewProps) 
                 disabled={busy || selectedPaths.length === 0}
                 icon={<Trash2 size={14} />}
                 data-testid="cleanup-trash-selected-btn"
-                onClick={() => void handleTrashSelected()}
+                onClick={() =>
+                  cleanupScan?.uncertain ? setConfirmTrash(true) : void handleTrashSelected()
+                }
               >
                 {t('lifecycleCleanupTrashSelected', { count: selectedPaths.length })}
               </Button>
@@ -1629,11 +1635,23 @@ export function BackupsView({ initialTab, embedded = false }: BackupsViewProps) 
 
           <CleanupUnread scan={cleanupScan} />
 
+          {confirmTrash && selectedPaths.length > 0 ? (
+            <InlineConfirm
+              prompt={tp('lifecycleCleanupConfirm', selectedPaths.length)}
+              confirmLabel={t('lifecycleCleanupTrashSelected', { count: selectedPaths.length })}
+              onConfirm={() => void handleTrashSelected()}
+              onCancel={() => setConfirmTrash(false)}
+              busy={busy}
+              testId="cleanup-trash-confirm"
+              confirmTestId="cleanup-trash-confirm-btn"
+            />
+          ) : null}
+
           {cleanupItems.length === 0 ? (
             // (Nothing is said to be unused before a scan has answered, nor while some is held back.)
             cleanupScan === null ? (
               scanning ? <Spinner label={t('loading')} /> : null
-            ) : cleanupScan.withheld > 0 || cleanupScan.blocked ? null : (
+            ) : cleanupScan.withheld > 0 ? null : (
               <EmptyState message={t('lifecycleCleanupEmpty')} />
             )
           ) : (

@@ -4429,18 +4429,20 @@ settles; it waits for a notebook that is still being indexed, when links are not
   canvases (`.canvas`), bases (`.base`), drawings (`.excalidraw`, `*.excalidraw.md`, Markdown notes
   with `excalidraw-plugin:` frontmatter, and native Brulion `.svg` drawings), and encrypted notes
   (`.mdenc`).
-* **Files that cannot be read** (`cleanupscan.rs`): while a file that can name others cannot be
-  read, nothing it may name is offered, and the view names the file with the reason above the list.
-  When its whole text is at hand (a canvas with conflict marks or over the limits, a damaged `.excalidraw` or `*.excalidraw.md` drawing,
-  a note, canvas or base that is not UTF-8), the names of files in that text count, read generously;
-  other orphans are offered. When a part of it is missing or hidden, it may name anything and nothing
-  is offered: a canvas or drawing cut in the middle, a damaged `.svg` drawing (its scene is encoded), a
-  text file with zero bytes in it, a file or folder that does not open, damaged
-  `.brulion/config.json` (it says where the templates are), and notes with locked encrypted text.
-  Those are only counted, never named; what is unlocked, or opens with a password remembered in the
-  session, is read in memory for the names in it (one scan tries 24 passwords; the next goes on from
-  there). A cut that leaves a valid file cannot be noticed. The view names the first 20 files. An empty canvas is an empty canvas
-  (docs/SYNTAX.md) and holds nothing back.
+* **Files that cannot be read** (`cleanupscan.rs`): what the text of such a file names is not
+  offered, however little of it reads: a canvas with conflict marks (both sides), over the limits, of
+  another shape or cut in the middle, a damaged drawing, a note, canvas or base that is not UTF-8. The
+  names of files are looked for in the text itself, in any letter case, percent-encoded or with JSON's
+  escapes, also cut off at the end: one file too many kept costs less than one too few. The view names
+  the file (the first 20) and why it could not be read.
+* **What cannot be known** holds nothing back: the missing part of a cut file, a damaged `.svg`
+  drawing (its scene is encoded), a file or folder that does not open, damaged
+  `.brulion/config.json` (it says where the templates are), notes with locked encrypted text. The list
+  is shown, a line above it says that files on it may be used there, and "Move to trash" asks once
+  more. Otherwise one encrypted note would take the whole view away. Locked notes are counted, never
+  named; what is unlocked, or opens with a password remembered in the session, is read in memory, and
+  what it links to counts as any link (one scan tries 24 passwords, the next goes on from there). A cut
+  that leaves a valid file cannot be noticed. An empty canvas is an empty canvas (docs/SYNTAX.md).
 * **Choosing:** nothing is ticked at first. A `BSegmented` shows everything, the notes or the
   attachments; a tap on a row (or its check box) ticks it, "Select all" ticks what is shown; the row's
   button opens the file. A row says what deleting it would take away (open tasks, reminders).
