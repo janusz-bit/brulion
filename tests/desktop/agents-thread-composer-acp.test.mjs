@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { after, afterEach, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { App, appAfterEach, Profile, until } from './lib/app.mjs';
+import { App, appAfterEach, pathWithoutAgents, Profile, until } from './lib/app.mjs';
 
 const IDENTIFIER = 'io.github.januszbit.brulion';
 const benchDir = path.resolve(
@@ -84,6 +84,8 @@ async function ensureApp() {
   if (app) return app;
   profile = new Profile({
     env: {
+      // (Not the Claude Code of whoever runs this: its turns are real.)
+      PATH: pathWithoutAgents(),
       UXB_AGENT_DELAY_MS: '20',
     },
   });

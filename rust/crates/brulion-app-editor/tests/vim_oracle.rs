@@ -7,7 +7,7 @@
 //! registers the ones before them left (the scripts run in order on one thread, as in the C++); a
 //! third run in source mode, over the C++'s QML `TextEdit` and this crate's [`SourceTextEdit`]:
 //! the field's text, caret, selected text and visual block after every token, the text after `u`
-//! back to the start. [`WRONG_OUTLINES`] lists where the C++ was wrong.
+//! back to the start. [`WRONG_OUTLINES`] and [`WRONG_PLACES`] list where the C++ was wrong.
 
 mod oracle_common;
 
@@ -22,7 +22,7 @@ use brulion_app_editor::vimsession::{VimSession, with_shared};
 use brulion_app_editor::vimsourcebuffer::{SourceEdit, SourceTextEdit};
 use brulion_text_offsets::utf16_offset;
 use brulion_vim::Shared;
-use oracle_common::{WrongOutline, assert_all_met, is_wrong_outline};
+use oracle_common::{WrongAnswers, assert_all_met, is_listed};
 
 const F: char = '\u{1f}';
 
@@ -159,11 +159,22 @@ const INTENTIONAL_O_ESC_AUTO_INDENT_SCRIPTS: &[usize] = &[
     278, 501, 614, 1281, 1762, 1900, 1924, 2103, 2201, 2458, 2493, 2519,
 ];
 
-const WRONG_OUTLINES: &[WrongOutline] = &[WrongOutline {
+const WRONG_OUTLINES: &[WrongAnswers] = &[WrongAnswers {
     why: "a block that `>>` made a list item took the deeper indented list after it as its \
               children",
     at: &[(247, 1), (753, 5)],
 }];
+
+const WRONG_PLACES: &[WrongAnswers] = &[
+    WrongAnswers {
+        why: "the first child of an item stood so far behind its text that it is code to others",
+        at: &[(1701, 0), (2322, 5)],
+    },
+    WrongAnswers {
+        why: "an item's lines without indentation became the text of the item it was put under",
+        at: &[(1687, 4), (2889, 1)],
+    },
+];
 
 #[test]
 fn vim_scripts_match_the_cpp() {
@@ -201,7 +212,7 @@ fn vim_scripts_match_the_cpp() {
                     .and_then(|s| s.split(F).next().map(str::to_owned))
             };
             if let (Some(cpp), Some(rust)) = (page_text(&want), page_text(&got))
-                && is_wrong_outline(WRONG_OUTLINES, scripts, i, &cpp, &rust)
+                && is_listed(WRONG_OUTLINES, WRONG_PLACES, (scripts, i), &cpp, &rust)
                 && want.last() == got.last()
             {
                 wrong.push((scripts, i));
@@ -237,4 +248,5 @@ fn vim_scripts_match_the_cpp() {
         "expected exact O<Esc> auto-indent divergence set"
     );
     assert_all_met(WRONG_OUTLINES, &wrong);
+    assert_all_met(WRONG_PLACES, &wrong);
 }

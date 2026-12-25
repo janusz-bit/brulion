@@ -8,8 +8,8 @@
 //! GET  chats?since=R&wait=S&path=P → RemoteChats: {revision, chats: [RemoteChat], detail?}
 //! GET  chats/page?path=P           → {path, text}
 //! GET  chats/picture?name=N        → the bytes of a picture sent to a conversation
-//! POST chats/send   {path, text, mode: "" | "queue" | "steer", pictures?} → {path}
-//! POST chats/start  {project, text, partner?, worktree?, branch?, pictures?} → {path}
+//! POST chats/send   {path, text, mode: "" | "queue" | "steer", pictures?, id?} → {path}
+//! POST chats/start  {project, text, partner?, worktree?, branch?, pictures?, id?} → {path}
 //! POST chats/stop   {path}         → {stopped}
 //! POST chats/answer {path, option} → {answered}
 //! POST chats/option {path, option, value} → {path}
@@ -24,6 +24,9 @@
 //! notebook's attachments under a name of its own ([`chat_picture_file_name`]) and names it in
 //! the message ([`with_chat_pictures`]), so the page carries them and `chats/picture` gives
 //! exactly those ([`is_chat_picture_path`]).
+//!
+//! The device gives a message an `id` of its own ([`is_message_id`]) and sends it again under the
+//! same one when it does not know whether it arrived: the app takes an id once.
 
 use brulion_host::{Http, HttpCallback};
 use brulion_qt::{base64, percent_encoded, simplified};
@@ -989,6 +992,19 @@ pub fn remote_pictures_from_json(value: &Value) -> Result<Vec<RemotePicture>, St
         }
         Some(list) => pictures_of(list),
     }
+}
+
+/// The shortest and the longest id a device may give a message it sends.
+pub const MIN_MESSAGE_ID_CHARS: usize = 8;
+pub const MAX_MESSAGE_ID_CHARS: usize = 64;
+
+/// Whether `id` may be a message's (chats/send's, chats/start's and a new worktree's `id`): ASCII
+/// letters, digits, "-" and "_", [`MIN_MESSAGE_ID_CHARS`] to [`MAX_MESSAGE_ID_CHARS`] of them.
+pub fn is_message_id(id: &str) -> bool {
+    (MIN_MESSAGE_ID_CHARS..=MAX_MESSAGE_ID_CHARS).contains(&id.len())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
 /// How a message goes to a conversation whose turn runs: refused (409 busy), after it ("queue"),

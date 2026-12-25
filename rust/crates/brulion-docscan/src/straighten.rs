@@ -89,8 +89,47 @@ pub fn paper_light(page: &Gray) -> Gray {
     out
 }
 
-/// `page` with the light evened out (each pixel against [`paper_light`]), its darkest percent
-/// black.
+/// The paper's brightness and how far its grain goes below it, from the histogram of a page in an
+/// even light: the highest peak and its width.
+fn paper_and_grain(histogram: &[usize; 256]) -> (usize, usize) {
+    // (Evening out leaves some values out: the mean of five.)
+    let count = |v: usize| {
+        histogram[v.saturating_sub(2)..(v + 3).min(256)]
+            .iter()
+            .sum::<usize>()
+    };
+    let paper = (128..256).max_by_key(|&v| count(v)).unwrap_or(255);
+    let below = (0..paper).rev().find(|&v| count(v) * 20 < count(paper));
+    (paper, below.map_or(0, |edge| paper - edge))
+}
+
+/// The value that becomes black: the darkest percent of the page, but at most the darker half of its
+/// ink (the soft edges of the letters are the other half). With less ink than a percent (a
+/// signature, a short letter) also no more than leaves the grain of the paper nearly white.
+fn black_point(histogram: &[usize; 256]) -> usize {
+    let pixels: usize = histogram.iter().sum();
+    let (paper, grain) = paper_and_grain(histogram);
+    let ceiling = paper.saturating_sub((grain * 5 / 2).max(12));
+    let ink: usize = histogram[..=ceiling].iter().sum();
+    let (share, most) = if ink > pixels / 100 {
+        ((pixels / 100).min(ink / 2), ceiling)
+    } else if ink > pixels / 2000 {
+        // Where paper − grain becomes 200 of 255.
+        let most = (paper.saturating_sub(grain + 200) * 255) / 55;
+        (ink / 2, ceiling.min(most))
+    } else {
+        return 0; // (specks)
+    };
+    let mut seen = 0;
+    let darkest = histogram.iter().position(|&n| {
+        seen += n;
+        seen > share
+    });
+    darkest.unwrap_or(0).min(most)
+}
+
+/// `page` with the light evened out (each pixel against [`paper_light`]), its ink darkened until
+/// its darkest percent is black.
 pub fn evened_out(page: &Gray) -> Gray {
     let light = paper_light(page);
     if light.is_null() {
@@ -103,19 +142,21 @@ pub fn evened_out(page: &Gray) -> Gray {
         *o = v as u8;
         histogram[v as usize] += 1;
     }
-    // The darkest percent becomes black, the rest spread over the range.
-    let percent = page.pixels.len() / 100;
-    let mut dark = 0usize;
-    let mut seen = histogram[0];
-    while seen <= percent && dark < 254 {
-        dark += 1;
-        seen += histogram[dark];
-    }
-    let dark = dark as i32;
+    let dark = black_point(&histogram) as i32;
     for c in &mut out.pixels {
         *c = ((i32::from(*c) - dark) * 255 / (255 - dark)).clamp(0, 255) as u8;
     }
     out
+}
+
+/// The brightest value that is still ink on a page whose light is evened out ([`evened_out`]):
+/// Otsu's, but never one among the grain of the paper, where it lies on a page with hardly any ink.
+pub fn ink_threshold(even: &Gray) -> i32 {
+    let mut histogram = [0i32; 256];
+    for &c in &even.pixels {
+        histogram[usize::from(c)] += 1;
+    }
+    otsu_threshold(&histogram).clamp(100, 190)
 }
 
 /// `page` in the look `look`.
@@ -125,11 +166,7 @@ pub fn apply_look(page: &Rgb, look: Look) -> Rgb {
     }
     let mut even = evened_out(&to_gray(page));
     if look == Look::BlackWhite {
-        let mut histogram = [0i32; 256];
-        for &c in &even.pixels {
-            histogram[usize::from(c)] += 1;
-        }
-        let threshold = otsu_threshold(&histogram).clamp(100, 220);
+        let threshold = ink_threshold(&even);
         for c in &mut even.pixels {
             *c = if i32::from(*c) > threshold { 255 } else { 0 };
         }

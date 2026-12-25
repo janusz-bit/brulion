@@ -12,9 +12,9 @@ use brulion_acp::{
     RemoteChatPartner, RemoteChatStep, RemoteChatTool, RemoteChats, RemoteError, RemoteErrorKind,
     RemotePicture, SendMode, answer_remote_chat, chat_picture_display_name, chat_picture_embed,
     chat_picture_file_name, fetch_remote_chat_page, fetch_remote_chats, is_chat_picture_path,
-    is_remote_chat_path, keep_end, pictures_json, remote_picture_mime, remote_pictures_from_json,
-    resume_remote_chat, send_remote_chat, set_remote_chat_option, split_chat_pictures,
-    start_remote_thread, stop_remote_chat, with_chat_pictures,
+    is_message_id, is_remote_chat_path, keep_end, pictures_json, remote_picture_mime,
+    remote_pictures_from_json, resume_remote_chat, send_remote_chat, set_remote_chat_option,
+    split_chat_pictures, start_remote_thread, stop_remote_chat, with_chat_pictures,
 };
 use brulion_qt::base64;
 use brulion_qtjson::{JsonFormat, Object, Value, parse, to_json};
@@ -798,6 +798,24 @@ fn a_picture_is_named_after_its_bytes() {
         b"\0\0\x01\0\x01\0",
     ] {
         assert_eq!(remote_picture_mime(bytes), None, "{bytes:?}");
+    }
+}
+
+#[test]
+fn a_messages_id() {
+    for id in ["01234567", "Ab_9-xYz", &"a".repeat(64)] {
+        assert!(is_message_id(id), "{id}");
+    }
+    for id in [
+        "",
+        "0123456",
+        &"a".repeat(65),
+        "ósemkażó",
+        "01234 567",
+        "../01234567",
+        "0123456\n",
+    ] {
+        assert!(!is_message_id(id), "{id:?}");
     }
 }
 

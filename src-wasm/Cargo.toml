@@ -18,7 +18,9 @@ resolver = "3"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+brulion-app-scan = { path = "../rust/crates/brulion-app-scan" }
 brulion-app-shell = { path = "../rust/crates/brulion-app-shell" }
+brulion-docscan = { path = "../rust/crates/brulion-docscan" }
 brulion-host = { path = "../rust/crates/brulion-host" }
 brulion-sync = { path = "../rust/crates/brulion-sync" }
 brulion-vault = { path = "../rust/crates/brulion-vault" }
@@ -40,6 +42,8 @@ jiff = { version = "1.1", default-features = false, features = ["std", "alloc", 
 mlua-sys = { version = "0.14", features = ["external"] }
 
 [dev-dependencies]
+# The scanner's test writes the photo the page would send.
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
 # The native tests ask `tr!` which language the shell has set (`brulion-app-shell` sets the
 # process's translator; nothing here calls it outside the tests).
 brulion-tr = { path = "../rust/crates/brulion-tr" }

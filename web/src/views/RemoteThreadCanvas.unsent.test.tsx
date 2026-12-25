@@ -183,6 +183,151 @@ describe('a message for another computer’s thread', () => {
   });
 });
 
+/** The Tauri side with a computer that takes a message's id once, and whose answers may be lost. */
+function installComputer() {
+  const taken = new Map<string, string>();
+  const thread: string[] = [];
+  const asked: Array<Record<string, unknown>> = [];
+  const computer = { thread, asked, isAnswerLost: false };
+  const take = (args: Record<string, unknown>) => {
+    asked.push(args);
+    const id = (args.id as string | undefined) ?? `none-${asked.length}`;
+    if (!taken.has(id)) {
+      taken.set(id, args.text as string);
+      thread.push(args.text as string);
+    }
+    if (computer.isAnswerLost) throw new Error('Utracono połączenie z „nixos”.');
+    return { ok: true, path: THREAD_A };
+  };
+  window.__TAURI_INTERNALS__ = {
+    invoke: vi.fn(async (cmd: string, args: Record<string, unknown> = {}) => {
+      if (cmd === 'acp_remote_thread_send' || cmd === 'acp_remote_thread_start') return take(args);
+      if (cmd !== 'acp_remote_thread_read' || Number(args.waitSecs ?? 0) > 0) {
+        return new Promise(() => {});
+      }
+      return {
+        deviceId: HOST.deviceId,
+        path: args.path,
+        revision: 4,
+        messages: thread.map((text, i) => ({ id: `m${i}`, role: 'user', text, timestamp: '' })),
+        pageLoaded: true,
+      };
+    }),
+    convertFileSrc: vi.fn((p: string) => p),
+    transformCallback: vi.fn(() => 1),
+    unregisterCallback: vi.fn(),
+  };
+  return computer;
+}
+
+const attach = async (name: string) => {
+  const png = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])], name, {
+    type: 'image/png',
+  });
+  fireEvent.change(screen.getByTestId('remote-attach-input'), { target: { files: [png] } });
+  await waitFor(() => expect(pictures()?.innerHTML).toContain(name));
+};
+
+describe('a message whose answer was lost on the way', () => {
+  const send = async () => {
+    await act(async () => fireEvent.click(screen.getByTestId('remote-send-btn')));
+  };
+
+  it('stays in its field with the reason, and sent again arrives and is shown once', async () => {
+    const computer = installComputer();
+    computer.isAnswerLost = true;
+    render(canvas(THREAD_A));
+    type(TYPED);
+    await attach('żółw.png');
+    await send();
+    expect(composer()).toHaveValue(TYPED);
+    expect(pictures()).not.toBeNull();
+    expect(screen.getByText('Utracono połączenie z „nixos”.')).toBeInTheDocument();
+
+    cleanup();
+    computer.isAnswerLost = false;
+    render(canvas(THREAD_A));
+    await send();
+    expect(computer.asked).toHaveLength(2);
+    expect(computer.asked[0]!.id).toMatch(/^[0-9a-f]{32}$/);
+    expect(computer.asked[1]!.id).toBe(computer.asked[0]!.id);
+    expect(composer()).toHaveValue('');
+    expect(pictures()).toBeNull();
+    await waitFor(() => expect(screen.getAllByText(TYPED)).toHaveLength(1));
+  });
+
+  it('is another message once its text or its pictures change', async () => {
+    const computer = installComputer();
+    computer.isAnswerLost = true;
+    render(canvas(THREAD_A));
+    type(TYPED);
+    await send();
+    type(`${TYPED} ${LATER}`);
+    await send();
+    await attach('a.png');
+    await send();
+    expect(new Set(computer.asked.map(({ id }) => id)).size).toBe(3);
+  });
+
+  it('once taken may be followed by another one in the same words', async () => {
+    const computer = installComputer();
+    render(canvas(THREAD_A));
+    for (const count of [1, 2]) {
+      type('Dalej');
+      await send();
+      expect(computer.thread).toHaveLength(count);
+    }
+  });
+
+  it('ends its id when it is taken, also where more was typed meanwhile', async () => {
+    const next = installTauri();
+    render(canvas(THREAD_A));
+    type('Dalej');
+    fireEvent.click(screen.getByTestId('remote-send-btn'));
+    const first = await next('acp_remote_thread_send');
+    type('Dalej Dalej');
+    await act(async () => first.resolve({ ok: true, path: THREAD_A }));
+    expect(composer()).toHaveValue('Dalej');
+    fireEvent.click(screen.getByTestId('remote-send-btn'));
+    const second = await next('acp_remote_thread_send');
+    expect(second.args.text).toBe('Dalej');
+    expect(second.args.id).not.toBe(first.args.id);
+  });
+
+  it('starts one thread there, also from a view opened again', async () => {
+    const computer = installComputer();
+    computer.isAnswerLost = true;
+    const onStarted = vi.fn();
+    const start = async () => {
+      render(
+        <RemoteNewThreadComposer
+          host={HOST}
+          onCancel={() => {}}
+          onStarted={onStarted}
+          onNotify={() => {}}
+        />,
+      );
+      if (computer.asked.length === 0) {
+        fireEvent.change(screen.getByTestId('remote-new-prompt-input'), {
+          target: { value: TYPED },
+        });
+      }
+      expect(screen.getByTestId('remote-new-prompt-input')).toHaveValue(TYPED);
+      await act(async () => fireEvent.click(screen.getByTestId('remote-new-start-btn')));
+    };
+    await start();
+    expect(screen.getByTestId('remote-new-prompt-input')).toHaveValue(TYPED);
+    expect(screen.getByText('Utracono połączenie z „nixos”.')).toBeInTheDocument();
+    expect(onStarted).not.toHaveBeenCalled();
+    cleanup();
+    computer.isAnswerLost = false;
+    await start();
+    expect(computer.asked).toHaveLength(2);
+    expect(computer.thread).toEqual([TYPED]);
+    expect(onStarted).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('a press that comes before the field is drawn anew', () => {
   const enterTwice = (testId: string) =>
     act(() => {
@@ -301,6 +446,24 @@ describe('the start field of another computer', () => {
     await act(async () => start.reject(new Error('Host śpi')));
     expect(field()).toHaveValue(TYPED);
     expect(screen.getByTestId('remote-new-start-btn')).toBeEnabled();
+  });
+
+  it('is another thread for another project, also in the same words', async () => {
+    const next = installTauri();
+    open();
+    fireEvent.change(field(), { target: { value: TYPED } });
+    const starts = [];
+    for (const project of ['', '', 'brulion']) {
+      fireEvent.change(screen.getByTestId('remote-new-project-select'), {
+        target: { value: project },
+      });
+      fireEvent.click(screen.getByTestId('remote-new-start-btn'));
+      const start = await next('acp_remote_thread_start');
+      starts.push(start.args.id);
+      await act(async () => start.reject(new Error('Host śpi')));
+    }
+    expect(starts[1]).toBe(starts[0]);
+    expect(starts[2]).not.toBe(starts[0]);
   });
 
   it('gives its text to the thread once; what was typed meanwhile goes with it', async () => {
@@ -481,7 +644,7 @@ describe('the question about a new thread of another computer', () => {
 
 const PNG = () => new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])], 'a.png', { type: 'image/png' });
 const PNG2 = () => new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1])], 'b.png', { type: 'image/png' });
-const attach = (file: File) => fireEvent.change(screen.getByTestId('remote-attach-input'), { target: { files: [file] } });
+const attachFile = (file: File) => fireEvent.change(screen.getByTestId('remote-attach-input'), { target: { files: [file] } });
 const canvasOf = (host: RemoteHostStateDto, path: string) => (
   <RemoteThreadCanvas host={host} path={path} onBack={() => {}} onRefreshOverview={() => {}} onNotify={() => {}} />
 );
@@ -514,7 +677,7 @@ describe('pictures and computers', () => {
     installTauri();
     render(canvasOf(HOST, THREAD_A));
     await screen.findByText('Żółw', { selector: '[data-testid="remote-thread-title"]' });
-    attach(PNG());
+    attachFile(PNG());
     await waitFor(() => expect(pictures()).not.toBeNull());
     const { lockStatus } = useAppStore.getState();
     act(() => useAppStore.setState({ lockStatus: { ...lockStatus, locked: true } }));
@@ -536,7 +699,7 @@ describe('pictures and computers', () => {
       .mockImplementation(function (this: FileReader, blob: Blob) {
         read = () => original.call(this, blob);
       });
-    attach(PNG2());
+    attachFile(PNG2());
     await waitFor(() => expect(read).toBeDefined());
     spy.mockRestore();
     return () => act(async () => read());
@@ -550,7 +713,7 @@ describe('pictures and computers', () => {
     const next = installTauri();
     render(canvasOf(HOST, THREAD_A));
     await screen.findByText('Żółw', { selector: '[data-testid="remote-thread-title"]' });
-    attach(PNG());
+    attachFile(PNG());
     await waitFor(() => expect(attached()).toEqual(['a.png']));
     if (how === 'sent') {
       type(TYPED);
@@ -573,8 +736,8 @@ describe('pictures and computers', () => {
     const next = installTauri();
     render(canvasOf(HOST, THREAD_A));
     await screen.findByText('Żółw', { selector: '[data-testid="remote-thread-title"]' });
-    attach(PNG());
-    attach(PNG2());
+    attachFile(PNG());
+    attachFile(PNG2());
     await waitFor(() => expect(unsavedDrafts()[0]?.work[0]).toMatchObject({ pictures: [{}, {}] }));
     type(TYPED);
     await waitFor(() => expect(screen.getByTestId('remote-send-btn')).toBeEnabled());
@@ -582,7 +745,7 @@ describe('pictures and computers', () => {
     const send = await next('acp_remote_thread_send');
     expect((send.args.pictures as unknown[]).length).toBe(2);
     const third = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2])], 'c.png', { type: 'image/png' });
-    attach(third);
+    attachFile(third);
     await waitFor(() => expect(unsavedDrafts()[0]?.work[0]).toMatchObject({ pictures: [{}, {}, {}] }));
     await act(async () => send.resolve({ ok: true, path: THREAD_A }));
     const kept = (unsavedDrafts()[0]?.work[0] as { text: string; pictures: { name: string }[] }) ?? null;

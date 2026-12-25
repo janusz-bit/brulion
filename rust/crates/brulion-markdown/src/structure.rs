@@ -100,6 +100,16 @@ pub struct Node {
     pub container: bool,
 }
 
+/// Fenced code with no closing fence where the text ends. Internal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UnclosedFence {
+    /// The character and the length of its opening fence.
+    pub ch: u8,
+    pub length: usize,
+    /// The line of that fence.
+    pub line: usize,
+}
+
 /// Parsed document structure. Internal.
 #[derive(Debug, Clone)]
 pub struct Structure<'a> {
@@ -117,6 +127,12 @@ pub struct Structure<'a> {
     /// A `$$` line of the body (not inside a quote) found no closing `$$` line before the end of
     /// the text (SYNTAX §11): with more lines after the text its formula could go on into them.
     pub display_math_open_at_end: bool,
+    /// The code of the body (not inside a quote) that is still open at the end of the text: with
+    /// more lines after the text it could go on into them.
+    pub fence_open_at_end: Option<UnclosedFence>,
+    /// The marker columns of the list items of the body that more lines after the text could go on
+    /// with, outermost first.
+    pub items_open_at_end: Vec<usize>,
     /// The content starts with a byte order mark.
     pub bom: bool,
 }
@@ -255,6 +271,18 @@ fn indent_txt(t: Txt<'_>) -> Indent {
     }
     out.chars = i;
     out
+}
+
+/// The column each line of `content` begins at as the parser reads it, `comments` blanked (one
+/// counts as indentation); a blank line has none.
+pub(crate) fn text_columns(content: &str, comments: &[Range]) -> Vec<usize> {
+    let masked = mask_ranges(content, comments);
+    let column = |l: &Line<'_>| {
+        let m = &masked[l.start..l.start + l.text.len()];
+        let o = (!comments.is_empty()).then_some(l.text);
+        (!is_blank(m)).then(|| indent_txt(Txt { m, o }).col)
+    };
+    split_lines(content).iter().filter_map(column).collect()
 }
 
 /// [`chars_for_columns`] with masked characters counted in UTF-16 units (one taken whole).
@@ -936,11 +964,19 @@ impl<'s> Src<'s> {
     }
 }
 
+/// What the lines of the body leave open where the text ends (a quote's lines end with the quote).
+#[derive(Default)]
+struct OpenAtEnd {
+    math: bool,
+    fence: Option<UnclosedFence>,
+    items: Vec<usize>,
+}
+
 /// Parses the lines of one container (the document body or a quote's body).
 struct ContainerParser<'p, 's> {
     src: Src<'s>,
     nodes: &'p mut Vec<Node>,
-    math_open_at_end: &'p mut bool,
+    at_end: &'p mut OpenAtEnd,
     views: &'p [LineView],
     depth: usize,
     nest: usize,
@@ -960,7 +996,7 @@ impl<'p, 's> ContainerParser<'p, 's> {
     fn new(
         src: Src<'s>,
         nodes: &'p mut Vec<Node>,
-        math_open_at_end: &'p mut bool,
+        at_end: &'p mut OpenAtEnd,
         views: &'p [LineView],
         depth: usize,
         nest: usize,
@@ -968,7 +1004,7 @@ impl<'p, 's> ContainerParser<'p, 's> {
         ContainerParser {
             src,
             nodes,
-            math_open_at_end,
+            at_end,
             views,
             depth,
             nest,
@@ -1004,6 +1040,10 @@ impl<'p, 's> ContainerParser<'p, 's> {
             self.pending_blanks.clear();
             self.lazy_ok = false;
             self.parse_leaf();
+        }
+        if self.nest == 0 {
+            let marker = |&item: &usize| self.nodes[item].marker_col;
+            self.at_end.items = self.stack.iter().map(marker).collect();
         }
         self.roots
     }
@@ -1054,7 +1094,7 @@ impl<'p, 's> ContainerParser<'p, 's> {
         }
         self.no_math_close_before = self.views.len();
         if self.nest == 0 {
-            *self.math_open_at_end = true; // a quote's lines end with the quote
+            self.at_end.math = true;
         }
         None
     }
@@ -1188,8 +1228,21 @@ impl<'p, 's> ContainerParser<'p, 's> {
         false
     }
 
-    /// Lines of a fenced code block inside a list item (closed by the fence or by dedent).
+    /// The container's lines ran out in fenced code that began on line `line`.
+    fn left_open(&mut self, fo: &FenceOpen, line: usize) {
+        if self.nest == 0 {
+            self.at_end.fence = Some(UnclosedFence {
+                ch: fo.ch,
+                length: fo.length,
+                line,
+            });
+        }
+    }
+
+    /// Lines of a fenced code block inside a list item (closed by the fence or by dedent), after
+    /// its opening line.
     fn consume_item_fence(&mut self, item: usize, fo: &FenceOpen) {
+        let opened = self.views[self.i - 1].line;
         let mut blanks: Vec<LineView> = Vec::new();
         let content_col = self.nodes[item].content_col;
         let marker_col = self.nodes[item].marker_col;
@@ -1234,6 +1287,7 @@ impl<'p, 's> ContainerParser<'p, 's> {
             });
             self.i += 1;
         }
+        self.left_open(fo, opened);
     }
 
     fn parse_leaf(&mut self) {
@@ -1343,6 +1397,7 @@ impl<'p, 's> ContainerParser<'p, 's> {
             self.i += 1;
         }
         // Unclosed fence: runs to the end of the container (trailing blank lines excluded).
+        self.left_open(fo, v.line);
         self.roots.push(idx);
     }
 
@@ -1393,7 +1448,7 @@ impl<'p, 's> ContainerParser<'p, 's> {
                 let children = ContainerParser::new(
                     self.src,
                     self.nodes,
-                    self.math_open_at_end,
+                    self.at_end,
                     &sub[1..],
                     self.depth + 1,
                     self.nest + 1,
@@ -1407,7 +1462,7 @@ impl<'p, 's> ContainerParser<'p, 's> {
             let children = ContainerParser::new(
                 self.src,
                 self.nodes,
-                self.math_open_at_end,
+                self.at_end,
                 &sub,
                 self.depth + 1,
                 self.nest + 1,
@@ -1667,6 +1722,22 @@ fn finalize(nodes: &mut [Node], roots: &[usize]) {
 pub fn parse_structure(content: &str, options: StructureOptions) -> Structure<'_> {
     let lines = split_lines(content);
     let comments = doc_comment_ranges(content, &lines);
+    parse_lines(content, lines, comments, options)
+}
+
+/// [`parse_structure`] of a part of a document that has the `comments` there: what stands before
+/// the part can decide on them ([`crate::lines::comment_ranges_behind`]).
+pub(crate) fn parse_part(content: &str, comments: Vec<Range>) -> Structure<'_> {
+    let options = StructureOptions::default();
+    parse_lines(content, split_lines(content), comments, options)
+}
+
+fn parse_lines<'a>(
+    content: &'a str,
+    lines: Vec<Line<'a>>,
+    comments: Vec<Range>,
+    options: StructureOptions,
+) -> Structure<'a> {
     let bom = content.starts_with(BYTE_ORDER_MARK);
     let masked: Cow<'_, str> = if comments.is_empty() && !bom {
         Cow::Borrowed(content)
@@ -1689,7 +1760,7 @@ pub fn parse_structure(content: &str, options: StructureOptions) -> Structure<'_
 
     let mut nodes: Vec<Node> = Vec::new();
     let mut roots: Vec<usize> = Vec::new();
-    let mut math_open_at_end = false;
+    let mut at_end = OpenAtEnd::default();
     let frontmatter = if options.frontmatter {
         find_frontmatter(content)
     } else {
@@ -1757,7 +1828,7 @@ pub fn parse_structure(content: &str, options: StructureOptions) -> Structure<'_
     let body = ContainerParser::new(
         src,
         &mut nodes,
-        &mut math_open_at_end,
+        &mut at_end,
         &views[first.min(line_count)..],
         0,
         0,
@@ -1773,7 +1844,9 @@ pub fn parse_structure(content: &str, options: StructureOptions) -> Structure<'_
         frontmatter,
         nodes,
         roots,
-        display_math_open_at_end: math_open_at_end,
+        display_math_open_at_end: at_end.math,
+        fence_open_at_end: at_end.fence,
+        items_open_at_end: at_end.items,
         bom,
     }
 }

@@ -51,6 +51,8 @@ pub const REMOTE_PROTOCOL: i32 = 1;
 pub const REMOTE_API_PREFIX: &str = "acp/v1/";
 /// The longest a receive waits on the host for something to say (seconds).
 pub const REMOTE_WAIT_SECONDS: i32 = 25;
+/// The pause before a host is asked again that answered at once and with nothing.
+const HASTY_PAUSE_MS: u64 = 1000;
 /// The messages sent in one request at most, and their bytes (more than one message only within
 /// it: the host takes 16 MiB at most).
 pub const REMOTE_MAX_BATCH: usize = 64;
@@ -128,7 +130,7 @@ pub struct RemoteAgent {
     pub id: String,
     /// As the chat shows it ("Claude Code").
     pub name: String,
-    /// What the host runs (for a sign-in in a terminal there).
+    /// The file name of the program the host runs; an older host gives the whole command.
     pub command: String,
 }
 
@@ -613,6 +615,9 @@ pub fn answer_remote_question(
 
 // ---- RemoteStream ---------------------------------------------------------------------------------------
 
+/// What a host says of a stream it ended as the device opened another one for the same agent.
+pub const REPLACED_STREAM: &str = "replaced by a new stream of the device";
+
 /// Why a stream ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum End {
@@ -624,7 +629,8 @@ pub enum End {
     Gone,
     /// The host could not be reached for longer than `unreachable_ms` (detail: the last failure).
     Unreachable,
-    /// The host refused to start the agent (detail: its message; code: its error code).
+    /// The host refused to start the agent, or a message to it (detail: its message; code: its
+    /// error code).
     Refused,
     /// The host speaks another version of the API.
     Version,
@@ -665,6 +671,8 @@ struct StreamState {
     queue: VecDeque<Vec<u8>>,
     /// Lines the host confirmed (the `from` of the next batch).
     sent: i64,
+    /// The end of the last batch that was sent, whether the host confirmed it or not.
+    posted: i64,
     sending: bool,
     /// A flush waits for the host's timer.
     flush_due: bool,
@@ -758,9 +766,15 @@ fn failed_try(core: &StreamCore, st: &mut StreamState, error: &RemoteError, agai
             st.end(End::Version, &error.detail, &error.code);
             return false;
         }
-        // (Another refusal of a request that was fine before — 409, 429 —: tried again.)
         RemoteErrorKind::Refused if error.status == 404 || error.status == 410 => {
             st.end(End::Gone, &error.detail, &error.code);
+            return false;
+        }
+        // The same messages would be refused again (a gap in their count, more bytes than the host
+        // takes), and what the agent says meanwhile keeps the stream from ever counting as
+        // unreachable. (408 and 429 pass: tried again, as a refusal of any other request.)
+        RemoteErrorKind::Refused if again == Timer::Send && !matches!(error.status, 408 | 429) => {
+            st.end(End::Refused, &error.detail, &error.code);
             return false;
         }
         _ => {}
@@ -854,6 +868,7 @@ fn flush(core: &Rc<StreamCore>) {
                 _ => Value::from(from_utf8(line)),
             });
         }
+        st.posted = st.sent + messages.len() as i64;
         let body = obj([
             ("from", st.sent.into()),
             ("messages", Value::Array(messages)),
@@ -883,18 +898,27 @@ fn flush(core: &Rc<StreamCore>) {
             let taken = (received - st.sent).clamp(0, st.queue.len() as i64);
             st.queue.drain(..taken as usize);
             st.sent += taken;
+            if taken == 0 {
+                // (It answers, and took nothing: the same is not sent at full speed.)
+                st.sending = true;
+                st.timers
+                    .push((core.now() as u64 + HASTY_PAUSE_MS, Timer::Send));
+                return;
+            }
         }
         flush(core);
     });
 }
 
 fn poll(core: &Rc<StreamCore>) {
+    let asked_at;
     let request = {
         let mut st = core.state_mut();
         if st.ended || st.polling || st.id.is_empty() {
             return;
         }
         st.polling = true;
+        asked_at = core.now();
         let endpoint = format!(
             "streams/{}/receive?after={}&wait={}",
             st.id, st.after, st.wait_seconds
@@ -903,7 +927,7 @@ fn poll(core: &Rc<StreamCore>) {
         r.timeout_ms = REQUEST_TIMEOUT_MS + (st.wait_seconds.max(0) as u32) * 1000;
         r
     };
-    core.send(request, |core, result| {
+    core.send(request, move |core, result| {
         let mut o = Object::new();
         let e = remote_error_of(&result, Some(&mut o));
         {
@@ -933,11 +957,20 @@ fn poll(core: &Rc<StreamCore>) {
                     bytes.push(b'\n');
                 }
             }
-            if !bytes.is_empty() {
+            let has_nothing = bytes.is_empty();
+            if !has_nothing {
                 st.events.push(StreamEvent::Received { bytes });
             }
             if o.value("closed").to_bool() {
                 st.end(End::AgentEnded, &string(&o, "why"), "");
+                return;
+            }
+            let waited = core.now() - asked_at;
+            if has_nothing && st.wait_seconds > 0 && waited < HASTY_PAUSE_MS as i64 {
+                // (It did not wait for something to say: it is not asked at full speed.)
+                st.polling = true;
+                st.timers
+                    .push((core.now() as u64 + HASTY_PAUSE_MS, Timer::Poll));
                 return;
             }
         }
@@ -979,6 +1012,7 @@ impl RemoteStream {
                     opening: false,
                     queue: VecDeque::new(),
                     sent: 0,
+                    posted: 0,
                     sending: false,
                     flush_due: false,
                     after: 0,
@@ -1041,6 +1075,22 @@ impl RemoteStream {
         st.flush_due = true;
         let now = self.core.now() as u64;
         st.timers.push((now, Timer::Flush));
+    }
+
+    /// How many lines were written so far: the number the next one gets.
+    pub fn written(&self) -> i64 {
+        let st = self.core.state_mut();
+        st.sent + st.queue.len() as i64
+    }
+
+    /// How many of them were sent to the host, which may not have said that it has them.
+    pub fn posted(&self) -> i64 {
+        self.core.state_mut().posted
+    }
+
+    /// How many of them the host said it has: those with a smaller number arrived.
+    pub fn taken(&self) -> i64 {
+        self.core.state_mut().sent
     }
 
     /// Ends the stream (DELETE: the agent's process ends on the host); nothing more is heard.

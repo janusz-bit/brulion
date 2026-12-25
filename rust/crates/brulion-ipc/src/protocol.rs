@@ -807,7 +807,7 @@ fn build_methods() -> Vec<MethodSpec> {
     out.push(chat_method(
         method(
             "chatStart",
-            "Start a conversation with a partner (\"\" the assistant, acp:<id>, an extension's); its turn runs (wake: its end wakes the parent conversation; project: a thread of Code mode, in its folder or a worktree of it; notesAccess: grant Brulion notes MCP access; envMode: local, worktree, scratch, or same)",
+            "Start a conversation with a partner (\"\" the assistant, acp:<id>, an extension's); its turn runs (wake: its end wakes the parent conversation; project: a thread of Code mode, in its folder or a worktree of it; notesAccess: grant Brulion notes MCP access; envMode: local, worktree, scratch, or same; id: taken once, a repeated one gets the first answer; from: the device that asks)",
             vec![
                 param("text", T::String, true),
                 param("partner", T::String, false),
@@ -820,6 +820,8 @@ fn build_methods() -> Vec<MethodSpec> {
                 param("notesAccess", T::Bool, false),
                 one_of("envMode", &["local", "worktree", "scratch", "same"]),
                 param("pictures", T::Json, false),
+                param("id", T::String, false),
+                param("from", T::String, false),
             ],
         ),
         true,
@@ -827,7 +829,7 @@ fn build_methods() -> Vec<MethodSpec> {
     out.push(chat_method(
         method(
             "chatSend",
-            "Send a message into a conversation whose turn does not run (mode queue: in line after it; steer: now, its turn stopped first); its turn runs (wake: its end wakes the parent conversation)",
+            "Send a message into a conversation whose turn does not run (mode queue: in line after it; steer: now, its turn stopped first); its turn runs (wake: its end wakes the parent conversation; id: taken once, a repeated one gets the first answer; from: the device that asks)",
             vec![
                 param("path", T::String, true),
                 param("text", T::String, true),
@@ -835,6 +837,8 @@ fn build_methods() -> Vec<MethodSpec> {
                 one_of("mode", &["now", "queue", "steer"]),
                 param("wake", T::Bool, false),
                 param("pictures", T::Json, false),
+                param("id", T::String, false),
+                param("from", T::String, false),
             ],
         ),
         true,

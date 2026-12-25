@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 use brulion_dates::Date;
 use brulion_markdown::{
     BlankBlock, BlockChange, BlockChangeType, BlockDocument, BlockEntry, BlockKind, Delta,
-    EditResult, Locator, RowRange, TaskStatus, VaultConfig, fenced_code, find_frontmatter,
-    parse_note,
+    EditResult, Locator, RowRange, TaskStatus, VaultConfig, blocks_markdown, fenced_code,
+    find_frontmatter, parse_note,
 };
 use brulion_text_offsets::{utf8_offset, utf16_len};
 use jiff::tz::TimeZone;
@@ -2766,12 +2766,45 @@ fn move_renumbers() {
     assert_eq!(doc.to_string(), "1. drugi\n2. pierwszy\n");
 }
 
+type Edit = fn(&mut BlockDocument) -> EditResult;
+
+/// What it shows, an edit, the note before it and the note after it.
+type EditCase<'a> = (&'a str, Edit, &'a str, &'a str);
+
+/// The note of the document reads back as the outline the document shows, every block on the same
+/// lines.
+fn assert_reads_back(doc: &BlockDocument, what: &str) {
+    let outline = |doc: &BlockDocument| -> Vec<(BlockKind, usize, usize, String)> {
+        (0..doc.count())
+            .map(|i| (i, doc.at(i)))
+            .map(|(i, e)| {
+                let source = doc.closed_source(i).trim_end().to_string();
+                (e.kind, e.depth, e.line, source)
+            })
+            .collect()
+    };
+    let read = BlockDocument::new(&doc.to_string());
+    assert_eq!(outline(&read), outline(doc), "{what}");
+}
+
+/// Every edit writes the note expected of it, with either line ending, and that note reads back as
+/// the outline the document shows.
+fn assert_edits(cases: &[EditCase<'_>]) {
+    for (what, edit, source, expected) in cases {
+        for eol in ["\n", "\r\n"] {
+            let mut doc = BlockDocument::new(&source.replace('\n', eol));
+            assert!(edit(&mut doc).changed(), "{what}");
+            assert_eq!(doc.to_string(), expected.replace('\n', eol), "{what}");
+            assert_reads_back(&doc, what);
+        }
+    }
+}
+
 /// Every edit that changes a block's place, in notes that mix tabs and spaces: the note reads back
 /// as the outline the document shows, and bytes that already did stay as they were.
 #[test]
 fn blocks_keep_their_parents_when_tabs_and_spaces_are_mixed() {
-    type Edit = fn(&mut BlockDocument) -> EditResult;
-    let cases: &[(&str, Edit, &str, &str)] = &[
+    assert_edits(&[
         (
             "outdent: a tab below two spaces is worth two columns",
             |d| d.outdent(1),
@@ -2866,7 +2899,7 @@ fn blocks_keep_their_parents_when_tabs_and_spaces_are_mixed() {
             "indent: a range one after the other, and a tab in the code of an ancestor's lines",
             |d| d.indent_range(1, 3),
             "- Żółw\n\nRyba\n\n  - Ptak\n\t\t  1. Kod\n          ```py\n          if ż:\n          \tkod()\n          ```\n- Kot\n",
-            "- Żółw\n\n\t  - Ryba\n\n\t  - Ptak\n\t  \t  1. Kod\n\t  \t     ```py\n\t  \t     if ż:\n\t  \t     \tkod()\n\t  \t     ```\n- Kot\n",
+            "- Żółw\n\n\t- Ryba\n\n\t- Ptak\n\t\t  1. Kod\n\t\t     ```py\n\t\t     if ż:\n\t\t     \tkod()\n\t\t     ```\n- Kot\n",
         ),
         (
             "move: before a list a tab in, which is code to others, the list comes out",
@@ -2921,19 +2954,1114 @@ fn blocks_keep_their_parents_when_tabs_and_spaces_are_mixed() {
             "- A\n\t- B\n\n\t```\n\traz\n\t    dwa\n\t```\n",
             "A\n\n- B\n\n  ```\n  raz\n      dwa\n  ```\n",
         ),
-    ];
-    let outline = |doc: &BlockDocument| -> Vec<(BlockKind, usize, String)> {
-        (0..doc.count())
-            .map(|i| (doc.at(i).kind, doc.at(i).depth, doc.at(i).body.clone()))
-            .collect()
+    ]);
+}
+
+/// Other Markdown readers see a child from its parent's text on, up to three columns behind it:
+/// the first child of an item goes there where the note's own step does not.
+#[test]
+fn a_first_child_is_one_to_every_markdown_reader() {
+    assert_edits(&[
+        (
+            "indent: under a number that stands behind two spaces",
+            |d| d.indent(1),
+            "  10. Żółw\n  11. Ryba\n",
+            "  10. Żółw\n      1. Ryba\n",
+        ),
+        (
+            "indent: under a bullet behind three, with its wrapped line",
+            |d| d.indent(1),
+            "   - Żółw\n   - Ryba\n     dalej ąę\n",
+            "   - Żółw\n     - Ryba\n       dalej ąę\n",
+        ),
+        (
+            "indent: a tab does not reach the text behind a number of three digits, two do",
+            |d| d.indent(1),
+            "100. Żółw\n101. Ryba\n",
+            "100. Żółw\n\t\t1. Ryba\n",
+        ),
+        (
+            "indent: nor do two spaces that behind one of two digits",
+            |d| d.indent(3),
+            "- Żółw\n  - Ryba\n\n10. Ptak\n11. Kot\n",
+            "- Żółw\n  - Ryba\n\n10. Ptak\n    1. Kot\n",
+        ),
+        (
+            "indent: a heading made an item",
+            |d| d.indent(1),
+            "  10. Żółw\n\n## Ryba\n",
+            "  10. Żółw\n\n      - ## Ryba\n",
+        ),
+        (
+            "a new child",
+            |d| d.insert_after(Some(0), "Ryba", 1, true),
+            "  10. Żółw\n",
+            "  10. Żółw\n      1. Ryba\n",
+        ),
+        (
+            "a new child: a step of eight spaces would make it code",
+            |d| d.insert_after(Some(2), "Kot", 1, true),
+            "- Żółw\n        - Ryba\n\n- Ptak\n",
+            "- Żółw\n        - Ryba\n\n- Ptak\n  - Kot\n",
+        ),
+        (
+            "indent: the note's step stays where it does reach",
+            |d| d.indent(3),
+            "- Żółw\n    - Ryba\n\n10. Ptak\n11. Kot\n",
+            "- Żółw\n    - Ryba\n\n10. Ptak\n    1. Kot\n",
+        ),
+        (
+            "indent: three columns behind the text are not too far",
+            |d| d.indent(3),
+            "- Żółw\n     - Ryba\n- Ptak\n- Kot\n",
+            "- Żółw\n     - Ryba\n- Ptak\n     - Kot\n",
+        ),
+        (
+            "indent: and so does a tab",
+            |d| d.indent(2),
+            "- Żółw\n\t10. Ptak\n\t11. Kot\n",
+            "- Żółw\n\t10. Ptak\n\t\t1. Kot\n",
+        ),
+        (
+            "indent: under one whose text, five columns behind its bullet, is code to others",
+            |d| d.indent(1),
+            "-      Żółw\n- Ryba\n",
+            "-      Żółw\n\t- Ryba\n",
+        ),
+    ]);
+}
+
+/// A number that gets a digit more or less moves the text behind it: the item's other lines go
+/// along, and so do its children where they would be none to other Markdown readers.
+#[test]
+fn lines_and_children_go_with_a_number_of_more_or_fewer_digits() {
+    assert_edits(&[
+        (
+            "ten to nine: a move up",
+            |d| d.move_up(1),
+            "9. Żółw\n10. Ryba\n    dalej ąę\n\n    drugi akapit\n",
+            "9. Ryba\n   dalej ąę\n\n   drugi akapit\n10. Żółw\n",
+        ),
+        (
+            "nine to ten: a move down",
+            |d| d.move_down(0),
+            "9. Żółw\n   dalej ąę\n10. Ryba\n",
+            "9. Ryba\n10. Żółw\n    dalej ąę\n",
+        ),
+        (
+            "ten to one: Tab",
+            |d| d.indent(1),
+            "9. Żółw\n10. Ryba\n    dalej ąę\n",
+            "9. Żółw\n\t1. Ryba\n\t   dalej ąę\n",
+        ),
+        (
+            "ten to nine: code goes by its columns, its own indentation stays",
+            |d| d.move_up(1),
+            "9. Żółw\n10. Ryba\n    ```py\n    if ż:\n    \tkod()\n    ```\n",
+            "9. Ryba\n   ```py\n   if ż:\n   \tkod()\n   ```\n10. Żółw\n",
+        ),
+        (
+            "ten to nine: lines before the text stay",
+            |d| d.move_up(1),
+            "9. Żółw\n10. Ryba\n  dalej ąę\nleniwa linia\n",
+            "9. Ryba\n  dalej ąę\nleniwa linia\n10. Żółw\n",
+        ),
+        (
+            "nine to ten: children at the text go along with all that is under them",
+            |d| d.insert_after(Some(0), "Nowy", 0, true),
+            "8. Kot\n9. Żółw\n   - Ryba\n     dalej ąę\n     - Ptak\n   - Pies\n",
+            "8. Kot\n9. Nowy\n10. Żółw\n    - Ryba\n      dalej ąę\n      - Ptak\n    - Pies\n",
+        ),
+        (
+            "nine to ten: also one behind code left open; a line without indentation stays",
+            |d| d.insert_after(Some(0), "Nowy", 0, true),
+            "8. Kot\n9. Pies\n   - Żółw\n     ```js\n   - Ryba\n     dalej ąę\nleniwa linia\n",
+            "8. Kot\n9. Nowy\n10. Pies\n    - Żółw\n      ```js\n    - Ryba\n      dalej ąę\n\
+             leniwa linia\n",
+        ),
+        (
+            "nine to ten: also the one beside them that would still be a child",
+            |d| d.insert_after(Some(0), "Nowy", 0, true),
+            "8. Kot\n9. Żółw\n    - Ryba\n   - Pies\n     - Ptak\n",
+            "8. Kot\n9. Nowy\n10. Żółw\n    - Ryba\n    - Pies\n      - Ptak\n",
+        ),
+        (
+            "ten to nine: and so does the one that is no child of the shorter number",
+            |d| d.move_up(1),
+            "9. Kot\n10. Żółw\n       - Ryba\n    - Pies\n",
+            "9. Żółw\n   - Ryba\n   - Pies\n10. Kot\n",
+        ),
+        (
+            "nine to ten: they go a step of the note further in where that is a child's place",
+            |d| d.insert_after(Some(3), "Nowy", 0, true),
+            "- Kot\n      - Pies\n\n# Dom\n\n8. Kot\n9. Żółw\n    - Ryba\n   - Pies\n",
+            "- Kot\n      - Pies\n\n# Dom\n\n8. Kot\n9. Nowy\n10. Żółw\n      - Ryba\n      - Pies\n",
+        ),
+        (
+            "nine to ten: a child further in is still one and stays",
+            |d| d.insert_after(Some(3), "Nowy", 0, true),
+            "- Kot\n  - Pies\n\n# Dom\n\n8. Kot\n9. Żółw\n      - Ryba\n",
+            "- Kot\n  - Pies\n\n# Dom\n\n8. Kot\n9. Nowy\n10. Żółw\n      - Ryba\n",
+        ),
+        (
+            "nine to ten: behind a text that begins five columns behind the number",
+            |d| d.insert_after(Some(0), "Nowy", 0, true),
+            "8. Kot\n9.      Żółw\n   - Ryba\n",
+            "8. Kot\n9. Nowy\n10.      Żółw\n    - Ryba\n",
+        ),
+        (
+            "nine to ten: and four columns behind it",
+            |d| d.insert_after(Some(0), "Nowy", 0, true),
+            "8. Kot\n9.    Żółw\n      - Ryba\n",
+            "8. Kot\n9. Nowy\n10.    Żółw\n       - Ryba\n",
+        ),
+        (
+            "nine to ten: a tab reaches either text and stays",
+            |d| d.insert_after(Some(0), "Nowy", 0, true),
+            "8. Kot\n9. Żółw\n\tdalej ąę\n\t- Ryba\n\t\ttak samo\n",
+            "8. Kot\n9. Nowy\n10. Żółw\n\tdalej ąę\n\t- Ryba\n\t\ttak samo\n",
+        ),
+        (
+            "nine to ten: and so does one that goes past either",
+            |d| d.insert_after(Some(0), "Nowy", 0, true),
+            "  8. Kot\n  9. Żółw\n\t\tdalej ąę\n",
+            "  8. Kot\n  9. Nowy\n  10. Żółw\n\t\tdalej ąę\n",
+        ),
+        (
+            "ten to nine: a tab that reached the text and goes past it now stays",
+            |d| d.move_up(2),
+            "- Pies\n\t9. Kot\n\t10. Żółw\n\t\tdalej ąę\n\t\t- Ryba\n",
+            "- Pies\n\t9. Żółw\n\t\tdalej ąę\n\t\t- Ryba\n\t10. Kot\n",
+        ),
+        (
+            "ten to nine: children that stay children keep their bytes",
+            |d| d.remove(3, true),
+            "- Kot\n\t- Pies\n\n8. Kot\n9. Nowy\n10. Żółw\n    dalej ąę\n     - Ryba\n       tak samo\n",
+            "- Kot\n\t- Pies\n\n8. Kot\n9. Żółw\n   dalej ąę\n     - Ryba\n       tak samo\n",
+        ),
+        (
+            "nine to ten: a tab behind a child's marker, or the child of that one would be none",
+            |d| d.insert_after(Some(0), "Nowy", 0, true),
+            "   8. Kot\n   9. Żółw\n      -\tRyba\n        - Pies\n",
+            "   8. Kot\n   9. Nowy\n   10. Żółw\n       - Ryba\n         - Pies\n",
+        ),
+        (
+            "ninety-nine to a hundred",
+            |d| d.insert_after(Some(0), "Nowy", 0, true),
+            "98. Kot\n99. Żółw\n    dalej ąę\n    - Ryba\n",
+            "98. Kot\n99. Nowy\n100. Żółw\n     dalej ąę\n     - Ryba\n",
+        ),
+        (
+            "nine to ten: the text behind its children goes along, also where they stay",
+            |d| d.insert_after(Some(0), "Nowy", 0, true),
+            "8. Kot\n9. Żółw\n    - Ryba\n\n   akapit\n\n   ```py\n   if ż:\n   \tkod()\n   ```\n    - Pies\n",
+            "8. Kot\n9. Nowy\n10. Żółw\n    - Ryba\n\n    akapit\n\n    ```py\n    if ż:\n    \tkod()\n    ```\n    - Pies\n",
+        ),
+        (
+            "nine to ten: a child's open code ends before its parent's text as it did",
+            |d| d.insert_after(Some(0), "Nowy", 0, true),
+            "8. Kot\n9. Żółw\n   - Ryba\n\n     ```\n     kod\n\n   akapit\n",
+            "8. Kot\n9. Nowy\n10. Żółw\n    - Ryba\n\n      ```\n      kod\n\n    akapit\n",
+        ),
+        (
+            "nine to ten: code before the text keeps its own indentation",
+            |d| d.insert_after(Some(0), "Nowy", 0, true),
+            "8. Kot\n9. Żółw\n ```make\n all:\n \tkod ąę\n ```\n",
+            "8. Kot\n9. Nowy\n10. Żółw\n  ```make\n  all:\n  \tkod ąę\n  ```\n",
+        ),
+        (
+            "ten to two: code further in than the text, a tab of it among the spaces",
+            |d| d.insert_after(None, "Nowy", 0, true),
+            "10. Żółw\n    ```\n        kod\n\t  ąę\n    ```\n    - Ryba\n",
+            "1. Nowy\n2. Żółw\n   ```\n       kod\n     ąę\n   ```\n    - Ryba\n",
+        ),
+        (
+            "ten to nine: a line of code before the one that opens it keeps its distance",
+            |d| d.move_up(1),
+            "9. Kot\n10. Żółw\n\n     ```\n  kod ąę\n",
+            "9. Żółw\n\n    ```\n kod ąę\n10. Kot\n",
+        ),
+        (
+            "a hundred to three: the text behind a child that goes stays the item's",
+            |d| d.insert_after(Some(0), "Nowy", 0, true),
+            "1. Kot\n100. Żółw\n        - Ryba\n        ```py\n        if ż:\n        \tkod()\n            dwa\n        ```\n",
+            "1. Kot\n2. Nowy\n3. Żółw\n   - Ryba\n   ```py\n   if ż:\n   \tkod()\n       dwa\n   ```\n",
+        ),
+        (
+            "ninety-eight to one: a child at the longer number's text is one below code just typed",
+            |d| d.set_body(0, "Żółw\n```\nkod ąę"),
+            "98. Żółw\n    - Ryba\n1. Kot\n",
+            "1. Żółw\n   ```\n   kod ąę\n   ```\n    - Ryba\n2. Kot\n",
+        ),
+        (
+            "nine to ten, and its new child ten to one: each goes once",
+            |d| d.outdent(1),
+            "9. Kot\n   9. Żółw\n      dalej ąę\n   10. Ryba\n       tak samo\n10. Ptak\n",
+            "9. Kot\n10. Żółw\n    dalej ąę\n    1. Ryba\n       tak samo\n11. Ptak\n",
+        ),
+        (
+            "as many digits: nothing but the number",
+            |d| d.move_up(2),
+            "1. Żółw\n    dalej ąę\n     - Ryba\n2. Ptak\n    tak samo\n",
+            "1. Ptak\n    tak samo\n2. Żółw\n    dalej ąę\n     - Ryba\n",
+        ),
+    ]);
+}
+
+/// A range goes in or out block by block, and the numbers around it change with every one: what
+/// goes with a number goes once, by the number it has in the end.
+#[test]
+fn a_range_moves_nothing_that_is_not_in_it() {
+    assert_edits(&[
+        (
+            "indent: 98 to 101 and back to 99",
+            |d| d.indent_range(1, 3),
+            "98. Kot\n99. Pies\n    - Ryba\n100. Ptak\n98. Żółw\n    - Mysz\n      dalej ąę\n",
+            "98. Kot\n    1. Pies\n        - Ryba\n    2. Ptak\n99. Żółw\n    - Mysz\n      dalej ąę\n",
+        ),
+        (
+            "indent: 2 to 11 and back",
+            |d| d.indent_range(1, 9),
+            "1. a\n2. b\n3. c\n4. d\n5. e\n6. f\n7. g\n8. h\n9. i\n1. j\n2. Żółw\n   - Ryba\n",
+            "1. a\n   1. b\n   2. c\n   3. d\n   4. e\n   5. f\n   6. g\n   7. h\n   8. i\n   9. j\n2. Żółw\n   - Ryba\n",
+        ),
+        (
+            "indent: in the range too, also a line without indentation",
+            |d| d.indent_range(1, 3),
+            "   100. Kot\n\nPies\n\n   99. Ryba\nleniwa linia\n   100. Ptak\n        dalej ąę\n",
+            "   99. Kot\n\n        - Pies\n\n        1. Ryba\n           leniwa linia\n        2. Ptak\n           dalej ąę\n",
+        ),
+        (
+            "indent: a number gets two digits less and its new parent's one more",
+            |d| d.indent_range(2, 4),
+            "\t 9. Kot\n\t 9. Pies\n9. Ryba\n\nŻółw\n\n    100. Ptak\n\t\t  dalej ąę\n",
+            "\t 9. Kot\n\t 10. Pies\n\t     1. Ryba\n\n\t     - Żółw\n\n\t     1. Ptak\n\t         dalej ąę\n",
+        ),
+        (
+            "outdent: 9 to 10 and back",
+            |d| d.outdent_range(2, 3),
+            "8. Kot\n9. Pies\n   - Ryba\n   - Ptak\n10. Żółw\n    - Mysz\n",
+            "8. Kot\n9. Pies\n- Ryba\n- Ptak\n10. Żółw\n    - Mysz\n",
+        ),
+    ]);
+}
+
+/// An item deleted alone leaves its children in its place: they go by their columns, their text
+/// and code with them, and what the item's own text said behind the last of them is that one's.
+#[test]
+fn children_left_in_the_place_of_a_deleted_item_keep_their_text() {
+    assert_edits(&[
+        (
+            "the text behind the children of a child",
+            |d| d.remove_lifting_children(0),
+            "- Kot\n  - Żółw\n    - Ryba\n\n    akapit ąę\n",
+            "- Żółw\n  - Ryba\n\n  akapit ąę\n",
+        ),
+        (
+            "code of the deleted item: the tab in it stays",
+            |d| d.remove_lifting_children(0),
+            "- Kot\n  - Żółw\n  ```make\n  \tkod ąę\n  ```\n",
+            "- Żółw\n  ```make\n  \tkod ąę\n  ```\n",
+        ),
+        (
+            "its paragraph, behind the children of its child",
+            |d| d.remove_lifting_children(0),
+            "10. Kot\n    - Żółw\n      - Ryba\n\n    akapit ąę\n",
+            "- Żółw\n  - Ryba\n\n  akapit ąę\n",
+        ),
+        (
+            "a wrapped line with a tab behind spaces",
+            |d| d.remove_lifting_children(0),
+            "- Kot\n  - Żółw\n  \tdalej ąę\n",
+            "- Żółw\n  dalej ąę\n",
+        ),
+        (
+            "one with a tab that goes past the text of the child before and after",
+            |d| d.remove_lifting_children(0),
+            "- Kot\n  - Żółw\n\tdalej ąę\n",
+            "- Żółw\n  dalej ąę\n",
+        ),
+        (
+            "one without indentation, after code that went on over the item's own text",
+            |d| d.remove_lifting_children(0),
+            "- Kot\n\t- Żółw\n\t  ```js\n  o kocie\n\t- Ryba\n\t  dalej ąę\nleniwa linia\n",
+            "- Żółw\n  ```js\n  o kocie\n- Ryba\n  dalej ąę\nleniwa linia\n",
+        ),
+        (
+            "one with a tab that goes past it and can go as far past it again",
+            |d| d.remove_lifting_children(0),
+            "  - Kot\n      100. Żółw\n\t\t\tdalej ąę\n",
+            "  100. Żółw\n\t\tdalej ąę\n",
+        ),
+        (
+            "a tab behind the marker of its child, or the child of that one would be none",
+            |d| d.remove_lifting_children(0),
+            "- Kot\n  -\tŻółw\n    dalej ąę\n    - Ryba\n",
+            "- Żółw\n  dalej ąę\n  - Ryba\n",
+        ),
+        (
+            "its text behind a child of its child goes before that one's marker",
+            |d| d.remove_lifting_children(0),
+            "- Kot\n    10. Żółw\n\n     - Ryba\n  dalej ąę\n",
+            "10. Żółw\n\n - Ryba\n dalej ąę\n",
+        ),
+        (
+            "code of a child, whose last line stands anywhere",
+            |d| d.remove_lifting_children(0),
+            "- Kot\n\t- Żółw\n\t  ```\n\t  kod ąę\n\t```\n\t\t- Ryba\n",
+            "- Żółw\n  ```\n  kod ąę\n```\n\t- Ryba\n",
+        ),
+        (
+            "with a tab each, the way the note has them",
+            |d| d.remove_lifting_children(1),
+            "- Kot\n\t- Pies\n\t\t- Żółw\n\n\t\t  akapit ąę\n\t\t\t- Ryba\n- Ptak\n",
+            "- Kot\n\t- Żółw\n\n\t  akapit ąę\n\t\t- Ryba\n- Ptak\n",
+        ),
+        (
+            "tabs that go past the text of its child do so in the new place",
+            |d| d.remove_lifting_children(0),
+            "  - Kot\n      100. Żółw\n\t\t\tdalej ąę\n",
+            "  100. Żółw\n\t\tdalej ąę\n",
+        ),
+    ]);
+}
+
+/// Text of an item behind its children stands in the row of the last of them. It stays the item's,
+/// and its code stays code, when an edit moves the item, that child, or a row before them.
+#[test]
+fn the_text_behind_children_stays_their_ancestors() {
+    assert_edits(&[
+        (
+            "a move below two items: the text and the code that is left open go with it",
+            |d| d.move_range_down(0, 1),
+            "\t- Kot\n\t- Pies\n- Żółw\n\t- Ryba\n  dalej ąę\n\t\t- Ptak\n\n\t  ```\n  kod\n",
+            "\t- Żółw\n\t\t- Ryba\n\t  dalej ąę\n\t\t\t- Ptak\n\n\t\t  ```\n\t  kod\n- Kot\n- Pies\n",
+        ),
+        (
+            "Tab on a child: a line that looks like an item stays code",
+            |d| d.indent(2),
+            "- Żółw\n\n\t\t\t100. Kot\n\t\t\t- Ryba\n\t  ~~~~ py\n\t  if ż:\n\t- kod\n",
+            "- Żółw\n\n\t\t\t100. Kot\n\t\t\t\t\t- Ryba\n\t\t\t  ~~~~ py\n\t\t\t  if ż:\n\t\t\t - kod\n",
+        ),
+        (
+            "Tab on the item: code of it behind code of a child keeps its blanks",
+            |d| d.indent(1),
+            "- Kot\n- Żółw\n\t- Pies\n\t- Ryba\n\t\t- Ptak\n\n\t  ```\n\t  kod ąę\n\t\t- pięć\n ```py\n if ż:\n \tkod()\n     dwa\n ```\n",
+            "- Kot\n\t- Żółw\n\t\t- Pies\n\t\t- Ryba\n\t\t\t- Ptak\n\n\t\t  ```\n\t\t  kod ąę\n\t\t\t- pięć\n\t ```py\n\t if ż:\n\t \tkod()\n\t     dwa\n\t ```\n",
+        ),
+        (
+            "Shift+Tab on a child before it: code left open stays the ancestor's",
+            |d| d.outdent_range(3, 3),
+            "- Żółw\n\t- Kot\n  dalej ąę\n\t\t- Pies\n\t\t- Ryba\n\t\t- Ptak\n\t  ~~~~ py\n\t  if ż:\n\t- kod\n- Mysz\n",
+            "- Żółw\n\t- Kot\n  dalej ąę\n\t\t- Pies\n\t- Ryba\n\t\t- Ptak\n\t  ~~~~ py\n\t  if ż:\n\t - kod\n- Mysz\n",
+        ),
+        (
+            "Shift+Tab on a child whose code goes on over it now: the last line stays, too",
+            |d| d.outdent(1),
+            "- Żółw\n\t- Kot\n\t  ~~~~ py\n\t  if ż:\n\n  ```\n  kod ąę\n\t- Pies\n\n```\n- Ryba\n",
+            "- Żółw\n- Kot\n  ~~~~ py\n  if ż:\n\n  ```\n  kod ąę\n    - Pies\n\n  ```\n- Ryba\n",
+        ),
+        (
+            "and a line without indentation, too",
+            |d| d.outdent(1),
+            "- Żółw\n\t- Kot\n\t  ```py\n\t  if ż:\n  dalej ąę\nleniwa linia\n- Ryba\n",
+            "- Żółw\n- Kot\n  ```py\n  if ż:\n  dalej ąę\n  leniwa linia\n- Ryba\n",
+        ),
+        (
+            "a move up between items that are indented otherwise",
+            |d| d.move_up(1),
+            "\t\t- Kot\n\t - Żółw\n\n\t\t  - Ryba\n\n\t     ```\n      kod ąę\n    \t- osiem\n\n    \t```\n    \traz\n\n    \t    dwa\n    \t```\n",
+            "\t\t- Żółw\n\n   \t\t  - Ryba\n\n\t     ```\n         kod ąę\n         - osiem\n\n         ```\n         raz\n\n    \t    dwa\n         ```\n\t - Kot\n",
+        ),
+        (
+            "a hundred to three: a child comes out to the code of an item that stays",
+            |d| d.insert_after(Some(1), "Nowy", 1, true),
+            "- Żółw\n\t1. Kot\n\t100. Pies\n\n  akapit ąę\n\t\t\t- Ryba\n\t\t ```py\n\t\t if ż:\n\t\t ```\n",
+            "- Żółw\n\t1. Kot\n\t2. Nowy\n\t3. Pies\n\n  akapit ąę\n\t\t- Ryba\n\t\t```py\n\t\tif ż:\n\t\t```\n",
+        ),
+    ]);
+}
+
+/// A line of an item goes by its columns: it is shown with the blanks it was shown with, a tab
+/// before it or in its code notwithstanding.
+#[test]
+fn moved_lines_are_shown_as_they_were() {
+    assert_edits(&[
+        (
+            "a move up: code whose first line has a tab, the others spaces",
+            |d| d.move_up(1),
+            "    - Kot\n   1. Żółw\n\n\t  ```\n        kod ąę\n",
+            "    1. Żółw\n\n       ```\n         kod ąę\n   - Kot\n",
+        ),
+        (
+            "Tab on a range of items indented each in its own way",
+            |d| d.indent_range(1, 4),
+            "   3) Kot\n\n    ```\n  kod ąę\n   - Pies\n 10. Ryba\n 9.\tŻółw\n\n     drugi akapit\n",
+            "   3) Kot\n\n    ```\n    ```\n      - kod ąę\n      - Pies\n      1. Ryba\n      2.\tŻółw\n\n             drugi akapit\n",
+        ),
+        (
+            "an indented block that comes behind an item: a tab in its code",
+            |d| d.remove(1, true),
+            "- Żółw\n\nRyba\n\n  ```make\n\tkod ąę\n  ```\n",
+            "- Żółw\n\n```make\n  kod ąę\n```\n",
+        ),
+    ]);
+}
+
+/// Fenced code that a list item never closes runs to the end of the item: blocks an edit puts
+/// behind it, where it would take them in, stay blocks. The note gets the line that closes it.
+#[test]
+fn code_left_open_in_an_item_never_takes_in_later_blocks() {
+    assert_edits(&[
+        (
+            "Tab on the next item",
+            |d| d.indent(1),
+            "- Żółw\n  ```py\n  if ż:\n- Ryba\n",
+            "- Żółw\n  ```py\n  if ż:\n  ```\n\t- Ryba\n",
+        ),
+        (
+            "a new child; the closing line is of the same kind and length",
+            |d| d.insert_after(Some(0), "Ryba", 1, true),
+            "- Żółw\n  ~~~~\n  kod ąę\n  ```\n",
+            "- Żółw\n  ~~~~\n  kod ąę\n  ```\n  ~~~~\n\t- Ryba\n",
+        ),
+        (
+            "in its first line",
+            |d| d.insert_after(Some(0), "Ryba", 1, true),
+            "10. ```py\n    if ż:\n",
+            "10. ```py\n    if ż:\n    ```\n\t1. Ryba\n",
+        ),
+        (
+            "nothing but the line that opens it",
+            |d| d.indent(1),
+            "- ```py\n- Ryba\n",
+            "- ```py\n  ```\n\t- Ryba\n",
+        ),
+        (
+            "below its children",
+            |d| d.insert_after(Some(1), "Ptak", 1, true),
+            "- Żółw\n    - Ryba\n\n  ```\n  kod ąę\n",
+            "- Żółw\n    - Ryba\n\n  ```\n  kod ąę\n  ```\n    - Ptak\n",
+        ),
+        (
+            "below children that stand at its text",
+            |d| d.insert_after(Some(1), "Ptak", 1, true),
+            "- Żółw\n  - Ryba\n\n  ```\n  kod ąę\n",
+            "- Żółw\n  - Ryba\n\n  ```\n  kod ąę\n  ```\n  - Ptak\n",
+        ),
+        (
+            "below them behind a wrapped line of its own, which the row alone reads as the child's",
+            |d| d.insert_after(Some(1), "Ptak", 1, true),
+            "1. Żółw\n   - Ryba\n   dalej:\n      ```sh\n      kod ąę\n",
+            "1. Żółw\n   - Ryba\n   dalej:\n      ```sh\n      kod ąę\n      ```\n   - Ptak\n",
+        ),
+        (
+            "of an item whose second paragraph has ended the child it seems to be in",
+            |d| d.indent(3),
+            "- Żółw\n    - Ryba\n\n  akapit\n        - Ptak\n      ```\n      kod ąę\n- Kot\n",
+            "- Żółw\n    - Ryba\n\n  akapit\n        - Ptak\n      ```\n      kod ąę\n      ```\n    - Kot\n",
+        ),
+        (
+            "of its parent behind code of the item between them, which the row alone reads as closed",
+            |d| d.indent(3),
+            "- Żółw\n  - Ryba\n    - Ptak\n    ```\n    kod\n  ~~~\n  ąę\n  ```\n- Kot\n",
+            "- Żółw\n  - Ryba\n    - Ptak\n    ```\n    kod\n  ~~~\n  ąę\n  ```\n  ~~~\n  - Kot\n",
+        ),
+        (
+            "other code moved behind it, whose first line would close it",
+            |d| d.move_down(0),
+            "```\nkod\n```\n\n- Żółw\n  ```\n  kod ąę\n",
+            "- Żółw\n  ```\n  kod ąę\n  ```\n\n```\nkod\n```\n",
+        ),
+        (
+            "other code that comes behind it when the item between them goes",
+            |d| d.remove(1, true),
+            "- Żółw\n  ```\n  kod ąę\n- Ryba\n\n```\nkod\n```\n",
+            "- Żółw\n  ```\n  kod ąę\n  ```\n\n```\nkod\n```\n",
+        ),
+        (
+            "typed, over children",
+            |d| d.set_body(0, "Żółw\n```py\nif ż:"),
+            "- Żółw\n\t- Ryba\n",
+            "- Żółw\n  ```py\n  if ż:\n  ```\n\t- Ryba\n",
+        ),
+        // Where it ends with its item, or takes nothing in, it is left as it is.
+        (
+            "a new item beside it",
+            |d| d.insert_after(Some(0), "Ryba", 0, true),
+            "- Żółw\n  ```\n  kod ąę\n",
+            "- Żółw\n  ```\n  kod ąę\n- Ryba\n",
+        ),
+        (
+            "a paragraph behind the list",
+            |d| d.move_down(0),
+            "Akapit\n\n- Żółw\n  ```\n  kod ąę\n",
+            "- Żółw\n  ```\n  kod ąę\n\nAkapit\n",
+        ),
+        (
+            "its parent's next paragraph has ended it",
+            |d| d.set_body(3, "Kotek"),
+            "- Żółw\n    - Ryba\n        - Ptak\n      ```\n      kod ąę\n\n  akapit\n      - Kot\n",
+            "- Żółw\n    - Ryba\n        - Ptak\n      ```\n      kod ąę\n\n  akapit\n      - Kotek\n",
+        ),
+        (
+            "a wrapped line of its parent has ended it, further out than the line that opens it",
+            |d| d.insert_after(Some(2), "Kot", 2, true),
+            "- Żółw\n  - Ryba\n    - Ptak\n\n   ```\n   kod ąę\n  akapit\n",
+            "- Żółw\n  - Ryba\n    - Ptak\n\n   ```\n   kod ąę\n  akapit\n    - Kot\n",
+        ),
+        (
+            "of an item further out than its columns say, behind a comment",
+            |d| d.set_body(0, "Żółwik"),
+            "- Żółw\n  - Ryba\n    - Ptak\n      - Pies\n%%%%```\n  - Kot\n",
+            "- Żółwik\n  - Ryba\n    - Ptak\n      - Pies\n%%%%```\n  - Kot\n",
+        ),
+        (
+            "a paragraph has ended the list before it: the next one stands before every marker",
+            |d| d.insert_after(Some(0), "Ryba", 0, true),
+            "- Żółw\n\nAkapit\n\n   - ```\n     kod ąę\n  dalej\n",
+            "- Żółw\n- Ryba\n\nAkapit\n\n   - ```\n     kod ąę\n  dalej\n",
+        ),
+        (
+            "its parent's code, closed, which the row alone reads as code left open",
+            |d| d.set_body(3, "Kotek"),
+            "1. Żółw\n   - Ryba\n   dalej:\n      ```sh\n   kod ąę\n      ```\n   - Ptak\n2. Kot\n",
+            "1. Żółw\n   - Ryba\n   dalej:\n      ```sh\n   kod ąę\n      ```\n   - Ptak\n2. Kotek\n",
+        ),
+        (
+            "behind a line that is not indented at all, an edit elsewhere",
+            |d| d.insert_after(Some(2), "Ptak", 0, true),
+            "- Żółw\n  - Ryba\nleniwa linia\n ```\n kod ąę\n- Kot\n",
+            "- Żółw\n  - Ryba\nleniwa linia\n ```\n kod ąę\n- Kot\n- Ptak\n",
+        ),
+        (
+            "in a quote",
+            |d| d.move_down(0),
+            "- Żółw\n- Ryba\n  > ```\n  > kod ąę\n",
+            "- Ryba\n  > ```\n  > kod ąę\n- Żółw\n",
+        ),
+        (
+            "at the end of the note",
+            |d| d.set_body(1, "```py\nif ż:"),
+            "- Żółw\n- Ryba\n",
+            "- Żółw\n- ```py\n  if ż:\n",
+        ),
+        (
+            "an edit elsewhere",
+            |d| d.move_up(2),
+            "- Żółw\n  ```\n  kod ąę\n- Ryba\n- Ptak\n  ~~~\n  kod\n",
+            "- Żółw\n  ```\n  kod ąę\n- Ptak\n  ~~~\n  kod\n- Ryba\n",
+        ),
+    ]);
+    // A comment counts as indentation: read again, the paragraph is the item's. Its text, though,
+    // and none of its code.
+    let mut doc = BlockDocument::new("- ```\n- %%ąę%% Ryba\n");
+    assert!(doc.convert_to_paragraph(1).changed());
+    assert_eq!(doc.to_string(), "- ```\n  ```\n\n%%ąę%% Ryba\n");
+    // Behind a marker the code begins where the marker's text does, and there it ends.
+    let mut doc = BlockDocument::new("- Żółw\n\t- Ryba\n- Kot\n");
+    assert!(doc.set_body(0, "Żółw\n10. ```js").changed());
+    assert_eq!(
+        doc.to_string(),
+        "- Żółw\n  10. ```js\n      ```\n\t- Ryba\n- Kot\n"
+    );
+}
+
+/// Rows of a deep list, each with a line that is not indented: a comment in them does not make an
+/// edit work out every level again for each row, which took about fifty times as long.
+#[test]
+fn comments_in_a_deep_list_cost_no_more_than_other_text() {
+    let deep = |comment: &str| {
+        let row = |level: usize| format!("{}- Żółw {comment}\nąę\n", "  ".repeat(level));
+        let note: String = (0..400).map(row).collect();
+        BlockDocument::new(&(note + "- Ryba\n- Kot\n"))
     };
-    for (what, edit, source, expected) in cases {
-        for eol in ["\n", "\r\n"] {
-            let mut doc = BlockDocument::new(&source.replace('\n', eol));
-            assert!(edit(&mut doc).changed(), "{what}");
-            assert_eq!(doc.to_string(), expected.replace('\n', eol), "{what}");
-            let read = BlockDocument::new(&doc.to_string());
-            assert_eq!(outline(&read), outline(&doc), "{what}");
+    let indented = |doc: &BlockDocument| {
+        let (mut doc, last) = (doc.clone(), doc.count() - 1);
+        let timer = Instant::now();
+        assert!(doc.indent(last).changed());
+        timer.elapsed()
+    };
+    let (with, without) = (deep("%%uwaga%%"), deep("uwaga"));
+    let took: Vec<_> = (0..5)
+        .map(|_| (indented(&with), indented(&without)))
+        .collect();
+    let with = took.iter().map(|took| took.0).min().unwrap();
+    let without = took.iter().map(|took| took.1).min().unwrap();
+    assert!(with < without * 10, "{with:?}, other text {without:?}");
+}
+
+/// Typing changes one block, and what is typed decides whether the code left open before it goes
+/// on into it. Who draws the rows hears of both blocks, also when it is taken back.
+#[test]
+fn what_is_typed_can_need_the_line_that_closes_the_code_before_it() {
+    // The code is the row's own, or its ancestor's: the row alone reads that as closed.
+    let own = "- Żółw\n  ```\n  kod ąę\n";
+    let ancestors = "- Kot\n  - Pies\n    - Żółw\n    ~~~\n    kod\n  ```\n  ąę\n  ~~~\n";
+    for list in [own, ancestors] {
+        let source = format!("{list}\n~~~\nkod\n~~~\n");
+        let mut doc = BlockDocument::new(&source);
+        let last = doc.count() - 1;
+        for (typed, closing, rows) in [
+            ("~~~\nkod!\n~~~", "", 1),
+            ("```\nkod!\n```", "  ```\n", 2),
+            ("~~~\nkod?\n~~~", "", 2),
+        ] {
+            let (before, was) = (doc.version(), doc.to_string());
+            let changed = format!("changed {}+{rows}", last + 1 - rows);
+            assert_eq!(describe(&doc.set_body(last, typed).changes), changed);
+            let now = format!("{list}{closing}\n{typed}\n");
+            assert_eq!(doc.to_string(), now);
+            assert_reads_back(&doc, typed);
+
+            let step = doc.diff_from(&before);
+            assert_eq!(describe(&doc.revert(&step).unwrap().changes), changed);
+            assert_eq!(doc.to_string(), was);
+            assert_eq!(describe(&doc.reapply(&step).unwrap().changes), changed);
+            assert_eq!(doc.to_string(), now);
+        }
+    }
+}
+
+/// The line that closes the code is the note's and none of the block's: an editor in which the
+/// code is still being typed shows what was typed, whatever is done to the block meanwhile. It
+/// goes when nothing needs it any more.
+#[test]
+fn a_line_that_closes_code_is_none_of_the_blocks_text() {
+    let typed = "Żółw\n~~~js\nlet ż = 1;\n\n~~~\npo kodzie";
+    let mut doc = BlockDocument::new("- Pies\n- Żółw\n\t- Ryba\n- Kot\n");
+    for (end, _) in typed.char_indices().skip(5) {
+        let text = &typed[..end];
+        assert!(doc.set_body(1, text).changed());
+        let own: Vec<String> = text
+            .split('\n')
+            .enumerate()
+            .map(|(k, line)| match k {
+                0 => format!("- {line}"),
+                _ if line.is_empty() => String::new(),
+                _ => format!("  {line}"),
+            })
+            .collect();
+        let own = own.join("\n");
+        let is_open = text.matches("\n~~~").count() == 1;
+        let closed = format!("{own}{}", if is_open { "\n  ~~~" } else { "" });
+        assert_eq!(doc.at(1).body, text);
+        assert_eq!(doc.block_source(1), own);
+        assert_eq!(doc.closed_source(1), closed);
+        assert_eq!(
+            doc.to_string(),
+            format!("- Pies\n{closed}\n\t- Ryba\n- Kot\n")
+        );
+        assert_reads_back(&doc, text);
+    }
+
+    let open = "Żółw\n~~~js\nlet ż = 1;";
+    assert!(doc.set_body(1, open).changed());
+    let text = "- Pies\n- Żółw\n  ~~~js\n  let ż = 1;\n  ~~~\n\t- Ryba\n- Kot\n";
+    assert_eq!(doc.to_string(), text);
+    let lines: Vec<Option<usize>> = (0..7).map(|line| doc.index_at_line(line)).collect();
+    assert_eq!(lines, [0, 1, 1, 1, 1, 2, 3].map(Some));
+    assert_eq!(
+        blocks_markdown(&doc, &[1]),
+        "- Żółw\n  ~~~js\n  let ż = 1;\n  ~~~\n\t- Ryba"
+    );
+    // The note read again, after a change elsewhere: the code can still be being typed. A line of
+    // the same kind that was typed is the block's, also beside a block that has it from the document.
+    for change in ["- Kot", "- Kotek\n- Mysz"] {
+        let mut doc = doc.clone();
+        let changed = text.replace("- Kot", change);
+        doc.reread(&changed);
+        assert_eq!(doc.to_string(), changed);
+        assert_eq!(doc.at(1).body, open, "{change}");
+        assert!(doc.set_body(1, &format!("{open}\n\nlet ó = 2;")).changed());
+        let longer = "let ż = 1;\n\n  let ó = 2;\n";
+        assert_eq!(doc.to_string(), changed.replace("let ż = 1;\n", longer));
+        assert!(doc.set_body(1, &format!("{open}\n~~~")).changed());
+        doc.reread(&changed);
+        assert_eq!(doc.at(1).body, format!("{open}\n~~~"), "{change}");
+    }
+    let mut twice = BlockDocument::new("- Żółw\n\t- Ryba\n- Żółw\n\t- Kot\n");
+    assert!(twice.set_body(0, open).changed());
+    assert!(twice.set_body(2, &format!("{open}\n~~~")).changed());
+    let source = twice.to_string();
+    assert_eq!(twice.closed_source(0), twice.block_source(2));
+    twice.reread(&source);
+    assert_eq!(twice.at(2).body, format!("{open}\n~~~"));
+    assert_eq!(twice.to_string(), source);
+    assert_eq!(BlockDocument::new(text).at(1).body, format!("{open}\n~~~"));
+
+    // So it is beside a block whose code, with the same text, has the note's line.
+    let mut twins =
+        BlockDocument::new("- Żółw\n  ```\n  kod\n  ```\n\t- Ryba\n- Żółw\n\t- Pies\n- Kot\n");
+    assert!(twins.set_body(2, "Żółw\n```\nkod").changed());
+    twins.reread(&twins.to_string().replace("- Kot", "- Kotek"));
+    assert_eq!(twins.at(0).body, "Żółw\n```\nkod\n```");
+    assert_eq!(twins.at(2).body, "Żółw\n```\nkod");
+
+    // An undo step of the text with the line is none of the text without it.
+    let mut other = doc.clone();
+    let before = other.version();
+    assert!(other.set_body(1, &format!("{open} // ó")).changed());
+    let step = other.diff_from(&before);
+    assert!(other.outdent(2).changed());
+    assert!(other.revert(&step).is_none());
+
+    let uid = doc.at(1).uid;
+    let shown = entries(&doc);
+    let edits: [(&str, Edit, &str); 6] = [
+        (
+            "Tab",
+            |d| d.indent(1),
+            "- Pies\n\t- Żółw\n\t  ~~~js\n\t  let ż = 1;\n\t  ~~~\n\t\t- Ryba\n- Kot\n",
+        ),
+        (
+            "a move",
+            |d| d.move_up(1),
+            "- Żółw\n  ~~~js\n  let ż = 1;\n  ~~~\n\t- Ryba\n- Pies\n- Kot\n",
+        ),
+        (
+            "Enter at its end",
+            |d| d.split(1, d.at(1).body.len(), false),
+            "- Pies\n- Żółw\n  ~~~js\n  let ż = 1;\n  ~~~\n\t- \n\t- Ryba\n- Kot\n",
+        ),
+        (
+            "typing in its child",
+            |d| d.set_body(2, "Rybka"),
+            "- Pies\n- Żółw\n  ~~~js\n  let ż = 1;\n  ~~~\n\t- Rybka\n- Kot\n",
+        ),
+        // Without a child nothing needs it.
+        (
+            "its child taken out",
+            |d| d.outdent(2),
+            "- Pies\n- Żółw\n  ~~~js\n  let ż = 1;\n- Ryba\n- Kot\n",
+        ),
+        (
+            "its child deleted",
+            |d| d.remove(2, true),
+            "- Pies\n- Żółw\n  ~~~js\n  let ż = 1;\n- Kot\n",
+        ),
+    ];
+    for (what, edit, expected) in edits {
+        let mut doc = doc.clone();
+        let before = doc.version();
+        assert!(edit(&mut doc).changed(), "{what}");
+        assert_eq!(doc.to_string(), expected, "{what}");
+        assert_reads_back(&doc, what);
+        let i = doc.index_of_uid(uid).expect(what);
+        assert_eq!(doc.at(i).body, open, "{what}");
+        let after = entries(&doc);
+        let delta = doc.diff_from(&before);
+        assert!(doc.revert(&delta).is_some(), "undo of {what}");
+        assert_eq!(doc.to_string(), text, "undo of {what}");
+        assert_eq!(entries(&doc), shown, "undo of {what}");
+        assert!(doc.reapply(&delta).is_some(), "redo of {what}");
+        assert_eq!(doc.to_string(), expected, "redo of {what}");
+        assert_eq!(entries(&doc), after, "redo of {what}");
+    }
+}
+
+/// The line that closes the code is part of a step of the undo: of its size, and of the note it is
+/// a step of.
+#[test]
+fn a_line_that_closes_code_is_part_of_a_step() {
+    let mut doc = BlockDocument::new("- Żółw\n\t- Ryba\n- Kot\n");
+    let before = doc.version();
+    assert!(doc.set_body(0, "Żółw\n```js").changed());
+    let typed = doc.diff_from(&before);
+    assert_eq!(typed.size(), "\n  ```js\n  ```".len());
+
+    let before = doc.version();
+    assert!(doc.outdent(1).changed());
+    assert_eq!(doc.to_string(), "- Żółw\n  ```js\n- Ryba\n- Kot\n");
+    let outdent = doc.diff_from(&before);
+    assert!(
+        doc.revert(&typed).is_none(),
+        "it is of a note with the line"
+    );
+    assert!(doc.revert(&outdent).is_some());
+
+    let source = "- Żółw\n  ```js\n  ```\n\t- Ryba\n";
+    assert_eq!(doc.to_string(), format!("{source}- Kot\n"));
+    let before = doc.version();
+    assert!(doc.remove(0, true).changed());
+    assert_eq!(doc.diff_from(&before).size(), source.len());
+}
+
+/// Another program changes the note while code is open in it, and nothing needs the line that
+/// closed the code any more: it is text of the block then, shown, and no edit of another block
+/// takes it out of the file.
+#[test]
+fn a_line_that_closes_code_is_text_once_nothing_needs_it() {
+    let open = "Żółw\n```js\nlet ż = 1;";
+    let code = "- Żółw\n  ```js\n  let ż = 1;\n  ```\n";
+    let cases = [
+        // (what is found around it, and whether the line is the document's still)
+        ("", "\t- Pies\n- Kot\n", true),
+        ("- Mysz\n", "  - Ryba\n", true),
+        ("", "- Ryba\n- Kot\n", false),
+        ("- Mysz\n", "\n## Kot\n", false),
+        ("", "", false),
+    ];
+    for eol in ["\n", "\r\n"] {
+        for (above, below, documents) in cases {
+            let mut doc = BlockDocument::new(&"- Żółw\n\t- Ryba\n- Kot\n".replace('\n', eol));
+            assert!(doc.set_body(0, open).changed());
+            let written = format!("{code}\t- Ryba\n- Kot\n").replace('\n', eol);
+            assert_eq!(doc.to_string(), written);
+
+            let found = format!("{above}{code}{below}").replace('\n', eol);
+            doc.reread(&found);
+            assert_eq!(doc.to_string(), found);
+            let i = usize::from(!above.is_empty());
+            let line = if documents { "" } else { "\n```" };
+            assert_eq!(doc.at(i).body, format!("{open}{line}"), "{found:?}");
+            for k in (0..doc.count()).filter(|&k| k != i) {
+                let mut doc = doc.clone();
+                let was = doc.at(k).body.clone();
+                let typed = format!("{was} źdźbło");
+                assert!(doc.set_body(k, &typed).changed());
+                assert_eq!(doc.to_string(), found.replace(&was, &typed));
+            }
+        }
+    }
+}
+
+/// Whether a `%%` begins a comment is a question to the note, not to the item it stands in: code
+/// that an item leaves open goes on, for comments, behind the item. A fence that the item alone
+/// has in a comment can open its code there, and the next one close it.
+#[test]
+fn a_fence_behind_a_comment_is_read_as_the_note_has_it() {
+    for (item, eol) in [
+        (
+            "- Notatka\n  %% ```\n  ukryte ąż\n  %% ```\n  jawne\n",
+            "\n",
+        ),
+        (
+            "- Notatka\n  %% ```\n  ukryte ąż\n  %% ```\n  jawne\n",
+            "\r\n",
+        ),
+        (
+            "- Notatka\n  %% ukryte\n  ```\n  ąż %%\n  ```\n  jawne\n",
+            "\n",
+        ),
+        (
+            "- Notatka\n  %% ukryte\n  ```\n  ąż %%\n  ```\n  jawne\n",
+            "\r\n",
+        ),
+    ] {
+        let note = format!("- Skrypt\n  ```sh\n  ls\n{item}\t- dziecko\n\t- drugie\n- Koniec\n");
+        for (row, text) in [(0, "ls"), (1, "jawne"), (2, "dziecko"), (4, "Koniec")] {
+            let mut expected = note.replace('\n', eol);
+            let mut doc = BlockDocument::new(&expected);
+            assert_eq!(doc.count(), 5);
+            // (Twice: the second letter takes the short way where there is one.)
+            for _ in 0..2 {
+                let typed = |to: &str| to.replacen(text, &format!("{text}!"), 1);
+                let body = typed(&doc.at(row).body);
+                assert!(doc.set_body(row, &body).changed());
+                expected = typed(&expected);
+                assert_eq!(doc.to_string(), expected);
+            }
+        }
+
+        // With no code open above it the item has its comment, and its code would take in a child.
+        let mut doc = BlockDocument::new(&format!("{item}- Koniec\n").replace('\n', eol));
+        assert!(doc.indent(1).changed());
+        let expected = format!("{item}  ```\n\t- Koniec\n").replace('\n', eol);
+        assert_eq!(doc.to_string(), expected);
+        assert_reads_back(&doc, item);
+    }
+}
+
+/// Which fences of a note count, and where an item ends, can depend on its comments: a line that
+/// closes code is written where the code would go on with them, and nowhere else.
+#[test]
+fn comments_decide_where_code_left_open_ends() {
+    let edits: [EditCase<'_>; 9] = [
+        (
+            "behind a comment between two blocks the code goes on",
+            |d| d.remove_lifting_children(0),
+            "- Kot\n  - ~~~\n  ```\n%% ąę %%\n  ```\n",
+            "- ~~~\n  ```\n  ~~~\n%% ąę %%\n  ```\n",
+        ),
+        (
+            "the fence is in a comment now",
+            |d| {
+                d.set_body(1, "Żółw\n```");
+                d.set_body(0, "Kot %");
+                assert_eq!(
+                    d.to_string(),
+                    "- Kot %\n- Żółw\n  ```\n  ```\n  - %% ąę %%\n"
+                );
+                d.set_body(0, "Kot %%")
+            },
+            "- Kot\n- Żółw\n  - %% ąę %%\n",
+            "- Kot %%\n- Żółw\n  ```\n  - %% ąę %%\n",
+        ),
+        (
+            "the comment that hides the fence ends in the item's next row",
+            |d| d.set_body(0, "Kot\n%% ąę %% %%"),
+            "- Kot\n\t- ```\n  - %% ąę %%\n",
+            "- Kot\n  %% ąę %% %%\n\t- ```\n  - %% ąę %%\n",
+        ),
+        (
+            "a letter typed behind the end of a comment that begins two blocks after the code",
+            |d| {
+                d.set_body(2, "Żółw %%");
+                assert_eq!(d.to_string(), "- ```\n%% ąę\n\n- Żółw %%\n");
+                d.set_body(2, "Żółw %% ą")
+            },
+            "- ```\n%% ąę\n\n- Żółw\n",
+            "- ```\n  ```\n%% ąę\n\n- Żółw %% ą\n",
+        ),
+        (
+            "the code goes on over a row that is in a comment",
+            |d| d.set_body(0, "Kot\n```\n```"),
+            "- Kot\n  ```\n- ~~~\n\n%% ąę %%\n\n%% ąę\n\t- ąę %%\n  - Żółw\n",
+            "- Kot\n  ```\n  ```\n- ~~~\n  ~~~\n\n%% ąę %%\n\n%% ąę\n\t- ąę %%\n  - Żółw\n",
+        ),
+        (
+            "typed, the end of the comment hides the rows between the code and the next one",
+            |d| {
+                d.set_body(3, "ą %");
+                assert_eq!(d.to_string(), "- ~~~\n%% ąę\n- Kot\n- ą %\n  - Żółw\n");
+                d.set_body(3, "ą %%")
+            },
+            "- ~~~\n%% ąę\n- Kot\n- ą\n  - Żółw\n",
+            "- ~~~\n  ~~~\n%% ąę\n- Kot\n- ą %%\n  - Żółw\n",
+        ),
+        (
+            "the text that ended the code behind hidden rows is deleted",
+            |d| {
+                d.set_body(2, "ą %%");
+                d.set_body(3, "Ż");
+                assert_eq!(d.to_string(), "- ~~~\n%% ąę\n\n- ą %%\n\nŻ\n\n  - Kot\n");
+                d.set_body(3, "")
+            },
+            "- ~~~\n%% ąę\n- ą\n\nŻółw\n\n  - Kot\n",
+            "- ~~~\n  ~~~\n%% ąę\n\n- ą %%\n\n\n\n  - Kot\n",
+        ),
+        (
+            "an item ends before a line whose tabs are in a comment",
+            |d| d.move_range_up(2, 2),
+            "- Kot\n\t\t- Żółw\n  - Żółw\n%% ąę\n%% ąę %% ```\n\t- ~~~\n\t```\n- Żółw\n",
+            "- Kot\n\t\t- Żółw\n\t\t  %% ąę\n\t\t  %% ąę %% ```\n\t\t  - ~~~\n\t\t  ```\n\t\t  ```\n  - Żółw\n- Żółw\n",
+        ),
+        (
+            "`%%` in code is no comment: the item above has not ended, and its code ends here",
+            |d| d.set_body(5, "Żółw %%"),
+            "- Kot\n  ```\n- %% ```\n  - Żółw\n  - %% ąę %% ```\n%% ąę\n\t- ~~~\n\t```\n- Żółw\n",
+            "- Kot\n  ```\n- %% ```\n  - Żółw\n  - %% ąę %% ```\n%% ąę\n\t- ~~~\n\t```\n- Żółw %%\n",
+        ),
+    ];
+    for (what, edit, source, expected) in edits {
+        let mut doc = BlockDocument::new(source);
+        assert!(edit(&mut doc).changed(), "{what}");
+        assert_eq!(doc.to_string(), expected, "{what}");
+    }
+}
+
+/// Outside lists code left open goes on to the end of the note, as Markdown has it: there the
+/// blocks typed after its first line are its next lines, so the note gets no line of ours.
+#[test]
+fn code_left_open_outside_lists_goes_on() {
+    let edits: [(&str, Edit, &str, &str); 4] = [
+        (
+            "its first line typed",
+            |d| d.set_body(0, "```py"),
+            "Żółw\n\n- Ryba\n",
+            "```py\n\n- Ryba\n",
+        ),
+        (
+            "a new block",
+            |d| d.insert_after(Some(0), "if ż:", 0, false),
+            "```py\n",
+            "```py\nif ż:\n",
+        ),
+        (
+            "a block moved behind it",
+            |d| d.move_down(0),
+            "Żółw\n\n```py\nif ż:\n",
+            "```py\nif ż:\n\nŻółw\n",
+        ),
+        (
+            "an item made a paragraph: the line that closed its code goes",
+            |d| {
+                d.set_body(0, "```py");
+                assert_eq!(d.to_string(), "- ```py\n  ```\n\t- Ryba\n");
+                d.convert_to_paragraph(0)
+            },
+            "- Żółw\n\t- Ryba\n",
+            "```py\n- Ryba\n",
+        ),
+    ];
+    for (what, edit, source, expected) in edits {
+        let mut doc = BlockDocument::new(source);
+        assert!(edit(&mut doc).changed(), "{what}");
+        assert_eq!(doc.to_string(), expected, "{what}");
+    }
+}
+
+/// A text belongs to the innermost item it stands behind, a line without indentation to the one
+/// it goes on from: an edit that leaves that item where it is, or takes all of it along, hands no
+/// property or link in the text to another item.
+#[test]
+fn a_text_stays_with_its_item() {
+    let edits: [(&str, Edit, &str, &str, &str); 6] = [
+        (
+            "Tab: a line without indentation would go to the parent",
+            |d| d.indent(1),
+            "- Żółw\n- Ryba\nkolor:: złoty\n",
+            "- Żółw\n\t- Ryba\n\t  kolor:: złoty\n",
+            "Ryba",
+        ),
+        (
+            "nine to ten: a line without indentation stays the child's",
+            |d| d.insert_after(Some(0), "Nowy", 0, true),
+            "8. Kot\n9. Żółw\n   - Ryba\nkolor:: złoty\n",
+            "8. Kot\n9. Nowy\n10. Żółw\n    - Ryba\nkolor:: złoty\n",
+            "Ryba",
+        ),
+        (
+            "nine to ten: one behind a child stays the item's",
+            |d| d.insert_after(Some(0), "Nowy", 0, true),
+            "8. Kot\n9. Żółw\n   - Ryba\n   kolor:: złoty\n",
+            "8. Kot\n9. Nowy\n10. Żółw\n    - Ryba\n    kolor:: złoty\n",
+            "Żółw",
+        ),
+        (
+            "ten to nine: also where the child stays",
+            |d| d.move_up(1),
+            "9. Kot\n10. Żółw\n     - Ryba\n     kolor:: złoty\n",
+            "9. Żółw\n     - Ryba\n    kolor:: złoty\n10. Kot\n",
+            "Żółw",
+        ),
+        (
+            "its parent deleted",
+            |d| d.remove_lifting_children(0),
+            "- Kot\n  - Żółw\n    - Ryba\n\n    kolor:: złoty\n",
+            "- Żółw\n  - Ryba\n\n  kolor:: złoty\n",
+            "Żółw",
+        ),
+        (
+            "a range: the item behind it",
+            |d| d.indent_range(1, 1),
+            "9. Kot\n10. Pies\n11. Żółw\n    - Ryba\n    kolor:: złoty\n",
+            "9. Kot\n    1. Pies\n10. Żółw\n    - Ryba\n    kolor:: złoty\n",
+            "Żółw",
+        ),
+    ];
+    for (what, edit, before, after, owner) in edits {
+        assert_edits(&[(what, edit, before, after)]);
+        for text in [before, after] {
+            let note = parse_note("a.md", text, &VaultConfig::default(), &TimeZone::UTC);
+            let owners: Vec<&str> = note
+                .blocks
+                .iter()
+                .filter(|b| !b.properties.is_empty())
+                .map(|b| b.text.lines().next().unwrap_or_default())
+                .collect();
+            assert_eq!(owners, [owner], "{what}: {text}");
         }
     }
 }

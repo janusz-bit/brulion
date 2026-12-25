@@ -197,10 +197,10 @@ describe('a message sent from the chat beside the page', () => {
     expect(screen.queryByRole('alertdialog')).toBeNull();
     select(HOUSE.id);
     await act(async () => held.acp_thread_send![0]!.reject(new Error('Żółw odmawia')));
-    expect(field()).toHaveValue('');
     expect(state().toasts.map(({ message }) => message)).toContain('Żółw odmawia');
-    select(GARDEN.id);
+    // (The pane stayed with its conversation; that of the thread open in Agents is untouched.)
     expect(field()).toHaveValue(TYPED);
+    expect(unsavedDrafts()).toMatchObject([{ kind: 'prompt', threadId: GARDEN.id }]);
     fireEvent.click(await screen.findByTestId('unsaved-source-keep'));
     await waitFor(() => expect(left).toBe(false));
   });
@@ -229,7 +229,7 @@ describe('a message sent from the chat beside the page', () => {
     expect(sent(1)).toMatchObject({ threadId: 'thread-pane', prompt: OTHER });
   });
 
-  it('leaves the pane with the thread that was opened in Agents meanwhile', async () => {
+  it('stays with its conversation when another thread is opened in Agents meanwhile', async () => {
     const { accept } = await start([GARDEN, HOUSE]);
     type(TYPED);
     await send();
@@ -237,6 +237,31 @@ describe('a message sent from the chat beside the page', () => {
     type(OTHER);
     await accept(0, GARDEN.id);
     expect(field()).toHaveValue(OTHER);
+    act(() => useAppStore.setState({ activeAiStream: null }));
+    await send();
+    await waitFor(() => expect(desktop!.held.acp_thread_send).toHaveLength(2));
+    expect(sent(1).threadId).toBe(GARDEN.id);
+  });
+
+  it('gives the conversation it stayed with to Agents when it is closed beside a page', async () => {
+    const { accept } = await start([GARDEN, HOUSE]);
+    type(TYPED);
+    await send();
+    await accept(0, GARDEN.id);
+    select(HOUSE.id);
+    fireEvent.click(screen.getByTestId('chat-pane-close'));
+    expect(state().activeThreadId).toBe(GARDEN.id);
+    expect(state().chatPaneThreadId).toBeNull();
+  });
+
+  it('follows the thread opened in Agents until a message is sent from it', async () => {
+    await start([GARDEN, HOUSE]);
+    type(TYPED);
+    select(HOUSE.id);
+    expect(field()).toHaveValue('');
+    type(OTHER);
+    await send();
+    expect(sent(0).threadId).toBe(HOUSE.id);
   });
 
   it('leaves the pane with a new chat that was begun meanwhile', async () => {

@@ -175,6 +175,37 @@ function removeFolder(folder) {
   }
 }
 
+/** The programs of the agents the app knows by itself (`BUILTIN_AGENTS`, src-tauri/src/acp_agents.rs). */
+const AGENT_PROGRAM =
+  /^(agy|antigravity|claude|claude-agent-acp|claude-code-acp|codex|codex-acp|gemini|opencode)(\.(exe|cmd|bat))?$/;
+/** Where the app looks for them whatever its PATH says. */
+const SEARCHED_ANYWAY = ['/usr/local/bin', '/opt/homebrew/bin', '/run/current-system/sw/bin'];
+
+/**
+ * The PATH without the folders that hold a real agent: the app takes one before the scripted agent of
+ * a test, and each message then costs its user a real turn.
+ */
+export function pathWithoutAgents(searchedAnyway = SEARCHED_ANYWAY) {
+  const agentIn = (folder) => {
+    try {
+      return fs.readdirSync(folder).find((name) => AGENT_PROGRAM.test(name));
+    } catch {
+      return undefined; // (No such folder.)
+    }
+  };
+  for (const folder of searchedAnyway) {
+    const agent = agentIn(folder);
+    if (agent) {
+      throw new Error(
+        `This test would send its messages to the real agent ${path.join(folder, agent)}, ` +
+          'which the app finds without the PATH. Run it where that is not installed.',
+      );
+    }
+  }
+  const folders = (process.env.PATH ?? '').split(path.delimiter);
+  return folders.filter((folder) => !agentIn(folder)).join(path.delimiter);
+}
+
 /**
  * A user's files as the app sees them: settings, state and the default notebook (`~/Brulion`).
  * On Linux and macOS all of it is a temporary folder the app is pointed at through its

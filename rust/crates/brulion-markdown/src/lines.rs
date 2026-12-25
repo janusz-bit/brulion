@@ -480,6 +480,7 @@ fn item_prefix_length(s: &str) -> Option<usize> {
 }
 
 /// A fenced code block opened somewhere in the document (possibly inside containers).
+#[derive(Debug, Clone)]
 struct OpenFence {
     open: FenceOpen,
     /// Blockquote depth of the opening line: the fence ends with its quote.
@@ -534,12 +535,32 @@ fn fence_line(text: &str, f: &OpenFence) -> FenceLine {
 /// fenced code (also fences in list items, quotes and callouts) or inline code does not count; an
 /// unclosed `%%` is literal text. Linear time.
 pub fn doc_comment_ranges(content: &str, lines: &[Line<'_>]) -> Vec<Range> {
-    let mut ranges = Vec::new();
     if !content.contains("%%") {
-        return ranges;
+        return Vec::new();
     }
-    let mut comment_start: Option<usize> = None;
-    let mut fence: Option<OpenFence> = None;
+    comment_ranges_behind(&mut OpenForComments::default(), lines)
+}
+
+/// What [`doc_comment_ranges`] has open where a part of a document ends.
+#[derive(Debug, Clone, Default)]
+pub struct OpenForComments {
+    fence: Option<OpenFence>,
+    comment: bool,
+}
+
+impl OpenForComments {
+    /// A `%%` that began a comment, if the document has another one to end it.
+    pub fn has_comment(&self) -> bool {
+        self.comment
+    }
+}
+
+/// [`doc_comment_ranges`] of the next `lines` of a document, `open` where they begin (a comment
+/// that is open there begins at 0). Afterwards `open` is what is open where they end.
+pub fn comment_ranges_behind(open: &mut OpenForComments, lines: &[Line<'_>]) -> Vec<Range> {
+    let mut ranges = Vec::new();
+    let mut comment_start: Option<usize> = open.comment.then_some(0);
+    let mut fence = open.fence.take();
     for line in lines {
         let t = line.text;
         let base = line.start;
@@ -598,6 +619,10 @@ pub fn doc_comment_ranges(content: &str, lines: &[Line<'_>]) -> Vec<Range> {
             i += 1;
         }
     }
+    *open = OpenForComments {
+        fence,
+        comment: comment_start.is_some(),
+    };
     ranges
 }
 

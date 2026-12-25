@@ -1831,11 +1831,12 @@ impl BlockListModel {
         let mut any_fences = false;
         for i in 0..count {
             let uid = self.doc.at(i).uid;
-            let own = self.doc.block_source(i);
+            let own = self.doc.closed_source(i);
             let trailing = self.doc.at(i).trailing.clone();
             let fences = self.with_state(uid, |st| {
                 if st.calc_text.is_none() {
-                    st.calc_text = Some((calc_inert(own) && calc_inert(&trailing), has_fence(own)));
+                    let inert = calc_inert(&own) && calc_inert(&trailing);
+                    st.calc_text = Some((inert, has_fence(&own)));
                 }
                 st.calc_text.unwrap().1
             });
@@ -1869,11 +1870,11 @@ impl BlockListModel {
                 if !self.with_state(uid, |st| st.calc_text.is_some_and(|c| c.1)) {
                     continue;
                 }
-                let own = self.doc.block_source(i);
+                let own = self.doc.closed_source(i);
                 let mut n = self.doc.at(i).line;
                 let mut at = 0;
                 while at <= own.len() {
-                    let end = line_end(own, at);
+                    let end = line_end(&own, at);
                     let l = if n == 0 { first_line } else { &own[at..end] };
                     if n >= body_start && has_fence(l) {
                         if !fence_lines.is_empty() {
@@ -1882,7 +1883,7 @@ impl BlockListModel {
                         fence_text.push_str(l);
                         fence_lines.push(n);
                     }
-                    at = next_line(own, end);
+                    at = next_line(&own, end);
                     n += 1;
                 }
             }
@@ -3939,4 +3940,29 @@ pub fn renderer_palette(map: &ValueMap) -> Palette {
         set(&mut chip.background, &format!("{name}Bg"));
     }
     p
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Such a calculation ends with its item, by the line that the note has after it: an edit
+    /// further down counts nothing anew.
+    #[test]
+    fn a_calculation_left_open_in_an_item_does_not_reach_the_rows_after_it() {
+        let mut model = BlockListModel::new();
+        model.reset_content("- Kot\n\t- Ryba\n- Pies\n");
+        model.apply(|doc| doc.set_body(0, "```calc\nż = 2"));
+        assert_eq!(
+            model.text().as_str(),
+            "- ```calc\n  ż = 2\n  ```\n\t- Ryba\n- Pies\n"
+        );
+        model.analyse_calc();
+        let sensitive: Vec<bool> = model
+            .rows
+            .iter()
+            .map(|uid| model.calc_flags[uid].sensitive)
+            .collect();
+        assert_eq!(sensitive, [true, false, false]);
+    }
 }

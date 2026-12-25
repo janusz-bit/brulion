@@ -1028,14 +1028,26 @@ written, its plan and steps, the diffs of files, its questions, its model and mo
 
 * **Agents**: `--agent claude` or `--agent antigravity` (the presets `antigravity` (`agy acp`), `claude`, `codex`, `gemini`, `opencode` run their default ACP commands, as the app's), `--agent "claude=/run/current-system/sw/bin/claude-agent-acp"` (an id,
   optionally `:Name`, `=` the command), several separated by `;`, or `--agents agents.json`
-  (`[{id, name, command}]`). A device asks for an agent by its id: the commands are this
-  computer's, never the device's.
+  (`[{id, name, command}]`; an id is letters, digits, `-` and `_`, 64 at most), or both. A device
+  asks for an agent by its id: the commands are this computer's, never the device's.
+* **The agents file is read again** when it changes (its time or size, looked at when a device asks
+  for `info` or a stream): an agent added, changed or removed there is so for the devices at once,
+  while running streams keep the agent they started with; the agents of `--agent` stay. A server
+  refuses to start with a file that is missing or broken; one that runs keeps the last good list
+  and says so once in its log, naming the file and the entry, not what is in it. (A list from a
+  pipe, `--agents <(…)`, is read once and stays.) A server with a
+  link to the app ("The app's own conversations" below) may start with an empty list.
+* **A command stays on this computer**: it may have a key among its arguments, so the log names the
+  agent, and the line printed at the start and `info` give of its command only the program's file
+  name (`claude-agent-acp`), without its folder and arguments.
 * **From the desktop app**: Settings → AI → AI agents → **Share agents with the phone**
   runs this server for the notebook the app has open, with the agents set up there, while the app
   runs (docs/UI.md "AI agents (ACP)" → "Sharing them with the phone"): `brulion-cli --vault
   <notebook> acp serve --agents <app data>/agent-share/agents.json --projects <app
-  data>/agent-share/projects.json --stop-on-eof` (Code mode's projects of this computer, written
-  again whenever they change — the server reads the file again by itself) and, found by
+  data>/agent-share/projects.json --stop-on-eof` (every agent installed here, the built-in ones and the user's
+  own, each with the program the app found; and Code mode's projects of this computer. Both files
+  are the owner's only and are written again whenever they change — the server reads them again by
+  itself; `agents.json` is deleted when sharing is turned off or the app quits) and, found by
   itself, `--tailscale` (below) or this computer's address in its network (`--listen <address>
   --public-url http://<address>:8790 --allow-http`). No terminal, no copy of the notebook, no
   service to set up; its pairing code is a button there, shown as a QR code.
@@ -1136,9 +1148,9 @@ written, its plan and steps, the diffs of files, its questions, its model and mo
   * `GET chats/page?path=P` → `{path, text}`: the conversation's transcript as this computer (or,
     with `device=<id>`, that published device via inbox relay) has it — a conversation path in `AI/`
     only, never an encrypted note (400 `bad_path`), 4 MiB at most (413), 404 when it is not there.
-  * `POST chats/send {path, text, mode: "" | "queue" | "steer", pictures?}` → `{path}`; `POST
-    chats/start {project, text, partner?, worktree?, branch?, pictures?}` → `{path}` — a new thread of
-    Code mode in the app, in the project's folder or a worktree of it; `POST chats/stop {path}` →
+  * `POST chats/send {path, text, mode: "" | "queue" | "steer", pictures?, id?}` → `{path}`; `POST
+    chats/start {project, text, partner?, worktree?, branch?, pictures?, id?}` → `{path}` — a new thread
+    of Code mode in the app, in the project's folder or a worktree of it; `POST chats/stop {path}` →
     `{path, stopped}`; `POST chats/answer {path, option}` → `{path, answered}`; `POST chats/option
     {path, option, value}` → `{path}` — one of its agent's options (`detail.options`: `{id, name,
     description?, boolean?, current, currentName?, choices?: [{value, name, group?}]}`); `POST
@@ -1146,6 +1158,13 @@ written, its plan and steps, the diffs of files, its questions, its model and mo
     (`detail.held`) go on; `POST chats/delete {path, device?}` → `{path, deleted}` — stops any live
     ACP session linked to the thread and deletes it; `POST chats/rename {path, title, device?}` →
     `{path, title}` — renames the thread.
+  * `id` (chats/send, chats/start): the message's own, made by the device — 8 to 64 letters, digits,
+    `-` and `_` (else 400 `bad_request`). A device whose answer was lost on the way sends the message
+    again under the same `id`: the app takes an id **once** and answers the second request as the
+    first, or, while that one still runs, when it is done; one that failed may be sent again. The app
+    remembers the last 256 answers for 24 h, while it runs, each for the device it was given to
+    (chats/send and chats/start apart). The same goes for a message to a device that publishes here:
+    its own app remembers. An older app or host that knows no `id` takes the message without one.
   * `pictures`: `[{name, data}]` — a picture's file name (its folders are dropped) and its bytes in
     base64: a **PNG, JPEG, WebP or GIF** file, by the name's extension and by the bytes' own
     signature (an SVG drawing, a page or anything else called `a.png` is none; a name that says
@@ -1245,16 +1264,16 @@ The API (`<public URL>/acp/v1/`, JSON; `rust/crates/brulion-acp/src/remote.rs` i
 | Request | Body / query | Answer |
 |---|---|---|
 | `POST pair` | `{code, device}` (no token; without `code`: by the device's tailnet identity) | `{token, device: {id, name}}`; 403 `no_code`, `bad_code`, `code_needed`, `too_many_devices`; 429 `too_many_tries` |
-| `GET info` | | `{protocol: 1, version, host, root, tools, features, agents [{id, name, command}], sync {enabled, running, last, ok, error, uploaded, downloaded}}` — `features: ["app"]` when the app's live tools are tunnelled, `"code"` when it runs Code mode's threads (`--projects`; an older server names none), `"scratch"` when it runs threads without a project (always; v0.33.0 and before name none) |
+| `GET info` | | `{protocol: 1, version, host, root, tools, features, agents [{id, name, command}], sync {enabled, running, last, ok, error, uploaded, downloaded}}` — an agent's `command` is only the file name of its program (an older server gives the whole command); `features: ["app"]` when the app's live tools are tunnelled, `"code"` when it runs Code mode's threads (`--projects`; an older server names none), `"scratch"` when it runs threads without a project (always; v0.33.0 and before name none) |
 | `POST streams` | `{agent, features}` | 201 `{stream, root, features}`; 404 `unknown_agent`, 429 `too_many_streams` — `features` what the device does besides the protocol (`["app"]`: it answers the app's calls of the agent's tools) and, in the answer, what of it this stream gets |
-| `POST streams/<id>/send` | `{from, messages [...]}` | `{received}` — `from` is the number of the first message among all this stream was sent, so a batch sent again after a lost answer is not delivered twice; 409 `gap` |
+| `POST streams/<id>/send` | `{from, messages [...]}` | `{received}` — `from` is the number of the first message among all this stream was sent, so a batch sent again after a lost answer is not delivered twice; 409 `gap`; 404 `no_stream` for a new `session/prompt` once the agent's process has ended |
 | `GET streams/<id>/receive` | `?after=N&wait=S` (S ≤ 30) | `{messages [{seq, message}], closed, why}` — the messages after `N` (those up to `N` are dropped here), at once or within S seconds; at most 4 MiB at a time |
 | `DELETE streams/<id>` | | 204: the agent's process ends |
 | `GET sessions/<id>/turn` | `?wait=S` (S ≤ 30) | `{session, turn, state: running \| done \| failed, text, tools, stopReason, error, asking, question, started, ended}` (`turn`: the id the device gave the turn in its prompt's `_meta`, `brulion/turn`; `question` while one waits: `{id, toolCall, options}`) — the last turn of the device's session, at once or when it changes (it ends, the agent asks) within S seconds; 404 `no_turn` |
 | `POST sessions/<id>/turn` | `{question, optionId}` | the turn, as `GET` gives it — the device's answer to the question `question` waiting in it: `optionId` one of its options, anything else (`""`) `cancelled`; 404 `no_question` (it was answered, or it waited too long) |
 | `DELETE sessions/<id>/turn` | | 204: the agent stops that turn (`session/cancel`; its questions `cancelled`) |
 | `GET projects` | | `{projects [{id, name, path}]}` — Code mode's projects of this computer (below); 404 `no_projects` without `--projects` |
-| `POST projects/<id>/worktrees` | `{title, base?}` | 201 `{folder, branch}`: a git worktree made for a new thread; 400 `bad_title`, `bad_base`; 404 `unknown_project`; 409 `git_failed` |
+| `POST projects/<id>/worktrees` | `{title, base?, id?}` | 201 `{folder, branch}`: a git worktree made for a new thread; `id`: that of the thread's chats/start — asked again with it, the device gets the same worktree while its folder is there (the last 128, for 24 h, while the host runs); 400 `bad_title`, `bad_base`, `bad_request` (no id); 404 `unknown_project`; 409 `git_failed` |
 | `GET projects/<id>/branches` | | `{branches: [{name, remote?, current?, isDefault?}]}`: the project's branches as the app's branch picker lists them (`rust/crates/brulion-gitcli/`: local ones, then the remote-tracking ones none of them tracks; the default origin's HEAD, else main, master or trunk), 500 at most — a new worktree's base picked on the device; 404 `unknown_project`; 409 `git_failed` |
 | `GET projects/<id>/changes` | `?worktree=F&since=C` | `{changes [{path, oldPath?, change, additions, deletions, binary}], truncated}` — the files changed since the checkpoint `C` (none: since the last commit) in the project's folder or its worktree `F`; 400 `bad_checkpoint`, `bad_worktree`; 403 `not_a_worktree` |
 | `GET projects/<id>/diff` | `?worktree=F&since=C&path=P&oldPath=O` | `{path, oldText, newText, oldExists, newExists, binary, tooLarge}`; 400 `bad_path` (not a path of the work tree: absolute, `..`, `.git`, or through a folder that links out of it) |
@@ -1308,7 +1327,7 @@ phone continues while the agent works here, in the project, as on the desktop.
   turn, checkpoint: {id, at}}}` — and the turn kept carries it (`GET sessions/<id>/turn`:
   `checkpoint`), so a device that lost the stream learns it too. A session keeps its last 30 here
   (the older refs dropped).
-* **Worktrees and changes**: `POST projects/<id>/worktrees {title, base?}` makes a worktree for a
+* **Worktrees and changes**: `POST projects/<id>/worktrees {title, base?, id?}` makes a worktree for a
   new thread as the desktop does (`git worktree add -b brulion/<slug> <root>/<id>/<slug> <base or
   HEAD>`, a free name: `-2`, `-3` …); `GET …/changes` and `…/diff` give what changed since a
   checkpoint (a turn's changes) or since the last commit, and a file's two texts (2 MiB each at
@@ -1832,8 +1851,8 @@ mistyped parameters `bad_params` (with `param`) before the app runs anything.
 | `revert` | `who` (one client's; default everyone's) | `{undone, changes}` |
 | `chats` | `parent`, `limit` (50, at most 500) | `{conversations: [{path, name, partner, partnerName, state, failure?, question?, parent?, page?, messages, changed}], total}` |
 | `chatRead` | `path`, `from`, `limit` (20, at most 200), `offset` | the row and `{total, messages: [{position, role, time?, text, length, offset?, cut?}], next?: {from, offset}, partial?}` |
-| `chatStart` | `text`, `partner` (none: the default partner; a thread's: the agent a new thread gets), `page`, `parent`, `project` (a thread of Code mode: an agent works in that project's folder), `worktree` (a git worktree of the project instead: under its worktrees root, or one `git worktree list` lists; another computer's project checks its own), `branch`, `pictures` (`[{name, data}]`: `rust/crates/brulion-acp/src/appchats.rs`, stored in the notebook) | the new conversation's row; `refused` (`reason`: depth, children), `not_found` (`partners`), `bad_params` (a worktree that is no worktree of the project; worktree without a project or with a parent) |
-| `chatSend` | `path`, `text` (`""` with pictures), `queue`?, `mode` (now \| queue \| steer), `pictures` (as chatStart's; `bad_pictures`) | its row; `busy` while its turn runs — with `queue` true (or mode queue) it waits in line instead (`queued: true`), with mode steer it goes now, ahead of the waiting ones, the running turn stopped first (`steered: true`) |
+| `chatStart` | `text`, `partner` (none: the default partner; a thread's: the agent a new thread gets), `page`, `parent`, `project` (a thread of Code mode: an agent works in that project's folder), `worktree` (a git worktree of the project instead: under its worktrees root, or one `git worktree list` lists; another computer's project checks its own), `branch`, `pictures` (`[{name, data}]`: `rust/crates/brulion-acp/src/appchats.rs`, stored in the notebook), `id` (8 to 64 letters, digits, `-`, `_`: a second request with it gets the first one's answer, without its `thread`, and starts nothing) with `from` (the device that asks: whose id it is) | the new conversation's row; `refused` (`reason`: depth, children), `not_found` (`partners`), `bad_params` (a worktree that is no worktree of the project; worktree without a project or with a parent) |
+| `chatSend` | `path`, `text` (`""` with pictures), `queue`?, `mode` (now \| queue \| steer), `pictures` (as chatStart's; `bad_pictures`), `id` with `from` (as chatStart's) | its row; `busy` while its turn runs — with `queue` true (or mode queue) it waits in line instead (`queued: true`), with mode steer it goes now, ahead of the waiting ones, the running turn stopped first (`steered: true`) |
 | `chatWait` | `path`, `ms` (60000, at most 600000) | `{path, state, answer? \| question? \| failure? \| partial?}`; `timeout` with them |
 | `chatStop` | `path` | `{path, stopped}` |
 | `chatPartners` | | `{partners: [{id, name, kind: assistant \| agent \| extension, by, default?}], default, projects: [{id, name}]}` |

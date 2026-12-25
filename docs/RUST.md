@@ -126,6 +126,7 @@ and `QCoreApplication::translate` 139 times.
 | `QSettings` (INI) | an own reader and writer of QSettings' INI dialect (`%`-escaped keys, `@Variant(…)`, `@ByteArray(…)`, `[General]`) | needed by the CLI (Phase 6) and the app's logic (Phase 7) |
 | BearSSL, `QCryptographicHash` | RustCrypto: `sha1`, `sha2`, `hmac`, `hkdf`, `pbkdf2`, `aes-gcm`, `aes-siv` | docs/SYNC-ENCRYPTION.md's test vectors |
 | miniz, zstd | `flate2` (miniz_oxide), `zip`, `zstd` | |
+| (the web scanner's JPEGs) | `image` (feature `jpeg` only, over `zune-jpeg`) in `brulion-app-scan` | pure Rust, MIT OR Apache-2.0; already in `src-tauri/Cargo.lock` through `arboard` |
 | qrcodegen | [`qrcodegen`](https://docs.rs/qrcodegen) (the same author's Rust port) | |
 | io's own SQLite reader | ported as it is (read-only, no C) | imports of Apple Notes, Trilium |
 | Luau | [`mlua`](https://docs.rs/mlua) with its `luau` feature | Luau's **Analysis** (type checking against `brulion.d.luau`) has no Rust binding: a small C++ shim behind `cxx` |
@@ -611,10 +612,14 @@ Ported before the bridge (2026-12-04/05), the C++ still the source of truth: `ru
   `FakeEditorHost` (`tests/oracle/*.cpp`, answers committed): 2500 edit scripts (44 022 steps:
   every step's page and file bytes, caret, selection, model events and every row's roles), 2000
   selection and clipboard scripts, 3000 Vim key scripts (the page and source mode), 4100 blocktext
-  and 9600 helper inputs — no difference but those the tests list. In 19 edit, 5 selection and 2 Vim
-  scripts (`WRONG_OUTLINES`) and 64 block moves (`WRONG_MOVES`) the C++ gave a note that reads back
-  as another outline than the one shown, refused a move that is possible or planned a step that
-  does nothing: tabs and spaces mixed, or lists indented unalike on the two sides of a heading. In
+  and 9600 helper inputs — no difference but those the tests list. In 20 edit, 5 selection and 2
+  Vim scripts (`WRONG_OUTLINES`) and 64 block moves (`WRONG_MOVES`) the C++ gave a note that reads
+  back as another outline than the one shown, refused a move that is possible or planned a step
+  that does nothing: tabs and spaces mixed, lists indented unalike on the two sides of a heading,
+  or an item's code left open that took in the items after it. In 13 edit, 7 selection and 4 Vim
+  scripts (`WRONG_PLACES`) and 27 more moves only the outline still showed the note as it was: a
+  first child stood before its parent's text, or so far behind it that it is code to other Markdown
+  readers, or an item's lines without indentation became the text of the item it was put under. In
   12 Vim scripts `O` `Esc` left its unused indentation behind. (The recorded scripts predate the
   C++'s `hiddenCount` role of a collapsed block: the two script oracles leave its name out of the
   events' roles until they are written again by a build of the C++.)

@@ -17,6 +17,7 @@
 
 #![forbid(unsafe_code)]
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::env;
 use std::fmt;
@@ -29,16 +30,17 @@ use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use brulion_acp::{
-    APP_FEATURE, Block, CODE_FEATURE, CODE_META_KEY, Client, ClientEvent, CodeSession,
-    Failure as AcpFailure, LineSink, McpServer, PROTOCOL_VERSION, Permission, SCRATCH_FEATURE,
-    SCRATCH_PROJECT, SessionInfo, TurnInput, TurnState, Via, devices, hostoffer, is_project_id,
-    project_slug, remote,
+    Block, CODE_META_KEY, Client, ClientEvent, CodeSession, Failure as AcpFailure, LineSink,
+    McpServer, PROTOCOL_VERSION, Permission, SCRATCH_PROJECT, SessionInfo, TurnInput, TurnState,
+    Via, devices, hostoffer, is_project_id, project_slug,
+    remote::{self, End, RemoteTurnState, StreamEvent},
 };
 use brulion_agentlimits::{
     Failure as LimitsFailure, Kind as LimitWindowKind, Level as LimitLevel, Limits, MAX_BODY_BYTES,
@@ -67,6 +69,10 @@ use jiff::tz::TimeZone;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 
+use crate::acp_delivery::{AcpDeliveryDto, Deliveries, Offer, Ticket};
+use crate::acp_remote_stream::{
+    AnswerSink, HttpAnswer, LinkFailure, RemoteAgentTarget, RemoteLink, UNSENT_LIMIT_MS,
+};
 use crate::backend::AppBackend;
 use crate::paths::{
     PersistedAcpAgentConfig, PersistedAcpDevice, PersistedAcpShareConfig, PersistedAcpState,
@@ -81,6 +87,18 @@ pub const ACP_EVENT: &str = "brulion://acp-event";
 /// Maximum duration `acp_session_start` waits synchronously for the ACP `initialize` +
 /// `session/new` handshake before returning `"starting"` and continuing asynchronously.
 const STARTUP_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(4);
+
+/// The `stopReason` of an `error` event whose message is offered back to its window.
+const UNSENT_STOP_REASON: &str = "unsent";
+
+/// How long a window has to take a message back; then its thread says why it was not sent.
+const TAKE_BACK_LIMIT: Duration = Duration::from_secs(10);
+
+/// How long the computer waits for the end of a turn before it says that it still runs.
+const TURN_WAIT_SECONDS: i32 = 25;
+
+/// How long a session that is stopped still tries to say so to a paired computer.
+const REMOTE_FLUSH_LIMIT: Duration = Duration::from_secs(2);
 
 /// Maximum buffered ACP events kept per session for `acp_session_poll`.
 const MAX_BUFFERED_EVENTS: usize = 500;
@@ -1236,6 +1254,8 @@ impl SecretDropStore {
     allow(dead_code)
 )]
 enum SessionMsg {
+    /// The answer to a request of the stream to a paired computer ([`RemoteLink`]).
+    Http(HttpAnswer),
     StdoutBytes(Vec<u8>),
     StdoutEof(String),
     StderrLine(String),
@@ -1244,16 +1264,19 @@ enum SessionMsg {
         prompt: String,
         pictures: Vec<AcpPromptPicture>,
         mode: Option<String>,
+        ticket: Option<Ticket>,
         reply: mpsc::Sender<Result<(), String>>,
     },
     QueuePrompt {
         prompt: String,
         pictures: Vec<AcpPromptPicture>,
+        ticket: Option<Ticket>,
         reply: mpsc::Sender<Result<(), String>>,
     },
     SteerPrompt {
         prompt: String,
         pictures: Vec<AcpPromptPicture>,
+        ticket: Option<Ticket>,
         reply: mpsc::Sender<Result<(), String>>,
     },
     ResumeQueue {
@@ -1351,6 +1374,8 @@ struct AcpSessionSnapshot {
     ended_at_ms: Option<i64>,
     queued_prompts: VecDeque<String>,
     queue_held: bool,
+    /// The prompts of the queue that joined the conversation unanswered: their ids and texts.
+    kept_prompts: Vec<(String, String)>,
 }
 
 impl AcpSessionSnapshot {
@@ -1386,8 +1411,10 @@ impl AcpSessionSnapshot {
     /// the line goes with it, but not what the user wrote.
     fn keep_waiting_prompts(&mut self) {
         for prompt in std::mem::take(&mut self.queued_prompts) {
+            let id = next_id("acp_msg");
+            self.kept_prompts.push((id.clone(), prompt.clone()));
             self.push_message(AcpMessageDto {
-                id: next_id("acp_msg"),
+                id,
                 role: "user".to_owned(),
                 text: prompt,
                 thoughts: None,
@@ -1458,17 +1485,6 @@ impl AcpSessionSnapshot {
     }
 }
 
-/// Remote HTTPS stream relay (`POST /acp/v1/streams/<id>/send` + long-poll `GET .../receive` +
-/// `DELETE .../streams/<id>`) used when `acp_session_start` targets a paired remote device.
-struct RemoteAcpStreamTransport {
-    base_url: QUrl,
-    token: String,
-    stream_id: String,
-    next_send_seq: AtomicU64,
-    stopped: AtomicBool,
-    client: tauri_plugin_http::reqwest::Client,
-}
-
 pub(crate) fn build_no_redirect_http_client(
     connect_secs: u64,
     total_secs: u64,
@@ -1481,219 +1497,12 @@ pub(crate) fn build_no_redirect_http_client(
         .map_err(|e| format!("Cannot build HTTP client for remote ACP: {e}"))
 }
 
-impl RemoteAcpStreamTransport {
-    fn open(base_str: &str, token: &str, agent_id: &str) -> Result<(Arc<Self>, String), String> {
-        let base_url = remote::normalize_remote_base(base_str);
-        if !base_url.is_valid() {
-            return Err(format!("Invalid remote ACP host URL: {base_str}"));
-        }
-        let client = build_no_redirect_http_client(10, 35)?;
-
-        let open_url = remote::remote_url(&base_url, "streams").to_encoded();
-        let body = serde_json::json!({
-            "agent": agent_id,
-            "features": [APP_FEATURE, CODE_FEATURE, SCRATCH_FEATURE],
-        });
-
-        let (stream_id, remote_root) = tauri::async_runtime::block_on(async {
-            let mut req = client
-                .post(&open_url)
-                .header("Content-Type", "application/json")
-                .body(body.to_string());
-            if !token.trim().is_empty() {
-                req = req.header("Authorization", format!("Bearer {}", token.trim()));
-            }
-            let resp = req
-                .send()
-                .await
-                .map_err(|e| format!("Cannot reach remote ACP host ({open_url}): {e}"))?;
-            let status = resp.status();
-            let text = resp.text().await.unwrap_or_default();
-            if !status.is_success() {
-                return Err(format!(
-                    "Remote ACP host returned HTTP {}: {}",
-                    status.as_u16(),
-                    truncate_str(text.trim(), 200)
-                ));
-            }
-            let val: serde_json::Value = serde_json::from_str(&text)
-                .map_err(|e| format!("Invalid JSON from remote ACP host: {e}"))?;
-            let stream_id = val
-                .get("stream")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or("")
-                .trim()
-                .to_owned();
-            if stream_id.is_empty() {
-                return Err("Remote ACP host did not return a stream id".to_owned());
-            }
-            let root = val
-                .get("root")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or("")
-                .to_owned();
-            Ok::<_, String>((stream_id, root))
-        })?;
-
-        Ok((
-            Arc::new(Self {
-                base_url,
-                token: token.trim().to_owned(),
-                stream_id,
-                next_send_seq: AtomicU64::new(1),
-                stopped: AtomicBool::new(false),
-                client,
-            }),
-            remote_root,
-        ))
-    }
-
-    fn send_bytes(&self, bytes: &[u8]) -> Result<(), String> {
-        if self.stopped.load(Ordering::Relaxed) {
-            return Err("Remote ACP stream is closed".to_owned());
-        }
-        let text = String::from_utf8_lossy(bytes);
-        let messages: Vec<serde_json::Value> = text
-            .lines()
-            .filter_map(|line| {
-                let t = line.trim();
-                if t.is_empty() {
-                    None
-                } else {
-                    serde_json::from_str::<serde_json::Value>(t).ok()
-                }
-            })
-            .collect();
-        if messages.is_empty() {
-            return Ok(());
-        }
-        let from = self
-            .next_send_seq
-            .fetch_add(messages.len() as u64, Ordering::Relaxed);
-        let url = remote::remote_url(&self.base_url, &format!("streams/{}/send", self.stream_id))
-            .to_encoded();
-        let payload = serde_json::json!({ "from": from, "messages": messages });
-        let client = self.client.clone();
-        let token = self.token.clone();
-        tauri::async_runtime::block_on(async move {
-            let mut req = client
-                .post(&url)
-                .header("Content-Type", "application/json")
-                .body(payload.to_string());
-            if !token.is_empty() {
-                req = req.header("Authorization", format!("Bearer {token}"));
-            }
-            let resp = req
-                .send()
-                .await
-                .map_err(|e| format!("Remote ACP send failed ({url}): {e}"))?;
-            let status = resp.status();
-            if !status.is_success() {
-                let body = resp.text().await.unwrap_or_default();
-                return Err(format!(
-                    "Remote ACP send returned HTTP {}: {}",
-                    status.as_u16(),
-                    truncate_str(body.trim(), 200)
-                ));
-            }
-            Ok(())
-        })
-    }
-
-    fn close(&self) {
-        if self.stopped.swap(true, Ordering::Relaxed) {
-            return;
-        }
-        let url =
-            remote::remote_url(&self.base_url, &format!("streams/{}", self.stream_id)).to_encoded();
-        let client = self.client.clone();
-        let token = self.token.clone();
-        thread::spawn(move || {
-            tauri::async_runtime::block_on(async move {
-                let mut req = client.delete(&url);
-                if !token.is_empty() {
-                    req = req.header("Authorization", format!("Bearer {token}"));
-                }
-                let _ = req.send().await;
-            });
-        });
-    }
-
-    fn run_receive_loop(self: Arc<Self>, tx: mpsc::Sender<SessionMsg>) {
-        let mut after: u64 = 0;
-        let mut failures: u32 = 0;
-        while !self.stopped.load(Ordering::Relaxed) {
-            let ep = format!(
-                "streams/{}/receive?after={after}&wait={}",
-                self.stream_id,
-                remote::REMOTE_WAIT_SECONDS
-            );
-            let url = remote::remote_url(&self.base_url, &ep).to_encoded();
-            let res = tauri::async_runtime::block_on(async {
-                let mut req = self.client.get(&url);
-                if !self.token.is_empty() {
-                    req = req.header("Authorization", format!("Bearer {}", self.token));
-                }
-                let resp = req.send().await.map_err(|e| e.to_string())?;
-                let status = resp.status();
-                let text = resp.text().await.unwrap_or_default();
-                if !status.is_success() {
-                    return Err(format!("HTTP {}", status.as_u16()));
-                }
-                serde_json::from_str::<serde_json::Value>(&text).map_err(|e| e.to_string())
-            });
-            match res {
-                Ok(val) => {
-                    failures = 0;
-                    if let Some(list) = val.get("messages").and_then(serde_json::Value::as_array) {
-                        for item in list {
-                            if let Some(seq) = item.get("seq").and_then(serde_json::Value::as_u64) {
-                                after = after.max(seq);
-                            }
-                            if let Some(msg) = item.get("message")
-                                && let Ok(mut line) = serde_json::to_vec(msg)
-                            {
-                                line.push(b'\n');
-                                if tx.send(SessionMsg::StdoutBytes(line)).is_err() {
-                                    return;
-                                }
-                            }
-                        }
-                    }
-                    if val
-                        .get("closed")
-                        .and_then(serde_json::Value::as_bool)
-                        .unwrap_or(false)
-                    {
-                        let why = val
-                            .get("why")
-                            .and_then(serde_json::Value::as_str)
-                            .unwrap_or("Remote ACP stream closed")
-                            .to_owned();
-                        let _ = tx.send(SessionMsg::StdoutEof(why));
-                        return;
-                    }
-                }
-                Err(err) => {
-                    failures += 1;
-                    if self.stopped.load(Ordering::Relaxed) || failures >= 5 {
-                        let _ = tx.send(SessionMsg::StdoutEof(format!(
-                            "Remote ACP stream error: {err}"
-                        )));
-                        return;
-                    }
-                    thread::sleep(Duration::from_millis(500));
-                }
-            }
-        }
-    }
-}
-
 struct AcpSessionHandle {
     snapshot: Arc<Mutex<AcpSessionSnapshot>>,
     tx: Mutex<mpsc::Sender<SessionMsg>>,
     child: Arc<Mutex<Option<Child>>>,
-    remote_transport: Option<Arc<RemoteAcpStreamTransport>>,
+    /// Its agent runs on a paired computer: the stream to it ends with the session's thread.
+    is_remote: bool,
 }
 
 impl fmt::Debug for AcpSessionHandle {
@@ -1717,8 +1526,10 @@ impl AcpSessionHandle {
     }
 
     fn kill_child(&self) {
-        if let Some(rt) = &self.remote_transport {
-            rt.close();
+        if self.is_remote {
+            // (Nobody waits for the reply; a thread that is over already hears nothing.)
+            let (reply, _) = mpsc::channel();
+            let _ = self.send_msg(SessionMsg::Stop { reply });
         }
         let mut guard = self.child.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(mut child) = guard.take() {
@@ -1751,11 +1562,20 @@ struct SessionThreadCtx<R: Runtime> {
     rx: mpsc::Receiver<SessionMsg>,
     stdin_writer: Arc<Mutex<Option<ChildStdin>>>,
     child: Arc<Mutex<Option<Child>>>,
-    remote_transport: Option<Arc<RemoteAcpStreamTransport>>,
+    /// The paired computer whose agent this is; `None`: one of this computer.
+    remote: Option<RemoteAgentTarget>,
+    /// Where the answers to the stream's requests go.
+    http_answers: AnswerSink,
+    /// The message its computer does not have yet ([`reconnect_with_prompt`]).
+    unsent_prompt: Option<UnsentPrompt>,
+    /// Those before it whose turns were stopped before the computer had them.
+    stopped_unsent: Vec<UnsentPrompt>,
     startup_tx: Option<StartupReply>,
     /// The pictures of the prompts that wait in the queue, by the prompt's text (which names
     /// them: `remote_threads::keep_chat_pictures`).
     queued_pictures: HashMap<String, Vec<AcpPromptPicture>>,
+    /// The tickets of the prompts that wait in the queue, by the prompt's text.
+    queued_tickets: HashMap<String, VecDeque<Ticket>>,
 }
 
 impl<R: Runtime> SessionThreadCtx<R> {
@@ -1768,12 +1588,110 @@ impl<R: Runtime> SessionThreadCtx<R> {
     fn take_queued_pictures(&mut self, prompt: &str) -> Vec<AcpPromptPicture> {
         self.queued_pictures.remove(prompt).unwrap_or_default()
     }
+
+    fn keep_queued_ticket(&mut self, prompt: &str, ticket: Option<Ticket>) {
+        if let Some(ticket) = ticket {
+            let tickets = self.queued_tickets.entry(prompt.to_owned()).or_default();
+            tickets.push_back(ticket);
+        }
+    }
+
+    fn take_queued_ticket(&mut self, prompt: &str) -> Option<Ticket> {
+        let tickets = self.queued_tickets.get_mut(prompt)?;
+        let ticket = tickets.pop_front();
+        if tickets.is_empty() {
+            self.queued_tickets.remove(prompt);
+        }
+        ticket
+    }
+
+    /// The prompt waits for its turn; `is_next`: before all others, and the line is let go.
+    fn line_up(
+        &mut self,
+        prompt: String,
+        pictures: Vec<AcpPromptPicture>,
+        ticket: Option<Ticket>,
+        is_next: bool,
+    ) {
+        {
+            let mut guard = self.snapshot.lock().unwrap_or_else(|e| e.into_inner());
+            if is_next {
+                guard.queued_prompts.push_front(prompt.clone());
+                guard.queue_held = false;
+            } else {
+                guard.queued_prompts.push_back(prompt.clone());
+            }
+        }
+        self.keep_queued_pictures(&prompt, pictures);
+        self.keep_queued_ticket(&prompt, ticket);
+        bump_chat_live_revision();
+    }
+
+    /// As [`Self::give_back`]; where no window waits, what the thread is to say in its place.
+    fn give_back_or_tell(
+        &self,
+        ticket: Option<Ticket>,
+        message_id: String,
+        reason: &str,
+    ) -> Option<Offer> {
+        (!self.give_back(ticket, &message_id, reason)).then(|| Offer {
+            session_id: self.session_id.clone(),
+            message_id,
+            reason: reason.to_owned(),
+        })
+    }
+
+    /// Offers the message `message_id` of the session back to its window, for `reason`. False: none
+    /// waits for it.
+    fn give_back(&self, ticket: Option<Ticket>, message_id: &str, reason: &str) -> bool {
+        let offered = ticket.and_then(|ticket| {
+            ticket.give_back(Offer {
+                session_id: self.session_id.clone(),
+                message_id: message_id.to_owned(),
+                reason: reason.to_owned(),
+            })
+        });
+        let Some(id) = offered else {
+            return false;
+        };
+        let app = self.app.clone();
+        thread::spawn(move || {
+            thread::sleep(TAKE_BACK_LIMIT);
+            // (The window was closed, or its page loaded anew.)
+            let runtime = app.try_state::<AcpAgentsRuntime>();
+            if let Some(offer) = runtime.and_then(|acp| acp.deliveries.take_back(&id)) {
+                crate::remote_threads::tell_why_unsent(&app, &offer);
+            }
+        });
+        true
+    }
+}
+
+/// A message on its way to an agent of a paired computer.
+#[derive(Debug)]
+struct UnsentPrompt {
+    turn_id: String,
+    /// The message in the session ([`AcpMessageDto::id`]).
+    message_id: String,
+    prompt: String,
+    pictures: Vec<AcpPromptPicture>,
+    mode: Option<String>,
+    /// The window that sent it waits to hear whether it is there.
+    ticket: Option<Ticket>,
+    /// It goes through a second stream already.
+    is_second_try: bool,
+    /// Its line in the stream, of one whose turn is over ([`set_aside_unsent`]).
+    line: i64,
 }
 
 struct TurnTracker {
     turn_id: Option<String>,
     assistant_msg_id: Option<String>,
     prev_text: String,
+    /// The stream to a paired computer's agent (it lives on the session's thread, as this does).
+    link: Option<Rc<RemoteLink>>,
+    /// The session with a paired computer's agent cannot go on, for this reason.
+    end_reason: Option<String>,
 }
 
 impl TurnTracker {
@@ -1782,6 +1700,8 @@ impl TurnTracker {
             turn_id: None,
             assistant_msg_id: None,
             prev_text: String::new(),
+            link: None,
+            end_reason: None,
         }
     }
 
@@ -2012,6 +1932,33 @@ fn make_status_event(
     }
 }
 
+/// The agent of the paired computer has the message of the turn, and those before it.
+fn let_go_of_unsent<R: Runtime>(ctx: &mut SessionThreadCtx<R>, tracker: &TurnTracker) {
+    if let Some(link) = &tracker.link {
+        link.forget_prompt();
+    }
+    ctx.unsent_prompt = None;
+    ctx.stopped_unsent.clear();
+}
+
+/// The turn is stopped while its message is on its way: it is still followed, and one that was not
+/// even written into the stream goes back at once. Answers as [`settle_stopped`].
+fn set_aside_unsent<R: Runtime>(
+    ctx: &mut SessionThreadCtx<R>,
+    tracker: &TurnTracker,
+) -> Option<Offer> {
+    let link = tracker.link.as_ref()?;
+    let mut unsent = ctx.unsent_prompt.take()?;
+    if let Some(line) = link.prompt_line() {
+        unsent.line = line;
+        ctx.stopped_unsent.push(unsent);
+        return None;
+    }
+    link.forget_prompt();
+    let reason = LinkFailure::Stopped.text(link.target());
+    ctx.give_back_or_tell(unsent.ticket, unsent.message_id, &reason)
+}
+
 fn handle_client_events<R: Runtime>(
     ctx: &mut SessionThreadCtx<R>,
     client: &mut Client,
@@ -2083,6 +2030,7 @@ fn handle_client_events<R: Runtime>(
                 emit_and_buffer_event(&ctx.app, &ctx.snapshot, event);
             }
             ClientEvent::Progress { text, thoughts, .. } => {
+                let_go_of_unsent(ctx, tracker);
                 let delta = text
                     .strip_prefix(&tracker.prev_text)
                     .unwrap_or(&text)
@@ -2143,6 +2091,7 @@ fn handle_client_events<R: Runtime>(
                 emit_and_buffer_event(&ctx.app, &ctx.snapshot, event);
             }
             ClientEvent::PermissionAsked { permission, .. } => {
+                let_go_of_unsent(ctx, tracker);
                 let req_id = next_id("perm");
                 let dto = permission_to_dto(req_id, &permission);
                 {
@@ -2171,6 +2120,7 @@ fn handle_client_events<R: Runtime>(
             ClientEvent::Finished {
                 text, stop_reason, ..
             } => {
+                let_go_of_unsent(ctx, tracker);
                 let turn_id = tracker.turn_id.clone();
                 let msg_id = tracker
                     .assistant_msg_id
@@ -2227,6 +2177,7 @@ fn handle_client_events<R: Runtime>(
                 if let Some(next_prompt) = next_queued {
                     let next_turn = next_id("turn");
                     let pictures = ctx.take_queued_pictures(&next_prompt);
+                    let ticket = ctx.take_queued_ticket(&next_prompt);
                     let _ = dispatch_prompt_turn(
                         ctx,
                         client,
@@ -2235,18 +2186,35 @@ fn handle_client_events<R: Runtime>(
                         next_prompt,
                         pictures,
                         None,
+                        ticket,
                     );
                 }
             }
             ClientEvent::Failed { failure, .. } => {
                 let stderr_hint = ctx.snapshot.lock().ok().and_then(|g| g.last_stderr.clone());
-                let detail = format_acp_failure(&failure, stderr_hint.as_deref());
+                let mut detail = format_acp_failure(&failure, stderr_hint.as_deref());
                 let turn_id = tracker.turn_id.clone();
+                let unsent = ctx.unsent_prompt.take();
+                if let Some(link) = &tracker.link
+                    && !link.is_ended()
+                {
+                    detail = if unsent.is_some() {
+                        // (Said by the computer of what goes before the message: of its session.)
+                        link.refusal_text(&detail)
+                    } else {
+                        link.error_text(&detail)
+                    };
+                    link.forget_prompt();
+                }
+                let is_given_back = unsent.is_some_and(|unsent| {
+                    ctx.give_back(unsent.ticket, &unsent.message_id, &detail)
+                });
                 {
                     let mut guard = ctx.snapshot.lock().unwrap_or_else(|e| e.into_inner());
                     guard.end_unfinished_answer();
                     guard.status = "error".to_owned();
-                    guard.error = Some(detail.clone());
+                    // (The reason is told with a message given back, not in the thread.)
+                    guard.error = (!is_given_back).then(|| detail.clone());
                     guard.ended_at_ms = Some(current_utc_ms());
                     guard.pending_approvals.clear();
                     if !guard.queued_prompts.is_empty() {
@@ -2266,7 +2234,7 @@ fn handle_client_events<R: Runtime>(
                     thoughts: None,
                     status: Some("error".to_owned()),
                     message: None,
-                    stop_reason: None,
+                    stop_reason: is_given_back.then(|| UNSENT_STOP_REASON.to_owned()),
                     error: Some(detail),
                     approval: None,
                     session_info: None,
@@ -2291,6 +2259,11 @@ fn handle_client_events<R: Runtime>(
                 };
                 if ctx.agent_id == "antigravity" && !detail.contains("agy login") {
                     detail.push_str(" — run `agy login` in a terminal to sign in.");
+                }
+                if tracker.link.is_some() {
+                    // (Nobody signs in on another computer from here.)
+                    tracker.end_reason = Some(detail);
+                    continue;
                 }
                 {
                     let mut guard = ctx.snapshot.lock().unwrap_or_else(|e| e.into_inner());
@@ -2317,6 +2290,10 @@ fn handle_client_events<R: Runtime>(
                     timestamp_ms: current_utc_ms(),
                 };
                 emit_and_buffer_event(&ctx.app, &ctx.snapshot, event);
+                // (The turn is over, as after any failure: the next message is taken, by an agent
+                // that may be signed in by then.)
+                client.cancel(&ctx.session_id);
+                tracker.reset();
             }
             ClientEvent::SessionChanged { key } => {
                 let dto = session_info_to_dto(&client.session(&key));
@@ -2514,15 +2491,15 @@ fn build_prompt_turn_input(
     }
 }
 
-fn dispatch_prompt_turn<R: Runtime>(
+/// Hands the turn's message to the client; false when a turn runs in the session already.
+fn start_prompt_turn<R: Runtime>(
     ctx: &mut SessionThreadCtx<R>,
     client: &mut Client,
-    tracker: &mut TurnTracker,
-    turn_id: String,
-    prompt: String,
-    pictures: Vec<AcpPromptPicture>,
-    mode: Option<String>,
-) -> Result<(), String> {
+    turn_id: &str,
+    prompt: &str,
+    pictures: &[AcpPromptPicture],
+    mode: Option<&str>,
+) -> bool {
     let session_already_open = !client.session_id(&ctx.session_id).is_empty();
     // A project's thread of this computer: a paired device's files are not here, and a thread of
     // the notes has no project folder.
@@ -2530,8 +2507,8 @@ fn dispatch_prompt_turn<R: Runtime>(
         let guard = ctx.snapshot.lock().unwrap_or_else(|e| e.into_inner());
         !guard.project.is_empty()
     };
-    let mentions = if in_project && ctx.remote_transport.is_none() {
-        mentioned_file_blocks(&ctx.working_dir, &prompt)
+    let mentions = if in_project && ctx.remote.is_none() {
+        mentioned_file_blocks(&ctx.working_dir, prompt)
     } else {
         Vec::new()
     };
@@ -2543,65 +2520,114 @@ fn dispatch_prompt_turn<R: Runtime>(
         ctx.resume_acp_session_id.as_deref(),
         ctx.first_prompt_context.as_deref(),
         &ctx.initial_config,
-        &turn_id,
-        &prompt,
-        &pictures,
+        turn_id,
+        prompt,
+        pictures,
         mentions,
-        mode.as_deref(),
+        mode,
     );
     apply_bool_config(&mut input.config, &ctx.initial_bool_config);
     input.session_meta = ctx.session_meta.clone();
-    if client.prompt(&ctx.session_id, input) {
-        // Consume one-shot handoff context and initial config only once accepted.
-        ctx.first_prompt_context = None;
-        ctx.initial_config.clear();
-        ctx.initial_bool_config.clear();
-        tracker.turn_id = Some(turn_id.clone());
-        tracker.assistant_msg_id = Some(next_id("acp_msg"));
-        tracker.prev_text.clear();
-        {
-            let mut guard = ctx.snapshot.lock().unwrap_or_else(|e| e.into_inner());
-            guard.status = "working".to_owned();
-            guard.error = None;
-            guard.ended_at_ms = None;
-            guard.push_message(AcpMessageDto {
-                id: next_id("acp_msg"),
-                role: "user".to_owned(),
-                text: prompt,
-                thoughts: None,
-                status: Some("done".to_owned()),
-                turn_id: Some(turn_id.clone()),
-                timestamp_ms: current_utc_ms(),
-            });
-        }
-        let event = make_status_event(&ctx.session_id, "working", None, Some(turn_id));
-        emit_and_buffer_event(&ctx.app, &ctx.snapshot, event);
+    if !client.prompt(&ctx.session_id, input) {
+        return false;
+    }
+    // Consume one-shot handoff context and initial config only once accepted.
+    ctx.first_prompt_context = None;
+    ctx.initial_config.clear();
+    ctx.initial_bool_config.clear();
+    true
+}
+
+#[allow(clippy::too_many_arguments)]
+fn dispatch_prompt_turn<R: Runtime>(
+    ctx: &mut SessionThreadCtx<R>,
+    client: &mut Client,
+    tracker: &mut TurnTracker,
+    turn_id: String,
+    prompt: String,
+    pictures: Vec<AcpPromptPicture>,
+    mode: Option<String>,
+    ticket: Option<Ticket>,
+) -> Result<(), String> {
+    if let Some(link) = tracker
+        .link
+        .as_ref()
+        .filter(|_| !client.running(&ctx.session_id))
+    {
+        // (Before the client: it may write the message at once.)
+        link.expect_prompt();
+    }
+    if start_prompt_turn(ctx, client, &turn_id, &prompt, &pictures, mode.as_deref()) {
+        begin_turn(ctx, tracker, turn_id, prompt, pictures, mode, ticket);
         Ok(())
     } else {
         Err("A turn is already in progress in this ACP session".to_owned())
     }
 }
 
-fn run_session_thread<R: Runtime>(mut ctx: SessionThreadCtx<R>) {
-    let writer = Arc::clone(&ctx.stdin_writer);
-    let remote_for_sink = ctx.remote_transport.clone();
-    let snapshot_for_sink = Arc::clone(&ctx.snapshot);
-    let sink: LineSink = Box::new(move |bytes: &[u8]| {
-        if let Some(rt) = &remote_for_sink {
-            if let Err(err) = rt.send_bytes(bytes) {
-                log::warn!("Remote ACP stream send failed: {err}");
-                let mut guard = snapshot_for_sink.lock().unwrap_or_else(|e| e.into_inner());
-                guard.last_stderr = Some(truncate_str(&err, 400));
-            }
-            return;
-        }
-        let mut guard = writer.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(stdin) = guard.as_mut()
-            && let Err(err) = stdin.write_all(bytes).and_then(|()| stdin.flush())
-        {
-            log::warn!("Local ACP stdin write failed: {err}");
-        }
+/// The turn of `prompt` runs from now on, or is about to: the conversation has the message.
+fn begin_turn<R: Runtime>(
+    ctx: &mut SessionThreadCtx<R>,
+    tracker: &mut TurnTracker,
+    turn_id: String,
+    prompt: String,
+    pictures: Vec<AcpPromptPicture>,
+    mode: Option<String>,
+    ticket: Option<Ticket>,
+) {
+    let message_id = next_id("acp_msg");
+    ctx.unsent_prompt = tracker.link.is_some().then(|| UnsentPrompt {
+        turn_id: turn_id.clone(),
+        message_id: message_id.clone(),
+        prompt: prompt.clone(),
+        pictures,
+        mode,
+        ticket,
+        is_second_try: false,
+        line: 0,
     });
+    tracker.turn_id = Some(turn_id.clone());
+    tracker.assistant_msg_id = Some(next_id("acp_msg"));
+    tracker.prev_text.clear();
+    {
+        let mut guard = ctx.snapshot.lock().unwrap_or_else(|e| e.into_inner());
+        guard.status = "working".to_owned();
+        guard.error = None;
+        guard.ended_at_ms = None;
+        guard.push_message(AcpMessageDto {
+            id: message_id,
+            role: "user".to_owned(),
+            text: prompt,
+            thoughts: None,
+            status: Some("done".to_owned()),
+            turn_id: Some(turn_id.clone()),
+            timestamp_ms: current_utc_ms(),
+        });
+    }
+    let event = make_status_event(&ctx.session_id, "working", None, Some(turn_id));
+    emit_and_buffer_event(&ctx.app, &ctx.snapshot, event);
+}
+
+/// The client of the session, its session being made: its lines go to the program, or through
+/// `link` to the paired computer.
+fn open_session_client<R: Runtime>(
+    ctx: &SessionThreadCtx<R>,
+    link: Option<&Rc<RemoteLink>>,
+) -> Client {
+    let sink: LineSink = if let Some(link) = link {
+        let link = Rc::clone(link);
+        Box::new(move |bytes: &[u8]| link.write(bytes))
+    } else {
+        let writer = Arc::clone(&ctx.stdin_writer);
+        Box::new(move |bytes: &[u8]| {
+            let mut guard = writer.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(stdin) = guard.as_mut()
+                && let Err(err) = stdin.write_all(bytes).and_then(|()| stdin.flush())
+            {
+                log::warn!("Local ACP stdin write failed: {err}");
+            }
+        })
+    };
 
     let mut client = Client::new(sink, env!("CARGO_PKG_VERSION"));
     let clock: Arc<dyn Clock + Send + Sync> = Arc::new(HostClock::new());
@@ -2616,33 +2642,557 @@ fn run_session_thread<R: Runtime>(mut ctx: SessionThreadCtx<R>) {
     apply_bool_config(&mut open_input.config, &ctx.initial_bool_config);
     open_input.session_meta = ctx.session_meta.clone();
     client.open(&ctx.session_id, open_input);
+    client
+}
+
+fn open_remote_link<R: Runtime>(
+    ctx: &SessionThreadCtx<R>,
+    target: &RemoteAgentTarget,
+) -> Result<Rc<RemoteLink>, String> {
+    let clock: Arc<dyn Clock + Send + Sync> = Arc::new(HostClock::new());
+    let answers = Arc::clone(&ctx.http_answers);
+    RemoteLink::open(target.clone(), answers, clock).map(Rc::new)
+}
+
+/// The messages whose turns were stopped before the computer had them, now that `link` is over: those
+/// that did not leave go back, for `reason`. Answers what is left for the thread to say
+/// ([`tell_untold`]).
+fn settle_stopped<R: Runtime>(
+    ctx: &mut SessionThreadCtx<R>,
+    link: &RemoteLink,
+    reason: &str,
+) -> Vec<Offer> {
+    let mut untold = Vec::new();
+    for stopped in std::mem::take(&mut ctx.stopped_unsent) {
+        if link.has_taken(stopped.line) {
+            continue;
+        }
+        if link.may_have_line(stopped.line) {
+            untold.push(Offer {
+                session_id: ctx.session_id.clone(),
+                message_id: stopped.message_id,
+                reason: LinkFailure::Doubtful.text(link.target()),
+            });
+        } else {
+            untold.extend(ctx.give_back_or_tell(stopped.ticket, stopped.message_id, reason));
+        }
+    }
+    untold
+}
+
+/// The prompts that wait in the queue join the conversation, and are offered back to their windows.
+/// Answers as [`settle_stopped`].
+fn give_back_waiting<R: Runtime>(ctx: &mut SessionThreadCtx<R>, reason: &str) -> Vec<Offer> {
+    let waiting = {
+        let mut guard = ctx.snapshot.lock().unwrap_or_else(|e| e.into_inner());
+        guard.end_unfinished_answer();
+        guard.keep_waiting_prompts();
+        std::mem::take(&mut guard.kept_prompts)
+    };
+    let mut untold = Vec::new();
+    for (message_id, prompt) in waiting {
+        let ticket = ctx.take_queued_ticket(&prompt);
+        untold.extend(ctx.give_back_or_tell(ticket, message_id, reason));
+    }
+    untold
+}
+
+/// No window waits for these messages: they stay in the thread, which says why they were not sent.
+fn tell_untold<R: Runtime>(ctx: &SessionThreadCtx<R>, untold: &[Offer]) {
+    for offer in untold {
+        crate::remote_threads::tell_why_unsent(&ctx.app, offer);
+    }
+}
+
+/// The session is over, for `reason`: what was being written stays as it stands, a turn that runs
+/// fails, and the thread gets it all.
+fn end_session<R: Runtime>(
+    ctx: &mut SessionThreadCtx<R>,
+    client: &mut Client,
+    tracker: &mut TurnTracker,
+    mut reason: String,
+) {
+    // What did not leave this device does not hear that it may have arrived.
+    let mut for_waiting = reason.clone();
+    let mut untold = Vec::new();
+    let is_remote = tracker.link.is_some();
+    if let Some(link) = tracker.link.clone() {
+        if link.may_have_arrived() && ctx.unsent_prompt.take().is_some() {
+            // (Sent again it might be done twice: the thread keeps it, and says so.)
+            link.forget_prompt();
+            reason = LinkFailure::Doubtful.text(link.target());
+        }
+        let is_about_one = [LinkFailure::Doubtful, LinkFailure::AnswerLost]
+            .iter()
+            .any(|failure| failure.text(link.target()) == reason);
+        if is_about_one {
+            for_waiting = LinkFailure::connection_lost().text(link.target());
+        }
+        // (What waits in it goes nowhere any more.)
+        link.stop();
+        untold = settle_stopped(ctx, &link, &for_waiting);
+    }
+    if let Some(unsent) = ctx
+        .unsent_prompt
+        .take_if(|_| !client.running(&ctx.session_id))
+    {
+        // (No turn of the client's tells of it below.)
+        untold.extend(ctx.give_back_or_tell(unsent.ticket, unsent.message_id, &for_waiting));
+    }
+    let waiting = give_back_waiting(ctx, &for_waiting);
+    if is_remote {
+        untold.extend(waiting);
+    }
+    client.closed(&reason);
+    handle_client_events(ctx, client, tracker);
+    let mut guard = ctx.snapshot.lock().unwrap_or_else(|e| e.into_inner());
+    if guard.status != "stopped" && guard.status != "error" {
+        guard.status = "stopped".to_owned();
+    }
+    guard.pending_approvals.clear();
+    drop(guard);
+    // (The session is forgotten by its thread, before its follower would look again.)
+    crate::remote_threads::keep_ended_acp_session(&ctx.app, &ctx.session_id);
+    tell_untold(ctx, &untold);
+    if let Some(reply) = ctx.startup_tx.take() {
+        let _ = reply.send(Err(reason));
+    }
+}
+
+/// The computer gave up the stream while nothing was said in it (it was started again, the phone
+/// slept for long, another thread took its agent), which this side learns from the message it sends:
+/// the message goes through a new stream, into the same session of the agent. False: it cannot.
+fn reconnect_with_prompt<R: Runtime>(
+    ctx: &mut SessionThreadCtx<R>,
+    client: &mut Client,
+    tracker: &mut TurnTracker,
+) -> bool {
+    let acp_session_id = {
+        let guard = ctx.snapshot.lock().unwrap_or_else(|e| e.into_inner());
+        guard.acp_session_id.clone()
+    };
+    let Some(target) = ctx.remote.clone() else {
+        return false;
+    };
+    let may_try = |unsent: &mut UnsentPrompt| !unsent.is_second_try && !acp_session_id.is_empty();
+    let Some(unsent) = ctx.unsent_prompt.take_if(may_try) else {
+        return false;
+    };
+    let link = match open_remote_link(ctx, &target) {
+        Ok(link) => link,
+        Err(err) => {
+            log::warn!("{err}");
+            ctx.unsent_prompt = Some(unsent);
+            return false;
+        }
+    };
+    if let Some(old) = tracker.link.clone() {
+        let untold = settle_stopped(ctx, &old, &LinkFailure::Stopped.text(old.target()));
+        tell_untold(ctx, &untold);
+    }
+    ctx.resume_acp_session_id = Some(acp_session_id);
+    ctx.first_prompt_context =
+        crate::remote_threads::handoff_before_prompt(&ctx.app, &ctx.session_id, &unsent.prompt);
+    ctx.session_resumed = false;
+    *client = open_session_client(ctx, Some(&link));
+    link.expect_prompt();
+    tracker.link = Some(link);
+    let is_started = start_prompt_turn(
+        ctx,
+        client,
+        &unsent.turn_id,
+        &unsent.prompt,
+        &unsent.pictures,
+        unsent.mode.as_deref(),
+    );
+    ctx.unsent_prompt = Some(UnsentPrompt {
+        is_second_try: true,
+        ..unsent
+    });
+    is_started
+}
+
+/// The computer ended the stream in a turn (another thread here took its agent), or while it may have
+/// had the message already, its word of it lost: it is asked for the turn, which goes on there. `None`: it knows of none, and the message may go again.
+fn ask_for_turn<R: Runtime>(
+    ctx: &mut SessionThreadCtx<R>,
+    link: &RemoteLink,
+    turn_id: &str,
+    why: End,
+) -> Option<LostTurn> {
+    let acp_session_id = {
+        let guard = ctx.snapshot.lock().unwrap_or_else(|e| e.into_inner());
+        guard.acp_session_id.clone()
+    };
+    let mut failing_since: Option<Instant> = None;
+    let mut is_there = false;
+    let limit = Duration::from_millis(link.target().unsent_limit_ms);
+    loop {
+        let asked_at = Instant::now();
+        let answer = Rc::new(RefCell::new(None));
+        let heard = Rc::clone(&answer);
+        // (First whether it is there, then for its end.)
+        let wait = if is_there && failing_since.is_none() {
+            TURN_WAIT_SECONDS
+        } else {
+            0
+        };
+        link.ask_turn(&acp_session_id, wait, move |turn| {
+            *heard.borrow_mut() = Some(turn);
+        });
+        let mut is_stopped = false;
+        let turn = loop {
+            if let Some(turn) = answer.borrow_mut().take() {
+                break turn;
+            }
+            match ctx.rx.recv() {
+                Ok(SessionMsg::Http(answer)) => link.answered(answer),
+                Ok(SessionMsg::Cancel { reply }) => {
+                    let _ = reply.send(Ok(()));
+                    is_stopped = true;
+                }
+                Ok(SessionMsg::Stop { reply }) => {
+                    let _ = reply.send(());
+                    is_stopped = true;
+                }
+                Ok(
+                    SessionMsg::QueuePrompt {
+                        prompt,
+                        pictures,
+                        ticket,
+                        reply,
+                    }
+                    | SessionMsg::Prompt {
+                        prompt,
+                        pictures,
+                        ticket,
+                        reply,
+                        ..
+                    },
+                ) => {
+                    ctx.line_up(prompt, pictures, ticket, false);
+                    let _ = reply.send(Ok(()));
+                }
+                Ok(SessionMsg::SteerPrompt {
+                    prompt,
+                    pictures,
+                    ticket,
+                    reply,
+                }) => {
+                    ctx.line_up(prompt, pictures, ticket, true);
+                    let _ = reply.send(Ok(()));
+                    link.cancel_turn(&acp_session_id);
+                    return Some(LostTurn::Overtaken);
+                }
+                Ok(
+                    SessionMsg::SetOption { reply, .. }
+                    | SessionMsg::PermissionResponse { reply, .. },
+                ) => {
+                    let lost = LinkFailure::connection_lost().text(link.target());
+                    let _ = reply.send(Err(lost));
+                }
+                Ok(SessionMsg::ResumeQueue { reply }) => {
+                    let _ = reply.send(Ok(false));
+                }
+                Ok(
+                    SessionMsg::StdoutBytes(_)
+                    | SessionMsg::StdoutEof(_)
+                    | SessionMsg::StderrLine(_),
+                ) => {}
+                Err(_) => is_stopped = true,
+            }
+            if is_stopped {
+                link.cancel_turn(&acp_session_id);
+                return Some(LostTurn::Stopped);
+            }
+        };
+        match turn {
+            Ok(Some(turn)) if turn.id == turn_id => {
+                // (It is there: its window waits no longer.)
+                link.forget_prompt();
+                ctx.unsent_prompt = None;
+                is_there = true;
+                match turn.state {
+                    RemoteTurnState::Running if !turn.asking => {
+                        failing_since = None;
+                        if asked_at.elapsed() < Duration::from_secs(1) {
+                            // (One that answers without waiting is not asked at full speed.)
+                            thread::sleep(Duration::from_millis(500));
+                        }
+                    }
+                    RemoteTurnState::Done => return Some(LostTurn::Answered(turn.text)),
+                    RemoteTurnState::Failed => return Some(LostTurn::Failed),
+                    RemoteTurnState::Running => return Some(LostTurn::Unheard),
+                }
+            }
+            Ok(_) if is_there => return Some(LostTurn::Unheard),
+            // (Started again, it has forgotten what it did.)
+            Ok(_) if why == End::Gone && link.may_have_arrived() => return Some(LostTurn::Unknown),
+            Ok(_) => return None,
+            Err(()) => {
+                let since = *failing_since.get_or_insert_with(Instant::now);
+                if since.elapsed() >= limit {
+                    return Some(if is_there {
+                        LostTurn::Unheard
+                    } else {
+                        LostTurn::Unknown
+                    });
+                }
+                thread::sleep(Duration::from_millis(500));
+            }
+        }
+    }
+}
+
+/// What a paired computer tells of a turn whose stream is gone.
+enum LostTurn {
+    Answered(String),
+    /// It ended without one: the agent's end tells why.
+    Failed,
+    /// It ran, or runs; its answer is not to be had from here.
+    Unheard,
+    Stopped,
+    /// Another message took its place.
+    Overtaken,
+    /// The computer cannot be asked, or started again and does not remember.
+    Unknown,
+}
+
+/// What [`settle_lost_turn`] made of the session.
+#[derive(PartialEq, Eq)]
+enum Settled {
+    /// The computer has no such turn, or it failed.
+    No,
+    /// The session is over.
+    Over,
+    /// The next message in line goes through a stream of its own.
+    GoesOn,
+}
+
+/// The turn may go on at the computer: its message does not go again, and the thread gets its answer or
+/// says what is known.
+fn settle_lost_turn<R: Runtime>(
+    ctx: &mut SessionThreadCtx<R>,
+    client: &mut Client,
+    tracker: &mut TurnTracker,
+    link: &RemoteLink,
+    why: End,
+) -> Settled {
+    let Some(turn_id) = tracker.turn_id.clone() else {
+        return Settled::No;
+    };
+    let Some(turn) = ask_for_turn(ctx, link, &turn_id, why) else {
+        return Settled::No;
+    };
+    let failure = match turn {
+        LostTurn::Failed => return Settled::No,
+        LostTurn::Unknown => LinkFailure::Doubtful,
+        LostTurn::Unheard => LinkFailure::AnswerLost,
+        // (What waits behind it hears why it does not go.)
+        LostTurn::Stopped | LostTurn::Overtaken | LostTurn::Answered(_) => {
+            LinkFailure::connection_lost()
+        }
+    };
+    if !matches!(turn, LostTurn::Unknown) {
+        // (Those stopped before it are settled as the link ends.)
+        link.forget_prompt();
+        ctx.unsent_prompt = None;
+    }
+    let is_over = !matches!(turn, LostTurn::Unheard | LostTurn::Unknown);
+    if matches!(turn, LostTurn::Stopped) {
+        let mut guard = ctx.snapshot.lock().unwrap_or_else(|e| e.into_inner());
+        guard.queue_held = !guard.queued_prompts.is_empty();
+    }
+    if is_over {
+        client.cancel(&ctx.session_id);
+        let text = match turn {
+            LostTurn::Answered(text) => text,
+            _ => String::new(),
+        };
+        let mut guard = ctx.snapshot.lock().unwrap_or_else(|e| e.into_inner());
+        guard.status = "ready".to_owned();
+        guard.ended_at_ms = Some(current_utc_ms());
+        let answer_id = tracker.assistant_msg_id.clone();
+        let answer_id = answer_id.unwrap_or_else(|| next_id("acp_msg"));
+        if let Some(begun) = guard.messages.iter_mut().find(|m| m.id == answer_id) {
+            if !text.trim().is_empty() {
+                begun.text.clone_from(&text);
+            }
+            begun.status = Some("done".to_owned());
+        } else if !text.trim().is_empty() {
+            guard.push_message(AcpMessageDto {
+                id: answer_id,
+                role: "assistant".to_owned(),
+                text: text.clone(),
+                thoughts: None,
+                status: Some("done".to_owned()),
+                turn_id: Some(turn_id.clone()),
+                timestamp_ms: current_utc_ms(),
+            });
+        }
+        drop(guard);
+        let mut event = make_status_event(&ctx.session_id, "ready", None, Some(turn_id));
+        event.kind = "done".to_owned();
+        event.text = Some(text);
+        emit_and_buffer_event(&ctx.app, &ctx.snapshot, event);
+        tracker.reset();
+    }
+    if is_over && go_on_with_queue(ctx, client, tracker) {
+        return Settled::GoesOn;
+    }
+    end_session(ctx, client, tracker, failure.text(link.target()));
+    Settled::Over
+}
+
+/// The turn whose stream was gone is over: the next message in line goes through a new one. False:
+/// none waits, or it is held.
+fn go_on_with_queue<R: Runtime>(
+    ctx: &mut SessionThreadCtx<R>,
+    client: &mut Client,
+    tracker: &mut TurnTracker,
+) -> bool {
+    let next = {
+        let mut guard = ctx.snapshot.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.queue_held {
+            return false;
+        }
+        guard.queued_prompts.pop_front()
+    };
+    let Some(prompt) = next else {
+        return false;
+    };
+    let pictures = ctx.take_queued_pictures(&prompt);
+    let ticket = ctx.take_queued_ticket(&prompt);
+    begin_turn(
+        ctx,
+        tracker,
+        next_id("turn"),
+        prompt,
+        pictures,
+        None,
+        ticket,
+    );
+    // (One that cannot go is given back as its session ends.)
+    reconnect_with_prompt(ctx, client, tracker)
+}
+
+/// Hears what came from the paired computer. False: the session is over.
+fn follow_remote_link<R: Runtime>(
+    ctx: &mut SessionThreadCtx<R>,
+    client: &mut Client,
+    tracker: &mut TurnTracker,
+) -> bool {
+    let Some(link) = tracker.link.clone() else {
+        return true;
+    };
+    for event in link.poll() {
+        if tracker.end_reason.is_some() {
+            break;
+        }
+        match event {
+            StreamEvent::Started { root } => {
+                let mut guard = ctx.snapshot.lock().unwrap_or_else(|e| e.into_inner());
+                if guard.working_dir.is_empty() {
+                    guard.working_dir = root;
+                }
+            }
+            StreamEvent::Received { bytes } => {
+                client.received(&bytes);
+                handle_client_events(ctx, client, tracker);
+            }
+            StreamEvent::Ended { why, detail, code } => {
+                if matches!(why, End::Gone | End::AgentEnded) {
+                    let may_run_there = if link.is_prompt_unsent() {
+                        link.may_have_arrived()
+                    } else {
+                        client.running(&ctx.session_id)
+                    };
+                    if may_run_there {
+                        match settle_lost_turn(ctx, client, tracker, &link, why) {
+                            Settled::No => {}
+                            Settled::Over => return false,
+                            Settled::GoesOn => return true,
+                        }
+                    }
+                    if link.is_prompt_unsent() && reconnect_with_prompt(ctx, client, tracker) {
+                        return true;
+                    }
+                }
+                let failure = LinkFailure::Ended { why, detail, code };
+                end_session(ctx, client, tracker, failure.text(link.target()));
+                return false;
+            }
+        }
+    }
+    if let Some(detail) = tracker.end_reason.take() {
+        let failure = LinkFailure::Ended {
+            why: End::AgentEnded,
+            detail,
+            code: String::new(),
+        };
+        end_session(ctx, client, tracker, failure.text(link.target()));
+        return false;
+    }
+    if link.take_delivered() {
+        let_go_of_unsent(ctx, tracker);
+    } else if let Some(failure) = link.overdue() {
+        end_session(ctx, client, tracker, failure.text(link.target()));
+        return false;
+    }
+    true
+}
+
+/// What was written last (that a turn is stopped) still goes to the paired computer, for a moment.
+fn flush_remote_link<R: Runtime>(ctx: &SessionThreadCtx<R>, link: &RemoteLink) {
+    let until = Instant::now() + REMOTE_FLUSH_LIMIT;
+    loop {
+        link.poll();
+        let left = until.saturating_duration_since(Instant::now());
+        if link.is_flushed() || left.is_zero() {
+            return;
+        }
+        let sleep = Duration::from_millis(link.sleep_ms(100)).min(left);
+        match ctx.rx.recv_timeout(sleep) {
+            Ok(SessionMsg::Http(answer)) => link.answered(answer),
+            // (Whoever asks anything of a session that ends hears that it does.)
+            Ok(_) | Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => return,
+        }
+    }
+}
+
+fn run_session_thread<R: Runtime>(mut ctx: SessionThreadCtx<R>) {
     let mut tracker = TurnTracker::new();
+    if let Some(target) = ctx.remote.clone() {
+        match open_remote_link(&ctx, &target) {
+            Ok(link) => tracker.link = Some(link),
+            Err(err) => {
+                if let Some(reply) = ctx.startup_tx.take() {
+                    let _ = reply.send(Err(err));
+                }
+                return;
+            }
+        }
+    }
+    let mut client = open_session_client(&ctx, tracker.link.as_ref());
 
     loop {
-        match ctx.rx.recv_timeout(Duration::from_millis(250)) {
+        if !follow_remote_link(&mut ctx, &mut client, &mut tracker) {
+            break;
+        }
+        let sleep = tracker.link.as_ref().map_or(250, |link| link.sleep_ms(250));
+        match ctx.rx.recv_timeout(Duration::from_millis(sleep)) {
+            Ok(SessionMsg::Http(answer)) => {
+                if let Some(link) = &tracker.link {
+                    link.answered(answer);
+                }
+            }
             Ok(SessionMsg::StdoutBytes(bytes)) => {
                 client.received(&bytes);
                 handle_client_events(&mut ctx, &mut client, &mut tracker);
             }
             Ok(SessionMsg::StdoutEof(reason)) => {
-                {
-                    let mut guard = ctx.snapshot.lock().unwrap_or_else(|e| e.into_inner());
-                    guard.end_unfinished_answer();
-                    guard.keep_waiting_prompts();
-                }
-                client.closed(&reason);
-                handle_client_events(&mut ctx, &mut client, &mut tracker);
-                let mut guard = ctx.snapshot.lock().unwrap_or_else(|e| e.into_inner());
-                if guard.status != "stopped" && guard.status != "error" {
-                    guard.status = "stopped".to_owned();
-                }
-                guard.pending_approvals.clear();
-                drop(guard);
-                // (The session is forgotten below, before its follower would look again.)
-                crate::remote_threads::keep_ended_acp_session(&ctx.app, &ctx.session_id);
-                if let Some(reply) = ctx.startup_tx.take() {
-                    let _ = reply.send(Err(reason));
-                }
+                end_session(&mut ctx, &mut client, &mut tracker, reason);
                 break;
             }
             Ok(SessionMsg::StderrLine(line)) => {
@@ -2657,6 +3207,7 @@ fn run_session_thread<R: Runtime>(mut ctx: SessionThreadCtx<R>) {
                 prompt,
                 pictures,
                 mode,
+                ticket,
                 reply,
             }) => {
                 let res = dispatch_prompt_turn(
@@ -2667,6 +3218,7 @@ fn run_session_thread<R: Runtime>(mut ctx: SessionThreadCtx<R>) {
                     prompt,
                     pictures,
                     mode,
+                    ticket,
                 );
                 if res.is_ok() {
                     handle_client_events(&mut ctx, &mut client, &mut tracker);
@@ -2676,6 +3228,7 @@ fn run_session_thread<R: Runtime>(mut ctx: SessionThreadCtx<R>) {
             Ok(SessionMsg::QueuePrompt {
                 prompt,
                 pictures,
+                ticket,
                 reply,
             }) => {
                 if !client.running(&ctx.session_id) {
@@ -2688,6 +3241,7 @@ fn run_session_thread<R: Runtime>(mut ctx: SessionThreadCtx<R>) {
                         prompt,
                         pictures,
                         None,
+                        ticket,
                     );
                     if res.is_ok() {
                         handle_client_events(&mut ctx, &mut client, &mut tracker);
@@ -2703,6 +3257,7 @@ fn run_session_thread<R: Runtime>(mut ctx: SessionThreadCtx<R>) {
                         guard.queued_prompts.push_back(prompt.clone());
                     }
                     ctx.keep_queued_pictures(&prompt, pictures);
+                    ctx.keep_queued_ticket(&prompt, ticket);
                     bump_chat_live_revision();
                     let _ = reply.send(Ok(()));
                 }
@@ -2710,10 +3265,12 @@ fn run_session_thread<R: Runtime>(mut ctx: SessionThreadCtx<R>) {
             Ok(SessionMsg::SteerPrompt {
                 prompt,
                 pictures,
+                ticket,
                 reply,
             }) => {
                 if client.running(&ctx.session_id) {
                     client.cancel(&ctx.session_id);
+                    let untold = set_aside_unsent(&mut ctx, &tracker);
                     tracker.reset();
                     {
                         let mut guard = ctx.snapshot.lock().unwrap_or_else(|e| e.into_inner());
@@ -2722,6 +3279,7 @@ fn run_session_thread<R: Runtime>(mut ctx: SessionThreadCtx<R>) {
                         guard.queue_held = false;
                     }
                     handle_client_events(&mut ctx, &mut client, &mut tracker);
+                    tell_untold(&ctx, untold.as_slice());
                 }
                 let turn_id = next_id("turn");
                 let res = if !client.running(&ctx.session_id) {
@@ -2733,6 +3291,7 @@ fn run_session_thread<R: Runtime>(mut ctx: SessionThreadCtx<R>) {
                         prompt,
                         pictures,
                         None,
+                        ticket,
                     );
                     if r.is_ok() {
                         handle_client_events(&mut ctx, &mut client, &mut tracker);
@@ -2745,6 +3304,7 @@ fn run_session_thread<R: Runtime>(mut ctx: SessionThreadCtx<R>) {
                         guard.queue_held = false;
                     }
                     ctx.keep_queued_pictures(&prompt, pictures);
+                    ctx.keep_queued_ticket(&prompt, ticket);
                     bump_chat_live_revision();
                     Ok(())
                 };
@@ -2764,6 +3324,7 @@ fn run_session_thread<R: Runtime>(mut ctx: SessionThreadCtx<R>) {
                 if let Some(prompt) = next {
                     let turn_id = next_id("turn");
                     let pictures = ctx.take_queued_pictures(&prompt);
+                    let ticket = ctx.take_queued_ticket(&prompt);
                     let res = dispatch_prompt_turn(
                         &mut ctx,
                         &mut client,
@@ -2772,6 +3333,7 @@ fn run_session_thread<R: Runtime>(mut ctx: SessionThreadCtx<R>) {
                         prompt,
                         pictures,
                         None,
+                        ticket,
                     );
                     if res.is_ok() {
                         handle_client_events(&mut ctx, &mut client, &mut tracker);
@@ -2859,6 +3421,7 @@ fn run_session_thread<R: Runtime>(mut ctx: SessionThreadCtx<R>) {
             }
             Ok(SessionMsg::Cancel { reply }) => {
                 client.cancel(&ctx.session_id);
+                let untold = set_aside_unsent(&mut ctx, &tracker);
                 tracker.reset();
                 {
                     let mut guard = ctx.snapshot.lock().unwrap_or_else(|e| e.into_inner());
@@ -2873,6 +3436,7 @@ fn run_session_thread<R: Runtime>(mut ctx: SessionThreadCtx<R>) {
                     }
                 }
                 handle_client_events(&mut ctx, &mut client, &mut tracker);
+                tell_untold(&ctx, untold.as_slice());
                 let event = make_status_event(
                     &ctx.session_id,
                     "ready",
@@ -2887,11 +3451,24 @@ fn run_session_thread<R: Runtime>(mut ctx: SessionThreadCtx<R>) {
                     client.cancel(&ctx.session_id);
                 }
                 client.close(&ctx.session_id);
-                if ctx.remote_transport.is_none() {
+                if let Some(link) = tracker.link.clone() {
+                    flush_remote_link(&ctx, &link);
+                    if !link.is_flushed() {
+                        // (That the turn is stopped waits behind lines whose answer is late.)
+                        let guard = ctx.snapshot.lock().unwrap_or_else(|e| e.into_inner());
+                        link.cancel_turn(&guard.acp_session_id);
+                    }
+                    let reason = LinkFailure::Stopped.text(link.target());
+                    if let Some(mut unsent) = ctx.unsent_prompt.take() {
+                        // (`i64::MAX`: it was not written into the stream.)
+                        unsent.line = link.prompt_line().unwrap_or(i64::MAX);
+                        ctx.stopped_unsent.push(unsent);
+                    }
+                    let mut untold = settle_stopped(&mut ctx, &link, &reason);
+                    untold.extend(give_back_waiting(&mut ctx, &reason));
+                    tell_untold(&ctx, &untold);
+                } else {
                     thread::sleep(Duration::from_millis(40));
-                }
-                if let Some(rt) = &ctx.remote_transport {
-                    rt.close();
                 }
                 {
                     let mut stdin_guard =
@@ -2935,8 +3512,8 @@ fn run_session_thread<R: Runtime>(mut ctx: SessionThreadCtx<R>) {
     }
 
     // Ensure child process / remote stream is terminated and reaped when worker exits.
-    if let Some(rt) = &ctx.remote_transport {
-        rt.close();
+    if let Some(link) = &tracker.link {
+        link.stop();
     }
     let mut child_guard = ctx.child.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(mut child) = child_guard.take() {
@@ -2992,7 +3569,12 @@ struct AcpShareHostState {
     port: u16,
     use_tailscale: bool,
     trust_tailnet: bool,
+    /// The server. It holds its standard input: the server ends with the app, however that ends.
     child: Option<Child>,
+    /// The notebook it serves, whose `config.json` has the offer, whichever is open since.
+    vault_root: Option<String>,
+    /// The app quits: nothing is shared any more, also by a start that is under way.
+    is_over: bool,
     /// The running share host's stderr, drained from its start.
     child_stderr: Option<ShareHostStderr>,
     share_grant_token: Option<String>,
@@ -3012,6 +3594,8 @@ impl Default for AcpShareHostState {
             use_tailscale: false,
             trust_tailnet: true,
             child: None,
+            vault_root: None,
+            is_over: false,
             child_stderr: None,
             share_grant_token: None,
             own_token: None,
@@ -3038,7 +3622,21 @@ impl fmt::Debug for AcpShareHostState {
 
 impl Drop for AcpShareHostState {
     fn drop(&mut self) {
+        self.end_child();
+    }
+}
+
+impl AcpShareHostState {
+    /// The server ends by itself once its standard input does, and its agents with it; one that
+    /// does not is killed.
+    fn end_child(&mut self) {
+        const PATIENCE: Duration = Duration::from_secs(2);
         if let Some(mut child) = self.child.take() {
+            drop(child.stdin.take());
+            let until = Instant::now() + PATIENCE;
+            while matches!(child.try_wait(), Ok(None)) && Instant::now() < until {
+                thread::sleep(Duration::from_millis(20));
+            }
             let _ = child.kill();
             let _ = child.wait();
         }
@@ -3143,7 +3741,14 @@ pub struct AcpAgentsRuntime {
     sessions: SessionRegistry,
     secret_drops: Arc<SecretDropStore>,
     share_host: Arc<Mutex<AcpShareHostState>>,
+    /// Held while sharing starts or stops and while the shared agents are written, so that the
+    /// file and the notebook's offer are of the latest agents and of a share that runs.
+    share_agents_lock: Mutex<()>,
     tailscale_probe_enabled: AtomicBool,
+    /// [`UNSENT_LIMIT_MS`] but in tests.
+    pub(crate) unsent_limit_ms: u64,
+    /// The messages for paired computers' agents whose windows wait to hear of them.
+    pub(crate) deliveries: Deliveries,
 }
 
 impl AcpAgentsRuntime {
@@ -3176,7 +3781,10 @@ impl AcpAgentsRuntime {
             sessions: Arc::new(Mutex::new(HashMap::new())),
             secret_drops: Arc::new(SecretDropStore::new(&base_str)),
             share_host: Arc::new(Mutex::new(initial_host)),
+            share_agents_lock: Mutex::new(()),
             tailscale_probe_enabled: AtomicBool::new(false),
+            unsent_limit_ms: UNSENT_LIMIT_MS,
+            deliveries: Deliveries::default(),
         }
     }
 
@@ -3241,6 +3849,55 @@ impl AcpAgentsRuntime {
             .and_then(Path::parent)
             .map(|p| p.join("agent-share").join("projects.json"))
             .unwrap_or_else(|| env::temp_dir().join("brulion-acp-projects.json"))
+    }
+
+    fn share_agents_path(&self) -> PathBuf {
+        self.state_path
+            .as_deref()
+            .and_then(Path::parent)
+            .map(|p| p.join("agent-share").join("agents.json"))
+            .unwrap_or_else(|| env::temp_dir().join("brulion-acp-agents.json"))
+    }
+
+    fn shared_vault_root(&self) -> Option<String> {
+        let host = self.share_host.lock().unwrap_or_else(|e| e.into_inner());
+        host.vault_root.clone()
+    }
+
+    /// The app quits: nobody reaches its agents any more, and the file with their commands goes.
+    /// (The offer stays in the notebook: this computer is still paired.)
+    pub(crate) fn end_sharing_on_exit(&self) {
+        let mut host = self.share_host.lock().unwrap_or_else(|e| e.into_inner());
+        host.is_over = true;
+        host.end_child();
+        host.running = false;
+        let _ = fs::remove_file(self.share_agents_path());
+    }
+
+    fn is_sharing(&self) -> bool {
+        self.share_host
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .running
+    }
+
+    /// Writes the installed agents for `brulion-cli acp serve --agents`, unless the file has them
+    /// already (`anew`: also then, with the rights of a file that is the owner's only). Returns them,
+    /// and whether the file changed. The caller holds `share_agents_lock`.
+    fn write_shared_agents(&self, anew: bool) -> Result<(Vec<ShareAgent>, bool), String> {
+        let agents = select_share_agents(&self.discover_local_agents_live());
+        let bytes = serde_json::to_vec_pretty(&agents)
+            .map_err(|e| format!("Cannot serialize the shared agents: {e}"))?;
+        let path = self.share_agents_path();
+        let host = self.share_host.lock().unwrap_or_else(|e| e.into_inner());
+        if host.is_over {
+            return Err("Brulion is closing".to_owned());
+        }
+        let changed = anew || fs::read(&path).map_or(true, |old| old != bytes);
+        if changed {
+            write_private_file_atomic(&path, &bytes)?;
+        }
+        Ok((agents, changed))
     }
 
     /// Location of the persistent device-local offline cache for Tailscale/ACP remote threads
@@ -3325,6 +3982,49 @@ impl AcpAgentsRuntime {
         mode: &str,
         pictures: Vec<AcpPromptPicture>,
     ) -> Result<(), String> {
+        self.session_send_with_ticket(session_id, prompt, mode, pictures, None)
+    }
+
+    fn forget_message(&self, session_id: &str, message_id: &str) {
+        let sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(handle) = sessions.get(session_id) {
+            let mut guard = handle.snapshot.lock().unwrap_or_else(|e| e.into_inner());
+            guard.messages.retain(|m| m.id != message_id);
+        }
+    }
+
+    /// The session ends in the moment in which the next message comes to it.
+    #[cfg(test)]
+    pub(crate) fn end_with_the_next_message(&self, session_id: &str) {
+        let handle = Arc::clone(&self.sessions.lock().unwrap()[session_id]);
+        let (tx, rx) = mpsc::channel();
+        *handle.tx.lock().unwrap() = tx;
+        let (sessions, id) = (Arc::clone(&self.sessions), session_id.to_owned());
+        thread::spawn(move || {
+            let message = rx.recv();
+            sessions.lock().unwrap().remove(&id);
+            drop(message);
+        });
+    }
+
+    /// The agent of this session runs on a paired computer.
+    pub(crate) fn is_session_remote(&self, session_id: &str) -> bool {
+        let sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        sessions
+            .get(session_id.trim())
+            .is_some_and(|handle| handle.is_remote)
+    }
+
+    /// [`Self::session_send_with_pictures`]; the window that sends it hears with `ticket` whether
+    /// it is there.
+    pub(crate) fn session_send_with_ticket(
+        &self,
+        session_id: &str,
+        prompt: String,
+        mode: &str,
+        pictures: Vec<AcpPromptPicture>,
+        ticket: Option<Ticket>,
+    ) -> Result<(), String> {
         let handle = {
             let sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
             sessions
@@ -3337,11 +4037,13 @@ impl AcpAgentsRuntime {
             "queue" => SessionMsg::QueuePrompt {
                 prompt,
                 pictures,
+                ticket,
                 reply: reply_tx,
             },
             "steer" => SessionMsg::SteerPrompt {
                 prompt,
                 pictures,
+                ticket,
                 reply: reply_tx,
             },
             _ => SessionMsg::Prompt {
@@ -3349,6 +4051,7 @@ impl AcpAgentsRuntime {
                 prompt,
                 pictures,
                 mode: None,
+                ticket,
                 reply: reply_tx,
             },
         };
@@ -3646,6 +4349,7 @@ impl AcpAgentsRuntime {
         for session_id in session_ids {
             crate::remote_threads::keep_ended_acp_session(app, &session_id);
         }
+        crate::remote_threads::write_owed_on_exit(app);
     }
 
     /// Applies a session config option (model, mode, effort, boolean flag) and returns the latest
@@ -3706,12 +4410,14 @@ impl AcpAgentsRuntime {
             SessionMsg::SteerPrompt {
                 prompt: trimmed_prompt.to_owned(),
                 pictures: Vec::new(),
+                ticket: None,
                 reply: reply_tx,
             }
         } else {
             SessionMsg::QueuePrompt {
                 prompt: trimmed_prompt.to_owned(),
                 pictures: Vec::new(),
+                ticket: None,
                 reply: reply_tx,
             }
         };
@@ -3789,7 +4495,7 @@ impl AcpAgentsRuntime {
             effective_notes_access,
             child_arc,
             stdin_writer,
-            remote_transport,
+            remote,
             target_dev_id,
             target_dev_name,
             tx,
@@ -3811,15 +4517,11 @@ impl AcpAgentsRuntime {
             };
             let label = format!("{remote_agent_id} @ {}", device.name);
 
-            let (transport, remote_root) =
-                RemoteAcpStreamTransport::open(&device.url, &device.token, remote_agent_id)?;
-            let cwd = if !spec.working_dir.trim().is_empty() {
-                spec.working_dir.trim().to_owned()
-            } else if !remote_root.is_empty() {
-                remote_root
-            } else {
-                ".".to_owned()
-            };
+            if !remote::normalize_remote_base(&device.url).is_valid() {
+                return Err(format!("Invalid remote ACP host URL: {}", device.url));
+            }
+            // (Empty: the computer's notebook, named once its agent runs.)
+            let cwd = spec.working_dir.trim().to_owned();
             let remote_meta = build_remote_session_meta(
                 &spec.project,
                 &spec.working_dir,
@@ -3827,9 +4529,6 @@ impl AcpAgentsRuntime {
                 spec.notes_access,
             );
             let (tx, rx) = mpsc::channel::<SessionMsg>();
-            let recv_transport = Arc::clone(&transport);
-            let tx_recv = tx.clone();
-            thread::spawn(move || recv_transport.run_receive_loop(tx_recv));
             (
                 cwd,
                 label,
@@ -3838,7 +4537,13 @@ impl AcpAgentsRuntime {
                 spec.notes_access,
                 Arc::new(Mutex::new(None)),
                 Arc::new(Mutex::new(None)),
-                Some(transport),
+                Some(RemoteAgentTarget {
+                    base_url: device.url.clone(),
+                    token: device.token.clone(),
+                    agent_id: remote_agent_id.to_owned(),
+                    device_name: device.name.clone(),
+                    unsent_limit_ms: self.unsent_limit_ms,
+                }),
                 Some(device.id.clone()),
                 Some(device.name.clone()),
                 tx,
@@ -4045,14 +4750,17 @@ impl AcpAgentsRuntime {
             ended_at_ms: None,
             queued_prompts: VecDeque::new(),
             queue_held: false,
+            kept_prompts: Vec::new(),
         }));
 
         let (startup_tx, startup_rx) = mpsc::channel::<Result<(), String>>();
+        let is_remote = remote.is_some();
+        let answers_tx = Mutex::new(tx.clone());
         let handle = Arc::new(AcpSessionHandle {
             snapshot: Arc::clone(&snapshot),
             tx: Mutex::new(tx),
             child: Arc::clone(&child_arc),
-            remote_transport: remote_transport.clone(),
+            is_remote,
         });
         {
             let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
@@ -4082,9 +4790,17 @@ impl AcpAgentsRuntime {
             rx,
             stdin_writer,
             child: child_arc,
-            remote_transport,
+            remote,
+            http_answers: Arc::new(move |answer| {
+                let tx = answers_tx.lock().unwrap_or_else(|e| e.into_inner());
+                // (The session is over: nobody waits for it.)
+                let _ = tx.send(SessionMsg::Http(answer));
+            }),
+            unsent_prompt: None,
+            stopped_unsent: Vec::new(),
             startup_tx: Some(startup_tx),
             queued_pictures: HashMap::new(),
+            queued_tickets: HashMap::new(),
         };
         thread::spawn(move || run_session_thread(ctx));
 
@@ -4096,7 +4812,11 @@ impl AcpAgentsRuntime {
                 handle.kill_child();
                 let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
                 sessions.remove(&session_id);
-                return Err(format!("ACP handshake failed: {err_msg}"));
+                return Err(if is_remote {
+                    err_msg
+                } else {
+                    format!("ACP handshake failed: {err_msg}")
+                });
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => {
                 handle.kill_child();
@@ -4154,11 +4874,8 @@ impl AcpAgentsRuntime {
     }
 
     fn active_session_summary(&self) -> Option<AcpActiveSessionSummaryDto> {
-        let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
-        sessions.retain(|_, handle| {
-            let guard = handle.snapshot.lock().unwrap_or_else(|e| e.into_inner());
-            guard.status != "stopped" && guard.status != "error"
-        });
+        // (One whose turn failed is still there, with what waits for it: its own thread ends it.)
+        let sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
         for handle in sessions.values() {
             let guard = handle.snapshot.lock().unwrap_or_else(|e| e.into_inner());
             if guard.status != "stopped" && guard.status != "error" {
@@ -5432,6 +6149,8 @@ pub async fn acp_discover_agents<R: Runtime>(
         let dirs = standard_search_dirs(&home);
         let agents = discover_agents_in_dirs(&dirs, &persisted.acp_agents);
         let active_session = runtime.active_session_summary();
+        // An agent may have been installed since the share wrote them.
+        refresh_shared_agents(&app_for_work);
         Ok::<_, String>(AcpDiscoverResultDto {
             agents,
             active_session,
@@ -5513,6 +6232,7 @@ pub async fn acp_session_send<R: Runtime>(
             prompt: trimmed_prompt.to_owned(),
             pictures: Vec::new(),
             mode,
+            ticket: None,
             reply: reply_tx,
         })?;
         reply_rx
@@ -5639,7 +6359,9 @@ pub async fn acp_agents_manage<R: Runtime>(
     let app_for_work = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let runtime = app_for_work.state::<AcpAgentsRuntime>();
-        runtime.manage_custom_agents(&action, id, name, command, args)
+        let managed = runtime.manage_custom_agents(&action, id, name, command, args)?;
+        refresh_shared_agents(&app_for_work);
+        Ok::<_, String>(managed)
     })
     .await
     .map_err(|e| format!("ACP agents manage task failed: {e}"))?
@@ -5684,6 +6406,43 @@ pub async fn acp_session_queue<R: Runtime>(
     .map_err(|e| format!("ACP queue task failed: {e}"))?
 }
 
+/// 6e. Waits until it is known what became of a message sent to an agent of a paired computer
+/// (`deliveryId` of `acp_thread_send` and `acp_thread_delegate`): the computer has it, or it is
+/// given back, and the window puts it into its field again.
+#[tauri::command]
+pub async fn acp_message_delivery<R: Runtime>(
+    app: AppHandle<R>,
+    delivery_id: String,
+) -> Result<AcpDeliveryDto, String> {
+    let runtime = app.state::<AcpAgentsRuntime>();
+    Ok(runtime.deliveries.outcome(&delivery_id).await)
+}
+
+/// 6f. The window takes a message that was given back into its field: it leaves its thread. False:
+/// the thread keeps it (the window came too late, or the thread's notebook is not open).
+#[tauri::command]
+pub async fn acp_message_take_back<R: Runtime>(
+    app: AppHandle<R>,
+    delivery_id: String,
+) -> Result<bool, String> {
+    let app_for_work = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let runtime = app_for_work.state::<AcpAgentsRuntime>();
+        let Some(offer) = runtime.deliveries.take_back(&delivery_id) else {
+            return false;
+        };
+        let is_taken = crate::remote_threads::take_message_out(&app_for_work, &offer);
+        if is_taken {
+            runtime.forget_message(&offer.session_id, &offer.message_id);
+        } else {
+            crate::remote_threads::tell_why_unsent(&app_for_work, &offer);
+        }
+        is_taken
+    })
+    .await
+    .map_err(|e| format!("Taking the message back failed: {e}"))
+}
+
 /// 6d. Resumes a held prompt queue for an active ACP coding session.
 #[tauri::command]
 pub async fn acp_session_resume_queue<R: Runtime>(
@@ -5693,7 +6452,7 @@ pub async fn acp_session_resume_queue<R: Runtime>(
     let app_for_work = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let runtime = app_for_work.state::<AcpAgentsRuntime>();
-        let ok = runtime.session_resume_queue_sync(&session_id)?;
+        let ok = crate::remote_threads::resume_acp_queue(&app_for_work, &session_id)?;
         let snapshot = runtime.session_poll_by_id(&session_id);
         let (queued_prompts, queue_held, status) = snapshot
             .map(|s| (s.queued_prompts, s.queue_held, s.status))
@@ -6473,17 +7232,17 @@ fn build_acp_share_serve_args(
     vault_root: Option<&str>,
     use_tailscale: bool,
     trust_tailnet: bool,
-    agents: &[String],
+    agents_file: &Path,
 ) -> Vec<String> {
     build_acp_share_serve_args_full(
         port,
         state_file,
         vault_root,
+        agents_file,
         None,
         None,
         use_tailscale,
         trust_tailnet,
-        agents,
     )
 }
 
@@ -6492,11 +7251,11 @@ fn build_acp_share_serve_args_full(
     port: u16,
     state_file: &Path,
     vault_root: Option<&str>,
+    agents_file: &Path,
     projects_file: Option<&Path>,
     lan_public_url: Option<&str>,
     use_tailscale: bool,
     trust_tailnet: bool,
-    agents: &[String],
 ) -> Vec<String> {
     let mut args = vec![
         "acp".to_owned(),
@@ -6505,11 +7264,14 @@ fn build_acp_share_serve_args_full(
         port.to_string(),
         "--state-file".to_owned(),
         state_file.to_string_lossy().into_owned(),
+        "--stop-on-eof".to_owned(),
     ];
     if let Some(root) = vault_root.map(str::trim).filter(|s| !s.is_empty()) {
         args.push("--vault".to_owned());
         args.push(root.to_owned());
     }
+    args.push("--agents".to_owned());
+    args.push(agents_file.to_string_lossy().into_owned());
     if let Some(pf) = projects_file {
         args.push("--projects".to_owned());
         args.push(pf.to_string_lossy().into_owned());
@@ -6525,13 +7287,6 @@ fn build_acp_share_serve_args_full(
     }
     if !use_tailscale || !trust_tailnet {
         args.push("--no-tailnet-trust".to_owned());
-    }
-    for agent in agents {
-        let trimmed = agent.trim();
-        if !trimmed.is_empty() {
-            args.push("--agent".to_owned());
-            args.push(trimmed.to_owned());
-        }
     }
     args
 }
@@ -6585,14 +7340,145 @@ fn build_acp_share_grant_args(
     args
 }
 
-fn select_share_agents(discovered: &[AcpAgentInfoDto]) -> Vec<String> {
-    let mut selected: Vec<String> = Vec::new();
-    for spec in BUILTIN_AGENTS {
-        if discovered.iter().any(|a| a.id == spec.id && a.installed) {
-            selected.push(spec.id.to_owned());
+/// An agent as `brulion-cli acp serve --agents` reads it.
+#[derive(Clone, PartialEq, Eq, Serialize)]
+struct ShareAgent {
+    id: String,
+    name: String,
+    command: String,
+}
+
+/// Without the command: a key may be among its arguments.
+impl fmt::Debug for ShareAgent {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ShareAgent")
+            .field("id", &self.id)
+            .field("name", &self.name)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Every installed agent, built in or the user's own, with the command the app itself would run.
+fn select_share_agents(discovered: &[AcpAgentInfoDto]) -> Vec<ShareAgent> {
+    let mut selected: Vec<ShareAgent> = Vec::new();
+    for agent in discovered.iter().filter(|a| a.installed) {
+        // One id the server refuses would refuse the whole file.
+        let valid = !agent.id.is_empty()
+            && agent.id.len() <= 64
+            && agent
+                .id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
+        if !valid || selected.iter().any(|a| a.id == agent.id) {
+            log::warn!(
+                "An agent with an unusable or repeated id is not shared: {:?}",
+                agent.id
+            );
+            continue;
         }
+        let program = agent.resolved_path.as_deref().unwrap_or(&agent.command);
+        // The server starts agents in the notebook's folder, where a relative path is another.
+        let program = if program.contains(['/', '\\']) {
+            std::path::absolute(program).map_or_else(
+                |_| program.to_owned(),
+                |path| path.to_string_lossy().into_owned(),
+            )
+        } else {
+            program.to_owned()
+        };
+        selected.push(ShareAgent {
+            id: agent.id.clone(),
+            name: agent.name.clone(),
+            command: join_share_command(
+                std::iter::once(program.as_str()).chain(agent.args.iter().map(String::as_str)),
+            ),
+        });
     }
     selected
+}
+
+/// Joins words into a command line that `split_command` of `brulion-cli acp serve` splits into
+/// the same words: there whitespace separates, `"` quotes, and within quotes `""` and `\"` are a
+/// quote. So backslashes stay outside of the quotes, where they are always themselves.
+fn join_share_command<'a>(words: impl Iterator<Item = &'a str>) -> String {
+    let mut out = String::new();
+    for (i, word) in words.enumerate() {
+        if i > 0 {
+            out.push(' ');
+        }
+        if word.is_empty() {
+            out.push_str("\"\"");
+        }
+        // Parts end after a run of backslashes, so two quoted ones never touch.
+        let mut rest = word;
+        while !rest.is_empty() {
+            let text_end = rest.find('\\').unwrap_or(rest.len());
+            let (text, tail) = rest.split_at(text_end);
+            if text.contains(|c: char| c == '"' || c.is_whitespace()) {
+                out.push('"');
+                out.push_str(&text.replace('"', "\"\""));
+                out.push('"');
+            } else {
+                out.push_str(text);
+            }
+            rest = tail.trim_start_matches('\\');
+            out.push_str(&tail[..tail.len() - rest.len()]);
+        }
+    }
+    out
+}
+
+/// Tells the running share of agents that were added, removed or installed since: the server
+/// reads the file again by itself, and the notebook's offer names the same agents. Does nothing
+/// while the app shares nothing.
+fn refresh_shared_agents<R: Runtime>(app: &AppHandle<R>) {
+    let Some(runtime) = app.try_state::<AcpAgentsRuntime>() else {
+        return;
+    };
+    if !runtime.is_sharing() {
+        return;
+    }
+    let _guard = runtime
+        .share_agents_lock
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if !runtime.is_sharing() {
+        return;
+    }
+    match runtime.write_shared_agents(false) {
+        Ok((agents, true)) => {
+            let status = build_share_status(app);
+            if status.running
+                && let Some(root) = runtime.shared_vault_root()
+            {
+                publish_share_host_offer_to_vault(&root, None, &status, &agents);
+            }
+        }
+        Ok((_, false)) => {}
+        // (Not why: that names a folder.)
+        Err(_) => log::warn!("The list of the shared agents could not be written"),
+    }
+}
+
+/// [`refresh_shared_agents`] on a thread of its own, for callers on the control loop: starting
+/// the share holds the lock while it waits for that loop.
+#[cfg_attr(
+    not(any(
+        all(unix, not(any(target_os = "android", target_os = "ios"))),
+        test,
+        feature = "e2e"
+    )),
+    allow(dead_code)
+)]
+pub(crate) fn refresh_shared_agents_later<R: Runtime>(app: &AppHandle<R>) {
+    if !app
+        .try_state::<AcpAgentsRuntime>()
+        .is_some_and(|runtime| runtime.is_sharing())
+    {
+        return;
+    }
+    let app = app.clone();
+    thread::spawn(move || refresh_shared_agents(&app));
 }
 
 fn detect_lan_ipv4() -> Option<String> {
@@ -6907,8 +7793,7 @@ fn publish_share_host_offer_to_vault(
     vault_root: &str,
     prev_status: Option<&AcpShareStatusDto>,
     status: &AcpShareStatusDto,
-    share_agents: &[String],
-    discovered: &[AcpAgentInfoDto],
+    share_agents: &[ShareAgent],
 ) {
     let offer_url = if status.use_tailscale {
         status
@@ -6931,17 +7816,10 @@ fn publish_share_host_offer_to_vault(
         }
         let offered_agents: Vec<remote::RemoteAgent> = share_agents
             .iter()
-            .map(|id| {
-                let name = discovered
-                    .iter()
-                    .find(|a| &a.id == id)
-                    .map(|a| a.name.clone())
-                    .unwrap_or_else(|| id.clone());
-                remote::RemoteAgent {
-                    id: id.clone(),
-                    name,
-                    command: String::new(),
-                }
+            .map(|agent| remote::RemoteAgent {
+                id: agent.id.clone(),
+                name: agent.name.clone(),
+                command: String::new(),
             })
             .collect();
         let offer = hostoffer::HostOffer {
@@ -7024,27 +7902,36 @@ pub async fn acp_share_start<R: Runtime>(
     let app_for_work = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let runtime = app_for_work.state::<AcpAgentsRuntime>();
-        let vault_root = read_active_vault_path(&app_for_work);
         let state_file = runtime.acp_remote_state_path();
         let cli_path = find_brulion_cli();
-        let home = current_home_dir();
-        let dirs = standard_search_dirs(&home);
-        let persisted = runtime.load_persisted_state();
-        let discovered = discover_agents_in_dirs(&dirs, &persisted.acp_agents);
-        let share_agents = select_share_agents(&discovered);
+        let _guard = runtime
+            .share_agents_lock
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let (share_agents, agents_error) = match runtime.write_shared_agents(true) {
+            Ok((agents, _)) => (agents, None),
+            Err(why) => (Vec::new(), Some(why)),
+        };
 
         let prev_status = {
-            let running_now = runtime
-                .share_host
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .running;
-            if running_now {
+            // (Of one that ended by itself the offer is still in its notebook.)
+            let is_offered = {
+                let host = runtime.share_host.lock().unwrap_or_else(|e| e.into_inner());
+                host.running || host.vault_root.is_some()
+            };
+            if is_offered {
                 Some(build_share_status(&app_for_work))
             } else {
                 None
             }
         };
+
+        let prev_root = runtime.shared_vault_root();
+        // (Started again, for another port say, it goes on with the notebook it serves.)
+        let vault_root = prev_root
+            .clone()
+            .filter(|_| prev_status.as_ref().is_some_and(|prev| prev.running))
+            .or_else(|| read_active_vault_path(&app_for_work));
 
         let projects_file = export_shared_projects_file(&app_for_work);
         let share_grant = app_for_work
@@ -7067,6 +7954,8 @@ pub async fn acp_share_start<R: Runtime>(
                 use_tailscale: host.use_tailscale,
                 trust_tailnet: host.trust_tailnet,
             };
+            let agents_error = agents_error
+                .or_else(|| host.is_over.then(|| "Brulion is closing".to_owned()));
             host.error = None;
             host.running = false;
             host.own_token = None;
@@ -7078,13 +7967,17 @@ pub async fn acp_share_start<R: Runtime>(
                 ipc.revoke_share_grant(&old_token);
             }
 
-            if let Some(mut old) = host.child.take() {
-                let _ = old.kill();
-                let _ = old.wait();
-            }
-            host.child_stderr = None;
+            host.end_child();
 
-            let ok = if let Some(cli) = cli_path {
+            let ok = if let Some(why) = agents_error {
+                host.error = Some(why);
+                if let Some((_, ref grant_token)) = share_grant
+                    && let Some(ipc) = app_for_work.try_state::<crate::ipc_server::IpcRuntime>()
+                {
+                    ipc.revoke_share_grant(grant_token);
+                }
+                false
+            } else if let Some(cli) = cli_path {
                 if share_agents.is_empty() && share_grant.is_none() {
                     host.error = Some(
                         "No installed ACP coding agent found and desktop share bridge is unavailable"
@@ -7097,17 +7990,17 @@ pub async fn acp_share_start<R: Runtime>(
                         host.port,
                         &state_file,
                         vault_root.as_deref(),
+                        &runtime.share_agents_path(),
                         projects_file.as_deref(),
                         Some(&lan_url),
                         host.use_tailscale,
                         host.trust_tailnet,
-                        &share_agents,
                     );
                     let own_token = generate_hex_token_256();
                     let mut cmd = Command::new(&cli);
                     cmd.args(&serve_args)
                         .env(brulion_acp::OWN_APP_TOKEN_VARIABLE, &own_token)
-                        .stdin(Stdio::null())
+                        .stdin(Stdio::piped())
                         .stdout(Stdio::null())
                         .stderr(Stdio::piped());
                     // The app's share grant: a Unix socket's path, or on Windows its loopback
@@ -7190,28 +8083,28 @@ pub async fn acp_share_start<R: Runtime>(
                 }
                 false
             };
+            host.vault_root = vault_root.clone().filter(|_| ok);
             (ok, next_config)
         };
 
+        if !started_ok {
+            let _ = fs::remove_file(runtime.share_agents_path());
+        }
         let _ = runtime.save_share_config(saved_config.clone());
 
         // Publish/update host offer inside `<vault>/.brulion/config.json` only when actually running.
         if (started_ok || saved_config.use_tailscale) && !is_host_tailscale_probe_disabled() {
             runtime.set_tailscale_probe_opted_in(true);
         }
-        if let Some(ref root) = vault_root {
-            if started_ok {
-                let status = build_share_status(&app_for_work);
-                publish_share_host_offer_to_vault(
-                    root,
-                    prev_status.as_ref(),
-                    &status,
-                    &share_agents,
-                    &discovered,
-                );
-            } else if let Some(ref prev) = prev_status {
-                remove_share_host_offer_from_vault(root, prev);
-            }
+        let served = vault_root.as_ref().filter(|_| started_ok);
+        if let (Some(prev), Some(root)) = (&prev_status, &prev_root)
+            && served != Some(root)
+        {
+            remove_share_host_offer_from_vault(root, prev);
+        }
+        if let Some(root) = served {
+            let status = build_share_status(&app_for_work);
+            publish_share_host_offer_to_vault(root, prev_status.as_ref(), &status, &share_agents);
         }
 
         build_share_status(&app_for_work)
@@ -7226,26 +8119,29 @@ pub async fn acp_share_stop<R: Runtime>(app: AppHandle<R>) -> Result<AcpShareSta
     let app_for_work = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let runtime = app_for_work.state::<AcpAgentsRuntime>();
+        let _guard = runtime
+            .share_agents_lock
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let prev_status = build_share_status(&app_for_work);
-        {
+        let served = {
             let mut host = runtime.share_host.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(old_token) = host.share_grant_token.take()
                 && let Some(ipc) = app_for_work.try_state::<crate::ipc_server::IpcRuntime>()
             {
                 ipc.revoke_share_grant(&old_token);
             }
-            if let Some(mut child) = host.child.take() {
-                let _ = child.kill();
-                let _ = child.wait();
-            }
-            host.child_stderr = None;
+            host.end_child();
             host.running = false;
             host.own_token = None;
             host.pairing_code = None;
             host.pairing_expires_at_ms = None;
             host.error = None;
-        }
-        if let Some(root) = read_active_vault_path(&app_for_work) {
+            host.vault_root.take()
+        };
+        let _ = fs::remove_file(runtime.share_agents_path());
+        // (Not started by this run of the app: an offer may be left from the one before.)
+        if let Some(root) = served.or_else(|| read_active_vault_path(&app_for_work)) {
             remove_share_host_offer_from_vault(&root, &prev_status);
         }
         build_share_status(&app_for_work)
@@ -8908,7 +9804,7 @@ mod tests {
         assert_eq!(act_dto.plan.len(), 1);
         assert_eq!(act_dto.plan[0].content, "Update handler");
 
-        // Error sessions must NOT be counted in active_session_summary and must be pruned.
+        // Error sessions must NOT be counted in active_session_summary, and stay: their agents still run.
         let runtime = AcpAgentsRuntime::with_paths(None, None, None);
         let (tx, _rx) = mpsc::channel();
         let err_snap = Arc::new(Mutex::new(AcpSessionSnapshot {
@@ -8932,6 +9828,7 @@ mod tests {
             ended_at_ms: None,
             queued_prompts: VecDeque::new(),
             queue_held: false,
+            kept_prompts: Vec::new(),
         }));
         runtime.sessions.lock().unwrap().insert(
             "acp_err".to_owned(),
@@ -8939,11 +9836,11 @@ mod tests {
                 snapshot: err_snap,
                 tx: Mutex::new(tx),
                 child: Arc::new(Mutex::new(None)),
-                remote_transport: None,
+                is_remote: false,
             }),
         );
         assert!(runtime.active_session_summary().is_none());
-        assert!(runtime.sessions.lock().unwrap().is_empty());
+        assert!(runtime.sessions.lock().unwrap().contains_key("acp_err"));
     }
 
     #[test]
@@ -8958,16 +9855,18 @@ mod tests {
             Some("/vault"),
             true,
             true,
-            &["antigravity".to_owned(), "claude".to_owned()],
+            Path::new("/app data/agent-share/agents.json"),
         );
         assert!(!args_trusted.iter().any(|a| a == "--trust-tailnet"));
+        // It ends with the app that holds its input.
+        assert!(args_trusted.iter().any(|a| a == "--stop-on-eof"));
         assert!(!args_trusted.iter().any(|a| a == "--no-tailnet-trust"));
         assert!(
             args_trusted
                 .windows(2)
-                .any(|w| w == ["--agent", "antigravity"])
+                .any(|w| w == ["--agents", "/app data/agent-share/agents.json"])
         );
-        assert!(args_trusted.windows(2).any(|w| w == ["--agent", "claude"]));
+        assert!(!args_trusted.iter().any(|a| a == "--agent"));
 
         // 2. Trust tailnet disabled -> MUST pass `--no-tailnet-trust`.
         let args_untrusted = build_acp_share_serve_args(
@@ -8976,7 +9875,7 @@ mod tests {
             None,
             false,
             false,
-            &["antigravity".to_owned()],
+            Path::new("/agents.json"),
         );
         assert!(args_untrusted.iter().any(|a| a == "--no-tailnet-trust"));
         assert!(!args_untrusted.iter().any(|a| a == "--trust-tailnet"));
@@ -9541,12 +10440,245 @@ mod tests {
             vault_dir.to_str().unwrap(),
             None,
             &status,
-            &["claude".to_owned()],
-            &discovered,
+            &select_share_agents(&discovered),
         );
         let offers = read_notebook_host_offers(vault_dir.to_str());
         assert_eq!(offers.len(), 1);
         assert_eq!(offers[0].url, "http://laptop.tail1ea20e.ts.net:8790");
+    }
+
+    #[test]
+    fn shared_command_splits_into_the_same_words() {
+        use brulion_cli_serve::acp::host::split_command;
+
+        for words in [
+            vec!["/usr/bin/agent"],
+            vec!["/opt/my tools/agent", "--flag", "two words", ""],
+            vec!["", "", "x"],
+            vec![
+                "C:\\Program Files\\Agent\\agent.exe",
+                "C:\\dir with space\\",
+                "C:\\dir\\",
+            ],
+            vec!["\\\\server\\share\\a b\\", "\\", "\\\\", "\\ \\"],
+            vec!["\"", "\"\"", "a\"b", "\"a b\"", "a\" \"b"],
+            vec!["\\\"", "\"\\", "a\\\"b c\\\"", "\\\\\"\\\\\" "],
+            vec!["{\"key\": \"C:\\\\x y\"}", "a=b;c:d", "'single' $HOME `x`"],
+            vec![
+                "zażółć gęślą\\",
+                "tab\there",
+                "line\nbreak",
+                "\u{a0}nbsp\u{2003}",
+            ],
+        ] {
+            let line = join_share_command(words.iter().copied());
+            assert_eq!(split_command(&line), words, "{line}");
+        }
+        // Every word of up to five of the characters that matter, beside a neighbour.
+        let mut all = vec![String::new()];
+        let mut last = all.clone();
+        for _ in 0..5 {
+            last = last
+                .iter()
+                .flat_map(|w| ['"', '\\', ' ', 'a'].map(|c| format!("{w}{c}")))
+                .collect();
+            all.extend(last.iter().cloned());
+        }
+        for word in &all {
+            let words = [word.as_str(), word.as_str(), "z"];
+            let line = join_share_command(words.into_iter());
+            assert_eq!(split_command(&line), words, "{line}");
+        }
+    }
+
+    #[cfg(unix)]
+    fn write_program(path: &Path) {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, "#!/bin/sh\n").unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    /// The agents as the server that is given the app's file has them.
+    #[cfg(unix)]
+    fn served_agents(path: &Path) -> Vec<(String, String, Vec<String>)> {
+        use brulion_cli_serve::acp::host::{load_host_agents, split_command};
+        use brulion_cli_serve::host::StdStateFs;
+
+        load_host_agents(path.to_str().unwrap(), &[], &StdStateFs::new())
+            .expect("the server takes the app's file")
+            .into_iter()
+            .map(|a| (a.id, a.name, split_command(&a.command)))
+            .collect()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn every_installed_agent_is_shared_with_its_found_program() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("moje programy");
+        write_program(&bin.join("claude-agent-acp"));
+        write_program(&bin.join("agent"));
+        let own = |id: &str, name: &str, command: &str, args: &[&str]| PersistedAcpAgentConfig {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            command: command.to_owned(),
+            args: args.iter().map(|a| (*a).to_owned()).collect(),
+        };
+        let long_id = "a".repeat(64);
+        let discovered = discover_agents_in_dirs(
+            std::slice::from_ref(&bin),
+            &[
+                own(
+                    "moj",
+                    "Mój: a=b",
+                    "agent",
+                    &["--dir", "C:\\a b\\", "k=\"v\""],
+                ),
+                own(&long_id, "", "agent", &[]),
+                own("brak", "Nie ma", "nie-ma-takiego", &[]),
+                own("claude", "Podwójny", "agent", &[]),
+                own("zły id", "Zły", "agent", &[]),
+            ],
+        );
+        let shared = select_share_agents(&discovered);
+        let file = dir.path().join("agents.json");
+        fs::write(&file, serde_json::to_vec(&shared).unwrap()).unwrap();
+        let program = |name: &str| bin.join(name).to_string_lossy().into_owned();
+        assert_eq!(
+            served_agents(&file),
+            vec![
+                (
+                    "claude".to_owned(),
+                    "Claude Code".to_owned(),
+                    vec![program("claude-agent-acp")]
+                ),
+                (
+                    "moj".to_owned(),
+                    "Mój: a=b".to_owned(),
+                    vec![
+                        program("agent"),
+                        "--dir".to_owned(),
+                        "C:\\a b\\".to_owned(),
+                        "k=\"v\"".to_owned(),
+                    ]
+                ),
+                (long_id.clone(), long_id, vec![program("agent")]),
+            ]
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn running_share_hears_of_agents_that_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = dir.path().join("vault");
+        fs::create_dir_all(vault.join(".brulion")).unwrap();
+        let config = vault.join(".brulion").join("config.json");
+        fs::write(&config, "{}").unwrap();
+        let program = dir.path().join("bin").join("agent");
+        write_program(&program);
+
+        let app = tauri::test::mock_app();
+        let backend = AppBackend::with_paths(
+            Some(dir.path().join("app").join("shell-state.json")),
+            Some(vault.clone()),
+            Some(dir.path().join("docs")),
+        );
+        app.manage(Mutex::new(backend));
+        app.manage(AcpAgentsRuntime::with_paths(
+            Some(dir.path().join("app").join("shell-state.json")),
+            Some(dir.path().join("secret-drops")),
+            Some(dir.path().join("cache")),
+        ));
+        let runtime = app.state::<AcpAgentsRuntime>();
+        let file = dir
+            .path()
+            .join("app")
+            .join("agent-share")
+            .join("agents.json");
+        let manage = |action: &str, id: &str| {
+            tauri::async_runtime::block_on(acp_agents_manage(
+                app.handle().clone(),
+                action.to_owned(),
+                Some(id.to_owned()),
+                Some("Mój".to_owned()),
+                Some(program.to_string_lossy().into_owned()),
+                Some(vec!["--key".to_owned(), "s3cret".to_owned()]),
+            ))
+            .expect("manage the agents");
+        };
+        let is_served = |id: &str| served_agents(&file).iter().any(|(i, ..)| i == id);
+        let is_offered = |id: &str| {
+            let raw = fs::read_to_string(&config).unwrap();
+            assert!(
+                !raw.contains("s3cret") && !raw.contains("bin/agent"),
+                "{raw}"
+            );
+            raw.contains(&format!("\"{id}\""))
+        };
+
+        // Nothing is written while nothing is shared.
+        manage("add", "pierwszy");
+        assert!(!file.exists());
+
+        {
+            let mut host = runtime.share_host.lock().unwrap();
+            host.running = true;
+            host.vault_root = Some(vault.to_string_lossy().into_owned());
+        }
+        manage("add", "drugi");
+        assert!(is_served("pierwszy") && is_served("drugi"));
+        assert!(is_offered("pierwszy") && is_offered("drugi"));
+        assert_eq!(
+            fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        manage("remove", "drugi");
+        assert!(is_served("pierwszy") && !is_served("drugi"));
+        assert!(!is_offered("drugi"));
+
+        // An agent whose program went away or came is noticed when the app looks for agents.
+        let discover = || {
+            tauri::async_runtime::block_on(acp_discover_agents(app.handle().clone()))
+                .expect("discover the agents");
+        };
+        fs::remove_file(&program).unwrap();
+        discover();
+        assert!(!is_served("pierwszy"));
+        write_program(&program);
+        discover();
+        assert!(is_served("pierwszy"));
+
+        // Another notebook is opened: the offer stays with the one that is served.
+        let other = dir.path().join("inny żółw");
+        fs::create_dir_all(other.join(".brulion")).unwrap();
+        let other_config = other.join(".brulion").join("config.json");
+        fs::write(&other_config, "{}").unwrap();
+        app.state::<Mutex<AppBackend>>()
+            .lock()
+            .unwrap()
+            .dispatch(
+                "vault.open",
+                serde_json::json!({ "path": other.to_string_lossy() }),
+            )
+            .expect("open the other notebook");
+        let others = fs::read(&other_config).unwrap();
+        manage("add", "trzeci");
+        assert!(is_offered("trzeci"));
+        assert_eq!(fs::read(&other_config).unwrap(), others);
+
+        // Sharing turned off leaves no commands behind, and no offer.
+        tauri::async_runtime::block_on(acp_share_stop(app.handle().clone())).expect("stop");
+        assert!(!file.exists());
+        assert!(!is_offered("trzeci") && !is_offered("pierwszy"));
+        assert_eq!(fs::read(&other_config).unwrap(), others);
+
+        // The app quits while sharing is being turned on: nothing is written after that.
+        runtime.end_sharing_on_exit();
+        let start = acp_share_start(app.handle().clone(), None, Some(false), Some(false));
+        let status = tauri::async_runtime::block_on(start).expect("start");
+        assert!(!status.running && !file.exists());
+        assert_eq!(fs::read(&other_config).unwrap(), others);
     }
 
     #[test]

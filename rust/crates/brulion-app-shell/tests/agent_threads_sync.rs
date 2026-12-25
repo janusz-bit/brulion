@@ -280,6 +280,40 @@ fn another_threads_file_at_the_same_name_is_never_overwritten() {
     assert_eq!(ids, vec!["wtek-1".to_string(), "wątek-1".to_string()]);
 }
 
+/// A message that was not sent goes back into its field: it is in the thread and its file no more,
+/// and what another device wrote there meanwhile stays.
+#[test]
+fn a_message_withdrawn_leaves_the_thread_and_its_file() {
+    let fs = MemFs::new();
+    fs.mkdir_p(VAULT);
+    let mut shell = open_shell(&fs);
+    let record = |shell: &mut AppShell, mut params: Value| {
+        params["threadId"] = json!("w1");
+        let recorded = rpc(shell, "agents.recordTurn", params);
+        serde_json::from_value::<AgentThread>(recorded["thread"].clone()).unwrap()
+    };
+    record(
+        &mut shell,
+        json!({ "userMessage": "raz", "assistantMessage": "Odpowiedź" }),
+    );
+    let sent = record(&mut shell, json!({ "userMessage": "nie dojdzie — żółć" }));
+    let id = sent.messages[2].id.clone();
+    let file = chat_files(&fs).remove(0);
+    let mut synced: Value = serde_json::to_value(read_thread(&fs, &file)).unwrap();
+    let mut added = synced["messages"][0].clone();
+    (added["id"], added["text"]) = (json!("z-telefonu"), json!("z telefonu"));
+    synced["messages"].as_array_mut().unwrap().push(added);
+    write_thread(&fs, &file, &synced);
+
+    let left = record(&mut shell, json!({ "withdrawMessageId": id }));
+    assert_eq!(texts(&left), ["raz", "Odpowiedź", "z telefonu"]);
+    assert_eq!(texts(&read_thread(&fs, &file)), texts(&left));
+    // Only a message of the user's own is.
+    let answer = left.messages[1].id.clone();
+    let left = record(&mut shell, json!({ "withdrawMessageId": answer }));
+    assert_eq!(left.messages.len(), 3);
+}
+
 #[test]
 fn new_threads_and_messages_after_restart_never_collide() {
     use std::collections::HashSet;

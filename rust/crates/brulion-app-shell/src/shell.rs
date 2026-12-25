@@ -7438,6 +7438,16 @@ impl AppShell {
     /// are combined first ([`merge_thread`]) and the thread in memory becomes the result: a
     /// newer revision on disk is never overwritten with an older one.
     fn persist_agent_thread(&mut self, thread: &AgentThread) -> AgentThread {
+        self.persist_agent_thread_without(thread, None)
+    }
+
+    /// Writes `thread`; the message `withdrawn` goes from its file as well, where two revisions
+    /// together otherwise keep every message of both ([`merge_thread`]).
+    fn persist_agent_thread_without(
+        &mut self,
+        thread: &AgentThread,
+        withdrawn: Option<&str>,
+    ) -> AgentThread {
         let Some(open) = &self.open else {
             return thread.clone();
         };
@@ -7445,9 +7455,12 @@ impl AppShell {
         if !self.fs.create_dir_all(&dir) {
             return thread.clone();
         }
-        let Some((fname, on_disk)) = self.agent_thread_file(&dir, &thread.id) else {
+        let Some((fname, mut on_disk)) = self.agent_thread_file(&dir, &thread.id) else {
             return thread.clone();
         };
+        if let (Some(id), Some(on_disk)) = (withdrawn, &mut on_disk) {
+            on_disk.messages.retain(|m| m.id != id);
+        }
         let written = match on_disk {
             Some(on_disk) if on_disk != *thread => {
                 let base = self.agent_thread_files.get(&thread.id).map(|f| &f.base);
@@ -7984,6 +7997,14 @@ impl AppShell {
             }
         };
 
+        let withdrawn = params.withdraw_message_id.filter(|id| {
+            let messages = &self.agent_threads[pos].messages;
+            let message = messages.iter().find(|m| m.id == *id);
+            message.is_some_and(|m| m.role == AgentMessageRole::User)
+        });
+        if let Some(id) = &withdrawn {
+            self.agent_threads[pos].messages.retain(|m| m.id != *id);
+        }
         let user_text = params.user_message.filter(|s| !s.trim().is_empty());
         let has_assistant_payload = params
             .assistant_message
@@ -8059,7 +8080,7 @@ impl AppShell {
         thread.updated_at_ms = now_ms;
         thread.state = AgentThreadState::Idle;
         let snapshot = thread.clone();
-        let snapshot = self.persist_agent_thread(&snapshot);
+        let snapshot = self.persist_agent_thread_without(&snapshot, withdrawn.as_deref());
         AgentsSendResult { thread: snapshot }
     }
 

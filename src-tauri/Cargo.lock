@@ -418,6 +418,7 @@ dependencies = [
  "brulion-automation",
  "brulion-caldav",
  "brulion-chat",
+ "brulion-cli-serve",
  "brulion-clipper",
  "brulion-cloudimport",
  "brulion-codeai",
@@ -465,6 +466,7 @@ dependencies = [
  "crossbeam-channel",
  "futures-lite",
  "gtk",
+ "image",
  "jiff 1.1.0",
  "libc",
  "libloading",
@@ -728,6 +730,7 @@ dependencies = [
  "brulion-qurl",
  "brulion-tr",
  "brulion-util",
+ "image",
  "jiff 1.1.0",
 ]
 
@@ -996,6 +999,38 @@ dependencies = [
  "brulion-util",
  "jiff 1.1.0",
  "regex",
+]
+
+[[package]]
+name = "brulion-cli-serve"
+version = "0.54.0"
+dependencies = [
+ "brulion-acp",
+ "brulion-agentlimits",
+ "brulion-agentusage",
+ "brulion-ai",
+ "brulion-chat",
+ "brulion-crypto",
+ "brulion-dates",
+ "brulion-extensions",
+ "brulion-gitcli",
+ "brulion-host",
+ "brulion-index",
+ "brulion-ipc",
+ "brulion-markdown",
+ "brulion-notebook",
+ "brulion-qr",
+ "brulion-qsettings",
+ "brulion-qt",
+ "brulion-qtjson",
+ "brulion-qurl",
+ "brulion-sync",
+ "brulion-tailscale",
+ "brulion-tr",
+ "brulion-util",
+ "brulion-vault",
+ "brulion-webhook",
+ "jiff 1.1.0",
 ]
 
 [[package]]
@@ -3455,6 +3490,8 @@ dependencies = [
  "num-traits",
  "png",
  "tiff",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]

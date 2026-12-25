@@ -24,7 +24,8 @@ import type {
 } from './protocol';
 import { loadBrowserParity } from './browserClient';
 import { isTauriRuntime, TAURI_EVENT_CHANNEL } from './transports/tauri';
-import { isWasmRuntime } from './transports/wasm';
+import { getGlobalWasmBridge, isWasmRuntime } from './transports/wasm';
+import { bytesToBase64 } from './wasmVaultAssets';
 import {
   getWebNotificationPermission,
   requestWebNotificationPermission,
@@ -9282,6 +9283,21 @@ export interface AcpThreadSendResultDto {
   sessionInfo?: AcpSessionInfoDto;
   needsAcpSetup?: boolean;
   setupReason?: string;
+  /**
+   * The agent runs on a paired computer, which may not have the message yet: `acpMessageDelivery`
+   * tells what became of it.
+   */
+  deliveryId?: string;
+}
+
+/** What became of a message for an agent of a paired computer. */
+export interface AcpDeliveryDto {
+  /** It was not sent, and is in its thread no more: it belongs into its field again. */
+  givenBack: boolean;
+  /** Why, in the user's language; not `givenBack`: it was not sent, and its thread keeps it. */
+  reason?: string;
+  /** Of several messages given back, the one with the smaller number was written first. */
+  order: number;
 }
 
 export interface AcpThreadSendArgs {
@@ -9366,6 +9382,39 @@ function normalizeAcpThreadSendResult(
     ...(typeof res.setupReason === 'string' && res.setupReason.length > 0
       ? { setupReason: res.setupReason }
       : {}),
+    ...(typeof res.deliveryId === 'string' && res.deliveryId.length > 0
+      ? { deliveryId: res.deliveryId }
+      : {}),
+  };
+}
+
+/**
+ * Answers once it is known what became of the message `deliveryId`: the paired computer has it, or
+ * it is given back, and this window has it alone. Ask once, and at once: a message nobody asks
+ * about stays in its thread.
+ */
+export async function acpMessageDelivery(deliveryId: string): Promise<AcpDeliveryDto> {
+  let isTakenBack = false;
+  let delivery: Partial<AcpDeliveryDto> | null | undefined;
+  try {
+    delivery = await invoke<Partial<AcpDeliveryDto> | null | undefined>('acp_message_delivery', {
+      deliveryId,
+    });
+    // (A page that is gone by now takes nothing, and the thread keeps the message.)
+    if (delivery?.givenBack === true) {
+      isTakenBack = (await invoke<boolean>('acp_message_take_back', { deliveryId })) === true;
+    }
+  } catch (err) {
+    // (Its thread keeps a message nobody takes back.)
+    const reason = err instanceof Error ? err.message : String(err);
+    void diagLogEvent('app', 'warning', `a message's delivery is not known: ${reason}`);
+  }
+  return {
+    givenBack: isTakenBack,
+    ...(typeof delivery?.reason === 'string' && delivery.reason.length > 0
+      ? { reason: delivery.reason }
+      : {}),
+    order: typeof delivery?.order === 'number' ? delivery.order : 0,
   };
 }
 
@@ -9614,11 +9663,14 @@ export async function acpRemoteThreadRead(args: {
  * Sends, queues or steers a message in a remote thread, with the pictures attached to it. Pictures
  * the host refuses (no PNG, JPEG, WebP or GIF, or too large) fail with an error that starts with
  * `bad_pictures:`.
+ * `id`: the message's own; sent again under the same one it arrives once. An error is for the user,
+ * in their language.
  */
 export async function acpRemoteThreadSend(args: {
   deviceId: string;
   path: string;
   text: string;
+  id?: string;
   mode?: '' | 'queue' | 'steer';
   pictures?: RemotePictureInput[];
 }): Promise<RemoteActionResultDto> {
@@ -9629,6 +9681,7 @@ export async function acpRemoteThreadSend(args: {
     deviceId: args.deviceId,
     path: args.path,
     text: args.text,
+    ...(args.id ? { id: args.id } : {}),
     ...(args.mode ? { mode: args.mode } : {}),
     ...(args.pictures && args.pictures.length > 0 ? { pictures: args.pictures } : {}),
   });
@@ -9648,9 +9701,11 @@ export async function acpRemoteThreadPicture(args: {
   });
 }
 
+/** Starts a thread on another computer. `id` and its errors: as `acpRemoteThreadSend`'s. */
 export async function acpRemoteThreadStart(args: {
   deviceId: string;
   text: string;
+  id?: string;
   project?: string;
   partner?: string;
   worktree?: string;
@@ -9663,6 +9718,7 @@ export async function acpRemoteThreadStart(args: {
   return invoke<RemoteStartResultDto>('acp_remote_thread_start', {
     deviceId: args.deviceId,
     text: args.text,
+    ...(args.id ? { id: args.id } : {}),
     ...(args.project ? { project: args.project } : {}),
     ...(args.partner ? { partner: args.partner } : {}),
     ...(args.worktree ? { worktree: args.worktree } : {}),
@@ -11144,8 +11200,20 @@ export interface DocScanCornersDto {
 export interface DocScanProcessedPageDto {
   width: number;
   height: number;
-  pngDataUrl: string;
-  look: string;
+  jpegDataUrl: string;
+}
+
+/** What a person set for a scanned page; what is left out is as the photo is. */
+export interface DocScanPageOptions {
+  /** Shares of the photo: top left, top right, bottom right, bottom left. */
+  corners?: DocScanCornersDto['corners'];
+  look?: 'original' | 'color' | 'document' | 'bw';
+  /** Quarter turns clockwise. */
+  rotationSteps?: number;
+  brightness?: number;
+  contrast?: number;
+  /** The longest side of the result. */
+  maxSide?: number;
 }
 
 export interface PdfTextSpanDto {
@@ -11651,42 +11719,53 @@ export async function codeOpenInIde(params: {
   return invoke<CodeOpenIdeResultDto>('code_open_in_ide', params);
 }
 
-export async function docscanDetectCorners(
-  rgbaBase64: string,
-  width: number,
-  height: number,
-): Promise<DocScanCornersDto> {
-  if (!isTauriRuntime()) {
-    return {
-      detected: false,
-      corners: [
-        { x: 0.08, y: 0.08 },
-        { x: 0.92, y: 0.08 },
-        { x: 0.92, y: 0.92 },
-        { x: 0.08, y: 0.92 },
-      ],
-    };
-  }
-  return invoke<DocScanCornersDto>('docscan_detect_corners', { rgbaBase64, width, height });
+function dataUrlBytes(dataUrl: string): Uint8Array {
+  const binary = atob(dataUrl.slice(dataUrl.indexOf(',') + 1));
+  // (A loop: `Uint8Array.from` with a function takes thirty times as long, a quarter of a second.)
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+  return bytes;
 }
 
-export async function docscanProcessPage(params: {
-  rgbaBase64: string;
-  width: number;
-  height: number;
-  corners?: [NormalizedCornerDto, NormalizedCornerDto, NormalizedCornerDto, NormalizedCornerDto];
-  look?: string;
-  rotationSteps?: number;
-}): Promise<DocScanProcessedPageDto> {
-  if (!isTauriRuntime()) {
-    return {
-      width: params.width,
-      height: params.height,
-      pngDataUrl: '',
-      look: params.look ?? 'color',
-    };
+/** The corners of the page on an upright photo. The browser has the same Rust code for it. */
+export async function docscanDetectCorners(jpegDataUrl: string): Promise<DocScanCornersDto> {
+  if (isTauriRuntime()) {
+    return invoke<DocScanCornersDto>('docscan_detect_corners', { jpegDataUrl });
   }
-  return invoke<DocScanProcessedPageDto>('docscan_process_page', params);
+  const bridge = getGlobalWasmBridge();
+  if (bridge?.scanFindCorners) {
+    return JSON.parse(bridge.scanFindCorners(dataUrlBytes(jpegDataUrl))) as DocScanCornersDto;
+  }
+  return {
+    detected: false,
+    corners: [
+      { x: 0.06, y: 0.06 },
+      { x: 0.94, y: 0.06 },
+      { x: 0.94, y: 0.94 },
+      { x: 0.06, y: 0.94 },
+    ],
+  };
+}
+
+/** A scanned page: straightened, in its look, turned. The thumbnail and the PDF are both made here. */
+export async function docscanProcessPage(
+  jpegDataUrl: string,
+  options: DocScanPageOptions,
+): Promise<{ jpegDataUrl: string }> {
+  if (isTauriRuntime()) {
+    return invoke<DocScanProcessedPageDto>('docscan_process_page', { jpegDataUrl, options });
+  }
+  const bridge = getGlobalWasmBridge();
+  if (!bridge?.scanRenderPage) throw new Error(MEDIA_SEMANTIC_NATIVE_ONLY_MSG);
+  const page = bridge.scanRenderPage(dataUrlBytes(jpegDataUrl), JSON.stringify(options));
+  return { jpegDataUrl: `data:image/jpeg;base64,${bytesToBase64(page)}` };
+}
+
+/** The browser edition's PDF of the scanned pages, for a download. */
+export async function docscanPagesPdf(jpegDataUrls: string[]): Promise<Uint8Array<ArrayBuffer>> {
+  const bridge = getGlobalWasmBridge();
+  if (!bridge?.scanPagesPdf) throw new Error(MEDIA_SEMANTIC_NATIVE_ONLY_MSG);
+  return new Uint8Array(bridge.scanPagesPdf(jpegDataUrls.map(dataUrlBytes)));
 }
 
 export async function docscanSavePagesPdf(params: {
