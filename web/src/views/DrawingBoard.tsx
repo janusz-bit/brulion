@@ -990,7 +990,11 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
 
       <div className="ink-workspace">
         <DrawingStylePanel
-          style={style}
+          style={
+            selectedElements[0]
+              ? { ...style, opacity: selectedElements[0].opacity ?? 1 }
+              : style
+          }
           onStyleChange={handleStyleChange}
           stylus={stylus}
           onStylusChange={(patch) => setStylus((prev) => ({ ...prev, ...patch }))}

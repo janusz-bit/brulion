@@ -28,7 +28,11 @@ async function drag(app, canvas, from, to, taken = 0) {
   const top = g.y + taken;
   const height = Math.min(bottom(g), edge) - top;
   const at = ([x, y]) => ({ x: Math.round(g.x + g.width * x), y: Math.round(top + height * y) });
-  await app.control.call('drag', { from: at(from), to: at(to) });
+  const ends = { from: at(from), to: at(to) };
+  await app.control.call('drag', ends);
+  // On the canvas: the board may scroll, and the canvas with it.
+  const onCanvas = ({ x, y }) => ({ x: x - g.x, y: y - g.y });
+  return { from: onCanvas(ends.from), to: onCanvas(ends.to) };
 }
 
 async function openSketch(app) {
@@ -39,7 +43,7 @@ async function openSketch(app) {
 
 async function draw(app, canvas, tool, from, to, taken) {
   await app.click({ objectName: `drawing-tool-${tool}` });
-  await drag(app, canvas, from, to, taken);
+  return drag(app, canvas, from, to, taken);
 }
 
 const right = (g) => g.x + g.width;
@@ -145,18 +149,41 @@ const GAP = 8;
 const BAR = { objectName: 'drawing-selection-bar', visibleOnly: false };
 const overlap = (a, b) => a.x < right(b) && b.x < right(a) && a.y < bottom(b) && b.y < bottom(a);
 
+/** Around the middle of a shape, where a finger takes hold of it (24 px each way at the most). */
+function gripOf({ from, to }) {
+  const [width, height] = [to.x - from.x, to.y - from.y].map((size) => Math.min(24, Math.abs(size)));
+  const [x, y] = [(from.x + to.x - width) / 2, (from.y + to.y - height) / 2];
+  return { x, y, width, height };
+}
+
+/** How high the highest strip of `area` is that is free of all in `taken`. */
+function highestGap(area, taken) {
+  let free = area.y;
+  const gaps = [...taken]
+    .filter((other) => overlap(other, area))
+    .sort((a, b) => a.y - b.y)
+    .concat({ y: bottom(area), height: 0 })
+    .map((other) => {
+      const gap = other.y - free;
+      free = Math.max(free, bottom(other));
+      return gap;
+    });
+  return Math.max(...gaps);
+}
+
 /**
  * The bar of the selection is whole on its canvas and in the window, with nothing over or under it
- * (or a message under it, where there is no room for both).
+ * (or a message under it, where there is no room for both), and off the middle of the `shape`. (On a
+ * narrow phone it lies over the zoom or the tools where it would be over that middle otherwise.)
  */
-async function assertBarIsFree(app, stageName, label) {
+async function assertBarIsFree(app, stageName, shape, label) {
   await app.idle();
   const [stage] = await app.find({ objectName: stageName });
   const [bar] = await app.find(BAR);
   assert.ok(bar, `${label}: something is selected`);
   const g = bar.geometry;
   const s = stage.geometry;
-  const where = `${label}: ${JSON.stringify({ bar: g, stage: s })}`;
+  const where = `${label}: ${JSON.stringify({ bar: g, stage: s, shape })}`;
   assert.ok(g.x >= s.x && g.y >= s.y && right(g) <= right(s) && bottom(g) <= bottom(s), where);
   const { window, layoutHealth } = await app.state();
   assert.ok(right(g) <= window.width && bottom(g) <= window.height, `${where} ${JSON.stringify(window)}`);
@@ -175,20 +202,23 @@ async function assertBarIsFree(app, stageName, label) {
     const name = item.objectName || item.text;
     assert.equal(overlap(g, item.geometry), false, `${where}: clear of ${name} ${JSON.stringify(item.geometry)}`);
   };
-  controls.forEach(isClearOf);
+  const room = g.height + 2 * GAP;
+  // (With its handles, which stick out by 37 px on the drawing board.)
+  const isLarge = Math.abs(shape.to.y - shape.from.y) + 37 >= g.height + 2 * 48;
+  const held = gripOf(shape);
+  const grip = isLarge ? [] : [{ ...held, x: s.x + held.x, y: s.y + held.y }];
+  const areas = controls.map(({ geometry }) => geometry);
+  for (const middle of grip) assert.equal(overlap(g, middle), false, `${where}: off the shape's middle ${JSON.stringify([middle, areas])}`);
+  // (The bar leaves 48 px around the middle of a shape with its handles: one of them sticks out above.)
+  const kept = grip.map(({ y, height }) => ({ ...s, y: y + height / 2 - 36, height: 62 }));
+  const hasRoom = highestGap(s, [...areas, ...kept]) >= room;
+  if (hasRoom) controls.forEach(isClearOf);
+  // Over the zoom sooner than over the tools.
+  else if (highestGap(s, [areas[0], ...kept]) >= room) isClearOf(controls[0]);
   // A message as well, unless the canvas has no such place between them all, from its top to its end.
   const messages = await app.find({ type: 'status' });
-  const taken = [...controls, ...messages]
-    .map(({ geometry }) => geometry)
-    .filter((other) => overlap(other, s))
-    .sort((a, b) => a.y - b.y);
-  let free = s.y;
-  const gaps = [...taken, { y: bottom(s), height: 0 }].map((other) => {
-    const gap = other.y - free;
-    free = Math.max(free, bottom(other));
-    return gap;
-  });
-  if (s.width >= ROOMY || Math.max(...gaps) >= g.height + 2 * GAP) messages.forEach(isClearOf);
+  const taken = [...areas, ...kept, ...messages.map(({ geometry }) => geometry)];
+  if ((hasRoom && s.width >= ROOMY) || highestGap(s, taken) >= room) messages.forEach(isClearOf);
 }
 
 const BOARDS = {
@@ -246,15 +276,16 @@ for (const size of ['1200x800', '1028x749', '1024x656', '412x915', '360x800']) {
       const app = await session.restart(['--size', size]);
       await board.open(app);
       await app.waitFor({ type: 'status', gone: true });
+      let shape;
       for (const [place, [from, to, beside]] of Object.entries(PLACES)) {
         if (place !== 'on the left') await app.click({ text: 'Wyczyść', exact: true });
         const taken = await takenByTheTools(app, board.canvas);
-        await draw(app, board.canvas, 'rect', from, to, taken);
+        shape = await draw(app, board.canvas, 'rect', from, to, taken);
         await app.waitFor({ text: board.one, exact: true }, undefined, `${place}: a shape is drawn`);
         await app.click({ objectName: 'drawing-tool-select' });
         const middle = [(from[0] + to[0]) / 2, (from[1] + to[1]) / 2];
         await drag(app, board.canvas, beside, middle, taken);
-        await assertBarIsFree(app, board.canvas, place);
+        await assertBarIsFree(app, board.canvas, shape, place);
       }
       // And with a message on the canvas, or over it. (CI's Mac and Windows give a phone's window less
       // of a height: "Save" is then under the bottom bar, or has scrolled the canvas away.)
@@ -262,9 +293,63 @@ for (const size of ['1200x800', '1028x749', '1024x656', '412x915', '360x800']) {
       if (width > 412 || height >= Number(size.split('x')[1])) {
         await app.click({ objectName: board.save });
         await app.waitFor({ type: 'status', text: 'Zapisano rysunek' });
-        await assertBarIsFree(app, board.canvas, 'with a message');
+        await assertBarIsFree(app, board.canvas, shape, 'with a message');
       }
       await board.close(app);
     });
   }
+}
+
+for (const size of ['360x800', '393x851', '393x740']) {
+  test(`${size}: a shape in the middle of the drawing board is moved by its middle once it is selected`, async (t) => {
+    const app = await session.restart(['--size', size]);
+    // (CI's Mac and Windows give a phone's window less of a height: the canvas scrolls away.)
+    const { height } = (await app.state()).window;
+    if (height < Number(size.split('x')[1])) return t.skip(`the window is only ${height} px high`);
+    const { canvas, open } = BOARDS['the drawing board'];
+    await open(app);
+    await app.waitFor({ type: 'status', gone: true });
+    await app.click({ objectName: 'drawing-format-excalidraw' });
+    await app.click({ objectName: 'drawing-filename-input' });
+    await app.key('Ctrl+a');
+    await app.type(`${size}/Żółw.excalidraw`);
+    const inFile = async () => {
+      await app.click({ objectName: 'drawing-save-btn' });
+      await app.waitFor({ objectName: 'drawing-unsaved-badge', gone: true });
+      await app.waitFor({ type: 'status', gone: true });
+      const file = path.join(await app.vault(), size, 'Żółw.excalidraw');
+      return JSON.parse(fs.readFileSync(file, 'utf8')).elements[0];
+    };
+    // 120x80 px, in the middle of what the tools and the zoom leave free.
+    const geometry = async (objectName) => (await app.find({ objectName }))[0].geometry;
+    const middle = async () => {
+      await app.idle();
+      const stage = await geometry(canvas);
+      const free = [bottom(await geometry('drawing-tool-dock')), (await geometry('drawing-zoom-pill')).y];
+      return { x: Math.round(stage.x + stage.width / 2), y: Math.round((free[0] + free[1]) / 2) };
+    };
+    const move = (from, to) => app.control.call('drag', { from, to });
+    // The board lists what is saved, and its canvas is lower from then on.
+    await draw(app, canvas, 'rect', [0.4, 0.6], [0.6, 0.7]);
+    await inFile();
+    await app.click({ text: 'Wyczyść', exact: true });
+    // (The tools take the most rows while one selects.)
+    await app.click({ objectName: 'drawing-tool-select' });
+    const { x, y } = await middle();
+    await app.click({ objectName: 'drawing-tool-rect' });
+    await move({ x: x - 60, y: y - 40 }, { x: x + 60, y: y + 40 });
+    await app.click({ objectName: 'drawing-tool-select' });
+    assert.deepEqual(await middle(), { x, y }, 'the canvas is where it was');
+    await move({ x, y }, { x, y });
+    const [bar] = await app.find(BAR);
+    const where = JSON.stringify({ bar: bar?.geometry, middle: { x, y } });
+    assert.ok(bar, `it is selected: ${where}`);
+    await move({ x, y }, { x: x + 24, y });
+    const after = await inFile();
+    await app.click({ objectName: 'drawing-undo-btn' });
+    const before = await inFile();
+    assert.ok(before, `it was a drag, not a press on the bar: ${where}`);
+    const moved = ((after.x - before.x) * 120) / before.width;
+    assert.ok(Math.abs(moved - 24) < 1, `it moved ${moved} px, not 24: ${where}`);
+  });
 }

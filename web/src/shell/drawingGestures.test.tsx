@@ -305,6 +305,45 @@ describe.each(BOARDS)('A gesture on the %s', (which) => {
     expect(drawn()).toHaveLength(2);
   });
 
+  it('that selects with a tap presses no button after a press on the bar that came to nothing', async () => {
+    await open(which);
+    tool('rect');
+    drag([100, 100], [180, 140]);
+    tool('select');
+    const tap = () => {
+      pointer('pointerdown', [110, 110], PALM);
+      pointer('pointerup', [110, 110], PALM);
+    };
+    tap();
+    // (There is nothing to group: the press has no click.)
+    expect(screen.getByTestId('drawing-group-btn')).toBeDisabled();
+    pointer('pointerdown', [0, 0], PALM, screen.getByTestId('drawing-group-btn'));
+    tool('select');
+    tap();
+    fireEvent.click(screen.getByTestId('drawing-delete-selection-btn'), { detail: 1 });
+    expect(drawn()).toHaveLength(1);
+  });
+
+  it('with a slider begins at the opacity of what is selected', async () => {
+    await open(which);
+    tool('rect');
+    drag([100, 100], [180, 140]);
+    tool('select');
+    drag([110, 110], [110, 110]);
+    if (which === 'sketch') fireEvent.click(screen.getByTestId('drawing-style-panel-toggle'));
+    const slider = () => screen.getByTestId<HTMLInputElement>('drawing-opacity-slider');
+    const to = (value: string) => fireEvent.change(slider(), { target: { value } });
+    to('5');
+    // With nothing selected it is the next stroke's own.
+    drag([400, 400], [401, 401]);
+    to('100');
+    drag([110, 110], [110, 110]);
+    expect(slider().value).toBe('5');
+    to('100');
+    expect(drawn()[0]).toHaveAttribute('opacity', '1');
+    expect(slider().value).toBe('100');
+  });
+
   it.each([1, 30])('gives back what a palm did over %i px, when the system takes it back', async (far) => {
     await open(which);
     tool('rect');
@@ -549,6 +588,29 @@ describe('A gesture on the drawing board', () => {
     await settle();
     expect(useAppStore.getState().drawingBoardOpen).toBe(false);
     expect(unsavedDrafts()).toHaveLength(0);
+  });
+
+  it('at a handle of a text scales its letters with its box, as far as a file keeps them', async () => {
+    const text: Partial<DrawingElementDto> = { kind: 'text', text: 'Żółw', fontSize: 20, height: 25 };
+    await open('drawing board', [{ ...rect('a', 100), ...text }]);
+    tool('select');
+    drag([110, 110], [110, 110]);
+    const pull = (from: [number, number], to: [number, number], handle: string) => {
+      pointer('pointerdown', from, {}, screen.getByTestId(`drawing-handle-${handle}`));
+      pointer('pointermove', to);
+      pointer('pointerup', to);
+    };
+    const size = () => Number(drawn()[0]!.getAttribute('font-size'));
+    pull([184, 129], [184, 154], 'se');
+    expect(size()).toBeCloseTo(40, 5);
+    // Wider alone, they stay.
+    pull([184, 129], [284, 129], 'e');
+    expect(size()).toBeCloseTo(40, 5);
+    pull([284, 154], [284, 5000], 'se');
+    expect(size()).toBe(256);
+    // The box is as high as they are (320), so they come back with it.
+    pull([284, 424], [284, 129], 'se');
+    expect(size()).toBeCloseTo(20, 5);
   });
 
   it('at a handle keeps the selection, though a palm came down before it went anywhere', async () => {

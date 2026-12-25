@@ -77,7 +77,51 @@ describe('placeSelectionBar', () => {
     const selection = box(100, 300, 60, 40);
     const place = placeSelectionBar(bar, phone, over, selection)!;
     expect(over.controls.filter((other) => touches({ ...bar, ...place }, other))).toEqual([]);
-    expect(place).toEqual({ x: 29, y: 289 });
+    // (At the end of what is free that is farther from the shape: under the tools it lay over it.)
+    expect(place).toEqual({ x: 29, y: 343 });
+  });
+
+  it('leaves the middle of a shape to the finger: it covers the zoom sooner, and then the tools', () => {
+    // 360x800 and 393x851: the shape is in the middle of what the tools and the zoom leave free.
+    const sizes = [
+      { phone: box(21, 123, 318, 380), rows: 150, zoom: 439, bar: { width: 302, height: 88 } },
+      { phone: box(21, 123, 351, 400), rows: 150, zoom: 459, bar: { width: 302, height: 88 } },
+    ];
+    const messages = [[], [box(33, 350, 294, 90)]];
+    for (const [{ phone, rows, zoom, bar }, message] of sizes.flatMap((size) =>
+      messages.map((message) => [size, message] as const),
+    )) {
+      const tools = [box(29, 131, phone.width - 16, rows)];
+      const over = { tools, zoom: [box(33, zoom, 144, 52)], messages: message };
+      const free = [131 + rows, zoom];
+      const y = (free[0]! + free[1]!) / 2 - 40;
+      // (With its handles, as the drawing board gives it.)
+      const shape = box(120, y, 120, 80);
+      const place = placeSelectionBar(bar, phone, over, box(112, y - 29, 136, 117))!;
+      const grip = box(180 - 12, y + 40 - 12, 24, 24);
+      expect(touches({ ...bar, ...place }, grip)).toBe(false);
+      expect(tools.filter((other) => touches({ ...bar, ...place }, other))).toEqual([]);
+      expect(place.y + bar.height).toBeLessThanOrEqual(phone.y + phone.height);
+      expect(place.y).toBeGreaterThan(shape.y + 40);
+    }
+    // Four rows of tools, and the shape low: only over the tools is there room.
+    const phone = box(21, 123, 318, 380);
+    const low = { tools: [box(29, 131, 302, 200)], zoom: [box(33, 439, 144, 52)] };
+    const bar = { width: 302, height: 88 };
+    const place = placeSelectionBar(bar, phone, low, box(112, 361, 136, 80))!;
+    expect(place).toEqual({ x: 29, y: 265 });
+    // A narrow shape at the edge has room beside it, and a message is not covered with the zoom.
+    const wide = box(21, 123, 351, 400);
+    const free = { tools: [box(29, 131, 335, 150)], zoom: [box(33, 459, 144, 52)] };
+    expect(placeSelectionBar(bar, wide, free, box(25, 340, 24, 36))).toEqual({ x: 49, y: 289 });
+    const wideMessage = { ...free, messages: [box(57, 373, 290, 44)] };
+    expect(placeSelectionBar(bar, wide, wideMessage, box(203, 290, 136, 117))).toEqual({
+      x: 62,
+      y: 425,
+    });
+    // What the window lays over the canvas is never covered: rather the shape.
+    const under = { ...low, controls: [box(0, 120, 360, 215)] };
+    expect(placeSelectionBar(bar, phone, under, box(112, 361, 136, 80))).toEqual({ x: 29, y: 343 });
   });
 
   it('stands beside the zoom in a strip with no room above it', () => {
@@ -90,7 +134,7 @@ describe('placeSelectionBar', () => {
     const middle = { controls: [box(300, 45, 20, 140)], messages: [] };
     expect(placeSelectionBar({ width: 200, height: 40 }, strip, middle, box(280, 60, 90, 90))).toEqual({
       x: 328,
-      y: 48,
+      y: 142,
     });
   });
 

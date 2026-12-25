@@ -12,8 +12,14 @@ export interface Box {
 /** Between the bar and the selection, the edges and what lies over the canvas (`--brulion-space-2`). */
 const GAP = 8;
 
-/** What always lies over a canvas: the tools, the zoom and a pen's badges. */
-const CONTROLS = '.ink-dock:not(.ink-dock--inline), .ink-zoom, .ink-status';
+/** What a finger needs of a selection to take hold of it: this much around its middle. */
+const GRIP = 48;
+
+/** The tools over a canvas. */
+const TOOLS = '.ink-dock:not(.ink-dock--inline)';
+
+/** What else always lies over a canvas: the zoom and a pen's badges. */
+const ZOOM = '.ink-zoom, .ink-status';
 
 /** What the user opens over a canvas, on a phone over most of it: the style of the strokes. */
 const PANELS = '.ink-panel';
@@ -21,24 +27,39 @@ const PANELS = '.ink-panel';
 /** The navigation at the bottom of a phone, over the views and under a dialog. */
 const NAVIGATION = '.mobile-pill';
 
-const isApart = (a: Box, b: Box) =>
-  a.x >= b.x + b.width + GAP ||
-  b.x >= a.x + a.width + GAP ||
-  a.y >= b.y + b.height + GAP ||
-  b.y >= a.y + a.height + GAP;
+const isApart = (a: Box, b: Box, gap = GAP) =>
+  a.x >= b.x + b.width + gap ||
+  b.x >= a.x + a.width + gap ||
+  a.y >= b.y + b.height + gap ||
+  b.y >= a.y + a.height + gap;
+
+/** The middle of `selection`, which a finger drags it by. */
+function gripOf({ x, y, width, height }: Box): Box {
+  const [w, h] = [Math.min(width, GRIP), Math.min(height, GRIP)];
+  return { x: x + (width - w) / 2, y: y + (height - h) / 2, width: w, height: h };
+}
 
 /**
  * Where the bar of a selection stands: centred above `selection`, below it when there is no room,
  * always whole in the `area` of the canvas that is seen, and clear of the `controls` and `messages`
  * there, and of the open `panels`. With no room at either (a selection as large as the canvas) it
  * stands at the top, under the tools. When there is no such place, it may cover a message, which goes
- * in seconds, and then lie under a panel, which the user closes, but never at a control: `null` when
- * too little of the canvas is seen for that. (`selection` is `null` when its place is not known.)
+ * in seconds, and then lie under a panel, which the user closes, but not at a control: `null` when too
+ * little of the canvas is seen for that. Only where it would lie over the middle of a selection hardly
+ * higher than itself, which a finger could not move then, it covers the `zoom` instead, or else the
+ * `tools`: both are there again once nothing is selected. (`selection` is `null` when its place is
+ * not known.)
  */
 export function placeSelectionBar(
   { width, height }: { width: number; height: number },
   area: Box,
-  { controls, messages, panels = [] }: { controls: Box[]; messages: Box[]; panels?: Box[] },
+  {
+    tools = [],
+    zoom = [],
+    controls = [],
+    messages = [],
+    panels = [],
+  }: Partial<Record<'tools' | 'zoom' | 'controls' | 'messages' | 'panels', Box[]>>,
   selection: Box | null,
 ): { x: number; y: number } | null {
   const highest = area.y + GAP;
@@ -51,27 +72,52 @@ export function placeSelectionBar(
   const beside = selection
     ? [selection.y - GAP - height, selection.y + selection.height + GAP].map(Math.round)
     : [];
-  const clearOf = (taken: Box[]) => {
-    // From the top: the edge, then right under each thing that may be in the way.
+  // (Of a larger one enough is left beside the bar.)
+  const grip = selection && selection.height < height + 2 * GRIP ? gripOf(selection) : null;
+  const clearOf = (taken: Box[], keepsGrip = true) => {
+    // From the top: the edge, then right under each thing that may be in the way. From the bottom the
+    // same, right above each.
     const fromTheTop = [highest, ...taken.map((box) => box.y + box.height + GAP)]
       .map(Math.ceil)
       .sort((a, b) => a - b);
-    const ys = [...beside, ...fromTheTop].filter((y) => y >= highest && y <= lowest);
+    const fromTheBottom = [lowest, ...taken.map((box) => box.y - height - GAP)]
+      .map(Math.floor)
+      .sort((a, b) => b - a);
+    const ys = [...beside, ...fromTheTop, ...fromTheBottom].filter((y) => y >= highest && y <= lowest);
     // Beside the thing in the way (the zoom, in a low strip) only where the middle has no place.
-    const aside = taken
-      .flatMap((box) => [Math.ceil(box.x + box.width + GAP), Math.floor(box.x - width - GAP)])
+    const aside = [
+      ...taken.flatMap((box) => [box.x + box.width + GAP, box.x - width - GAP]),
+      ...(keepsGrip && grip ? [grip.x + grip.width, grip.x - width] : []),
+    ]
+      .map((x) => (x > centred ? Math.ceil(x) : Math.floor(x)))
       .filter((x) => x >= leftmost && x <= rightmost)
       .sort((a, b) => Math.abs(a - centred) - Math.abs(b - centred));
     for (const x of [centred, ...aside]) {
-      const y = ys.find((y) => taken.every((box) => isApart({ x, y, width, height }, box)));
+      const y = ys.find((y) => {
+        const bar = { x, y, width, height };
+        if (keepsGrip && grip && !isApart(bar, grip, 0)) return false;
+        return taken.every((box) => isApart(bar, box));
+      });
       if (y !== undefined) return { x, y };
     }
     return null;
   };
+  const fixed = [...tools, ...zoom, ...controls];
+  const place =
+    clearOf([...fixed, ...panels, ...messages]) ??
+    clearOf([...fixed, ...panels]) ??
+    clearOf(fixed);
+  if (place) return place;
+  const overGrip =
+    clearOf([...fixed, ...panels, ...messages], false) ??
+    clearOf([...fixed, ...panels], false) ??
+    clearOf(fixed, false);
   return (
-    clearOf([...controls, ...panels, ...messages]) ??
-    clearOf([...controls, ...panels]) ??
-    clearOf(controls)
+    overGrip &&
+    (clearOf([...tools, ...controls, ...panels, ...messages]) ??
+      clearOf([...tools, ...controls]) ??
+      clearOf(controls) ??
+      overGrip)
   );
 }
 
@@ -130,8 +176,9 @@ export function useSelectionBarPlace(
       bar.getBoundingClientRect(),
       seenPart(stage),
       {
+        tools: boxesOf(stage.querySelectorAll(TOOLS)),
+        zoom: boxesOf(stage.querySelectorAll(ZOOM)),
         controls: boxesOf([
-          ...stage.querySelectorAll(CONTROLS),
           ...messages.filter((message) => !stage.contains(message)),
           ...(stage.closest('.b-modal') ? [] : document.querySelectorAll(NAVIGATION)),
         ]),

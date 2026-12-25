@@ -322,12 +322,23 @@ function scaleElementInBounds(
       svgPath: undefined,
     };
   }
+  let height = Math.max(4, el.height * sy);
+  let { fontSize } = el;
+  if (el.kind === 'text' && fontSize) {
+    // As small and as large as a file keeps letters, and their box with them.
+    const least = Math.min(6, fontSize);
+    const most = Math.max(256, fontSize);
+    const letters = Math.min(most, Math.max(least, fontSize * sy));
+    height = (el.height * letters) / fontSize;
+    fontSize = letters;
+  }
   return {
     ...el,
     x: mapX(el.x),
     y: mapY(el.y),
     width: Math.max(4, el.width * sx),
-    height: Math.max(4, el.height * sy),
+    height,
+    fontSize,
     svgPath: undefined,
   };
 }
@@ -2236,7 +2247,11 @@ export function DrawingBoardModal() {
 
         <div className="ink-workspace">
           <DrawingStylePanel
-            style={style}
+            style={
+              selectedElements[0]
+                ? { ...style, opacity: selectedElements[0].opacity ?? 1 }
+                : style
+            }
             onStyleChange={handleStyleChange}
             stylus={stylus}
             onStylusChange={(patch) => setStylus((prev) => ({ ...prev, ...patch }))}

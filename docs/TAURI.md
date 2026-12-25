@@ -1581,8 +1581,10 @@ Each file starts the app with a new profile and notebook and stops it at its end
   there again after another view, is named in the question before a quit, and is as opaque in its file
   as it was drawn; the bar of a selection on the sketch board and on the drawing board, in windows of
   five sizes: whole on the canvas and in the window, clear of the tools, the zoom and a message (at
-  360 px, and in a canvas narrowed by a scrollbar, it may cover the message, its buttons on top), with a selection at each edge and with one as
-  large as the canvas.
+  360 px, and in a canvas narrowed by a scrollbar, it may cover the message, its buttons on top; where it
+  would lie over the middle of the shape, the zoom, or else the tools), with a selection at each edge
+  and with one as large as the canvas; and a shape in the middle of a phone's board, selected, is moved
+  by its middle.
 - `strokes-under-the-pointer.test.mjs` — in windows of four sizes a shape and a stroke on the drawing
   board are where the pointer drew them, a handle is taken at the corner the pointer left (Linux, the
   X display's pointer), and the file has them in the proportions of the pointer's way; a sketch of the
