@@ -101,11 +101,9 @@ test('a notebook with a PIN shows its board and its pictures after the unlock', 
 
   const x11 = await X11Client.connect(process.env.DISPLAY);
   try {
-    // The window is in the middle of the display, and the field in the middle of the window. (It is
-    // clicked: a notebook that opens locked from the switcher does not have the focus in it.)
+    // (Without a click: the PIN has the keyboard. The keys go to the window under the pointer.)
     await until(async () => {
-      await x11.warpPointer(Math.round(x11.width / 2), Math.round(x11.height / 2) + 46);
-      await x11.click();
+      await x11.warpPointer(Math.round(x11.width / 2), 20);
       await x11.pressKeys('Control+a', '4', '8', '2', '9', 'Enter');
       // (The check of a PIN is slow in a debug build.)
       return until(async () => !(await app.state()).locked, 'the lock screen goes', 12_000);
