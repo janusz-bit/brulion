@@ -2631,8 +2631,8 @@ Codex 2.8 and OpenCode 1.19 (the opt-in test `tst_shell_agents realAgent`,
   <app data>/agent-share/projects.json`, written again whenever the projects change: the phone's
   threads of them run here, docs/CODE.md "Threads on the phone") while the app runs (`ServerProcess`,
   `src/app/shell/serverprocess.h`: started again after a crash with waits of 2 s … 1 min, a refusal
-  left as it is, stopped with its standard input — `--stop-on-eof` — when it is turned off, the
-  notebook changes, or the app quits; every line of its log in the event log). The
+  left as it is, stopped with its standard input — `--stop-on-eof` — when it is turned off or
+  the app quits; it goes on serving the notebook it was started for while another one is open; every line of its log in the event log). The
   switch's line says what it does: "On at http://nixos.tail1ea20e.ts.net:8790 · your devices in the
   tailnet pair by themselves", "On at http://192.168.1.10:8790 · not encrypted on your network",
   "Starting…", "Add an agent of this computer first.", "Open a notebook of yours: the open one is

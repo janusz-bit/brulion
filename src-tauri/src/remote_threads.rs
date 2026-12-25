@@ -328,8 +328,10 @@ struct AcpThreadLink {
     user_messages: HashMap<String, String>,
     /// The session's failure is written into the thread.
     failure_noted: bool,
-    /// A [`spawn_acp_thread_mirror`] thread follows the session.
+    /// A [`ensure_acp_thread_mirror`] thread follows the session.
     watched: bool,
+    /// The session goes on: its follower does not end with what it saw before.
+    watch_on: bool,
     /// The `notes_access` policy requested when this session was spawned/linked by the orchestrator.
     requested_notes_access: Option<bool>,
     /// The last ACP protocol session ID (`acp_session_id`) persisted onto the saved thread.
@@ -462,6 +464,7 @@ fn register_acp_thread_link_with_notes<R: Runtime>(
         user_messages: HashMap::new(),
         failure_noted: false,
         watched: false,
+        watch_on: false,
         requested_notes_access,
         mirrored_acp_session_id: None,
         wake_parent: None,
@@ -936,6 +939,48 @@ fn record_turn<R: Runtime>(app: &AppHandle<R>, params: Value) -> Result<Value, (
     Ok(recorded)
 }
 
+/// What became of a turn for a thread that is there already ([`record_turn_in`]).
+enum Recorded {
+    Written(Value),
+    /// The thread is not there any more: nothing makes it anew.
+    Gone,
+    /// Another notebook is open, the app is locked, or it could not be saved.
+    NotNow,
+}
+
+/// As [`record_turn`], into the thread `threadId` of the notebook `vault` and no other: whether that
+/// one is open, and has the thread, is asked in one go with the writing.
+fn record_turn_in<R: Runtime>(app: &AppHandle<R>, vault: Option<&str>, params: Value) -> Recorded {
+    let (recorded, events) = {
+        let state = app.state::<Mutex<AppBackend>>();
+        let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
+        if backend.active_vault_path() != vault {
+            return Recorded::NotNow;
+        }
+        let Ok(list) = backend.dispatch("agents.list", json!({})) else {
+            return Recorded::NotNow;
+        };
+        let is_there = list["threads"]
+            .as_array()
+            .is_some_and(|threads| threads.iter().any(|t| t["id"] == params["threadId"]));
+        if !is_there {
+            return Recorded::Gone;
+        }
+        let Ok(recorded) = backend.dispatch("agents.recordTurn", params) else {
+            return Recorded::NotNow;
+        };
+        (recorded, backend.drain_events())
+    };
+    for event in events {
+        let _ = app.emit(SHELL_EVENT, event);
+    }
+    if let Some(thread) = recorded.get("thread") {
+        notify_thread_changed(app, thread);
+    }
+    bump_chat_live_revision();
+    Recorded::Written(recorded)
+}
+
 /// The messages of `session` its thread lacks, in their order: whole ones only — an answer still
 /// being written, and everything after it, waits for its end.
 fn messages_to_mirror<'a>(
@@ -1048,14 +1093,17 @@ fn mirror_acp_session<R: Runtime>(app: &AppHandle<R>, session_id: &str) -> AcpMi
         if needs_acp_sid_sync
             && let Some(ref real_acp_sid) = live_acp_session_id
             && saved_thread.acp_session_id.as_deref() != Some(real_acp_sid.as_str())
-            && record_turn(
-                app,
-                json!({
-                    "threadId": link.thread_id,
-                    "acpSessionId": real_acp_sid,
-                }),
+            && !matches!(
+                record_turn_in(
+                    app,
+                    link.vault.as_deref(),
+                    json!({
+                        "threadId": link.thread_id,
+                        "acpSessionId": real_acp_sid,
+                    }),
+                ),
+                Recorded::Written(_)
             )
-            .is_err()
         {
             return AcpMirror::Pending;
         }
@@ -1068,7 +1116,8 @@ fn mirror_acp_session<R: Runtime>(app: &AppHandle<R>, session_id: &str) -> AcpMi
     }
     for message in pending {
         if let Some(params) = message_turn(&link.thread_id, message) {
-            let Ok(recorded) = record_turn(app, params) else {
+            let vault = link.vault.as_deref();
+            let Recorded::Written(recorded) = record_turn_in(app, vault, params) else {
                 return AcpMirror::Pending;
             };
             if message.role == "user"
@@ -1086,15 +1135,12 @@ fn mirror_acp_session<R: Runtime>(app: &AppHandle<R>, session_id: &str) -> AcpMi
         }
     }
     if let Some(failure) = failure {
-        if record_turn(
-            app,
-            json!({
-                "threadId": link.thread_id,
-                "assistantMessage": failed_ai_reply_text(failure),
-            }),
-        )
-        .is_err()
-        {
+        let params = json!({
+            "threadId": link.thread_id,
+            "assistantMessage": failed_ai_reply_text(failure),
+        });
+        let recorded = record_turn_in(app, link.vault.as_deref(), params);
+        if !matches!(recorded, Recorded::Written(_)) {
             return AcpMirror::Pending;
         }
         let mut guard = links.links.lock().unwrap_or_else(|e| e.into_inner());
@@ -1234,18 +1280,12 @@ fn write_owed<R: Runtime>(app: &AppHandle<R>, links: &AcpThreadLinks) -> bool {
         let at = owed.iter().position(|turn| turn.vault == vault)?;
         Some((at, owed[at].clone()))
     };
-    if first().is_some() {
-        // (Locked, or its threads cannot be read.)
-        let Some(threads) = read_saved_threads(app) else {
-            return false;
-        };
-        while let Some((at, turn)) = first() {
-            // (A thread deleted meanwhile stays deleted.)
-            if threads.iter().any(|t| t.id == turn.thread_id) {
-                let is_from_user = turn.params.get("userMessage").is_some();
-                let Ok(recorded) = record_turn(app, turn.params) else {
-                    return false;
-                };
+    while let Some((at, turn)) = first() {
+        let is_from_user = turn.params.get("userMessage").is_some();
+        match record_turn_in(app, turn.vault.as_deref(), turn.params) {
+            Recorded::NotNow => return false,
+            Recorded::Gone => {}
+            Recorded::Written(recorded) => {
                 if is_from_user
                     && let Some(message_id) = turn.message_id
                     && let Some(id) = recorded_message_id(&recorded)
@@ -1257,9 +1297,9 @@ fn write_owed<R: Runtime>(app: &AppHandle<R>, links: &AcpThreadLinks) -> bool {
                     }
                 }
             }
-            let mut owed = links.owed.lock().unwrap_or_else(|e| e.into_inner());
-            owed.remove(at);
         }
+        let mut owed = links.owed.lock().unwrap_or_else(|e| e.into_inner());
+        owed.remove(at);
     }
     let owed = links.owed.lock().unwrap_or_else(|e| e.into_inner());
     owed.is_empty()
@@ -1353,7 +1393,8 @@ pub(crate) fn take_message_out<R: Runtime>(app: &AppHandle<R>, offer: &Offer) ->
     threads.iter().any(|t| t.id == link.thread_id)
         && written.is_none_or(|id| {
             let params = json!({ "threadId": link.thread_id, "withdrawMessageId": id });
-            record_turn(app, params).is_ok()
+            let recorded = record_turn_in(app, link.vault.as_deref(), params);
+            matches!(recorded, Recorded::Written(_))
         })
 }
 
@@ -1388,7 +1429,12 @@ pub(crate) fn tell_why_unsent<R: Runtime>(app: &AppHandle<R>, offer: &Offer) {
             .messages
             .last()
             .is_some_and(|m| m.role == AgentMessageRole::Assistant && m.text == reason);
-        if is_told || record_turn(app, params.clone()).is_ok() {
+        if is_told
+            || !matches!(
+                record_turn_in(app, link.vault.as_deref(), params.clone()),
+                Recorded::NotNow
+            )
+        {
             return;
         }
     }
@@ -1409,10 +1455,28 @@ pub(crate) fn tell_why_unsent<R: Runtime>(app: &AppHandle<R>, offer: &Offer) {
     follow_owed(app);
 }
 
+/// Lets the held line of the session go. A turn that failed before is told of already: the next one
+/// may fail for a reason of its own, and is followed anew.
+pub(crate) fn resume_acp_queue<R: Runtime>(
+    app: &AppHandle<R>,
+    session_id: &str,
+) -> Result<bool, String> {
+    // (The next turn wipes the reason why the one before failed.)
+    mirror_acp_session(app, session_id);
+    let is_resumed = app
+        .state::<AcpAgentsRuntime>()
+        .session_resume_queue(session_id)?;
+    if is_resumed {
+        reset_acp_link_failure(app, session_id);
+        ensure_acp_thread_mirror(app, session_id);
+    }
+    Ok(is_resumed)
+}
+
 /// Follows the ACP session `session_id` on a thread of its own — unless one does already —
 /// writing its messages into its thread of the Agents view ([`mirror_acp_session`]) whenever
 /// the conversations change (`chat_live_revision`), until the session ends.
-pub(crate) fn ensure_acp_thread_mirror<R: Runtime>(app: &AppHandle<R>, session_id: &str) {
+fn ensure_acp_thread_mirror<R: Runtime>(app: &AppHandle<R>, session_id: &str) {
     {
         let links = acp_thread_links(app);
         let mut guard = links.links.lock().unwrap_or_else(|e| e.into_inner());
@@ -1420,6 +1484,7 @@ pub(crate) fn ensure_acp_thread_mirror<R: Runtime>(app: &AppHandle<R>, session_i
             return;
         };
         if link.watched {
+            link.watch_on = true;
             return;
         }
         link.watched = true;
@@ -1434,15 +1499,19 @@ pub(crate) fn ensure_acp_thread_mirror<R: Runtime>(app: &AppHandle<R>, session_i
                 match mirror_acp_session(&app, &session_id) {
                     AcpMirror::UpToDate => seen = Some(revision),
                     AcpMirror::Pending => std::thread::sleep(ACP_THREAD_MIRROR_RETRY),
-                    AcpMirror::Ended => break,
+                    AcpMirror::Ended => {
+                        let links = acp_thread_links(&app);
+                        let mut guard = links.links.lock().unwrap_or_else(|e| e.into_inner());
+                        let link = guard.iter_mut().rev().find(|l| l.session_id == session_id);
+                        let Some(link) = link else { return };
+                        if !std::mem::take(&mut link.watch_on) {
+                            link.watched = false;
+                            return;
+                        }
+                    }
                 }
             }
             std::thread::sleep(ACP_THREAD_MIRROR_POLL);
-        }
-        let links = acp_thread_links(&app);
-        let mut guard = links.links.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(link) = guard.iter_mut().rev().find(|l| l.session_id == session_id) {
-            link.watched = false;
         }
     });
 }
@@ -4133,13 +4202,10 @@ pub(crate) fn host_chat_resume<R: Runtime>(
             )
         })?;
 
-    if let Some(session) = resolve_live_acp_session_for_chat_ref(app, raw_path)
-        && let Some(acp) = app.try_state::<AcpAgentsRuntime>()
-    {
+    if let Some(session) = resolve_live_acp_session_for_chat_ref(app, raw_path) {
         let sid = session.session_id;
-        let resumed = acp
-            .session_resume_queue(&sid)
-            .map_err(|e| (control_error::FAILED.to_owned(), e))?;
+        let resumed =
+            resume_acp_queue(app, &sid).map_err(|e| (control_error::FAILED.to_owned(), e))?;
         if !resumed {
             return Err((
                 "not_held".to_owned(),
@@ -15653,6 +15719,27 @@ for line in sys.stdin:
             "Czekam — jaźń",
             "Błąd dostawcy AI: ACP agent closed its standard output",
         ]);
+    }
+
+    /// What is written for a thread goes into its own notebook, and makes none anew.
+    #[test]
+    fn a_turn_is_recorded_in_the_notebook_of_its_thread_alone() {
+        let stage = HalfAnswerStage::new();
+        let vault = read_active_vault_path_from_backend(&stage.handle);
+        let record = |thread_id: &str| {
+            let params = json!({ "threadId": thread_id, "userMessage": "Zażółć" });
+            record_turn_in(&stage.handle, vault.as_deref(), params)
+        };
+        assert!(matches!(record(&stage.thread_id), Recorded::Written(_)));
+        assert!(matches!(record("usunięty"), Recorded::Gone));
+        assert_eq!(load_saved_threads(&stage.handle).len(), 1);
+        stage.open("inny");
+        assert!(matches!(record(&stage.thread_id), Recorded::NotNow));
+        assert!(load_saved_threads(&stage.handle).is_empty());
+        stage.open("notatnik");
+        stage.rpc("lock.configure", json!({ "newPassphrase": "4829" }));
+        stage.rpc("lock.lock", json!({}));
+        assert!(matches!(record(&stage.thread_id), Recorded::NotNow));
     }
 
     /// A turn failed: its session stays, with what waits for it, and is followed again.

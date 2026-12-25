@@ -432,7 +432,12 @@ impl AgentProcess for ScriptedAgent {
                 } else if text.starts_with("zawiedź") {
                     self.write(&session, "Połowa");
                     if let Some((id, _)) = self.open_prompt.take() {
-                        let error = json!({"code": -32603, "message": "Limit"});
+                        let words = if text.ends_with("klucz") {
+                            TOKEN
+                        } else {
+                            "Limit"
+                        };
+                        let error = json!({"code": -32603, "message": words});
                         self.say(json!({"id": id, "error": error}));
                     }
                 } else if text.starts_with("zapytaj") {
@@ -750,8 +755,6 @@ fn a_computer_started_again_goes_on_with_the_session() {
     assert_eq!(computer.heard("session/load")[0]["sessionId"], "sesja-1");
 }
 
-/// The words for `failure` in English, Polish and German. (Other tests change the process's
-/// language, which the session's thread speaks.)
 fn target() -> RemoteAgentTarget {
     RemoteAgentTarget {
         base_url: String::new(),
@@ -762,6 +765,8 @@ fn target() -> RemoteAgentTarget {
     }
 }
 
+/// The words for `failure` in English, Polish and German. (Other tests change the process's
+/// language, which the session's thread speaks.)
 fn in_every_language(failure: &LinkFailure) -> [String; 3] {
     let _isolated = brulion_tr::isolate_thread();
     let target = target();

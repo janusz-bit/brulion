@@ -35,16 +35,43 @@ async function freePort() {
   return port;
 }
 
+const configFolder = () =>
+  process.platform === 'darwin'
+    ? path.join(profile.home, 'Library', 'Application Support', IDENTIFIER)
+    : path.join(profile.home, '.config', IDENTIFIER);
+
+const agentsFile = () => path.join(configFolder(), 'agent-share', 'agents.json');
+
+const isFree = (port) =>
+  new Promise((resolve) => {
+    const socket = net.connect(port, '127.0.0.1');
+    socket.once('connect', () => {
+      socket.destroy();
+      resolve(false);
+    });
+    socket.once('error', () => resolve(true));
+  });
+
+async function startSharing(port) {
+  await app.control.call('navigate', { route: 'agents' });
+  await app.waitFor({ objectName: 'agents-view' });
+  await app.click({ objectName: 'agents-manage-devices-btn' });
+  await app.waitFor({ objectName: 'acp-share-toggle' });
+  await app.click({ objectName: 'acp-share-toggle' });
+  await until(async () => {
+    const [button] = await app.find({ objectName: 'acp-share-pair-generate' });
+    return button?.enabled;
+  }, 'sharing has started');
+  await until(async () => !(await isFree(port)), 'the server listens');
+}
+
 test('an agent the user added is shared, and answers a paired device', { skip }, async () => {
   profile = new Profile();
   const bin = path.join(profile.base, 'bin');
   fs.mkdirSync(bin);
   fs.symlinkSync(cli, path.join(bin, 'brulion-cli'));
   profile.extraEnv = { PATH: `${bin}${path.delimiter}${process.env.PATH}` };
-  const config =
-    process.platform === 'darwin'
-      ? path.join(profile.home, 'Library', 'Application Support', IDENTIFIER)
-      : path.join(profile.home, '.config', IDENTIFIER);
+  const config = configFolder();
   const port = await freePort();
   const heard = path.join(profile.base, 'słyszane tu.jsonl');
   fs.mkdirSync(config, { recursive: true });
@@ -59,13 +86,7 @@ test('an agent the user added is shared, and answers a paired device', { skip },
   );
   app = await App.start(profile);
   await app.finishSetup();
-  await app.control.call('navigate', { route: 'agents' });
-  await app.click({ objectName: 'agents-manage-devices-btn' });
-  await app.click({ objectName: 'acp-share-toggle' });
-  await until(async () => {
-    const [button] = await app.find({ objectName: 'acp-share-pair-generate' });
-    return button?.enabled;
-  }, 'sharing has started');
+  await startSharing(port);
   await app.click({ objectName: 'acp-share-pair-generate' });
   await app.waitFor({ objectName: 'acp-share-pair-code' });
   const [{ text: code }] = await app.find({ objectName: 'acp-share-pair-code' });
@@ -108,4 +129,18 @@ test('an agent the user added is shared, and answers a paired device', { skip },
   const { messages } = await ask('GET', `streams/${opened.stream}/receive?after=0&wait=20`);
   assert.equal(messages[0]?.message.result.agentInfo.name, 'Próbny');
   assert.match(fs.readFileSync(heard, 'utf8'), /initialize/);
+
+  // The app quits, and later it is killed: nobody serves the user's agents without it.
+  const listed = agentsFile();
+  assert.ok(fs.existsSync(listed), listed);
+  await app.stop();
+  await until(() => isFree(port), 'the server is gone with the app', 5_000);
+  assert.ok(!fs.existsSync(listed), 'the commands are gone with it');
+  app = await App.start(profile);
+  await startSharing(port);
+  await app.kill();
+  await until(() => isFree(port), 'the server is gone with the killed app', 5_000);
+  // … and it can be turned on again.
+  app = await App.start(profile);
+  await startSharing(port);
 });

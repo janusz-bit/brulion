@@ -70,6 +70,11 @@ export function ChatSidePane({ compact = false }: { compact?: boolean }) {
   const [paneWidth, setPaneWidth] = useState(380);
   const [dragging, setDragging] = useState(false);
   const [paneThreadId, setPaneThreadId] = useState<string | null>(null);
+  /** The conversation on the screen, for a send that ends when it may be another one. */
+  const shownThreadRef = useRef(paneThreadId);
+  useEffect(() => {
+    shownThreadRef.current = paneThreadId;
+  }, [paneThreadId]);
   const [draft, setDraft] = useState('');
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
@@ -190,15 +195,21 @@ export function ChatSidePane({ compact = false }: { compact?: boolean }) {
           },
         });
       } catch (err) {
-        // (What was not sent stands before what was typed since; of a pane closed meanwhile, in the
+        // (What was not sent stands before what was typed since; of a pane closed meanwhile, or that
+        // shows another conversation, in the
         // field of the thread in Agents.)
         const before = (now: string) => [sent, now].filter((part) => part.trim()).join('\n\n');
-        if (mountedRef.current && useAppStore.getState().vaultPath === vaultPath) setDraft(before);
+        const isShown = mountedRef.current && shownThreadRef.current === paneThreadId;
+        if (isShown && useAppStore.getState().vaultPath === vaultPath) setDraft(before);
         else {
           const place: PromptPlace = threadId
             ? { of: 'thread', vaultPath, threadId }
             : { of: 'start', vaultPath, project: '' };
-          updatePromptDraft(place, (now) => ({ text: before(now.text) }));
+          const thread = useAppStore.getState().agentThreads.find((th) => th.id === threadId);
+          updatePromptDraft(place, (now) => ({
+            text: before(now.text),
+            name: thread?.title ?? now.name,
+          }));
         }
         pushToast({
           id: `chat-pane-send-err-${Date.now()}`,
@@ -210,7 +221,7 @@ export function ChatSidePane({ compact = false }: { compact?: boolean }) {
         settle();
       }
       const latestId = useAppStore.getState().activeThreadId;
-      if (latestId) setPaneThreadId(latestId);
+      if (latestId && shownThreadRef.current === paneThreadId) setPaneThreadId(latestId);
     },
     [isStreamingThis, draft, sendAgentMessage, paneThreadId, contextLabel, pushToast],
   );

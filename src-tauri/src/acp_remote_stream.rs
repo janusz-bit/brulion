@@ -63,8 +63,11 @@ impl RemoteAgentTarget {
         let line = detail.lines().find(|line| !line.trim().is_empty())?;
         let base = self.base_url.trim().trim_end_matches('/');
         let url = reqwest::Url::parse(base).ok();
+        // (A short name alone is a word like any other, and often what the user calls it.)
         let host = url.as_ref().and_then(|url| url.host_str());
-        public_words(line, &[self.token.trim(), base, host.unwrap_or_default()])
+        let host = host.unwrap_or_default().trim_matches(['[', ']']);
+        let authority = url.as_ref().map_or("", |url| url.authority());
+        public_words(line, &[self.token.trim(), base, authority, host])
     }
 }
 
@@ -400,6 +403,12 @@ impl RemoteLink {
             code: String::new(),
         };
         refused.text(&self.target)
+    }
+
+    /// The error the agent answers a message with, as the user is told.
+    pub(crate) fn error_text(&self, detail: &str) -> String {
+        let words = self.target.public_line(detail);
+        words.unwrap_or_else(|| LinkFailure::AnswerLost.text(&self.target))
     }
 
     /// The computer does not have the message yet.

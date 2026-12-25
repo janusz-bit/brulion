@@ -26,6 +26,14 @@ impl Phone {
         self.take_back(sent)
     }
 
+    /// The answer being written begins with `words`.
+    fn waits_for_words(&self, session: &str, words: &str) {
+        until("the answer has begun", || {
+            let messages = self.poll(session).map(|poll| poll.messages);
+            messages.is_some_and(|m| m.last().is_some_and(|m| m.text == words))
+        });
+    }
+
     /// The thread has `texts`, and says at the end that `why` is the reason.
     fn waits_for_reason(&self, thread: &str, texts: &[&str], why: &LinkFailure) {
         until("the thread says why", || {
@@ -56,8 +64,10 @@ fn what_waited_goes_back_while_another_notebook_is_open() {
     let phone = Phone::paired_with(&computer, PATIENCE.as_millis() as u64);
     phone.open_notebook("notatnik");
     let thread = with_an_answer(&phone);
-    phone.assert_taken(&phone.write(Some(&thread), "czekaj", "").unwrap());
+    let working = phone.write(Some(&thread), "czekaj", "").unwrap();
+    phone.assert_taken(&working);
     phone.wait_for_thread(&thread, &["pierwsza", "Odpowiedź: pierwsza", "czekaj"]);
+    phone.waits_for_words(&working.session_id.unwrap(), "Zaczynam…");
     let waiting = phone.write(Some(&thread), "żółw", "queue").unwrap();
     phone.open_notebook("inny");
     computer.restart();
@@ -192,6 +202,10 @@ fn a_message_stopped_while_its_confirmation_is_slow_stays() {
     phone.assert_taken(&sent);
     let texts = ["pierwsza", "Odpowiedź: pierwsza", "czekaj — raz"];
     phone.waits_for_reason(&thread, &texts, &LinkFailure::Doubtful);
+    // The agent there is told to stop all the same.
+    until("the agent was told to stop", || {
+        computer.heard("session/cancel").len() == 1
+    });
 }
 
 /// The agent there ended while the phone was away: the next message starts it again.
@@ -281,9 +295,78 @@ fn waiting_messages_without_a_window_share_the_reason() {
     phone.waits_for_reason(&thread, &texts, &ended());
 }
 
+/// Written while the turn before is still being stopped, and stopped itself: it was in no stream yet.
+#[test]
+fn a_message_without_a_window_stopped_before_it_was_written_has_the_reason() {
+    let computer = Computer::start();
+    let phone = Phone::paired_with(&computer, PATIENCE.as_millis() as u64);
+    let thread = with_an_answer(&phone);
+    let working = phone.write(Some(&thread), "czekaj", "").unwrap();
+    phone.assert_taken(&working);
+    let session = working.session_id.unwrap();
+    phone.waits_for_words(&session, "Zaczynam…");
+    computer.knobs.deaf_to_polls.store(true, Ordering::SeqCst);
+    // (The phone asks once more, and is deaf from then on.)
+    thread::sleep(Duration::from_millis(200));
+    phone
+        .runtime()
+        .session_send_with_mode(&session, "z terminala".to_owned(), "steer")
+        .unwrap();
+    phone.runtime().session_cancel(&session).unwrap();
+    let texts = [
+        "pierwsza",
+        "Odpowiedź: pierwsza",
+        "czekaj",
+        "Zaczynam…",
+        "z terminala",
+    ];
+    phone.waits_for_reason(&thread, &texts, &LinkFailure::Stopped);
+    assert!(!computer.prompts().contains(&"z terminala".to_owned()));
+}
+
+/// The line is let go from the command line (or a phone), and fails again: each reason is told.
+#[test]
+fn a_line_let_go_that_fails_again_says_so() {
+    let computer = Computer::start();
+    let phone = Phone::paired_with(&computer, PATIENCE.as_millis() as u64);
+    let thread = with_an_answer(&phone);
+    computer.set_away(true);
+    let failing = phone.write(Some(&thread), "zawiedź", "").unwrap();
+    for text in ["zawiedź znowu", "zawiedź i pokaż klucz", "żółw"] {
+        phone.write(Some(&thread), text, "queue").unwrap();
+    }
+    computer.set_away(false);
+    phone.assert_taken(&failing);
+    // Nothing waits for its follower to be gone, nor for it to be there.
+    let path = json!({ "path": format!("AI/thread--{thread}.md") });
+    for left in [2, 1, 0] {
+        until("the turn has failed", || {
+            let poll = phone.poll(failing.session_id.as_ref().unwrap()).unwrap();
+            poll.status == "error" && poll.queued_prompts.len() == left + 1
+        });
+        crate::remote_threads::host_chat_resume(&handle(&phone), &path).unwrap();
+    }
+    until("the last is answered", || {
+        phone.thread(&thread).last().unwrap() == "Odpowiedź: żółw"
+    });
+    let texts = phone.thread(&thread);
+    assert!(texts.iter().all(|text| !text.contains(TOKEN)), "{texts:?}");
+    let without_reasons: Vec<_> = texts
+        .iter()
+        .filter(|text| !text.contains(": Limit"))
+        .collect();
+    assert_eq!(texts.len() - without_reasons.len(), 2, "{texts:?}");
+    let lost = in_every_language(&LinkFailure::AnswerLost);
+    assert!(
+        lost.iter()
+            .any(|lost| texts[texts.len() - 3].ends_with(lost)),
+        "{texts:?}"
+    );
+}
+
 #[test]
 fn the_words_of_a_computer_hold_nothing_private() {
-    for private in [TOKEN, "http://100.64.0.7:8790", "100.64.0.7"] {
+    for private in [TOKEN, "http://100.64.0.7:8790", "100.64.0.7", "laptop:8790"] {
         for why in [End::Refused, End::AgentEnded] {
             let failure = LinkFailure::Ended {
                 why,
@@ -291,7 +374,11 @@ fn the_words_of_a_computer_hold_nothing_private() {
                 code: "bad_request".to_owned(),
             };
             let target = RemoteAgentTarget {
-                base_url: "http://100.64.0.7:8790/".to_owned(),
+                base_url: if private.starts_with("laptop") {
+                    "http://laptop:8790".to_owned()
+                } else {
+                    "http://100.64.0.7:8790/".to_owned()
+                },
                 ..target()
             };
             for language in ["en", "pl", "de"] {

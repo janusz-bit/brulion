@@ -438,9 +438,10 @@ export function giveBackPrompt(
   const before = givenBack.get(key) ?? [];
   const beforeText = joinTexts(before.map((back) => back.text));
   // (Edited or sent since: what is there now is the user's own text.)
-  const stands = beforeText !== '' && text.startsWith(beforeText);
+  const stands =
+    beforeText !== '' && (text === beforeText || text.startsWith(`${beforeText}\n\n`));
   const back = [...(stands ? before : []), message].sort((a, b) => a.order - b.order);
-  const typed = stands ? text.slice(beforeText.length).replace(/^\n\n/, '') : text;
+  const typed = stands ? text.slice(beforeText.length + 2) : text;
   givenBack.set(key, back);
   updatePromptDraft(place, () => ({
     text: joinTexts([...back.map((one) => one.text), typed]),

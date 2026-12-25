@@ -1042,10 +1042,10 @@ written, its plan and steps, the diffs of files, its questions, its model and mo
   runs this server for the notebook the app has open, with the agents set up there, while the app
   runs (docs/UI.md "AI agents (ACP)" → "Sharing them with the phone"): `brulion-cli --vault
   <notebook> acp serve --agents <app data>/agent-share/agents.json --projects <app
-  data>/agent-share/projects.json` (every agent installed here, the built-in ones and the user's
+  data>/agent-share/projects.json --stop-on-eof` (every agent installed here, the built-in ones and the user's
   own, each with the program the app found; and Code mode's projects of this computer. Both files
   are the owner's only and are written again whenever they change — the server reads them again by
-  itself; `agents.json` is deleted when sharing is turned off) and, found by
+  itself; `agents.json` is deleted when sharing is turned off or the app quits) and, found by
   itself, `--tailscale` (below) or this computer's address in its network (`--listen <address>
   --public-url http://<address>:8790 --allow-http`). No terminal, no copy of the notebook, no
   service to set up; its pairing code is a button there, shown as a QR code.

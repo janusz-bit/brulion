@@ -1627,6 +1627,20 @@ impl<R: Runtime> SessionThreadCtx<R> {
         bump_chat_live_revision();
     }
 
+    /// As [`Self::give_back`]; where no window waits, what the thread is to say in its place.
+    fn give_back_or_tell(
+        &self,
+        ticket: Option<Ticket>,
+        message_id: String,
+        reason: &str,
+    ) -> Option<Offer> {
+        (!self.give_back(ticket, &message_id, reason)).then(|| Offer {
+            session_id: self.session_id.clone(),
+            message_id,
+            reason: reason.to_owned(),
+        })
+    }
+
     /// Offers the message `message_id` of the session back to its window, for `reason`. False: none
     /// waits for it.
     fn give_back(&self, ticket: Option<Ticket>, message_id: &str, reason: &str) -> bool {
@@ -1928,19 +1942,21 @@ fn let_go_of_unsent<R: Runtime>(ctx: &mut SessionThreadCtx<R>, tracker: &TurnTra
 }
 
 /// The turn is stopped while its message is on its way: it is still followed, and one that was not
-/// even written into the stream goes back at once.
-fn set_aside_unsent<R: Runtime>(ctx: &mut SessionThreadCtx<R>, tracker: &TurnTracker) {
-    let (Some(link), Some(mut unsent)) = (&tracker.link, ctx.unsent_prompt.take()) else {
-        return;
-    };
+/// even written into the stream goes back at once. Answers as [`settle_stopped`].
+fn set_aside_unsent<R: Runtime>(
+    ctx: &mut SessionThreadCtx<R>,
+    tracker: &TurnTracker,
+) -> Option<Offer> {
+    let link = tracker.link.as_ref()?;
+    let mut unsent = ctx.unsent_prompt.take()?;
     if let Some(line) = link.prompt_line() {
         unsent.line = line;
         ctx.stopped_unsent.push(unsent);
-    } else {
-        link.forget_prompt();
-        let reason = LinkFailure::Stopped.text(link.target());
-        ctx.give_back(unsent.ticket, &unsent.message_id, &reason);
+        return None;
     }
+    link.forget_prompt();
+    let reason = LinkFailure::Stopped.text(link.target());
+    ctx.give_back_or_tell(unsent.ticket, unsent.message_id, &reason)
 }
 
 fn handle_client_events<R: Runtime>(
@@ -2182,10 +2198,12 @@ fn handle_client_events<R: Runtime>(
                 if let Some(link) = &tracker.link
                     && !link.is_ended()
                 {
-                    if unsent.is_some() {
+                    detail = if unsent.is_some() {
                         // (Said by the computer of what goes before the message: of its session.)
-                        detail = link.refusal_text(&detail);
-                    }
+                        link.refusal_text(&detail)
+                    } else {
+                        link.error_text(&detail)
+                    };
                     link.forget_prompt();
                 }
                 let is_given_back = unsent.is_some_and(|unsent| {
@@ -2645,18 +2663,15 @@ fn settle_stopped<R: Runtime>(
         if link.has_taken(stopped.line) {
             continue;
         }
-        let reason = if link.may_have_line(stopped.line) {
-            LinkFailure::Doubtful.text(link.target())
-        } else if ctx.give_back(stopped.ticket, &stopped.message_id, reason) {
-            continue;
+        if link.may_have_line(stopped.line) {
+            untold.push(Offer {
+                session_id: ctx.session_id.clone(),
+                message_id: stopped.message_id,
+                reason: LinkFailure::Doubtful.text(link.target()),
+            });
         } else {
-            reason.to_owned()
-        };
-        untold.push(Offer {
-            session_id: ctx.session_id.clone(),
-            message_id: stopped.message_id,
-            reason,
-        });
+            untold.extend(ctx.give_back_or_tell(stopped.ticket, stopped.message_id, reason));
+        }
     }
     untold
 }
@@ -2673,13 +2688,7 @@ fn give_back_waiting<R: Runtime>(ctx: &mut SessionThreadCtx<R>, reason: &str) ->
     let mut untold = Vec::new();
     for (message_id, prompt) in waiting {
         let ticket = ctx.take_queued_ticket(&prompt);
-        if !ctx.give_back(ticket, &message_id, reason) {
-            untold.push(Offer {
-                session_id: ctx.session_id.clone(),
-                message_id,
-                reason: reason.to_owned(),
-            });
-        }
+        untold.extend(ctx.give_back_or_tell(ticket, message_id, reason));
     }
     untold
 }
@@ -2724,7 +2733,7 @@ fn end_session<R: Runtime>(
         .take_if(|_| !client.running(&ctx.session_id))
     {
         // (No turn of the client's tells of it below.)
-        ctx.give_back(unsent.ticket, &unsent.message_id, &for_waiting);
+        untold.extend(ctx.give_back_or_tell(unsent.ticket, unsent.message_id, &for_waiting));
     }
     let waiting = give_back_waiting(ctx, &for_waiting);
     if is_remote {
@@ -3257,7 +3266,7 @@ fn run_session_thread<R: Runtime>(mut ctx: SessionThreadCtx<R>) {
             }) => {
                 if client.running(&ctx.session_id) {
                     client.cancel(&ctx.session_id);
-                    set_aside_unsent(&mut ctx, &tracker);
+                    let untold = set_aside_unsent(&mut ctx, &tracker);
                     tracker.reset();
                     {
                         let mut guard = ctx.snapshot.lock().unwrap_or_else(|e| e.into_inner());
@@ -3266,6 +3275,7 @@ fn run_session_thread<R: Runtime>(mut ctx: SessionThreadCtx<R>) {
                         guard.queue_held = false;
                     }
                     handle_client_events(&mut ctx, &mut client, &mut tracker);
+                    tell_untold(&ctx, untold.as_slice());
                 }
                 let turn_id = next_id("turn");
                 let res = if !client.running(&ctx.session_id) {
@@ -3407,7 +3417,7 @@ fn run_session_thread<R: Runtime>(mut ctx: SessionThreadCtx<R>) {
             }
             Ok(SessionMsg::Cancel { reply }) => {
                 client.cancel(&ctx.session_id);
-                set_aside_unsent(&mut ctx, &tracker);
+                let untold = set_aside_unsent(&mut ctx, &tracker);
                 tracker.reset();
                 {
                     let mut guard = ctx.snapshot.lock().unwrap_or_else(|e| e.into_inner());
@@ -3422,6 +3432,7 @@ fn run_session_thread<R: Runtime>(mut ctx: SessionThreadCtx<R>) {
                     }
                 }
                 handle_client_events(&mut ctx, &mut client, &mut tracker);
+                tell_untold(&ctx, untold.as_slice());
                 let event = make_status_event(
                     &ctx.session_id,
                     "ready",
@@ -3438,6 +3449,11 @@ fn run_session_thread<R: Runtime>(mut ctx: SessionThreadCtx<R>) {
                 client.close(&ctx.session_id);
                 if let Some(link) = tracker.link.clone() {
                     flush_remote_link(&ctx, &link);
+                    if !link.is_flushed() {
+                        // (That the turn is stopped waits behind lines whose answer is late.)
+                        let guard = ctx.snapshot.lock().unwrap_or_else(|e| e.into_inner());
+                        link.cancel_turn(&guard.acp_session_id);
+                    }
                     let reason = LinkFailure::Stopped.text(link.target());
                     if let Some(mut unsent) = ctx.unsent_prompt.take() {
                         // (`i64::MAX`: it was not written into the stream.)
@@ -3549,7 +3565,10 @@ struct AcpShareHostState {
     port: u16,
     use_tailscale: bool,
     trust_tailnet: bool,
+    /// The server. It holds its standard input: the server ends with the app, however that ends.
     child: Option<Child>,
+    /// The notebook it serves, whose `config.json` has the offer, whichever is open since.
+    vault_root: Option<String>,
     /// The running share host's stderr, drained from its start.
     child_stderr: Option<ShareHostStderr>,
     share_grant_token: Option<String>,
@@ -3569,6 +3588,7 @@ impl Default for AcpShareHostState {
             use_tailscale: false,
             trust_tailnet: true,
             child: None,
+            vault_root: None,
             child_stderr: None,
             share_grant_token: None,
             own_token: None,
@@ -3595,7 +3615,21 @@ impl fmt::Debug for AcpShareHostState {
 
 impl Drop for AcpShareHostState {
     fn drop(&mut self) {
+        self.end_child();
+    }
+}
+
+impl AcpShareHostState {
+    /// The server ends by itself once its standard input does, and its agents with it; one that
+    /// does not is killed.
+    fn end_child(&mut self) {
+        const PATIENCE: Duration = Duration::from_secs(2);
         if let Some(mut child) = self.child.take() {
+            drop(child.stdin.take());
+            let until = Instant::now() + PATIENCE;
+            while matches!(child.try_wait(), Ok(None)) && Instant::now() < until {
+                thread::sleep(Duration::from_millis(20));
+            }
             let _ = child.kill();
             let _ = child.wait();
         }
@@ -3818,6 +3852,22 @@ impl AcpAgentsRuntime {
             .unwrap_or_else(|| env::temp_dir().join("brulion-acp-agents.json"))
     }
 
+    fn shared_vault_root(&self) -> Option<String> {
+        let host = self.share_host.lock().unwrap_or_else(|e| e.into_inner());
+        host.vault_root.clone()
+    }
+
+    /// The app quits: nobody reaches its agents any more, and the file with their commands goes.
+    /// (The offer stays in the notebook: this computer is still paired.)
+    pub(crate) fn end_sharing_on_exit(&self) {
+        let mut host = self.share_host.lock().unwrap_or_else(|e| e.into_inner());
+        if host.child.is_some() {
+            host.end_child();
+            host.running = false;
+            let _ = fs::remove_file(self.share_agents_path());
+        }
+    }
+
     fn is_sharing(&self) -> bool {
         self.share_host
             .lock()
@@ -3826,13 +3876,14 @@ impl AcpAgentsRuntime {
     }
 
     /// Writes the installed agents for `brulion-cli acp serve --agents`, unless the file has them
-    /// already. Returns them, and whether the file changed. The caller holds `share_agents_lock`.
-    fn write_shared_agents(&self) -> Result<(Vec<ShareAgent>, bool), String> {
+    /// already (`anew`: also then, with the rights of a file that is the owner's only). Returns them,
+    /// and whether the file changed. The caller holds `share_agents_lock`.
+    fn write_shared_agents(&self, anew: bool) -> Result<(Vec<ShareAgent>, bool), String> {
         let agents = select_share_agents(&self.discover_local_agents_live());
         let bytes = serde_json::to_vec_pretty(&agents)
             .map_err(|e| format!("Cannot serialize the shared agents: {e}"))?;
         let path = self.share_agents_path();
-        let changed = fs::read(&path).map_or(true, |old| old != bytes);
+        let changed = anew || fs::read(&path).map_or(true, |old| old != bytes);
         if changed {
             write_private_file_atomic(&path, &bytes)?;
         }
@@ -6391,9 +6442,7 @@ pub async fn acp_session_resume_queue<R: Runtime>(
     let app_for_work = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let runtime = app_for_work.state::<AcpAgentsRuntime>();
-        let ok = runtime.session_resume_queue_sync(&session_id)?;
-        // (After a turn that failed nobody follows the session any more.)
-        crate::remote_threads::ensure_acp_thread_mirror(&app_for_work, &session_id);
+        let ok = crate::remote_threads::resume_acp_queue(&app_for_work, &session_id)?;
         let snapshot = runtime.session_poll_by_id(&session_id);
         let (queued_prompts, queue_held, status) = snapshot
             .map(|s| (s.queued_prompts, s.queue_held, s.status))
@@ -7205,6 +7254,7 @@ fn build_acp_share_serve_args_full(
         port.to_string(),
         "--state-file".to_owned(),
         state_file.to_string_lossy().into_owned(),
+        "--stop-on-eof".to_owned(),
     ];
     if let Some(root) = vault_root.map(str::trim).filter(|s| !s.is_empty()) {
         args.push("--vault".to_owned());
@@ -7385,11 +7435,11 @@ fn refresh_shared_agents<R: Runtime>(app: &AppHandle<R>) {
     if !runtime.is_sharing() {
         return;
     }
-    match runtime.write_shared_agents() {
+    match runtime.write_shared_agents(false) {
         Ok((agents, true)) => {
             let status = build_share_status(app);
             if status.running
-                && let Some(root) = read_active_vault_path(app)
+                && let Some(root) = runtime.shared_vault_root()
             {
                 publish_share_host_offer_to_vault(&root, None, &status, &agents);
             }
@@ -7849,7 +7899,7 @@ pub async fn acp_share_start<R: Runtime>(
             .share_agents_lock
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        let (share_agents, agents_error) = match runtime.write_shared_agents() {
+        let (share_agents, agents_error) = match runtime.write_shared_agents(true) {
             Ok((agents, _)) => (agents, None),
             Err(why) => (Vec::new(), Some(why)),
         };
@@ -7866,6 +7916,8 @@ pub async fn acp_share_start<R: Runtime>(
                 None
             }
         };
+
+        let prev_root = runtime.shared_vault_root();
 
         let projects_file = export_shared_projects_file(&app_for_work);
         let share_grant = app_for_work
@@ -7899,11 +7951,7 @@ pub async fn acp_share_start<R: Runtime>(
                 ipc.revoke_share_grant(&old_token);
             }
 
-            if let Some(mut old) = host.child.take() {
-                let _ = old.kill();
-                let _ = old.wait();
-            }
-            host.child_stderr = None;
+            host.end_child();
 
             let ok = if let Some(why) = agents_error {
                 host.error = Some(why);
@@ -7936,7 +7984,7 @@ pub async fn acp_share_start<R: Runtime>(
                     let mut cmd = Command::new(&cli);
                     cmd.args(&serve_args)
                         .env(brulion_acp::OWN_APP_TOKEN_VARIABLE, &own_token)
-                        .stdin(Stdio::null())
+                        .stdin(Stdio::piped())
                         .stdout(Stdio::null())
                         .stderr(Stdio::piped());
                     // The app's share grant: a Unix socket's path, or on Windows its loopback
@@ -8019,6 +8067,7 @@ pub async fn acp_share_start<R: Runtime>(
                 }
                 false
             };
+            host.vault_root = vault_root.clone().filter(|_| ok);
             (ok, next_config)
         };
 
@@ -8031,18 +8080,15 @@ pub async fn acp_share_start<R: Runtime>(
         if (started_ok || saved_config.use_tailscale) && !is_host_tailscale_probe_disabled() {
             runtime.set_tailscale_probe_opted_in(true);
         }
-        if let Some(ref root) = vault_root {
-            if started_ok {
-                let status = build_share_status(&app_for_work);
-                publish_share_host_offer_to_vault(
-                    root,
-                    prev_status.as_ref(),
-                    &status,
-                    &share_agents,
-                );
-            } else if let Some(ref prev) = prev_status {
-                remove_share_host_offer_from_vault(root, prev);
-            }
+        let served = vault_root.as_ref().filter(|_| started_ok);
+        if let (Some(prev), Some(root)) = (&prev_status, &prev_root)
+            && served != Some(root)
+        {
+            remove_share_host_offer_from_vault(root, prev);
+        }
+        if let Some(root) = served {
+            let status = build_share_status(&app_for_work);
+            publish_share_host_offer_to_vault(root, prev_status.as_ref(), &status, &share_agents);
         }
 
         build_share_status(&app_for_work)
@@ -8062,26 +8108,24 @@ pub async fn acp_share_stop<R: Runtime>(app: AppHandle<R>) -> Result<AcpShareSta
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         let prev_status = build_share_status(&app_for_work);
-        {
+        let served = {
             let mut host = runtime.share_host.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(old_token) = host.share_grant_token.take()
                 && let Some(ipc) = app_for_work.try_state::<crate::ipc_server::IpcRuntime>()
             {
                 ipc.revoke_share_grant(&old_token);
             }
-            if let Some(mut child) = host.child.take() {
-                let _ = child.kill();
-                let _ = child.wait();
-            }
-            host.child_stderr = None;
+            host.end_child();
             host.running = false;
             host.own_token = None;
             host.pairing_code = None;
             host.pairing_expires_at_ms = None;
             host.error = None;
-        }
+            host.vault_root.take()
+        };
         let _ = fs::remove_file(runtime.share_agents_path());
-        if let Some(root) = read_active_vault_path(&app_for_work) {
+        // (Not started by this run of the app: an offer may be left from the one before.)
+        if let Some(root) = served.or_else(|| read_active_vault_path(&app_for_work)) {
             remove_share_host_offer_from_vault(&root, &prev_status);
         }
         build_share_status(&app_for_work)
@@ -9798,6 +9842,8 @@ mod tests {
             Path::new("/app data/agent-share/agents.json"),
         );
         assert!(!args_trusted.iter().any(|a| a == "--trust-tailnet"));
+        // It ends with the app that holds its input.
+        assert!(args_trusted.iter().any(|a| a == "--stop-on-eof"));
         assert!(!args_trusted.iter().any(|a| a == "--no-tailnet-trust"));
         assert!(
             args_trusted
@@ -10559,7 +10605,11 @@ mod tests {
         manage("add", "pierwszy");
         assert!(!file.exists());
 
-        runtime.share_host.lock().unwrap().running = true;
+        {
+            let mut host = runtime.share_host.lock().unwrap();
+            host.running = true;
+            host.vault_root = Some(vault.to_string_lossy().into_owned());
+        }
         manage("add", "drugi");
         assert!(is_served("pierwszy") && is_served("drugi"));
         assert!(is_offered("pierwszy") && is_offered("drugi"));
@@ -10583,9 +10633,26 @@ mod tests {
         discover();
         assert!(is_served("pierwszy"));
 
-        // Sharing turned off leaves no commands behind.
+        // Another notebook is opened: the offer stays with the one that is served.
+        let other = dir.path().join("inny żółw");
+        fs::create_dir_all(other.join(".brulion")).unwrap();
+        let other_config = other.join(".brulion").join("config.json");
+        fs::write(&other_config, "{}").unwrap();
+        app.state::<Mutex<AppBackend>>()
+            .lock()
+            .unwrap()
+            .dispatch("vault.open", serde_json::json!({ "path": other.to_string_lossy() }))
+            .expect("open the other notebook");
+        let others = fs::read(&other_config).unwrap();
+        manage("add", "trzeci");
+        assert!(is_offered("trzeci"));
+        assert_eq!(fs::read(&other_config).unwrap(), others);
+
+        // Sharing turned off leaves no commands behind, and no offer.
         tauri::async_runtime::block_on(acp_share_stop(app.handle().clone())).expect("stop");
         assert!(!file.exists());
+        assert!(!is_offered("trzeci") && !is_offered("pierwszy"));
+        assert_eq!(fs::read(&other_config).unwrap(), others);
     }
 
     #[test]

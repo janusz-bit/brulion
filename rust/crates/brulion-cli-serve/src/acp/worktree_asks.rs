@@ -89,6 +89,10 @@ impl WorktreeAsks {
             _ => Vec::new(),
         };
         if let Some((folder, branch)) = made {
+            // (A folder made again is another worktree than the one removed from there.)
+            self.asks.retain(
+                |(_, state)| !matches!(state, State::Made { folder: f, .. } if f == folder),
+            );
             self.asks.push_back((
                 ask.clone(),
                 State::Made {

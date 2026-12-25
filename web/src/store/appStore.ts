@@ -570,13 +570,14 @@ function giveBackToThread(
       const id = `agents-not-sent-${threadId}`;
       get().pushToast({ id, message: reason, tone: 'danger' });
     }
-    // (Of a thread deleted meanwhile the messages went with it.)
-    if (!givenBack || (await isThreadGone(notebook, threadId))) return;
+    if (!givenBack) return;
     const thread = get().agentThreads.find((th) => th.id === threadId);
     giveBackPrompt({ of: 'thread', vaultPath: notebook, threadId }, thread?.title ?? '', {
       order,
       text,
     });
+    // (Of a thread deleted meanwhile the messages went with it.)
+    if (await isThreadGone(notebook, threadId)) forgetThreadPrompts(notebook, threadId);
   });
 }
 

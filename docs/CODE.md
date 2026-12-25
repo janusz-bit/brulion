@@ -432,7 +432,9 @@ lines from 0 as the host does, sends a batch again after a lost answer and never
   (`agents.recordTurn`'s `withdrawMessageId`) when its window takes it (`acp_message_take_back`). A
   window that was closed or loaded anew takes nothing: after ten seconds the thread says why it was not
   sent. A message that **waits in the line** for the turn before it is in the app's memory alone: an app
-  that quits writes it into its thread, one that is killed, or crashes, loses it.
+  that quits writes it into its thread while that notebook is open and unlocked; one that is killed,
+  crashes, or quits while another notebook is open or behind the lock loses it, and so the half of an
+  answer that was still being written.
 * It is **given back** when nobody answers at the computer's address for a minute; when the computer
   answers and its agent says nothing for four (one started for the first time may be downloaded there);
   and at once when the computer refuses: the pairing was taken back, no such agent, too many of them, the
@@ -460,7 +462,7 @@ lines from 0 as the host does, sends a batch again after a lost answer and never
 * **Another notebook** is open, or the app is locked, when a message is given up: one that was not in its
   thread yet goes back into its field, which keeps it for that notebook; one that was stays there. What
   the thread is still to be told (the reason, what waited, the rest of an answer) is kept in memory
-  (`AcpThreadLinks::owed`) and written once that notebook is open and unlocked. It is written nowhere
+  (`AcpThreadLinks`' `owed`) and written once that notebook is open and unlocked. It is written nowhere
   else, as that notebook may be encrypted or locked: an app that quits before loses it, and the message
   then stands in its thread without a reason.
 * A turn that **failed** leaves its session and the line behind it, held, until the user lets it go or

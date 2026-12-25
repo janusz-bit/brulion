@@ -292,6 +292,8 @@ it.each([
   const { vaultPath } = useAppStore.getState();
   await useAppStore.getState().sendAgentMessage({ threadId: thread.id, message: 'żółw w kolejce' });
   expect(shell.deliveries).toHaveLength(1);
+  // (The list asked for by the send is there by then.)
+  await act(async () => {});
   useAppStore.setState(state);
   await act(async () => shell.deliveries[0]!({ givenBack: true, reason: REASON, order: 1 }));
   await waitFor(() => expect(toasts()).toContain(REASON));
@@ -312,5 +314,38 @@ it('gives nothing back to a thread that was deleted meanwhile', async () => {
   await act(async () => shell.deliveries[0]!({ givenBack: true, reason: REASON, order: 1 }));
   await waitFor(() => expect(toasts()).toContain(REASON));
   const place = { of: 'thread', vaultPath, threadId: thread.id } as const;
-  expect(getPromptDraft(place).text).toBe('');
+  await waitFor(() => expect(getPromptDraft(place).text).toBe(''));
+});
+
+it.each([
+  { name: 'refused', error: new Error(REASON), text: 'dla laptopa — żółć' },
+  { name: 'taken', error: null, text: '' },
+])('leaves a new chat of the pane alone when the message before it is $name', async ({ error, text }) => {
+  const shell = installShell([thread]);
+  await open(shell, thread.id);
+  let settle!: () => void;
+  const send = vi.fn(({ onThread }: { onThread: (id: string, isTaken: boolean) => void }) => {
+    onThread(thread.id, false);
+    return new Promise<void>((resolve, reject) => {
+      settle = () => (error ? reject(error) : resolve());
+    });
+  });
+  useAppStore.setState({ chatSidePaneOpen: true, sendAgentMessage: send as never });
+  render(<ChatSidePane />);
+  const input = await screen.findByTestId<HTMLTextAreaElement>('chat-pane-input');
+  fireEvent.change(input, { target: { value: 'dla laptopa — żółć' } });
+  fireEvent.keyDown(input, { key: 'Enter', ctrlKey: true });
+  await waitFor(() => expect(send).toHaveBeenCalledOnce());
+  fireEvent.click(screen.getByTestId('chat-pane-new'));
+  fireEvent.change(input, { target: { value: 'prywatne' } });
+  await act(async () => settle());
+  expect(input).toHaveValue('prywatne');
+  const { vaultPath } = useAppStore.getState();
+  const place = { of: 'thread', vaultPath, threadId: thread.id } as const;
+  expect(getPromptDraft(place)).toMatchObject({ text, ...(text ? { name: thread.title } : {}) });
+  // What is written now goes to the new chat, not to the agent of the one before.
+  fireEvent.keyDown(input, { key: 'Enter', ctrlKey: true });
+  await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+  expect(send.mock.calls[1]![0]).not.toMatchObject({ threadId: thread.id });
+  await act(async () => settle());
 });
