@@ -49,6 +49,25 @@ export function draftSave(save: Promise<unknown>): void {
   save.then(isOver, isOver);
 }
 
+/** The messages to agents on their way (`sendOnItsWay`). */
+const sends = new Set<Promise<unknown>>();
+
+/**
+ * A message is being sent to an agent, which may take as long as the agent needs to start or the
+ * other computer to answer. Only a quit waits for it (`sendsOnTheirWay`). A lock, a replace and
+ * another notebook go at once: one that cannot go on after that is refused, and back in its field.
+ */
+export function sendOnItsWay(send: Promise<unknown>): void {
+  sends.add(send);
+  const isOver = () => sends.delete(send);
+  send.then(isOver, isOver);
+}
+
+/** The messages that have not been answered yet. */
+export function sendsOnTheirWay(): Promise<unknown>[] {
+  return [...sends];
+}
+
 /** The saves of drafts that have not answered yet. */
 export function draftSavesOnTheirWay(): Promise<unknown>[] {
   return [...draftSaves];

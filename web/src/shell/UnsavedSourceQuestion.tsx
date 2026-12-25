@@ -47,11 +47,13 @@ function UnsavedDraftLine({ draft }: { draft: UnsavedDraft }) {
       case 'prompt':
         return t('unsavedPrompt', { name: title || name });
       case 'newPrompt':
-        if (project) return t('unsavedPromptNewIn', { project });
         // (Only another computer's start field belongs to no notebook, and is named by it.)
-        return vaultPath === ''
-          ? t('unsavedPromptNewOn', { device: name })
-          : t('unsavedPromptNew');
+        if (vaultPath === '') {
+          return project
+            ? t('unsavedPromptNewInOn', { project, device: name })
+            : t('unsavedPromptNewOn', { device: name });
+        }
+        return project ? t('unsavedPromptNewIn', { project }) : t('unsavedPromptNew');
       case 'terminalCommand':
         return t('unsavedTerminalCommand', { device: name });
       case 'task':

@@ -11,6 +11,7 @@ import {
   type DevicePublishLinkDto,
   type DevicePublishStatusDto,
 } from '@/rpc';
+import { forgetDevicePrompts } from '@/shell/sessionDrafts';
 import { useAppStore } from '@/store/appStore';
 
 /**
@@ -251,6 +252,7 @@ export function AcpDevicesPanel({
         action: 'remove',
         deviceId,
       });
+      if (!res.devices.some((dev) => dev.id === deviceId)) forgetDevicePrompts(deviceId);
       applyState(res);
       pushToast({
         id: `acp-remove-${Date.now()}`,

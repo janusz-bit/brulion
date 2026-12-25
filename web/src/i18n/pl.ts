@@ -2152,6 +2152,7 @@ export const pl = {
   agentsRemoteTerminalInputPlaceholder: 'Uruchom polecenie na {device}…',
   agentsRemoteTerminalSendBtn: 'Wyślij',
   agentsRemoteTerminalScreenAria: 'Zdalny terminal na {device} ({project})',
+  agentsRemoteTerminalCommandNotSent: 'Nie udało się wysłać „{command}” do terminala na urządzeniu {device}.',
   agentsRemoteTerminalStatusConnected: 'Na żywo',
   agentsRemoteCancelBtn: 'Anuluj',
   agentsRemoteProjectTag: 'na {device}',
@@ -5139,6 +5140,10 @@ export const pl = {
   aiChatPaneContext: 'Dotyczy: {page}',
   aiChatPaneEmpty: 'Zapytaj o cokolwiek w tej notatce.',
   aiChatPanePlaceholder: 'Zapytaj o tę notatkę…',
+  aiChatPaneThread: 'Wątek: {title}',
+  aiChatPaneThreadPlaceholder: 'Napisz do tego wątku…',
+  agentsLockedBeforeSaved:
+    'Aplikacja została zablokowana, zanim zapisała odpowiedź. Twoja wiadomość wróciła do swojego pola.',
   aiChatPaneNew: 'Nowy czat',
   aiChatPaneOpenInAgents: 'Otwórz w Agentach',
   aiChatPaneResize: 'Zmień szerokość panelu czatu',
@@ -6362,6 +6367,8 @@ export const pl = {
   unsavedPromptNew: 'Twoja wiadomość do nowego wątku nie jest wysłana.',
   unsavedPromptNewIn: 'Twoja wiadomość do nowego wątku w projekcie „{project}” nie jest wysłana.',
   unsavedPromptNewOn: 'Twoja wiadomość do nowego wątku na urządzeniu {device} nie jest wysłana.',
+  unsavedPromptNewInOn:
+    'Twoja wiadomość do nowego wątku w projekcie „{project}” na urządzeniu {device} nie jest wysłana.',
   unsavedTerminalCommand: 'Twoje polecenie dla terminala na urządzeniu {device} nie jest wysłane.',
   unsavedNewTask: 'Twoje nowe zadanie nie jest dodane.',
   settingsToggleOn: "Wł.",

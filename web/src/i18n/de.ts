@@ -2127,6 +2127,7 @@ export const de: TranslationDict = {
   agentsRemoteTerminalInputPlaceholder: 'Befehl auf {device} ausführen…',
   agentsRemoteTerminalSendBtn: 'Senden',
   agentsRemoteTerminalScreenAria: 'Remote-Terminal auf {device} ({project})',
+  agentsRemoteTerminalCommandNotSent: '„{command}“ konnte nicht an das Terminal auf {device} gesendet werden.',
   agentsRemoteTerminalStatusConnected: 'Aktiv',
   agentsRemoteCancelBtn: 'Abbrechen',
   agentsRemoteProjectTag: 'auf {device}',
@@ -5120,6 +5121,10 @@ export const de: TranslationDict = {
   aiChatPaneContext: 'Zu: {page}',
   aiChatPaneEmpty: 'Frag irgendetwas zu dieser Notiz.',
   aiChatPanePlaceholder: 'Frage zu dieser Notiz…',
+  aiChatPaneThread: 'Thread: {title}',
+  aiChatPaneThreadPlaceholder: 'Schreib in diesen Thread…',
+  agentsLockedBeforeSaved:
+    'Die App wurde gesperrt, bevor die Antwort gespeichert war. Deine Nachricht steht wieder in ihrem Feld.',
   aiChatPaneNew: 'Neuer Chat',
   aiChatPaneOpenInAgents: 'In Agenten öffnen',
   aiChatPaneResize: 'Breite des Chat-Bereichs ändern',
@@ -6343,6 +6348,8 @@ export const de: TranslationDict = {
   unsavedPromptNew: 'Deine Nachricht für einen neuen Thread ist nicht gesendet.',
   unsavedPromptNewIn: 'Deine Nachricht für einen neuen Thread im Projekt „{project}“ ist nicht gesendet.',
   unsavedPromptNewOn: 'Deine Nachricht für einen neuen Thread auf {device} ist nicht gesendet.',
+  unsavedPromptNewInOn:
+    'Deine Nachricht für einen neuen Thread im Projekt „{project}“ auf {device} ist nicht gesendet.',
   unsavedTerminalCommand: 'Dein Befehl für das Terminal auf {device} ist nicht gesendet.',
   unsavedNewTask: 'Deine neue Aufgabe ist nicht hinzugefügt.',
   settingsToggleOn: "Ein",
