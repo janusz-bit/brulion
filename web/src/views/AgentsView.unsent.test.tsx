@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { loadLanguage } from '@/i18n';
 import type { RemoteHostStateDto } from '@/rpc';
 import { sendsOnTheirWay } from '@/shell/draftFlush';
-import { clearAllSessionDrafts, unsavedDrafts } from '@/shell/sessionDrafts';
+import { clearAllSessionDrafts, getPromptDraft, unsavedDrafts } from '@/shell/sessionDrafts';
 import { leaveWindow, useAppStore } from '@/store/appStore';
 import {
   AI_ANSWER,
@@ -486,6 +486,7 @@ describe('the built-in AI in a notebook that is left while it answers', () => {
 
   it('says that the answer to its question did not go', async () => {
     const { hold } = await start([GARDEN], { agents: false, provider: 'anthropic' });
+    const { vaultPath } = state();
     hold('ai_send_message_stream');
     let done!: Promise<void>;
     act(() => {
@@ -502,6 +503,145 @@ describe('the built-in AI in a notebook that is left while it answers', () => {
     expect(unsavedDrafts()).toMatchObject([
       { threadId: GARDEN.id, name: 'Ogród', work: [{ text: 'Żółty' }] },
     ]);
+    const place = { of: 'thread', vaultPath, threadId: GARDEN.id } as const;
+    expect(getPromptDraft(place).text).toBe('Żółty');
+  });
+
+  it('of a notebook that was left holds no thread that is deleted later', async () => {
+    const { hold, list, tell } = await start([GARDEN], { agents: false, provider: 'anthropic' });
+    const { vaultPath } = state();
+    hold('ai_send_message_stream');
+    type(FIRST);
+    await send();
+    await held('ai_send_message_stream');
+    leave();
+    await finish();
+    act(() => useAppStore.setState({ vaultPath, agentThreads: [GARDEN] }));
+    list.splice(0, 1);
+    await tell(GARDEN.id);
+    expect(state().agentThreads).toEqual([]);
+  });
+});
+
+describe('a thread that is written to and deleted', () => {
+  const START = { of: 'start', vaultPath: '', project: '' } as const;
+  const startText = () => getPromptDraft({ ...START, vaultPath: state().vaultPath }).text;
+
+  it('by another window gives its text to the start field', async () => {
+    const { list, tell } = await start([GARDEN, HOUSE]);
+    type(HALF);
+    select(HOUSE.id);
+    type(FIRST);
+    list.splice(0, 1);
+    await tell(GARDEN.id);
+    await waitFor(() => expect(startText()).toBe(HALF));
+    expect(field()).toHaveValue(FIRST);
+    // (Not once more with the next change.)
+    await tell(HOUSE.id);
+    await beat();
+    expect(startText()).toBe(HALF);
+  });
+
+  it('while it is open shows its text in the start field', async () => {
+    const { list, tell } = await start([GARDEN]);
+    type(HALF);
+    list.splice(0, 1);
+    await tell(GARDEN.id);
+    await waitFor(() => expect(startText()).toBe(HALF));
+    expect(field()).toHaveValue(HALF);
+  });
+
+  it('here takes its text with it, also when the shell tells of it first', async () => {
+    const { list } = await start([GARDEN, HOUSE]);
+    type(HALF);
+    const client = state().client!;
+    const call = client.call.bind(client);
+    let answer!: () => void;
+    client.call = (async (method: string, params: never) => {
+      const res = await call(method as never, params);
+      if (method === 'agents.delete') await new Promise<void>((resolve) => (answer = resolve));
+      return res;
+    }) as typeof client.call;
+    let done!: Promise<boolean>;
+    act(() => void (done = state().deleteAgentThread(GARDEN.id)));
+    await waitFor(() => expect(list).toHaveLength(1));
+    await desktop!.tell(GARDEN.id);
+    await beat();
+    await act(async () => {
+      answer();
+      await done;
+    });
+    expect(startText()).toBe('');
+    expect(unsavedDrafts()).toEqual([]);
+  });
+
+  it('while its notebook was not open gives its text to the start field of that one', async () => {
+    const { list } = await start([GARDEN]);
+    const { vaultPath } = state();
+    type(HALF);
+    await act(async () => void (await state().openVault('/home/jan/Drugi')));
+    list.splice(0, 1);
+    await beat();
+    expect(state().vaultPath).toBe('/home/jan/Drugi');
+    expect(startText()).toBe('');
+    expect(unsavedDrafts()).toMatchObject([{ threadId: GARDEN.id }]);
+    await act(async () => void (await state().openVault(vaultPath)));
+    await waitFor(() => expect(startText()).toBe(HALF));
+  });
+
+  it('while the app starts anew gives its text to the start field', async () => {
+    const { list } = await start([GARDEN]);
+    type(HALF);
+    list.splice(0, 1);
+    await act(async () => state().bootstrap(state().client!));
+    await waitFor(() => expect(startText()).toBe(HALF));
+  });
+
+  it('is not taken for one that the built-in AI still answers, after another notebook', async () => {
+    const { hold } = await start([], { agents: false, provider: 'anthropic' });
+    const { vaultPath } = state();
+    hold('ai_send_message_stream');
+    type(FIRST);
+    await send();
+    await held('ai_send_message_stream');
+    const threadId = state().agentThreads[0]!.id;
+    type(HALF);
+    await act(async () => void (await state().openVault('/home/jan/Drugi')));
+    await act(async () => void (await state().openVault(vaultPath)));
+    await beat();
+    expect(startText()).toBe('');
+    expect(getPromptDraft({ of: 'thread', vaultPath, threadId }).text).toBe(HALF);
+  });
+
+  it('keeps its text when a list was only read too early', async () => {
+    const { tell } = await start([GARDEN]);
+    type(HALF);
+    const client = state().client!;
+    const call = client.call.bind(client);
+    let reads = 0;
+    client.call = (async (method: string, params: never) => {
+      const res = await call(method as never, params);
+      if (method === 'agents.list' && ++reads === 1) return { ...(res as object), threads: [] };
+      return res;
+    }) as typeof client.call;
+    await tell(GARDEN.id);
+    await waitFor(() => expect(reads).toBe(2));
+    await beat();
+    expect(startText()).toBe('');
+    expect(unsavedDrafts()).toMatchObject([{ threadId: GARDEN.id }]);
+  });
+
+  it('keeps its text while the app is locked', async () => {
+    const { list, tell } = await start([GARDEN]);
+    type(HALF);
+    act(() => useAppStore.setState({ lockStatus: { ...state().lockStatus, locked: true } }));
+    list.splice(0, 1);
+    await tell(GARDEN.id);
+    await beat();
+    expect(startText()).toBe('');
+    act(() => useAppStore.setState({ lockStatus: { ...state().lockStatus, locked: false } }));
+    await tell(GARDEN.id);
+    await waitFor(() => expect(startText()).toBe(HALF));
   });
 
   it('leaves no answer to a question of a thread that is deleted by then', async () => {
@@ -519,21 +659,6 @@ describe('the built-in AI in a notebook that is left while it answers', () => {
     });
     expect(state().toasts.map(({ message }) => message)).toContain('Żółw odmawia');
     expect(unsavedDrafts()).toEqual([]);
-  });
-
-  it('of a notebook that was left holds no thread that is deleted later', async () => {
-    const { hold, list, tell } = await start([GARDEN], { agents: false, provider: 'anthropic' });
-    const { vaultPath } = state();
-    hold('ai_send_message_stream');
-    type(FIRST);
-    await send();
-    await held('ai_send_message_stream');
-    leave();
-    await finish();
-    act(() => useAppStore.setState({ vaultPath, agentThreads: [GARDEN] }));
-    list.splice(0, 1);
-    await tell(GARDEN.id);
-    expect(state().agentThreads).toEqual([]);
   });
 });
 

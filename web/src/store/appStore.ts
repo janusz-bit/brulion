@@ -20,7 +20,6 @@ import {
   settleWithin,
   unsavedTexts,
 } from '@/shell/draftFlush';
-import { isThreadGone } from '@/shell/useTypedDrafts';
 import {
   allocateDrawingDraftId,
   canvasDraftKey,
@@ -30,6 +29,8 @@ import {
   getCanvasDraft,
   forgetNotebookSessionDrafts,
   forgetThreadPrompts,
+  giveBackPrompt,
+  movePromptDraft,
   renameThreadPrompts,
   forgetPageDrafts,
   forgetSecretSessionDrafts,
@@ -44,6 +45,7 @@ import {
   renameDrawingDraftTarget,
   renamePageDrafts,
   unsavedDrafts,
+  writtenThreadIds,
   type UnsavedDraft,
 } from '@/shell/sessionDrafts';
 import { encryptedTextOnScreen } from '@/shell/encryptedTextOnScreen';
@@ -55,6 +57,7 @@ import {
   type SourceEditor,
 } from '@/shell/sourceSaves';
 import { slugifyHeading } from '@/shell/OfmBlocks';
+import { isThreadGone } from '@/shell/useTypedDrafts';
 import {
   canonicalExtensionId,
   isDestinationEnabled,
@@ -66,6 +69,7 @@ import { NON_NOTE_FILE_RE, resolvePageByWikilink, wikiLinkPagePart } from '@/she
 import {
   acpSessionCancel,
   acpThreadDelegate,
+  acpMessageDelivery,
   acpThreadSend,
   acpThreadSession,
   acpThreadSetNotesAccess,
@@ -128,6 +132,7 @@ import {
   takeAndroidActivation,
   webhookList,
   type AccentName,
+  type AcpDeliveryDto,
   type AcpEventDto,
   type AcpThreadDelegateArgs,
   type AcpThreadNotesAccessDto,
@@ -538,7 +543,7 @@ interface StartAcpTurnStreamParams {
   notebook: string;
   /** What was open when the message was written (`openedThread`). */
   openedAtSend: OpenConversation | null;
-  onThread?: (threadId: string) => void;
+  onThread?: (threadId: string, isTaken: boolean) => void;
   fallbackThreadId?: string;
   effectiveProject?: string;
   effectiveMode?: AgentMode;
@@ -547,6 +552,8 @@ interface StartAcpTurnStreamParams {
   explicitNotesAccess?: boolean;
   explicitEnvMode?: string;
   explicitTargetDeviceId?: string;
+  /** What becomes of the message on its way to a paired computer; `null`: the agent has it. */
+  delivery: Promise<AcpDeliveryDto> | null;
   unsubAcp: () => void;
   earlyEvents: AcpEventDto[];
   bindSubscription: (targetSessionId: string, onEvent: (ev: AcpEventDto) => void) => void;
@@ -603,8 +610,55 @@ function withAnsweredThreads(shown: AgentThread[], listed: AgentThread[]): Agent
   return [...shown.filter(({ id }) => answeredThreadIds.has(id) && !isListed(id)), ...listed];
 }
 
+/** The threads this window is deleting: what is written to them goes with them. */
+const deletedHere = new Set<string>();
+
+/**
+ * Another window or computer deleted threads that are written to here: the text goes on in the start
+ * field of Agents, for no field would show it. Told once the threads just read are in the list.
+ */
+function freeTextOfGoneThreads(get: () => AppState): void {
+  const { vaultPath } = get();
+  for (const threadId of writtenThreadIds(vaultPath)) {
+    void isThreadGone(vaultPath, threadId).then((isGone) => {
+      // (A new thread the built-in AI still answers is in no list yet.)
+      if (!isGone || answeredThreadIds.has(threadId) || deletedHere.has(threadId)) return;
+      if (get().lockStatus.locked) return;
+      const start = { of: 'start', vaultPath, project: '' } as const;
+      movePromptDraft({ of: 'thread', vaultPath, threadId }, start, '');
+    });
+  }
+}
+
 function workingThreadsCount(threads: readonly AgentThread[]): number {
   return threads.filter((th) => th.state === 'working').length;
+}
+
+/**
+ * The message of a thread that waited for its turn, or was written in a dialog, goes into the
+ * thread's own field when the paired computer cannot be given it, and the user hears why.
+ */
+function giveBackToThread(
+  get: () => AppState,
+  notebook: string,
+  threadId: string,
+  text: string,
+  delivery: Promise<AcpDeliveryDto>,
+): void {
+  void delivery.then(async ({ givenBack, reason, order }) => {
+    if (reason) {
+      const id = `agents-not-sent-${threadId}`;
+      get().pushToast({ id, message: reason, tone: 'danger' });
+    }
+    if (!givenBack) return;
+    const thread = get().agentThreads.find((th) => th.id === threadId);
+    giveBackPrompt({ of: 'thread', vaultPath: notebook, threadId }, thread?.title ?? '', {
+      order,
+      text,
+    });
+    // (Of a thread deleted meanwhile the messages went with it.)
+    if (await isThreadGone(notebook, threadId)) forgetThreadPrompts(notebook, threadId);
+  });
 }
 
 /** Shows the turn in its thread; nothing where another notebook was opened meanwhile. */
@@ -624,6 +678,7 @@ async function startAcpTurnStream(params: StartAcpTurnStreamParams): Promise<voi
     explicitNotesAccess,
     explicitEnvMode,
     explicitTargetDeviceId,
+    delivery,
     unsubAcp,
     earlyEvents,
     bindSubscription,
@@ -769,7 +824,7 @@ async function startAcpTurnStream(params: StartAcpTurnStreamParams): Promise<voi
     },
   });
   // (At once: what was typed on meanwhile is in the thread's field before that is drawn.)
-  params.onThread?.(targetThreadId);
+  params.onThread?.(targetThreadId, !delivery);
 
   let settled = false;
   let sawTurnActivity = false;
@@ -789,13 +844,15 @@ async function startAcpTurnStream(params: StartAcpTurnStreamParams): Promise<voi
   activeAcpThreadStreamCleanup = teardown;
 
   const finalizeAcpTurn = async (outcome: {
-    kind: 'done' | 'error' | 'cancelled';
+    kind: 'done' | 'error' | 'cancelled' | 'givenBack';
     text?: string;
     error?: string;
   }) => {
     if (settled) return;
     settled = true;
     teardown();
+    // (A message given back is no turn that failed: the thread does not hold it.)
+    if ((await delivery)?.givenBack) outcome = { kind: 'givenBack' };
 
     const activeStream = get().activeAiStream;
     const streamSnapshot = activeStream?.streamId === streamId ? activeStream : null;
@@ -830,6 +887,23 @@ async function startAcpTurnStream(params: StartAcpTurnStreamParams): Promise<voi
       // Another notebook is open: nothing of this thread belongs there. The shell writes the
       // answer into its own once that is open again.
       set((state) => (state.activeAiStream?.streamId === streamId ? { activeAiStream: null } : {}));
+    } else if (outcome.kind === 'givenBack') {
+      set((state) => {
+        const threads = refreshed
+          ? isNewestList
+            ? refreshed.threads
+            : state.agentThreads.map((th) => (th.id === targetThreadId ? (refreshedThread ?? th) : th))
+          : state.agentThreads.map((th) =>
+              th.id === targetThreadId
+                ? { ...th, messages: th.messages.slice(0, baseMessageCount - 1) }
+                : th,
+            );
+        return {
+          ...(state.activeAiStream?.streamId === streamId ? { activeAiStream: null } : {}),
+          agentThreads: threads,
+          runningAgentsCount: workingThreadsCount(threads),
+        };
+      });
     } else if (backendRecordedReply && refreshed && refreshedThread) {
       set((state) => ({
         ...(state.activeAiStream?.streamId === streamId ? { activeAiStream: null } : {}),
@@ -1057,6 +1131,9 @@ async function startAcpTurnStream(params: StartAcpTurnStreamParams): Promise<voi
     }
   };
 
+  void delivery?.then(({ givenBack }) => {
+    if (givenBack) void finalizeAcpTurn({ kind: 'givenBack' });
+  });
   bindSubscription(acpSessionId, handleAcpEvent);
   for (const queued of earlyEvents) {
     handleAcpEvent(queued);
@@ -1605,9 +1682,11 @@ export interface AppState {
     openedAtSend?: OpenConversation | null;
     /**
      * Called once the thread that has the message, or was just made, is in the list: maybe long
-     * before the call answers, while the reply is still coming.
+     * before the call answers, while the reply is still coming. Not `isTaken`: the agent runs on a
+     * paired computer, and the message is on its way there. The call answers when it is there, and
+     * fails with the reason when it cannot be sent: then the thread does not keep it.
      */
-    onThread?: (threadId: string) => void;
+    onThread?: (threadId: string, isTaken: boolean) => void;
   }) => Promise<void>;
   acpSetupNotice: string | null;
   clearAcpSetupNotice: () => void;
@@ -4122,6 +4201,7 @@ async function hydrateBootstrapData(args: {
         runningAgentsCount: res.runningCount,
         activeThreadId: state.activeThreadId ?? res.threads[0]?.id ?? null,
       }));
+      freeTextOfGoneThreads(get);
     }),
     settle(client.call('tags.list', {}), (res) => set({ tags: res.tags })),
     settle(client.call('projects.list', {}), (res) => set({ projects: res.projects })),
@@ -4299,6 +4379,7 @@ async function reloadVaultSecondaryData(
       ? { selectedCalendarDate: state.calendarToday || state.selectedCalendarDate }
       : {}),
   }));
+  if (agentsRes) freeTextOfGoneThreads(get);
   if (extensionsRes) {
     const afterVaultReload = get();
     if (
@@ -4972,13 +5053,15 @@ export const useAppStore = create<AppState>((set, get) => ({
             void client
               .call('agents.list', {})
               .then((list) => {
-                if (!ticket.take()) return;
-                set({
-                  agentThreads: withAnsweredThreads(get().agentThreads, list.threads),
-                  agentDevices: list.devices,
-                  waitingAgentsCount: list.waitingCount,
-                  runningAgentsCount: list.runningCount,
-                });
+                if (ticket.take()) {
+                  set({
+                    agentThreads: withAnsweredThreads(get().agentThreads, list.threads),
+                    agentDevices: list.devices,
+                    waitingAgentsCount: list.waitingCount,
+                    runningAgentsCount: list.runningCount,
+                  });
+                }
+                freeTextOfGoneThreads(get);
               })
               .catch(() => {});
             break;
@@ -7712,8 +7795,12 @@ export const useAppStore = create<AppState>((set, get) => ({
           throw err;
         }
 
+        const delivery = acpRouted.deliveryId ? acpMessageDelivery(acpRouted.deliveryId) : null;
         if (acpRouted.routed && acpRouted.queued) {
           unsubAcp();
+          if (delivery && acpRouted.threadId) {
+            giveBackToThread(get, notebook, acpRouted.threadId, trimmedMessage, delivery);
+          }
           set({ acpSetupNotice: null });
           const ticket = agentsListOrder.begin();
           void client
@@ -7760,6 +7847,7 @@ export const useAppStore = create<AppState>((set, get) => ({
             explicitNotesAccess: effectiveNotesAccess,
             explicitEnvMode: effectiveEnvMode,
             explicitTargetDeviceId: effectiveTargetDeviceId,
+            delivery,
             unsubAcp,
             earlyEvents,
             bindSubscription: (sid, handler) => {
@@ -7767,6 +7855,13 @@ export const useAppStore = create<AppState>((set, get) => ({
               onAcpEvent = handler;
             },
           });
+          const outcome = await delivery;
+          if (outcome?.givenBack) throw new Error(outcome.reason);
+          if (outcome?.reason) {
+            // (Its thread keeps it, and says the same.)
+            const id = `agents-not-sent-${acpRouted.threadId ?? params.threadId}`;
+            get().pushToast({ id, message: outcome.reason, tone: 'danger' });
+          }
           return;
         }
 
@@ -7867,7 +7962,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           agentThreads: workingThreads,
           runningAgentsCount: workingThreads.filter((th) => th.state === 'working').length,
         });
-        params.onThread?.(targetThreadId);
+        params.onThread?.(targetThreadId, true);
 
         const activePageId = get().activePageId ?? get().activePage?.id ?? undefined;
         const streamId = `stream-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -8251,7 +8346,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           : [res.thread, ...state.agentThreads],
       }));
     }
-    params.onThread?.(res.thread.id);
+    params.onThread?.(res.thread.id, true);
   },
 
   setThreadNotesAccess: async (threadId, notesAccess) => {
@@ -8358,6 +8453,11 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
 
     if (acpRouted.routed && acpRouted.sessionId) {
+      const delivery = acpRouted.deliveryId ? acpMessageDelivery(acpRouted.deliveryId) : null;
+      if (delivery && acpRouted.threadId) {
+        // (The dialog the task was written in is closed by then: it goes to the thread made for it.)
+        giveBackToThread(get, notebook, acpRouted.threadId, trimmedPrompt, delivery);
+      }
       await startAcpTurnStream({
         get,
         set,
@@ -8374,6 +8474,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         explicitEnvMode:
           acpRouted.envMode ?? (args.envMode === 'worktree' ? 'worktree' : parentThread?.envMode),
         explicitTargetDeviceId: args.targetDeviceId ?? parentThread?.targetDeviceId,
+        delivery,
         unsubAcp,
         earlyEvents,
         bindSubscription: (sid, handler) => {
@@ -8461,6 +8562,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   deleteAgentThread: async (threadId) => {
     const { client, vaultPath } = get();
     if (!client) return false;
+    deletedHere.add(threadId);
     try {
       const res = await client.call('agents.delete', { threadId });
       if (res.deleted) {
@@ -8490,6 +8592,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       return res.deleted;
     } catch {
       return false;
+    } finally {
+      deletedHere.delete(threadId);
     }
   },
 
@@ -8716,7 +8820,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         }));
       }
       get().pushToast({
-        id: `agents-send-err-${Date.now()}`,
+        id: `agents-not-sent-${threadId}`,
         message: err instanceof Error ? err.message : String(err),
         tone: 'danger',
       });

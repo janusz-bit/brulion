@@ -196,6 +196,7 @@ describe('RemoteThreadCanvas pictures in the composer', () => {
       deviceId: 'dev_nixos',
       path: THREAD,
       text: '',
+      id: expect.any(String),
       pictures: [
         { name: 'Paragon żabki.jpg', data: base64(JPEG) },
         { name: 'ekran.png', data: base64(PNG) },
@@ -223,7 +224,12 @@ describe('RemoteThreadCanvas pictures in the composer', () => {
     });
     fireEvent.click(screen.getByTestId('remote-send-btn'));
     await waitFor(() => expect(sent).toHaveLength(3));
-    expect(sent[2]).toEqual({ deviceId: 'dev_nixos', path: THREAD, text: 'Dzięki' });
+    expect(sent[2]).toEqual({
+      deviceId: 'dev_nixos',
+      path: THREAD,
+      text: 'Dzięki',
+      id: expect.any(String),
+    });
   });
 
   it('attaches a pasted screenshot and leaves pasted text alone', async () => {

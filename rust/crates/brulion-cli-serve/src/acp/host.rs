@@ -11,20 +11,21 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::fmt;
 
 use brulion_acp::isotime::{iso_ms, parse_iso_ms};
+use brulion_acp::remote::REPLACED_STREAM;
 use brulion_acp::{
     APP_FEATURE, APP_METHOD, APP_SCOPE_CHAT, APP_SCOPE_CONTROL, AppAnswer, AppCall, AppSession,
     CHATS_FEATURE, CODE_FEATURE, CodeSession, DEVICES_FEATURE, GitKind, HostProject,
-    INVALID_PARAMS, MAX_APP_PNG_BYTES, MAX_LINE_BYTES, MAX_REMOTE_BRANCHES, MAX_REMOTE_CHANGES,
-    MAX_REMOTE_GIT_BODY_BYTES, MAX_REMOTE_PAGE_BYTES, MAX_REMOTE_PATH_CHARS,
+    INVALID_PARAMS, MAX_APP_PNG_BYTES, MAX_LINE_BYTES, MAX_MESSAGE_ID_CHARS, MAX_REMOTE_BRANCHES,
+    MAX_REMOTE_CHANGES, MAX_REMOTE_GIT_BODY_BYTES, MAX_REMOTE_PAGE_BYTES, MAX_REMOTE_PATH_CHARS,
     MAX_REMOTE_PICTURE_BYTES, MAX_REMOTE_PICTURES_BYTES, MAX_WORKTREE_TITLE_CHARS,
-    METHOD_NOT_FOUND, REMOTE_API_PREFIX, REMOTE_PROTOCOL, REMOTE_WAIT_SECONDS, RESOURCE_NOT_FOUND,
-    RemoteBranch, RemoteChats, RemoteCheckpoint, RemoteDevice, RemoteGitRequest, RemoteGitResult,
-    RemoteTerminalOpen, SCRATCH_FEATURE, SCRATCH_PROJECT, Scope, Scopes, TERMINAL_FEATURE,
-    TURN_META_KEY, checkpoint_notification, default_scratch_root, default_worktrees_root,
-    is_chat_picture_path, is_remote_chat_path, normalize_pairing_code, parse_host_projects,
-    pictures_json, pull_request_number, remote_branches_json, remote_picture_mime,
-    remote_pictures_from_json, scope_for, scope_names, scopes_from, take_app_session,
-    take_code_session, worktree_place,
+    METHOD_NOT_FOUND, MIN_MESSAGE_ID_CHARS, REMOTE_API_PREFIX, REMOTE_PROTOCOL,
+    REMOTE_WAIT_SECONDS, RESOURCE_NOT_FOUND, RemoteBranch, RemoteChats, RemoteCheckpoint,
+    RemoteDevice, RemoteGitRequest, RemoteGitResult, RemoteTerminalOpen, SCRATCH_FEATURE,
+    SCRATCH_PROJECT, Scope, Scopes, TERMINAL_FEATURE, TURN_META_KEY, checkpoint_notification,
+    default_scratch_root, default_worktrees_root, is_chat_picture_path, is_message_id,
+    is_remote_chat_path, normalize_pairing_code, parse_host_projects, pictures_json,
+    pull_request_number, remote_branches_json, remote_picture_mime, remote_pictures_from_json,
+    scope_for, scope_names, scopes_from, take_app_session, take_code_session, worktree_place,
 };
 use brulion_crypto::sha256;
 use brulion_gitcli::{
@@ -61,6 +62,7 @@ use crate::acp::api_error;
 use crate::acp::devices::{AcpDevices, Asker};
 use crate::acp::terminals::{AcpTerminals, PtyFactory, UnavailablePtyFactory};
 use crate::acp::trust::PairTrust;
+use crate::acp::worktree_asks::{AskedWorktree, WorktreeAsk, WorktreeAsks};
 use crate::host::{ClockHandle, FsHandle, LogSink, StateFs, std_fs};
 use crate::http::{
     ConnId, Headers, Reply, Request, Response, Server as HttpServer, ServerAction, ServerLimits,
@@ -377,9 +379,12 @@ pub fn agent_preset(id: &str) -> Option<HostAgent> {
     }
 }
 
+/// The longest id of an agent, as the desktop app allows it.
+const MAX_AGENT_ID_LENGTH: usize = 64;
+
 fn valid_agent_id(id: &str) -> bool {
     !id.is_empty()
-        && utf16_len(id) <= 40
+        && id.len() <= MAX_AGENT_ID_LENGTH
         && id
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
@@ -396,13 +401,21 @@ pub fn parse_host_agent(spec: &str) -> Result<HostAgent, String> {
         Some(colon) => (head_raw[..colon].trim(), head_raw[colon + 1..].trim()),
         None => (head_raw, ""),
     };
+    host_agent(id, name, command)
+}
+
+/// An agent of its fields: without a command the preset of that id, without a name the preset's
+/// or the id. The error never holds the command, which may have a key among its arguments.
+fn host_agent(id: &str, name: &str, command: &str) -> Result<HostAgent, String> {
+    let (id, name, command) = (id.trim(), name.trim(), command.trim());
     if !valid_agent_id(id) {
         return Err(format!(
-            "an agent's id is letters, digits, \"-\" and \"_\": {spec}"
+            "an agent's id is letters, digits, \"-\" and \"_\" ({MAX_AGENT_ID_LENGTH} at most): {id}"
         ));
     }
+    let known = agent_preset(id);
     if command.is_empty() {
-        let mut known = agent_preset(id).ok_or_else(|| {
+        let mut known = known.ok_or_else(|| {
             format!(
                 "no command for the agent {id} (id=command, or one of antigravity, claude, codex, gemini, opencode)"
             )
@@ -415,13 +428,10 @@ pub fn parse_host_agent(spec: &str) -> Result<HostAgent, String> {
     if split_command(command).is_empty() {
         return Err(format!("the agent {id} has no command"));
     }
-    let known = agent_preset(id);
     let display = if !name.is_empty() {
         name.to_owned()
-    } else if let Some(k) = known {
-        k.name
     } else {
-        id.to_owned()
+        known.map_or_else(|| id.to_owned(), |k| k.name)
     };
     Ok(HostAgent {
         id: id.to_owned(),
@@ -430,56 +440,195 @@ pub fn parse_host_agent(spec: &str) -> Result<HostAgent, String> {
     })
 }
 
-/// Loads agents from `--agents` (JSON array file) and `;`-separated `--agent` entries.
-pub fn agents_from_args(args: &Object, fs: &dyn StateFs) -> Result<Vec<HostAgent>, String> {
-    let mut out: Vec<HostAgent> = Vec::new();
-    let mut add = |agent: HostAgent| -> Result<(), String> {
-        if out.iter().any(|b| b.id == agent.id) {
-            return Err(format!("the agent {} is given twice", agent.id));
-        }
-        out.push(agent);
-        Ok(())
-    };
-    let file = args.value("agents").to_qstring();
-    let file = file.trim();
-    if !file.is_empty() {
-        let raw = fs
-            .read(file)
-            .map_err(|e| format!("cannot read {file}: {e}"))?;
-        let slice = if raw.len() > MAX_AGENTS_FILE_BYTES {
-            &raw[..MAX_AGENTS_FILE_BYTES]
-        } else {
-            &raw
-        };
-        let Ok(Value::Array(list)) = parse(slice) else {
-            return Err(format!(
-                "{file} is no JSON list of agents ([{{id, name, command}}])"
-            ));
-        };
-        for v in list {
-            let o = v.to_object();
-            let mut spec = o.value("id").to_qstring();
-            let name = o.value("name").to_qstring();
-            if !name.is_empty() {
-                spec.push(':');
-                spec.push_str(&name);
-            }
-            let command = o.value("command").to_qstring();
-            if !command.is_empty() {
-                spec.push('=');
-                spec.push_str(&command);
-            }
-            add(parse_host_agent(&spec)?)?;
-        }
+/// The file name of a command's program, without its folder and arguments: all that logs and
+/// paired devices are told of a command.
+pub fn command_program_name(command: &str) -> String {
+    let program = split_command(command)
+        .into_iter()
+        .next()
+        .unwrap_or_default();
+    program_file_name(&program).to_owned()
+}
+
+/// The last part of a program's path, whichever separator it has.
+pub fn program_file_name(program: &str) -> &str {
+    program.rsplit(['/', '\\']).next().unwrap_or(program)
+}
+
+/// The agents of `--agent`: specifications separated by `;`.
+pub fn parse_host_agents(specs: &str) -> Result<Vec<HostAgent>, String> {
+    specs
+        .split(';')
+        .filter(|spec| !spec.trim().is_empty())
+        .map(parse_host_agent)
+        .collect()
+}
+
+/// The agents of the `--agents` file, a JSON list of `{id, name, command}`. An error names the
+/// file and the entry's place, never what the entry holds.
+fn parse_agents_file(file: &str, raw: &[u8]) -> Result<Vec<HostAgent>, String> {
+    if raw.len() > MAX_AGENTS_FILE_BYTES {
+        return Err(format!(
+            "{file} is larger than {MAX_AGENTS_FILE_BYTES} bytes"
+        ));
     }
-    let inline = args.value("agent").to_qstring();
-    for spec in inline.split(';') {
-        if spec.trim().is_empty() {
-            continue;
-        }
-        add(parse_host_agent(spec)?)?;
+    let Ok(Value::Array(list)) = parse(raw) else {
+        return Err(format!(
+            "{file} is no JSON list of agents ([{{id, name, command}}])"
+        ));
+    };
+    let mut out = Vec::with_capacity(list.len());
+    for (i, v) in list.into_iter().enumerate() {
+        let o = v.to_object();
+        let field = |key: &str| o.value(key).to_qstring();
+        out.push(
+            host_agent(&field("id"), &field("name"), &field("command")).map_err(|_| {
+                format!(
+                    "{file}: entry {} needs an id (letters, digits, \"-\" and \"_\", {MAX_AGENT_ID_LENGTH} at most) and a command",
+                    i + 1
+                )
+            })?,
+        );
     }
     Ok(out)
+}
+
+fn read_agents_file(file: &str, fs: &dyn StateFs) -> Result<Vec<u8>, String> {
+    fs.read(file)
+        .map_err(|e| format!("cannot read {file}: {e}"))
+}
+
+/// The agents of the `file`, then the `inline` ones of `--agent`. An id given twice is an error,
+/// which names the file's entry if it is one of those.
+fn with_inline_agents(
+    file: &str,
+    mut agents: Vec<HostAgent>,
+    inline: &[HostAgent],
+) -> Result<Vec<HostAgent>, String> {
+    let mut ids = BTreeSet::new();
+    if let Some(twice) = inline.iter().find(|a| !ids.insert(a.id.as_str())) {
+        return Err(format!("the agent {} is given twice", twice.id));
+    }
+    if let Some(at) = agents.iter().position(|a| !ids.insert(a.id.as_str())) {
+        return Err(format!(
+            "{file}: entry {} has the id of another agent",
+            at + 1
+        ));
+    }
+    agents.extend_from_slice(inline);
+    Ok(agents)
+}
+
+/// The agents of `--agents` (`file`, empty for none) and `--agent` (`inline`) together.
+pub fn load_host_agents(
+    file: &str,
+    inline: &[HostAgent],
+    fs: &dyn StateFs,
+) -> Result<Vec<HostAgent>, String> {
+    let listed = if file.is_empty() {
+        Vec::new()
+    } else {
+        parse_agents_file(file, &read_agents_file(file, fs)?)?
+    };
+    with_inline_agents(file, listed, inline)
+}
+
+/// The agents a running server offers: those of `--agent` and those of the `--agents` file, which
+/// is read again when its size or time changes. A file that is gone or broken leaves the last
+/// good list.
+pub struct HostAgentsStore {
+    path: String,
+    inline: Vec<HostAgent>,
+    fs: FsHandle,
+    agents: Vec<HostAgent>,
+    /// Time and size of the file as last read.
+    seen: Option<(Option<i64>, Option<u64>)>,
+    /// What was last said of a file that could not be used.
+    problem: String,
+}
+
+impl fmt::Debug for HostAgentsStore {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("HostAgentsStore")
+            .field("path", &self.path)
+            .field("agents", &self.agents.len())
+            .finish()
+    }
+}
+
+impl HostAgentsStore {
+    /// `path` may be empty: then there are only the `inline` agents.
+    pub fn new(path: impl Into<String>, inline: Vec<HostAgent>, fs: FsHandle) -> Self {
+        Self {
+            path: path.into(),
+            agents: inline.clone(),
+            inline,
+            fs,
+            seen: None,
+            problem: String::new(),
+        }
+    }
+
+    fn stamp(&self) -> Option<(Option<i64>, Option<u64>)> {
+        let fs = self.fs.borrow();
+        fs.exists(&self.path)
+            .then(|| (fs.modified_ms(&self.path), fs.file_size(&self.path)))
+    }
+
+    /// Reads the agents for the start of the server, which a file that cannot be used refuses.
+    pub fn load(&mut self) -> Result<(), String> {
+        let stamp = self.stamp();
+        self.agents = load_host_agents(&self.path, &self.inline, &*self.fs.borrow())?;
+        self.seen = stamp;
+        Ok(())
+    }
+
+    /// Reads the file again if it changed; returns what the log should say of it.
+    pub fn refresh(&mut self) -> Option<String> {
+        if self.path.is_empty() {
+            return None;
+        }
+        let stamp = self.stamp();
+        if stamp.is_none() {
+            self.seen = None;
+            let gone = format!("{} is not there", self.path);
+            return self.keep(gone);
+        }
+        if stamp == self.seen {
+            return None;
+        }
+        let read = read_agents_file(&self.path, &*self.fs.borrow());
+        let raw = match read {
+            Ok(raw) => raw,
+            // Tried again the next time: its time and size need not change until it can be read.
+            Err(why) => return self.keep(why),
+        };
+        self.seen = stamp;
+        let loaded = parse_agents_file(&self.path, &raw)
+            .and_then(|listed| with_inline_agents(&self.path, listed, &self.inline));
+        match loaded {
+            Ok(agents) => {
+                self.problem.clear();
+                let changed = agents != self.agents;
+                self.agents = agents;
+                changed.then(|| format!("agents: {}", self.agents.len()))
+            }
+            Err(why) => self.keep(why),
+        }
+    }
+
+    fn keep(&mut self, why: String) -> Option<String> {
+        if why == self.problem {
+            return None;
+        }
+        let line = format!("the agents stay as they were: {why}");
+        self.problem = why;
+        Some(line)
+    }
+
+    pub fn agents(&self) -> &[HostAgent] {
+        &self.agents
+    }
 }
 
 // ---- Pairing codes, tokens, QR code -------------------------------------------------------------
@@ -1353,6 +1502,11 @@ pub trait GitBackend {
         format!("refs/brulion/checkpoints/{id}")
     }
 
+    /// Whether the repository has this local branch: a worktree removed leaves its own behind.
+    fn has_branch(&self, _folder: &str, _branch: &str) -> bool {
+        false
+    }
+
     fn worktrees(&mut self, folder: &str) -> GitOp<GitWorktreeList>;
     fn add_worktree(
         &mut self,
@@ -1532,7 +1686,10 @@ pub struct AcpHostOptions {
     pub public_url: String,
     pub public_host: String,
     pub state_file: String,
+    /// The agents of `--agent`, which stay as they are.
     pub agents: Vec<HostAgent>,
+    /// The file of `--agents`, read again whenever it changes.
+    pub agents_file: String,
     pub projects_file: String,
     pub tools: bool,
     pub tools_program: String,
@@ -1578,6 +1735,7 @@ impl Default for AcpHostOptions {
             public_host: String::new(),
             state_file: String::new(),
             agents: Vec::new(),
+            agents_file: String::new(),
             projects_file: String::new(),
             tools: true,
             tools_program: String::new(),
@@ -1726,6 +1884,8 @@ enum ChatCallKind {
 struct PendingChatCall {
     reply: Reply,
     kind: ChatCallKind,
+    /// The call as an app that knows no message ids takes it: asked so if it refuses the id.
+    without_id: Option<(String, Object)>,
 }
 
 struct ChatPoll {
@@ -1792,6 +1952,7 @@ enum PendingGit {
         reply: Reply,
         folder: String,
         branch: String,
+        ask: Option<WorktreeAsk>,
     },
     OriginHead {
         reply: Reply,
@@ -1883,6 +2044,7 @@ pub struct AcpHost {
     mcp_servers: Vec<Value>,
 
     store: Option<HostStateStore>,
+    agents: HostAgentsStore,
     projects: Option<HostProjectsStore>,
     terminals: AcpTerminals,
     devices: AcpDevices,
@@ -1896,6 +2058,7 @@ pub struct AcpHost {
 
     app: Option<AsyncControlClient>,
     app_calls: HashMap<CallId, PendingChatCall>,
+    worktree_asks: WorktreeAsks,
     chat_polls: HashMap<u64, ChatPoll>,
     next_poll: u64,
     app_actions: Vec<ClientAction>,
@@ -1950,6 +2113,11 @@ impl AcpHost {
         devices.set_relay_wait_seconds(options.device_relay_seconds);
         let notebook = Box::new(FsNotebook::new(root.clone(), fs.clone()));
         let http = HttpServer::new(options.limits);
+        let agents = HostAgentsStore::new(
+            options.agents_file.as_str(),
+            options.agents.clone(),
+            fs.clone(),
+        );
         Self {
             root,
             options,
@@ -1971,6 +2139,7 @@ impl AcpHost {
             origins: Vec::new(),
             mcp_servers: Vec::new(),
             store: None,
+            agents,
             projects: None,
             terminals,
             devices,
@@ -1982,6 +2151,7 @@ impl AcpHost {
             next_app_call: 1,
             app: None,
             app_calls: HashMap::new(),
+            worktree_asks: WorktreeAsks::default(),
             chat_polls: HashMap::new(),
             next_poll: 1,
             app_actions: Vec::new(),
@@ -2088,7 +2258,8 @@ impl AcpHost {
     pub fn start(&mut self, bound_port: u16) -> Result<(), String> {
         let has_app_link =
             !self.options.app_socket.is_empty() && !self.options.app_token.is_empty();
-        if self.options.agents.is_empty() && !has_app_link {
+        self.agents.load()?;
+        if self.agents.agents().is_empty() && !has_app_link {
             return Err(tr!(
                 "brulion::cli",
                 "No agent: give one with --agent (or --agents)"
@@ -2812,7 +2983,8 @@ impl AcpHost {
                 reply,
                 folder,
                 branch,
-            } => self.finish_add_worktree(reply, &folder, &branch, outcome),
+                ask,
+            } => self.finish_add_worktree(reply, &folder, &branch, ask, outcome),
             PendingGit::CommitDone { reply, branch } => {
                 self.finish_commit_done(reply, &branch, outcome)
             }
@@ -3445,7 +3617,7 @@ impl AcpHost {
             return;
         }
         if parts[0] == "projects" {
-            self.projects_request(&parts, request, reply);
+            self.projects_request(&who, &parts, request, reply);
             return;
         }
         if parts[0] == "terminals" {
@@ -3726,7 +3898,15 @@ impl AcpHost {
         }
     }
 
-    fn info(&self) -> Response {
+    /// Reads the `--agents` file again if it changed. Streams keep the agent they started with.
+    fn refresh_agents(&mut self) {
+        if let Some(line) = self.agents.refresh() {
+            self.say(&line);
+        }
+    }
+
+    fn info(&mut self) -> Response {
+        self.refresh_agents();
         let mut features = Vec::new();
         if self.tunnel.is_some() {
             features.push(Value::from(APP_FEATURE));
@@ -3743,12 +3923,12 @@ impl AcpHost {
         }
         features.push(Value::from(DEVICES_FEATURE));
 
-        let mut agents = Vec::with_capacity(self.options.agents.len());
-        for a in &self.options.agents {
+        let mut agents = Vec::with_capacity(self.agents.agents().len());
+        for a in self.agents.agents() {
             let mut o = Object::new();
             o.insert("id", a.id.as_str());
             o.insert("name", a.name.as_str());
-            o.insert("command", a.command.as_str());
+            o.insert("command", command_program_name(&a.command));
             agents.push(Value::Object(o));
         }
         let sync_obj = match &self.sync {
@@ -3779,7 +3959,8 @@ impl AcpHost {
             .and_then(|v| v.as_object().cloned())
             .unwrap_or_default();
         let id = body.value("agent").to_qstring();
-        let Some(agent) = self.options.agents.iter().find(|a| a.id == id).cloned() else {
+        self.refresh_agents();
+        let Some(agent) = self.agents.agents().iter().find(|a| a.id == id).cloned() else {
             return api_error(
                 404,
                 "unknown_agent",
@@ -3794,7 +3975,7 @@ impl AcpHost {
             .map(|s| s.id.clone())
             .collect();
         for old in old_ids {
-            self.retire(&old, "replaced by a new stream of the device");
+            self.retire(&old, REPLACED_STREAM);
         }
 
         let running = self.streams.values().filter(|s| !s.closed).count();
@@ -3880,17 +4061,18 @@ impl AcpHost {
     }
 
     fn start_agent(&mut self, stream_id: &str) {
-        let Some(command) = self.streams.get(stream_id).map(|s| s.agent.command.clone()) else {
+        let Some(agent) = self.streams.get(stream_id).map(|s| s.agent.clone()) else {
             return;
         };
-        let parts = split_command(&command);
+        let parts = split_command(&agent.command);
         let program = parts.first().cloned().unwrap_or_default();
         let args = if parts.len() > 1 {
             parts[1..].to_vec()
         } else {
             Vec::new()
         };
-        self.say(&format!("{stream_id}: starting {command} in {}", self.root));
+        // Not its command: a key may be among the arguments.
+        self.say(&format!("{stream_id}: starting {}", agent.name));
         match self.spawner.spawn(stream_id, &program, &args, &self.root) {
             Ok(proc) => {
                 if let Some(s) = self.streams.get_mut(stream_id) {
@@ -3921,6 +4103,17 @@ impl AcpHost {
             );
         }
         let messages = body.value("messages").to_array();
+        let has_new_prompt = (from..).zip(&messages).any(|(idx, v)| {
+            idx >= received_now && v.get("method").as_str() == Some("session/prompt")
+        });
+        if has_new_prompt && self.streams.get(stream_id).is_none_or(|s| s.closed) {
+            // (Confirmed, a message of the user would be taken for one its agent has.)
+            return api_error(
+                404,
+                "no_stream",
+                "No such stream: the agent's process ended here",
+            );
+        }
         for (i, v) in messages.into_iter().enumerate() {
             let idx = from + i as i64;
             let current_received = self.streams.get(stream_id).map_or(0, |s| s.received);
@@ -4929,8 +5122,20 @@ impl AcpHost {
             return;
         };
         let call_id = app.call(method, params, timeout_ms, now_mono);
-        self.app_calls
-            .insert(call_id, PendingChatCall { reply, kind });
+        let without_id = params.contains_key("id").then(|| {
+            let mut plain = params.clone();
+            plain.remove("id");
+            plain.remove("from");
+            (method.to_owned(), plain)
+        });
+        self.app_calls.insert(
+            call_id,
+            PendingChatCall {
+                reply,
+                kind,
+                without_id,
+            },
+        );
     }
 
     fn finish_app_call(&mut self, pending: PendingChatCall, r: IpcResponse) {
@@ -4941,6 +5146,14 @@ impl AcpHost {
             return;
         }
         if !r.ok {
+            // An app older than the ids refused the call unread: it gets it as it knows it.
+            if let Some((method, params)) = pending.without_id
+                && refuses_message_id(&r)
+            {
+                let timeout = self.chat_timeout_ms();
+                self.relay_app(&method, &params, timeout, pending.reply, pending.kind);
+                return;
+            }
             self.send_reply(pending.reply, app_error(&r));
             return;
         }
@@ -5156,7 +5369,7 @@ impl AcpHost {
         };
         let action = parts[1];
         if action == "start" {
-            let params = match chat_start_params(&body) {
+            let params = match chat_start_params(&device.id, &body) {
                 Ok(p) => p,
                 Err(resp) => {
                     self.send_reply(reply, resp);
@@ -5192,7 +5405,7 @@ impl AcpHost {
         let timeout = self.chat_timeout_ms();
         match action {
             "send" => {
-                let params = match chat_send_params(&path, &body) {
+                let params = match chat_send_params(&device.id, &path, &body) {
                     Ok(p) => p,
                     Err(resp) => {
                         self.send_reply(reply, resp);
@@ -6746,7 +6959,13 @@ impl AcpHost {
         );
     }
 
-    fn projects_request(&mut self, parts: &[&str], request: &Request, reply: Reply) {
+    fn projects_request(
+        &mut self,
+        device: &PairedDevice,
+        parts: &[&str],
+        request: &Request,
+        reply: Reply,
+    ) {
         if parts.len() == 1 {
             let resp = self.project_list();
             self.send_reply(reply, resp);
@@ -6767,7 +6986,7 @@ impl AcpHost {
             return;
         }
         match parts[2] {
-            "worktrees" => self.create_worktree(project, request, reply),
+            "worktrees" => self.create_worktree(device, project, request, reply),
             "changes" => self.project_changes(project, request, reply),
             "branches" => self.project_branches(project, reply),
             _ => self.project_diff(project, request, reply),
@@ -6798,7 +7017,13 @@ impl AcpHost {
         Response::json(200, &out)
     }
 
-    fn create_worktree(&mut self, project: &str, request: &Request, reply: Reply) {
+    fn create_worktree(
+        &mut self,
+        device: &PairedDevice,
+        project: &str,
+        request: &Request,
+        reply: Reply,
+    ) {
         let parsed = parse(&request.body).ok();
         let body = parsed
             .as_ref()
@@ -6825,6 +7050,13 @@ impl AcpHost {
             self.send_reply(reply, api_error(400, "bad_base", "That is no branch"));
             return;
         }
+        let id = match message_id_of(&body) {
+            Ok(id) => id,
+            Err(resp) => {
+                self.send_reply(reply, resp);
+                return;
+            }
+        };
         let Some(projects) = &mut self.projects else {
             self.send_reply(
                 reply,
@@ -6864,8 +7096,33 @@ impl AcpHost {
             );
             return;
         }
+        // Asked again for the same start: the worktree made for it, unless it was removed since.
+        let ask = id.map(|id| WorktreeAsk {
+            device: device.id.clone(),
+            project: p.id.clone(),
+            id,
+            base: from.clone(),
+        });
+        if let Some(ask) = &ask {
+            let now = self.clock.monotonic_ms();
+            match self.worktree_asks.known(ask, reply, now) {
+                AskedWorktree::New => {}
+                AskedWorktree::Making => return,
+                AskedWorktree::Made { folder, branch } => {
+                    if self.fs.borrow().is_dir(&folder) {
+                        self.send_reply(reply, worktree_answer(&folder, &branch));
+                        return;
+                    }
+                    self.worktree_asks.forget(ask);
+                }
+            }
+        }
         let fs_ref = self.fs.clone();
-        let taken = |path: &str| fs_ref.borrow().exists(path);
+        let git = &self.git;
+        let taken = |path: &str| {
+            let name = path.rsplit('/').next().unwrap_or(path);
+            fs_ref.borrow().exists(path) || git.has_branch(&folder, &format!("brulion/{name}"))
+        };
         let place = worktree_place(&p.worktrees_root, &p.id, &title, Some(&taken));
         let parent = parent_dir(&place.folder);
         if self.fs.borrow_mut().mkdir_all(&parent).is_err() {
@@ -6880,12 +7137,15 @@ impl AcpHost {
             p.id, place.folder, place.branch
         ));
         let base_ref = if from.is_empty() { "HEAD" } else { &from };
+        if let Some(ask) = &ask {
+            self.worktree_asks.making(ask);
+        }
         match self
             .git
             .add_worktree(&folder, &place.folder, &place.branch, base_ref)
         {
             GitOp::Ready(outcome) => {
-                self.finish_add_worktree(reply, &place.folder, &place.branch, outcome)
+                self.finish_add_worktree(reply, &place.folder, &place.branch, ask, outcome)
             }
             GitOp::Pending(ticket) => {
                 self.pending_git.insert(
@@ -6894,6 +7154,7 @@ impl AcpHost {
                         reply,
                         folder: place.folder,
                         branch: place.branch,
+                        ask,
                     },
                 );
             }
@@ -6905,20 +7166,29 @@ impl AcpHost {
         reply: Reply,
         folder: &str,
         branch: &str,
+        ask: Option<WorktreeAsk>,
         outcome: GitOutcome,
     ) {
+        let mut replies = vec![reply];
+        if let Some(ask) = ask {
+            let made = outcome.ok.then_some((folder, branch));
+            let now = self.clock.monotonic_ms();
+            replies.extend(self.worktree_asks.finished(&ask, made, now));
+        }
         if !outcome.ok {
             self.say(&format!(
                 "worktree not made: {}",
                 left(&outcome.message, 300)
             ));
-            self.send_reply(reply, git_failed(&outcome.message));
-            return;
         }
-        let mut o = Object::new();
-        o.insert("folder", folder);
-        o.insert("branch", branch);
-        self.send_reply(reply, Response::json(201, &o));
+        for reply in replies {
+            let resp = if outcome.ok {
+                worktree_answer(folder, branch)
+            } else {
+                git_failed(&outcome.message)
+            };
+            self.send_reply(reply, resp);
+        }
     }
 
     fn project_branches(&mut self, project: &str, reply: Reply) {
@@ -8087,7 +8357,52 @@ fn path_answer(path: &str, result: &Object, mut more: Object) -> Response {
     Response::json(200, &more)
 }
 
-fn chat_send_params(path: &str, body: &Object) -> Result<Object, Response> {
+/// The `id` a device gave what it asks for, so that asking again does not do it twice; none:
+/// `None`.
+fn message_id_of(body: &Object) -> Result<Option<String>, Response> {
+    let value = body.value("id");
+    if value.is_undefined() || value.is_null() {
+        return Ok(None);
+    }
+    match value.as_str().filter(|id| is_message_id(id)) {
+        Some(id) => Ok(Some(id.to_owned())),
+        None => Err(api_error(
+            400,
+            "bad_request",
+            &format!(
+                "id is {MIN_MESSAGE_ID_CHARS} to {MAX_MESSAGE_ID_CHARS} letters, digits, \"-\" and \"_\""
+            ),
+        )),
+    }
+}
+
+/// Hands the message's `id` on to the app, with the device it is an id of.
+fn name_message(params: &mut Object, device: &str, body: &Object) -> Result<(), Response> {
+    if let Some(id) = message_id_of(body)? {
+        params.insert("id", id.as_str());
+        params.insert("from", device);
+    }
+    Ok(())
+}
+
+/// Whether the app refused a call for the `id` (or `from`) of its message alone.
+fn refuses_message_id(r: &IpcResponse) -> bool {
+    !r.transport_error
+        && r.code == control_error::BAD_PARAMS
+        && matches!(
+            r.details.value("param").to_qstring().as_str(),
+            "id" | "from"
+        )
+}
+
+fn worktree_answer(folder: &str, branch: &str) -> Response {
+    let mut o = Object::new();
+    o.insert("folder", folder);
+    o.insert("branch", branch);
+    Response::json(201, &o)
+}
+
+fn chat_send_params(device: &str, path: &str, body: &Object) -> Result<Object, Response> {
     let text = body.value("text");
     let mode = body.value("mode").to_qstring();
     let pictures = remote_pictures_from_json(body.value("pictures"))
@@ -8122,10 +8437,11 @@ fn chat_send_params(path: &str, body: &Object) -> Result<Object, Response> {
     if !pictures.is_empty() {
         params.insert("pictures", Value::Array(pictures_json(&pictures)));
     }
+    name_message(&mut params, device, body)?;
     Ok(params)
 }
 
-fn chat_start_params(body: &Object) -> Result<Object, Response> {
+fn chat_start_params(device: &str, body: &Object) -> Result<Object, Response> {
     let project_val = body.value("project");
     if !project_val.is_undefined() && !project_val.is_null() && !project_val.is_string() {
         return Err(api_error(400, "bad_request", "project is a string"));
@@ -8166,6 +8482,7 @@ fn chat_start_params(body: &Object) -> Result<Object, Response> {
     if !pictures.is_empty() {
         params.insert("pictures", Value::Array(pictures_json(&pictures)));
     }
+    name_message(&mut params, device, body)?;
     Ok(params)
 }
 
@@ -8628,7 +8945,7 @@ pub fn host_started_envelope(
             let mut o = Object::new();
             o.insert("id", a.id.as_str());
             o.insert("name", a.name.as_str());
-            o.insert("command", a.command.as_str());
+            o.insert("command", command_program_name(&a.command));
             Value::Object(o)
         })
         .collect();

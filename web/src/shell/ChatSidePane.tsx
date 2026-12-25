@@ -60,8 +60,9 @@ function isStartFieldInUse(): boolean {
 }
 
 /**
- * The pane is closed on a thread of its own: that is the open one now, for the pane to show it again
- * and Agents too. Not over a field that is written in, which keeps its place and the pane its own,
+ * The pane is closed on a thread of its own, which is also any that was written to from it: that is
+ * the open one now, for the pane to show it again and Agents too. Not over a field that is written
+ * in, which keeps its place and the pane its own,
  * nor under the eyes of who is in Agents.
  */
 function leavePaneThread(threadId: string): void {
@@ -244,7 +245,8 @@ export function ChatSidePane({ compact = false }: { compact?: boolean }) {
     // under what is open beside it.
     const isBusy = currentThread?.state === 'working' || currentThread?.state === 'waiting';
     const { project, mode } = currentThread ?? { project: contextLabel, mode: 'notes' as const };
-    if (!currentThread) setPaneThreadId(chat);
+    // (From here on the pane stays with this conversation, whatever Agents shows.)
+    setPaneThreadId(currentThread?.id ?? chat);
     let made: string | null = null;
     await sendPrompt({
       place,
@@ -260,8 +262,8 @@ export function ChatSidePane({ compact = false }: { compact?: boolean }) {
           project,
           mode,
           ...(isBehind || isBusy ? { deliveryMode: 'queue' } : {}),
-          onThread: (id) => {
-            sent.onThread?.(id);
+          onThread: (id, isTaken) => {
+            sent.onThread?.(id, isTaken);
             // A new chat is that thread now, unless the pane shows another by then.
             const store = useAppStore.getState();
             if (currentThread || store.chatPaneThreadId !== chat) return;

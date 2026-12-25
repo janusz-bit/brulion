@@ -119,6 +119,7 @@ import {
   acpSessionStart,
   acpSessionStop,
   acpThreadDelegate,
+  acpMessageDelivery,
   acpThreadSend,
   acpThreadSession,
   acpThreadSetNotesAccess,
@@ -3886,6 +3887,10 @@ describe('appStore native bridge lifecycle', () => {
               queueHeld: false,
               pendingApprovals: [],
             };
+          case 'acp_message_take_back':
+            return true;
+          case 'acp_message_delivery':
+            return { givenBack: true, reason: 'Nie udało się połączyć z „Laptop”.', order: 7 };
           case 'acp_thread_send':
             return {
               routed: true,
@@ -3902,6 +3907,7 @@ describe('appStore native bridge lifecycle', () => {
               acpSessionId: 'proto_w2',
               queued: true,
               queuedPrompts: ['Prompt żółć'],
+              deliveryId: 'delivery-7',
               sessionInfo: sampleSessionInfo,
             };
           case 'acp_thread_set_notes_access':
@@ -4046,6 +4052,13 @@ describe('appStore native bridge lifecycle', () => {
         },
         undefined,
       );
+
+      expect(sent.deliveryId).toBe('delivery-7');
+      expect(await acpMessageDelivery('delivery-7')).toEqual({
+        givenBack: true,
+        reason: 'Nie udało się połączyć z „Laptop”.',
+        order: 7,
+      });
 
       const notesRes = await acpThreadSetNotesAccess('th-w2', false);
       expect(notesRes).toEqual({

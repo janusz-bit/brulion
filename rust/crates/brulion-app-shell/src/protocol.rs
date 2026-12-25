@@ -2895,6 +2895,9 @@ pub struct AgentQuestionAnswerUpdate {
 pub struct AgentsRecordTurnParams {
     #[serde(default)]
     pub thread_id: Option<String>,
+    /// The user's message with this id leaves the thread: it was not sent, and is in its field again.
+    #[serde(default)]
+    pub withdraw_message_id: Option<String>,
     #[serde(default)]
     pub title: Option<String>,
     #[serde(default)]

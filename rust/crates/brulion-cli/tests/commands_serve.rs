@@ -1135,6 +1135,171 @@ fn acp_serve_validation_and_live_http_smoke() {
     assert!(http_resp.contains("\"claude\""), "{http_resp}");
 }
 
+#[test]
+fn acp_serve_reads_its_agents_file_again_while_it_runs() {
+    let tmp = TempDir::new("acp-serve-agents");
+    let vault = tmp.join_str("Notatki");
+    let state_file = tmp.join_str("state/acp-remote.json");
+    let agents_file = tmp.join("state/agents.json");
+    let agents_path = tmp.join_str("state/agents.json");
+    fs::create_dir_all(&vault).expect("mkdir vault");
+    fs::create_dir_all(tmp.join("state")).expect("mkdir state");
+
+    // A file that is broken when the server starts is refused, its content untold.
+    write_file(&agents_file, b"[{\"command\": \"/bin/a --key s3cret\"}]");
+    let args = [
+        "acp",
+        "serve",
+        "--vault",
+        &vault,
+        "--state-file",
+        &state_file,
+        "--agents",
+        &agents_path,
+        "--port",
+        "0",
+    ];
+    let (code, out, err) = cli_with(empty_context(), &args, "");
+    assert_eq!(code, 2, "{out}");
+    assert_eq!(
+        json(&out).value("error").get("code").to_qstring(),
+        "bad_agent"
+    );
+    assert!(
+        !out.contains("s3cret") && !err.contains("s3cret"),
+        "{out}{err}"
+    );
+
+    let mut store = HostStateStore::with_std_fs(state_file.as_str());
+    store
+        .update(|s| {
+            s.devices.push(PairedDevice {
+                id: "dev_agents".to_owned(),
+                name: "Telefon".to_owned(),
+                token_hash: secret_hash("tok-agents-123"),
+                created_ms: Some(1_791_970_000_000),
+                last_used_ms: Some(1_791_970_000_000),
+                scopes: Scopes::ALL,
+            });
+            true
+        })
+        .expect("seed paired device");
+    write_file(
+        &agents_file,
+        r#"[{"id":"moj","name":"Mój","command":"/nie ma/moj --key s3cret"}]"#.as_bytes(),
+    );
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let client_stop = Arc::clone(&stop);
+    let (answers_tx, answers) = std::sync::mpsc::channel();
+    let ctx = empty_context()
+        .with_stop_signal(stop)
+        .with_on_listening(Box::new(move |port| {
+            let stop = Arc::clone(&client_stop);
+            let agents_file = agents_file.clone();
+            let answers = answers_tx.clone();
+            thread::spawn(move || {
+                let auth = Some("Bearer tok-agents-123");
+                let info = || http_req_loopback(port, "GET", "/acp/v1/info", auth, None);
+                let _ = answers.send(info());
+                write_file(
+                    &agents_file,
+                    br#"[{"id":"nowy","command":"\"/nie ma/nowy\" --key s3cret"}]"#,
+                );
+                let _ = answers.send(info());
+                let body = Some(r#"{"agent":"nowy"}"#);
+                let _ = answers.send(http_req_loopback(
+                    port,
+                    "POST",
+                    "/acp/v1/streams",
+                    auth,
+                    body,
+                ));
+                stop.store(true, Ordering::Relaxed);
+            });
+        }));
+    let (code, out, err) = cli_with(ctx, &args, "");
+    assert_eq!(code, 0, "stdout={out} stderr={err}");
+
+    let agents = |(status, body): (u16, String)| {
+        assert_eq!(status, 200, "{body}");
+        json(&body)
+            .value("agents")
+            .to_array()
+            .iter()
+            .map(|a| (a.get("id").to_qstring(), a.get("command").to_qstring()))
+            .collect::<Vec<_>>()
+    };
+    let wait = Duration::from_secs(10);
+    let first = agents(answers.recv_timeout(wait).expect("first info"));
+    assert_eq!(first, vec![("moj".to_owned(), "nie".to_owned())]);
+    let second = agents(answers.recv_timeout(wait).expect("second info"));
+    assert_eq!(second, vec![("nowy".to_owned(), "nowy".to_owned())]);
+    let (status, body) = answers.recv_timeout(wait).expect("stream");
+    assert_eq!(status, 201, "{body}");
+
+    // Neither the announcement nor the log, a failed start among it, tells a command or a folder.
+    assert!(err.contains("cannot start nowy"), "{err}");
+    for said in [&out, &err] {
+        assert!(
+            !said.contains("s3cret") && !said.contains("nie ma"),
+            "{said}"
+        );
+    }
+}
+
+/// The list may come from a pipe (`--agents <(...)`), which gives it once.
+#[cfg(unix)]
+#[test]
+fn acp_serve_takes_its_agents_from_a_pipe() {
+    let tmp = TempDir::new("acp-serve-pipe");
+    let vault = tmp.join_str("Notatki");
+    let state_file = tmp.join_str("state/acp-remote.json");
+    let pipe = tmp.join_str("state/agenci");
+    fs::create_dir_all(&vault).expect("mkdir vault");
+    fs::create_dir_all(tmp.join("state")).expect("mkdir state");
+    assert!(
+        std::process::Command::new("mkfifo")
+            .arg(&pipe)
+            .status()
+            .expect("mkfifo")
+            .success()
+    );
+    let writer = pipe.clone();
+    thread::spawn(move || {
+        let _ = fs::write(
+            writer,
+            r#"[{"id":"moj","name":"Mój","command":"/bin/cat"}]"#,
+        );
+    });
+    let (done_tx, done) = std::sync::mpsc::channel();
+    thread::spawn(move || {
+        let stop = Arc::new(AtomicBool::new(false));
+        let at_once = Arc::clone(&stop);
+        let ctx = empty_context()
+            .with_stop_signal(stop)
+            .with_on_listening(Box::new(move |_| at_once.store(true, Ordering::Relaxed)));
+        let args = [
+            "acp",
+            "serve",
+            "--vault",
+            &vault,
+            "--state-file",
+            &state_file,
+            "--agents",
+            &pipe,
+            "--port",
+            "0",
+        ];
+        let _ = done_tx.send(cli_with(ctx, &args, ""));
+    });
+    let (code, out, err) = done
+        .recv_timeout(Duration::from_secs(20))
+        .expect("the server started and stopped");
+    assert_eq!(code, 0, "stdout={out} stderr={err}");
+    assert!(out.contains("\"moj\""), "{out}");
+}
+
 // ---- 7. `acp agent` over piped stdin/stdout ----------------------------------------------------
 
 #[test]

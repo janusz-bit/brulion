@@ -16,7 +16,10 @@ use std::sync::Mutex;
 use tauri::{Emitter, Listener, Manager};
 
 pub mod acp_agents;
+mod acp_delivery;
+mod acp_remote_stream;
 pub mod ai;
+mod asked_once;
 pub mod automation;
 pub mod backend;
 pub mod clipper;
@@ -51,6 +54,7 @@ pub mod remote_threads;
 pub mod rpc;
 pub mod scan_pdf;
 pub mod secret_clipboard;
+mod send_failure;
 pub mod services;
 pub mod shell;
 pub mod speech;
@@ -379,6 +383,8 @@ pub fn run() {
                 acp_agents::acp_share_update_scopes,
                 remote_threads::acp_thread_session,
                 remote_threads::acp_thread_send,
+                acp_agents::acp_message_delivery,
+                acp_agents::acp_message_take_back,
                 remote_threads::acp_thread_set_notes_access,
                 remote_threads::acp_thread_delegate,
                 remote_threads::acp_remote_overview,
@@ -695,6 +701,8 @@ fn cleanup_on_exit<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
         .close_all();
     if let Some(acp) = app.try_state::<acp_agents::AcpAgentsRuntime>() {
         acp.keep_conversations_on_exit(app);
+        // (After what must be saved: it waits for the server to end.)
+        acp.end_sharing_on_exit();
     }
     index_cache::on_exit(app);
 }

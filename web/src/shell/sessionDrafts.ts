@@ -178,6 +178,16 @@ export interface PromptDraft {
   pictures: ComposerPicture[];
   /** What the question before a quit names it by: the thread's title, or the device's name. */
   name: string;
+  /** The message as it was last sent to another computer, which may have it: `messageIdFor`. */
+  attempt?: MessageAttempt;
+}
+
+interface MessageAttempt {
+  id: string;
+  text: string;
+  pictures: readonly ComposerPicture[];
+  /** What was chosen with it: a new thread's project, agent and worktree. */
+  choices: string;
 }
 
 /** What is typed into the field for a new task, with the day and the reminder chosen for it. */
@@ -227,12 +237,12 @@ const newTaskDrafts = new FieldDrafts<NewTaskDraft>();
 const newTasksOnTheirWay = new Set<string>();
 
 /**
- * One message that waits for the agent. `onThread`: the thread of this id has it, while the answer
- * may still be coming.
+ * One message that waits for the agent. `onThread`: it is in the thread of this id, while the answer
+ * may still be coming; not `isTaken`: it is still on its way to the agent, on a paired computer.
  */
 export interface OutgoingMessage {
   text: string;
-  deliver: (onThread: (threadId: string) => void) => Promise<void>;
+  deliver: (onThread: (threadId: string, isTaken: boolean) => void) => Promise<void>;
 }
 
 /**
@@ -240,7 +250,7 @@ export interface OutgoingMessage {
  * were written. It lives beside the drafts, not in the view: one opened again knows of them.
  */
 export interface OutgoingLine {
-  readonly place: PromptPlace;
+  place: PromptPlace;
   name: string;
   /** The first is the one being delivered. */
   readonly messages: OutgoingMessage[];
@@ -417,6 +427,74 @@ export function movePromptDraft(from: PromptPlace, to: PromptPlace, name: string
   }));
 }
 
+/** What came back into a field and stands at its beginning, in the order it was written. */
+const givenBack = new Map<string, { order: number; text: string }[]>();
+const joinTexts = (texts: string[]) => texts.filter((text) => text.trim()).join('\n\n');
+
+/**
+ * A message that waited for its turn could not be sent: it goes back into the field at `place`,
+ * before what was typed since. Several come one by one, in any order; `order` puts them right.
+ */
+export function giveBackPrompt(
+  place: PromptPlace,
+  name: string,
+  message: { order: number; text: string },
+): void {
+  const key = promptKey(place);
+  const { text } = getPromptDraft(place);
+  const before = givenBack.get(key) ?? [];
+  const beforeText = joinTexts(before.map((back) => back.text));
+  // (Edited or sent since: what is there now is the user's own text.)
+  const stands =
+    beforeText !== '' && (text === beforeText || text.startsWith(`${beforeText}\n\n`));
+  const back = [...(stands ? before : []), message].sort((a, b) => a.order - b.order);
+  const typed = stands ? text.slice(beforeText.length + 2) : text;
+  givenBack.set(key, back);
+  updatePromptDraft(place, () => ({
+    text: joinTexts([...back.map((one) => one.text), typed]),
+    name,
+  }));
+}
+
+function isSamePicture(a: ComposerPicture, b: ComposerPicture | undefined): boolean {
+  return a.name === b?.name && a.data === b.data;
+}
+
+function newMessageId(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+/**
+ * The id a message leaves `place` for another computer under. Sent again unchanged it has the same
+ * one, by which that computer knows a message it took already; `messageTaken` ends it.
+ */
+export function messageIdFor(
+  place: PromptPlace,
+  text: string,
+  pictures: readonly ComposerPicture[],
+  choices = '',
+): string {
+  const last = getPromptDraft(place).attempt;
+  if (
+    last &&
+    last.text === text &&
+    last.choices === choices &&
+    last.pictures.length === pictures.length &&
+    last.pictures.every((picture, i) => isSamePicture(picture, pictures[i]))
+  ) {
+    return last.id;
+  }
+  const id = newMessageId();
+  updatePromptDraft(place, () => ({ attempt: { id, text, pictures, choices } }));
+  return id;
+}
+
+/** The message last sent from `place` arrived: the next one is another, also in the same words. */
+export function messageTaken(place: PromptPlace): void {
+  if (getPromptDraft(place).attempt) updatePromptDraft(place, () => ({ attempt: undefined }));
+}
+
 export function isPromptOnItsWay(place: PromptPlace): boolean {
   return promptsOnTheirWay.has(promptKey(place));
 }
@@ -442,6 +520,13 @@ export function forgetThreadPrompts(vaultPath: string, threadId: string): void {
   if (!line) return;
   line.isDropped = true;
   outgoingLines.delete(promptKey(place));
+}
+
+/** The threads of the notebook that something is written to and not sent. */
+export function writtenThreadIds(vaultPath: string): string[] {
+  return [...promptDrafts.values()].flatMap(({ place }) =>
+    place.of === 'thread' && place.vaultPath === vaultPath ? [place.threadId] : [],
+  );
 }
 
 /** The computer was removed: what is typed for it has no field any more, and nowhere to go. */
@@ -554,6 +639,18 @@ export function passOutgoing(line: OutgoingLine): void {
   line.messages.shift();
   line.isFirstTaken = false;
   outgoingChanged(line);
+}
+
+/**
+ * The first message of the line made the thread at `place`, and is still on its way: what is written
+ * there now stands behind it, and all of it comes back there.
+ */
+export function moveOutgoingLine(line: OutgoingLine, place: PromptPlace, name: string): void {
+  if (outgoingLines.get(promptKey(line.place)) !== line) return;
+  outgoingLines.delete(promptKey(line.place));
+  line.place = place;
+  line.name = name;
+  outgoingLines.set(promptKey(place), line);
 }
 
 export function endOutgoingLine(line: OutgoingLine): void {
@@ -1149,6 +1246,7 @@ export function clearAllSessionDrafts(): void {
   promptDrafts.clear();
   promptsOnTheirWay.clear();
   outgoingLines.clear();
+  givenBack.clear();
   newTaskDrafts.clear();
   newTasksOnTheirWay.clear();
 }

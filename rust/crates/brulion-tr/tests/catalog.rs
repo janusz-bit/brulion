@@ -23,6 +23,14 @@ const COVERED: &[(&str, &str)] = &[
     ),
     // The conversations with AI agents: what a thread says in place of a failed answer.
     (
+        "src-tauri/src/acp_remote_stream.rs",
+        include_str!("../../../../src-tauri/src/acp_remote_stream.rs"),
+    ),
+    (
+        "src-tauri/src/send_failure.rs",
+        include_str!("../../../../src-tauri/src/send_failure.rs"),
+    ),
+    (
         "src-tauri/src/remote_threads.rs",
         include_str!("../../../../src-tauri/src/remote_threads.rs"),
     ),

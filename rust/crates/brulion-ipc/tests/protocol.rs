@@ -1282,6 +1282,27 @@ fn chat_start_accepts_notes_access_and_env_mode_and_rejects_bad_values() {
 }
 
 #[test]
+fn a_message_and_a_start_take_an_id_and_who_asks() {
+    for (method, params) in [
+        (
+            "chatSend",
+            r#"{"path":"AI/żółw.md","text":"Cześć","id":"0123456789","from":"dev_a"}"#,
+        ),
+        (
+            "chatStart",
+            r#"{"text":"Cześć","id":"0123456789","from":"dev_a"}"#,
+        ),
+    ] {
+        let request = ControlRequest::new(Value::Integer(1), method, obj(params));
+        assert_eq!(check_request(&request), None);
+        let odd = params.replace("\"0123456789\"", "7");
+        let request = ControlRequest::new(Value::Integer(1), method, obj(&odd));
+        let failure = check_request(&request).expect("id is a string");
+        assert_eq!(failure.details.value("param").to_qstring(), "id");
+    }
+}
+
+#[test]
 fn command_accepts_optional_arg_with_polish_path_and_rejects_non_string_arg() {
     let bare = ControlRequest::new(
         Value::Integer(1),

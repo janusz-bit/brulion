@@ -10,6 +10,7 @@ import {
   getOutgoingLine,
   getPromptDraft,
   isPromptOnItsWay,
+  moveOutgoingLine,
   movePromptDraft,
   passOutgoing,
   promptKey,
@@ -160,7 +161,7 @@ export async function sendPrompt(message: PromptToSend): Promise<void> {
     text,
     deliver: (onThread) => message.deliver({ onThread, openedAtSend }, false),
   });
-  const takeRestAlong =
+  let takeRestAlong =
     place.of === 'start'
       ? takeStartFieldAlong(notebook, project, place.project)
       : place.of === 'paneChat'
@@ -169,9 +170,17 @@ export async function sendPrompt(message: PromptToSend): Promise<void> {
   // A quit waits until the agent has the message, and asks about it if that takes longer.
   const settle = holdQuitFor();
   let madeThreadId: string | null = null;
-  const onThread = (id: string) => {
-    if (place.of !== 'thread') madeThreadId = id;
+  const onThread = (id: string, isTaken: boolean) => {
     takeRestAlong?.(id);
+    // (Only what stood there when its thread was made: the field is another conversation's now.)
+    takeRestAlong = null;
+    if (!isTaken) {
+      // (On its way to a paired computer, for a minute maybe: the user goes on in the thread.)
+      const title = useAppStore.getState().agentThreads.find((th) => th.id === id)?.title ?? '';
+      moveOutgoingLine(line, { of: 'thread', vaultPath: notebook, threadId: id }, title);
+      return;
+    }
+    if (place.of !== 'thread') madeThreadId = id;
     takeOutgoing(line);
     if (line.messages.length === 1) settle();
   };
@@ -181,16 +190,17 @@ export async function sendPrompt(message: PromptToSend): Promise<void> {
     // (In the line until the threads are read, for a quit to ask about them. What is sent meanwhile
     // stands behind them and goes on, unless its notebook is not open any more.)
     const failed = line.messages.length;
-    const isGone = place.of === 'thread' && (await isThreadGone(notebook, place.threadId));
+    const isGone =
+      line.place.of === 'thread' && (await isThreadGone(notebook, line.place.threadId));
     const isLeft = useAppStore.getState().vaultPath !== notebook;
     const back = withdrawOutgoing(line, isLeft ? line.messages.length : failed);
     if (isGone || line.isDropped) return;
     if (madeThreadId !== null) {
       // (Its thread was shown and never saved: what was typed on there has no field any more.)
       const made: PromptPlace = { of: 'thread', vaultPath: notebook, threadId: madeThreadId };
-      movePromptDraft(made, place, '');
+      movePromptDraft(made, line.place, '');
     }
-    updatePromptDraft(place, (now) => ({
+    updatePromptDraft(line.place, (now) => ({
       text: [...back.map((one) => one.text), now.text].filter((one) => one.trim()).join('\n\n'),
       // (The thread may have been renamed since the message was written.)
       name: line.name,
@@ -205,8 +215,8 @@ export async function sendPrompt(message: PromptToSend): Promise<void> {
         const { activeAiStream: answering, vaultPath } = useAppStore.getState();
         // (The built-in AI has no line: it takes the next message once it is done.)
         const builtInAiAnswers =
-          place.of === 'thread' &&
-          answering?.threadId === place.threadId &&
+          line.place.of === 'thread' &&
+          answering?.threadId === line.place.threadId &&
           !answering.acpSessionId;
         if (line.messages.length > 0 && (builtInAiAnswers || vaultPath !== notebook)) {
           await putBack();
