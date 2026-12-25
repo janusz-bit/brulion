@@ -11,7 +11,13 @@
 //! On a rename or move (docs/SYNTAX.md §2 "Rewriting on rename and move") the canvas's file paths
 //! and its text nodes' links are rewritten in the file itself: [`rewrite_canvas`].
 
-use brulion_markdown::{ParsedNote, VaultConfig, parse_note};
+use std::collections::HashSet;
+use std::sync::Arc;
+
+use brulion_markdown::structure::StructureOptions;
+use brulion_markdown::{
+    Block, Heading, Link, ParseOptions, ParsedNote, SharedText, VaultConfig, parse_note_with,
+};
 use brulion_qurl::{ParsingMode, Url};
 
 use crate::canvas::{Canvas, canvas_title, read_canvas, write_canvas};
@@ -200,27 +206,110 @@ pub fn index_text_of_file(file_text: &str) -> IndexText {
         .unwrap_or_default()
 }
 
-/// The index's ParsedNote of a canvas: `parse_note()` of its index text with everything but blocks,
-/// links, headings and tags left out (no tasks, reminders, properties, frontmatter, aliases, block
-/// ids, journal day); the title is the file's name without ".canvas".
-pub fn index_note(path: &str, index_text: &str, config: &VaultConfig) -> ParsedNote {
-    // The tasks are dropped below, so the zone their clocks would be measured in cannot matter.
-    let mut note = parse_note(path, index_text, config, &jiff::tz::TimeZone::UTC);
-    note.title = canvas_title(path);
-    note.frontmatter.clear();
-    note.properties.clear();
-    note.aliases.clear();
-    note.tasks.clear();
-    note.reminders.clear();
-    note.block_ids.clear();
-    note.journal_date = None;
-    for b in &mut note.blocks {
-        b.task = None;
-        b.reminders.clear();
-        b.id.clear();
-        b.properties.clear();
+/// The index's ParsedNote of a canvas, from its index text `text` ([`IndexText::text`]) and the
+/// `segments` of it: blocks, links, headings and tags, and nothing else of a note (no tasks,
+/// reminders, properties, frontmatter, aliases, block ids, journal day); the title is the file's
+/// name without ".canvas".
+///
+/// Each segment is parsed as a text of its own, so nothing a card or a label leaves open (code, a
+/// comment, a formula, HTML, a list) or begins with reaches another card: that holds for every
+/// sign of the dialect, those of later versions too. The blocks' texts share `text`.
+pub fn index_note(
+    path: &str,
+    text: &Arc<str>,
+    segments: &[IndexSegment],
+    config: &VaultConfig,
+) -> ParsedNote {
+    let options = ParseOptions {
+        structure: StructureOptions {
+            frontmatter: false,
+            page_properties: false,
+        },
+        // The tasks are dropped, so the zone their clocks would be measured in cannot matter.
+        time_zone: jiff::tz::TimeZone::UTC,
+    };
+    let mut note = ParsedNote {
+        path: path.to_owned(),
+        title: canvas_title(path),
+        ..ParsedNote::default()
+    };
+    let mut tags: HashSet<String> = HashSet::new();
+    let mut lines = line_starts(text);
+    for s in segments {
+        let (Some(from), Some(to)) = (lines(s.first_line), lines(s.last_line + 1)) else {
+            continue;
+        };
+        // (Without the line break that ends the segment's last line.)
+        let to = if text[from..to].ends_with('\n') {
+            to - 1
+        } else {
+            to
+        };
+        let part = parse_note_with("", &Arc::from(&text[from..to]), config, &options, None);
+        let first_block = note.blocks.len();
+        note.blocks.extend(part.blocks.into_iter().map(|b| Block {
+            kind: b.kind,
+            line: b.line + s.first_line,
+            end_line: b.end_line + s.first_line,
+            own_end_line: b.own_end_line + s.first_line,
+            depth: b.depth,
+            heading_level: b.heading_level,
+            parent: b.parent.map(|p| p + first_block),
+            raw: moved(&b.raw, text, from),
+            text: moved(&b.text, text, from),
+            lang: b.lang,
+            tags: b.tags,
+            children: b.children.into_iter().map(|c| c + first_block).collect(),
+            ..Block::default()
+        }));
+        note.links.extend(part.links.into_iter().map(|l| Link {
+            line: l.line + s.first_line,
+            from: l.from + from,
+            to: l.to + from,
+            ..l
+        }));
+        note.headings
+            .extend(part.headings.into_iter().map(|h| Heading {
+                line: h.line + s.first_line,
+                ..h
+            }));
+        for tag in part.tags {
+            if !tags.contains(&tag) {
+                tags.insert(tag.clone());
+                note.tags.push(tag);
+            }
+        }
     }
+    note.blocks.shrink_to_fit();
+    note.links.shrink_to_fit();
+    note.headings.shrink_to_fit();
     note
+}
+
+/// Where the lines of `text` start, asked for in rising order; the end of the text for the line
+/// after its last one, `None` beyond that.
+fn line_starts(text: &str) -> impl FnMut(usize) -> Option<usize> + '_ {
+    let (mut line, mut at) = (0, 0);
+    move |wanted| {
+        while line < wanted {
+            if at >= text.len() {
+                return None;
+            }
+            at = text[at..].find('\n').map_or(text.len(), |n| at + n + 1);
+            line += 1;
+        }
+        (line == wanted).then_some(at)
+    }
+}
+
+/// `part`, a text of a card parsed on its own, in the whole index text `whole`, where the card
+/// starts at `from`.
+fn moved(part: &SharedText, whole: &Arc<str>, from: usize) -> SharedText {
+    if part.is_slice() {
+        SharedText::slice(whole, from + part.from(), from + part.to())
+    } else {
+        part.clone()
+    }
 }
 
 /// The node (or the edge) a 0-based line of the index text comes from: `(node id, edge id)` — the

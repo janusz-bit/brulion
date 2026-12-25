@@ -4,6 +4,8 @@
 
 mod common;
 
+use std::sync::Arc;
+
 use brulion_canvas::*;
 use brulion_markdown::{LinkKind, ParsedNote, VaultConfig};
 use brulion_qt::geom::{Rect, Size};
@@ -13,8 +15,23 @@ fn read(text: &str) -> Canvas {
     read_canvas(text).expect("a canvas")
 }
 
+/// The note of a text that is one card's.
 fn note(path: &str, text: &str) -> ParsedNote {
-    index_note(path, text, &VaultConfig::default())
+    let segment = IndexSegment {
+        first_line: 0,
+        last_line: text.matches('\n').count(),
+        ..IndexSegment::default()
+    };
+    index_note(path, &Arc::from(text), &[segment], &VaultConfig::default())
+}
+
+fn note_of(path: &str, text: &IndexText) -> ParsedNote {
+    index_note(
+        path,
+        &Arc::from(text.text.as_str()),
+        &text.segments,
+        &VaultConfig::default(),
+    )
 }
 
 fn targets(note: &ParsedNote) -> Vec<String> {
@@ -66,7 +83,7 @@ fn text_of_cards() {
 #[test]
 fn parsed_note() {
     let t = index_text(&read(fx::obsidian()));
-    let n = note("Plany/Kuchnia.canvas", &t.text);
+    let n = note_of("Plany/Kuchnia.canvas", &t);
     assert_eq!(n.title, "Kuchnia");
     assert_eq!(
         targets(&n),
@@ -99,7 +116,7 @@ fn note_things_left_out() {
     );
     let t = index_text(&c);
     assert!(t.text.starts_with("\n---")); // never frontmatter
-    let n = note("journals/2026-11-20.canvas", &t.text);
+    let n = note_of("journals/2026-11-20.canvas", &t);
     assert!(n.frontmatter.is_empty());
     assert!(n.aliases.is_empty());
     assert!(n.properties.is_empty());
@@ -134,7 +151,7 @@ fn cards_stay_apart() {
             .contains("let a = 1\n```\n\n$$\nx^2\n$$\n\n<!-- komentarz -->\n\nZobacz [[Dom]]")
     );
     assert!(!t.text.contains('\r'));
-    assert_eq!(targets(&note("A.canvas", &t.text)), ["Dom"]);
+    assert_eq!(targets(&note_of("A.canvas", &t)), ["Dom"]);
 }
 
 #[test]
@@ -248,7 +265,7 @@ fn group_background_in_index_text() {
             Some(("grp1".to_owned(), String::new())),
             "{name}"
         );
-        let n = note("Plany/Tło.canvas", &t.text);
+        let n = note_of("Plany/Tło.canvas", &t);
         assert_eq!(targets(&n), [*expected_target], "{name}");
     }
 
@@ -288,7 +305,7 @@ fn group_background_in_index_text() {
         let t = index_text(&add_node(Canvas::default(), g));
         assert_eq!(t.text, expected, "{background}");
         assert!(
-            note("Plany/Tło.canvas", &t.text)
+            note_of("Plany/Tło.canvas", &t)
                 .links
                 .iter()
                 .all(|l| l.kind != LinkKind::Wiki),
@@ -529,4 +546,94 @@ fn wrap_counts_utf16_units() {
     let lines = plain_lines("😀😀😀ąę", 5, 10);
     assert_eq!(lines[0].0, "😀😀");
     assert_eq!(lines[1].0, "ąę");
+}
+
+/// What a text may leave open, or begin with.
+const LEAKY: &[&str] = &[
+    "```",
+    "~~~",
+    "````js",
+    "```\nkod",
+    "%%",
+    "%% uwaga",
+    "$$",
+    "$$\nx = 1",
+    "$",
+    "`",
+    "``",
+    "<!--",
+    "<!-- uwaga",
+    "<div>",
+    "<pre>",
+    "<script>",
+    "---",
+    "---\ntags: [a]",
+    "> [!note] Żółw",
+    "- lista\n  - w liście",
+    "| a |\n|---|",
+    ":LOGBOOK:",
+    "[[",
+    "[[Żółw",
+    "[on](",
+    "🔐γ ",
+    "%%🔐γ ",
+    "tags:: a",
+    "\\",
+    "pierwsza\nłamana linia",
+    "\u{feff}",
+];
+
+/// The links, tags and headings of the card "zolw", its lines counted from its own first one.
+fn of_card(c: &Canvas) -> (Vec<(String, usize)>, Vec<String>, Vec<(String, usize)>) {
+    let t = index_text(c);
+    let n = note_of("Plany/Ogród.canvas", &t);
+    let s = t.segments.iter().find(|s| s.node_id == "zolw").unwrap();
+    let mine = |line: usize| (s.first_line..=s.last_line).contains(&line);
+    (
+        n.links
+            .iter()
+            .filter(|l| mine(l.line))
+            .map(|l| {
+                assert!(t.text[l.from..l.to].contains(&l.target), "{l:?}");
+                (l.target.clone(), l.line - s.first_line)
+            })
+            .collect(),
+        n.blocks
+            .iter()
+            .filter(|b| mine(b.line))
+            .flat_map(|b| b.tags.clone())
+            .collect(),
+        n.headings
+            .iter()
+            .filter(|h| mine(h.line))
+            .map(|h| (h.text.clone(), h.line - s.first_line))
+            .collect(),
+    )
+}
+
+#[test]
+fn no_card_or_label_changes_the_links_of_another() {
+    let card = || {
+        let mut n = text_node(
+            "# Źdźbło\n\n- zob. [[Łąka]] i ![[tło.png]] #ogród\n- [on](Gęś.md)",
+            100.0,
+        );
+        n.id = "zolw".into();
+        n
+    };
+    let alone = of_card(&add_node(Canvas::default(), card()));
+    assert_eq!(alone.0.len(), 3);
+    assert_eq!(alone.1, ["ogród"]);
+    assert_eq!(alone.2, [("Źdźbło".to_owned(), 0)]);
+
+    for leaky in LEAKY {
+        let mut group = make_node(GROUP_TYPE, &Rect::new(0.0, 0.0, 400.0, 300.0), &mut new_id);
+        group.label = (*leaky).into();
+        for (what, before) in [("label", group), ("card", text_node(leaky, 0.0))] {
+            let c = add_node(add_node(Canvas::default(), before.clone()), card());
+            assert_eq!(of_card(&c), alone, "{what} {leaky:?} before");
+            let c = add_node(add_node(Canvas::default(), card()), before);
+            assert_eq!(of_card(&c), alone, "{what} {leaky:?} after");
+        }
+    }
 }
