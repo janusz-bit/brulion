@@ -6555,6 +6555,8 @@ impl AppShell {
             let replaces_all = matches!(params.command, EditorCommand::ReplaceSource { .. });
             let dialect = dialect_config(self.require_vault()?.vault.config());
             let mut attempts = 0;
+            // The session as it was before the last attempt.
+            let mut before;
             let outcome = loop {
                 attempts += 1;
                 let existing = self.encrypted_text_to_change(&norm)?;
@@ -6568,7 +6570,7 @@ impl AppShell {
                     .entry(norm.clone())
                     .or_insert_with(|| PageEditorSession::from_source(&existing));
                 session.sync_from_source(&existing);
-                let before = session.clone();
+                before = session.clone();
                 let outcome = session.apply_command(&params.command, current_mode, today)?;
                 if !outcome.source_changed {
                     break outcome;
