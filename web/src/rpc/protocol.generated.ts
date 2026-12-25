@@ -2156,6 +2156,11 @@ export interface ExtensionSummary {
   enabled: boolean;
   id: string;
   name: string;
+  /**
+   * The events a WASM plugin that may run reacts to (`hooks` of its manifest): the desktop and
+   * Android app starts its VM for them. Of a Luau page or file only that VM knows them.
+   */
+  reactions?: string[];
   trusted: boolean;
   views?: ExtensionViewRef[];
 }

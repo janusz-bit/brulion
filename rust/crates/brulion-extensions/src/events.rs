@@ -40,7 +40,7 @@ use crate::host::{Variant, VariantMap, vmap, vtext};
 /// Where a change comes from (an event's `source`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Origin {
-    /// This device's app: the editor, a capture, a journal opened for the first time.
+    /// This device's app: the editor, a capture, the first line written into a day.
     #[default]
     App,
     /// An extension on this device ([`NoteChange::by`] says which).
@@ -180,6 +180,7 @@ pub struct ChangeBatch {
     changes: Vec<NoteChange>,
     tasks: Vec<TaskEntry>,
     dropped: usize,
+    left_out: usize,
 }
 
 impl ChangeBatch {
@@ -206,7 +207,7 @@ impl ChangeBatch {
         }
         for t in tasks {
             if self.tasks.len() >= Self::MAX_TASKS {
-                self.dropped += 1;
+                self.left_out += 1;
                 continue;
             }
             self.tasks.push(TaskEntry {
@@ -214,6 +215,13 @@ impl ChangeBatch {
                 change: t.clone(),
             });
         }
+    }
+
+    /// Whether a sync or another program had a part in it and the user here had none. (What an
+    /// extension wrote in answer to the burst before often comes with the next one.)
+    pub fn is_from_outside(&self) -> bool {
+        let has = |sought: &[Origin]| self.changes.iter().any(|c| sought.contains(&c.origin));
+        has(&[Origin::Sync, Origin::Other]) && !has(&[Origin::App])
     }
 
     pub fn is_empty(&self) -> bool {
@@ -224,11 +232,17 @@ impl ChangeBatch {
         self.changes.clear();
         self.tasks.clear();
         self.dropped = 0;
+        self.left_out = 0;
     }
 
-    /// Changes left out: too deep (`add`) or too many tasks.
+    /// Changes refused as too deep (`add`).
     pub fn dropped(&self) -> usize {
         self.dropped
+    }
+
+    /// Tasks beyond [`ChangeBatch::MAX_TASKS`].
+    pub fn left_out(&self) -> usize {
+        self.left_out
     }
 
     /// The deepest change `extension`'s hooks hear: what they write is one deeper.
@@ -257,13 +271,15 @@ impl ChangeBatch {
             Vec::<String>::new(),
             Vec::<String>::new(),
         );
+        let (mut known_paths, mut known_pages) = (HashSet::new(), HashSet::new());
         for c in &self.changes {
             if !extension.is_empty() && c.by == extension {
                 continue; // its own write: no echo
             }
-            if !paths.contains(&c.path) {
+            // (Sets: a sync may bring tens of thousands of them.)
+            if known_paths.insert(c.path.as_str()) {
                 paths.push(c.path.clone());
-                if !pages.contains(&c.page) {
+                if known_pages.insert(c.page.as_str()) {
                     pages.push(c.page.clone());
                 }
             }

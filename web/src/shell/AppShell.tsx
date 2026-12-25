@@ -63,6 +63,7 @@ import { WritingDialog } from './WritingDialog';
 import { useToastSlot } from './toastSlot';
 import { useAppLockActivity } from './useAppLockActivity';
 import { useEncryptedNotesLock } from './useEncryptedNotesLock';
+import { useExtensionReactions } from './useExtensionReactions';
 import { useNativeAppEvents } from './useNativeAppEvents';
 import { useViewport } from './useViewport';
 import { useWebviewRecoveryNotice } from './useWebviewRecoveryNotice';
@@ -410,6 +411,8 @@ export function AppShell() {
       unsubSched();
     };
   }, [ready, pushToast]);
+
+  useExtensionReactions(ready);
 
   // The desktop app's events: control requests, navigation, `brulion://` links, tray actions.
   useNativeAppEvents(ready, platform);

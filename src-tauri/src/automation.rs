@@ -36,6 +36,7 @@ use brulion_dates::{
     DateSpec, Freq, Now, RecurrenceRule, UiLocale, iso_date, make_time, normalize_rule,
     parse_date_spec,
 };
+use brulion_extensions::events::Origin;
 use brulion_notebook::{
     Edit as NoteEdit, Notebook, NotebookOptions, WriteOptions, WriteResult, WriteStatus,
     append_block, encrypted_day_at, ensure_journal, new_page_path,
@@ -1523,7 +1524,7 @@ fn refresh_backend_sync<R: Runtime>(app: &AppHandle<R>, vault_root: &str) {
     let events = {
         let state = app.state::<Mutex<AppBackend>>();
         let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
-        backend.on_external_change(vault_root);
+        backend.on_external_change(vault_root, Origin::App);
         backend.drain_events()
     };
     for ev in events {
@@ -1541,7 +1542,7 @@ async fn refresh_backend_async<R: Runtime>(
     let events = tauri::async_runtime::spawn_blocking(move || {
         let state = app_clone.state::<Mutex<AppBackend>>();
         let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
-        backend.on_external_change(&vault_root);
+        backend.on_external_change(&vault_root, Origin::App);
         backend.drain_events()
     })
     .await

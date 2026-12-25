@@ -20,12 +20,15 @@
 //! `Rc<RefCell<…>>`, borrowed only inside a call.
 
 use std::cell::RefCell;
+use std::collections::HashSet;
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use brulion_dates::{Date, Now, ui_locale_or};
 use brulion_index::query::{QueryOptions, parse_query};
-use brulion_index::{ParsedNote, VaultIndex, run_query};
+use brulion_index::resolve::{NameTable, TargetForm};
+use brulion_index::{ParsedNote, ReplacedNote, VaultIndex, run_query};
 use brulion_markdown::types::{Block, BlockKind, LinkKind};
 use brulion_markdown::{
     VaultConfig as DialectConfig, parse_note, set_task_status, status_char, status_from_checkbox,
@@ -39,7 +42,7 @@ use brulion_text::{compare_names, fold_key, split_lines};
 use brulion_util::paths;
 use brulion_util::strings::utf16_cmp;
 use brulion_util::unicode::nfc;
-use brulion_vault::{ChangeSource, Vault};
+use brulion_vault::{ChangeSource, Vault, WriteOutcome};
 use jiff::civil::DateTime;
 
 use crate::appapi::{
@@ -59,11 +62,15 @@ use crate::host::{
     TimerSpec, Variant, VariantExt, VariantMap, vtext,
 };
 use crate::pageextension::{is_extension_page, page_tags, read_page_extension};
+use crate::reactions::as_indexed;
 use crate::text::parse_day;
 use crate::typecheck::TypeChecker;
 
 /// What an extension's settings may take in the device state, as compact JSON.
 pub const MAX_SETTINGS_BYTES: usize = 64 * 1024;
+
+/// How often a line is added again to a page that was written meanwhile.
+const MAX_APPEND_TRIES: usize = 10;
 
 /// The key of an extension's settings in the notebook's device state (`LocalStore`): a JSON
 /// object.
@@ -148,6 +155,89 @@ pub type ExtensionFn = Box<dyn FnMut(&str)>;
 pub type AppFn = Box<dyn FnMut(&str, &str, &VariantMap) -> Result<Variant, String>>;
 /// `brulion.aiModel`.
 pub type AiModelFn = Box<dyn FnMut() -> VariantMap>;
+/// Whether an extension may write a page that grows by so many bytes.
+pub type MayWriteFn = Box<dyn FnMut(&str, usize) -> Result<(), String>>;
+/// What somebody else made of a page: its path, the note as the index held it and as it is.
+pub type OutsideChangeFn = Box<dyn FnMut(&str, Option<ReplacedNote>, Option<ReplacedNote>)>;
+
+/// What a call of an extension knows of the pages it read, so that `write` puts no old text over a
+/// new one. Whoever makes the calls clears it for each ([`NotebookHost::seen`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SeenPages {
+    /// Pages somebody changed, or took away, since the call read them, though the index has them as
+    /// they are now: refused until they are read again.
+    pub read_again: HashSet<String>,
+    /// What the call was told when it wanted to add to a day whose page is encrypted.
+    pub encrypted_day: Option<String>,
+    /// The page each name (folded) led to when it was read.
+    names: HashMap<String, String>,
+    /// The names (folded) that led to none when they were read, and how many of `before` there were
+    /// then: what those say of the name is over, what comes after them is not.
+    nowhere: HashMap<String, usize>,
+    /// Where the names led before others changed them during the call: a title or an alias may lead
+    /// to another page by now, or to none, however the script came by the text it has.
+    before: Vec<NamesBefore>,
+}
+
+/// The names of the pages as they were ([`VaultIndex::names_now`]).
+#[derive(Debug, Clone)]
+struct NamesBefore(Arc<NameTable>);
+
+impl PartialEq for NamesBefore {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for NamesBefore {}
+
+impl NamesBefore {
+    /// The note `page` led to, as [`NotebookHost::path_of`] finds it: its own path first.
+    fn led(&self, page: &str) -> Option<String> {
+        let name = page.trim();
+        for path in [page, name] {
+            let note = self.0.note_path(paths::strip_markdown_extension(path));
+            if paths::is_markdown(path) && note.is_some_and(|note| *note == *path) {
+                return Some(path.to_owned());
+            }
+        }
+        let led = self.0.resolve(name, "", TargetForm::Raw)?;
+        paths::is_markdown(&led).then(|| led.to_string())
+    }
+}
+
+impl SeenPages {
+    /// Others changed notes since `before` was taken; `now`: the names after that.
+    pub fn others_changed_names(&mut self, before: Arc<NameTable>, now: &Arc<NameTable>) {
+        if !Arc::ptr_eq(&before, now) {
+            self.before.push(NamesBefore(before));
+        }
+    }
+
+    /// The page `page` led to when the extension knew it last, unless that is `path`, where it leads
+    /// now ("": nowhere). What the extension wants to write there was meant for the other one.
+    fn led_elsewhere(&self, page: &str, path: &str) -> Option<String> {
+        if let Some(read) = self.names.get(&Self::key(page, path)) {
+            return (read != path).then(|| read.clone());
+        }
+        let nowhere = self.nowhere.get(&fold_key(page.trim()));
+        self.before
+            .iter()
+            .skip(nowhere.copied().unwrap_or_default())
+            .filter_map(|names| names.led(page))
+            .find(|led| led != path)
+    }
+
+    /// What `names` files `page` under, which leads to `path`: a path written out is itself (two
+    /// files may differ in letter case alone, or by a space before the folder's name).
+    fn key(page: &str, path: &str) -> String {
+        if page == path {
+            page.to_owned()
+        } else {
+            fold_key(page.trim())
+        }
+    }
+}
 
 /// The notebook as an extension's host.
 pub struct NotebookHost {
@@ -170,8 +260,21 @@ pub struct NotebookHost {
     pub on_notify: Option<NotifyFn>,
     pub on_log: Option<TextFn>,
     pub on_status: Option<TextFn>,
+    /// What the call that runs knows of the notebook's pages.
+    pub seen: Rc<RefCell<SeenPages>>,
+    /// Asked before every write (never in a dry run); its error is the script's, and nothing is
+    /// written.
+    pub on_may_write: Option<MayWriteFn>,
+    /// Called before [`Self::on_written`] when the write made the page (told where
+    /// [`Self::on_may_write`] is asked).
+    pub on_made: Option<TextFn>,
     /// Called after every write the host made (the path written).
     pub on_written: Option<TextFn>,
+    /// Called before [`Self::on_written`] when the page held another text than the index right
+    /// before the write: a change of somebody else that the index had yet to follow. Only while
+    /// the index follows the writes ([`Options::update_index`]) and keeps what it replaces
+    /// ([`VaultIndex::record_replaced`]).
+    pub on_outside_change: Option<OutsideChangeFn>,
     /// Called after `brulion.setSetting` stored (or removed) a value (never in a dry run).
     pub on_setting_changed: Option<ExtensionFn>,
     /// `brulion.app`'s operations: the app answers them. Unset: a dry run answers the ones that
@@ -290,7 +393,11 @@ impl NotebookHost {
             on_notify: None,
             on_log: None,
             on_status: None,
+            on_made: None,
             on_written: None,
+            on_outside_change: None,
+            on_may_write: None,
+            seen: Rc::default(),
             on_setting_changed: None,
             on_app: None,
             on_app_changed: None,
@@ -402,19 +509,213 @@ impl NotebookHost {
             }
             return Ok(());
         }
+        let before;
         {
             let mut vault = self.vault.borrow_mut();
+            before = if self.on_may_write.is_some() || self.tells_outside_changes() {
+                vault.read_text(path)
+            } else {
+                None
+            };
+            if let Some(may) = self.on_may_write.as_mut() {
+                let held = before.as_deref().map_or(0, str::len);
+                may(extension, content.len().saturating_sub(held))?;
+            }
             if !vault.write_text(path, content, ChangeSource::User) {
                 return Err(vault.error_string().to_string());
             }
         }
+        self.wrote(extension, path, before.as_deref(), content);
+        Ok(())
+    }
+
+    /// The page at `path` was written: it held `before` (`None`: there was no file), and holds
+    /// `content` now.
+    fn wrote(&mut self, extension: &str, path: &str, before: Option<&str>, content: &str) {
         if self.options.update_index {
+            // (A line added to what somebody else wrote: what the extension read before is old, and
+            // the index, which is new from here on, would not tell.)
+            if self.index.borrow().content(path).as_deref() != before {
+                self.seen.borrow_mut().read_again.insert(path.to_owned());
+            }
+            self.follow_outside_change(path, before);
             self.index.borrow_mut().update(path, content);
+        }
+        if before.is_none()
+            && self.on_may_write.is_some()
+            && let Some(f) = self.on_made.as_mut()
+        {
+            f(extension, path);
         }
         if let Some(f) = self.on_written.as_mut() {
             f(extension, path);
         }
-        Ok(())
+    }
+
+    /// Refuses a write to `path` when `page` meant another page as far as the extension knows
+    /// ([`SeenPages::led_elsewhere`]).
+    fn leads_where_it_did(&self, page: &str, path: &str) -> Result<(), HostError> {
+        match self.seen.borrow().led_elsewhere(page, path) {
+            Some(led) if !self.options.dry_run => {
+                Err(format!("stale: the page is not where it was read ({led})"))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Whether `extension` may write a page that grows by `grown` bytes ([`Self::on_may_write`]).
+    fn may_write(&mut self, extension: &str, grown: usize) -> Result<(), HostError> {
+        match self.on_may_write.as_mut() {
+            Some(may) if !self.options.dry_run => may(extension, grown),
+            _ => Ok(()),
+        }
+    }
+
+    /// Replaces the whole text of the page at `path`, which the extension knows as the index holds
+    /// it: when somebody else wrote it since, nothing is written, and it can be read again.
+    fn replace_page(
+        &mut self,
+        extension: &str,
+        path: &str,
+        content: &str,
+    ) -> Result<(), HostError> {
+        let stale = || format!("stale: the page changed since it was read ({path})");
+        if self.seen.borrow().read_again.contains(path) {
+            return Err(stale());
+        }
+        let held = if self.options.update_index && !self.options.dry_run {
+            self.index.borrow().content(path)
+        } else {
+            None
+        };
+        let Some(held) = held else {
+            return self.write_file(extension, path, content);
+        };
+        self.may_write(extension, content.len().saturating_sub(held.len()))?;
+        if self.write_if_unchanged(extension, path, &held, content)? {
+            return Ok(());
+        }
+        let there = self.vault.borrow_mut().read_text(path);
+        if self.tells_outside_changes() {
+            self.follow_outside_change(path, there.as_deref());
+        } else {
+            let mut index = self.index.borrow_mut();
+            let names = index.names_now();
+            match there {
+                Some(text) => index.update(path, &text),
+                None => index.remove(path),
+            }
+            let mut seen = self.seen.borrow_mut();
+            seen.others_changed_names(names, &index.names_now());
+        }
+        // (Trying again with the old text is no better.)
+        self.seen.borrow_mut().read_again.insert(path.to_owned());
+        Err(stale())
+    }
+
+    fn tells_outside_changes(&self) -> bool {
+        self.options.update_index
+            && self.on_outside_change.is_some()
+            && self.index.borrow().records_replaced()
+    }
+
+    /// What somebody else wrote into the page since the index read it is a step of its own, not a
+    /// part of the extension's write over it.
+    fn follow_outside_change(&mut self, path: &str, before: Option<&str>) {
+        if !self.tells_outside_changes() {
+            return;
+        }
+        let (held, there) = {
+            let mut index = self.index.borrow_mut();
+            let held = as_indexed(&index, path);
+            if held.as_ref().map(|note| &*note.content) == before {
+                return;
+            }
+            let names = index.names_now();
+            match before {
+                Some(text) => index.update(path, text),
+                None => index.remove(path),
+            }
+            let mut seen = self.seen.borrow_mut();
+            seen.others_changed_names(names, &index.names_now());
+            (held, as_indexed(&index, path))
+        };
+        if let Some(f) = self.on_outside_change.as_mut() {
+            f(path, held, there);
+        }
+    }
+
+    /// Writes `edited`, made of the text `content` of the page at `path`. `false`, and nothing
+    /// written: the page holds another text by now — the user went on typing, a sync brought one —,
+    /// and an edit of the old one would take that back.
+    fn write_if_unchanged(
+        &mut self,
+        extension: &str,
+        path: &str,
+        content: &str,
+        edited: &str,
+    ) -> Result<bool, HostError> {
+        if self.options.dry_run {
+            return self.write_file(extension, path, edited).map(|()| true);
+        }
+        {
+            let mut vault = self.vault.borrow_mut();
+            // (Read as text its letters are gone, and this would write that down.)
+            let bytes = vault.read_binary(path);
+            if bytes.is_some_and(|bytes| std::str::from_utf8(&bytes).is_err()) {
+                return Err(format!("the file is not valid UTF-8 text ({path})"));
+            }
+            match vault.replace_text_if_unchanged(path, edited, content, ChangeSource::User) {
+                WriteOutcome::Written => {}
+                WriteOutcome::Changed => return Ok(false),
+                WriteOutcome::Failed => return Err(vault.error_string().to_string()),
+            }
+        }
+        self.writes += 1;
+        self.wrote(extension, path, Some(content), edited);
+        Ok(true)
+    }
+
+    /// [`Self::write_if_unchanged`] of an edit of one place: when the page changed meanwhile the
+    /// place may be another, and the extension has to look again.
+    fn write_edited(
+        &mut self,
+        extension: &str,
+        path: &str,
+        content: &str,
+        edited: &str,
+    ) -> Result<(), HostError> {
+        self.may_write(extension, edited.len().saturating_sub(content.len()))?;
+        if self.write_if_unchanged(extension, path, content, edited)? {
+            Ok(())
+        } else {
+            Err(format!("stale: the page changed meanwhile ({path})"))
+        }
+    }
+
+    /// Adds `markdown` at the end of the page at `path`, whatever is written to it meanwhile.
+    /// `asked`: [`Self::on_may_write`] allowed it already.
+    fn append(
+        &mut self,
+        extension: &str,
+        path: &str,
+        markdown: &str,
+        asked: bool,
+    ) -> Result<(), HostError> {
+        if !asked {
+            self.may_write(extension, markdown.len())?;
+        }
+        for _ in 0..MAX_APPEND_TRIES {
+            let content = match self.current_text(path) {
+                Some(c) => c,
+                None => return Err(self.vault.borrow().error_string().to_string()),
+            };
+            let edited = append_block(&content, markdown);
+            if self.write_if_unchanged(extension, path, &content, &edited)? {
+                return Ok(());
+            }
+        }
+        Err(format!("the page is being written all the time ({path})"))
     }
 
     /// The note and line a block reference names as the file is now (a dry run's text first):
@@ -489,10 +790,21 @@ impl Host for NotebookHost {
     fn read(&mut self, page: &str) -> Option<String> {
         let path = self.path_of(page);
         if path.is_empty() {
+            // (From here on the extension knows that it is gone.)
+            let mut seen = self.seen.borrow_mut();
+            let (name, known) = (fold_key(page.trim()), seen.before.len());
+            seen.names.remove(&name);
+            seen.nowhere.insert(name, known);
             return None;
         }
         if let Some(at) = self.dry_write_index(&path) {
             return Some(self.dry_writes[at].after.clone());
+        }
+        {
+            let mut seen = self.seen.borrow_mut();
+            seen.read_again.remove(&path);
+            let key = SeenPages::key(page, &path);
+            seen.names.insert(key, path.clone());
         }
         Some(
             self.index
@@ -908,6 +1220,7 @@ impl Host for NotebookHost {
     fn write(&mut self, extension: &str, page: &str, content: &str) -> Result<(), HostError> {
         let cannot = || format!("cannot create the page \"{page}\"");
         let mut path = self.path_of(page);
+        self.leads_where_it_did(page, &path)?;
         if path.is_empty() && self.options.dry_run {
             let planned = planned_page(&mut self.vault.borrow_mut(), page, None);
             if planned.path.is_empty() {
@@ -932,6 +1245,7 @@ impl Host for NotebookHost {
             path = planned.path;
         }
         if path.is_empty() {
+            self.may_write(extension, content.len())?;
             let created = create_page(
                 &mut self.vault.borrow_mut(),
                 page,
@@ -953,6 +1267,9 @@ impl Host for NotebookHost {
                         .unwrap_or_default();
                     self.index.borrow_mut().update(&created.path, &text);
                 }
+                if let Some(f) = self.on_made.as_mut() {
+                    f(extension, &created.path);
+                }
                 if let Some(f) = self.on_written.as_mut() {
                     f(extension, &created.path);
                 }
@@ -960,7 +1277,7 @@ impl Host for NotebookHost {
             }
             path = created.path;
         }
-        self.write_file(extension, &path, content)
+        self.replace_page(extension, &path, content)
     }
 
     fn append_to_journal(
@@ -971,11 +1288,14 @@ impl Host for NotebookHost {
     ) -> Result<(), HostError> {
         let cannot = || format!("cannot open the daily note of {date}");
         // No host has the key to a note the user opened in the app.
+        let seen = Rc::clone(&self.seen);
         let encrypted = |e: EncryptedDay| {
-            format!(
+            let refusal = format!(
                 "the daily note of {date} is encrypted ({}): nothing was written",
                 e.path
-            )
+            );
+            seen.borrow_mut().encrypted_day = Some(refusal.clone());
+            refusal
         };
         let day = parse_day(date).ok_or_else(cannot)?;
         let locale = ui_locale_or(&self.options.language);
@@ -1001,6 +1321,23 @@ impl Host for NotebookHost {
             let content = content.unwrap_or_default();
             return self.write_file(extension, &path, &append_block(&content, markdown));
         }
+        // (Asked before the day's file is made, for what its template brings too: no empty day is
+        // left behind by a line that may not be written.)
+        let mut asked = false;
+        if self.on_may_write.is_some() {
+            let grown = {
+                let mut vault = self.vault.borrow_mut();
+                let path = day_note(&mut vault, day).to_write().map_err(encrypted)?;
+                (!path.is_empty() && !vault.exists(&path)).then(|| {
+                    let made = new_journal_text(&mut vault, day, &Now::floating(clock), locale);
+                    made.len() + markdown.len()
+                })
+            };
+            if let (Some(grown), Some(may)) = (grown, self.on_may_write.as_mut()) {
+                may(extension, grown)?;
+                asked = true;
+            }
+        }
         let journal = ensure_journal(
             &mut self.vault.borrow_mut(),
             day,
@@ -1016,14 +1353,15 @@ impl Host for NotebookHost {
                 journal.error
             });
         }
-        let content = {
-            let mut vault = self.vault.borrow_mut();
-            match vault.read_text(&journal.path) {
-                Some(c) => c,
-                None => return Err(vault.error_string().to_string()),
-            }
-        };
-        self.write_file(extension, &journal.path, &append_block(&content, markdown))
+        if journal.created {
+            let text = match self.current_text(&journal.path) {
+                Some(text) => text,
+                None => return Err(self.vault.borrow().error_string().to_string()),
+            };
+            self.writes += 1;
+            self.wrote(extension, &journal.path, None, &text);
+        }
+        self.append(extension, &journal.path, markdown, asked)
     }
 
     fn replace_block(
@@ -1037,7 +1375,7 @@ impl Host for NotebookHost {
         let edited = replace_block_text(&content, line, text, task, self.clock().date())
             .ok_or_else(|| format!("cannot replace the line of {reference}"))?;
         if edited != content {
-            self.write_file(extension, &path, &edited)?;
+            self.write_edited(extension, &path, &content, &edited)?;
         }
         Ok(format_line_ref(&path, line, &raw_line(&edited, line)))
     }
@@ -1055,11 +1393,8 @@ impl Host for NotebookHost {
         if path.is_empty() {
             return self.write(extension, page, &append_block("", markdown));
         }
-        let content = match self.current_text(&path) {
-            Some(c) => c,
-            None => return Err(self.vault.borrow().error_string().to_string()),
-        };
-        self.write_file(extension, &path, &append_block(&content, markdown))
+        self.leads_where_it_did(page, &path)?;
+        self.append(extension, &path, markdown, false)
     }
 
     fn insert_block(
@@ -1111,7 +1446,7 @@ impl Host for NotebookHost {
             &child_indent,
         )
         .ok_or_else(|| "nothing to insert".to_string())?;
-        self.write_file(extension, &path, &edited)?;
+        self.write_edited(extension, &path, &content, &edited)?;
         Ok(format_line_ref(&path, first, &raw_line(&edited, first)))
     }
 
@@ -1122,7 +1457,7 @@ impl Host for NotebookHost {
             .ok_or_else(|| Self::stale_block(reference))?;
         let edited = remove_block_lines(&content, line, block.end_line)
             .ok_or_else(|| format!("cannot remove the block of {reference}"))?;
-        self.write_file(extension, &path, &edited)
+        self.write_edited(extension, &path, &content, &edited)
     }
 
     fn set_task(
@@ -1143,7 +1478,7 @@ impl Host for NotebookHost {
             edited = set_task_status(&content, line, wanted, self.clock().date());
         }
         if edited != content {
-            self.write_file(extension, &path, &edited)?;
+            self.write_edited(extension, &path, &content, &edited)?;
         }
         // Completing a recurring task puts its next occurrence above it: the task set is lower now.
         let added = split_lines(&edited).len() as i64 - split_lines(&content).len() as i64;
@@ -1175,7 +1510,7 @@ impl Host for NotebookHost {
         let edited = set_block_property(&content, line, block.own_end_line, key, value)
             .ok_or_else(|| format!("cannot set the property \"{key}\""))?;
         if edited != content {
-            self.write_file(extension, &path, &edited)?;
+            self.write_edited(extension, &path, &content, &edited)?;
         }
         Ok(format_line_ref(&path, line, &raw_line(&edited, line)))
     }
@@ -1197,7 +1532,7 @@ impl Host for NotebookHost {
                 .ok_or_else(|| format!("cannot set the property \"{key}\""))?;
         }
         if edited != content {
-            self.write_file(extension, &path, &edited)?;
+            self.write_edited(extension, &path, &content, &edited)?;
         }
         Ok(format_line_ref(&path, line, &raw_line(&edited, line)))
     }
@@ -1241,7 +1576,7 @@ impl Host for NotebookHost {
         let edited = replace_line_text(&content, line, text)
             .ok_or_else(|| format!("cannot replace the line of {reference}"))?;
         if edited != content {
-            self.write_file(extension, &path, &edited)?;
+            self.write_edited(extension, &path, &content, &edited)?;
         }
         Ok(format_line_ref(&path, line, &raw_line(&edited, line)))
     }
@@ -1256,7 +1591,7 @@ impl Host for NotebookHost {
         let (path, content, line) = self.resolve_ref(reference)?;
         let (edited, first) = insert_lines_at(&content, line, text, before)
             .ok_or_else(|| format!("cannot insert at the line of {reference}"))?;
-        self.write_file(extension, &path, &edited)?;
+        self.write_edited(extension, &path, &content, &edited)?;
         Ok(format_line_ref(&path, first, &raw_line(&edited, first)))
     }
 
@@ -1264,7 +1599,7 @@ impl Host for NotebookHost {
         let (path, content, line) = self.resolve_ref(reference)?;
         let edited = remove_line_at(&content, line)
             .ok_or_else(|| format!("cannot remove the line of {reference}"))?;
-        self.write_file(extension, &path, &edited)
+        self.write_edited(extension, &path, &content, &edited)
     }
 
     fn today(&mut self) -> String {

@@ -4112,6 +4112,7 @@ brulion.view(\"lista\", function(p)\n\
     return brulion.ui.column({ brulion.ui.heading(p.tytul or \"Lista\") })\n\
 end)\n\
 brulion.on(\"save\", function(e) return \"zapisano \" .. e.page end)\n\
+brulion.on(\"route\", function(e) return e.view .. \": \" .. e.path end)\n\
 ```\n";
     let dir = sandbox.vault(&[
         ("Rozszerzenia/Licznik.md", counter),
@@ -4148,7 +4149,10 @@ brulion.on(\"save\", function(e) return \"zapisano \" .. e.page end)\n\
     assert!(r.flag("loaded"));
     assert_eq!(r.array("commands").len(), 2);
     assert_eq!(r.array("views").len(), 1);
-    assert_eq!(r.array("hooks"), vec![Value::from("save")]);
+    assert_eq!(
+        r.array("hooks"),
+        vec![Value::from("save"), Value::from("route")]
+    );
 
     // A text not saved yet; an error names the page's line.
     let r = sandbox.run_with(
@@ -4244,6 +4248,20 @@ brulion.on(\"save\", function(e) return \"zapisano \" .. e.page end)\n\
     );
     assert_eq!(r.code, 0, "{}", r.describe());
     assert_eq!(r.array("values"), vec![Value::from("zapisano Zakupy")]);
+    let r = sandbox.run(
+        &dir,
+        &[
+            "extension",
+            "run",
+            "Licznik",
+            "--hook",
+            "route",
+            "--page",
+            "Zakupy",
+        ],
+    );
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert_eq!(r.array("values"), vec![Value::from("page: Zakupy.md")]);
 
     // A command's arguments (ctx.args): the built-in habits' schedule reader.
     let r = sandbox.run(

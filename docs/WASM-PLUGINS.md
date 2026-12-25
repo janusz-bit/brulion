@@ -485,12 +485,30 @@ register, in every interface language.
 | `brulion_manifest` | `() -> i64` | Yes | Returns packed `(ptr << 32) \| len` pointing to UTF-8 manifest JSON. |
 | `brulion_call` | `(req_ptr: i32, req_len: i32) -> i64` | Yes | Receives `{"kind","name","action","params"}` JSON and returns packed `(ptr << 32) \| len` pointing to `{"ok":true,"value":...}` or `{"ok":false,"error":"..."}`. |
 
+### Reactions (`hooks`)
+
+`"hooks": ["task", "save"]` in the manifest names the events the plugin reacts to — those of
+`brulion.on` in [docs/EXTENSIONS.md](EXTENSIONS.md) "Hooks", with the same rules, fields and limits
+(a call's time is bounded by instructions, below, not by seconds). Each is a call with `kind = "hook"`, the event as `name` and its fields as `params`:
+
+```rust
+("hook", "task", _) => {
+    if req.params["task"] == "x" && req.params["source"] == "app" {
+        let done = req.params["plain"].as_str().unwrap_or_default();
+        brulion::append_to_journal(&brulion::today()?, &format!("- Done: {done}"))?;
+    }
+    Ok(Value::Null)
+}
+```
+
+The desktop and the Android app make these calls; the browser edition makes none.
+
 ### Host operations (`op`)
 
 * **Reading:** `pages`, `page`, `read`, `blocks`, `search`, `query`, `lines`, `attachments`, `links`, `revision`, `checkExtension`, `data`
 * **Writing (`permissions: [write]`):** `write`, `appendToJournal`, `appendToPage`, `replaceBlock`, `insertBlock`, `removeBlock`, `setTask`, `setProperty`, `setProperties`, `replaceLine`, `insertLine`, `removeLine`
 * **Helpers:** `today`, `now`, `daysBetween`, `addDays`, `addMonths`, `weekday`, `weekStart`, `weekdayName`, `monthName`, `sorted`, `fold`, `lower`, `plain`, `formatNumber`, `parseRecurrence`, `parseWeekdays`, `formatRecurrence`, `toUtc`, `fromUtc`, `lang`, `uiLang`, `log`, `status`, `timer`, `stopTimer`, `notify`, `setting`, `settings`, `setSetting`, `aiModel`
-* **Suspending calls (via `wasmi` resumable host traps):** `ask`, `choose`, `form`, `ai` (`permissions: [ai]`)
+* **Suspending calls (via `wasmi` resumable host traps):** `ask`, `choose`, `form`, `ai` (`permissions: [ai]`). A plugin is in one call at a time: its next command cancels a question that still waits, and the call after a cancelled one gets a fresh instance (what the plugin kept in memory is gone, as after a trap)
 * **App scripting (`permissions: [app]`):** `app.state`, `app.commands`, `app.settings`, `app.get`, `app.set`, `app.navigate`, `app.open`, `app.back`, `app.run`, `app.toast`, `app.theme`, `app.contribute`, `app.remove`, `app.contributions`, `app.inputRule`, `app.inputRules`, `app.tagStyle`, `app.tagStyles`, `app.replaceView`, `app.replacedViews`
 
 ---

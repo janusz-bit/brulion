@@ -191,6 +191,21 @@ fn no_echoes() {
 }
 
 #[test]
+fn a_burst_is_from_outside_when_the_user_had_no_part_in_it() {
+    let from = |origins: &[Origin]| {
+        let mut batch = ChangeBatch::default();
+        for origin in origins {
+            batch.add(change("Żółw.md", *origin, "", 0));
+        }
+        batch.is_from_outside()
+    };
+    assert!(from(&[Origin::Sync]) && from(&[Origin::Other]));
+    assert!(from(&[Origin::Extension, Origin::Sync]), "an answer before");
+    assert!(!from(&[Origin::Sync, Origin::App]));
+    assert!(!from(&[Origin::Extension]) && !from(&[]));
+}
+
+#[test]
 fn pages_of_one_name_are_two_paths() {
     let mut batch = ChangeBatch::default();
     batch.add(change("Projekty/Dom.md", Origin::Sync, "", 0));
@@ -281,7 +296,8 @@ fn task_flood() {
         &changed_tasks(&tasks_of(&before, "Dom.md"), &tasks_of(&after, "Dom.md")),
     );
     assert_eq!(batch.task_events("x").len(), ChangeBatch::MAX_TASKS);
-    assert_eq!(batch.dropped(), 50);
+    assert_eq!(batch.left_out(), 50);
+    assert_eq!(batch.dropped(), 0, "too many is not too deep");
 }
 
 #[test]

@@ -43,6 +43,7 @@ use brulion_caldav::store::{
 use brulion_caldav::taskmap::TodoContext;
 use brulion_crypto::sha256_hex;
 use brulion_dates::{DateSpec, UiLocale};
+use brulion_extensions::events::Origin;
 use brulion_github::address::{
     is_valid_branch_name, is_valid_owner, is_valid_repo_name, normalize_folder,
 };
@@ -107,6 +108,11 @@ static CALDAV_SYNC_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
 
 /// Monotonic counter for atomic `.stignore` writes.
 static STIGNORE_WRITE_SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// Whether a GitHub or calendar sync writes into the notebook now.
+pub fn is_syncing() -> bool {
+    GITHUB_SYNC_IN_FLIGHT.load(Ordering::Acquire) || CALDAV_SYNC_IN_FLIGHT.load(Ordering::Acquire)
+}
 
 struct InFlightGuard(&'static AtomicBool);
 
@@ -3928,7 +3934,7 @@ async fn refresh_backend_after_external_write<R: Runtime>(
     let events = tauri::async_runtime::spawn_blocking(move || {
         let state = app_for_refresh.state::<Mutex<AppBackend>>();
         let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
-        backend.on_external_change(&vault_root);
+        backend.on_external_change(&vault_root, Origin::Sync);
         backend.drain_events()
     })
     .await

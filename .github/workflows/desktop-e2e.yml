@@ -32,6 +32,8 @@ on:
       - web/index.html
       - web/vite.config.ts
       - tests/desktop/**
+      # (tests/desktop/extension-hooks-examples.test.mjs runs the examples of the reference.)
+      - docs/EXTENSIONS.md
       - tests/android/mobile-surface-manifest.json
       - tests/android/lib/mobile-qa.mjs
       - tests/android/lib/layout-health.mjs
@@ -60,6 +62,8 @@ on:
       - web/index.html
       - web/vite.config.ts
       - tests/desktop/**
+      # (tests/desktop/extension-hooks-examples.test.mjs runs the examples of the reference.)
+      - docs/EXTENSIONS.md
       - tests/android/mobile-surface-manifest.json
       - tests/android/lib/mobile-qa.mjs
       - tests/android/lib/layout-health.mjs

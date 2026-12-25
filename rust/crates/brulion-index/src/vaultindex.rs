@@ -35,7 +35,7 @@
 
 use jiff::tz::TimeZone;
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 use std::sync::{Arc, OnceLock};
 
@@ -957,6 +957,14 @@ struct ChangesMemo {
     changes: IndexChanges,
 }
 
+/// A note as it was before a change ([`VaultIndex::take_replaced`]).
+#[derive(Debug, Clone)]
+pub struct ReplacedNote {
+    /// The text the index kept.
+    pub content: Arc<str>,
+    pub note: Arc<ParsedNote>,
+}
+
 static NEXT_SERIAL: AtomicU64 = AtomicU64::new(0);
 
 /// The incremental in-memory index of a vault's notes (see the module docs and `vaultindex.h`).
@@ -999,6 +1007,9 @@ pub struct VaultIndex {
     search_worker: bool,
     /// The unresolved links of notes detached a moment ago (note_changed() compares them).
     detached_links: HashMap<PathRc, Vec<String>>,
+    /// The notes changed since the last [`Self::take_replaced`], as they were before; `None`:
+    /// not recorded.
+    replaced: Option<BTreeMap<SharedPath, Option<ReplacedNote>>>,
 }
 
 impl Default for VaultIndex {
@@ -1066,6 +1077,7 @@ impl VaultIndex {
             changes_memo: RefCell::new(None),
             search_worker: false,
             detached_links: HashMap::new(),
+            replaced: None,
         }
     }
 
@@ -1329,6 +1341,7 @@ impl VaultIndex {
     fn forget(&mut self, path: &str) -> Option<HashSet<String>> {
         if let Some(e) = self.entry(path).cloned() {
             let keys = entry_keys(&e);
+            self.record_replacement(&e.path, Some(&e));
             self.canvas_sources.remove(path);
             let gone = self.detach_note(path, true, true);
             self.note_changed(gone.as_ref(), None);
@@ -1380,6 +1393,9 @@ impl VaultIndex {
     ) -> HashSet<String> {
         let path = e.path.clone();
         let prev = self.detach_note(&path, false, false);
+        if keep_seq.is_none() {
+            self.record_replacement(&path, prev.as_ref());
+        }
         e.seq = match keep_seq {
             Some(s) => s,
             None => {
@@ -1409,6 +1425,17 @@ impl VaultIndex {
             self.names_changed();
         }
         keys
+    }
+
+    fn record_replacement(&mut self, path: &PathRc, before: Option<&Arc<Entry>>) {
+        if let Some(replaced) = &mut self.replaced {
+            replaced.entry(path.clone()).or_insert_with(|| {
+                before.map(|e| ReplacedNote {
+                    content: e.content.clone(),
+                    note: e.note.clone(),
+                })
+            });
+        }
     }
 
     fn attach_note(&mut self, e: Arc<Entry>, keys: NoteKeys, count_folders: bool) {
@@ -2210,6 +2237,32 @@ impl VaultIndex {
         };
         self.relink(&keys, Some(&path), None);
         self.mark_changed();
+    }
+
+    /// Turns on or off the record of what each changed note was before ([`Self::take_replaced`]).
+    /// Off (the default) a change costs one comparison more, and nothing is kept.
+    pub fn record_replaced(&mut self, on: bool) {
+        match (on, self.replaced.is_some()) {
+            (true, false) => self.replaced = Some(BTreeMap::new()),
+            (false, true) => self.replaced = None,
+            _ => {}
+        }
+    }
+
+    /// Whether the record of [`Self::record_replaced`] is on.
+    pub fn records_replaced(&self) -> bool {
+        self.replaced.is_some()
+    }
+
+    /// The notes changed since the last call, each as it was before its first change since then:
+    /// `None` when the index did not hold it. Notes loaded with a reserved sequence
+    /// ([`Self::update_prepared`]), parsed again for another config or zone, or forgotten by
+    /// [`Self::clear`] are not changes. Empty unless [`Self::record_replaced`] is on.
+    pub fn take_replaced(&mut self) -> BTreeMap<SharedPath, Option<ReplacedNote>> {
+        match &mut self.replaced {
+            Some(replaced) => std::mem::take(replaced),
+            None => BTreeMap::new(),
+        }
     }
 
     /// Reserves `count` update sequence numbers for a bulk load; returns the first.

@@ -83,7 +83,7 @@ Um Notizen zu ändern, braucht die Seite der Erweiterung `permissions: [write]` 
 |---|---|
 | `brulion.appendToJournal(date, text)` | fügt den Text am Ende der Notiz dieses Tages an; eine fehlende Notiz wird aus deiner Journalvorlage erstellt. Der Text kommt so hinein, wie er geschrieben ist: Beginne einen Eintrag mit `- `. Ist die Seite dieses Tages verschlüsselt, gibt es einen Fehler, und nichts wird geschrieben |
 | `brulion.appendToPage(name, text)` | dasselbe am Ende einer beliebigen Seite; eine Seite, die es nicht gibt, wird angelegt |
-| `brulion.write(name, text)` | legt die Seite an oder ersetzt ihren **ganzen** Text; `"Besprechungen/Budget"` legt auch den Ordner an |
+| `brulion.write(name, text)` | legt die Seite an oder ersetzt ihren **ganzen** Text; `"Besprechungen/Budget"` legt auch den Ordner an. Eine Seite, die inzwischen jemand geändert hat, wird nicht überschrieben: Der Fehler enthält `stale:` |
 | `brulion.replaceBlock(ref, text, task)` | gibt der ersten Zeile eines Blocks den neuen Text; mit `task` (`"x"`, `" "`, `"/"`, `"-"`) setzt es auch das Kontrollkästchen so, wie ein Klick es tut (eine erledigte Aufgabe bekommt ihr Datum). Gibt den neuen `ref` des Blocks zurück |
 | `brulion.insertBlock(ref, text, where)` | setzt neue Zeilen neben einen Block: `"after"` hinter ihn und die Blöcke darunter (ohne `where`), `"before"` vor ihn oder als letzten Block unter ihn, `"child"` — passend eingerückt. Gibt den `ref` der ersten neuen Zeile zurück |
 | `brulion.removeBlock(ref)` | entfernt den Block und die Blöcke darunter |
@@ -411,25 +411,29 @@ end, { description = "Offene Aufgaben, die bis zum Tag der Notiz fällig sind" }
 | `"save"` | gleich nachdem dieses Gerät eine Seite gespeichert hat | `page`, `path` |
 | `"change"` | nachdem sich irgendwo Notizen geändert haben — durch dein Tippen, eine Synchronisierung, ein anderes Programm, **eine andere Erweiterung** —, sobald sich die Änderungen gesetzt haben | `pages` (ihre Namen; auch eine gelöschte Seite), `paths`, `by` (die anderen Erweiterungen, die geschrieben haben), `sources` (`"app"`, `"extension"`, `"sync"`, `"other"`) |
 | `"task"` | eine Aufgabe wurde abgehakt, wieder geöffnet, abgebrochen oder in Arbeit gesetzt | die Aufgabe als Block, mit `task` (ihr Status jetzt), `previous`, `source` und `by` |
-| `"journal"` | die Notiz eines Tages wurde angelegt | `date`, `page`, `path`, `source`, `by` |
+| `"journal"` | die Notiz eines Tages wurde angelegt: mit der ersten Zeile, die hineingeschrieben wird, nicht schon beim Öffnen des Tages | `date`, `page`, `path`, `source`, `by` |
 | `"open"` | das Notizbuch wurde geöffnet (einmal, nachdem die Erweiterungen geladen wurden) | `date` |
 | `"day"` | ein neuer Tag hat begonnen, während Brulion läuft | `date`, `previous` |
-| `"timer"` | der eigene Timer der Erweiterung ist abgelaufen | `label`, `seconds` |
-| `"route"` | der Bildschirm zeigt etwas anderes: eine Seite, einen Tag, eine Ansicht | `view`, `page`, `path`, `date`, `previous` |
+| `"timer"` | der eigene Timer der Erweiterung ist abgelaufen, auch während Brulion geschlossen war (`late`) | `label`, `seconds`, `late` |
+| `"route"` | der Bildschirm zeigt etwas anderes: eine Seite, einen Tag, eine Ansicht | `view`, `page`, `path`, `date`, `previous`, `extension`, `name` |
 
-Eine Reaktion hört nie, was ihre eigene Erweiterung geschrieben hat — so antwortet sie nie sich selbst —, aber sie hört jede andere Erweiterung: Eine Aufgabe, die in der Ansicht einer Erweiterung abgehakt wird, erreicht die Seite, die eine andere führt. Erweiterungen, die einander antworten, hören nach vier Runden auf. Eine Synchronisierung bringt, was die Erweiterungen eines anderen Geräts geschrieben haben, mit `source = "sync"`: Eine Reaktion, die bei jedem Ereignis etwas hinzufügt, sollte diese überspringen, sonst kommt die Zeile einmal von jedem Gerät. Eine Reaktion kann keine Frage stellen (eine Benachrichtigung darf sie zeigen), und eine, die dreimal hintereinander fehlschlägt, wird abgeschaltet, bis die Erweiterung neu geladen wird.
+Eine Reaktion hört nie, was ihre eigene Erweiterung geschrieben hat — so antwortet sie nie sich selbst —, aber sie hört jede andere Erweiterung: Eine Aufgabe, die in der Ansicht einer Erweiterung abgehakt wird, erreicht die Seite, die eine andere führt. Erweiterungen, die einander antworten, hören nach vier Runden auf. Eine Synchronisierung bringt, was die Erweiterungen eines anderen Geräts geschrieben haben, mit `source = "sync"`, über Syncthing oder ein anderes Programm mit `"other"`: Eine Reaktion, die bei jedem Ereignis etwas hinzufügt, sollte nur auf `"app"` und `"extension"` antworten, sonst kommt die Zeile einmal von jedem Gerät. Eine Reaktion kann keine Frage stellen (eine Benachrichtigung darf sie zeigen), und eine, die dreimal hintereinander fehlschlägt, wird abgeschaltet, bis die Erweiterung neu geladen wird.
+
+Wie viel sich auch auf einmal ändert: Eine Reaktion bekommt ein `"change"` mit allen Seiten und höchstens 200 der anderen Ereignisse, nach einer ersten Synchronisierung tausender Notizen also die neuesten 200 Tage, und die Konsole sagt, dass es mehr waren. Die Reaktionen einer Erweiterung schreiben höchstens 5000 Mal und fügen höchstens 4 MB in einer Stunde hinzu, fragen das Modell höchstens 30 Mal und zeigen höchstens 10 Meldungen, und von einer Seite, die sie und ein anderes Gerät abwechselnd ändern, erfahren sie 30 Mal. Wollen sie mehr schreiben oder fragen oder legen sie als Antwort auf ein anderes Gerät immer neue Seiten an (mehr als 100 Mal ohne eine Stunde Pause; Male mit weniger als 30 Sekunden Abstand zählen als eines, das kann also auch eine Synchronisierung auslösen, die länger als 50 Minuten Seiten bringt), schaltet Brulion die Reaktionen dieser Erweiterung auf diesem Gerät aus und sagt dir, warum. Ihre Befehle laufen weiter. Eine elfte Meldung in einer Stunde wird nur nicht gezeigt. Zwei Geräte, die unter diesen Grenzen bleiben und nur vorhandene Seiten ändern, bemerkt Brulion nicht. Damit die Reaktionen wieder laufen, schalte die Erweiterung auf der Seite **Erweiterungen** aus und wieder ein. Das Tippen wartet nie auf eine Reaktion. Keine läuft, während Brulion gesperrt ist (was inzwischen geschah, erfährt sie nach dem Entsperren), im **Eingeschränkten Modus** oder für eine Erweiterung, die ausgeschaltet ist oder deren Code du hier nicht freigegeben hast. Die Browser-Version führt keine Reaktionen aus, auch nicht die von WASM-Plugins.
 
 ```luau
+local hier = { app = true, extension = true }   -- "sync" und "other" können ein anderes Gerät sein
+
 -- Eine Zeile im heutigen Journal für jede Aufgabe, die auf diesem Gerät erledigt wird.
 brulion.on("task", function(e)
-    if e.task == "x" and e.source ~= "sync" then
+    if e.task == "x" and hier[e.source] then
         brulion.appendToJournal(brulion.today(), `- Erledigt: {e.plain} ([[{e.page}]])`)
     end
 end)
 
 -- Die Notiz eines neuen Tages bekommt eine Zeile, mit der sie anfängt.
 brulion.on("journal", function(e)
-    if e.source ~= "sync" then
+    if hier[e.source] then
         brulion.appendToPage(e.path, "- Drei Dinge für heute:")
     end
 end)
@@ -498,7 +502,7 @@ end, { label = "Ein Glas Wasser" })
 ```
 
 ## Timer
-`brulion.timer(seconds, { label = "Tee", message = "Der Tee ist fertig." })` startet den eigenen Timer der Erweiterung: Sein Countdown erscheint in jeder Ansicht unter der oberen Leiste (mit ×, um ihn anzuhalten), und wenn die Zeit um ist, sagt eine Benachrichtigung „Tee ist vorbei“ mit deiner Nachricht. Jede Erweiterung hat einen Timer — ein neuer ersetzt ihn —, `brulion.stopTimer()` hält ihn an, und `brulion.on("timer", function(e) … end)` läuft, wenn er endet (`e.label`, `e.seconds`).
+`brulion.timer(seconds, { label = "Tee", message = "Der Tee ist fertig." })` startet den eigenen Timer der Erweiterung: Sein Countdown erscheint in jeder Ansicht unter der oberen Leiste (mit ×, um ihn anzuhalten), und wenn die Zeit um ist, sagt eine Benachrichtigung „Tee ist vorbei“ mit deiner Nachricht. Jede Erweiterung hat einen Timer — ein neuer ersetzt ihn —, `brulion.stopTimer()` hält ihn an, und `brulion.on("timer", function(e) … end)` läuft, wenn er endet (`e.label`, `e.seconds`, `e.late`).
 
 Unter Android kommt die Benachrichtigung auch, wenn Brulion geschlossen ist: Das Ende des Timers wird beim Start als Alarm gestellt (und beim Anhalten zurückgenommen). Auf einem Computer kommt sie, solange Brulion läuft — auch im Infobereich bei geschlossenem Fenster —, im Browser, solange sein Tab offen ist. Wird Brulion während eines Timers neu gestartet, zählt er weiter; ein Timer, der in der Zwischenzeit abgelaufen ist, führt seine `"timer"`-Reaktionen aus, wenn das Notizbuch geöffnet wird, mit `e.late` gleich true.
 
@@ -711,9 +715,9 @@ Die Meldungen der Engine sind meist englisch:
 
 Einige der oben beschriebenen Funktionen sind in der aktuellen Desktop-App noch nicht angebunden (sie funktionieren in der Erweiterungs-Engine oder in der Befehlszeile und sind für künftige Updates vorgemerkt):
 
-* **Reaktionen (`brulion.on`) laufen noch nicht** — das Registrieren für `"save"`, `"change"`, `"task"`, `"journal"`, `"open"`, `"day"`, `"timer"` und `"route"` gelingt, aber die App löst sie noch nicht aus.
+* **Ein neuer Tag** — die Reaktion `"day"` läuft, ist aber noch nicht durch eine automatisierte App-Prüfung abgedeckt.
 * **`brulion.app`-Operationen sind unvollständig** — `state` gibt Platzhalterwerte zurück, `commands` ist immer leer, `settings` und `get` kennen nur Notizbuch-Einstellungen (keine App-Einstellungen wie das Design), `set`, `navigate`, `back` und `run` tun nichts und melden keinen Fehler, `open` hängt nur eine Schaltfläche an die Meldung an, wenn der Befehl ebenfalls Text zurückgibt, und `toast` zeigt nur die erste Meldung in neutralem Ton an, wenn der Befehl keinen eigenen Text geliefert hat.
-* **Timer und Benachrichtigungen** — `brulion.timer` zeigt keinen globalen Countdown an, läuft nie ab und überlebt keinen Neustart; ein einmal gestarteter Timer bleibt mit voller Dauer an späteren Ansichten hängen, bis `brulion.stopTimer` ihn löscht. `brulion.ui.timer` erscheint nur in der Vorschau unter Erweiterungen. `brulion.notify` meldet `true`, ohne eine Systembenachrichtigung anzuzeigen: Gibt ein Befehl keine eigene Meldung zurück, erscheint `Titel: Text` als normaler Hinweis, während Seitenlink, Stundenlimit und Schalter ignoriert werden.
+* **Timer und Benachrichtigungen** — `brulion.timer` zeigt weder einen Countdown unter der oberen Leiste noch eine Benachrichtigung am Ende; vom Ende erfährt nur die eigene `"timer"`-Reaktion der Erweiterung, auch nach einem Neustart. Ein einmal gestarteter Timer bleibt mit voller Dauer an späteren Ansichten hängen, bis `brulion.stopTimer` ihn löscht. `brulion.ui.timer` erscheint nur in der Vorschau unter Erweiterungen. `brulion.notify` meldet `true`, ohne eine Systembenachrichtigung anzuzeigen: Der Text einer Reaktion erscheint als Meldung in der App, der eines Befehls nur, wenn dieser keine eigene Meldung zurückgibt; Seitenlink und Schalter werden ignoriert.
 * **Plätze in der Oberfläche, Kontext, Symbole und Tastenkürzel** — `toolbar`, `slash`, `tabMenu`, `folderMenu`, `bottomNav` und `share` werden angenommen, aber noch nicht angezeigt. Statusleiste, Seitenleiste, Seitenmenü und Blockmenü werden angezeigt; `keyboardToolbar` erscheint nur bei Telefonbreite und ist noch nicht durch eine automatisierte App-Prüfung abgedeckt. Die Seitenleiste unterstützt alle App-Symbole, die übrigen Menüs nur vier (`dumbbell`, `flame`, `layers`, `sparkles`). Ein Eintrag mit `run` tut nichts, Befehle erhalten nur die aktuelle Seite, eine leere Auswahl und Argumente (keinen Block, Ordner, Pfad oder geteilte Daten), und vorgeschlagene Tastenkürzel an Befehlen werden ignoriert.
 * **Makros, Vorlagenvariablen, Ansichtsblöcke und Seitenbereich-Ansichten** — `brulion.macro` zeigt seine Namen statt des berechneten Werts, `brulion.variable` bleibt in Vorlagen unverändert, Ansichtsblöcke für Erweiterungen bleiben beim Laden stehen, und Ansichten im Seitenbereich werden nicht angezeigt.
 * **Eingaberegeln, Tag-Farben und ersetzte Ansichten** — `brulion.app.inputRule` und `brulion.app.tagStyle` werden gespeichert, aber weder im Editor noch im Lesemodus angewendet; `brulion.app.replaceView("journals", ...)` ersetzt das Tagebuch nicht, und Parameter einer ersetzten Ansicht werden nicht weitergereicht.

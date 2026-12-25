@@ -385,7 +385,7 @@ Never compute a hash yourself.
 | `app wait` | `[--route R] [--text T --object-name N --type T --exact \| --handle H] [--gone] [--idle] [--timeout MS]` | until a route shows, an item is shown (or gone), the app is idle; exit 3 `timeout` | |
 | `app quit` | | quit the running app; it stays when a text in it cannot be saved, or a drawing, a comment, a table, a note on a PDF or a quick capture for an encrypted day is not saved, or a message to an agent is not sent or a new task not added, and asks the user | yes |
 | `app eval <code>` | `[--extension X] [--stdin]` | evaluate Luau in the running app, as its Luau console: `{ok, value?, printed, error?, line?, traceback?}`; exit 6 `extension_error` when it fails ("Live changes" below) | yes |
-| `app extensions` | | every extension of the app with its state: `{extensions [{id, title, kind (builtin, page, live), state, message, line?, path, permissions, commands, views, hooks, types, typeMessage?}], live [{id, title, who, permissions, state, error?, line?}]}` | |
+| `app extensions` | | every extension of the app with its state: `{extensions [{id, title, kind (builtin, page, file, live), state (running, off, approval, blocked, error), message, path?, permissions, commands [{id, title, description?}], views [{id, title, icon?}], hooks, reactionsStopped?}], live [{id, title, who, permissions, state, hooks, reactionsStopped?, error?}]}` | |
 | `app load <id>` | `(--file F \| --code C \| --stdin) [--title T] [--permissions write,ai,app]` | load Luau as a live extension for this run (it replaces a page or built-in of that id while loaded): `{ok, id, replaced, commands, views, hooks, contributions, theme?, inputRules?, tagStyles?, replacedViews?, permissions}`; exit 6 when it does not load | yes |
 | `app unload <id>` | | take a live extension out (the page or built-in of its id runs again) | yes |
 | `app reload` | | load every extension again (live ones stay) | yes |
@@ -570,7 +570,8 @@ add commands, views and hooks) and try them without the app:
    command's `ctx.args`), `--view today --args '{"week": 2}'`, `--hook save --page Dom`, questions
    answered with `--answers '["Przysiad", {"kg": 80}, null]'` (a form's text fields as texts:
    `{"name": "Medytacja"}`). `--hook` takes every event (`save`, `change`, `task`, `journal`,
-   `open`, `day`, `timer`), each with the event the app would give (`--page`, `--block` fill it in);
+   `open`, `day`, `timer`, `route`), each with the event the app would give (`--page`, `--block`
+   fill it in);
    `--args` gives an event of its own.
 
 The sandbox is the app's engine with the app's limits (2 s a call, 64 MB), a fresh one for every
@@ -1845,7 +1846,7 @@ mistyped parameters `bad_params` (with `param`) before the app runs anything.
 | `waitFor` | `route`, `text` / `objectName` / `type` / `exact` or `handle`, `gone`, `idle`, `ms` (5000, at most 120000) | `{waitedMs, route, item?}`; `timeout` with `{route, ready, idle, conflicts?}` |
 | `quit` | | `{quitting: true}`, then the app quits; it stays when a text in a Source editor cannot be saved, or a drawing, a comment, a table, a note on a PDF or a quick capture for an encrypted day is not saved, or a message to an agent is not sent or a new task not added, and asks the user about it |
 | `eval` | `code`, `extension` (its environment instead of the console's) | `{ok, value?, printed, error?, line?, traceback?}` (`ok` false: the code failed) |
-| `extensions` | | `{extensions: [{id, title, kind, state, message, line?, path, permissions, commands, views, hooks, types, typeMessage?, description?}], live: [{id, title, who, permissions, state, error?, line?}]}` |
+| `extensions` | | `{extensions: [{id, title, kind, state, message, path?, permissions, commands [{id, title, description?}], views [{id, title, icon?}], hooks, reactionsStopped?, description, enabled, builtIn, trusted}], live: [{id, title, who, permissions, state, hooks, reactionsStopped?, error?}]}` |
 | `load` | `id`, `source`, `title`, `permissions` (`"write, ai"` or a list) | `{ok, id, replaced, commands, views, hooks, contributions, theme?, inputRules?, tagStyles?, replacedViews?, permissions, error?, line?}` |
 | `unload` | `id` | `{id, unloaded}`; `not_found` with `live` |
 | `reload` | | `{reloaded, live}` |

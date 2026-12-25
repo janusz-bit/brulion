@@ -2,7 +2,10 @@
 // as far as the app can tell (src-tauri/src/webview_recovery.rs). Linux only: there the page's
 // process is a child of the app, which a test can find and end without touching anything else.
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { after, afterEach, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { sleep, until, useApp } from './lib/app.mjs';
 import { webProcesses } from './lib/web-processes.mjs';
 
@@ -129,6 +132,47 @@ test('the page loaded again shows the view of the selected tab, not the journal 
     'the edit reaches the page\'s file',
   );
   assert.equal(await pageProcess(app), page, 'the page was loaded twice, not more');
+});
+
+test('a plugin whose question went with the page works in the page loaded again', { skip }, async () => {
+  // A new start of the app: its count of reloads begins at nothing.
+  const app = await session.restart();
+  // The example of plugins/example-hello, as a note of the notebook.
+  const plugin = 'wasm:Wtyczki/Żółw.md';
+  const code = fs.readFileSync(
+    fileURLToPath(
+      new URL('../../rust/crates/brulion-wasm-plugins/tests/fixtures/example_hello.wasm', import.meta.url),
+    ),
+  );
+  const file = path.join(await app.vault(), 'Wtyczki', 'Żółw.md');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(
+    file,
+    `---\ntags: [plugin, wasm]\npermissions: [write]\n---\n\n\`\`\`wasm\n${code.toString('base64')}\n\`\`\`\n`,
+  );
+  await app.control.call('navigate', { route: 'extensions' });
+  await app.waitFor({ objectName: `ext-approve-btn-${plugin}` }, 30_000);
+  await app.click({ objectName: `ext-approve-btn-${plugin}` });
+  await app.waitFor({ objectName: 'ext-approval-summary' }, 20_000);
+  await app.click({ objectName: 'ext-approval-run' });
+  await app.waitFor({ objectName: 'ext-approval', gone: true }, 30_000);
+  await app.click({ objectName: 'extensions-restricted-mode-toggle' });
+  await app.waitFor({ objectName: 'extensions-restricted-hint', gone: true });
+
+  await app.control.call('command', { id: `ext.${plugin}.ask-note` });
+  await app.waitFor({ objectName: 'ext-question' }, 20_000);
+  await loadedAgain(app, await pageProcess(app));
+  await app.waitFor({ objectName: 'extensions-view' }, 30_000);
+  assert.equal(await app.exists({ objectName: 'ext-question' }), false);
+
+  // It waits for no answer any more: its view is drawn.
+  await until(async () => {
+    const { commands } = await app.control.call('commands');
+    return commands.some((command) => command.id === `extview.${plugin}.summary`);
+  }, 'its view is offered', 30_000);
+  await app.control.call('command', { id: `extview.${plugin}.summary` });
+  await app.waitFor({ objectName: 'extension-host-view' }, 20_000);
+  await app.waitFor({ text: 'WASM Example', exact: true }, 20_000);
 });
 
 test('a page that keeps dying is left alone after three reloads, and the app still quits', { skip }, async () => {

@@ -578,7 +578,7 @@ impl Vault {
         };
         let reason = change_source_name(source);
         if by_stat {
-            self.snapshot_cached(&path, reason);
+            self.snapshot_outside_change(&path, reason);
             self.hashes.remove(&path);
             self.contents.remove(&path);
             self.track_file(&entry.stat);
@@ -586,7 +586,7 @@ impl Vault {
             return Some(VaultChange::new(ChangeType::Modified, path, source));
         }
         let Some(bytes) = bytes else {
-            self.snapshot_cached(&path, reason);
+            self.snapshot_outside_change(&path, reason);
             self.unwatch(&path);
             self.untrack_file(&path);
             self.not_opened.insert(path.clone());
@@ -595,7 +595,7 @@ impl Vault {
         let hash = brulion_text::fnv1a64_hex(&bytes);
         let same = self.hashes.get(&path).is_some_and(|h| *h == hash);
         if !same {
-            self.snapshot_cached(&path, reason);
+            self.snapshot_outside_change(&path, reason);
         }
         self.track_file(&entry.stat);
         self.remember_content(&path, &bytes, false, Some(&hash), None, None);
@@ -659,7 +659,7 @@ impl Vault {
             if renamed_from.contains(gone.path.as_str()) {
                 continue;
             }
-            self.snapshot_cached(&gone.path, reason);
+            self.snapshot_outside_change(&gone.path, reason);
             self.unwatch(&gone.path);
             self.untrack_file(&gone.path);
             deleted.push(VaultChange::new(

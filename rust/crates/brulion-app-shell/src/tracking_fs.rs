@@ -26,6 +26,8 @@ pub struct TrackingFs {
     inner: Arc<dyn VaultFs>,
     revision: AtomicU64,
     written_paths: Mutex<Vec<String>>,
+    /// Paths fell out of `written_paths`: there were too many.
+    paths_lost: AtomicBool,
     watched: Mutex<HashSet<String>>,
     watched_changed: AtomicBool,
 }
@@ -36,6 +38,7 @@ impl TrackingFs {
             inner,
             revision: AtomicU64::new(0),
             written_paths: Mutex::new(Vec::new()),
+            paths_lost: AtomicBool::new(false),
             watched: Mutex::new(HashSet::new()),
             watched_changed: AtomicBool::new(false),
         }
@@ -67,6 +70,11 @@ impl TrackingFs {
         }
     }
 
+    /// Whether [`Self::drain_written_paths`] left paths out since the previous call of this.
+    pub fn take_paths_lost(&self) -> bool {
+        self.paths_lost.swap(false, Ordering::AcqRel)
+    }
+
     fn record_mutation(&self, path: &str) {
         self.revision.fetch_add(1, Ordering::AcqRel);
         if path.is_empty() {
@@ -84,6 +92,7 @@ impl TrackingFs {
         if guard.len() >= MAX_TRACKED_PATHS {
             let drain = guard.len() - (MAX_TRACKED_PATHS / 2);
             guard.drain(..drain);
+            self.paths_lost.store(true, Ordering::Release);
         }
         if !guard.iter().any(|existing| existing == path) {
             guard.push(path.to_string());
@@ -210,5 +219,26 @@ impl VaultFs for TrackingFs {
 
     fn sleep_ms(&self, ms: u64) {
         self.inner.sleep_ms(ms);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_request_that_writes_more_files_than_are_kept_says_so_once() {
+        let fs = TrackingFs::new(Arc::new(brulion_vault::MemFs::new()));
+        for n in 0..MAX_TRACKED_PATHS {
+            fs.record_mutation(&format!("/notatnik/Żółw {n}.md"));
+        }
+        assert_eq!(fs.drain_written_paths().len(), MAX_TRACKED_PATHS);
+        assert!(!fs.take_paths_lost());
+        for n in 0..=MAX_TRACKED_PATHS {
+            fs.record_mutation(&format!("/notatnik/Żółw {n}.md"));
+        }
+        assert!(fs.drain_written_paths().len() < MAX_TRACKED_PATHS);
+        assert!(fs.take_paths_lost());
+        assert!(!fs.take_paths_lost());
     }
 }

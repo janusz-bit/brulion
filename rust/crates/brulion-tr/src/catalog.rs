@@ -599,6 +599,56 @@ pub static CATALOG: &[CatalogEntry] = &[
         pl: "Błąd dostawcy AI: %1",
         de: "KI-Anbieterfehler: %1",
     },
+    // src-tauri/src/reactions.rs — what the console of extensions says of their reactions.
+    CatalogEntry {
+        context: "brulion::reactions",
+        text: "Extensions answering each other's changes stopped after %1 rounds. Changes not passed on: %2.",
+        disambiguation: "",
+        pl: "Rozszerzenia odpowiadające nawzajem na swoje zmiany zatrzymano po %1 rundach. Nieprzekazane zmiany: %2.",
+        de: "Erweiterungen, die gegenseitig auf ihre Änderungen antworten, wurden nach %1 Runden angehalten. Nicht weitergegebene Änderungen: %2.",
+    },
+    CatalogEntry {
+        context: "brulion::reactions",
+        text: "An extension here and another device or program changed the same note in turns more than %1 times. Changes not passed on: %2.",
+        disambiguation: "",
+        pl: "Rozszerzenie na tym urządzeniu oraz inne urządzenie lub program zmieniały na przemian tę samą notatkę ponad %1 razy. Nieprzekazane zmiany: %2.",
+        de: "Eine Erweiterung auf diesem Gerät und ein anderes Gerät oder Programm haben dieselbe Notiz mehr als %1 Mal abwechselnd geändert. Nicht weitergegebene Änderungen: %2.",
+    },
+    CatalogEntry {
+        context: "brulion::reactions",
+        text: "%1: its reactions wrote more than they may in an hour. They are off on this device until you switch the extension off and on.",
+        disambiguation: "",
+        pl: "%1: jego reakcje zapisały więcej, niż mogą w ciągu godziny. Są wyłączone na tym urządzeniu, dopóki nie wyłączysz i nie włączysz rozszerzenia.",
+        de: "Die Reaktionen von %1 haben mehr geschrieben, als in einer Stunde erlaubt ist. Sie sind auf diesem Gerät aus, bis du die Erweiterung aus- und wieder einschaltest.",
+    },
+    CatalogEntry {
+        context: "brulion::reactions",
+        text: "%1: its reactions asked the AI model more often than they may in an hour. They are off on this device until you switch the extension off and on.",
+        disambiguation: "",
+        pl: "%1: jego reakcje pytały model AI częściej, niż mogą w ciągu godziny. Są wyłączone na tym urządzeniu, dopóki nie wyłączysz i nie włączysz rozszerzenia.",
+        de: "Die Reaktionen von %1 haben das KI-Modell öfter gefragt, als in einer Stunde erlaubt ist. Sie sind auf diesem Gerät aus, bis du die Erweiterung aus- und wieder einschaltest.",
+    },
+    CatalogEntry {
+        context: "brulion::reactions",
+        text: "%1: its reactions kept making pages in answer to changes from another device or program. They are off on this device until you switch the extension off and on.",
+        disambiguation: "",
+        pl: "%1: jego reakcje wciąż tworzyły strony w odpowiedzi na zmiany z innego urządzenia lub programu. Są wyłączone na tym urządzeniu, dopóki nie wyłączysz i nie włączysz rozszerzenia.",
+        de: "Die Reaktionen von %1 haben immer wieder Seiten als Antwort auf Änderungen von einem anderen Gerät oder Programm angelegt. Sie sind auf diesem Gerät aus, bis du die Erweiterung aus- und wieder einschaltest.",
+    },
+    CatalogEntry {
+        context: "brulion::reactions",
+        text: "Too much happened at once: a reaction hears of at most %1 events. Not passed on: %2.",
+        disambiguation: "",
+        pl: "Za dużo wydarzyło się naraz: reakcja dostaje najwyżej %1 zdarzeń. Nieprzekazane: %2.",
+        de: "Zu viel ist auf einmal passiert: Eine Reaktion erfährt von höchstens %1 Ereignissen. Nicht weitergegeben: %2.",
+    },
+    CatalogEntry {
+        context: "brulion::reactions",
+        text: "%1: the reaction to “%2” failed three times in a row. It is off until the extension loads again.",
+        disambiguation: "",
+        pl: "%1: reakcja na „%2” nie powiodła się trzy razy z rzędu. Jest wyłączona, dopóki rozszerzenie nie wczyta się ponownie.",
+        de: "%1: Die Reaktion auf „%2“ ist dreimal in Folge fehlgeschlagen. Sie ist aus, bis die Erweiterung neu geladen wird.",
+    },
 ];
 
 #[cfg(test)]

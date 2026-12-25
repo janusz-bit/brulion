@@ -972,6 +972,22 @@ impl AppShell {
         Ok(ExternalChangesApplied::Incremental)
     }
 
+    /// Whether the notes at `paths` are on the disk as the shell holds them: nothing there is left
+    /// for [`Self::apply_external_changes`] to follow. Reads the files and changes nothing.
+    pub fn holds_notes_as_on_disk(&self, paths: &[String]) -> bool {
+        let Some(open) = &self.open else {
+            return false;
+        };
+        paths.iter().all(|path| {
+            let there = Vault::read_detached(
+                open.vault.fs().as_ref(),
+                path,
+                &open.vault.absolute_path(path),
+            );
+            open.index.content(path) == there.ok.then_some(there.text)
+        })
+    }
+
     /// Create a new vault directory at `path`, initialize `.brulion/config.json`, open it, and
     /// index its contents.
     pub fn create_vault(&mut self, name: &str, path: &str) -> Result<VaultStatus, RpcError> {
@@ -1268,6 +1284,12 @@ impl AppShell {
     /// structurally across every RPC method).
     pub fn drain_written_paths(&self) -> Vec<String> {
         self.fs_tracker.drain_written_paths()
+    }
+
+    /// Whether [`Self::drain_written_paths`] left paths out since the previous call of this: a
+    /// request wrote more files than it keeps.
+    pub fn take_written_paths_lost(&self) -> bool {
+        self.fs_tracker.take_paths_lost()
     }
 
     /// Push or clear an external host extension overlay (for example declarative `brulion.app.*`

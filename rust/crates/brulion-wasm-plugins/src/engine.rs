@@ -7,7 +7,7 @@
 //! - resumable calls (`TypedResumableCall`) for suspending operations (`ask`, `choose`, `form`, `ai`).
 
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 use std::rc::Rc;
 
@@ -781,9 +781,19 @@ impl WasmEngine {
             .unwrap_or_default()
     }
 
+    /// The plugins in a call that waits for an answer: no other call can enter them.
+    pub fn waiting_plugins(&self) -> HashSet<String> {
+        self.runtime
+            .borrow()
+            .as_ref()
+            .map(|rt| rt.waiting.values().map(|w| w.plugin_id.clone()).collect())
+            .unwrap_or_default()
+    }
+
+    /// Gives up the call `call` that waits for an answer.
     pub fn cancel_call(&self, call: i64) {
         if let Some(rt) = self.runtime.borrow_mut().as_mut() {
-            rt.waiting.remove(&call);
+            rt.give_up(call);
         }
     }
 
@@ -796,7 +806,7 @@ impl WasmEngine {
                 .find(|(_, w)| w.kind != "ai")
                 .map(|(id, _)| *id);
             if let Some(id) = newest {
-                rt.waiting.remove(&id);
+                rt.give_up(id);
             }
         }
     }
@@ -1009,6 +1019,16 @@ impl Drop for WasmEngine {
 }
 
 impl ActiveRuntime {
+    /// Drops the waiting call `call`. The guest's stack is left where it stopped, with what it
+    /// had borrowed there: the plugin's next call gets a fresh instance.
+    fn give_up(&mut self, call: i64) {
+        if let Some(waiting) = self.waiting.remove(&call)
+            && let Some(plugin) = self.plugins.get_mut(&waiting.plugin_id)
+        {
+            plugin.poisoned = true;
+        }
+    }
+
     fn drop_plugin(&mut self, id: &str) {
         self.waiting.retain(|_, w| w.plugin_id != id);
         self.plugins.remove(id);
@@ -1874,6 +1894,72 @@ mod tests {
             engine.runtime.borrow().as_ref().unwrap().plugins["trap-alloc"].poisoned,
             "plugin must be poisoned after trap in brulion_alloc"
         );
+    }
+
+    /// `tests/fixtures/listener.wasm`, which the app's own tests load as a plugin note: a plugin
+    /// that only reacts.
+    #[test]
+    fn a_plugin_that_only_reacts_says_to_what_and_answers() {
+        let manifest = r#"{"name":"Słuchacz","hooks":["task","save"]}"#.as_bytes();
+        let resp = r#"{"ok":true,"value":"Żółw słyszy"}"#.as_bytes();
+        let mut alloc_expr = vec![0x41];
+        leb_i64(8192, &mut alloc_expr);
+        alloc_expr.push(0x0b);
+        let mut manifest_expr = i64_const_expr(pack_u32_pair(1024, manifest.len() as u32));
+        manifest_expr.push(0x0b);
+        let mut call_expr = i64_const_expr(pack_u32_pair(2048, resp.len() as u32));
+        call_expr.push(0x0b);
+        let wasm = build_test_wasm(manifest, resp, &alloc_expr, &manifest_expr, &call_expr);
+        assert_eq!(wasm, include_bytes!("../tests/fixtures/listener.wasm"));
+
+        let told = crate::sandbox::inspect_wasm_manifest("s", &wasm, "pl").expect("its manifest");
+        assert_eq!(told.hooks, ["task", "save"]);
+
+        let engine = start_test_engine(WasmLimits::default());
+        assert!(engine.load(&WasmPlugin::new("s", wasm)).ok());
+        let events = |of: &str| -> Vec<String> {
+            let hooks = engine.hooks(of).into_iter();
+            hooks.map(|h| h.event).collect()
+        };
+        assert_eq!(events(""), ["task", "save"]);
+        assert_eq!(events("save"), ["save"]);
+        let heard = engine.run_hook("s", "task", &VariantMap::new());
+        assert_eq!(heard.value.to_qstring(), "Żółw słyszy", "{heard:?}");
+        let other = engine.run_hook("s", "change", &VariantMap::new());
+        assert_eq!(other.status, Status::NotFound);
+    }
+
+    #[test]
+    fn a_reaction_of_a_plugin_gets_the_event_and_its_fields() {
+        // A plugin that answers with the request it got: `{"ok":true,"value":` before the place
+        // where the request is put, and a `}` written after it.
+        let manifest = br#"{"hooks":["task"]}"#;
+        let before = br#"{"ok":true,"value":"#;
+        let request_at = 2048 + before.len();
+        let mut alloc_expr = vec![0x41];
+        leb_i64(request_at as i64, &mut alloc_expr);
+        alloc_expr.push(0x0b);
+        let mut manifest_expr = i64_const_expr(pack_u32_pair(1024, manifest.len() as u32));
+        manifest_expr.push(0x0b);
+        // local.get 0, local.get 1, i32.add, i32.const '}', i32.store8
+        let mut call_expr = vec![0x20, 0x00, 0x20, 0x01, 0x6a, 0x41];
+        leb_i64(i64::from(b'}'), &mut call_expr);
+        call_expr.extend_from_slice(&[0x3a, 0x00, 0x00]);
+        call_expr.extend(i64_const_expr(pack_u32_pair(2048, before.len() as u32 + 1)));
+        // local.get 1, i64.extend_i32_u, i64.add
+        call_expr.extend_from_slice(&[0x20, 0x01, 0xad, 0x7c, 0x0b]);
+        let wasm = build_test_wasm(manifest, before, &alloc_expr, &manifest_expr, &call_expr);
+
+        let engine = start_test_engine(WasmLimits::default());
+        assert!(engine.load(&WasmPlugin::new("s", wasm)).ok());
+        let event = VariantMap::from([
+            ("plain".to_owned(), vtext("Nakarmić żółwia")),
+            ("source".to_owned(), vtext("app")),
+        ]);
+        let got = engine.run_hook("s", "task", &event);
+        assert_eq!(got.value.get("kind").to_qstring(), "hook", "{got:?}");
+        assert_eq!(got.value.get("name").to_qstring(), "task");
+        assert_eq!(got.value.get("params").to_map(), event);
     }
 
     #[test]
