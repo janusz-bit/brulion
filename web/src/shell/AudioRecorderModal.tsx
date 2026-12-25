@@ -2,8 +2,11 @@ import { Mic, Square, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Button, Modal } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
-import { useAppStore } from '@/store/appStore';
-import { isEncryptedPageId } from './androidShareSave';
+import { markEncryptedTextUsed, useAppStore } from '@/store/appStore';
+import { isEncryptedPageId, refuseLockedPage } from './androidShareSave';
+
+/** How often a recording for an encrypted page says that the page is in use: nobody types meanwhile. */
+const TELL_USE_EVERY_MS = 10_000;
 
 export interface AudioRecorderModalProps {
   open: boolean;
@@ -25,6 +28,8 @@ export function AudioRecorderModal({
   const [saving, setSaving] = useState(false);
   const [seconds, setSeconds] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  /** A recording whose save was refused. */
+  const [unsaved, setUnsaved] = useState<{ filename: string; base64Data: string } | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const streamRef = useRef<MediaStream | null>(null);
@@ -50,6 +55,16 @@ export function AudioRecorderModal({
   }, [recording]);
 
   useEffect(() => {
+    if (!recording || !isEncryptedPageId(pageId)) return;
+    const id = window.setInterval(() => {
+      markEncryptedTextUsed();
+      void useAppStore.getState().askEncryptedNotesLock();
+    }, TELL_USE_EVERY_MS);
+    return () => window.clearInterval(id);
+  }, [recording, pageId]);
+
+  useEffect(() => {
+    setUnsaved(null);
     if (open) {
       setError(null);
       setSeconds(0);
@@ -70,6 +85,7 @@ export function AudioRecorderModal({
   const startRecording = async () => {
     if (saving) return;
     setError(null);
+    setUnsaved(null);
     setSeconds(0);
     chunksRef.current = [];
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
@@ -90,6 +106,27 @@ export function AudioRecorderModal({
       streamRef.current?.getTracks().forEach((tr) => tr.stop());
       streamRef.current = null;
       setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const saveRecording = async (recorded: { filename: string; base64Data: string }) => {
+    if (!client) return;
+    setSaving(true);
+    setError(null);
+    try {
+      const page = pageId.replace(/^.*\//, '').replace(/\.[^.]+$/, '');
+      await refuseLockedPage(client, pageId, page, {
+        lockedMessage: (locked) => t('androidSharePageLocked', { page: locked }),
+      });
+      // (No page is named: the shell would put the link in as well, and `onSaved` does.)
+      const res = await client.call('page.saveAttachment', recorded);
+      onSaved(res.embedMarkdown);
+      onClose();
+    } catch (err) {
+      setUnsaved(recorded);
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -127,14 +164,7 @@ export function AudioRecorderModal({
       });
 
       const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-      // (The shell puts no link into an encrypted page; `onSaved` does.)
-      const res = await client.call('page.saveAttachment', {
-        filename: `recording-${stamp}.webm`,
-        base64Data: base64,
-        ...(isEncryptedPageId(pageId) ? {} : { pageId }),
-      });
-      onSaved(res.embedMarkdown);
-      onClose();
+      await saveRecording({ filename: `recording-${stamp}.webm`, base64Data: base64 });
     } catch (err) {
       streamRef.current?.getTracks().forEach((tr) => tr.stop());
       streamRef.current = null;
@@ -170,11 +200,22 @@ export function AudioRecorderModal({
         </div>
         {error ? <div className="base-card__problems">{error}</div> : null}
         <div className="obsidian-inline-row">
-          {!recording ? (
+          {unsaved && !recording ? (
             <Button
               variant="primary"
               size="sm"
               loading={saving}
+              disabled={saving}
+              onClick={() => void saveRecording(unsaved)}
+            >
+              {t('save')}
+            </Button>
+          ) : null}
+          {!recording ? (
+            <Button
+              variant={unsaved ? 'ghost' : 'primary'}
+              size="sm"
+              loading={saving && !unsaved}
               disabled={saving}
               icon={<Mic size={14} />}
               onClick={() => void startRecording()}

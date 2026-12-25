@@ -307,7 +307,11 @@ export function QuickCaptureBody({
     setDraftRestored(openCaptureDraft(draftVault));
   }, [draftVault]);
   const ready = useAppStore((s) => s.ready);
-  useLayoutEffect(() => setSaveError(null), [vaultPath, ready]);
+  useLayoutEffect(() => setSaveError(null), [vaultPath]);
+  useLayoutEffect(() => {
+    const notOpen = t('captureNotebookNotOpen');
+    if (ready) setSaveError((now) => (now === notOpen ? null : now));
+  }, [ready, t]);
 
   // A text that was handed over goes after the draft that is there.
   const givenRef = useRef('');
@@ -404,7 +408,11 @@ export function QuickCaptureBody({
   };
 
   // Saved already, by a try whose text was refused after it.
-  const savedVoiceRef = useRef<{ note: RecordedVoiceNote; embed: string } | null>(null);
+  const savedVoiceRef = useRef<{
+    note: RecordedVoiceNote;
+    embed: string;
+    vaultPath: string;
+  } | null>(null);
   /** The link of the recording: for a day it is named to no page, and goes in with the text. */
   const saveVoiceNote = async (note: RecordedVoiceNote, pageId?: string): Promise<string> => {
     const { encryptedPage } = dayNow();
@@ -414,15 +422,17 @@ export function QuickCaptureBody({
         lockedMessage: (locked) => t('androidSharePageLocked', { page: locked }),
       });
     }
-    if (savedVoiceRef.current?.note !== note) {
+    const saved = savedVoiceRef.current;
+    if (saved?.note !== note || saved.vaultPath !== vaultPath) {
       const { embedMarkdown } = await (client as BrulionClient).call('page.saveAttachment', {
         filename: note.filename,
         base64Data: note.base64Data,
         ...(pageId ? { pageId } : {}),
       });
-      savedVoiceRef.current = { note, embed: embedMarkdown };
+      savedVoiceRef.current = { note, embed: embedMarkdown, vaultPath };
+      return embedMarkdown;
     }
-    return savedVoiceRef.current.embed;
+    return saved.embed;
   };
 
   const todayFormatted = new Intl.DateTimeFormat(

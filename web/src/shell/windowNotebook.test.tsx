@@ -794,6 +794,33 @@ describe('the quick capture, when another notebook is opened', () => {
     expect(added()).toEqual([`${SECOND} tasks.add`]);
   });
 
+  it('still says that another notebook was opened once that one is read', async () => {
+    const app = await openFollower('quick-capture');
+    fireEvent.click(screen.getByTestId('capture-target-page'));
+    typeInto(field(), `Zakupy\n${TYPED}`);
+    let answer = () => {};
+    let step: 'page' | 'open' | 'read' = 'page';
+    app.beforeCall.do = (method) => {
+      if (method === 'page.create') step = 'open';
+      else if (step === 'open') {
+        step = 'read';
+        app.openInMain(SECOND);
+      } else if (step === 'read' && method === 'settings.get') {
+        // (The other notebook takes its time.)
+        return new Promise<void>((resolve) => (answer = resolve));
+      }
+      return undefined;
+    };
+    save();
+    const said = /^Another notebook was opened before this was saved\./;
+    await screen.findByText(said);
+    expect(state().ready).toBe(false);
+    app.beforeCall.do = () => undefined;
+    await act(async () => answer());
+    await waitFor(() => expect(state().ready).toBe(true));
+    expect(screen.getByText(said)).toBeInTheDocument();
+  });
+
   it('reads the notebook again when that failed and the text is to be saved', async () => {
     const app = await openFollower('quick-capture');
     app.failing.add('tree.list');

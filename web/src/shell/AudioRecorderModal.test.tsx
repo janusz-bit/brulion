@@ -106,10 +106,10 @@ describe('AudioRecorderModal', () => {
   });
 
   it.each([
-    ['Notatki/Żółć.md', { pageId: 'Notatki/Żółć.md' }],
-    // The shell has no text of it to put the link into, and refused the recording.
-    ['journals/2026-12-24.mdenc', {}],
-  ])('records, increments elapsed timer, saves attachment via RPC, and stops media tracks (%s)', async (pageId, named) => {
+    // (Named, the shell put the link in as well: the note had it twice.)
+    'Notatki/Żółć.md',
+    'journals/2026-12-24.mdenc',
+  ])('records, increments elapsed timer, saves attachment via RPC, and stops media tracks (%s)', async (pageId) => {
     vi.useFakeTimers();
     const stopTrack = vi.fn();
     const fakeStream = { getTracks: () => [{ stop: stopTrack }] } as unknown as MediaStream;
@@ -133,8 +133,19 @@ describe('AudioRecorderModal', () => {
     }
     globalThis.FileReader = InstantFileReader as unknown as typeof FileReader;
 
-    const call = vi.fn(async () => ({ embedMarkdown: '![[assets/nagranie-żółć.webm]]' }));
-    useAppStore.setState({ client: { call } as unknown as BrulionClient });
+    // A page that was locked meanwhile gets no recording that nothing links to.
+    let isUnlocked = false;
+    const saves: unknown[] = [];
+    const call = vi.fn(async (method: string, params: unknown) => {
+      if (method === 'encryption.status') return { isUnlocked };
+      saves.push(params);
+      return { embedMarkdown: '![[assets/nagranie-żółć.webm]]' };
+    });
+    const ask = vi.fn(async () => {});
+    useAppStore.setState({
+      client: { call } as unknown as BrulionClient,
+      askEncryptedNotesLock: ask as never,
+    });
 
     const onSaved = vi.fn();
     const onClose = vi.fn();
@@ -158,6 +169,12 @@ describe('AudioRecorderModal', () => {
       vi.advanceTimersByTime(2000);
     });
     expect(within(modal).getByText('00:02')).toBeInTheDocument();
+    // Who speaks uses the encrypted page.
+    await act(async () => {
+      vi.advanceTimersByTime(20_000);
+    });
+    const isEncrypted = pageId.endsWith('.mdenc');
+    expect(ask).toHaveBeenCalledTimes(isEncrypted ? 2 : 0);
 
     await act(async () => {
       fireEvent.click(within(modal).getByRole('button', { name: 'Zatrzymaj i wstaw' }));
@@ -165,15 +182,20 @@ describe('AudioRecorderModal', () => {
       await Promise.resolve();
     });
 
-    expect(call.mock.calls).toEqual([
-      [
-        'page.saveAttachment',
-        {
-          ...named,
-          base64Data: 'data:audio/webm;base64,emHFvMOzxYLDhA==',
-          filename: expect.stringMatching(/^recording-.*\.webm$/),
-        },
-      ],
+    if (isEncrypted) {
+      await act(async () => {});
+      expect(within(modal).getByText(/„2026-12-24” jest zaszyfrowana i zablokowana/)).toBeVisible();
+      expect(saves).toEqual([]);
+      isUnlocked = true;
+      await act(async () => {
+        fireEvent.click(within(modal).getByRole('button', { name: 'Zapisz' }));
+      });
+    }
+    expect(saves).toEqual([
+      {
+        base64Data: 'data:audio/webm;base64,emHFvMOzxYLDhA==',
+        filename: expect.stringMatching(/^recording-.*\.webm$/),
+      },
     ]);
     expect(onSaved).toHaveBeenCalledWith('![[assets/nagranie-żółć.webm]]');
     expect(onClose).toHaveBeenCalledTimes(1);
