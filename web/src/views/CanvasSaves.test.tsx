@@ -1016,6 +1016,18 @@ describe('the board on the screen', () => {
     expect(store().activeCanvas?.id).toBe(OGROD);
   });
 
+  it('is the one a link asks for before the boards are listed, though it has no file yet', async () => {
+    await act(() => store().navigate({ destination: 'journal' }));
+    const letLists = files.holdLists();
+    await act(() => store().navigate({ destination: 'canvas' }));
+    const letGo = files.holdReadsOf('Nowa.canvas');
+    await act(() => store().navigate({ destination: 'canvas', canvasId: 'Nowa.canvas' }));
+    await letLists();
+    await letGo();
+    await aMoment();
+    expect(store().activeCanvas?.id).toBe('Nowa.canvas');
+  });
+
   it('stays when it was opened by a name the list does not have', async () => {
     // (As `x` for the file `canvases/x.canvas`.)
     files.files.set('Skrót.canvas', board('Skrót.canvas', 'Skrót', 'Pod krótką nazwą'));

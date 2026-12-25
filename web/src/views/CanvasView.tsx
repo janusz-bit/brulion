@@ -687,13 +687,17 @@ export function CanvasView() {
         };
         // The first one is opened where there is none yet, not in the place of a new one.
         if (listed || res.canvases.length === 0) return;
-        // (The board that was open last is shown as it was until it is read, and its file may be gone.)
-        await canvasIsRead();
-        if (cancelled) return;
-        const { activeCanvas: current, canvasRequestedId } = useAppStore.getState();
         // A board opened explicitly (link, switcher, tab, file tree) is still being read: its
         // answer decides what is shown, never the first listed board.
-        if (canvasRequestedId) return;
+        const isAnotherAsked = () => {
+          const { canvasRequestedId: asked } = useAppStore.getState();
+          return asked !== null && canvasDraftKey(vaultPath, asked) !== boardKey;
+        };
+        if (isAnotherAsked()) return;
+        // (The one that was open last is shown as it was until it is read, and its file may be gone.)
+        await canvasIsRead();
+        if (cancelled || isAnotherAsked()) return;
+        const { activeCanvas: current } = useAppStore.getState();
         const matchesListed = Boolean(
           current &&
             listedRef.current?.keys.has(canvasDraftKey(vaultPath, current.id)),
