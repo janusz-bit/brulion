@@ -5,10 +5,13 @@
 // the page, and no file of the notebook or of the app's profile holds a word of what was captured.
 // The journal shows such a day as encrypted, with no field to type into, and leads to its page.
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { after, afterEach, test } from 'node:test';
-import { until, useApp } from './lib/app.mjs';
+import { promisify } from 'node:util';
+import { appBinary, sleep, until, useApp } from './lib/app.mjs';
+import { X11Client } from './lib/x11.mjs';
 
 const session = useApp({ after, afterEach }, { setup: true });
 
@@ -149,6 +152,58 @@ test('a quick capture goes into the encrypted page of the day or nowhere', async
   await app.waitFor({ text: LOCKED_TEXT });
   await app.waitFor({ text: UNLOCKED_TEXT });
   await assertOnlyTheEncryptedPage(app, today, [LOCKED_WORD, UNLOCKED_WORD], 'captured at last');
+});
+
+// The capture's own window is hidden when it is closed, and goes on behind the others. (That it knows
+// so rests on the `blur` of a window that the system hides.)
+test("the capture's hidden window leaves the draft of the dialog alone", async (t) => {
+  if (process.platform !== 'linux') {
+    t.skip("the capture's window is closed through the X display");
+    return;
+  }
+  const app = await session.app();
+  const today = fs.readdirSync(journals())[0].replace('.mdenc', '');
+  await openPage(app, `journals/${today}.mdenc`);
+  if (await app.exists({ objectName: 'encrypted-note-lock-card' })) {
+    await fill(app, 'encrypted-note-unlock-input', PASSWORD);
+    await app.click({ objectName: 'encrypted-note-unlock-btn' });
+  }
+  await app.waitFor({ objectName: 'encrypted-note-unlocked-banner' });
+  const x11 = await X11Client.connect(process.env.DISPLAY);
+  try {
+    await x11.watchSubstructure();
+    const [own] = await Promise.all([
+      x11.waitForMappedWindow({ minWidth: 380, minHeight: 300 }),
+      // (As the tray's "Quick Capture" does.)
+      promisify(execFile)(appBinary(), ['brulion://capture'], {
+        env: session.profile().environment(),
+      }),
+    ]);
+    await x11.focusWindow(own.windowId);
+    // Loaded, it has asked whether today's page is open.
+    await sleep(5_000);
+    await x11.askToClose(own.windowId);
+    await until(async () => !(await x11.isShown(own.windowId)), 'the window is hidden');
+
+    // A text for a page of its own is stored, and stays the dialog's when today's page is locked.
+    await openCapture(app);
+    await app.click({ objectName: 'capture-target-page' });
+    await fill(app, 'capture-textarea', 'Lista lektur');
+    await app.key('Escape');
+    await app.waitFor({ objectName: 'quick-capture', gone: true });
+    await app.click({ objectName: 'page-lock-note-btn' });
+    await app.waitFor({ objectName: 'encrypted-note-lock-card' });
+    await sleep(1_000);
+    await openCapture(app);
+    assert.equal(await captureText(app), 'Lista lektur');
+    await app.key('Ctrl+A');
+    await app.key('Backspace');
+    await app.click({ objectName: 'capture-target-journal' });
+    await app.key('Escape');
+    await app.waitFor({ objectName: 'quick-capture', gone: true });
+  } finally {
+    x11.close();
+  }
 });
 
 test('the journal shows the day as encrypted and leads to its page', async () => {
