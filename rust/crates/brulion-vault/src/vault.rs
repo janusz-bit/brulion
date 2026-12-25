@@ -1425,6 +1425,16 @@ impl Vault {
             disk.as_ref().is_some_and(|d| same_stat(d, &r.stat))
                 && r.bytes.len() as i64 <= ContentCache::MAX_ITEM_BYTES
         });
+        if self.dirs.contains_key(path) && disk.as_ref().is_some_and(|d| !d.is_dir) {
+            // A file is back in the place of a folder, and no event told so yet: what is known of
+            // the folder around it is brought up to the disk first. (A look at the file alone would
+            // leave the notes that were inside that folder known.)
+            let scope = ScanScope {
+                dirs: [paths::dirname(path).to_string()].into(),
+                ..Default::default()
+            };
+            changes.extend(self.reconcile(&scope, ChangeSource::External));
+        }
         if self.dirs.contains_key(path) || disk.as_ref().is_some_and(|d| d.is_dir) {
             return self.fail(tr("Cannot write %1: it is a folder", &[path]));
         }
