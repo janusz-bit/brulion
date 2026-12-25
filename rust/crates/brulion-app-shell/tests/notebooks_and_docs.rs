@@ -394,6 +394,23 @@ fn a_notebook_made_where_notes_are_is_opened() {
     }
 }
 
+/// "Create" in the folder of a notebook opens it, with the settings it has.
+#[test]
+fn a_notebook_made_where_one_is_keeps_its_settings() {
+    let config = r#"{"journalsFolder": "dziennik", "journalFileFormat": "dd.MM.yyyy"}"#;
+    let fs = MemFs::new();
+    fs.write_file(
+        "/vaults/Żółty/.brulion/config.json",
+        config.as_bytes(),
+        None,
+    );
+    let mut shell = new_shell(&fs, UiLanguage::Pl);
+    let create = json!({ "name": "Żółty", "path": "/vaults/Żółty" });
+    shell.handle_rpc("vault.create", create).unwrap();
+    let kept = fs.file("/vaults/Żółty/.brulion/config.json").unwrap();
+    assert_eq!(String::from_utf8(kept).unwrap(), config);
+}
+
 /// A window saves what is typed before a `vault` method opens another notebook; nothing asks it to
 /// for a command.
 #[test]

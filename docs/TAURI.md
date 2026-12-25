@@ -449,8 +449,8 @@ skips such a day with a warning.
   version that was there before the call is safe with every change of a part, and with `page.write`
   that has a `baseContent`. `page.write` without it and `replaceSource` are texts for the whole note:
   they replace what is there when they come. A plain day that is encrypted meanwhile is asked for
-  anew the same way by what goes through `OpenNotes` (what the app adds to a day). A habit's tick,
-  `page.append` and every edit of the plain note itself do not see it when that happens in the
+  anew the same way by what goes through `OpenNotes` (what the app adds to a day). A habit's tick
+  and every edit of the plain note itself do not see it when that happens in the
   milliseconds between their read and their write, and write the plain file again.
 * **Its history** holds the encrypted file as it was before each change, never the text.
 * **The draft of a quick capture for such a day** is in the memory of its window only, not in the

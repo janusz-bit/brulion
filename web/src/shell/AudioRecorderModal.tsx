@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Button, Modal } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { useAppStore } from '@/store/appStore';
+import { isEncryptedPageId } from './androidShareSave';
 
 export interface AudioRecorderModalProps {
   open: boolean;
@@ -126,10 +127,11 @@ export function AudioRecorderModal({
       });
 
       const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+      // (The shell puts no link into an encrypted page; `onSaved` does.)
       const res = await client.call('page.saveAttachment', {
         filename: `recording-${stamp}.webm`,
         base64Data: base64,
-        pageId,
+        ...(isEncryptedPageId(pageId) ? {} : { pageId }),
       });
       onSaved(res.embedMarkdown);
       onClose();

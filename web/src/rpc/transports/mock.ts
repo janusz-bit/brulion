@@ -9155,6 +9155,10 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
 
       case 'page.saveAttachment': {
         const p = params as RpcParams<'page.saveAttachment'>;
+        // (As the shell: the link goes into that page.)
+        if (p.pageId && !pages.has(p.pageId)) {
+          throw new RpcCallError(`Page not found: ${p.pageId}`, 'not_found');
+        }
         const path = `assets/${p.filename}`;
         return reply<'page.saveAttachment'>({
           path,

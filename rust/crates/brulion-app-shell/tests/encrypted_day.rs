@@ -486,6 +486,35 @@ fn a_day_encrypted_between_read_and_write_does_not_come_back() {
     }
 }
 
+/// The same for a text shared into the day's plain note.
+#[test]
+fn an_append_to_a_day_that_gets_encrypted_does_not_bring_it_back() {
+    // (After the first read, or the second.)
+    for skipped in 0..2 {
+        let fs = MemFs::new();
+        fs.mkdir_p("/vault");
+        let mut app = app_over(fs, &[(PLAIN, DAY)]);
+        let plain = format!("/vault/{PLAIN}");
+        let (from, to) = (plain.clone(), format!("/vault/{TODAY}"));
+        let mut left = skipped;
+        app.sync.after_reads(&plain, skipped + 1, move |fs| {
+            if left > 0 {
+                left -= 1;
+                return;
+            }
+            assert!(fs.remove_file(&from));
+            assert!(fs.write_file(&to, &encrypt(DAY), None));
+        });
+        let params = json!({ "pageId": PLAIN, "text": "- śledź", "separator": "line" });
+        app.shell
+            .handle_rpc("page.append", params)
+            .expect_err("page.append");
+        app.assert_no_plain_page("page.append");
+        assert_eq!(app.day(), DAY);
+        app.assert_nowhere(&["śledź"], "page.append");
+    }
+}
+
 /// The versions before are kept as they were on the disk, encrypted, also those the notebook met
 /// when it was opened: the vault reads no such file by itself.
 #[test]

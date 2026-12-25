@@ -18,6 +18,7 @@ import {
   type BrulionClient,
 } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
+import { refuseLockedPage } from './androidShareSave';
 import {
   addCaptureText,
   captureText,
@@ -402,21 +403,26 @@ export function QuickCaptureBody({
     }
   };
 
-  const uploadVoiceAttachment = async (
-    note: RecordedVoiceNote,
-    pageId: string,
-  ): Promise<string | null> => {
-    if (!client) return null;
-    try {
-      const res = await (client as BrulionClient).call('page.saveAttachment', {
+  // Saved already, by a try whose text was refused after it.
+  const savedVoiceRef = useRef<{ note: RecordedVoiceNote; embed: string } | null>(null);
+  /** The link of the recording: for a day it is named to no page, and goes in with the text. */
+  const saveVoiceNote = async (note: RecordedVoiceNote, pageId?: string): Promise<string> => {
+    const { encryptedPage } = dayNow();
+    if (target !== 'page' && encryptedPage && client) {
+      const page = encryptedPage.replace(/^.*\//, '').replace(/\.[^.]+$/, '');
+      await refuseLockedPage(client, encryptedPage, page, {
+        lockedMessage: (locked) => t('androidSharePageLocked', { page: locked }),
+      });
+    }
+    if (savedVoiceRef.current?.note !== note) {
+      const { embedMarkdown } = await (client as BrulionClient).call('page.saveAttachment', {
         filename: note.filename,
         base64Data: note.base64Data,
-        pageId,
+        ...(pageId ? { pageId } : {}),
       });
-      return res.embedMarkdown;
-    } catch {
-      return `![[${note.filename}]]`;
+      savedVoiceRef.current = { note, embed: embedMarkdown };
     }
+    return savedVoiceRef.current.embed;
   };
 
   const todayFormatted = new Intl.DateTimeFormat(
@@ -454,6 +460,8 @@ export function QuickCaptureBody({
     let recorded = voiceNote;
     if (voiceRef.current?.isRecording()) {
       recorded = await voiceRef.current.stopIfRecording();
+      // (A refused save leaves it.)
+      setVoiceNote(recorded);
     }
     const trimmed = text.trim();
     if (!trimmed && !recorded) return;
@@ -482,11 +490,8 @@ export function QuickCaptureBody({
       if (target === 'journal') {
         let body = trimmed;
         if (recorded) {
-          const embed = await uploadVoiceAttachment(
-            recorded,
-            `journal/${localTodayIso()}`,
-          );
-          if (embed) body = body ? `${body}\n${embed}` : embed;
+          const embed = await saveVoiceNote(recorded);
+          body = body ? `${body}\n${embed}` : embed;
           checkNotebook();
         }
         const captured = await quickCapture(body);
@@ -504,8 +509,8 @@ export function QuickCaptureBody({
           let body = trimmed;
           checkNotebook();
           if (recorded) {
-            const embed = await uploadVoiceAttachment(recorded, page.id);
-            if (embed) body = body ? `${body}\n\n${embed}` : embed;
+            const embed = await saveVoiceNote(recorded, page.id);
+            body = body ? `${body}\n\n${embed}` : embed;
             checkNotebook();
           }
           if (body) {
@@ -520,11 +525,7 @@ export function QuickCaptureBody({
         const taskLines = lines.length > 0 ? lines : [recorded?.filename ?? 'Voice note'];
         let voiceEmbed = '';
         if (recorded) {
-          voiceEmbed =
-            (await uploadVoiceAttachment(
-              recorded,
-              `journal/${localTodayIso()}`,
-            )) ?? '';
+          voiceEmbed = await saveVoiceNote(recorded);
         }
         for (let i = 0; i < taskLines.length; i++) {
           const line = taskLines[i]!;

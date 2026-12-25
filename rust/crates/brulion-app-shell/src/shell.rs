@@ -1001,7 +1001,8 @@ impl AppShell {
             }
         };
         let status = self.mount_vault(&clean, Some(display_name), reason, true)?;
-        if let Some(open) = self.open.as_mut() {
+        // (One that was there already has its own settings.)
+        if is_new && let Some(open) = self.open.as_mut() {
             let _ = open.vault.save_config(&VaultConfig::default());
             open.sync_events();
         }
@@ -5346,9 +5347,10 @@ impl AppShell {
             ));
         }
         let blank_line = params.separator == PageAppendSeparator::BlankLine;
-        if is_encrypted_note_path(&norm) {
+        let is_written = |vault: &mut Vault| vault.read_binary(&norm).is_some();
+        if is_encrypted_note_path(&norm) || is_written(self.open_notes()?.vault) {
             // No save of what was typed in the note: a locked one takes nothing, not even in the
-            // moment left for those.
+            // moment left for those. (Nor does a plain one come back that a sync encrypts now.)
             let mut notes = self.open_notes()?;
             let vault_path = notes.vault.root_path().to_string();
             let changed = notes.change_note(&norm, |_, text| {

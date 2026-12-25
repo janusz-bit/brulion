@@ -105,7 +105,11 @@ describe('AudioRecorderModal', () => {
     ).toBeInTheDocument();
   });
 
-  it('records, increments elapsed timer, saves attachment via RPC, and stops media tracks', async () => {
+  it.each([
+    ['Notatki/Żółć.md', { pageId: 'Notatki/Żółć.md' }],
+    // The shell has no text of it to put the link into, and refused the recording.
+    ['journals/2026-12-24.mdenc', {}],
+  ])('records, increments elapsed timer, saves attachment via RPC, and stops media tracks (%s)', async (pageId, named) => {
     vi.useFakeTimers();
     const stopTrack = vi.fn();
     const fakeStream = { getTracks: () => [{ stop: stopTrack }] } as unknown as MediaStream;
@@ -137,7 +141,7 @@ describe('AudioRecorderModal', () => {
     render(
       <AudioRecorderModal
         open
-        pageId="Notatki/Żółć.md"
+        pageId={pageId}
         onSaved={onSaved}
         onClose={onClose}
       />,
@@ -161,14 +165,16 @@ describe('AudioRecorderModal', () => {
       await Promise.resolve();
     });
 
-    expect(call).toHaveBeenCalledWith(
-      'page.saveAttachment',
-      expect.objectContaining({
-        pageId: 'Notatki/Żółć.md',
-        base64Data: 'data:audio/webm;base64,emHFvMOzxYLDhA==',
-        filename: expect.stringMatching(/^recording-.*\.webm$/),
-      }),
-    );
+    expect(call.mock.calls).toEqual([
+      [
+        'page.saveAttachment',
+        {
+          ...named,
+          base64Data: 'data:audio/webm;base64,emHFvMOzxYLDhA==',
+          filename: expect.stringMatching(/^recording-.*\.webm$/),
+        },
+      ],
+    ]);
     expect(onSaved).toHaveBeenCalledWith('![[assets/nagranie-żółć.webm]]');
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(stopTrack).toHaveBeenCalled();
