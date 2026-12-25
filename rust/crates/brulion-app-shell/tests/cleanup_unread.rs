@@ -712,3 +712,29 @@ fn names_in_what_is_left_of_a_text() {
         assert!(offered(&scan).contains(&ORPHAN_PICTURE), "{i}");
     }
 }
+
+/// Only two of the remembered passwords are tried (here the first ones: all are of one moment). A
+/// note they did not open is tried again once the lock of another note brings the third one up.
+#[test]
+fn a_note_refused_before_is_tried_again_after_a_lock() {
+    let mut app = App::new(&[]);
+    let notes = [("A", "raz"), ("B", "dwa"), ("C", "trzy"), ("D", "trzy")];
+    for (name, password) in notes {
+        write(&app.fs, &format!("{name}.md"), b"- a\n");
+        app.scan();
+        let _: Value = app.rpc(
+            "encryption.encryptNote",
+            json!({ "pageId": format!("{name}.md"), "password": password }),
+        );
+    }
+    let _: Value = app.rpc("encryption.lockNote", json!({}));
+    for (name, password) in &notes[..3] {
+        let _: Value = app.rpc(
+            "encryption.unlockNote",
+            json!({ "pageId": format!("{name}.mdenc"), "password": password }),
+        );
+    }
+    assert_eq!(app.scan().locked_notes, 1, "D");
+    let _: Value = app.rpc("encryption.lockNote", json!({ "pageId": "A.mdenc" }));
+    assert_eq!(app.scan().locked_notes, 1, "A, and D is open");
+}

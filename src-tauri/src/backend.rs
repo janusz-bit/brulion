@@ -3438,7 +3438,8 @@ mod tests {
             call(
                 &mut backend,
                 "cleanup.trash",
-                json!({ "paths": [&orphan_page.id] }),
+                // (The notebook has an encrypted note by now, whose links nobody can read.)
+                json!({ "paths": [&orphan_page.id], "evenIfUncertain": true }),
             )
             .result
             .unwrap(),
