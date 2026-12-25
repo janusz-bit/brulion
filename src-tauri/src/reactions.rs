@@ -1475,6 +1475,52 @@ mod tests {
     }
 
     #[test]
+    fn a_habit_is_a_change_of_its_days_page_and_an_agents_message_and_an_encrypted_page_are_none() {
+        let mut shell = Shell::new(&["change", "save"]);
+        let made = shell.rpc(
+            "habits.create",
+            json!({ "name": "Podlać żółte kwiaty", "scheduleKind": "daily" }),
+        );
+        shell.feed.told();
+        let habit = made["habit"]["id"].as_str().expect("the habit").to_owned();
+        shell.rpc("habits.toggle", json!({ "habitId": habit }));
+        let news = shell.feed.told();
+        let mut told = named(&news);
+        told.retain(|(path, _)| path.ends_with(".md"));
+        assert!(
+            told.iter()
+                .all(|(path, origin)| path.starts_with("journals/") && *origin == Origin::App),
+            "{told:?}"
+        );
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert!(news.saved.is_empty(), "no page saved in the editor");
+
+        // A conversation is a file of the app's own folder.
+        shell.rpc("agents.send", json!({ "message": "Zażółć gęślą jaźń" }));
+        let news = shell.feed.told();
+        assert!(news.named.is_empty() && news.rest.is_none(), "{news:?}");
+
+        // Encrypting takes the plain page away; what is saved into it afterwards nobody hears of.
+        shell.rpc(
+            "encryption.encryptNote",
+            json!({ "pageId": "Żółw.md", "password": "hasło żółwia" }),
+        );
+        let news = shell.feed.told();
+        assert!(news.named.contains_key("Żółw.md"), "{news:?}");
+        assert!(news.saved.is_empty());
+        shell.rpc(
+            "page.write",
+            json!({ "pageId": "Żółw.mdenc", "content": "- tajne\n" }),
+        );
+        let news = shell.feed.told();
+        assert!(news.saved.is_empty(), "{news:?}");
+        assert!(
+            news.named.keys().all(|path| !path.ends_with(".md")),
+            "{news:?}"
+        );
+    }
+
+    #[test]
     fn a_change_right_after_an_extensions_slow_call_is_seen_though_the_extension_wrote_the_page() {
         let mut shell = Shell::new(&["change"]);
         let shown = |shell: &mut Shell| {

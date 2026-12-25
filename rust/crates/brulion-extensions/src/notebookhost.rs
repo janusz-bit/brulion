@@ -1049,6 +1049,9 @@ impl Host for NotebookHost {
             path = planned.path;
         }
         if path.is_empty() {
+            if let Some(may) = self.on_may_write.as_mut() {
+                may(extension, Some(content.len()))?;
+            }
             let created = create_page(
                 &mut self.vault.borrow_mut(),
                 page,

@@ -1091,11 +1091,25 @@ turn. A notebook in which nothing calls `brulion.on` keeps no record of what cha
 manifest's `hooks`, docs/WASM-PLUGINS.md), while the app runs. **The browser edition runs no
 hooks**, not those of WASM plugins either. `brulion-cli extension run --hook` runs one by hand.
 
+**What a reaction may write.** The hooks of one extension make at most 5 000 writes and add at most
+4 MB to the notebook in an hour; the write after that is an error (`too much: …`), which counts as
+a failure of the hook. A command and an action, which the user starts, have no such limit. A hook
+runs for at most 5 s ("Sandbox and limits"), and while it runs the other calls of extensions wait
+for it: do little in each.
+
+**Another notebook, a switch, a lock.** A hook that runs when the app is locked, Restricted mode is
+switched on, an extension is switched off or another notebook is opened finishes its call — in the
+notebook it was called for — and no other hook is called after it.
+
 **Twice in a synced notebook.** A sync brings what another device's extensions wrote, and its
 hooks ran there: `"change"`, `"task"` and `"journal"` say `source = "sync"` then (`sources`
 contains it). A hook that writes something for each event — a line in the journal for each task
 done — should answer this device's events only, `"app"` and `"extension"` (the example below), or
-the notebook gets the line once per device.
+the notebook gets the line once per device. A hook that adds something to a page whenever that page
+changes even answers its own copy on the other device, back and forth: once a page an extension
+writes came back changed from outside 30 times, its changes from outside reach no hook until they
+stopped for an hour or the page is written in the app here, and the console says so ("An extension
+here and another device or program changed the same note in turns more than 30 times").
 
 A hook may write, may ask a model and may notify (`brulion.notify`: at most 10 an hour of one
 extension, which keeps a `"save"` hook from flooding the user), but never asks a question
@@ -2822,7 +2836,7 @@ Home:7
 | `brulion.require` | 16 pages deep; only extension pages approved and on here; a cycle is an error |
 | `ctx.selection` | 200 000 characters |
 | `brulion.ai` | 200 000 characters and 8 pictures a request, 64 tools, 5 minutes an answer (8 MB at most); 64 requests of one command or action (its questions to the user start no new count), 4 of one extension waiting at a time; on the device also the model's context (a longer request is cut) and 2 048 tokens an answer |
-| Hooks | 256 in all; three failures in a row take one off; hooks answering hooks end after four rounds; 200 `"task"` events of one burst |
+| Hooks | 256 in all; three failures in a row take one off; hooks answering hooks end after four rounds; 200 `"task"` events of one burst; 5 000 writes and 4 MB added in an hour by one extension; a page written here and outside in turns: 30 times |
 | Values crossing | 64 levels of nesting |
 | `brulion.app` | an item's label 100 characters (one line), tooltip 300, `insert` 20 000; 16 items of one extension in a slot, 64 in all (the bottom navigation 2 in all, the keyboard's toolbar and the share dialogs 4 of one extension, 8 in all); 200 theme tokens per extension; a toast's text 300 characters (cut) |
 
