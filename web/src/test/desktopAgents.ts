@@ -132,6 +132,7 @@ export async function startDesktopAgents(
           if (at >= 0) list.splice(at, 1);
           return { deleted: at >= 0, threadId: params.threadId };
         case 'agents.recordTurn': {
+          if (useAppStore.getState().lockStatus.locked) throw new Error('Application is locked.');
           recorded.push(params.threadId);
           const said = { id: `r${Date.now()}`, role: 'assistant' as const, timestamp: '10:02' };
           const thread = at >= 0 ? list[at]! : makeThread(String(params.threadId), 'Nowy wątek');

@@ -9,6 +9,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -28,6 +29,7 @@ import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
 import { ChatMarkdownBody } from '@/shell/ChatMarkdownBody';
 import { enterSends } from '@/shell/composerEnter';
 import { useSaveMadeFrom } from '@/shell/PropertiesModal';
+import { isPaneChat, isPromptInUse, newPaneChat } from '@/shell/sessionDrafts';
 import { sendPrompt, usePromptDraft, type PromptToSend } from '@/shell/useTypedDrafts';
 import { isAiConfigConfigured, useAppStore } from '@/store/appStore';
 import {
@@ -79,15 +81,26 @@ export function ChatSidePane({ compact = false }: { compact?: boolean }) {
     return id ? threads.find((th) => th.id === id) ?? null : null;
   }, [paneThreadId, activeThreadId, threads]);
 
-  // The text is that of the same field in Agents: the thread's own, or the start field's.
+  // The text is the thread's own, as in Agents. With no thread to show the pane has a new chat, and
+  // keeps to it once it is written in.
+  const chat = useMemo(
+    () => (isPaneChat(paneThreadId) ? paneThreadId : newPaneChat(vaultPath)),
+    [paneThreadId, vaultPath],
+  );
   const place: PromptToSend['place'] = currentThread
     ? { of: 'thread', vaultPath, threadId: currentThread.id }
-    : { of: 'start', vaultPath, project: '' };
-  const { text: draft, setText: setDraft } = usePromptDraft(place, currentThread?.title);
+    : { of: 'paneChat', vaultPath, chat };
+  const { text: draft, setText } = usePromptDraft(place, currentThread?.title);
+  const hasThread = currentThread !== null;
+  const setDraft = useCallback(
+    (next: Parameters<typeof setText>[0]) => {
+      if (!hasThread) setPaneThreadId(chat);
+      setText(next);
+    },
+    [setText, hasThread, chat, setPaneThreadId],
+  );
 
-  const isStreamingThis =
-    Boolean(activeAiStream) &&
-    (!currentThread || activeAiStream?.threadId === currentThread.id);
+  const isStreamingThis = currentThread !== null && activeAiStream?.threadId === currentThread.id;
 
   const contextLabel =
     activeDestination === 'journal'
@@ -119,10 +132,13 @@ export function ChatSidePane({ compact = false }: { compact?: boolean }) {
     logRef.current.scrollTop = logRef.current.scrollHeight;
   }, [open, currentThread?.messages.length, activeAiStream?.text, activeAiStream?.toolSteps.length]);
 
-  // Closed, the pane keeps a new chat that is not a thread yet, and else follows Agents again.
+  // Closed, the pane keeps a new chat that is written or on its way, and else follows Agents again.
   useEffect(
     () => () => {
-      if (useAppStore.getState().chatPaneThreadId !== '') setPaneThreadId(null);
+      const { chatPaneThreadId: id, vaultPath: notebook } = useAppStore.getState();
+      const isKept =
+        isPaneChat(id) && isPromptInUse({ of: 'paneChat', vaultPath: notebook, chat: id });
+      if (!isKept) setPaneThreadId(null);
     },
     [setPaneThreadId],
   );
@@ -179,6 +195,7 @@ export function ChatSidePane({ compact = false }: { compact?: boolean }) {
     if (isStreamingThis || !draft.trim()) return;
     // The message goes to the thread that is shown, which stays what it is; a new one is filed
     // under what is open beside it.
+    const isBusy = currentThread?.state === 'working' || currentThread?.state === 'waiting';
     const { project, mode } = currentThread ?? { project: contextLabel, mode: 'notes' as const };
     await sendPrompt({
       place,
@@ -188,17 +205,17 @@ export function ChatSidePane({ compact = false }: { compact?: boolean }) {
       deliver: (sent, isBehind) =>
         sendAgentMessage({
           ...sent,
+          openedAtSend: null,
           threadId: currentThread?.id,
           message: draft,
           project,
           mode,
-          ...(isBehind ? { deliveryMode: 'queue' } : {}),
+          ...(isBehind || isBusy ? { deliveryMode: 'queue' } : {}),
           onThread: (id) => {
             sent.onThread?.(id);
-            // A new chat is that thread now, unless another was chosen in the pane since. (One that
-            // follows Agents goes on following.)
-            const { chatPaneThreadId: now } = useAppStore.getState();
-            if (now !== null && now === paneThreadId) setPaneThreadId(id);
+            // A new chat is that thread now, unless the pane shows another by then or is closed.
+            const { chatPaneThreadId: now, chatSidePaneOpen } = useAppStore.getState();
+            if (now === chat) setPaneThreadId(chatSidePaneOpen ? id : null);
           },
         }),
     });
@@ -298,7 +315,9 @@ export function ChatSidePane({ compact = false }: { compact?: boolean }) {
           <span className="chat-pane__title">{t('aiChatPaneTitle')}</span>
           <div className="chat-pane__context">
             <Chip kind="neutral" data-testid="chat-pane-context">
-              {t('aiChatPaneContext', { page: contextLabel })}
+              {currentThread
+                ? t('aiChatPaneThread', { title: currentThread.title })
+                : t('aiChatPaneContext', { page: contextLabel })}
             </Chip>
           </div>
           <button
@@ -307,7 +326,7 @@ export function ChatSidePane({ compact = false }: { compact?: boolean }) {
             aria-label={t('aiChatPaneNew')}
             title={t('aiChatPaneNew')}
             data-testid="chat-pane-new"
-            onClick={() => setPaneThreadId('')}
+            onClick={() => setPaneThreadId(newPaneChat(vaultPath))}
           >
             <Plus size={16} />
           </button>
@@ -319,7 +338,10 @@ export function ChatSidePane({ compact = false }: { compact?: boolean }) {
             data-testid="chat-pane-open-agents"
             onClick={() => {
               setOpen(false);
-              void navigate({ destination: 'agents' });
+              void navigate({
+                destination: 'agents',
+                ...(currentThread ? { threadId: currentThread.id } : {}),
+              });
             }}
           >
             <ExternalLink size={15} />
@@ -534,7 +556,11 @@ export function ChatSidePane({ compact = false }: { compact?: boolean }) {
               rows={2}
               value={draft}
               placeholder={
-                hasWaitingQuestion ? t('aiChatQuestionWaiting') : t('aiChatPanePlaceholder')
+                hasWaitingQuestion
+                  ? t('aiChatQuestionWaiting')
+                  : currentThread
+                    ? t('aiChatPaneThreadPlaceholder')
+                    : t('aiChatPanePlaceholder')
               }
               data-testid="chat-pane-input"
               onChange={(e) => setDraft(e.target.value)}

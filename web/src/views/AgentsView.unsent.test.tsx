@@ -331,6 +331,75 @@ describe('a task being written in the dialog of “/delegate”', () => {
     });
   });
 
+  async function openDialog() {
+    const started = await start([GARDEN, HOUSE], { installed: [CLAUDE] });
+    started.hold('acp_thread_delegate');
+    type(`/delegate ${HALF}`);
+    await send();
+    fireEvent.change(task(), { target: { value: WHOLE } });
+    return started;
+  }
+
+  it('is asked about by a quit, and no more once it is let go', async () => {
+    await openDialog();
+    expect(unsavedDrafts()).toMatchObject([{ kind: 'prompt', threadId: GARDEN.id, name: 'Ogród' }]);
+    fireEvent.keyDown(task(), { key: 'Escape' });
+    fireEvent.click(screen.getByTestId('acp-delegate-discard-confirm'));
+    expect(unsavedDrafts()).toEqual([]);
+  });
+
+  it('goes into the composer of its thread when the view is left', async () => {
+    await openDialog();
+    cleanup();
+    render(<AgentsView />);
+    expect(screen.queryByTestId('acp-delegate-modal')).toBeNull();
+    expect(field()).toHaveValue(WHOLE);
+    expect(unsavedDrafts()).toHaveLength(1);
+  });
+
+  it('stays in the dialog, which says why, when it is refused in the view', async () => {
+    const { held: calls } = await openDialog();
+    await handOver();
+    await act(async () => calls.acp_thread_delegate![0]!.reject(new Error('Żółw odmawia')));
+    expect(await screen.findByTestId('acp-delegate-error')).toHaveTextContent('Żółw odmawia');
+    expect(task()).toHaveValue(WHOLE);
+    expect(field()).toHaveValue('');
+    expect(unsavedDrafts()).toHaveLength(1);
+  });
+
+  it('goes there also when it is refused after the view was left', async () => {
+    const { held: calls } = await openDialog();
+    await handOver();
+    cleanup();
+    expect(unsavedDrafts()).toHaveLength(1);
+    await act(async () => calls.acp_thread_delegate![0]!.reject(new Error('Żółw odmawia')));
+    expect(state().toasts.map(({ message }) => message)).toContain('Żółw odmawia');
+    render(<AgentsView />);
+    expect(field()).toHaveValue(WHOLE);
+  });
+
+  it('is nowhere once it is handed over, and leaves a thread open that is written to by then', async () => {
+    const { held: calls, list } = await openDialog();
+    await handOver();
+    cleanup();
+    render(<AgentsView />);
+    select(HOUSE.id);
+    type(HALF);
+    list.push(makeThread('dziecko', WHOLE));
+    await act(async () =>
+      calls.acp_thread_delegate![0]!.resolve({
+        routed: true,
+        sessionId: 's-d',
+        threadId: 'dziecko',
+        agentId: 'claude',
+        agentName: 'Claude Code',
+      }),
+    );
+    await beat();
+    expect(state().activeThreadId).toBe(HOUSE.id);
+    expect(unsavedDrafts()).toMatchObject([{ threadId: HOUSE.id }]);
+  });
+
   it('is not handed over in another notebook', async () => {
     const { hold, held: calls } = await start([GARDEN], { installed: [CLAUDE] });
     hold('acp_thread_delegate');
@@ -367,6 +436,37 @@ describe('the built-in AI in a notebook that is left while it answers', () => {
     act(() => useAppStore.setState({ vaultPath }));
     expect(field()).toHaveValue(`${FIRST}\n\n${HALF}`);
     expect(unsavedDrafts()).toMatchObject([{ kind: 'newPrompt', vaultPath }]);
+  });
+
+  it('is back in its field, and said, when the app was locked before the answer', async () => {
+    const { hold, recorded } = await start([GARDEN], { agents: false, provider: 'anthropic' });
+    hold('ai_send_message_stream');
+    type(FIRST);
+    await send();
+    await held('ai_send_message_stream');
+    const { lockStatus } = state();
+    act(() => useAppStore.setState({ lockStatus: { ...lockStatus, locked: true } }));
+    await finish();
+    expect(recorded).toEqual([]);
+    act(() => useAppStore.setState({ lockStatus }));
+    expect(field()).toHaveValue(FIRST);
+    expect(state().agentThreads[0]?.messages).toHaveLength(1);
+    expect(state().toasts.map(({ message }) => message)).toContain(
+      'The app was locked before the answer was saved. Your message is back in its field.',
+    );
+  });
+
+  it('keeps its new thread, with what is typed on there, when another one changes', async () => {
+    const { hold, list, tell } = await start([], { agents: false, provider: 'anthropic' });
+    hold('ai_send_message_stream');
+    type(FIRST);
+    await send();
+    await held('ai_send_message_stream');
+    type(HALF);
+    list.unshift(GARDEN);
+    await tell(GARDEN.id);
+    expect(state().agentThreads).toHaveLength(2);
+    expect(field()).toHaveValue(HALF);
   });
 
   it('says that the answer to its question did not go', async () => {

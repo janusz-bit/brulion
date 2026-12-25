@@ -159,11 +159,14 @@ class Drafts<D extends object> extends Map<string, D> {
 /**
  * Where a message to an agent is typed: a thread's composer, the start field before there is a
  * thread (one for each project the threads are filtered by, `project` empty: all of them), another
- * computer's thread or start field, or the command line of its terminal.
+ * computer's thread or start field, the command line of its terminal, a new chat of the pane beside
+ * the page (`newPaneChat`), or the task being written to hand over from a thread.
  */
 export type PromptPlace =
   | { of: 'thread'; vaultPath: string; threadId: string }
   | { of: 'start'; vaultPath: string; project: string }
+  | { of: 'paneChat'; vaultPath: string; chat: string }
+  | { of: 'delegate'; vaultPath: string; threadId: string }
   | { of: 'remoteThread'; deviceId: string; path: string }
   | { of: 'remoteStart'; deviceId: string; project: string }
   | { of: 'remoteTerminal'; deviceId: string; project: string; worktree: string };
@@ -366,7 +369,10 @@ export function promptKey(place: PromptPlace): string {
   const id = (...parts: string[]) => [place.of, ...parts].join('\u0000');
   switch (place.of) {
     case 'thread':
+    case 'delegate':
       return scopedKey(place.vaultPath, id(place.threadId));
+    case 'paneChat':
+      return scopedKey(place.vaultPath, id(place.chat));
     case 'start':
       return scopedKey(place.vaultPath, id(place.project));
     case 'remoteThread':
@@ -454,6 +460,30 @@ export function getOutgoingLine(place: PromptPlace): OutgoingLine | undefined {
 /** Something is written there, or on its way from there. */
 export function isPromptInUse(place: PromptPlace): boolean {
   return getPromptDraft(place).text.trim() !== '' || getOutgoingLine(place) !== undefined;
+}
+
+const PANE_CHAT = 'new-chat-';
+let paneChatSeq = 0;
+
+/** Whether what is chosen in the pane beside the page is a new chat, and no thread's id. */
+export function isPaneChat(id: string | null): id is string {
+  return id !== null && id.startsWith(PANE_CHAT);
+}
+
+/** A new chat for the pane: the one that is written and not sent, or an empty one. */
+export function newPaneChat(vaultPath: string): string {
+  for (const { place, text } of promptDrafts.values()) {
+    if (
+      place.of === 'paneChat' &&
+      place.vaultPath === vaultPath &&
+      text.trim() !== '' &&
+      getOutgoingLine(place) === undefined
+    ) {
+      return place.chat;
+    }
+  }
+  paneChatSeq += 1;
+  return `${PANE_CHAT}${paneChatSeq}`;
 }
 
 /** Tells those who ask about unsent messages that the line is another now. */
@@ -1212,13 +1242,13 @@ export function unsavedDrafts(): UnsavedDraft[] {
     const kind =
       place.of === 'remoteTerminal'
         ? 'terminalCommand'
-        : place.of === 'start' || place.of === 'remoteStart'
+        : place.of === 'start' || place.of === 'remoteStart' || place.of === 'paneChat'
           ? 'newPrompt'
           : 'prompt';
     add(kind, key, work, {
       pageId: null,
       name,
-      threadId: place.of === 'thread' ? place.threadId : undefined,
+      threadId: 'threadId' in place ? place.threadId : undefined,
       project:
         place.of === 'start' || place.of === 'remoteStart' ? place.project : undefined,
       work,

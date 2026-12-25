@@ -28,6 +28,8 @@ export interface AcpDelegateModalProps {
   branches?: string[];
   isCodeProject: boolean;
   onSubmit: (payload: AcpDelegateSubmitPayload) => Promise<void>;
+  /** Hears each change of the task. */
+  onPrompt?: (prompt: string) => void;
 }
 
 function pickDefaultTargetAgentId(
@@ -58,6 +60,7 @@ export function AcpDelegateModal({
   branches = [],
   isCodeProject,
   onSubmit,
+  onPrompt,
 }: AcpDelegateModalProps) {
   const { t } = useI18n();
   const titleId = useId();
@@ -301,7 +304,10 @@ export function AcpDelegateModal({
               rows={4}
               disabled={submitting}
               required
-              onChange={(e) => setPrompt(e.target.value)}
+              onChange={(e) => {
+                setPrompt(e.target.value);
+                onPrompt?.(e.target.value);
+              }}
               onKeyDown={(e) => {
                 if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
                   e.preventDefault();

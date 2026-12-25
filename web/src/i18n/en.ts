@@ -5110,6 +5110,10 @@ export const en: TranslationDict = {
   aiChatPaneContext: 'About: {page}',
   aiChatPaneEmpty: 'Ask anything about this note.',
   aiChatPanePlaceholder: 'Ask about this note…',
+  aiChatPaneThread: 'Thread: {title}',
+  aiChatPaneThreadPlaceholder: 'Write to this thread…',
+  agentsLockedBeforeSaved:
+    'The app was locked before the answer was saved. Your message is back in its field.',
   aiChatPaneNew: 'New chat',
   aiChatPaneOpenInAgents: 'Open in Agents',
   aiChatPaneResize: 'Resize chat panel',

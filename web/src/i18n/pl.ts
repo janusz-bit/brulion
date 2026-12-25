@@ -5140,6 +5140,10 @@ export const pl = {
   aiChatPaneContext: 'Dotyczy: {page}',
   aiChatPaneEmpty: 'Zapytaj o cokolwiek w tej notatce.',
   aiChatPanePlaceholder: 'Zapytaj o tę notatkę…',
+  aiChatPaneThread: 'Wątek: {title}',
+  aiChatPaneThreadPlaceholder: 'Napisz do tego wątku…',
+  agentsLockedBeforeSaved:
+    'Aplikacja została zablokowana, zanim zapisała odpowiedź. Twoja wiadomość wróciła do swojego pola.',
   aiChatPaneNew: 'Nowy czat',
   aiChatPaneOpenInAgents: 'Otwórz w Agentach',
   aiChatPaneResize: 'Zmień szerokość panelu czatu',

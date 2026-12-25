@@ -5121,6 +5121,10 @@ export const de: TranslationDict = {
   aiChatPaneContext: 'Zu: {page}',
   aiChatPaneEmpty: 'Frag irgendetwas zu dieser Notiz.',
   aiChatPanePlaceholder: 'Frage zu dieser Notiz…',
+  aiChatPaneThread: 'Thread: {title}',
+  aiChatPaneThreadPlaceholder: 'Schreib in diesen Thread…',
+  agentsLockedBeforeSaved:
+    'Die App wurde gesperrt, bevor die Antwort gespeichert war. Deine Nachricht steht wieder in ihrem Feld.',
   aiChatPaneNew: 'Neuer Chat',
   aiChatPaneOpenInAgents: 'In Agenten öffnen',
   aiChatPaneResize: 'Breite des Chat-Bereichs ändern',

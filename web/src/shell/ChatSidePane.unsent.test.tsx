@@ -268,3 +268,230 @@ describe('a message sent from the chat beside the page', () => {
     expect(sent(1)).toMatchObject({ threadId: GARDEN.id, prompt: OTHER, deliveryMode: 'queue' });
   });
 });
+
+describe('the chat beside the page and Agents, side by side', () => {
+  const agents = () => screen.getByTestId<HTMLTextAreaElement>('chat-composer-input');
+  const typeInAgents = (value: string) => fireEvent.change(agents(), { target: { value } });
+  const sendFromAgents = () => {
+    fireEvent.keyDown(agents(), { key: 'Enter' });
+    return beat();
+  };
+  const log = () => screen.getByTestId('chat-pane-log');
+  const answered = () => act(() => useAppStore.setState({ activeAiStream: null }));
+  const HALF = 'Nie ruszaj notatek z ogro';
+  const said = (id: string, text: string) =>
+    makeThread(id, text, { messages: [{ id: `${id}-u`, role: 'user', text, timestamp: '10:00' }] });
+
+  async function sideBySide(...params: Parameters<typeof start>) {
+    const started = await start(...params);
+    render(<AgentsView />);
+    await beat();
+    return started;
+  }
+
+  it('a chat of the pane’s own opens nothing in Agents, at its start and later', async () => {
+    const { list, accept } = await sideBySide([HOUSE, GARDEN]);
+    newChat();
+    type(TYPED);
+    await send();
+    list.unshift(said('thread-pane', TYPED));
+    await accept(0, 'thread-pane');
+    expect(state().activeThreadId).toBe(HOUSE.id);
+    expect(log()).toHaveTextContent(TYPED);
+    answered();
+    type('A tytuł?');
+    await send();
+    await accept(1, 'thread-pane');
+    expect(state().activeThreadId).toBe(HOUSE.id);
+  });
+
+  it('an answer to a question in the pane opens nothing in Agents', async () => {
+    const { accept } = await sideBySide([HOUSE, GARDEN]);
+    act(() => void state().answerAiQuestion(GARDEN.id, 'pytanie', { displayLabel: 'Żółty' }));
+    await waitFor(() => expect(desktop!.held.acp_thread_send).toHaveLength(1));
+    await accept(0, GARDEN.id);
+    expect(state().activeThreadId).toBe(HOUSE.id);
+  });
+
+  it('the pane that follows Agents stays with the thread it is being written to', async () => {
+    const { list, accept } = await sideBySide([GARDEN, HOUSE]);
+    act(() => state().setActiveProjectFilter('Alfa'));
+    typeInAgents(TYPED);
+    await sendFromAgents();
+    expect(log()).toHaveTextContent('Cześć');
+    type(HALF);
+    list.unshift(makeThread('nowy', TYPED, { project: 'Alfa' }));
+    await accept(0, 'nowy');
+    expect(field()).toHaveValue(HALF);
+    expect(state().activeThreadId).toBe(GARDEN.id);
+  });
+
+  it('each new chat is one of its own, while the one before is on its way', async () => {
+    const { list, accept } = await sideBySide([HOUSE]);
+    newChat();
+    type(TYPED);
+    await send();
+    type('i jeszcze to');
+    newChat();
+    expect(field()).toHaveValue('');
+    type(OTHER);
+    await send();
+    expect(desktop!.held.acp_thread_send).toHaveLength(2);
+    expect(sent(1)).toMatchObject({ prompt: OTHER });
+    expect(sent(1).threadId).toBeUndefined();
+    type(HALF);
+    list.unshift(said('pierwszy', TYPED));
+    await accept(0, 'pierwszy');
+    expect(field()).toHaveValue(HALF);
+    list.unshift(said('drugi', OTHER));
+    await accept(1, 'drugi');
+    expect(state().chatPaneThreadId).toBe('drugi');
+    expect(field()).toHaveValue(HALF);
+    act(() => state().setChatPaneThreadId('pierwszy'));
+    expect(field()).toHaveValue('i jeszcze to');
+  });
+
+  it('a new chat that is written stays the new chat, also after a look at another thread', async () => {
+    await start([HOUSE, GARDEN]);
+    newChat();
+    type(TYPED);
+    newChat();
+    expect(field()).toHaveValue(TYPED);
+    act(() => state().setChatPaneThreadId(GARDEN.id));
+    expect(field()).toHaveValue('');
+    newChat();
+    expect(field()).toHaveValue(TYPED);
+  });
+
+  it('a new chat written where there was no thread stays, also once Agents has one', async () => {
+    const { list, tell } = await start([]);
+    type(TYPED);
+    list.unshift(GARDEN);
+    await tell(GARDEN.id);
+    select(GARDEN.id);
+    expect(field()).toHaveValue(TYPED);
+    expect(unsavedDrafts()).toMatchObject([{ kind: 'newPrompt' }]);
+  });
+
+  it('a new chat of another notebook is not this one’s', async () => {
+    await start([HOUSE]);
+    const { vaultPath } = state();
+    newChat();
+    type(TYPED);
+    const here = state().chatPaneThreadId;
+    act(() => useAppStore.setState({ vaultPath: '/home/jan/Drugi', chatPaneThreadId: null }));
+    newChat();
+    expect(field()).toHaveValue('');
+    expect(state().chatPaneThreadId).not.toBe(here);
+    act(() => useAppStore.setState({ vaultPath, chatPaneThreadId: null }));
+    newChat();
+    expect(field()).toHaveValue(TYPED);
+  });
+
+  it('a thread made in Agents takes nothing of the pane', async () => {
+    await sideBySide([HOUSE]);
+    newChat();
+    type(TYPED);
+    fireEvent.click(screen.getByTestId('agents-new-note-thread-btn'));
+    // (The mock's shell has made it, and opens it.)
+    await waitFor(() => expect(state().activeThreadId).not.toBe(HOUSE.id));
+    expect(agents()).toHaveValue('');
+    expect(field()).toHaveValue(TYPED);
+  });
+
+  it('a chat the built-in AI answers stays there when a thread is made in Agents', async () => {
+    const { hold, held } = await sideBySide([HOUSE], { agents: false, provider: 'anthropic' });
+    hold('ai_send_message_stream');
+    newChat();
+    type(TYPED);
+    await send();
+    await waitFor(() => expect(held.ai_send_message_stream).toHaveLength(1));
+    type(HALF);
+    fireEvent.click(screen.getByTestId('agents-new-note-thread-btn'));
+    await waitFor(() => expect(state().activeThreadId).not.toBe(HOUSE.id));
+    expect(log()).toHaveTextContent(TYPED);
+    expect(field()).toHaveValue(HALF);
+  });
+
+  it('a new chat beside a page named like a project takes nothing that waits for that project', async () => {
+    const { list, accept } = await sideBySide([HOUSE]);
+    act(() => state().setActiveProjectFilter('Żółw'));
+    typeInAgents(HALF);
+    act(() => useAppStore.setState({ activePage: { title: 'Żółw' } as never }));
+    newChat();
+    type(TYPED);
+    await send();
+    expect(sent(0)).toMatchObject({ prompt: TYPED });
+    list.unshift(said('thread-pane', TYPED));
+    await accept(0, 'thread-pane');
+    expect(field()).toHaveValue('');
+    expect(agents()).toHaveValue(HALF);
+  });
+
+  it('follows Agents again after a new chat nothing was written in', async () => {
+    await start([HOUSE, GARDEN]);
+    newChat();
+    type(TYPED);
+    type('');
+    fireEvent.click(screen.getByTestId('chat-pane-close'));
+    select(GARDEN.id);
+    act(() => state().setChatSidePaneOpen(true));
+    type(OTHER);
+    expect(unsavedDrafts()).toMatchObject([{ threadId: GARDEN.id }]);
+  });
+
+  it('follows Agents again when its new chat became a thread while it was closed', async () => {
+    const { list, accept } = await start([HOUSE]);
+    newChat();
+    type(TYPED);
+    await send();
+    fireEvent.click(screen.getByTestId('chat-pane-close'));
+    list.unshift(said('thread-pane', TYPED));
+    await accept(0, 'thread-pane');
+    act(() => state().setChatSidePaneOpen(true));
+    expect(log()).not.toHaveTextContent(TYPED);
+  });
+
+  it('says where the message goes', async () => {
+    await start([HOUSE]);
+    act(() => useAppStore.setState({ activePage: { title: 'Żółw' } as never }));
+    expect(screen.getByTestId('chat-pane-context')).toHaveTextContent('Thread: Dom');
+    expect(field()).toHaveAttribute('placeholder', 'Write to this thread…');
+    newChat();
+    expect(screen.getByTestId('chat-pane-context')).not.toHaveTextContent('Dom');
+    expect(field()).toHaveAttribute('placeholder', 'Ask about this note…');
+  });
+
+  it.each(['working', 'waiting'] as const)(
+    'a message to an agent that is %s waits for its turn',
+    async (busy) => {
+      await start([{ ...GARDEN, state: busy }]);
+      type(TYPED);
+      await send();
+      expect(sent(0)).toMatchObject({ threadId: GARDEN.id, deliveryMode: 'queue' });
+    },
+  );
+
+  it('“Open in Agents” opens the thread the pane shows', async () => {
+    const { list, accept } = await start([HOUSE]);
+    newChat();
+    type(TYPED);
+    await send();
+    list.unshift(said('thread-pane', TYPED));
+    await accept(0, 'thread-pane');
+    fireEvent.click(screen.getByTestId('chat-pane-open-agents'));
+    await waitFor(() => expect(state().activeThreadId).toBe('thread-pane'));
+  });
+
+  it('Escape in a new chat closes the pane, and an agent elsewhere goes on', async () => {
+    const { accept } = await sideBySide([HOUSE]);
+    typeInAgents(TYPED);
+    await sendFromAgents();
+    await accept(0, HOUSE.id);
+    newChat();
+    fireEvent.keyDown(field(), { key: 'Escape' });
+    expect(screen.queryByTestId('chat-pane')).toBeNull();
+    expect(state().activeAiStream).toMatchObject({ threadId: HOUSE.id });
+    expect(state().activeAiStream?.status).not.toBe('stopped');
+  });
+});

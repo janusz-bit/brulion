@@ -1,7 +1,7 @@
 // The fields whose text outlives their view: a message to an agent and a new task. What they hold is
 // in `sessionDrafts`; behind the app's lock they show nothing of it.
 import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
-import { useAppStore, type AppState } from '@/store/appStore';
+import { openConversation, useAppStore, type AppState } from '@/store/appStore';
 import type { ComposerPicture } from '@/views/remotePictures';
 import {
   endOutgoingLine,
@@ -90,16 +90,19 @@ export function holdQuitFor({ inNotebook = false } = {}): () => void {
  */
 export function takeStartFieldAlong(vaultPath: string, project: string, from: string) {
   const starts = from === '' ? [project, ''] : [project];
+  return takeAlong(
+    vaultPath,
+    starts.map((start) => ({ of: 'start', vaultPath, project: start })),
+  );
+}
+
+function takeAlong(vaultPath: string, places: PromptPlace[]) {
   return (threadId: string) => {
     const { vaultPath: open, agentThreads } = useAppStore.getState();
     const thread = agentThreads.find((th) => th.id === threadId);
     if (open !== vaultPath || !thread) return;
-    for (const start of starts) {
-      movePromptDraft(
-        { of: 'start', vaultPath, project: start },
-        { of: 'thread', vaultPath, threadId },
-        thread.title,
-      );
+    for (const place of places) {
+      movePromptDraft(place, { of: 'thread', vaultPath, threadId }, thread.title);
     }
   };
 }
@@ -123,7 +126,7 @@ async function isThreadGone(vaultPath: string, threadId: string): Promise<boolea
 
 /** A message written in the composer at `place`, in Agents or in the chat beside the page. */
 export interface PromptToSend {
-  place: Extract<PromptPlace, { of: 'thread' | 'start' }>;
+  place: Extract<PromptPlace, { of: 'thread' | 'start' | 'paneChat' }>;
   text: string;
   /** What its thread is called ('' for one that is only made with it). */
   name: string;
@@ -144,11 +147,11 @@ export interface PromptToSend {
 export async function sendPrompt(message: PromptToSend): Promise<void> {
   const { place, text, name, project } = message;
   const { vaultPath: notebook } = place;
-  const openedAtSend = useAppStore.getState();
   const ahead = getOutgoingLine(place);
   // (Its thread is only being made: the text waits in the composer.)
-  if (ahead && place.of === 'start') return;
+  if (ahead && place.of !== 'thread') return;
   updatePromptDraft(place, () => ({ text: '' }));
+  const openedAtSend = openConversation();
   if (ahead) {
     queueOutgoing(ahead, { text, deliver: (onThread) => message.deliver({ onThread, openedAtSend }, true) });
     return;
@@ -157,14 +160,18 @@ export async function sendPrompt(message: PromptToSend): Promise<void> {
     text,
     deliver: (onThread) => message.deliver({ onThread, openedAtSend }, false),
   });
-  const takeAlong =
-    place.of === 'start' ? takeStartFieldAlong(notebook, project, place.project) : null;
+  const takeRestAlong =
+    place.of === 'start'
+      ? takeStartFieldAlong(notebook, project, place.project)
+      : place.of === 'paneChat'
+        ? takeAlong(notebook, [place])
+        : null;
   // A quit waits until the agent has the message, and asks about it if that takes longer.
   const settle = holdQuitFor();
   let madeThreadId: string | null = null;
   const onThread = (id: string) => {
-    if (place.of === 'start') madeThreadId = id;
-    takeAlong?.(id);
+    if (place.of !== 'thread') madeThreadId = id;
+    takeRestAlong?.(id);
     takeOutgoing(line);
     if (line.messages.length === 1) settle();
   };

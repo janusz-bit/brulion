@@ -86,7 +86,15 @@ import { resolveProjectFileLink } from '@/shell/markdownLinks';
 import { enterSends } from '@/shell/composerEnter';
 import { hasBlockingOverlay, useOverlay } from '@/shell/overlayStack';
 import { useSaveMadeFrom } from '@/shell/PropertiesModal';
-import { isPromptInUse, watchFieldDrafts } from '@/shell/sessionDrafts';
+import {
+  forgetPromptDraft,
+  getPromptDraft,
+  isPromptInUse,
+  movePromptDraft,
+  updatePromptDraft,
+  watchFieldDrafts,
+  type PromptPlace,
+} from '@/shell/sessionDrafts';
 import {
   sendPrompt,
   takeStartFieldAlong,
@@ -547,6 +555,15 @@ function ThreadCanvas({
   );
 }
 
+/** The task that was being handed over goes into the composer of its thread, below what is there. */
+function giveTaskBack(place: Extract<PromptPlace, { of: 'delegate' }> | null): void {
+  if (!place) return;
+  const { vaultPath, threadId } = place;
+  const { agentThreads } = useAppStore.getState();
+  const title = agentThreads.find((th) => th.id === threadId)?.title;
+  movePromptDraft(place, { of: 'thread', vaultPath, threadId }, title ?? getPromptDraft(place).name);
+}
+
 export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsViewProps) {
   const { t, tp, language } = useI18n();
   const platform = useAppStore((s) => s.platform);
@@ -807,6 +824,29 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     fromMessageId?: string;
     initialPrompt?: string;
   } | null>(null);
+  /** Where the task of that dialog stands meanwhile: a quit asks about it as about a message. */
+  const delegatePlaceRef = useRef<Extract<PromptPlace, { of: 'delegate' }> | null>(null);
+  const isHandingOverRef = useRef(false);
+  const openDelegate = (parent: AgentThread, task = '', fromMessageId?: string) => {
+    const place = { of: 'delegate', vaultPath, threadId: parent.id } as const;
+    delegatePlaceRef.current = place;
+    updatePromptDraft(place, () => ({ text: task, name: parent.title }));
+    setDelegateModal({ vaultPath, parent, initialPrompt: task, fromMessageId });
+  };
+  const closeDelegate = () => {
+    if (delegatePlaceRef.current) forgetPromptDraft(delegatePlaceRef.current);
+    delegatePlaceRef.current = null;
+    setDelegateModal(null);
+  };
+  // A dialog that goes with the view gives the task back to the composer of its thread.
+  const isLeftRef = useRef(false);
+  useEffect(() => {
+    isLeftRef.current = false;
+    return () => {
+      isLeftRef.current = true;
+      if (!isHandingOverRef.current) giveTaskBack(delegatePlaceRef.current);
+    };
+  }, []);
   const [headerRenaming, setHeaderRenaming] = useState(false);
   const [headerRenameDraft, setHeaderRenameDraft] = useState('');
   const [showScrollToBottom, setShowScrollToBottom] = useState(false);
@@ -1798,7 +1838,8 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     if (!delegateModal) return;
     // (The task stays in the dialog, which says so.)
     if (delegateModal.vaultPath !== vaultPath) throw new Error(t('notebookNotOpen'));
-    const res = await delegateAgentThread({
+    isHandingOverRef.current = true;
+    const handOver = delegateAgentThread({
       parentThreadId: delegateModal.parent.id,
       ...(delegateModal.fromMessageId ? { fromMessageId: delegateModal.fromMessageId } : {}),
       targetAgentId: payload.targetAgentId,
@@ -1808,6 +1849,21 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
       ...(payload.baseBranch ? { baseBranch: payload.baseBranch } : {}),
       ...(targetDeviceId ? { targetDeviceId } : {}),
     });
+    let res: Awaited<typeof handOver>;
+    try {
+      res = await handOver;
+    } catch (err) {
+      if (!isLeftRef.current) throw err; // (The dialog says so, with the task still in it.)
+      giveTaskBack(delegatePlaceRef.current);
+      pushToast({
+        id: `agents-send-err-${Date.now()}`,
+        message: err instanceof Error ? err.message : String(err),
+        tone: 'danger',
+      });
+      return;
+    } finally {
+      isHandingOverRef.current = false;
+    }
     const targetName =
       res?.agentName ||
       acpAgents.find((a) => a.id === payload.targetAgentId)?.name ||
@@ -1817,10 +1873,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
       message: t('agentsDelegatedToast', { agent: targetName }),
       tone: 'success',
     });
-    if (res?.threadId) {
-      selectAgentThread(res.threadId);
-      setActiveTab('chat');
-    }
+    setActiveTab('chat');
   };
 
   const handleStopManagerSession = async (sessionId: string) => {
@@ -1857,7 +1910,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     if (trimmed.startsWith('/delegate') && activeThread) {
       const task = trimmed.slice('/delegate'.length).trim();
       setDraft('');
-      setDelegateModal({ vaultPath, parent: activeThread, initialPrompt: task });
+      openDelegate(activeThread, task);
       return;
     }
     if (isActiveThreadBusy && !linkedThreadAcpSessionId) {
@@ -4601,7 +4654,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                 data-testid="agents-delegate-btn"
                 aria-label={t('agentsDelegateTitle')}
                 title={t('agentsDelegateTitle')}
-                onClick={() => setDelegateModal({ vaultPath, parent: activeThread })}
+                onClick={() => openDelegate(activeThread)}
               >
                 <GitFork size={14} aria-hidden="true" />
                 <span>{t('agentsDelegateBtn')}</span>
@@ -4967,13 +5020,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                             aria-label={t('agentsDelegateBtn')}
                             title={t('agentsDelegateTitle')}
                             data-testid={`msg-delegate-${msg.id}`}
-                            onClick={() =>
-                              setDelegateModal({
-                                vaultPath,
-                                parent: activeThread,
-                                fromMessageId: msg.id,
-                              })
-                            }
+                            onClick={() => openDelegate(activeThread, '', msg.id)}
                           >
                             <GitFork size={14} />
                           </button>
@@ -6230,7 +6277,10 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
       {delegateModal ? (
         <AcpDelegateModal
           open
-          onClose={() => setDelegateModal(null)}
+          onClose={closeDelegate}
+          onPrompt={(text) => {
+            if (delegatePlaceRef.current) updatePromptDraft(delegatePlaceRef.current, () => ({ text }));
+          }}
           parentThread={delegateModal.parent}
           fromMessageId={delegateModal.fromMessageId}
           initialPrompt={delegateModal.initialPrompt}
