@@ -124,6 +124,38 @@ describe('placeSelectionBar', () => {
     expect(placeSelectionBar(bar, phone, under, box(112, 361, 136, 80))).toEqual({ x: 29, y: 343 });
   });
 
+  it('stays clear of the tools when a tall selection still leaves a finger grip seen below or above the bar', () => {
+    // Exact Windows 360x800 drawing board failure (over all of it): scale = 303/800 = 0.37875
+    // turns a 154 px shape (y=214..368 in stage) with handles into a 168 px box (y=351..519).
+    const stage = box(21, 148, 303, 378);
+    const dock = box(28, 155, 289, 202);
+    const bar = { width: 289, height: 88 };
+    const scale = stage.width / 800;
+    const selection = box(
+      stage.x + 30 - 8 * scale,
+      stage.y + 214 - 29 * scale,
+      255 + 16 * scale,
+      154 + 37 * scale,
+    );
+    for (const zoom of [[], [box(33, 474, 181, 40)], [box(33, 462, 144, 52)]]) {
+      const place = placeSelectionBar(bar, stage, { tools: [dock], zoom }, selection)!;
+      const placed = { ...bar, ...place };
+      expect(placed.y).toBeGreaterThanOrEqual(dock.y + dock.height);
+      expect(placed.y + placed.height).toBeLessThanOrEqual(stage.y + stage.height);
+      expect(touches(placed, dock)).toBe(false);
+      for (const z of zoom) expect(touches(placed, z)).toBe(false);
+      const visibleTop = Math.max(selection.y, stage.y);
+      const visibleBottom = Math.min(selection.y + selection.height, stage.y + stage.height);
+      expect(Math.max(placed.y - visibleTop, visibleBottom - (placed.y + placed.height))).toBeGreaterThanOrEqual(48);
+    }
+    // Off-screen height does not count as a seen finger grip (unclamped bottom is 107px below
+    // y=453, but only 45px is seen inside the 350px-high stage ending at y=498).
+    const shortStage = box(21, 148, 303, 350);
+    const clipped = box(48, 380, 261, 180);
+    const clippedPlace = placeSelectionBar(bar, shortStage, { tools: [dock] }, clipped)!;
+    expect(clippedPlace.y).toBeLessThan(dock.y + dock.height);
+  });
+
   it('stands beside the zoom in a strip with no room above it', () => {
     // 844x390 with a keyboard: 150 px of the canvas are seen, and the zoom is over the shape.
     const strip = box(22, 40, 518, 150);

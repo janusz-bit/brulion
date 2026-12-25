@@ -45,10 +45,10 @@ function gripOf({ x, y, width, height }: Box): Box {
  * there, and of the open `panels`. With no room at either (a selection as large as the canvas) it
  * stands at the top, under the tools. When there is no such place, it may cover a message, which goes
  * in seconds, and then lie under a panel, which the user closes, but not at a control: `null` when too
- * little of the canvas is seen for that. Only where it would lie over the middle of a selection hardly
- * higher than itself, which a finger could not move then, it covers the `zoom` instead, or else the
- * `tools`: both are there again once nothing is selected. (`selection` is `null` when its place is
- * not known.)
+ * little of the canvas is seen for that. Only where it would lie over the middle of a selection
+ * hardly higher than itself (leaving less than a finger's hold of it seen above or below), which a
+ * finger could not move then, it covers the `zoom` instead, or else the `tools`: both are there
+ * again once nothing is selected. (`selection` is `null` when its place is not known.)
  */
 export function placeSelectionBar(
   { width, height }: { width: number; height: number },
@@ -112,12 +112,19 @@ export function placeSelectionBar(
     clearOf([...fixed, ...panels, ...messages], false) ??
     clearOf([...fixed, ...panels], false) ??
     clearOf(fixed, false);
+  if (!overGrip) return null;
+  const leavesGrip = (bar: Box) => {
+    if (!selection) return false;
+    const top = Math.max(selection.y, area.y);
+    const bottom = Math.min(selection.y + selection.height, area.y + area.height);
+    return Math.max(bar.y - top, bottom - (bar.y + bar.height)) >= GRIP;
+  };
+  if (leavesGrip({ ...overGrip, width, height })) return overGrip;
   return (
-    overGrip &&
-    (clearOf([...tools, ...controls, ...panels, ...messages]) ??
-      clearOf([...tools, ...controls]) ??
-      clearOf(controls) ??
-      overGrip)
+    clearOf([...tools, ...controls, ...panels, ...messages]) ??
+    clearOf([...tools, ...controls]) ??
+    clearOf(controls) ??
+    overGrip
   );
 }
 
