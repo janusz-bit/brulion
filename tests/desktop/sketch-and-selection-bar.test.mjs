@@ -32,7 +32,7 @@ async function drag(app, canvas, from, to, taken = 0) {
   await app.control.call('drag', ends);
   // On the canvas: the board may scroll, and the canvas with it.
   const onCanvas = ({ x, y }) => ({ x: x - g.x, y: y - g.y });
-  return { from: onCanvas(ends.from), to: onCanvas(ends.to) };
+  return { from: onCanvas(ends.from), to: onCanvas(ends.to), height: g.height };
 }
 
 async function openSketch(app) {
@@ -144,6 +144,8 @@ for (const theme of ['dark', 'light']) {
  * in one row. (On Windows a phone's canvas is narrower by the scrollbar, and the bar has two rows.)
  */
 const ROOMY = 412 - 42;
+/** The sheet of a new drawing, which the board shows whole. */
+const SHEET = { width: 800, height: 480 };
 /** What the bar keeps between itself and all else (`selectionBarPlace.ts`). */
 const GAP = 8;
 const BAR = { objectName: 'drawing-selection-bar', visibleOnly: false };
@@ -156,33 +158,36 @@ function gripOf({ from, to }) {
   return { x, y, width, height };
 }
 
-/** How high the highest strip of `area` is that is free of all in `taken`. */
-function highestGap(area, taken) {
+/** The strips of `area` that are free of all in `taken`: where each begins, and how high it is. */
+function gapsOf(area, taken) {
   let free = area.y;
-  const gaps = [...taken]
+  return [...taken]
     .filter((other) => overlap(other, area))
     .sort((a, b) => a.y - b.y)
     .concat({ y: bottom(area), height: 0 })
     .map((other) => {
-      const gap = other.y - free;
+      const gap = { y: free, height: other.y - free };
       free = Math.max(free, bottom(other));
       return gap;
     });
-  return Math.max(...gaps);
 }
+const highestGap = (area, taken) => Math.max(...gapsOf(area, taken).map(({ height }) => height));
 
 /**
  * The bar of the selection is whole on its canvas and in the window, with nothing over or under it
  * (or a message under it, where there is no room for both), and off the middle of the `shape`. (On a
  * narrow phone it lies over the zoom or the tools where it would be over that middle otherwise.)
  */
-async function assertBarIsFree(app, stageName, shape, label) {
+async function assertBarIsFree(app, stageName, drawn, label) {
   await app.idle();
   const [stage] = await app.find({ objectName: stageName });
   const [bar] = await app.find(BAR);
   assert.ok(bar, `${label}: something is selected`);
   const g = bar.geometry;
   const s = stage.geometry;
+  // The sheet is in the middle of the canvas, which is lower or higher by now with the board's header.
+  const moved = ({ x, y }) => ({ x, y: y + (s.height - drawn.height) / 2 });
+  const shape = { from: moved(drawn.from), to: moved(drawn.to) };
   const where = `${label}: ${JSON.stringify({ bar: g, stage: s, shape })}`;
   assert.ok(g.x >= s.x && g.y >= s.y && right(g) <= right(s) && bottom(g) <= bottom(s), where);
   const { window, layoutHealth } = await app.state();
@@ -203,15 +208,24 @@ async function assertBarIsFree(app, stageName, shape, label) {
     assert.equal(overlap(g, item.geometry), false, `${where}: clear of ${name} ${JSON.stringify(item.geometry)}`);
   };
   const room = g.height + 2 * GAP;
-  // (With its handles, which stick out by 37 px on the drawing board.)
-  const isLarge = Math.abs(shape.to.y - shape.from.y) + 37 >= g.height + 2 * 48;
+  const areas = controls.map(({ geometry }) => geometry);
+  // The shape with its handles, which on the drawing board stick out by 29 and 8 units of the sheet: on
+  // a phone that is a third of it in pixels.
+  const unit = Math.min(s.width / SHEET.width, s.height / SHEET.height);
+  const [above, below] = stageName === BOARDS['the drawing board'].canvas ? [29 * unit, 8 * unit] : [0, 0];
+  const [top, end] = [shape.from.y, shape.to.y].sort((a, b) => a - b);
+  const [first, last] = [Math.max(s.y, s.y + top - above), Math.min(bottom(s), s.y + end + below)];
+  // A finger has hold of it beside a bar at `y` that leaves 48 px of it, or else at its middle.
+  const leaves = (y, least) => Math.max(y - first, last - (y + g.height)) >= least;
+  const isLarge = last - first >= g.height + 2 * 48;
   const held = gripOf(shape);
   const grip = isLarge ? [] : [{ ...held, x: s.x + held.x, y: s.y + held.y }];
-  const areas = controls.map(({ geometry }) => geometry);
-  for (const middle of grip) assert.equal(overlap(g, middle), false, `${where}: off the shape's middle ${JSON.stringify([middle, areas])}`);
+  for (const middle of leaves(g.y, 47) ? [] : grip) assert.equal(overlap(g, middle), false, `${where}: off the shape's middle ${JSON.stringify([middle, areas])}`);
   // (The bar leaves 48 px around the middle of a shape with its handles: one of them sticks out above.)
   const kept = grip.map(({ y, height }) => ({ ...s, y: y + height / 2 - 36, height: 62 }));
-  const hasRoom = highestGap(s, [...areas, ...kept]) >= room;
+  const isHeld = gapsOf(s, areas).find(({ height }) => height >= room);
+  const hasRoom =
+    highestGap(s, [...areas, ...kept]) >= room || Boolean(isHeld && leaves(isHeld.y + GAP, 50));
   if (hasRoom) controls.forEach(isClearOf);
   // Over the zoom sooner than over the tools.
   else if (highestGap(s, [areas[0], ...kept]) >= room) isClearOf(controls[0]);
