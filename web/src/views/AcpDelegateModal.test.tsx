@@ -1,6 +1,7 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AcpAgentInfoDto, AgentThread } from '@/rpc';
+import { handleAndroidBack } from '@/shell/androidBack';
 import { useAppStore } from '@/store/appStore';
 import { AcpDelegateModal, type AcpDelegateSubmitPayload } from './AcpDelegateModal';
 
@@ -245,6 +246,107 @@ describe('AcpDelegateModal', () => {
       prompt: 'Sprawdź regresję żółć',
       notesAccess: false,
       envMode: 'same',
+    });
+  });
+
+  describe('closed with a task in it', () => {
+    const TASK = 'Zażółć gęślą jaźń — sprawdź regresję';
+    const input = () => screen.getByTestId<HTMLTextAreaElement>('acp-delegate-prompt-input');
+    const question = () => screen.queryByTestId('acp-delegate-discard');
+    const WAYS: Array<[string, () => void]> = [
+      ['Escape', () => fireEvent.keyDown(input(), { key: 'Escape' })],
+      ['Back', () => act(() => void handleAndroidBack())],
+      ['Close', () => fireEvent.click(screen.getByTestId('acp-delegate-close-btn'))],
+      ['Cancel', () => fireEvent.click(screen.getByTestId('acp-delegate-cancel'))],
+      [
+        'a press beside it',
+        () => fireEvent.mouseDown(screen.getByTestId('acp-delegate-modal').parentElement!),
+      ],
+    ];
+    function open({ initialPrompt = '', onSubmit = vi.fn(async () => {}) } = {}) {
+      const onClose = vi.fn();
+      render(
+        <AcpDelegateModal
+          open
+          onClose={onClose}
+          parentThread={makeThread()}
+          initialPrompt={initialPrompt}
+          agents={makeAgents()}
+          isCodeProject
+          onSubmit={onSubmit}
+        />,
+      );
+      return onClose;
+    }
+
+    it.each(WAYS)('asks on %s, and goes on with the task', (_way, close) => {
+      const onClose = open();
+      input().focus();
+      fireEvent.change(input(), { target: { value: TASK } });
+      close();
+      expect(onClose).not.toHaveBeenCalled();
+      expect(screen.getByTestId('acp-delegate-discard-keep')).toHaveFocus();
+      fireEvent.click(screen.getByTestId('acp-delegate-discard-keep'));
+      expect(question()).toBeNull();
+      expect(input()).toHaveValue(TASK);
+      expect(input()).toHaveFocus();
+      expect(onClose).not.toHaveBeenCalled();
+    });
+
+    it.each(WAYS)('closes on %s at once with nothing written', (_way, close) => {
+      const onClose = open();
+      fireEvent.change(input(), { target: { value: '  ' } });
+      close();
+      expect(question()).toBeNull();
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it('asks also about the task it was opened with, and lets it go when told to', () => {
+      const onClose = open({ initialPrompt: TASK });
+      fireEvent.keyDown(input(), { key: 'Escape' });
+      expect(question()).not.toBeNull();
+      // (Escape answers the question: the task stays.)
+      fireEvent.keyDown(input(), { key: 'Escape' });
+      expect(question()).toBeNull();
+      expect(onClose).not.toHaveBeenCalled();
+      fireEvent.keyDown(input(), { key: 'Escape' });
+      fireEvent.click(screen.getByTestId('acp-delegate-discard-confirm'));
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it('drops the question when the task is handed over after all, also when that fails', async () => {
+      const onSubmit = vi.fn(async () => {
+        throw new Error('Żółw odmawia');
+      });
+      open({ initialPrompt: TASK, onSubmit });
+      fireEvent.keyDown(input(), { key: 'Escape' });
+      fireEvent.keyDown(input(), { key: 'Enter', ctrlKey: true });
+      expect(question()).toBeNull();
+      expect(await screen.findByTestId('acp-delegate-error')).toHaveTextContent('Żółw odmawia');
+      expect(question()).toBeNull();
+      expect(screen.getByTestId('acp-delegate-submit-btn')).toBeEnabled();
+      expect(input()).toHaveValue(TASK);
+    });
+
+    it('keeps the focus of the question over the press beside it', () => {
+      open({ initialPrompt: TASK });
+      // (Not prevented, a press moves the focus to the page.)
+      const goesOn = fireEvent.mouseDown(screen.getByTestId('acp-delegate-modal').parentElement!);
+      expect(goesOn).toBe(false);
+    });
+
+    it('waits for a task that is being handed over', async () => {
+      let handedOver!: () => void;
+      const onClose = open({
+        initialPrompt: TASK,
+        onSubmit: vi.fn(() => new Promise<void>((resolve) => (handedOver = resolve))),
+      });
+      fireEvent.click(screen.getByTestId('acp-delegate-submit-btn'));
+      fireEvent.keyDown(input(), { key: 'Escape' });
+      expect(question()).toBeNull();
+      expect(onClose).not.toHaveBeenCalled();
+      await act(async () => handedOver());
+      expect(onClose).toHaveBeenCalledTimes(1);
     });
   });
 });

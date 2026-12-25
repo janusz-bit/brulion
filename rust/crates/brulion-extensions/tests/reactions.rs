@@ -558,6 +558,29 @@ fn a_page_found_to_be_gone_is_refused_by_its_other_names_too() {
 }
 
 #[test]
+fn a_gone_page_in_a_folder_named_like_a_heading_leads_to_no_other() {
+    // ("C# i ja/Bieg.md" is a path while the page is there, and then a link to "C".)
+    let mut app = App::open(&[
+        ("C# i ja/Bieg.md", "- tajne\n"),
+        ("C.md", "- inna\n"),
+        (" X/Żółw.md", "- spacja\n"),
+        ("X/Żółw.md", "- bez\n"),
+    ]);
+    app.load("pisarz", "brulion.command('nic', function() end)");
+    let file = format!("{}/C# i ja/Bieg.md", common::nb::ROOT);
+    assert!(brulion_vault::VaultFs::remove_file(&app.nb.fs, &file));
+    let code = "local text = brulion.read('C# i ja/Bieg.md')\n\
+                local first = pcall(brulion.write, 'C# i ja/Bieg.md', text)\n\
+                local second = pcall(brulion.write, 'C# i ja/Bieg.md', text)\n\
+                brulion.read(' X/Żółw.md') brulion.write('X/Żółw.md', '- nowe')\n\
+                return tostring(first) .. tostring(second)";
+    let done = app.nb.engine.evaluate("pisarz", code, "test");
+    assert_eq!(done.value.to_qstring(), "falsefalse", "{}", done.error);
+    assert_eq!(app.nb.on_disk("C.md"), "- inna\n");
+    assert_eq!(app.nb.on_disk("X/Żółw.md"), "- nowe");
+}
+
+#[test]
 fn a_day_is_not_made_for_a_line_that_may_not_be_written_and_its_template_counts() {
     let mut app = App::open(&[]);
     app.load("pisarz", "brulion.command('nic', function() end)");

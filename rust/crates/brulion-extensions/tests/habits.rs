@@ -910,6 +910,25 @@ fn keys() {
     );
 }
 
+/// Two pages of one title: the one that has the property is the habit, also in a folder with a
+/// `#` in its name.
+#[test]
+fn a_page_habit_beside_another_page_of_its_title() {
+    let h = open(&[
+        ("Bieg.md", "Notatka o bieganiu.\n"),
+        ("C# i ja/Bieg.md", "---\nhabit: pn\n---\n"),
+        (" X/Joga.md", "---\nhabit: pn\n---\n"),
+    ]);
+    let habits = h.list7("2026-11-03").get("habits").to_list();
+    let found: Vec<(String, String)> = habits
+        .iter()
+        .map(|x| (text(x, "name"), text(x, "ref")))
+        .collect();
+    let expected = [("Joga", " X/Joga.md"), ("Bieg", "C# i ja/Bieg.md")];
+    let expected = expected.map(|(name, path)| (name.to_string(), path.to_string()));
+    assert_eq!(found, expected);
+}
+
 #[test]
 fn definitions() {
     let page = "---\nhabit: 3 razy w tygodniu\nstart: 2026-10-01\n---\n- Medytacja\n  habit:: codziennie\n- Czytanie #zdrowie\n  nawyk:: pn, śr, pt\n  start:: [[2026-10-05]]\n- Coś dziwnego\n  habit:: kiedy mi się zachce\n- Zwykły punkt\n  kolor:: zielony\n- #tylko-tag\n  habit:: codziennie\n\nAkapit z nawykiem\nhabit:: co miesiąc 15.\n";

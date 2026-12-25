@@ -186,6 +186,21 @@ impl PartialEq for NamesBefore {
 
 impl Eq for NamesBefore {}
 
+impl NamesBefore {
+    /// The note `page` led to, as [`NotebookHost::path_of`] finds it: its own path first.
+    fn led(&self, page: &str) -> Option<String> {
+        let name = page.trim();
+        for path in [page, name] {
+            let note = self.0.note_path(paths::strip_markdown_extension(path));
+            if paths::is_markdown(path) && note.is_some_and(|note| *note == *path) {
+                return Some(path.to_owned());
+            }
+        }
+        let led = self.0.resolve(name, "", TargetForm::Raw)?;
+        paths::is_markdown(&led).then(|| led.to_string())
+    }
+}
+
 impl SeenPages {
     /// Others changed notes since `before` was taken; `now`: the names after that.
     pub fn others_changed_names(&mut self, before: Arc<NameTable>, now: &Arc<NameTable>) {
@@ -197,14 +212,23 @@ impl SeenPages {
     /// The page `page` led to when the extension knew it last, unless that is `path`, where it leads
     /// now ("": nowhere). What the extension wants to write there was meant for the other one.
     fn led_elsewhere(&self, page: &str, path: &str) -> Option<String> {
-        if let Some(read) = self.names.get(&fold_key(page.trim())) {
+        if let Some(read) = self.names.get(&Self::key(page, path)) {
             return (!read.is_empty() && read != path).then(|| read.clone());
         }
         self.before
             .iter()
-            .filter_map(|names| names.0.resolve(page.trim(), "", TargetForm::Raw))
-            .find(|led| paths::is_markdown(led) && **led != *path)
-            .map(|led| led.to_string())
+            .filter_map(|names| names.led(page))
+            .find(|led| led != path)
+    }
+
+    /// What `names` files `page` under, which leads to `path`: a path written out is itself (two
+    /// files may differ in letter case alone, or by a space before the folder's name).
+    fn key(page: &str, path: &str) -> String {
+        if page == path {
+            page.to_owned()
+        } else {
+            fold_key(page.trim())
+        }
     }
 }
 
@@ -401,7 +425,7 @@ impl NotebookHost {
         dialect_config(self.vault.borrow().config())
     }
 
-    /// The note a page name (`[[link]]` target) names, or "".
+    /// The note a page name (`[[link]]` target) or the path of a note names, or "".
     pub fn path_of(&self, page: &str) -> String {
         let name = page.trim();
         if name.is_empty() {
@@ -409,6 +433,13 @@ impl NotebookHost {
         }
         {
             let index = self.index.borrow();
+            // A note's own path, first: a `#` in a folder's name is no heading of a link there.
+            // As given before it is trimmed: a folder's name may begin with a space.
+            for path in [page, name] {
+                if paths::is_markdown(path) && index.note(path).is_some() {
+                    return path.to_string();
+                }
+            }
             if let Some(path) = index.resolve_link(name, "")
                 && paths::is_markdown(&path)
                 && index.note(&path).is_some()
@@ -763,7 +794,8 @@ impl Host for NotebookHost {
         {
             let mut seen = self.seen.borrow_mut();
             seen.read_again.remove(&path);
-            seen.names.insert(fold_key(page.trim()), path.clone());
+            let key = SeenPages::key(page, &path);
+            seen.names.insert(key, path.clone());
         }
         Some(
             self.index

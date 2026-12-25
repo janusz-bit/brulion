@@ -85,18 +85,6 @@ next round runs on the new `origin/main` until one finds 0 bugs.
   - **Acceptance criteria:** the PDF's page is perspective-corrected and in the chosen look, brightness, and contrast on desktop and Android; the browser edition does the same or states honestly what it cannot.
   - **Test plan:** a desktop test (`tests/desktop/scanner-photo.test.mjs`) that saves a skewed, coloured sheet in **Black and white** and checks the saved PDF's JPEG: paper at all four corners and grey pixels only.
 
-- [ ] **P1: agents — a message being written in the chat side pane is lost when the pane is closed**
-  - **Scope:** `draft` in `web/src/shell/ChatSidePane.tsx`, `renderLazyModal` for it in `web/src/shell/AppShell.tsx`. After #1065, which has the place for such texts (`useTypedDrafts.ts`).
-  - **Problem:** read in the code by two models (#1065): the pane is there only while it is open and its text is its own state, so closing it drops what was typed without a question; one field serves all the threads of the pane.
-  - **Acceptance criteria:** each thread's unsent text stays over closing and opening the pane, is the same text as in Agents, and a quit names it once.
-  - **Test plan:** Vitest: type, close, open; two threads; the question before a quit. `tests/desktop`: a Polish message, Esc, opened again.
-
-- [ ] **P1: agents — the dialog that hands a task to another agent throws the typed task away without asking**
-  - **Scope:** `handleClose` in `web/src/views/AcpDelegateModal.tsx`, `/delegate` in `web/src/views/AgentsView.tsx`. After #1065.
-  - **Problem:** read in the code by two models (#1065): Esc, Android's Back, "Close" and "Cancel" drop the typed task at once; `/delegate …` has emptied the composer by then, so a long task written there is gone with the dialog.
-  - **Acceptance criteria:** the dialog asks before it lets go of a typed task (`useDiscardConfirm`), or the task goes back to its composer; an empty one closes at once.
-  - **Test plan:** Vitest: Escape and Back with a typed task, with an empty one, and after `/delegate`; `tests/desktop`: `/delegate` with a Polish task, Esc.
-
 - [ ] **P1: drawings — on the drawing board a stroke lands elsewhere than the pointer, and is saved squashed**
   - **Scope:** `toCanvasPoint`, the pan in `handlePointerMove`, `startScaleHandle` and `startRotateHandle` in `web/src/shell/DrawingBoardModal.tsx`; `toLocalPoint` in `web/src/views/DrawingBoard.tsx` once it is zoomed or panned. After #1068.
   - **Problem:** found in the running app while #1068 was made; older than it. The pointer is counted as if the drawing were stretched over the whole canvas, but its `viewBox` is fitted into it and centred. Measured twice: what is drawn goes into the file with 85 % of its height at 1200×800, 82 % at 1028×749 and 43 % at 412×915, and lies up to 25 and 89 px off the pointer, and the handles of a selection cannot be taken where they are drawn.
@@ -109,17 +97,17 @@ next round runs on the new `origin/main` until one finds 0 bugs.
   - **Acceptance criteria:** a sketch looks after saving and opening again as it was drawn, the highlighter too; the selection bar is whole inside the window at desktop and phone width; a diamond is drawn, a picture is drawn or has a frame that says what it is; the guide says what the app does.
   - **Test plan:** Vitest: what the sketch sends for a pen, a shape and a highlighter; the bar's place at the edges; an element of each kind. `tests/desktop`: a sketch in a Canvas, the file's opacity read, opened again; `layoutHealth` with a selection.
 
+- [ ] **P1: habits — `brulion-cli habit list` fails with `extension_error` for a long history** *(proposed by PR #1072, 2026-12-25)*
+  - **Scope:** `rust/crates/brulion-cli/src/commands/habits.rs:52` (`WasmLimits::default()`), `plugins/nawyki`, the built-in `.wasm` built anew.
+  - **Problem:** found in the independent review of #1072, the same on `main` before it: ten daily habits checked for two years (7,300 checks, 740 files) use up the plugin's instruction budget, and the command answers with an error instead of the habits.
+  - **Acceptance criteria:** `habit list`, `tick` and `set` answer for ten daily habits over ten years; a plugin of a notebook keeps its limits.
+  - **Test plan:** a CLI test over such a generated notebook that fails with today's limits.
+
 - [ ] **P2: a day whose journal page is encrypted gets a second, plain page**
   - **Scope:** `ensure_journal` and `journal_file_for` in `rust/crates/brulion-notebook/src/journals.rs` and their callers (`planning.rs:1114`, `gym.rs:272`, `shell.rs:1759`, `notebookhost.rs:988`, quick capture). After #1040.
   - **Problem:** found in review of #1045, seen in the desktop app: with `journals/2026-12-23.mdenc` in place, a set logged from the sidebar makes `journals/2026-12-23.md` beside it and says that all went well. `ensure_journal` looks for the plain file only, so every writer of the journal does the same, and what the user adds to a day they encrypted stands in plain text.
   - **Acceptance criteria:** a day that is encrypted takes what is added when it is unlocked, and the answer names the lock when it is not; no plain page appears beside it; nothing typed is lost.
   - **Test plan:** Rust over `MemFs`: each writer with an encrypted day, locked and unlocked; `tests/desktop`: quick capture into such a day, the folder read from the disk.
-
-- [ ] **P2: habits — a habit of a page's properties is not in the view, and a later edit of the note is not always followed**
-  - **Scope:** the habits part of `rust/crates/brulion-app-shell/src/study.rs` (`discover_markdown_habits`, `load_merged_habits`, `schedule_chosen_in_form`), `docs/SYNTAX.md` "Habits". After #1049 and #1062.
-  - **Problem:** found in the independent review of #1027, read again in the code of #1049. (1) A habit of the frontmatter (`habit:`) is not found by the view (`discover_markdown_habits` begins after `skip_frontmatter`); `brulion-cli habit list` has it. (2) Where a schedule comes from is worked out at every look and written at a tick or a change in the view only. A note edited twice between two of them can look like a choice made in the form, and is then not followed until the same schedule is chosen there.
-  - **Acceptance criteria:** the view and `brulion-cli habit list` give the same names, checks and rates for the notes of `docs/SYNTAX.md` and the guide in three languages, page habits among them; an edit of `habit::` in the note is followed whenever no other schedule was chosen in the form since.
-  - **Test plan:** Rust: the examples of the reference and the guide answered by both; two edits of the note without a tick between them, after an update and after a choice in the form.
 
 - [ ] **P3: small faults found in the independent reviews of 2026-12-23**
   - **Scope:** one line each; every point stands by itself and can be its own pull request.
