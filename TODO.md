@@ -85,18 +85,6 @@ next round runs on the new `origin/main` until one finds 0 bugs.
   - **Acceptance criteria:** the PDF's page is perspective-corrected and in the chosen look, brightness, and contrast on desktop and Android; the browser edition does the same or states honestly what it cannot.
   - **Test plan:** a desktop test (`tests/desktop/scanner-photo.test.mjs`) that saves a skewed, coloured sheet in **Black and white** and checks the saved PDF's JPEG: paper at all four corners and grey pixels only.
 
-- [ ] **P1: agents — a message being written in the chat side pane is lost when the pane is closed**
-  - **Scope:** `draft` in `web/src/shell/ChatSidePane.tsx`, `renderLazyModal` for it in `web/src/shell/AppShell.tsx`. After #1065, which has the place for such texts (`useTypedDrafts.ts`).
-  - **Problem:** read in the code by two models (#1065): the pane is there only while it is open and its text is its own state, so closing it drops what was typed without a question; one field serves all the threads of the pane.
-  - **Acceptance criteria:** each thread's unsent text stays over closing and opening the pane, is the same text as in Agents, and a quit names it once.
-  - **Test plan:** Vitest: type, close, open; two threads; the question before a quit. `tests/desktop`: a Polish message, Esc, opened again.
-
-- [ ] **P1: agents — the dialog that hands a task to another agent throws the typed task away without asking**
-  - **Scope:** `handleClose` in `web/src/views/AcpDelegateModal.tsx`, `/delegate` in `web/src/views/AgentsView.tsx`. After #1065.
-  - **Problem:** read in the code by two models (#1065): Esc, Android's Back, "Close" and "Cancel" drop the typed task at once; `/delegate …` has emptied the composer by then, so a long task written there is gone with the dialog.
-  - **Acceptance criteria:** the dialog asks before it lets go of a typed task (`useDiscardConfirm`), or the task goes back to its composer; an empty one closes at once.
-  - **Test plan:** Vitest: Escape and Back with a typed task, with an empty one, and after `/delegate`; `tests/desktop`: `/delegate` with a Polish task, Esc.
-
 - [ ] **P1: drawings — on the drawing board a stroke lands elsewhere than the pointer, and is saved squashed**
   - **Scope:** `toCanvasPoint`, the pan in `handlePointerMove`, `startScaleHandle` and `startRotateHandle` in `web/src/shell/DrawingBoardModal.tsx`; `toLocalPoint` in `web/src/views/DrawingBoard.tsx` once it is zoomed or panned. After #1068.
   - **Problem:** found in the running app while #1068 was made; older than it. The pointer is counted as if the drawing were stretched over the whole canvas, but its `viewBox` is fitted into it and centred. Measured twice: what is drawn goes into the file with 85 % of its height at 1200×800, 82 % at 1028×749 and 43 % at 412×915, and lies up to 25 and 89 px off the pointer, and the handles of a selection cannot be taken where they are drawn.
@@ -115,6 +103,12 @@ next round runs on the new `origin/main` until one finds 0 bugs.
   - **Acceptance criteria:** `habit list`, `tick` and `set` answer for ten daily habits over ten years; a plugin of a notebook keeps its limits.
   - **Test plan:** a CLI test over such a generated notebook that fails with today's limits.
 
+- [ ] **P1: outline — editing an item changes its code when the code stands before the item's text** *(proposed by PR #1075, 2026-12-25)*
+  - **Scope:** `derive_item` in `rust/crates/brulion-markdown/src/blockdocument.rs` (`chars_for_columns(t, lm.content_col)`), its tests, `rust/crates/brulion-app-editor`.
+  - **Problem:** confirmed in `blockdocument.rs` (same on `main` before #1075): in an item like `10. Kompilacja` with a fenced `make` block indented by 2 columns, any letter typed in the row writes the code anew without the columns up to `lm.content_col` — the recipe's tab is gone and the Makefile is broken. The same happens where a tab spans `lm.content_col`.
+  - **Acceptance criteria:** fenced code inside a list item is shown and written relative to the column of the line that opens it, preserving indentation inside the code block (including tabs spanning `lm.content_col`) across edits and round-trips.
+  - **Test plan:** Rust tests in `brulion-markdown` / `brulion-app-editor` covering `10. Kompilacja` with a fenced `make` block indented by 2 columns and a tab spanning `lm.content_col` (failing before fix).
+
 - [ ] **P2: a day whose journal page is encrypted gets a second, plain page**
   - **Scope:** `ensure_journal` and `journal_file_for` in `rust/crates/brulion-notebook/src/journals.rs` and their callers (`planning.rs:1114`, `gym.rs:272`, `shell.rs:1759`, `notebookhost.rs:988`, quick capture). After #1040.
   - **Problem:** found in review of #1045, seen in the desktop app: with `journals/2026-12-23.mdenc` in place, a set logged from the sidebar makes `journals/2026-12-23.md` beside it and says that all went well. `ensure_journal` looks for the plain file only, so every writer of the journal does the same, and what the user adds to a day they encrypted stands in plain text.
@@ -125,7 +119,6 @@ next round runs on the new `origin/main` until one finds 0 bugs.
   - **Scope:** one line each; every point stands by itself and can be its own pull request.
   - **Problem:** each was seen in a scratch test, in the running app or in the code; most are older than the pull request they were found in.
     - Drawings (#1033): an SVG drawing with more than 500,000 points is saved although it cannot be opened again (`drawing_file` in `editor_extras.rs` reads back the Excalidraw formats only; `drawingfile::reads_back` knows the limits). An import that fails while it writes says that the file could not be read (`web/src/shell/drawingErrors.ts`). The text of a damaged `.excalidraw.md` can no longer be opened as a note.
-    - Outline (#1046): Tab below `10. A` that is itself indented by spaces gives a child other Markdown readers do not see as one (`child_indent` in `blockdocument.rs`); renumbering `10.` to `1.` leaves the item's wrapped lines a column further in; a code fence that is never closed inside an item takes in the blocks moved behind it.
     - Graph (#1027): the query `tag:name` hides the node of the tag itself (`node_matches_graph_query` looks for ids with `tag:`, the index writes `#name`).
     - Pages: undo and redo have no error handling (`PageView.tsx`), so one that fails says nothing.
     - Pages: the word count comes about 0.1 s after the text; in a window of 1200×800 with the side
