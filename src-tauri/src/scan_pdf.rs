@@ -8,7 +8,6 @@ use std::process::{Command, Stdio};
 use std::sync::Mutex;
 
 use brulion_app_pdf::search::find_pdf_text;
-use brulion_app_pdf::thumbnails::encode_png_with_text;
 use brulion_app_scan::{PageLook, PageSettings, find_corners, render_page};
 use brulion_attachments::excerpt as attachment_excerpt;
 use brulion_docscan::{MAX_PAGE_SIDE, Point as ScanPoint, jpeg_info, scan_pdf};
@@ -19,7 +18,6 @@ use brulion_pdfoutline::{
 use brulion_qt::base64;
 use brulion_qt::geom::Rect as PdfRect;
 use brulion_util::paths as vault_paths;
-use brulion_util::pixels::Pixels;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use serde::{Deserialize, Serialize};
