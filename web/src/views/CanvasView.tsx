@@ -53,7 +53,7 @@ import { canvasDraftKey, getCanvasDraft, watchSessionDrafts } from '@/shell/sess
 import { useComposition } from '@/shell/useComposition';
 import { useViewport } from '@/shell/useViewport';
 import { useEncryptedTextOnScreen } from '@/shell/encryptedTextOnScreen';
-import { isOpenEncryptedPage, useAppStore } from '@/store/appStore';
+import { canvasIsRead, isOpenEncryptedPage, useAppStore } from '@/store/appStore';
 import { resolveTokenColorForSvg } from '@/styles/theme';
 import {
   beginStep,
@@ -677,7 +677,7 @@ export function CanvasView() {
     let cancelled = false;
     void client
       .call('canvas.list', {})
-      .then((res) => {
+      .then(async (res) => {
         if (cancelled) return;
         setCanvasList(res.canvases);
         listedRef.current = {
@@ -687,13 +687,16 @@ export function CanvasView() {
         };
         // The first one is opened where there is none yet, not in the place of a new one.
         if (listed || res.canvases.length === 0) return;
+        // (The board that was open last is shown as it was until it is read, and its file may be gone.)
+        await canvasIsRead();
+        if (cancelled) return;
         const { activeCanvas: current, canvasRequestedId } = useAppStore.getState();
         // A board opened explicitly (link, switcher, tab, file tree) is still being read: its
         // answer decides what is shown, never the first listed board.
         if (canvasRequestedId) return;
         const matchesListed = Boolean(
           current &&
-            listedRef.current.keys.has(canvasDraftKey(vaultPath, current.id)),
+            listedRef.current?.keys.has(canvasDraftKey(vaultPath, current.id)),
         );
         const isEmptySynthetic =
           !current ||

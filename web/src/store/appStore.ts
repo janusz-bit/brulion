@@ -2281,6 +2281,10 @@ const canvasLoadGuard = createLatestWins();
 const canvasSaveGuard = createLatestWins();
 const canvasFollowGuard = createLatestWins();
 
+let canvasReading: Promise<void> = Promise.resolve();
+/** Settles when the board that is being opened (`loadCanvas`), if any, is in the store or refused. */
+export const canvasIsRead = (): Promise<void> => canvasReading;
+
 /** The board as its file has it, never as it was before a save that is over by now. */
 async function readCanvas(client: BrulionClient, canvasId: string): Promise<CanvasDocument> {
   for (;;) {
@@ -9352,6 +9356,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     // An explicit board is on its way: `CanvasView`'s first-listed-board fallback waits for it.
     // A read of the synthetic `canvas-main` asks for no board in particular and lets it run.
     set({ canvasRequestedId: canvasId === 'canvas-main' ? null : canvasId });
+    let isOver = () => {};
+    canvasReading = new Promise((resolve) => {
+      isOver = resolve;
+    });
     try {
       const doc = await readCanvas(client, canvasId);
       if (ticket.isCurrent()) {
@@ -9365,6 +9373,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       if (!draft) throw err;
       // What could not be saved into the file is there all the same (`CanvasView` shows the draft).
       if (ticket.isCurrent()) set({ activeCanvas: { ...draft.base, id: canvasId } });
+    } finally {
+      isOver();
     }
   },
 

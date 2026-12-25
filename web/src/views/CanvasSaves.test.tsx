@@ -88,6 +88,7 @@ function notebook() {
   const note = (method: string) => {
     if (useAppStore.getState().vaultPath !== opened) early.push(method);
   };
+  const unlisted = new Set<string>();
   let isLocked = false;
   let heldLists: Array<() => void> | null = null;
   /** The boards whose `canvas.read` waits, with what lets each go. */
@@ -123,7 +124,7 @@ function notebook() {
       const waiting = heldLists;
       if (waiting) await new Promise<void>((resolve) => waiting.push(resolve));
       return {
-        canvases: [...files.values()].map((doc) => ({
+        canvases: [...files.values()].filter((doc) => !unlisted.has(doc.id)).map((doc) => ({
           id: doc.id,
           path: doc.id,
           title: doc.title,
@@ -195,6 +196,7 @@ function notebook() {
     },
     tell,
     early,
+    unlisted,
     /** The boards of the second notebook. */
     second,
     /** The shell has the notebook open, and nobody was told. */
@@ -1002,6 +1004,27 @@ describe('the board on the screen', () => {
     expect(await screen.findByText('Fuga')).toBeInTheDocument();
     await aMoment();
     expect(store().activeCanvas?.id).toBe(REMONT);
+  });
+
+  it('is the first one again when its file is gone meanwhile', async () => {
+    await show(REMONT);
+    await act(() => store().navigate({ destination: 'journal' }));
+    files.files.delete(REMONT);
+    await act(async () => files.tell());
+    await act(() => store().navigate({ destination: 'canvas' }));
+    expect(await screen.findByText('Żółw')).toBeInTheDocument();
+    expect(store().activeCanvas?.id).toBe(OGROD);
+  });
+
+  it('stays when it was opened by a name the list does not have', async () => {
+    // (As `x` for the file `canvases/x.canvas`.)
+    files.files.set('Skrót.canvas', board('Skrót.canvas', 'Skrót', 'Pod krótką nazwą'));
+    files.unlisted.add('Skrót.canvas');
+    await show('Skrót');
+    await act(() => store().navigate({ destination: 'journal' }));
+    await act(() => store().navigate({ destination: 'canvas' }));
+    await aMoment();
+    expect(screen.getByText('Pod krótką nazwą')).toBeInTheDocument();
   });
 
   it('stays when the window starts again', async () => {
