@@ -523,7 +523,7 @@ pub fn blocks_markdown(doc: &BlockDocument, tops: &[usize]) -> String {
                 }
                 out.push('\n');
             }
-            dedented(&lf(doc.block_source(i)), cols, &mut out);
+            dedented(&lf(&doc.closed_source(i)), cols, &mut out);
             prev = Some(i);
         }
     }

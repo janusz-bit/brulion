@@ -273,7 +273,7 @@ impl PageController {
             };
             if self.valid_row(row) && self.edit_text_at(row).trim().is_empty() {
                 let start = doc.at(row as usize).line;
-                let end = start + line_count(doc.block_source(row as usize));
+                let end = start + line_count(&doc.closed_source(row as usize));
                 let last_eol = if end >= 1 && end - 1 < lines.len() {
                     lines[end - 1].eol.as_str()
                 } else {
