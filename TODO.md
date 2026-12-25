@@ -91,12 +91,6 @@ next round runs on the new `origin/main` until one finds 0 bugs.
   - **Acceptance criteria:** `habit list`, `tick` and `set` answer for ten daily habits over ten years; a plugin of a notebook keeps its limits.
   - **Test plan:** a CLI test over such a generated notebook that fails with today's limits.
 
-- [ ] **P1: outline — editing an item changes its code when the code stands before the item's text** *(proposed by PR #1075, 2026-12-25)*
-  - **Scope:** `derive_item` in `rust/crates/brulion-markdown/src/blockdocument.rs` (`chars_for_columns(t, lm.content_col)`), its tests, `rust/crates/brulion-app-editor`.
-  - **Problem:** confirmed in `blockdocument.rs` (same on `main` before #1075): in an item like `10. Kompilacja` with a fenced `make` block indented by 2 columns, any letter typed in the row writes the code anew without the columns up to `lm.content_col` — the recipe's tab is gone and the Makefile is broken. The same happens where a tab spans `lm.content_col`.
-  - **Acceptance criteria:** fenced code inside a list item is shown and written relative to the column of the line that opens it, preserving indentation inside the code block (including tabs spanning `lm.content_col`) across edits and round-trips.
-  - **Test plan:** Rust tests in `brulion-markdown` / `brulion-app-editor` covering `10. Kompilacja` with a fenced `make` block indented by 2 columns and a tab spanning `lm.content_col` (failing before fix).
-
 - [ ] **P1: agents — a quit loses what waits for an agent while another notebook is open, or the app is locked** *(proposed by PR #1073, 2026-12-25)*
   - **Scope:** `write_owed_on_exit` and `owe_the_rest` in `src-tauri/src/remote_threads.rs`, `keep_conversations_on_exit` in `src-tauri/src/acp_agents.rs`, `persist_agent_thread_without` in `rust/crates/brulion-app-shell/src/shell.rs`.
   - **Problem:** older than #1073, named there under "Known limits". The messages that wait in the line of a thread, the half of an answer that was being written and what the thread is still to be told are in memory alone; a quit writes them only into the notebook that is open and unlocked.
