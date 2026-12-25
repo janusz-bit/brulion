@@ -365,6 +365,32 @@ describe.each(BOARDS)('A gesture on the %s', (which) => {
     expect(drawn().map((el) => el.getAttribute('d'))).toEqual(['M 10.0 90.0 L 60.0 120.0 L 90.0 150.0']);
   });
 
+  it('is of a large touch that was there long before a small one', async () => {
+    await open(which);
+    tool('freedraw');
+    pointer('pointerdown', [10, 90], { ...FINGER, wide: 90 });
+    pointer('pointerdown', [400, 400], { ...PALM, wide: 20, at: 1000 });
+    pointer('pointermove', [60, 120], FINGER);
+    pointer('pointerup', [60, 120], FINGER);
+    pointer('pointercancel', [400, 400], PALM);
+    expect(drawn().map((el) => el.getAttribute('d'))).toEqual(['M 10.0 90.0 L 60.0 120.0']);
+  });
+
+  it.each([
+    [50, 20, 'palm'],
+    [49, 20, 'finger'],
+    [75, 50, 'finger'],
+    [76, 50, 'palm'],
+  ])('beside another touch of the hand: %i px are, next to %i, a %s', async (wide, other, what) => {
+    await open(which);
+    tool('freedraw');
+    pointer('pointerdown', [10, 90], { ...FINGER, wide: other });
+    drag([400, 400], [450, 400], { ...PALM, wide, at: 100 });
+    pointer('pointerup', [10, 90], FINGER);
+    expect(drawn()).toHaveLength(1);
+    expect(drawn()[0]!.getAttribute('d')!.startsWith('M 10.0')).toBe(what === 'palm');
+  });
+
   it('goes on after a palm that slid and was taken back', async () => {
     await open(which);
     tool('freedraw');

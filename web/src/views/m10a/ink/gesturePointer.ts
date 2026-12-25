@@ -74,7 +74,8 @@ export class GesturePointer {
       isAnother &&
       current !== null &&
       at.pointerType === 'touch' &&
-      at.timeStamp - current.at.timeStamp < SAME_HAND_MS;
+      // (The older one, when it draws after all.)
+      Math.abs(at.timeStamp - current.at.timeStamp) < SAME_HAND_MS;
     if (isSameHand && isPalmBeside(at, current.at)) return false;
     if (this.isOn) abandon();
     if (!isAnother || at.pointerType !== 'touch') this.resting = [];
