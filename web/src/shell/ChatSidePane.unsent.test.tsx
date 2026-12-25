@@ -112,6 +112,12 @@ describe('what is typed in the chat beside the page', () => {
     expect(sent(0).threadId).toBeUndefined();
     await accept(0, 'thread-pane');
     expect(state().chatPaneThreadId).toBe('thread-pane');
+    // Closed, it follows Agents again.
+    fireEvent.click(screen.getByTestId('chat-pane-close'));
+    act(() => state().setChatSidePaneOpen(true));
+    select(GARDEN.id);
+    type(OTHER);
+    expect(unsavedDrafts()).toMatchObject([{ threadId: GARDEN.id }]);
   });
 
   it('is named once by a quit, also after the pane was closed', async () => {

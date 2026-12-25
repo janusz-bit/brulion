@@ -161,7 +161,9 @@ export async function sendPrompt(message: PromptToSend): Promise<void> {
     place.of === 'start' ? takeStartFieldAlong(notebook, project, place.project) : null;
   // A quit waits until the agent has the message, and asks about it if that takes longer.
   const settle = holdQuitFor();
+  let madeThreadId: string | null = null;
   const onThread = (id: string) => {
+    if (place.of === 'start') madeThreadId = id;
     takeAlong?.(id);
     takeOutgoing(line);
     if (line.messages.length === 1) settle();
@@ -176,6 +178,11 @@ export async function sendPrompt(message: PromptToSend): Promise<void> {
     const isLeft = useAppStore.getState().vaultPath !== notebook;
     const back = withdrawOutgoing(line, isLeft ? line.messages.length : failed);
     if (isGone || line.isDropped) return;
+    if (madeThreadId !== null) {
+      // (Its thread was shown and never saved: what was typed on there has no field any more.)
+      const made: PromptPlace = { of: 'thread', vaultPath: notebook, threadId: madeThreadId };
+      movePromptDraft(made, place, '');
+    }
     updatePromptDraft(place, (now) => ({
       text: [...back.map((one) => one.text), now.text].filter((one) => one.trim()).join('\n\n'),
       // (The thread may have been renamed since the message was written.)

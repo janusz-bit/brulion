@@ -344,6 +344,48 @@ describe('a task being written in the dialog of “/delegate”', () => {
   });
 });
 
+describe('the built-in AI in a notebook that is left while it answers', () => {
+  const leave = () =>
+    act(() =>
+      useAppStore.setState({ vaultPath: '/home/jan/Drugi', agentThreads: [], activeThreadId: null }),
+    );
+  const finish = async () => {
+    await act(async () => desktop!.held.ai_send_message_stream![0]!.resolve(AI_ANSWER));
+    await beat(20);
+  };
+
+  it('gives back the first message with what was typed on', async () => {
+    const { hold } = await start([], { agents: false, provider: 'anthropic' });
+    const { vaultPath } = state();
+    hold('ai_send_message_stream');
+    type(FIRST);
+    await send();
+    await held('ai_send_message_stream');
+    type(HALF);
+    leave();
+    await finish();
+    act(() => useAppStore.setState({ vaultPath }));
+    expect(field()).toHaveValue(`${FIRST}\n\n${HALF}`);
+    expect(unsavedDrafts()).toMatchObject([{ kind: 'newPrompt', vaultPath }]);
+  });
+
+  it('says that the answer to its question did not go', async () => {
+    const { hold } = await start([GARDEN], { agents: false, provider: 'anthropic' });
+    hold('ai_send_message_stream');
+    let done!: Promise<void>;
+    act(() => {
+      done = state().answerAiQuestion(GARDEN.id, 'pytanie', { displayLabel: 'Żółty' });
+    });
+    await held('ai_send_message_stream');
+    leave();
+    await finish();
+    await expect(done).resolves.toBeUndefined();
+    expect(state().toasts.map(({ message }) => message)).toContain(
+      'The notebook it belongs to is not open now',
+    );
+  });
+});
+
 describe('what goes into the field besides the keys', () => {
   it('a suggestion goes below what is written', async () => {
     await start([makeThread('pusty', 'Pusty', { messages: [] })]);

@@ -119,6 +119,14 @@ export function ChatSidePane({ compact = false }: { compact?: boolean }) {
     logRef.current.scrollTop = logRef.current.scrollHeight;
   }, [open, currentThread?.messages.length, activeAiStream?.text, activeAiStream?.toolSteps.length]);
 
+  // Closed, the pane keeps a new chat that is not a thread yet, and else follows Agents again.
+  useEffect(
+    () => () => {
+      if (useAppStore.getState().chatPaneThreadId !== '') setPaneThreadId(null);
+    },
+    [setPaneThreadId],
+  );
+
   // Listen to live dictation insertions targeted at chat
   useEffect(() => {
     if (!open) return;

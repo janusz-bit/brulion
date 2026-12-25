@@ -1624,7 +1624,7 @@ export interface AppState {
   setChatSidePaneOpen: (open: boolean) => void;
   /** The thread chosen in that pane: none (`null`: the one open in Agents) or a new one (''). */
   chatPaneThreadId: string | null;
-  setChatPaneThreadId: (threadId: string) => void;
+  setChatPaneThreadId: (threadId: string | null) => void;
   toggleChatSidePane: () => void;
   aiReportTarget: AiReportTarget | null;
   openAiReportDialog: (target: AiReportTarget) => void;
@@ -8639,10 +8639,15 @@ export const useAppStore = create<AppState>((set, get) => ({
         })
         .catch(() => {});
     }
-    await get().sendAgentMessage({
-      threadId,
-      message: answer.displayLabel,
-    });
+    try {
+      await get().sendAgentMessage({ threadId, message: answer.displayLabel });
+    } catch (err) {
+      get().pushToast({
+        id: `agents-send-err-${Date.now()}`,
+        message: err instanceof Error ? err.message : String(err),
+        tone: 'danger',
+      });
+    }
   },
 
   setChatSidePaneOpen: (open) =>
