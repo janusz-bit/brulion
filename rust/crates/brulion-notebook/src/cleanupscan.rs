@@ -48,6 +48,19 @@ pub enum UnreadReason {
     Unreadable,
 }
 
+impl UnreadReason {
+    /// Its name in the answers of the app and the command line.
+    pub fn name(self) -> &'static str {
+        match self {
+            UnreadReason::Damaged => "damaged",
+            UnreadReason::CutShort => "cutShort",
+            UnreadReason::TooLarge => "tooLarge",
+            UnreadReason::NotUtf8 => "notUtf8",
+            UnreadReason::Unreadable => "unreadable",
+        }
+    }
+}
+
 /// A file that can name others and could not be read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnreadFile {

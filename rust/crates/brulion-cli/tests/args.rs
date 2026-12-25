@@ -327,6 +327,8 @@ fn registry() {
         "page.move",
         "page.delete",
         "file.delete",
+        "cleanup.list",
+        "cleanup.trash",
         "folder.list",
         "folder.create",
         "folder.move",
@@ -450,6 +452,7 @@ fn registry() {
         destructive,
         [
             "calendar.delete",
+            "cleanup.trash",
             "comment.delete",
             "file.delete",
             "folder.delete",

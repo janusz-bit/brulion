@@ -178,7 +178,7 @@ import {
   type CalendarItem,
   type CalendarViewMode,
   type CanvasDocument,
-  type CleanupItemDto,
+  type CleanupScanResult,
   type CodeProjectSummary,
   type CommandEntry,
   type CommentListResult,
@@ -1313,8 +1313,8 @@ export interface AppState {
   trashItems: TrashItemDto[];
   pageHistory: HistoryEntryDto[];
   activeHistoryRead: HistoryReadResult | null;
-  cleanupItems: CleanupItemDto[];
-  cleanupTotalBytes: number;
+  /** What the clean-up found last; `null` before the first look at this notebook. */
+  cleanupScan: CleanupScanResult | null;
   periodicNotes: PeriodicListResult | null;
   templates: TemplateEntryDto[];
   activePageStats: PageStatsDto | null;
@@ -3893,8 +3893,7 @@ function createVaultScopedResetState(nextVaultPath: string) {
     trashItems: [] as TrashItemDto[],
     pageHistory: [] as HistoryEntryDto[],
     activeHistoryRead: null as HistoryReadResult | null,
-    cleanupItems: [] as CleanupItemDto[],
-    cleanupTotalBytes: 0,
+    cleanupScan: null as CleanupScanResult | null,
     periodicNotes: null as PeriodicListResult | null,
     templates: [] as TemplateEntryDto[],
     vaultStats: null as VaultStatsDto | null,
@@ -4641,8 +4640,7 @@ const INITIAL_DATA_STATE = {
   trashItems: [] as TrashItemDto[],
   pageHistory: [] as HistoryEntryDto[],
   activeHistoryRead: null as HistoryReadResult | null,
-  cleanupItems: [] as CleanupItemDto[],
-  cleanupTotalBytes: 0,
+  cleanupScan: null as CleanupScanResult | null,
   periodicNotes: null as PeriodicListResult | null,
   templates: [] as TemplateEntryDto[],
   activePageStats: null as PageStatsDto | null,
@@ -10487,19 +10485,30 @@ export const useAppStore = create<AppState>((set, get) => ({
     const { client } = get();
     if (!client) return;
     const res = await client.call('cleanup.scan', {});
-    set({ cleanupItems: res.items, cleanupTotalBytes: res.totalBytes });
+    set({ cleanupScan: res });
   },
 
   trashCleanupItems: async (paths) => {
     const { client, language } = get();
     if (!client || paths.length === 0) return;
+    // A link typed a moment ago counts too: the shell looks at what is saved.
+    await settleWithin(flushActiveEdits(), 3000);
     const res = await client.call('cleanup.trash', { paths });
     await Promise.all([get().loadCleanupScan(), get().loadTrash(), get().refreshCoreData()]);
-    get().pushToast({
-      id: `cleanup-trash-${Date.now()}`,
-      message: translatePlural(language, 'lifecycleCleanupTrashedToast', res.trashedCount),
-      tone: 'success',
-    });
+    if (res.trashedCount > 0) {
+      get().pushToast({
+        id: `cleanup-trash-${Date.now()}`,
+        message: translatePlural(language, 'lifecycleCleanupTrashedToast', res.trashedCount),
+        tone: 'success',
+      });
+    }
+    if (res.keptPaths.length > 0) {
+      get().pushToast({
+        id: `cleanup-kept-${Date.now()}`,
+        message: translatePlural(language, 'lifecycleCleanupKeptToast', res.keptPaths.length),
+        tone: 'warning',
+      });
+    }
   },
 
   loadPeriodicNotes: async (period) => {

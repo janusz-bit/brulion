@@ -882,8 +882,19 @@ export interface CleanupItemDto {
 export type CleanupItemKind = 'attachment' | 'orphanPage';
 
 export interface CleanupScanResult {
+  /** A locked note, or a file of which a part is missing, may name anything: `items` is empty. */
+  blocked: boolean;
   items: CleanupItemDto[];
+  /**
+   * How many notes are encrypted, or have an encrypted passage, and are locked. Which ones is
+   * not told.
+   */
+  lockedNotes: number;
   totalBytes: number;
+  /** Files that can name others and could not be read: what they may name is not in `items`. */
+  unread: CleanupUnreadDto[];
+  /** How many files are left out only because of `unread` and `locked_notes`. */
+  withheld: number;
 }
 
 export interface CleanupTrashParams {
@@ -891,9 +902,23 @@ export interface CleanupTrashParams {
 }
 
 export interface CleanupTrashResult {
+  /**
+   * Files that were asked for and stay: something names them by now, or a file that may name
+   * them cannot be read.
+   */
+  keptPaths: string[];
   trashedCount: number;
   trashedPaths: string[];
 }
+
+export interface CleanupUnreadDto {
+  /** "" is the notebook's own folder. */
+  path: string;
+  reason: CleanupUnreadReason;
+}
+
+/** Why the clean-up could not read a file. */
+export type CleanupUnreadReason = 'damaged' | 'cutShort' | 'tooLarge' | 'notUtf8' | 'unreadable';
 
 export interface CodeProjectSummary {
   branch: string;

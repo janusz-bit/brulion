@@ -715,7 +715,7 @@ pub(super) fn page_move(call: &mut Call<'_>) -> CommandResult {
 }
 
 /// What would go to the trash, or the move to it.
-fn delete_path(call: &mut Call<'_>, path: &str) -> CommandResult {
+pub(super) fn delete_path(call: &mut Call<'_>, path: &str) -> CommandResult {
     if call.dry_run() {
         // What would go to the trash: the files (a folder: everything in it), a page as a diff.
         let Some(nb) = call.nb() else {

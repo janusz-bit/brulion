@@ -8163,7 +8163,14 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           }
         }
         const totalBytes = items.reduce((sum, item) => sum + item.sizeBytes, 0);
-        return reply<'cleanup.scan'>({ items, totalBytes });
+        return reply<'cleanup.scan'>({
+          items,
+          totalBytes,
+          unread: [],
+          lockedNotes: 0,
+          withheld: 0,
+          blocked: false,
+        });
       }
 
       case 'cleanup.trash': {
@@ -8204,7 +8211,11 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         if (trashedPaths.length > 0) {
           emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
         }
-        return reply<'cleanup.trash'>({ trashedCount: trashedPaths.length, trashedPaths });
+        return reply<'cleanup.trash'>({
+          trashedCount: trashedPaths.length,
+          trashedPaths,
+          keptPaths: p.paths.filter((path) => pages.has(path) && !trashedPaths.includes(path)),
+        });
       }
 
       case 'periodic.list': {

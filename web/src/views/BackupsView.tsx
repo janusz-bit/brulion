@@ -21,6 +21,7 @@ import {
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Badge, Button, EmptyState, Modal, SegmentedControl } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
+import type { CleanupItemDto, CleanupScanResult, CleanupUnreadReason } from '@/rpc';
 import { useViewport } from '@/shell/useViewport';
 import {
   backupRevealFile,
@@ -566,6 +567,50 @@ export function BrowserQuarantinedSnapshots() {
   );
 }
 
+const NO_CLEANUP_ITEMS: CleanupItemDto[] = [];
+
+/** How many of the files that could not be read are named. */
+const UNREAD_SHOWN = 20;
+
+const UNREAD_REASONS = {
+  damaged: 'lifecycleCleanupReasonDamaged',
+  cutShort: 'lifecycleCleanupReasonCutShort',
+  tooLarge: 'lifecycleCleanupReasonTooLarge',
+  notUtf8: 'lifecycleCleanupReasonNotUtf8',
+  unreadable: 'lifecycleCleanupReasonUnreadable',
+} as const satisfies Record<CleanupUnreadReason, string>;
+
+/** Why the clean-up may offer less than there is: files it could not read, locked notes. */
+function CleanupUnread({ scan }: { scan: CleanupScanResult }) {
+  const { t, tp } = useI18n();
+  const { unread, lockedNotes, blocked } = scan;
+  if (unread.length === 0 && lockedNotes === 0) return null;
+  return (
+    <div className="lifecycle-unread voice-meta" role="status" data-testid="cleanup-unread">
+      {lockedNotes > 0 ? <p>{tp('lifecycleCleanupLocked', lockedNotes)}</p> : null}
+      {unread.length > 0 ? (
+        <>
+          <p>{t(blocked ? 'lifecycleCleanupUnreadBlocked' : 'lifecycleCleanupUnread')}</p>
+          <ul>
+            {unread.slice(0, UNREAD_SHOWN).map((file) => (
+              <li key={file.path}>
+                <span className="lifecycle-unread__path">
+                  {file.path || t('lifecycleCleanupNotebookFolder')}
+                </span>
+                {' · '}
+                {t(UNREAD_REASONS[file.reason])}
+              </li>
+            ))}
+            {unread.length > UNREAD_SHOWN ? (
+              <li>{tp('lifecycleCleanupUnreadMore', unread.length - UNREAD_SHOWN)}</li>
+            ) : null}
+          </ul>
+        </>
+      ) : null}
+    </div>
+  );
+}
+
 export function BackupsView({ initialTab, embedded = false }: BackupsViewProps) {
   const { t, tp } = useI18n();
   const client = useAppStore((s) => s.client);
@@ -573,8 +618,8 @@ export function BackupsView({ initialTab, embedded = false }: BackupsViewProps) 
   const storeTab = useAppStore((s) => s.maintenanceModalTab);
   const backupsInfo = useAppStore((s) => s.backupsInfo);
   const trashItems = useAppStore((s) => s.trashItems);
-  const cleanupItems = useAppStore((s) => s.cleanupItems);
-  const cleanupTotalBytes = useAppStore((s) => s.cleanupTotalBytes);
+  const cleanupScan = useAppStore((s) => s.cleanupScan);
+  const cleanupItems = cleanupScan?.items ?? NO_CLEANUP_ITEMS;
   const vaultStats = useAppStore((s) => s.vaultStats);
   const activePageId = useAppStore((s) => s.activePageId);
 
@@ -1511,7 +1556,7 @@ export function BackupsView({ initialTab, embedded = false }: BackupsViewProps) 
         <section className="lifecycle-panel" data-testid="maintenance-tab-cleanup">
           <div className="lifecycle-panel__bar">
             <span className="voice-meta lifecycle-panel__hint">
-              {tp('lifecycleCleanupSummary', cleanupItems.length, { size: formatBytes(cleanupTotalBytes) })}
+              {tp('lifecycleCleanupSummary', cleanupItems.length, { size: formatBytes(cleanupScan?.totalBytes ?? 0) })}
             </span>
             <div className="lifecycle-panel__actions">
               <Button
@@ -1553,8 +1598,13 @@ export function BackupsView({ initialTab, embedded = false }: BackupsViewProps) 
             </div>
           </div>
 
+          {cleanupScan ? <CleanupUnread scan={cleanupScan} /> : null}
+
           {cleanupItems.length === 0 ? (
-            <EmptyState message={t('lifecycleCleanupEmpty')} />
+            // (Not when some were found and are left out: the lines above say so.)
+            cleanupScan?.withheld || cleanupScan?.blocked ? null : (
+              <EmptyState message={t('lifecycleCleanupEmpty')} />
+            )
           ) : (
             <div className="sheet-list" data-testid="cleanup-items-list">
               {cleanupItems.map((item) => {
