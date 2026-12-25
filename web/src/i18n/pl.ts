@@ -5698,6 +5698,8 @@ export const pl = {
     scanDropHint: 'Upuść tu zdjęcia lub skany',
     scanDropActive: 'Puść, aby dodać strony',
     scanUnsupportedFile: 'Pominięto {name}: to nie jest obraz',
+    scanUnreadableFile: 'Pominięto {name}: nie udało się odczytać obrazu',
+    scanUnreadablePhoto: 'Pominięto zdjęcie: nie udało się go odczytać',
     scanShutterAria: 'Zrób zdjęcie strony',
     scanSwitchCamera: 'Przełącz aparat',
     scanCameraRear: 'Aparat tylny',

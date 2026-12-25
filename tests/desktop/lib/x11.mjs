@@ -6,6 +6,7 @@ import net from 'node:net';
 import zlib from 'node:zlib';
 
 const OPCODE_CHANGE_WINDOW_ATTRIBUTES = 2;
+const OPCODE_GET_WINDOW_ATTRIBUTES = 3;
 const OPCODE_GET_GEOMETRY = 14;
 const OPCODE_QUERY_TREE = 15;
 const OPCODE_INTERN_ATOM = 16;
@@ -106,7 +107,19 @@ const KEY_CODES = {
   Tab: 23,
   Enter: 36,
   Control: 37,
+  Shift: 50,
+  '-': 20,
+  '.': 60,
+  '/': 61,
 };
+
+/** The chord that types `character` on the US keyboard of Xvfb. */
+function chordOf(character) {
+  if (/[A-Z]/.test(character)) {
+    return `Shift+${character.toLowerCase()}`;
+  }
+  return character === '_' ? 'Shift+-' : character;
+}
 
 /** Formats an RGB tuple as `#rrggbb`. */
 export function rgbToHex(r, g, b) {
@@ -452,6 +465,24 @@ export class X11Client {
     };
   }
 
+  /** Whether the window is still on the screen: not hidden, and not destroyed. */
+  async isShown(windowId) {
+    const req = Buffer.alloc(8);
+    req[0] = OPCODE_GET_WINDOW_ATTRIBUTES;
+    req.writeUInt16LE(2, 2);
+    req.writeUInt32LE(windowId, 4);
+    try {
+      const viewable = 2;
+      return (await this.#send(req, true))[26] === viewable;
+    } catch (err) {
+      // BadWindow: it is gone.
+      if (/^X11 error code=3 /.test(err.message)) {
+        return false;
+      }
+      throw err;
+    }
+  }
+
   async #atom(text) {
     const name = Buffer.from(text, 'ascii');
     const req = Buffer.alloc(8 + pad4(name.length));
@@ -620,6 +651,11 @@ export class X11Client {
         ];
       }),
     );
+  }
+
+  /** Types `text` (letters without accents, digits, `/ . - _`) as `pressKeys` does: a path. */
+  typeText(text) {
+    return this.pressKeys(...[...text].map(chordOf));
   }
 
   /** Captures a rectangle from the root framebuffer (what is actually visible on screen). */
