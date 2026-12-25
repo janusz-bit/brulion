@@ -5061,8 +5061,9 @@ export const useAppStore = create<AppState>((set, get) => ({
           }
           case 'vault.changed': {
             if (event.reason === 'created' && event.vaultPath === get().vaultPath) {
-              // Told after `createVault` had its answer, and has dropped the drafts kept there: what
-              // was typed since is the new notebook's.
+              // Told after `createVault` had its answer: what was typed since is the new notebook's.
+              // (What was kept there before stays with it. The answer does not say whether the
+              // folder had a notebook already, whose drafts would be lost.)
               followNotebook(get, event.vaultPath);
               break;
             }
@@ -10130,7 +10131,6 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!client || !(await leaveNotebook())) return false;
     const needsFullHydration = get().settings === null;
     const status = await client.call('vault.create', { name, path });
-    forgetNotebookSessionDrafts(status.path);
     const dayTicket = calendarPickGuard.begin();
     set({
       ...createVaultScopedResetState(status.path),

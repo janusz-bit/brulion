@@ -7,6 +7,7 @@ import {
   type RpcTransport,
   type ShellEvent,
 } from '@/rpc';
+import { clearAllSessionDrafts, getNewTaskDraft, updateNewTaskDraft } from '@/shell/sessionDrafts';
 import { useAppStore } from './appStore';
 
 // A notebook with a PIN opens locked: the shell tells of it and of the lock before it answers the
@@ -119,6 +120,7 @@ afterEach(() => {
   process.off('unhandledRejection', unhandled);
   store().dispose();
   useAppStore.setState(initial, true);
+  clearAllSessionDrafts();
 });
 
 describe('a notebook that opens locked', () => {
@@ -191,6 +193,13 @@ describe('a notebook that opens locked', () => {
     await vi.waitFor(() => expect(store().activeDestination).toBe('journal'));
     await vi.waitFor(() => expect(store().templates.length).toBeGreaterThan(0));
     expect(unhandled).not.toHaveBeenCalled();
+  });
+
+  it('has what was typed for it after it was to be made in the folder it is in', async () => {
+    updateNewTaskDraft(SEJF, () => ({ text: 'Kupić żółty ser' }));
+    await store().createVault('Sejf', SEJF);
+    expect(store().vaultPath).toBe(SEJF);
+    expect(getNewTaskDraft(SEJF).text).toBe('Kupić żółty ser');
   });
 
   it('shows its journal after the PIN on the way back from the documentation', async () => {
