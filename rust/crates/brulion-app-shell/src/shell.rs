@@ -24,10 +24,10 @@ use brulion_markdown::{
     set_note_mode_key, set_task_status,
 };
 use brulion_notebook::{
-    CaptureKind, CleanupScan, LoaderStats, PathProblemKind, Relocation, WorkerPool, append_block,
+    CaptureKind, LoaderStats, PathProblemKind, Relocation, WorkerPool, append_block,
     build_capture_line, build_index, capture_kind_name, create_folder, create_page, delete_path,
-    dialect_config, ensure_journal, journal_file_for, load_favorites, move_path, new_page_path,
-    parse_item_ref, rename_page, resolve as resolve_item_ref,
+    dialect_config, ensure_journal, journal_file_for, move_path, new_page_path, parse_item_ref,
+    rename_page, resolve as resolve_item_ref,
 };
 use brulion_reminders::ScheduledNotification;
 use brulion_util::paths;
@@ -4946,7 +4946,7 @@ impl AppShell {
         // builds the rest in small steps once the app is up (`warm_search_index`). With them the
         // workers prepared the documents beside the notes and they were adopted with them.
 
-        let favorites = load_favorites(&vault);
+        let favorites = brulion_notebook::load_favorites(&vault);
         let root_path = vault.root_path().to_string();
         let name = explicit_name
             .or_else(|| {
@@ -10450,7 +10450,7 @@ impl AppShell {
 
     /// What the clean-up offers at this moment: the notebook is compared with the disk first, as
     /// another program may have written into it a moment ago.
-    fn cleanup_scan(&mut self) -> Result<CleanupScan, RpcError> {
+    fn cleanup_scan(&mut self) -> Result<brulion_notebook::CleanupScan, RpcError> {
         let now = self.moment();
         let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
         let changed = !open.vault.rescan().is_empty();
