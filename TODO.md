@@ -121,6 +121,12 @@ next round runs on the new `origin/main` until one finds 0 bugs.
   - **Acceptance criteria:** a dump of the crash says where it is, the cause is named and mended (or the library's fault is reported and worked around), and at least 2,000 starts in a row on Windows end none of them this way.
   - **Test plan:** `desktop-e2e.yml` on Windows: Windows Error Reporting keeps dumps of `brulion.exe` (`LocalDumps`) and uploads them with the artifact when a test failed; a script, started by hand, that starts and ends the app many times.
 
+- [ ] **P1: cleanup — offers pages and pictures that only a query, a cover or a bookmark shows** *(proposed by PR #1080, 2026-12-25)*
+  - **Scope:** `rust/crates/brulion-notebook/src/cleanup.rs:51`, `cleanupscan.rs` (`find_query_names`), `rust/crates/brulion-views/src/cells.rs:453`, `rust/crates/brulion-app-shell/src/obsidian_features.rs:1105`.
+  - **Problem:** verified on `main` during #1080 (items moved by clean-up go to `.trash/`): `cleanup.rs:51` and `find_query_names` only know names in ```` ```query ```` blocks. Not recognized: pages named by inline queries (`= [[Góra]].h`), dataview (`FROM "Jezioro"`), or ```` ```base ```` blocks; gallery covers (`cells.rs:453`) whose path is percent-encoded beside a Polish letter (`banner: "[](assets/Góry%201.png)"`) or uses YAML `\u` escapes; and bookmarked pages (`list_bookmarks`, `obsidian_features.rs:1105`), even though favourites are kept.
+  - **Acceptance criteria:** none of these files is offered by `cleanup.scan` or `brulion-cli cleanup list`; a page whose title is only an ordinary word in a note still is (e.g. `(Linux)` does not protect `Linux.md`).
+  - **Test plan:** a row for each form in `rust/crates/brulion-app-shell/tests/cleanup_unread.rs` with Polish names, each beside an unreferenced page that stays offered; the same rows through `brulion-cli cleanup list`.
+
 - [ ] **P2: a day whose journal page is encrypted gets a second, plain page**
   - **Scope:** `ensure_journal` and `journal_file_for` in `rust/crates/brulion-notebook/src/journals.rs` and their callers (`planning.rs:1114`, `gym.rs:272`, `shell.rs:1759`, `notebookhost.rs:988`, quick capture). After #1040.
   - **Problem:** found in review of #1045, seen in the desktop app: with `journals/2026-12-23.mdenc` in place, a set logged from the sidebar makes `journals/2026-12-23.md` beside it and says that all went well. `ensure_journal` looks for the plain file only, so every writer of the journal does the same, and what the user adds to a day they encrypted stands in plain text.
@@ -261,12 +267,6 @@ next round runs on the new `origin/main` until one finds 0 bugs.
   - **Problem:** left by #1049, read in the code. The plugin (1) writes a second line into a day made from a template that lists the habit, where the view ticks the template's own; (2) changes only the first check of a day for "skipped", so a second, done one still wins; (3) writes into a code block or a comment that is never closed; (4) writes a name with a task's sign (`Leki ⏫`) in a form it does not read back; (5) does not read days that stand only in `.brulion/habits.json`; (6) takes two habits that differ by tags only for one and reports the other as a duplicate.
   - **Acceptance criteria:** for one notebook the view and `brulion-cli habit set` / `list` write the same bytes and give the same days; the sentence in `docs/SYNTAX.md` goes.
   - **Test plan:** one table of notebooks written and read by both, a row for each point, with CRLF and Polish names.
-
-- [ ] **P3: the clean-up offers the files of a canvas it cannot read**
-  - **Scope:** `index_text_of_file` in `rust/crates/brulion-canvas/src/indextext.rs`, `scan_vault_cleanup` in `rust/crates/brulion-app-shell/src/lifecycle.rs`, `docs/UI.md` "Cleaning up". After #1053.
-  - **Problem:** left by #1053, read in the code. (1) A canvas that does not read as one (half synced, with conflict marks, over 10,000 nodes) gives the index an empty text (`unwrap_or_default`), and the scan does not say so: pictures and notes that only this canvas uses are offered for the trash. (2) A group's label goes into that text as it is, so a label of three backticks opens a code block that hides the links of the cards after it.
-  - **Acceptance criteria:** while a canvas cannot be read, what its text names is not offered and the clean-up says which file it could not read; a label changes no other card's links; a real orphan is still offered.
-  - **Test plan:** Rust: a canvas cut in the middle, one with conflict marks, one over the limit, a group named with three backticks before a card with a link; the scan and the backlinks of each.
 
 - [ ] **P3: encrypted notes — small things left after #1040**
   - **Scope:** `web/src/shell/{BlockOutliner,BlockItem}.tsx`, `navigate`, `openInSplitPane` and `pushToSidebarStack` in `web/src/store/appStore.ts`, `rust/crates/brulion-app-shell/src/shell.rs`.
