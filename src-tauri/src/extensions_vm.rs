@@ -10174,6 +10174,32 @@ brulion.command("start", function() brulion.timer(1, { label = "Sesja żółwia"
     }
 
     #[test]
+    fn a_page_read_as_gone_is_made_anew_also_after_another_wait() {
+        let code = "brulion.command('pisz', function()\n\
+                        brulion.ask('Raz?')\n\
+                        if not brulion.read('Lista') then\n\
+                            brulion.ask('Dwa?')\n\
+                            brulion.write('Lista', '- nowa')\n\
+                        end\n\
+                    end)";
+        let mut notebook = Notebook::new(&[("Pisarz", "write", code)]);
+        notebook.write("Lista.md", "- stara\n");
+        notebook.session.sync_from_disk();
+        let answer = json!("tak");
+        let first = asked(notebook.session.run_command("page:Pisarz.md", "pisz", None));
+        fs::remove_file(notebook.dir.path().join("Lista.md")).unwrap();
+        notebook.session.sync_from_disk();
+        let session = &mut notebook.session;
+        let second = asked(session.answer_suspended_question(first, false, false, Some(&answer)));
+        notebook.write("Inna.md", "- inna\n");
+        notebook.session.sync_from_disk();
+        let session = &mut notebook.session;
+        let done = session.answer_suspended_question(second, false, false, Some(&answer));
+        assert!(done.ok, "{:?}", done.error);
+        assert_eq!(notebook.text("Lista.md"), "- nowa");
+    }
+
+    #[test]
     fn a_page_of_the_same_title_in_another_folder_is_made_though_one_went_away() {
         let code = "brulion.command('pisz', function()\n\
                         brulion.ask('Co?')\n\

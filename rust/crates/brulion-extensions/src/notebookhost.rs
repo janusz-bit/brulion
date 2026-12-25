@@ -167,8 +167,11 @@ pub struct SeenPages {
     /// Pages somebody changed, or took away, since the call read them, though the index has them as
     /// they are now: refused until they are read again.
     pub read_again: HashSet<String>,
-    /// The page each name (folded) led to when it was read; "": to none.
+    /// The page each name (folded) led to when it was read.
     names: HashMap<String, String>,
+    /// The names (folded) that led to none when they were read, and how many of `before` there were
+    /// then: what those say of the name is over, what comes after them is not.
+    nowhere: HashMap<String, usize>,
     /// Where the names led before others changed them during the call: a title or an alias may lead
     /// to another page by now, or to none, however the script came by the text it has.
     before: Vec<NamesBefore>,
@@ -206,8 +209,6 @@ impl SeenPages {
     pub fn others_changed_names(&mut self, before: Arc<NameTable>, now: &Arc<NameTable>) {
         if !Arc::ptr_eq(&before, now) {
             self.before.push(NamesBefore(before));
-            // (A name that led nowhere when it was read may lead to a page that came since.)
-            self.names.retain(|_, led| !led.is_empty());
         }
     }
 
@@ -215,10 +216,12 @@ impl SeenPages {
     /// now ("": nowhere). What the extension wants to write there was meant for the other one.
     fn led_elsewhere(&self, page: &str, path: &str) -> Option<String> {
         if let Some(read) = self.names.get(&Self::key(page, path)) {
-            return (!read.is_empty() && read != path).then(|| read.clone());
+            return (read != path).then(|| read.clone());
         }
+        let nowhere = self.nowhere.get(&fold_key(page.trim()));
         self.before
             .iter()
+            .skip(nowhere.copied().unwrap_or_default())
             .filter_map(|names| names.led(page))
             .find(|led| led != path)
     }
@@ -787,7 +790,9 @@ impl Host for NotebookHost {
         if path.is_empty() {
             // (From here on the extension knows that it is gone.)
             let mut seen = self.seen.borrow_mut();
-            seen.names.insert(fold_key(page.trim()), String::new());
+            let (name, known) = (fold_key(page.trim()), seen.before.len());
+            seen.names.remove(&name);
+            seen.nowhere.insert(name, known);
             return None;
         }
         if let Some(at) = self.dry_write_index(&path) {

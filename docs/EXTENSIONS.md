@@ -1134,9 +1134,10 @@ an extension whose hooks made pages more than 100 times in answer to changes tha
 alone, with no hour in between without one, has its reactions switched off, as above. Times less than
 30 seconds apart count as one. That finds an honest hook too, one that makes a page for every page a
 sync brings, when pages keep coming for more than 50 minutes: switch the extension off and on, or
-make the pages from a command. Not found this way: a pair that stays
-under every limit and makes no pages, which may go on asking a model up to 30 times an hour. One that answers less
-often than every 36 seconds goes on for more than an hour. Look at `sources`.
+make the pages from a command. One that answers less often than every 36 seconds goes on for more than
+an hour, and one whose rounds are an hour or more apart does not end. Not found this way either: a pair
+that stays under every limit and makes no pages, which may go on asking a model up to 30 times an hour.
+Look at `sources`.
 
 A hook may write, may ask a model and may notify (`brulion.notify`: at most 10 an hour of one
 extension, which keeps a `"save"` hook from flooding the user), but never asks a question
