@@ -1707,6 +1707,14 @@ mod tests {
     }
 
     #[test]
+    fn a_day_only_opened_is_no_change() {
+        let mut shell = Shell::new(&["change", "journal", "save"]);
+        shell.rpc("journal.dayPage", json!({ "date": "2024-02-29" }));
+        let news = shell.feed.told();
+        assert!(news.named.is_empty() && news.saved.is_empty(), "{news:?}");
+    }
+
+    #[test]
     fn a_lock_is_told_at_once_and_an_unlock_too() {
         let mut shell = Shell::new(&["change"]);
         let here = VmNotebook::of_backend(&shell.backend).expect("a notebook");

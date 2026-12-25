@@ -1240,7 +1240,7 @@ end)"#;
         shows("journals");
         save(&stage, "Lista", "- [ ] kupić żółwia\n- [ ] zażółcić\n");
         // (The burst with the page itself is over once somebody was told of it.)
-        wait_until("the page is known", || read("Znane") != "");
+        wait_until("the page is known", || !read("Znane").is_empty());
 
         // Ticked, and another view at once: its reaction writes the page first.
         save(&stage, "Lista", "- [x] kupić żółwia\n- [ ] zażółcić\n");

@@ -1930,6 +1930,39 @@ mod tests {
     }
 
     #[test]
+    fn a_reaction_of_a_plugin_gets_the_event_and_its_fields() {
+        // A plugin that answers with the request it got: `{"ok":true,"value":` before the place
+        // where the request is put, and a `}` written after it.
+        let manifest = br#"{"hooks":["task"]}"#;
+        let before = br#"{"ok":true,"value":"#;
+        let request_at = 2048 + before.len();
+        let mut alloc_expr = vec![0x41];
+        leb_i64(request_at as i64, &mut alloc_expr);
+        alloc_expr.push(0x0b);
+        let mut manifest_expr = i64_const_expr(pack_u32_pair(1024, manifest.len() as u32));
+        manifest_expr.push(0x0b);
+        // local.get 0, local.get 1, i32.add, i32.const '}', i32.store8
+        let mut call_expr = vec![0x20, 0x00, 0x20, 0x01, 0x6a, 0x41];
+        leb_i64(i64::from(b'}'), &mut call_expr);
+        call_expr.extend_from_slice(&[0x3a, 0x00, 0x00]);
+        call_expr.extend(i64_const_expr(pack_u32_pair(2048, before.len() as u32 + 1)));
+        // local.get 1, i64.extend_i32_u, i64.add
+        call_expr.extend_from_slice(&[0x20, 0x01, 0xad, 0x7c, 0x0b]);
+        let wasm = build_test_wasm(manifest, before, &alloc_expr, &manifest_expr, &call_expr);
+
+        let engine = start_test_engine(WasmLimits::default());
+        assert!(engine.load(&WasmPlugin::new("s", wasm)).ok());
+        let event = VariantMap::from([
+            ("plain".to_owned(), vtext("Nakarmić żółwia")),
+            ("source".to_owned(), vtext("app")),
+        ]);
+        let got = engine.run_hook("s", "task", &event);
+        assert_eq!(got.value.get("kind").to_qstring(), "hook", "{got:?}");
+        assert_eq!(got.value.get("name").to_qstring(), "task");
+        assert_eq!(got.value.get("params").to_map(), event);
+    }
+
+    #[test]
     fn reinstantiate_reruns_manifest_and_unload_clears_data_cache() {
         let manifest = br#"{"commands":[{"name":"check"}]}"#;
         let ok_resp = br#"{"ok":true,"value":"ok"}"#;

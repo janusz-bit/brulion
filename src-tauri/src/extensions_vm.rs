@@ -4419,7 +4419,8 @@ impl VmSession {
         let mut held: HashSet<String> = self
             .suspended_meta
             .iter()
-            .filter_map(|((_, is_wasm), (id, _))| is_wasm.then(|| id.clone()))
+            .filter(|((_, is_wasm), _)| *is_wasm)
+            .map(|(_, (id, _))| id.clone())
             .collect();
         held.extend(self.wasm_engine.waiting_plugins());
         held.extend(
@@ -9412,6 +9413,22 @@ brulion.command("start", function() brulion.timer(1, { label = "Sesja żółwia"
             ..News::default()
         });
         assert!(notebook.text("Żółw.md").starts_with("- całkiem nowy\n"));
+    }
+
+    #[test]
+    fn a_day_the_app_makes_comes_as_the_apps() {
+        let mut notebook = Notebook::new(&[("Słuchacz", "", LISTENER)]);
+        notebook.write("journals/2026-12-24.md", "- Wigilia u żółwi\n");
+        notebook.changed(&["journals/2026-12-24.md"], Origin::App);
+        let heard = notebook.heard();
+        assert_eq!(
+            heard[1],
+            "journal: by=; date=2026-12-24; page=2026-12-24; path=journals/2026-12-24.md; source=app"
+        );
+        // The second line makes no day.
+        notebook.write("journals/2026-12-24.md", "- Wigilia u żółwi\n- pierniki\n");
+        notebook.changed(&["journals/2026-12-24.md"], Origin::App);
+        assert_eq!(notebook.heard().len(), 1);
     }
 
     #[test]
