@@ -44,14 +44,17 @@ function shell() {
       if (method === 'lock.status') {
         return { ...(await base.call('lock.status', {})), locked: isLocked } as never;
       }
-      if (method === 'vault.open' || method === 'vault.create') {
-        const { path } = params as { path: string };
+      if (method === 'vault.open' || method === 'vault.create' || method === 'vault.openDocs') {
+        // (On the way back from the documentation the shell knows the notebook.)
+        const path = method === 'vault.openDocs' ? SEJF : (params as { path: string }).path;
         const status = await base.call('vault.open', { path });
         isLocked = path === SEJF;
         send({ type: 'vault.changed', vaultPath: path, reason: 'opened' });
         if (isLocked) send({ type: 'lock.changed', locked: true });
         await new Promise((r) => setTimeout(r, 5));
-        return { ...(status as object), path } as never;
+        const opened = { ...(status as object), path };
+        if (method === 'vault.openDocs') return { status: opened, isDocsVault: false } as never;
+        return opened as never;
       }
       if (method === lockingMethod) {
         lockingMethod = null;
@@ -190,14 +193,35 @@ describe('a notebook that opens locked', () => {
     expect(unhandled).not.toHaveBeenCalled();
   });
 
-  it('leaves no refusal unheard when the app locks while its journal is opened', async () => {
+  it('shows its journal after the PIN on the way back from the documentation', async () => {
+    await store().navigate({ destination: 'graph' });
+    useAppStore.setState({ isDocsVault: true });
+    await store().openDocsVault({ toggle: true, silent: true });
+    expect(store().vaultPath).toBe(SEJF);
+    expect(store().toasts).toEqual([]);
+    await app.lock(false);
+    await vi.waitFor(() => expect(store().activeDestination).toBe('journal'));
+    await vi.waitFor(() => expect(store().templates.length).toBeGreaterThan(0));
+    expect(unhandled).not.toHaveBeenCalled();
+  });
+
+  it('leaves the user where they went after the PIN', async () => {
     await store().createVault('Sejf', SEJF);
     app.hold('extensions.contributions');
     await app.lock(false);
     await vi.waitFor(() => expect(app.waiting()).toBe(1));
-    app.lockAt('periodic.list');
+    expect(store().activeDestination).toBe('journal');
+    await store().navigate({ destination: 'calendar' });
     await app.letGo();
-    expect(store().lockStatus.locked).toBe(true);
+    await vi.waitFor(() => expect(store().templates.length).toBeGreaterThan(0));
+    expect(store().activeDestination).toBe('calendar');
+  });
+
+  it('leaves no refusal unheard when the app locks while its journal is opened', async () => {
+    await store().createVault('Sejf', SEJF);
+    app.lockAt('periodic.list');
+    await app.lock(false);
+    await vi.waitFor(() => expect(store().lockStatus.locked).toBe(true));
     await new Promise((r) => setTimeout(r, 20));
     expect(unhandled).not.toHaveBeenCalled();
   });

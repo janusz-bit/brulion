@@ -4240,15 +4240,17 @@ async function readListsBehindLock(
   get: () => AppState,
   set: StoreSetter,
 ): Promise<void> {
-  // (`AppShell` asked for these two when the notebook changed, and was refused as well. First, so
-  // a lock that comes meanwhile is met by the lists below too, and all is read after the unlock.)
-  await Promise.all([get().loadUserMacros(), get().loadExtensionContributions()]);
-  if (listsBehindLock !== get().vaultPath || get().lockStatus.locked) return;
-  // (A page of the notebook before it is no page of this one.)
+  // (A page of the notebook before it is no page of this one. First of all: later the user may have
+  // opened something else.)
   if (isJournalBehindLock || (get().activeDestination === 'page' && !get().activePageId)) {
     await get().navigate({ destination: 'journal' });
     isJournalBehindLock = false;
   }
+  // (`AppShell` asked for these two when the notebook changed, and was refused as well. Before the
+  // rest, so a lock that comes meanwhile is met by the lists below too, and all is read after the
+  // unlock.)
+  await Promise.all([get().loadUserMacros(), get().loadExtensionContributions()]);
+  if (listsBehindLock !== get().vaultPath || get().lockStatus.locked) return;
   await reloadVaultSecondaryData(client, get().vaultPath, get, set, calendarPickGuard.begin());
 }
 

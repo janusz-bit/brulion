@@ -25,7 +25,7 @@ A canvas is a `.canvas` file in the open **JSON Canvas** format — the same one
 
 ## Moving around
 - **Move the canvas**: hold `Space` and drag, or drag with the middle mouse button. On a touch screen drag with one finger.
-- **Zoom in** and **Zoom out** are in the toolbar, and **Fit** shows the whole canvas.
+- **Zoom in** and **Zoom out** are in the toolbar, and **Fit** shows the whole canvas, as far as it fits at 35 %.
 - On a phone, **Tools** in the toolbar shows the buttons for undo, the grid, export and zoom.
 
 ## Selecting and editing
@@ -34,7 +34,7 @@ A canvas is a `.canvas` file in the open **JSON Canvas** format — the same one
 - Double-click a text card or a group to edit its text; `Esc` or a click outside ends editing.
 - With one card selected, the toolbar has **Connect**, colours and **Delete card**. With a line selected, it has a field for its label, colours and **Delete**.
 - With several cards selected, a bar on the canvas aligns them, distributes them evenly, colours, duplicates or deletes them.
-- **Undo** and **Redo** (`Ctrl+Z`, `Ctrl+Shift+Z`) work for every change. `Ctrl+D` duplicates the selected cards and `Del` deletes them.
+- **Undo** and **Redo** (`Ctrl+Z`, `Ctrl+Shift+Z`) work for every change but the label and the colour of a line. `Ctrl+D` duplicates the selected cards and `Del` deletes them.
 - The arrow keys move the selected cards by one point, with `Shift` by ten, and with the grid on by a step of it; `Esc` clears the selection.
 
 ## Links, search and renaming
@@ -46,7 +46,7 @@ A canvas is a `.canvas` file in the open **JSON Canvas** format — the same one
 
 ## Saving, sync and export
 - A canvas saves itself a moment after each change. When another device or Obsidian changes it while you have it open, both versions are merged card by card. If its file is damaged or only partly synced, it is left as it is: Brulion says so, keeps your changes, and saves them once the file can be read again.
-- When the same canvas changed on two devices, the sync merges it card by card (a card moved on one and edited on the other keeps both changes). When that's not possible, choose in **Sync conflicts** which version to keep, or keep both.
+- When the same canvas changed on two devices, the sync merges it card by card (a card moved on one and edited on the other keeps both changes). When that's not possible, choose in **Sync conflicts** which version to keep. **Keep both** puts the cards of both on one canvas; when one of the files is damaged, only one version can be kept.
 - **Export** in the toolbar → **Export PNG** or **Export SVG** downloads a picture of the whole canvas, or of the **Selected cards only**.
 
 > [!example] Try it
