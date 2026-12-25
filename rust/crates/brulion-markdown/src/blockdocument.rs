@@ -766,9 +766,11 @@ fn leading_blanks(s: &str) -> &str {
 }
 
 /// A non-list block's text as a top-level list item: "- " before its first line, two spaces
-/// before the others (blank lines stay as they are).
+/// before the others (blank lines stay as they are). The indentation of the first line goes, and as
+/// much of the others': code counts its lines' from the line that opens it.
 fn as_list_item(own: &str) -> String {
     let mut out = String::with_capacity(own.len() + 8);
+    let first = indent_of(own).col;
     for (k, l) in split_lines(own).iter().enumerate() {
         if k == 0 {
             out.push_str("- ");
@@ -777,7 +779,7 @@ fn as_list_item(own: &str) -> String {
             out.push_str(l.text);
         } else {
             out.push_str("  ");
-            out.push_str(l.text);
+            out.push_str(&behind(l.text, first));
         }
         out.push_str(l.eol.as_str());
     }
@@ -1037,6 +1039,59 @@ fn place_item(own: &str, to: &str, root: usize, root_was: Option<usize>) -> Stri
         out.push_str(&indent_to(want, ws, from, to));
         out.push_str(&l.text[ws.len()..]);
         out.push_str(l.eol.as_str());
+    }
+    out
+}
+
+/// The fenced code in a list item's text, as the document shows it (see [`shown_code`]).
+struct ShownCode {
+    /// For each line of the text that is code: how many bytes of its indentation are not shown, and
+    /// how many blanks are, of a tab that goes past those columns.
+    lines: Vec<Option<(usize, usize)>>,
+    /// How many columns of its lines are not shown of the code that opens on the item's first line.
+    of_first: Option<usize>,
+}
+
+/// How the fenced code in a list item's text `read`, which begins at column `text_col`, is shown.
+/// A line of code loses as many columns as the line that opens the code, so that it stays as far
+/// in behind that one as it is, which is all that Markdown counts. (Any other line loses those
+/// before the item's text.)
+fn shown_code(read: &Structure<'_>, text_col: usize) -> ShownCode {
+    let mut out = ShownCode {
+        lines: vec![None; read.lines.len()],
+        of_first: None,
+    };
+    let line = |own: &OwnLine| read.lines[own.view.line].text;
+    // (All of a tab across the text's column is before the text.)
+    let before_text = |own: &OwnLine| {
+        let line = line(own);
+        columns_of(&line[..chars_for_columns(line, text_col)])
+    };
+    for node in &read.nodes {
+        // (Between a line that closes code and the next that opens some there is none.)
+        for (k, open) in node.own.iter().enumerate() {
+            let code = node.own[k + 1..].iter();
+            let code = code.take_while(|l| l.role == LineRole::Code);
+            if open.role != LineRole::Fence {
+                continue;
+            }
+            let hidden = if open.view.line == 0 {
+                // The code begins where the text does. A tab in front of every line of it that goes
+                // past that column is not shown at all.
+                let lines = code.clone().filter(|l| !is_blank(line(l)));
+                let hidden = lines.map(before_text).min().unwrap_or(text_col);
+                let hidden = hidden.max(text_col);
+                out.of_first = Some(hidden);
+                hidden
+            } else {
+                before_text(open)
+            };
+            for own in code {
+                let bytes = chars_for_columns(line(own), hidden);
+                let past = columns_of(&line(own)[..bytes]).saturating_sub(hidden);
+                out.lines[own.view.line] = Some((bytes, past));
+            }
+        }
     }
     out
 }
@@ -2157,16 +2212,25 @@ impl BlockDocument {
         it.marker_col = Some(lm.indent.col);
         let mut body = String::with_capacity(it.own.len());
         body.push_str(&first[lm.content_start..]);
+        let code = shown_code(&read, lm.content_col);
         let mut cont: &str = "";
         let mut cont_found = false;
-        for l in &lines[1..] {
+        for (l, code_line) in lines.iter().zip(code.lines).skip(1) {
             let t = l.text;
             let c = chars_for_columns(t, lm.content_col);
+            let (hidden, blanks) = code_line.unwrap_or((c, 0));
             body.push('\n');
-            body.push_str(&t[c..]);
+            body.extend(std::iter::repeat_n(' ', blanks));
+            body.push_str(&t[hidden..]);
             if !cont_found && !is_blank(t) {
                 cont_found = true;
-                if columns_of(&t[..c]) >= lm.content_col {
+                // (In front of code that opens on the first line go as many columns as are not
+                // shown, or it would not keep its place behind that line.)
+                let columns = columns_of(&t[..c]);
+                if code
+                    .of_first
+                    .map_or(columns >= lm.content_col, |of| of == columns)
+                {
                     cont = &t[..c];
                 }
             }

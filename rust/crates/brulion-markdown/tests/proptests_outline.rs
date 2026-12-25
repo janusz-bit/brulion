@@ -270,21 +270,44 @@ fn shown_lines(row: &Row, theirs: usize) -> Vec<&str> {
 /// before the code.
 fn code_line(row: &Row, open: usize, k: usize) -> String {
     let line = |k: usize| row.source.lines().nth(k).unwrap_or_default();
-    behind(line(k), column(line(open)))
+    let from = if open == 0 {
+        text_column(line(open))
+    } else {
+        column(line(open))
+    };
+    behind(line(k), from)
+}
+
+/// The document shows an item's code as Markdown has it. (How wide a tab is depends on where the
+/// item stands: that counts where the code is further in than the item's text.)
+fn shows_code_as_it_is(row: &Row) -> Result<(), TestCaseError> {
+    let theirs = ancestors_text(&row.source).unwrap_or(usize::MAX);
+    let lines: Vec<&str> = row.body.split('\n').take(theirs).collect();
+    let behind_tab = |line: &str| line[..line.len() - line.trim_start().len()].contains('\t');
+    for (open, close, _) in code_in(&row.body) {
+        if open >= theirs {
+            continue;
+        }
+        let from = if open == 0 { 0 } else { column(lines[open]) };
+        for k in open + 1..close.unwrap_or(lines.len()).min(lines.len()) {
+            if from == 0 || ![open, k].iter().any(|&k| behind_tab(lines[k])) {
+                let as_read = code_line(row, open, k);
+                prop_assert_eq!(behind(lines[k], from), as_read, "line {} of {:?}", k, row);
+            }
+        }
+    }
+    Ok(())
 }
 
 /// How the document shows the indentation of the lines of a row of `note`. It shows an item's lines
-/// from the item's text on, and nothing of a tab across that column, where Markdown counts the
-/// indentation of code from the line that opens it. And an ancestor's text is not shown from where
-/// it begins.
+/// from the item's text on, and its code as far in behind the line that opens it as Markdown has
+/// it. But an ancestor's text is not shown from where it begins.
 fn shown_indented(row: &Row, note: &Texts) -> Vec<Indented> {
     let theirs = ancestors_text(&row.source).unwrap_or(usize::MAX);
-    let lines = shown_lines(row, theirs);
     let codes = code_in(&row.body);
     let text = columns(row.source.lines().next().unwrap_or_default()).1;
-    let ends_in_tab = |line: &str| cut(line, text).1 > 0;
-    let shows_tab = |line: &&str| line[..line.len() - line.trim_start().len()].contains('\t');
-    let tabs = lines.iter().any(shows_tab) || row.source.lines().skip(1).any(ends_in_tab);
+    let behind_tab = |line: &str| line[..line.len() - line.trim_start().len()].contains('\t');
+    let tabs = row.source.lines().any(behind_tab);
     let names = names(row.source.lines());
     let is_code = |name: &String| note.get(name).is_some_and(|(_, code)| code.is_some());
     let of_line = |(k, name): (usize, &String)| {
@@ -308,11 +331,8 @@ fn shown_indented(row: &Row, note: &Texts) -> Vec<Indented> {
             {
                 Indented::Otherwise
             }
-            Some(&(open, ..)) if open >= theirs && code_line(row, open, k) == *code => {
-                Indented::AsCode(open)
-            }
-            Some(&(open, ..)) if behind(lines[k], column(lines[open])) == *code => {
-                if tabs {
+            Some(&(open, ..)) if code_line(row, open, k) == *code => {
+                if tabs || open >= theirs {
                     Indented::AsCode(open)
                 } else {
                     Indented::AsWritten
@@ -353,10 +373,7 @@ fn text_of(row: &Row, expected: &Row) -> Vec<String> {
         match expected.indented.get(k) {
             _ if text.is_empty() => String::new(),
             Some(Indented::Otherwise) => text.to_string(),
-            Some(&Indented::AsCode(open)) if open >= theirs => code_line(row, open, k),
-            Some(&Indented::AsCode(open)) => {
-                " ".repeat(column(line).saturating_sub(column(lines[open]))) + text
-            }
+            Some(&Indented::AsCode(open)) => code_line(row, open, k),
             _ => line.to_string(),
         }
     };
@@ -892,11 +909,6 @@ fn shows_ancestors_text(row: &Row) -> bool {
     wrapped.any(|l| column(l) <= column(&row.source))
 }
 
-/// A line of code without its indentation.
-fn trimmed(code: &Option<String>) -> Option<&str> {
-    code.as_deref().map(str::trim_start)
-}
-
 /// What an edit makes of `text`, that is not worked out here.
 fn is_another_matter(row: &Row, edit: Edit) -> bool {
     match edit {
@@ -931,6 +943,7 @@ fn check(
     let mut before = rows(&doc);
     let texts_before = texts(text);
     for row in before.iter_mut().filter(|r| is_item(r)) {
+        shows_code_as_it_is(row)?;
         row.indented = shown_indented(row, &texts_before);
     }
     if is_another_matter(&before[first], edit) {
@@ -1141,26 +1154,16 @@ fn check(
                 continue;
             };
             let is_moved = |line: &String| shown_in.get(line).is_some_and(|uid| !stays(uid));
-            // (A block outside a list keeps the indentation of its other lines as an item. And an
-            // ancestor's text that a row shows in its own code is that code when it becomes the
+            // (An ancestor's text that a row shows in its own code is that code when it becomes the
             // row's own.)
-            let row = expected
-                .iter()
-                .find(|r| shown_in.get(&line) == Some(&r.uid));
-            let made_item = row.is_some_and(|r| r.made_item);
             let theirs = shown_in.get(owner) != shown_in.get(&line);
             let own_now = theirs && is_moved(&line) && in_anothers_code.contains(&line);
             // (What comes behind an item that Shift+Tab takes out is no more its old parent's; code
             // there can go on further as another item's.)
             let old_parents = out && shown_in.get(owner).is_some_and(|uid| left.contains(uid));
             others_fence |= is_fence && old_parents && owner_now != owner;
-            // (Typing writes a row's code as the document shows it: without a tab across the column
-            // the item's text begins at.)
-            let typed_over = edit == Edit::TypeCode
-                && shown_in.get(&line) == Some(&before[first].uid)
-                && trimmed(code) == trimmed(code_now);
             prop_assert!(
-                code_now == code || made_item || own_now || others_fence || typed_over,
+                code_now == code || own_now || others_fence,
                 "the code {code:?} is {code_now:?}, {}",
                 context
             );

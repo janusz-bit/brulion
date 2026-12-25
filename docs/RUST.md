@@ -620,9 +620,11 @@ Ported before the bridge (2026-12-04/05), the C++ still the source of truth: `ru
   scripts (`WRONG_PLACES`) and 27 more moves only the outline still showed the note as it was: a
   first child stood before its parent's text, or so far behind it that it is code to other Markdown
   readers, or an item's lines without indentation became the text of the item it was put under. In
-  12 Vim scripts `O` `Esc` left its unused indentation behind. (The recorded scripts predate the
-  C++'s `hiddenCount` role of a collapsed block: the two script oracles leave its name out of the
-  events' roles until they are written again by a build of the C++.)
+  8 blocktext inputs (`FLAT_CODE`) it showed an item's code without the indentation it has behind
+  the line that opens it. In 12 Vim scripts `O` `Esc` left its unused indentation behind. (The
+  recorded scripts predate the C++'s `hiddenCount` role of a collapsed block: the two script
+  oracles leave its name out of the events' roles until they are written again by a build of the
+  C++.)
 
 **CXX-Qt or hand-written wrappers** (the open question below; a comparison on this area's shape,
 not yet a trial build): the editor's QML-facing surface is `PageController` (49 properties, 212

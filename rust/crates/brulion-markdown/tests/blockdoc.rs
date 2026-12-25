@@ -1480,6 +1480,190 @@ fn set_body_reindents_continuation_lines() {
     assert!(!doc.set_body(1, "x\ny\n\nz").changed());
 }
 
+/// An item shows its code with the indentation it has to Markdown, which counts it from the line
+/// that opens the code, wherever that one stands; and a letter typed in the item leaves the code
+/// what it is.
+#[test]
+fn typing_in_an_item_keeps_the_indentation_of_its_code() {
+    // The item, what it shows, and the item after "x" typed at the end of its first line.
+    let rows = [
+        (
+            "a recipe that stands before the item's text",
+            "10. Kompilacja\n  ```make\n  all:\n  \tcc -o żółw a.c\n  ```\n",
+            "Kompilacja\n```make\nall:\n\tcc -o żółw a.c\n```",
+            "10. Kompilacjax\n    ```make\n    all:\n    \tcc -o żółw a.c\n    ```\n",
+        ),
+        (
+            "code a column before the text, with an empty line and one of blanks",
+            "1. Krok\n  ```python\n  if ż:\n    y()\n\n     \n  ```\n",
+            "Krok\n```python\nif ż:\n  y()\n\n   \n```",
+            "1. Krokx\n   ```python\n   if ż:\n     y()\n\n      \n   ```\n",
+        ),
+        (
+            "in a nested item",
+            "- Kot\n\t1. Krok\n\t  ```\n\t  a\n\t    ż\n\t  ```\n",
+            "Krok\n```\na\n  ż\n```",
+            "- Kot\n\t1. Krokx\n\t   ```\n\t   a\n\t     ż\n\t   ```\n",
+        ),
+        (
+            "in a task, left open",
+            "- [ ] Krok\n ~~~\n a\n   ż\n",
+            "[ ] Krok\n~~~\na\n  ż",
+            "- [ ] Krokx\n  ~~~\n  a\n    ż\n",
+        ),
+        (
+            "a tab across the column of the text",
+            "1. Krok\n   ```\n\ta\n\t\tż\n\t```\n",
+            "Krok\n```\n a\n \tż\n```",
+            "1. Krokx\n   ```\n    a\n    \tż\n   ```\n",
+        ),
+        (
+            "a marker with a tab behind it",
+            "1.\tKrok\n  ```\n  a\n  \tż\n  ```\n",
+            "Krok\n```\na\n\tż\n```",
+            "1.\tKrokx\n  \t```\n  \ta\n  \t\tż\n  \t```\n",
+        ),
+        (
+            "each code from a column of its own, and a line before the one that opens it",
+            "10. Krok\n  ```\n  a\n    ż\n  ```\n     ~~~\n    c\n       ó\n     ~~~\n",
+            "Krok\n```\na\n  ż\n```\n ~~~\nc\n   ó\n ~~~",
+            "10. Krokx\n    ```\n    a\n      ż\n    ```\n     ~~~\n    c\n       ó\n     ~~~\n",
+        ),
+        (
+            "that opens on the item's first line",
+            "- ```\n  if ż:\n\ty()\n ```\n",
+            "```\nif ż:\n  y()\n```",
+            "- ```x\n  if ż:\n    y()\n  ```\n",
+        ),
+        (
+            "that opens there, a line further out than the one before",
+            "- ```\n\ta\n  ż\n\t```\n",
+            "```\n  a\nż\n```",
+            "- ```x\n    a\n  ż\n  ```\n",
+        ),
+        // (Tabs in front of every line stay tabs.)
+        (
+            "that opens there, behind tabs",
+            "- ```\n\ta\n\t\tż\n\n\t```\n",
+            "```\na\n\tż\n\n```",
+            "- ```x\n\ta\n\t\tż\n\n\t```\n",
+        ),
+        (
+            "behind tabs",
+            "- Krok\n\t```\n\ta\n\t\tż\n\t```\n",
+            "Krok\n```\na\n\tż\n```",
+            "- Krokx\n\t```\n\ta\n\t\tż\n\t```\n",
+        ),
+        (
+            "in the text of the item further out, which stands behind this one",
+            "- Kot\n  - Krok\n  ```\n  a\n    ż\n  ```\n",
+            "Krok\n```\na\n  ż\n```",
+            "- Kot\n  - Krokx\n    ```\n    a\n      ż\n    ```\n",
+        ),
+        (
+            "that opens there, a line before the item's text",
+            "1. ```\n  a\n    ż\n   ```\n",
+            "```\na\n ż\n```",
+            "1. ```x\n   a\n    ż\n   ```\n",
+        ),
+        (
+            "behind a comment that stands before the item's text",
+            "10. Krok\n  %%k%%```\n  a\n    ż\n  ```\n",
+            "Krok\n%%k%%```\na\n  ż\n```",
+            "10. Krokx\n    %%k%%```\n    a\n      ż\n    ```\n",
+        ),
+        (
+            "behind a comment, which moves with its line",
+            "10. Krok\n    %%k%%```\n    a\n      ż\n    ```\n",
+            "Krok\n%%k%%```\na\n  ż\n```",
+            "10. Krokx\n    %%k%%```\n    a\n      ż\n    ```\n",
+        ),
+    ];
+    for (what, note, shown, typed) in rows {
+        for eol in ["\n", "\r\n"] {
+            let mut doc = BlockDocument::new(&note.replace('\n', eol));
+            let i = doc.count() - 1;
+            assert_eq!(doc.at(i).body, shown, "{what}");
+            let (first, rest) = shown.split_once('\n').expect("code");
+            assert!(doc.set_body(i, &format!("{first}x\n{rest}")).changed());
+            assert_eq!(doc.to_string(), typed.replace('\n', eol), "{what}");
+            // The letter taken back: the code is what it was, though it can stand elsewhere.
+            assert!(doc.set_body(i, shown).changed());
+            assert_eq!(doc.at(i).body, shown, "{what}");
+            assert_reads_back(&doc, what);
+        }
+    }
+}
+
+/// The same through the edits that take an item's text apart, put it together or make another
+/// block of it.
+#[test]
+fn an_item_split_joined_or_converted_keeps_the_indentation_of_its_code() {
+    type Op = fn(&mut BlockDocument) -> EditResult;
+    let rows: [(&str, &str, Op, &str); 8] = [
+        (
+            "Enter before the code",
+            "10. Krok\n  ```\n  a\n    ż\n  ```\n",
+            |d| d.split(0, "Krok".len(), false),
+            "10. Krok\n11. ```\n    a\n      ż\n    ```\n",
+        ),
+        (
+            "Enter behind the code",
+            "10. Krok\n  ```\n  a\n    ż\n  ```\n     dalej\n       niżej\n",
+            |d| d.split(0, "Krok\n```\na\n  ż\n```".len(), false),
+            "10. Krok\n    ```\n    a\n      ż\n    ```\n11.  dalej\n       niżej\n",
+        ),
+        (
+            "joined to the item before",
+            "10. Kot\n11. Krok\n  ```\n  a\n    ż\n  ```\n",
+            |d| d.merge_with_previous(1),
+            "10. KotKrok\n    ```\n    a\n      ż\n    ```\n",
+        ),
+        (
+            "an item joined to one with code",
+            "1. Krok\n  ```\n  a\n    ż\n  ```\n2. i dalej\n",
+            |d| d.merge_with_previous(1),
+            "1. Krok\n   ```\n   a\n     ż\n   ```i dalej\n",
+        ),
+        (
+            "no item any more",
+            "1. ```\n    a\n\t  ż\n   ```\n",
+            |d| d.convert_to_paragraph(0),
+            "```\n a\n   ż\n```\n",
+        ),
+        (
+            "indented code made an item",
+            "  ```\n  a\n\n    ż\n  ```\n",
+            |d| d.convert_to_list(0),
+            "- ```\n  a\n\n    ż\n  ```\n",
+        ),
+        (
+            "by Tab, with a tab across the column it is indented to",
+            "   ~~~\n\tif ż:\n\t\ty()\n x\n   ~~~\n",
+            |d| d.indent(0),
+            "- ~~~\n   if ż:\n   \ty()\n  x\n  ~~~\n",
+        ),
+        (
+            "any other indented block",
+            "  <div>\n    <p>ż</p>\n </div>\n",
+            |d| d.convert_to_list(0),
+            "- <div>\n    <p>ż</p>\n  </div>\n",
+        ),
+    ];
+    for (what, note, op, expected) in rows {
+        for eol in ["\n", "\r\n"] {
+            let mut doc = BlockDocument::new(&note.replace('\n', eol));
+            assert!(op(&mut doc).changed(), "{what}");
+            assert_eq!(doc.to_string(), expected.replace('\n', eol), "{what}");
+            assert_reads_back(&doc, what);
+        }
+    }
+    // (With text before the code: one block, until the note is read again.)
+    let mut doc = BlockDocument::new("1. Krok\n  ```\n  a\n    ż\n  ```\n");
+    assert!(doc.convert_to_paragraph(0).changed());
+    assert_eq!(doc.to_string(), "Krok\n```\na\n  ż\n```\n");
+}
+
 #[test]
 fn set_body_keeps_line_endings_and_others() {
     let mut doc = BlockDocument::new("Wstęp  \r\n\r\n- a\r\n- b\r\n\r\n```\r\nkod\r\n```");

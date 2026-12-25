@@ -977,11 +977,13 @@ frontmatter's `tags:`.
   no-break space makes it a code line). Without one it runs to the end of its container: the
   page, a quote, or a list item up to the next line indented no deeper than its marker. A longer
   outer fence (````` ```` `````) holds ```` ``` ```` lines as code. A code block's id is a standalone
-  `^id` line after its closing fence (in a list item also `id::`). In a list item the editor
-  writes a missing closing fence when the blocks after the item would become its code: while the
-  note stays open the line is not part of the item's text, and it goes when an edit leaves nothing
-  that needs it. In the file it is a closing fence like any other, also to Brulion when it opens
-  the note again. Outside lists the editor writes none.
+  `^id` line after its closing fence (in a list item also `id::`). The indentation of its lines
+  counts from the line that opens it: the editor shows a list item's code so, wherever that line
+  stands, and an edit of the item keeps it. In a list item the editor writes a missing closing
+  fence when the blocks after the item would become its code: while the note stays open the line
+  is not part of the item's text, and it goes when an edit leaves nothing that needs it. In the
+  file it is a closing fence like any other, also to Brulion when it opens the note again. Outside
+  lists the editor writes none.
 * **Tables** (GFM): a line with `|` and a delimiter row of as many cells (`|---|:-:|`), then the
   rows up to a blank line or a line without `|`. Every row is as wide as the header: a short one
   reads as if its missing cells were empty, a longer one is cut. So that a few short `|` lines
