@@ -20,7 +20,6 @@ import {
   settleWithin,
   unsavedTexts,
 } from '@/shell/draftFlush';
-import { isThreadGone } from '@/shell/useTypedDrafts';
 import {
   allocateDrawingDraftId,
   canvasDraftKey,
@@ -58,6 +57,7 @@ import {
   type SourceEditor,
 } from '@/shell/sourceSaves';
 import { slugifyHeading } from '@/shell/OfmBlocks';
+import { isThreadGone } from '@/shell/useTypedDrafts';
 import {
   canonicalExtensionId,
   isDestinationEnabled,

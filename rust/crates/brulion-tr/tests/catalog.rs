@@ -27,12 +27,12 @@ const COVERED: &[(&str, &str)] = &[
         include_str!("../../../../src-tauri/src/acp_remote_stream.rs"),
     ),
     (
-        "src-tauri/src/remote_threads.rs",
-        include_str!("../../../../src-tauri/src/remote_threads.rs"),
-    ),
-    (
         "src-tauri/src/send_failure.rs",
         include_str!("../../../../src-tauri/src/send_failure.rs"),
+    ),
+    (
+        "src-tauri/src/remote_threads.rs",
+        include_str!("../../../../src-tauri/src/remote_threads.rs"),
     ),
 ];
 
