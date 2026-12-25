@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { after, afterEach, test } from 'node:test';
-import { until, useApp } from './lib/app.mjs';
+import { sleep, until, useApp } from './lib/app.mjs';
 
 const session = useApp({ after, afterEach }, { setup: true });
 
@@ -32,6 +32,8 @@ async function fileBecomes(app, name, lines, what) {
     await until(async () => (await read()).join('\n') === lines.join('\n'), what);
   } catch {
     const found = await read();
+    // What the app said about it (a refused save) is in no other log.
+    console.log('the messages of the app:', (await app.state()).lastToasts);
     const at = found.findIndex((line, i) => line !== lines[i]);
     assert.deepEqual(found.slice(Math.max(0, at - 1), at + 4), lines.slice(Math.max(0, at - 1), at + 4), what);
     assert.equal(found.length, lines.length, what);
@@ -147,6 +149,32 @@ test('a text whose first save is refused lands in its own block once it can be w
     false,
     'nothing says that the block was changed in the file',
   );
+});
+
+test('a note back in the place of a folder is saved before the app is told that it is back', async () => {
+  const app = await session.app();
+  await openNote(app, 'Był folder', ['- pierwszy', '- drugi', '- trzeci'], 'drugi');
+  const vault = await app.vault();
+  const file = path.join(vault, 'Był folder.md');
+  const aside = path.join(path.dirname(vault), 'odłożone.md');
+  await app.type(' żółw');
+  // The app is told of what happened on the disk 300 ms later. It hears that the note is gone, then
+  // that a folder is there, as on macOS; of the note's return it has not heard when Escape comes.
+  fs.renameSync(file, aside);
+  await sleep(700);
+  fs.mkdirSync(file);
+  await sleep(700);
+  await app.key('Tab');
+  const refused = ({ text }) => text.includes('Był folder.md');
+  await until(async () => (await app.state()).lastToasts.some(refused), 'the refusal is said');
+  await app.type(' i ryś');
+  await caretIn(app, 'drugi żółw i ryś');
+  await sleep(400); // What it was to be told until now, it was told.
+  fs.rmdirSync(file);
+  fs.renameSync(aside, file);
+  await app.key('Escape');
+  await fileBecomes(app, 'Był folder', ['- pierwszy', '- drugi żółw i ryś', '- trzeci'], 'the text is saved');
+  await app.assertNoJsErrors();
 });
 
 test('Enter at the start of a text makes an empty block above it, and typing goes on in the text', async () => {
