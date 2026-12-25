@@ -1,4 +1,5 @@
 import { useCallback, useRef, useState, type RefObject } from 'react';
+import type { DrawingElementDto } from '@/rpc';
 
 /**
  * What a gesture is drawing: `now` for the handlers, `shown` for the page. React draws the moves of a
@@ -15,4 +16,25 @@ export function useDrawnState<T>(
     show(next);
   }, []);
   return [shown, now, set];
+}
+
+/** Whether `drawn` is a press alone: its pointer did not go `least` units anywhere. */
+export function isPressAlone(drawn: DrawingElementDto, least: number): boolean {
+  if (drawn.kind === 'freedraw') return drawn.points.length < 2;
+  return Math.abs(drawn.width) < least && Math.abs(drawn.height) < least;
+}
+
+/** Elements that the pointer moves, turns or scales: as they were (`snapshot`) until it has moved. */
+export interface Transform {
+  snapshot: DrawingElementDto[];
+  hasMoved?: boolean;
+}
+
+/** The undo steps up to `index` after a transform of its elements, which are at `index` by now. */
+export function stepsAfter(
+  { snapshot }: Transform,
+  history: DrawingElementDto[][],
+  index: number,
+): DrawingElementDto[][] {
+  return [...history.slice(0, index), snapshot, history[index] ?? snapshot].slice(-100);
 }

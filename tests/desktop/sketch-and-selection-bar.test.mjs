@@ -16,16 +16,18 @@ const ASKED = 'Twój szkic w widoku „Tablica” nie jest zapisany.';
 const FILE = 'Szkice/Żółw na łące.excalidraw';
 
 /**
- * Drags on the canvas named `canvas`; the places are parts of what is seen of it. (In a low window
- * the view scrolls, and the canvas goes on below its edge: under the status bar, or the dialog's.)
+ * Drags on the canvas named `canvas`; the places are parts of what is seen of it below its upper
+ * `taken` pixels. (In a low window the view scrolls, and the canvas goes on below its edge: under the
+ * status bar, or the dialog's.)
  */
-async function drag(app, canvas, from, to) {
+async function drag(app, canvas, from, to, taken = 0) {
   await app.idle();
   const [{ geometry: g }] = await app.find({ objectName: canvas });
   const [dialog] = await app.find({ objectName: 'drawing-board-modal' });
   const edge = dialog ? bottom(dialog.geometry) : (await app.state()).window.height - 40;
-  const height = Math.min(bottom(g), edge) - g.y;
-  const at = ([x, y]) => ({ x: Math.round(g.x + g.width * x), y: Math.round(g.y + height * y) });
+  const top = g.y + taken;
+  const height = Math.min(bottom(g), edge) - top;
+  const at = ([x, y]) => ({ x: Math.round(g.x + g.width * x), y: Math.round(top + height * y) });
   await app.control.call('drag', { from: at(from), to: at(to) });
 }
 
@@ -35,9 +37,9 @@ async function openSketch(app) {
   await app.waitFor({ objectName: 'drawing-svg' });
 }
 
-async function draw(app, canvas, tool, from, to) {
+async function draw(app, canvas, tool, from, to, taken) {
   await app.click({ objectName: `drawing-tool-${tool}` });
-  await drag(app, canvas, from, to);
+  await drag(app, canvas, from, to, taken);
 }
 
 const right = (g) => g.x + g.width;
@@ -93,6 +95,11 @@ test('a sketch is there again after another view, is asked about at a quit, and 
   assert.equal(app.child.exitCode, 0);
 });
 
+/**
+ * A canvas as wide as in a window of 412 px has room for the bar and a message: its eight buttons are
+ * in one row. (On Windows a phone's canvas is narrower by the scrollbar, and the bar has two rows.)
+ */
+const ROOMY = 412 - 42;
 /** What the bar keeps between itself and all else (`selectionBarPlace.ts`). */
 const GAP = 8;
 const BAR = { objectName: 'drawing-selection-bar', visibleOnly: false };
@@ -141,7 +148,7 @@ async function assertBarIsFree(app, stageName, label) {
     free = Math.max(free, bottom(other));
     return gap;
   });
-  if (Math.max(...gaps) >= g.height + 2 * GAP) messages.forEach(isClearOf);
+  if (s.width >= ROOMY || Math.max(...gaps) >= g.height + 2 * GAP) messages.forEach(isClearOf);
 }
 
 const BOARDS = {
@@ -170,16 +177,27 @@ const BOARDS = {
   },
 };
 
-// A shape at each edge (at the right one a board that scrolls has its scrollbar), and where a drag
-// begins that ends on it: on the canvas, beside the tools, the zoom and the shape. (On a phone the
-// tools take 42% of a low canvas: three rows while one selects, and on Windows, whose scrollbar has a
-// width, while one draws, too.)
+/**
+ * How much of the canvas the tools lie over at its top while one selects, when they take the most
+ * rows. (Four at 360 px on Windows, whose scrollbar has a width: more than half of a low canvas. A
+ * drag that ends on them never ends for the canvas: a pointer made by script cannot be captured.)
+ */
+async function takenByTheTools(app, canvas) {
+  await app.click({ objectName: 'drawing-tool-select' });
+  await app.idle();
+  const [{ geometry: g }] = await app.find({ objectName: canvas });
+  const [{ geometry: tools }] = await app.find({ objectName: 'drawing-tool-dock' });
+  return Math.max(0, bottom(tools) + 2 - g.y);
+}
+
+// A shape at each edge below the tools (at the right one a board that scrolls has its scrollbar), and
+// where a drag begins that ends on it: beside the zoom and the shape.
 const PLACES = {
-  'on the left': [[0.01, 0.5], [0.08, 0.6], [0.3, 0.7]],
-  'on the right': [[0.87, 0.5], [0.94, 0.6], [0.7, 0.7]],
-  'under the tools': [[0.4, 0.46], [0.6, 0.5], [0.3, 0.7]],
-  'at the bottom': [[0.65, 0.9], [0.85, 0.97], [0.5, 0.6]],
-  'over all of it': [[0.1, 0.46], [0.94, 0.97], [0.03, 0.6]],
+  'on the left': [[0.01, 0.4], [0.08, 0.55], [0.3, 0.2]],
+  'on the right': [[0.87, 0.4], [0.94, 0.55], [0.7, 0.2]],
+  'under the tools': [[0.4, 0.02], [0.6, 0.12], [0.3, 0.5]],
+  'at the bottom': [[0.65, 0.8], [0.85, 0.94], [0.5, 0.3]],
+  'over all of it': [[0.1, 0.02], [0.94, 0.94], [0.03, 0.3]],
 };
 
 for (const size of ['1200x800', '1028x749', '1024x656', '412x915', '360x800']) {
@@ -190,11 +208,12 @@ for (const size of ['1200x800', '1028x749', '1024x656', '412x915', '360x800']) {
       await app.waitFor({ type: 'status', gone: true });
       for (const [place, [from, to, beside]] of Object.entries(PLACES)) {
         if (place !== 'on the left') await app.click({ text: 'Wyczyść', exact: true });
-        await draw(app, board.canvas, 'rect', from, to);
+        const taken = await takenByTheTools(app, board.canvas);
+        await draw(app, board.canvas, 'rect', from, to, taken);
         await app.waitFor({ text: board.one, exact: true }, undefined, `${place}: a shape is drawn`);
         await app.click({ objectName: 'drawing-tool-select' });
         const middle = [(from[0] + to[0]) / 2, (from[1] + to[1]) / 2];
-        await drag(app, board.canvas, beside, middle);
+        await drag(app, board.canvas, beside, middle, taken);
         await assertBarIsFree(app, board.canvas, place);
       }
       // And with a message on the canvas, or over it. (CI's Mac and Windows give a phone's window less

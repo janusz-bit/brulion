@@ -3,61 +3,87 @@ import { useAppStore } from '@/store/appStore';
 
 interface Pointer {
   pointerId: number;
+  pointerType?: string;
 }
 
 /**
  * The one pointer a gesture on a canvas belongs to. A palm put down beside the pen neither draws nor
  * ends the stroke, also when the system takes that palm back (`pointercancel`).
  */
-class GesturePointer {
-  private current: number | null = null;
+export class GesturePointer {
+  private current: Pointer | null = null;
 
-  /** `pointer` begins a gesture. Answers false, and changes nothing, while another one is at it. */
-  begin(pointer: Pointer): boolean {
-    if (this.isOther(pointer)) return false;
-    this.current = pointer.pointerId;
+  get isOn(): boolean {
+    return this.current !== null;
+  }
+
+  /**
+   * `pointer` begins a gesture. Answers false, and changes nothing, while another one is at it. A pen
+   * takes the place of a touch, the palm that was down before it: `abandon` undoes what that one did.
+   */
+  begin({ pointerId, pointerType }: Pointer, abandon: () => void): boolean {
+    if (this.isOther({ pointerId })) {
+      if (pointerType !== 'pen' || this.current?.pointerType !== 'touch') return false;
+      abandon();
+    }
+    this.current = { pointerId, pointerType };
     return true;
   }
 
   isOther({ pointerId }: Pointer): boolean {
-    return this.current !== null && this.current !== pointerId;
+    return this.current !== null && this.current.pointerId !== pointerId;
   }
 
   /** Lets go of the pointer, whichever it is. Answers whether there was a gesture. */
   drop(): boolean {
-    const wasOn = this.current !== null;
+    const wasOn = this.isOn;
     this.current = null;
     return wasOn;
   }
 }
 
+export function useGesturePointer(): GesturePointer {
+  return useState(() => new GesturePointer())[0];
+}
+
+/** How a gesture ended: its pointer was lifted, or lost before that. */
+export type GestureEnd = 'lifted' | 'lost';
+
 /**
- * The gesture of a canvas, which `finish` ends as it stands. It ends with its own pointer
- * (`endWith`), and when that one is lost without a word: the window loses the focus, or the app is
- * locked. (A pointer that comes back is another one, and would be kept out for good.)
+ * The gesture of a canvas, which `finish` ends as it stands. It ends with its own pointer, and when
+ * that one is lost without a word: the window loses the focus, or the app is locked. (A pointer that
+ * comes back is another one, and would be kept out for good.)
  */
-export function useGesture(finish: () => void): {
-  pointer: GesturePointer;
-  endWith: (pointer: Pointer) => void;
+export function useGesture(
+  pointer: GesturePointer,
+  finish: (end: GestureEnd) => void,
+): {
+  lifted: (pointer: Pointer) => void;
+  lost: (pointer: Pointer) => void;
+  /** Ends the gesture, whichever pointer it has. Answers whether there was one. */
+  end: () => boolean;
 } {
-  const [pointer] = useState(() => new GesturePointer());
   const finishNow = useRef(finish);
   finishNow.current = finish;
   const isLocked = useAppStore((s) => s.lockStatus.locked);
+  const [ends] = useState(() => {
+    const end = (how: GestureEnd = 'lost') => {
+      const wasOn = pointer.drop();
+      if (wasOn) finishNow.current(how);
+      return wasOn;
+    };
+    return {
+      lifted: (gone: Pointer) => void (pointer.isOther(gone) || end('lifted')),
+      lost: (gone: Pointer) => void (pointer.isOther(gone) || end()),
+      end: () => end(),
+    };
+  });
 
   useEffect(() => {
-    const lost = () => {
-      if (pointer.drop()) finishNow.current();
-    };
-    if (isLocked) lost();
-    window.addEventListener('blur', lost);
-    return () => window.removeEventListener('blur', lost);
-  }, [pointer, isLocked]);
+    if (isLocked) ends.end();
+    window.addEventListener('blur', ends.end);
+    return () => window.removeEventListener('blur', ends.end);
+  }, [ends, isLocked]);
 
-  return {
-    pointer,
-    endWith: (gone) => {
-      if (!pointer.isOther(gone) && pointer.drop()) finish();
-    },
-  };
+  return ends;
 }

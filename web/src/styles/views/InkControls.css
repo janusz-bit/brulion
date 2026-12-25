@@ -188,7 +188,7 @@
   width: max-content;
   border-radius: var(--brulion-radius-lg);
 }
-.ink-selbar__group { display: inline-flex; align-items: center; gap: 2px; }
+.ink-selbar__group { display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 2px; }
 /* The place of a picture that cannot be shown, on a light sheet and on a dark one. */
 .ink-picture-frame rect { fill: var(--brulion-preview-light-rail); stroke: var(--brulion-preview-light-ink); stroke-width: 1; }
 .ink-picture-frame text { fill: var(--brulion-preview-light-ink); font-family: var(--brulion-font-ui); }

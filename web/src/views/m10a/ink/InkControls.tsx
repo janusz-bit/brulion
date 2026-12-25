@@ -156,12 +156,8 @@ export function buildPressureStrokePath(
   return { d: `${head} ${tail} Z`, filled: true };
 }
 
-export function getElementBounds(el: DrawingElementDto): {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-} {
+/** What an element takes up without its turn, to the unit: a flat line has no height. */
+function extentOf(el: DrawingElementDto): Box {
   if ((el.kind === 'freedraw' || el.kind === 'line' || el.kind === 'arrow') && el.points.length > 0) {
     let minX = Infinity;
     let minY = Infinity;
@@ -176,8 +172,8 @@ export function getElementBounds(el: DrawingElementDto): {
     return {
       x: minX,
       y: minY,
-      width: Math.max(6, maxX - minX),
-      height: Math.max(6, maxY - minY),
+      width: maxX - minX,
+      height: maxY - minY,
     };
   }
   const w = Math.abs(el.width);
@@ -185,14 +181,31 @@ export function getElementBounds(el: DrawingElementDto): {
   return {
     x: el.width < 0 ? el.x + el.width : el.x,
     y: el.height < 0 ? el.y + el.height : el.y,
-    width: Math.max(10, w || 48),
-    height: Math.max(10, h || 24),
+    width: w || 48,
+    height: h || 24,
   };
+}
+
+/** The frame of an element: large enough to be pointed at, also around a flat line. */
+export function getElementBounds(el: DrawingElementDto): Box {
+  const { x, y, width, height } = extentOf(el);
+  const isLine = el.kind === 'freedraw' || el.kind === 'line' || el.kind === 'arrow';
+  const least = isLine && el.points.length > 0 ? 6 : 10;
+  return { x, y, width: Math.max(least, width), height: Math.max(least, height) };
 }
 
 /** What an element takes up as it is seen, turned by its rotation. */
 export function turnedBounds(el: DrawingElementDto): Box {
-  const { x, y, width, height } = getElementBounds(el);
+  return turned(el, getElementBounds(el));
+}
+
+/** Whether all of `el` is seen on a sheet of `width` and `height`. */
+export function isOnSheet(el: DrawingElementDto, width: number, height: number): boolean {
+  const { x, y, width: w, height: h } = turned(el, extentOf(el));
+  return x >= 0 && y >= 0 && x + w <= width && y + h <= height;
+}
+
+function turned(el: DrawingElementDto, { x, y, width, height }: Box): Box {
   const [cos, sin] = [Math.cos(el.rotation ?? 0), Math.sin(el.rotation ?? 0)].map(Math.abs) as [
     number,
     number,

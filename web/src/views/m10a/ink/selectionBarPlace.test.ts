@@ -94,6 +94,24 @@ describe('placeSelectionBar', () => {
     });
   });
 
+  it('stands beside an open panel, and lies under it only where nothing else is free', () => {
+    // 860x700: the panel of the style over the left of the canvas.
+    const area = box(120, 100, 720, 500);
+    const panels = [box(132, 160, 280, 400)];
+    const over = { controls: [box(180, 112, 600, 42)], messages: [], panels };
+    const place = placeSelectionBar(BAR, area, over, box(430, 300, 40, 40));
+    expect(place).toEqual({ x: 420, y: 252 });
+    const phone = box(21, 123, 318, 380);
+    expect(
+      placeSelectionBar(
+        { width: 302, height: 88 },
+        phone,
+        { controls: [box(29, 131, 302, 150)], messages: [], panels: [box(33, 183, 280, 270)] },
+        box(100, 300, 60, 40),
+      ),
+    ).toEqual({ x: 29, y: 348 });
+  });
+
   it('has no place where too little of the canvas is seen', () => {
     for (const height of [0, 20, 55]) {
       const strip = box(337, 0, 806, height);

@@ -15,6 +15,12 @@ const GAP = 8;
 /** What always lies over a canvas: the tools, the zoom and a pen's badges. */
 const CONTROLS = '.ink-dock:not(.ink-dock--inline), .ink-zoom, .ink-status';
 
+/** What the user opens over a canvas, on a phone over most of it: the style of the strokes. */
+const PANELS = '.ink-panel';
+
+/** The navigation at the bottom of a phone, over the views and under a dialog. */
+const NAVIGATION = '.mobile-pill';
+
 const isApart = (a: Box, b: Box) =>
   a.x >= b.x + b.width + GAP ||
   b.x >= a.x + a.width + GAP ||
@@ -24,15 +30,15 @@ const isApart = (a: Box, b: Box) =>
 /**
  * Where the bar of a selection stands: centred above `selection`, below it when there is no room,
  * always whole in the `area` of the canvas that is seen, and clear of the `controls` and `messages`
- * there. With no room at either (a selection as large as the canvas) it stands at the top, under the
- * tools. When there is no such place, it may cover a message, which goes in seconds, but never a
- * control: `null` when too little of the canvas is seen for that. (`selection` is `null` when its
- * place is not known.)
+ * there, and of the open `panels`. With no room at either (a selection as large as the canvas) it
+ * stands at the top, under the tools. When there is no such place, it may cover a message, which goes
+ * in seconds, and then lie under a panel, which the user closes, but never at a control: `null` when
+ * too little of the canvas is seen for that. (`selection` is `null` when its place is not known.)
  */
 export function placeSelectionBar(
   { width, height }: { width: number; height: number },
   area: Box,
-  { controls, messages }: { controls: Box[]; messages: Box[] },
+  { controls, messages, panels = [] }: { controls: Box[]; messages: Box[]; panels?: Box[] },
   selection: Box | null,
 ): { x: number; y: number } | null {
   const highest = area.y + GAP;
@@ -62,7 +68,11 @@ export function placeSelectionBar(
     }
     return null;
   };
-  return clearOf([...controls, ...messages]) ?? clearOf(controls);
+  return (
+    clearOf([...controls, ...panels, ...messages]) ??
+    clearOf([...controls, ...panels]) ??
+    clearOf(controls)
+  );
 }
 
 /** The part of `element` that is seen: in a low window the board scrolls, and its canvas with it. */
@@ -123,7 +133,9 @@ export function useSelectionBarPlace(
         controls: boxesOf([
           ...stage.querySelectorAll(CONTROLS),
           ...messages.filter((message) => !stage.contains(message)),
+          ...(stage.closest('.b-modal') ? [] : document.querySelectorAll(NAVIGATION)),
         ]),
+        panels: boxesOf(stage.parentElement?.querySelectorAll(PANELS) ?? []),
         messages: boxesOf(messages.filter((message) => stage.contains(message))),
       },
       bounds && canvas.current && inWindow(canvas.current.getBoundingClientRect(), view, bounds),

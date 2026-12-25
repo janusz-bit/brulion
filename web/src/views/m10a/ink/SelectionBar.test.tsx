@@ -81,6 +81,20 @@ describe('the bar of a selection', () => {
     expect(bar()).toEqual([150, 68]);
   });
 
+  it("stays clear of a phone's navigation over the view", () => {
+    place('zoom', 112, 100, 576, 260);
+    place('navigation', 150, 420, 500, 50);
+    render(<div className="mobile-pill" data-area="navigation" />);
+    show();
+    expect(bar()).toEqual([150, 268]);
+    // There it has 52 px between the zoom and the navigation, and here too little.
+    cleanup();
+    place('navigation', 150, 400, 500, 50);
+    render(<div className="mobile-pill" data-area="navigation" />);
+    show();
+    expect(bar()).toBeNull();
+  });
+
   it('may cover a message on its own canvas where nothing else is free', () => {
     place('stage', 100, 100, 600, 120);
     place('zoom', 112, 165, 100, 40);

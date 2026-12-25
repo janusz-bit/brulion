@@ -557,15 +557,22 @@ export function getDrawingDraft(draftId: string | null | undefined): DrawingDraf
   return draft && !draft.hidden ? draft : null;
 }
 
+/** Whether the draft is there, hidden or not. */
+export function hasDrawingDraft(draftId: string): boolean {
+  return drawingDrafts.has(draftId);
+}
+
 /**
  * Writes a board's unsaved work, stamped with the time of this change. What was once drawn for a
- * note whose secret was open stays a secret, also after "Insert into note" is unticked.
+ * note whose secret was open stays a secret, also after "Insert into note" is unticked; a hidden one
+ * stays hidden.
  */
 export function putDrawingDraft(draft: Omit<DrawingDraft, 'changedAtMs'>): void {
   const prev = drawingDrafts.get(draft.draftId);
   drawingDrafts.set(draft.draftId, {
     ...draft,
     secret: draft.secret || Boolean(prev?.secret),
+    ...(prev?.hidden ? { hidden: true } : {}),
     changedAtMs: Date.now(),
   });
 }

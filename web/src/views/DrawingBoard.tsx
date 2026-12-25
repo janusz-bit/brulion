@@ -45,6 +45,7 @@ import {
   sketchDraftId,
   targetAfterSave,
   type DrawingBaselineSnapshot,
+  type DrawingDraft,
 } from '@/shell/sessionDrafts';
 import { useAppStore } from '@/store/appStore';
 import { resolveTokenColorForSvg } from '@/styles/theme';
@@ -74,8 +75,13 @@ import {
   type InkTool,
 } from '@/views/m10a/ink/InkControls';
 import { panToHold, pointUnder, type Point, type View } from '@/views/m10a/ink/canvasView';
-import { useDrawnState } from '@/views/m10a/ink/drawnState';
-import { useGesture } from '@/views/m10a/ink/gesturePointer';
+import {
+  isPressAlone,
+  stepsAfter,
+  useDrawnState,
+  type Transform,
+} from '@/views/m10a/ink/drawnState';
+import { useGesture, useGesturePointer, type GestureEnd } from '@/views/m10a/ink/gesturePointer';
 import type { Box } from '@/views/m10a/ink/selectionBarPlace';
 
 const SKETCH_WIDTH = 960;
@@ -85,6 +91,8 @@ const MAX_ZOOM = 6;
 const DEFAULT_PAPER_SPACING = 24;
 const NO_ELEMENTS: DrawingElementDto[] = [];
 const TEXT_SIZE = 18;
+/** What a pointer that goes less than this draws is a click, not a shape. */
+const LEAST_SHAPE = 2;
 
 /** A sketch as it is saved or, for a new one, begun. Its backing always follows the theme. */
 function sketchBaseline(
@@ -130,6 +138,12 @@ function translateEl(el: DrawingElementDto, dx: number, dy: number): DrawingElem
     points: el.points.map((pt) => ({ ...pt, x: pt.x + dx, y: pt.y + dy })),
     svgPath: undefined,
   };
+}
+
+/** What was drawn, as it goes into the sketch: a click makes a shape of its own size. */
+function finishedStroke(drawn: DrawingElementDto): DrawingElementDto {
+  const isShape = drawn.kind === 'rect' || drawn.kind === 'ellipse';
+  return isShape && isPressAlone(drawn, LEAST_SHAPE) ? { ...drawn, width: 48, height: 32 } : drawn;
 }
 
 /** The sketch board of the Canvas view: each notebook has its sketch. */
@@ -200,11 +214,8 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
   const rectOriginRef = useRef<DrawingPointDto | null>(null);
   // The point of the sketch that the hand holds.
   const heldRef = useRef<Point | null>(null);
-  const moveRef = useRef<{
-    ids: Set<string>;
-    start: DrawingPointDto;
-    snapshot: DrawingElementDto[];
-  } | null>(null);
+  const moveRef = useRef<(Transform & { ids: Set<string>; start: DrawingPointDto }) | null>(null);
+  const gesturePointer = useGesturePointer();
   const seqRef = useRef(left ? lastStrokeNumber(left.history) : 0);
   const svgRef = useRef<SVGSVGElement>(null);
 
@@ -217,13 +228,10 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
       { elements, textDraft: '', paper, paperSpacing, backdrop, darkBacking: dark },
       baseline,
     );
+  const workRef = useRef<Omit<DrawingDraft, 'changedAtMs'> | null>(null);
   // Before paint, so a quit right after a stroke sees it.
   useLayoutEffect(() => {
-    if (!isUnsaved) {
-      deleteDrawingDraft(draftId);
-      return;
-    }
-    putDrawingDraft({
+    const work = {
       draftId,
       vaultPath,
       sketch: true,
@@ -249,7 +257,10 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
       diskPath: savedFile?.path ?? null,
       diskBaseline: baseline,
       diskHash: savedFile?.hash ?? null,
-    });
+    };
+    workRef.current = work;
+    if (isUnsaved) putDrawingDraft(work);
+    else deleteDrawingDraft(draftId);
   }, [
     isUnsaved,
     draftId,
@@ -267,6 +278,28 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
     pan,
     baseline,
   ]);
+
+  // The view is left under the pointer: what that one is at stays in the sketch, as it stands.
+  useLayoutEffect(
+    () => () => {
+      const work = workRef.current;
+      const drawn = draftNow.current;
+      const move = moveRef.current;
+      if (!gesturePointer.drop() || !work) return;
+      const { history: steps, historyIndex: index } = work;
+      let next: DrawingElementDto[][];
+      if (move?.hasMoved) {
+        next = stepsAfter(move, steps, index);
+      } else if (drawn && !isPressAlone(drawn, LEAST_SHAPE)) {
+        const step = [...(steps[index] ?? NO_ELEMENTS), finishedStroke(drawn)];
+        next = [...steps.slice(0, index + 1), step].slice(-100);
+      } else {
+        return;
+      }
+      putDrawingDraft({ ...work, history: next, historyIndex: next.length - 1 });
+    },
+    [draftNow, gesturePointer],
+  );
 
   // How a save ended, also one begun before the view was left and opened again.
   useEffect(
@@ -319,10 +352,12 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
 
   const pushElements = useCallback(
     (next: DrawingElementDto[]) => {
+      // (The elements are the pointer's until it is done with them.)
+      if (gesturePointer.isOn) return;
       setHistory((prev) => [...prev.slice(0, historyIdx + 1), next].slice(-100));
       setHistoryIdx((idx) => Math.min(idx + 1, 99));
     },
-    [historyIdx],
+    [historyIdx, gesturePointer],
   );
 
   // A unit is a pixel as a sketch begins, whatever the size of its canvas; the zoom goes on from there.
@@ -374,31 +409,49 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
     setSelectedIds((prev) => prev.filter((s) => s !== id));
   };
 
+  /** Takes back what the pointer is at. */
+  const abandonGesture = () => {
+    const move = moveRef.current;
+    if (move?.hasMoved) {
+      setHistory((prev) => prev.map((step, i) => (i === historyIdx ? move.snapshot : step)));
+    }
+    moveRef.current = null;
+    setIsMoving(false);
+    heldRef.current = null;
+    setIsPanning(false);
+    rectOriginRef.current = null;
+    setDraft(null);
+    setMarquee(null);
+    setLassoPoints(null);
+  };
+
   const handlePointerDown = (event: ReactPointerEvent<SVGSVGElement>) => {
     if (stylus.stylusOnly && event.pointerType === 'touch') {
       return;
     }
     trackStylus(event);
-    if (tool !== 'eraser' && !gesture.pointer.begin(event)) return;
+    const isHand = tool === 'hand' || event.button === 1;
+    if (tool === 'eraser' && !isHand) return;
+    // (Without what a palm moved, when a pen takes its place.)
+    const onBoard = moveRef.current?.snapshot ?? elements;
+    if (!gesturePointer.begin(event, abandonGesture)) return;
 
-    if (tool === 'hand' || event.button === 1) {
+    if (isHand) {
       setIsPanning(true);
       heldRef.current = pointUnder(canvasBox(), view, event);
       return;
     }
-    if (tool === 'eraser') return;
-
     const pt = toLocalPoint(event);
     if (tool === 'select') {
-      for (let i = elements.length - 1; i >= 0; i -= 1) {
-        const el = elements[i]!;
+      for (let i = onBoard.length - 1; i >= 0; i -= 1) {
+        const el = onBoard[i]!;
         const b = getElementBounds(el);
         if (pt.x >= b.x - 6 && pt.x <= b.x + b.width + 6 && pt.y >= b.y - 6 && pt.y <= b.y + b.height + 6) {
           const isIn = selectedIds.includes(el.id);
           const others = selectedIds.filter((s) => s !== el.id);
           const ids = !event.shiftKey ? [el.id] : isIn ? others : [...others, el.id];
           setSelectedIds(ids);
-          moveRef.current = { ids: new Set(ids), start: pt, snapshot: elements };
+          moveRef.current = { ids: new Set(ids), start: pt, snapshot: onBoard };
           setIsMoving(true);
           return;
         }
@@ -411,8 +464,9 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
     }
 
     if (tool === 'text') {
+      gesturePointer.drop();
       pushElements([
-        ...elements,
+        ...onBoard,
         {
           id: nextStrokeId(),
           kind: 'text',
@@ -482,7 +536,7 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
   };
 
   const handlePointerMove = (event: ReactPointerEvent<SVGSVGElement>) => {
-    if (gesture.pointer.isOther(event) || (stylus.stylusOnly && event.pointerType === 'touch')) return;
+    if (gesturePointer.isOther(event) || (stylus.stylusOnly && event.pointerType === 'touch')) return;
     trackStylus(event);
 
     if (heldRef.current) {
@@ -495,6 +549,8 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
       const pt = toLocalPoint(event);
       const dx = pt.x - start.x;
       const dy = pt.y - start.y;
+      if (!moveRef.current.hasMoved && dx === 0 && dy === 0) return;
+      moveRef.current.hasMoved = true;
       setHistory((prev) => {
         const copy = [...prev];
         copy[historyIdx] = snapshot.map((el) =>
@@ -505,7 +561,7 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
       return;
     }
 
-    if (tool === 'select' && rectOriginRef.current) {
+    if ((lassoNow.current || marqueeNow.current) && rectOriginRef.current) {
       const pt = toLocalPoint(event);
       if (lassoNow.current) {
         setLassoPoints([...lassoNow.current, pt]);
@@ -548,30 +604,27 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
     }
   };
 
-  /** Ends what the pointer is at, as it stands. */
-  const finishGesture = () => {
+  /** Ends what the pointer is at, as it stands. (A press alone draws only when it is a click.) */
+  const finishGesture = (end: GestureEnd) => {
     if (heldRef.current) {
       heldRef.current = null;
       setIsPanning(false);
       return;
     }
     if (moveRef.current) {
-      const snap = moveRef.current.snapshot;
+      const move = moveRef.current;
       moveRef.current = null;
       setIsMoving(false);
-      setHistory((prev) =>
-        [...prev.slice(0, historyIdx), snap, prev[historyIdx] ?? snap].slice(-100),
-      );
+      if (!move.hasMoved) return;
+      setHistory((prev) => stepsAfter(move, prev, historyIdx));
       setHistoryIdx((idx) => Math.min(idx + 1, 99));
       return;
     }
     const drawn = draftNow.current;
     rectOriginRef.current = null;
     if (drawn) {
-      if ((drawn.kind === 'rect' || drawn.kind === 'ellipse') && drawn.width < 2 && drawn.height < 2) {
-        pushElements([...elements, { ...drawn, width: 48, height: 32 }]);
-      } else {
-        pushElements([...elements, drawn]);
+      if (end === 'lifted' || !isPressAlone(drawn, LEAST_SHAPE)) {
+        pushElements([...elements, finishedStroke(drawn)]);
       }
       setDraft(null);
       return;
@@ -604,25 +657,28 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
       setLassoPoints(null);
     }
   };
-  const gesture = useGesture(finishGesture);
+  const gesture = useGesture(gesturePointer, finishGesture);
 
   const handleUndo = useCallback(() => {
+    if (gesturePointer.isOn) return;
     setHistoryIdx((idx) => (idx > 0 ? idx - 1 : idx));
     setSelectedIds([]);
-  }, []);
+  }, [gesturePointer]);
 
   const handleRedo = useCallback(() => {
+    if (gesturePointer.isOn) return;
     setHistoryIdx((idx) => (idx < history.length - 1 ? idx + 1 : idx));
     setSelectedIds([]);
-  }, [history.length]);
+  }, [history.length, gesturePointer]);
 
   const handleClear = useCallback(() => {
+    if (gesturePointer.isOn) return;
     if (elements.length > 0) {
       pushElements([]);
     }
     setDraft(null);
     setSelectedIds([]);
-  }, [elements.length, pushElements]);
+  }, [elements.length, pushElements, gesturePointer]);
 
   const handleSaveToVault = async () => {
     if (saving) return;
@@ -900,11 +956,11 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
             aria-label={t('drawingAriaLabel')}
             onPointerDown={handlePointerDown}
             onPointerMove={handlePointerMove}
-            onPointerUp={gesture.endWith}
+            onPointerUp={gesture.lifted}
             // (A palm, a call, a gesture of the system: the gesture ends as it stands.)
-            onPointerCancel={gesture.endWith}
-            onLostPointerCapture={gesture.endWith}
-            onPointerLeave={gesture.endWith}
+            onPointerCancel={gesture.lost}
+            onLostPointerCapture={gesture.lost}
+            onPointerLeave={gesture.lost}
           >
             <g transform={shown}>
               <InkPaperPatternSvg
