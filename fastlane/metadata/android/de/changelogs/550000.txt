@@ -1,0 +1,15 @@
+Neu in 0.55.0:
+• Unsent text and unsaved work are kept
+• A canvas saves itself
+• Fast typing keeps every key
+• Encrypted journal days
+• Agents on a paired computer answer
+• Scans: the PDF is what you see
+• Strokes land under the pointer
+• Cleanup keeps what is used
+• Extensions react to events
+• Lists stay lists in other programs
+• Pages as habits
+• Less memory on Linux
+
+Vollständige Versionshinweise: https://github.com/janusz-bit/brulion/releases/tag/v0.55.0
