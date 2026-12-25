@@ -602,6 +602,8 @@ pub fn setup<R: Runtime>(app: &AppHandle<R>, language: UiLanguage) {
         // Never stay invisible without a tray to bring the window back.
         if !tray_ok && start_hidden(&args) {
             reveal_main_window(app);
+        } else if start_hidden(&args) {
+            crate::webview_memory::release_background_memory(app, "startup-hidden");
         }
     }
     #[cfg(mobile)]
@@ -887,6 +889,10 @@ pub fn on_window_event<R: Runtime>(window: &tauri::Window<R>, event: &tauri::Win
                     let _ = window.hide();
                     // In the tray the app is in the background: the index cache is written now.
                     crate::index_cache::save_now(window.app_handle());
+                    crate::webview_memory::release_background_memory(
+                        window.app_handle(),
+                        "tray-hide",
+                    );
                 }
                 CloseAction::Quit => request_quit(window.app_handle()),
             }

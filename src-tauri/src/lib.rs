@@ -45,6 +45,7 @@ pub mod media_semantic;
 pub mod notebook_windows;
 pub mod paths;
 pub mod platform_desktop;
+pub mod process_memory;
 pub mod reminders;
 pub mod remote_threads;
 pub mod rpc;
@@ -60,6 +61,7 @@ pub mod tray;
 mod typed_text_macos;
 pub mod watch;
 pub mod webview_capture;
+pub mod webview_memory;
 pub mod webview_privacy;
 pub mod webview_recovery;
 
@@ -935,6 +937,7 @@ fn finish_setup<R: tauri::Runtime>(
     platform_desktop::setup(app);
     after_ready.mark("platform");
     webview_recovery::setup(app);
+    webview_memory::setup(app);
     after_ready.mark("webview-recovery");
     ipc_runtime.start_if_desktop(app.clone(), remote_control);
     after_ready.mark("remote-control");
@@ -1000,6 +1003,13 @@ fn spawn_search_warmup<R: tauri::Runtime>(app: tauri::AppHandle<R>) {
                     started.elapsed().as_secs_f64() * 1000.0
                 ));
             }
+            if let Some(state) = app.try_state::<Mutex<AppBackend>>() {
+                state
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .release_idle_memory();
+            }
+            process_memory::schedule_trim("startup-index");
         });
 }
 
