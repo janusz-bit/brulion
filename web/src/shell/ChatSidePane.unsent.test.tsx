@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { loadLanguage } from '@/i18n';
 import { leaveWindow, useAppStore } from '@/store/appStore';
 import {
+  AI_ANSWER,
   makeThread,
   startDesktopAgents,
   stopDesktopAgents,
@@ -496,6 +497,67 @@ describe('the chat beside the page and Agents, side by side', () => {
     fireEvent.click(screen.getByTestId('chat-pane-close'));
     expect(state().activeThreadId).toBe(HOUSE.id);
     expect(state().chatPaneThreadId).toBeNull();
+  });
+
+  it('a new chat being written stays when an agent takes a message sent before it', async () => {
+    const { accept } = await start([HOUSE]);
+    newChat();
+    type(TYPED);
+    act(() => state().setChatPaneThreadId(null));
+    type(OTHER);
+    await send();
+    newChat();
+    expect(field()).toHaveValue(TYPED);
+    await accept(0, HOUSE.id);
+    expect(field()).toHaveValue(TYPED);
+  });
+
+  it('a new chat found again after another notebook is shown once it is a thread', async () => {
+    const { list, accept } = await start([]);
+    const { vaultPath } = state();
+    type(TYPED);
+    act(() => useAppStore.setState({ vaultPath: '/home/jan/Drugi', chatPaneThreadId: null }));
+    act(() => useAppStore.setState({ vaultPath, chatPaneThreadId: null }));
+    expect(field()).toHaveValue(TYPED);
+    await send();
+    list.unshift(said('nowy', TYPED));
+    await accept(0, 'nowy');
+    expect(log()).toHaveTextContent(TYPED);
+  });
+
+  it('the message of a new chat is back in the field that is shown after a lock', async () => {
+    const { hold, held } = await start([HOUSE], { agents: false, provider: 'anthropic' });
+    hold('ai_send_message_stream');
+    newChat();
+    type(TYPED);
+    await send();
+    await waitFor(() => expect(held.ai_send_message_stream).toHaveLength(1));
+    const { lockStatus } = state();
+    act(() => useAppStore.setState({ lockStatus: { ...lockStatus, locked: true } }));
+    await act(async () => held.ai_send_message_stream![0]!.resolve(AI_ANSWER));
+    await beat();
+    act(() => useAppStore.setState({ lockStatus }));
+    expect(field()).toHaveValue(TYPED);
+  });
+
+  it('a second chat for the built-in AI leaves the first one in Agents', async () => {
+    const { hold, held, tell } = await sideBySide([HOUSE], {
+      agents: false,
+      provider: 'anthropic',
+    });
+    hold('ai_send_message_stream');
+    act(() => state().setActiveProjectFilter('Alfa'));
+    typeInAgents(TYPED);
+    await sendFromAgents();
+    await waitFor(() => expect(held.ai_send_message_stream).toHaveLength(1));
+    typeInAgents(HALF);
+    newChat();
+    type(OTHER);
+    await send();
+    await waitFor(() => expect(held.ai_send_message_stream).toHaveLength(2));
+    await tell(HOUSE.id);
+    expect(state().agentThreads).toHaveLength(3);
+    expect(agents()).toHaveValue(HALF);
   });
 
   it('says where the message goes', async () => {

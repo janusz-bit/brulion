@@ -38,6 +38,7 @@ import {
   showSecretSessionDrafts,
   getDrawingDraft,
   getPromptDraft,
+  updatePromptDraft,
   renameDrawingDraftTarget,
   renamePageDrafts,
   unsavedDrafts,
@@ -587,13 +588,13 @@ function openedThread(
     : {};
 }
 
-/** The list just read, with the thread the built-in AI answers: only here until that is written. */
-function withAnsweredThread(
-  { activeAiStream, agentThreads }: Pick<AppState, 'activeAiStream' | 'agentThreads'>,
-  listed: AgentThread[],
-): AgentThread[] {
-  const answered = agentThreads.find((th) => th.id === activeAiStream?.threadId);
-  return answered && !listed.some((th) => th.id === answered.id) ? [answered, ...listed] : listed;
+/** The threads the built-in AI answers: a new one is only here until its answer is written. */
+const answeredThreadIds = new Set<string>();
+
+/** The list just read, with those of them that it does not know yet. */
+function withAnsweredThreads(shown: AgentThread[], listed: AgentThread[]): AgentThread[] {
+  const isListed = (id: string) => listed.some((th) => th.id === id);
+  return [...shown.filter(({ id }) => answeredThreadIds.has(id) && !isListed(id)), ...listed];
 }
 
 function workingThreadsCount(threads: readonly AgentThread[]): number {
@@ -4963,7 +4964,7 @@ export const useAppStore = create<AppState>((set, get) => ({
               .then((list) => {
                 if (!ticket.take()) return;
                 set({
-                  agentThreads: withAnsweredThread(get(), list.threads),
+                  agentThreads: withAnsweredThreads(get().agentThreads, list.threads),
                   agentDevices: list.devices,
                   waitingAgentsCount: list.waitingCount,
                   runningAgentsCount: list.runningCount,
@@ -7850,6 +7851,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           workingThreads = [createdThread, ...existingThreads];
         }
 
+        answeredThreadIds.add(targetThreadId);
         set({
           ...openedThread(openedAtSend, targetThreadId),
           agentThreads: workingThreads,
@@ -8195,6 +8197,8 @@ export const useAppStore = create<AppState>((set, get) => ({
             throw new Error(translate(get().language, 'agentsLockedBeforeSaved'));
           }
           // Keep in-memory thread if vault isn't writable
+        } finally {
+          answeredThreadIds.delete(targetThreadId);
         }
         return;
       }
@@ -8219,7 +8223,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (list && ticket.take()) {
       set({
         ...openedThread(openedAtSend, res.thread.id),
-        agentThreads: withAnsweredThread(get(), list.threads),
+        agentThreads: withAnsweredThreads(get().agentThreads, list.threads),
         agentDevices: list.devices,
         waitingAgentsCount: list.waitingCount,
         runningAgentsCount: list.runningCount,
@@ -8641,7 +8645,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   answerAiQuestion: async (threadId, messageId, answer) => {
-    const { client } = get();
+    const { client, vaultPath: notebook, agentThreads } = get();
+    const name = agentThreads.find((th) => th.id === threadId)?.title ?? '';
     set((state) => ({
       agentThreads: state.agentThreads.map((th) =>
         th.id !== threadId
@@ -8682,6 +8687,11 @@ export const useAppStore = create<AppState>((set, get) => ({
         openedAtSend: null,
       });
     } catch (err) {
+      // (The question takes one answer: what did not go waits in the composer of its thread.)
+      updatePromptDraft({ of: 'thread', vaultPath: notebook, threadId }, (now) => ({
+        text: [now.text, answer.displayLabel].filter((text) => text.trim()).join('\n\n'),
+        name: now.name || name,
+      }));
       get().pushToast({
         id: `agents-send-err-${Date.now()}`,
         message: err instanceof Error ? err.message : String(err),

@@ -348,6 +348,13 @@ describe('a task being written in the dialog of “/delegate”', () => {
     expect(unsavedDrafts()).toEqual([]);
   });
 
+  it('written into the dialog of the button is asked about by the name of its thread', async () => {
+    await start([GARDEN], { installed: [CLAUDE] });
+    fireEvent.click(screen.getByTestId('agents-delegate-btn'));
+    fireEvent.change(task(), { target: { value: WHOLE } });
+    expect(unsavedDrafts()).toMatchObject([{ name: 'Ogród' }]);
+  });
+
   it('goes into the composer of its thread when the view is left', async () => {
     await openDialog();
     cleanup();
@@ -483,6 +490,10 @@ describe('the built-in AI in a notebook that is left while it answers', () => {
     expect(state().toasts.map(({ message }) => message)).toContain(
       'The notebook it belongs to is not open now',
     );
+    // The question takes one answer: it waits in the composer.
+    expect(unsavedDrafts()).toMatchObject([
+      { threadId: GARDEN.id, name: 'Ogród', work: [{ text: 'Żółty' }] },
+    ]);
   });
 });
 

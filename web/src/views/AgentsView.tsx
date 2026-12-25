@@ -6279,7 +6279,10 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
           open
           onClose={closeDelegate}
           onPrompt={(text) => {
-            if (delegatePlaceRef.current) updatePromptDraft(delegatePlaceRef.current, () => ({ text }));
+            const { title: name } = delegateModal.parent;
+            if (delegatePlaceRef.current) {
+              updatePromptDraft(delegatePlaceRef.current, () => ({ text, name }));
+            }
           }}
           parentThread={delegateModal.parent}
           fromMessageId={delegateModal.fromMessageId}

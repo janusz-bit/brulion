@@ -214,6 +214,8 @@ export function ChatSidePane({ compact = false }: { compact?: boolean }) {
     // under what is open beside it.
     const isBusy = currentThread?.state === 'working' || currentThread?.state === 'waiting';
     const { project, mode } = currentThread ?? { project: contextLabel, mode: 'notes' as const };
+    if (!currentThread) setPaneThreadId(chat);
+    let made: string | null = null;
     await sendPrompt({
       place,
       text: draft,
@@ -232,12 +234,17 @@ export function ChatSidePane({ compact = false }: { compact?: boolean }) {
             sent.onThread?.(id);
             // A new chat is that thread now, unless the pane shows another by then.
             const { chatPaneThreadId: now, chatSidePaneOpen } = useAppStore.getState();
-            if (now !== chat) return;
+            if (currentThread || now !== chat) return;
+            made = id;
             if (chatSidePaneOpen) setPaneThreadId(id);
             else leavePaneThread(id);
           },
         }),
     });
+    // (A thread that was not saved is gone, and its message is in the new chat again.)
+    const { agentThreads, chatPaneThreadId } = useAppStore.getState();
+    const isMadeGone = made !== null && !agentThreads.some((th) => th.id === made);
+    if (isMadeGone && chatPaneThreadId === made && isPromptInUse(place)) setPaneThreadId(chat);
   };
 
   const handleKeyDown = (e: KeyboardEvent) => {
@@ -407,7 +414,7 @@ export function ChatSidePane({ compact = false }: { compact?: boolean }) {
                     {t('aiChatPaneOpenSettings')}
                   </Button>
                 </>
-              ) : (
+              ) : currentThread ? null : (
                 <p>{t('aiChatPaneEmpty')}</p>
               )}
             </div>
