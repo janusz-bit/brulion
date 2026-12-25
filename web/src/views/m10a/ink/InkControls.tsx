@@ -37,6 +37,7 @@ import type { AttachmentItem, DrawingElementDto, DrawingPointDto } from '@/rpc';
 import '@/styles/views/InkControls.css';
 import { coverOf, type View } from './canvasView';
 import { useSelectionBarPlace, type Box } from './selectionBarPlace';
+import { penWidth } from './sheetInk';
 
 export type InkTool =
   | 'select'
@@ -102,6 +103,11 @@ export function dashArrayFor(dash: InkDash | undefined, strokeWidth: number): st
   return undefined;
 }
 
+/** How hard the pointer presses, from 0 to 1; a half when it cannot tell, or is not asked (`isUsed`). */
+export function pressureOf({ pressure }: { pressure?: number }, isUsed: boolean): number {
+  return isUsed && pressure && Number.isFinite(pressure) && pressure > 0 ? pressure : 0.5;
+}
+
 /**
  * Computes a calligraphic variable-width closed outline SVG path when stylus pressure varies
  * across points, falling back to a crisp centerline polyline when pressure is uniform.
@@ -121,7 +127,7 @@ export function buildPressureStrokePath(
   }
   const hasPressureVariation =
     usePressure &&
-    points.some((pt) => pt.pressure !== undefined && Math.abs((pt.pressure ?? 0.5) - 0.5) > 0.04);
+    points.some((pt) => pt.pressure !== undefined && Math.abs((pt.pressure ?? 0.5) - 0.5) > 0.01);
   if (!hasPressureVariation || points.length < 3) {
     const d = points
       .map((pt, idx) => `${idx === 0 ? 'M' : 'L'} ${pt.x.toFixed(1)} ${pt.y.toFixed(1)}`)
@@ -140,8 +146,7 @@ export function buildPressureStrokePath(
     const len = Math.hypot(dx, dy) || 1;
     const nx = -dy / len;
     const ny = dx / len;
-    const pressure = Math.min(1, Math.max(0.15, p.pressure ?? 0.5));
-    const halfW = Math.max(0.6, (baseWidth * (0.35 + pressure * 1.15)) / 2);
+    const halfW = penWidth(baseWidth, p.pressure ?? 0.5) / 2;
     left.push({ x: p.x + nx * halfW, y: p.y + ny * halfW });
     right.push({ x: p.x - nx * halfW, y: p.y - ny * halfW });
   }
@@ -453,13 +458,33 @@ export function DrawingStylePanel({
   openMobile = false,
 }: {
   style: InkStyle;
-  onStyleChange: (patch: Partial<InkStyle>) => void;
+  /** `goesOn`: the slider is still held, so this is one choice with the change before. */
+  onStyleChange: (patch: Partial<InkStyle>, goesOn?: boolean) => void;
   stylus: InkStylusState;
   onStylusChange: (patch: Partial<InkStylusState>) => void;
   collapsed: boolean;
   openMobile?: boolean;
 }) {
   const { t } = useI18n();
+  // A slider that is held says each value it passes.
+  const held = useRef<'no' | 'pressed' | 'moved'>('no');
+  const slide = (patch: Partial<InkStyle>) => {
+    onStyleChange(patch, held.current === 'moved');
+    if (held.current === 'pressed') held.current = 'moved';
+  };
+  const letGo = () => {
+    held.current = 'no';
+  };
+  const slider = {
+    className: 'm10a-slider',
+    onPointerDown: () => {
+      held.current = 'pressed';
+    },
+    onPointerUp: letGo,
+    onPointerCancel: letGo,
+    onKeyDown: letGo,
+    onBlur: letGo,
+  };
 
   const colorName = (id: string) => {
     switch (id) {
@@ -557,10 +582,10 @@ export function DrawingStylePanel({
             max={24}
             step={1}
             value={style.strokeWidth}
-            className="m10a-slider"
+            {...slider}
             aria-label={t('drawingStrokeWidth')}
             data-testid="drawing-width-slider"
-            onChange={(e) => onStyleChange({ strokeWidth: Number(e.target.value) })}
+            onChange={(e) => slide({ strokeWidth: Number(e.target.value) })}
           />
           <span className="m10a-value">{style.strokeWidth}px</span>
         </div>
@@ -598,10 +623,10 @@ export function DrawingStylePanel({
                 max={100}
                 step={5}
                 value={opacityPct}
-                className="m10a-slider"
+                {...slider}
                 aria-label={t('drawingOpacityLabel')}
                 data-testid="drawing-opacity-slider"
-                onChange={(e) => onStyleChange({ opacity: Number(e.target.value) / 100 })}
+                onChange={(e) => slide({ opacity: Number(e.target.value) / 100 })}
               />
               <span className="m10a-value">{opacityPct}%</span>
             </div>

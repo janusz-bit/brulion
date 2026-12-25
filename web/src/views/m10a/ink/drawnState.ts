@@ -20,7 +20,10 @@ export function useDrawnState<T>(
 
 /** Whether `drawn` is a press alone: its pointer did not go `least` units anywhere. */
 export function isPressAlone(drawn: DrawingElementDto, least: number): boolean {
-  if (drawn.kind === 'freedraw') return drawn.points.length < 2;
+  if (drawn.kind === 'freedraw') {
+    const { x, y } = drawn.points[0] ?? drawn;
+    return drawn.points.every((at) => Math.hypot(at.x - x, at.y - y) < least);
+  }
   return Math.abs(drawn.width) < least && Math.abs(drawn.height) < least;
 }
 

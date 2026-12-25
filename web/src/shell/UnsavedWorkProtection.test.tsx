@@ -2075,8 +2075,9 @@ describe('Drawing drafts — one map in the session', () => {
         fireEvent.click(screen.getByTestId('drawing-insert-checkbox'));
       }
       const canvas = screen.getByTestId('drawing-svg-canvas');
-      fireEvent.pointerDown(canvas, { clientX: 200, clientY: 200, pointerId: 1 });
-      fireEvent.pointerMove(canvas, { clientX: 260, clientY: 240, pointerId: 1 });
+      // (jsdom's pointer events have no place.)
+      fireEvent(canvas, new MouseEvent('pointerdown', { bubbles: true, clientX: 200, clientY: 200 }));
+      fireEvent(canvas, new MouseEvent('pointermove', { bubbles: true, clientX: 260, clientY: 240 }));
       expect(boardElementIds().size).toBe(before + 1);
     };
     const kept = () => unsavedDrafts().filter(({ kind }) => kind === 'drawing');
@@ -2114,8 +2115,9 @@ describe('Drawing drafts — one map in the session', () => {
     render(<MountedBoard />);
     await openBoardFor(SECRET);
     const canvas = screen.getByTestId('drawing-svg-canvas');
-    fireEvent.pointerDown(canvas, { clientX: 200, clientY: 200, pointerId: 1 });
-    fireEvent.pointerMove(canvas, { clientX: 260, clientY: 240, pointerId: 1 });
+    // (jsdom's pointer events have no place.)
+    fireEvent(canvas, new MouseEvent('pointerdown', { bubbles: true, clientX: 200, clientY: 200 }));
+    fireEvent(canvas, new MouseEvent('pointermove', { bubbles: true, clientX: 260, clientY: 240 }));
     await openFileBoard();
     expect(listDrawingDrafts('/vault-1').map(({ secret }) => secret)).toEqual([true]);
   });

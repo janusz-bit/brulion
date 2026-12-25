@@ -17,6 +17,7 @@ import {
   pdfRenderPage,
   type AttachmentItem,
   type DrawingElementDto,
+  type DrawingElementKind,
   type DrawingPointDto,
 } from '@/rpc';
 import { draftSave } from '@/shell/draftFlush';
@@ -48,7 +49,6 @@ import {
 } from '@/shell/sessionDrafts';
 import { keepGestureInDraft, type BoardWork } from '@/shell/gestureDraft';
 import { useAppStore } from '@/store/appStore';
-import { resolveTokenColorForSvg } from '@/styles/theme';
 import {
   buildPressureStrokePath,
   combinedBounds,
@@ -66,6 +66,7 @@ import {
   InkToolDock,
   InkZoomPill,
   pointInPolygon,
+  pressureOf,
   type InkBackdrop,
   type InkDash,
   type InkPaper,
@@ -83,6 +84,7 @@ import {
 } from '@/views/m10a/ink/drawnState';
 import { useGesture, useGesturePointer, type GestureEnd } from '@/views/m10a/ink/gesturePointer';
 import type { Box } from '@/views/m10a/ink/selectionBarPlace';
+import { inkOf, LINE_HEIGHT, seenOn, textLines } from '@/views/m10a/ink/sheetInk';
 
 const SKETCH_WIDTH = 960;
 const SKETCH_HEIGHT = 560;
@@ -292,6 +294,14 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
     [draftNow, gesturePointer],
   );
 
+  // Cleared while the sketch before was on its way into its file.
+  const isNextRef = useRef(false);
+  const beginNext = useCallback(() => {
+    setSavedFile(null);
+    setBaseline(sketchBaseline([], 'blank', DEFAULT_PAPER_SPACING, null));
+    setTarget(({ format }) => ({ format, filePath: sketchPath(format, '', null) }));
+  }, []);
+
   // How a save ended, also one begun before the view was left and opened again.
   useEffect(
     () =>
@@ -302,12 +312,17 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
           return true;
         }
         const { saved } = end;
+        if (isNextRef.current) {
+          isNextRef.current = false;
+          beginNext();
+          return true;
+        }
         setTarget((prev) => targetAfterSave(prev, saved));
         setSavedFile({ path: saved.diskPath, hash: saved.diskHash });
         setBaseline(saved.baseline);
         return true;
       }),
-    [draftId],
+    [draftId, beginNext],
   );
 
   useEffect(() => {
@@ -357,10 +372,7 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
 
   const canvasBox = (): Box => svgRef.current!.getBoundingClientRect();
   const toLocalPoint = (event: ReactPointerEvent): DrawingPointDto => {
-    const pressure =
-      typeof event.pressure === 'number' && Number.isFinite(event.pressure) && event.pressure > 0
-        ? event.pressure
-        : 0.5;
+    const pressure = pressureOf(event, stylus.pressureEnabled && tool !== 'highlighter');
     return { ...pointUnder(canvasBox(), view, event), pressure };
   };
 
@@ -374,25 +386,17 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
     }
   };
 
-  const handleStyleChange = (patch: Partial<InkStyle>) => {
+  const replaceCurrentElements = (next: DrawingElementDto[]) =>
+    setHistory((prev) => prev.map((step, i) => (i === historyIdx ? next : step)));
+
+  const handleStyleChange = (patch: Partial<InkStyle>, goesOn = false) => {
     setStyle((prev) => ({ ...prev, ...patch }));
-    if (selectedIds.length > 0) {
-      const idSet = new Set(selectedIds);
-      pushElements(
-        elements.map((el) =>
-          idSet.has(el.id)
-            ? {
-                ...el,
-                ...(patch.strokeColor !== undefined ? { strokeColor: patch.strokeColor } : {}),
-                ...(patch.fillColor !== undefined ? { fillColor: patch.fillColor ?? 'none' } : {}),
-                ...(patch.strokeWidth !== undefined ? { strokeWidth: patch.strokeWidth } : {}),
-                ...(patch.dash !== undefined ? { strokeDash: patch.dash } : {}),
-                ...(patch.opacity !== undefined ? { opacity: patch.opacity } : {}),
-              }
-            : el,
-        ),
-      );
-    }
+    if (selectedIds.length === 0 || gesturePointer.isOn) return;
+    const next = elements.map((el) =>
+      selectedIds.includes(el.id) ? { ...el, ...inkOf(patch, el, dark) } : el,
+    );
+    if (goesOn) replaceCurrentElements(next);
+    else pushElements(next);
   };
 
   const handleErase = (id: string) => {
@@ -403,9 +407,7 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
   /** Takes back what the pointer is at. */
   const abandonGesture = () => {
     const move = moveRef.current;
-    if (move?.hasMoved) {
-      setHistory((prev) => prev.map((step, i) => (i === historyIdx ? move.snapshot : step)));
-    }
+    if (move?.hasMoved) replaceCurrentElements(move.snapshot);
     moveRef.current = null;
     setIsMoving(false);
     heldRef.current = null;
@@ -454,7 +456,15 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
       return;
     }
 
+    const { strokeColor, strokeWidth, dash, opacity, fillColor } = style;
+    const ink = (kind: DrawingElementKind) => ({
+      strokeColor,
+      strokeWidth,
+      ...inkOf({ strokeColor, strokeWidth, opacity }, { kind }, dark),
+    });
+
     if (tool === 'text') {
+      const height = TEXT_SIZE * LINE_HEIGHT;
       gesturePointer.drop();
       pushElements([
         ...onBoard,
@@ -462,14 +472,13 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
           id: nextStrokeId(),
           kind: 'text',
           x: pt.x,
-          y: pt.y,
+          // (The pointer is at the middle of the line.)
+          y: pt.y - height / 2,
           width: 100,
-          height: 20,
+          height,
           fontSize: TEXT_SIZE,
           points: [],
-          strokeColor: style.strokeColor,
-          strokeWidth: style.strokeWidth,
-          opacity: style.opacity,
+          ...ink('text'),
           text: t('drawingDefaultText'),
         },
       ]);
@@ -486,10 +495,15 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
         width: 0,
         height: 0,
         points: [pt],
-        strokeColor: style.strokeColor,
-        strokeWidth: isHl ? Math.max(12, style.strokeWidth) : style.strokeWidth,
-        strokeDash: isHl ? 'solid' : style.dash,
-        opacity: isHl ? 0.4 : style.opacity,
+        strokeColor,
+        strokeWidth,
+        ...inkOf(
+          isHl
+            ? { strokeColor, strokeWidth: Math.max(12, strokeWidth), dash: 'solid', opacity: 0.4 }
+            : { strokeColor, strokeWidth, dash, opacity },
+          { kind: 'freedraw', highlighter: isHl },
+          dark,
+        ),
         highlighter: isHl,
       });
     } else if (tool === 'rect' || tool === 'ellipse') {
@@ -502,11 +516,9 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
         width: 0,
         height: 0,
         points: [],
-        strokeColor: style.strokeColor,
-        fillColor: style.fillColor ?? undefined,
-        strokeWidth: style.strokeWidth,
-        strokeDash: style.dash,
-        opacity: style.opacity,
+        ...ink(tool),
+        ...(fillColor ? inkOf({ fillColor }, { kind: tool }, dark) : {}),
+        strokeDash: dash,
       });
     } else if (tool === 'line' || tool === 'arrow') {
       rectOriginRef.current = pt;
@@ -518,16 +530,15 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
         width: 0,
         height: 0,
         points: [pt, pt],
-        strokeColor: style.strokeColor,
-        strokeWidth: style.strokeWidth,
-        strokeDash: style.dash,
-        opacity: style.opacity,
+        ...ink(tool),
+        strokeDash: dash,
       });
     }
   };
 
   const handlePointerMove = (event: ReactPointerEvent<SVGSVGElement>) => {
     if (gesturePointer.isOther(event) || (stylus.stylusOnly && event.pointerType === 'touch')) return;
+    gesturePointer.moved(event);
     trackStylus(event);
 
     if (heldRef.current) {
@@ -648,7 +659,7 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
       setLassoPoints(null);
     }
   };
-  const gesture = useGesture(gesturePointer, finishGesture);
+  const gesture = useGesture(gesturePointer, finishGesture, abandonGesture);
 
   const handleUndo = useCallback(() => {
     if (gesturePointer.isOn) return;
@@ -667,9 +678,12 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
     if (elements.length > 0) {
       pushElements([]);
     }
+    // The next sketch is another one: it does not go over the file of this one.
+    isNextRef.current = saving;
+    if (savedFile) beginNext();
     setDraft(null);
     setSelectedIds([]);
-  }, [elements.length, pushElements, gesturePointer]);
+  }, [elements.length, pushElements, gesturePointer, saving, savedFile, beginNext]);
 
   const handleSaveToVault = async () => {
     if (saving) return;
@@ -678,8 +692,6 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
     try {
       const portable = elements.map((el) => ({
         ...el,
-        strokeColor: resolveTokenColorForSvg(el.strokeColor),
-        ...(el.fillColor ? { fillColor: resolveTokenColorForSvg(el.fillColor) } : {}),
         opacity: toProtocolOpacity(el.opacity),
       }));
       const res = await saveDrawing({
@@ -722,7 +734,8 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
     return elements.filter((el) => s.has(el.id));
   }, [elements, selectedIds]);
 
-  const renderElement = (el: DrawingElementDto) => {
+  const renderElement = (held: DrawingElementDto) => {
+    const el = seenOn(held, dark);
     const isEraser = tool === 'eraser';
     const dashArray = dashArrayFor(el.strokeDash as InkDash | undefined, el.strokeWidth);
     const opacity = el.opacity ?? (el.highlighter ? 0.4 : 1);
@@ -742,7 +755,7 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
       const { d, filled } = buildPressureStrokePath(
         el.points,
         el.strokeWidth,
-        stylus.pressureEnabled && !el.highlighter,
+        !el.highlighter,
       );
       if (filled) {
         return <path key={el.id} {...common} d={d} fill={el.strokeColor} stroke="none" />;
@@ -829,17 +842,20 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
         </g>
       );
     }
+    const size = el.fontSize ?? TEXT_SIZE;
     return (
       <text
         key={el.id}
         {...common}
-        x={el.x}
-        y={el.y}
         fill={el.strokeColor}
-        fontSize={el.fontSize ?? TEXT_SIZE}
+        fontSize={size}
         fontFamily="var(--brulion-font-ui)"
       >
-        {el.text ?? ''}
+        {textLines(el, size).map(([line, y]) => (
+          <tspan key={y} x={el.x} y={y}>
+            {line}
+          </tspan>
+        ))}
       </text>
     );
   };
@@ -948,8 +964,8 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
             onPointerDown={handlePointerDown}
             onPointerMove={handlePointerMove}
             onPointerUp={gesture.lifted}
-            // (A palm, a call, a gesture of the system: the gesture ends as it stands.)
-            onPointerCancel={gesture.lost}
+            // (A palm, a call, a gesture of the system.)
+            onPointerCancel={gesture.cancelled}
             onLostPointerCapture={gesture.lost}
             onPointerLeave={gesture.lost}
           >

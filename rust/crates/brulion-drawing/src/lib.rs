@@ -100,6 +100,7 @@ pub mod model;
 mod number;
 pub mod palette;
 pub mod stroke;
+pub mod svgcost;
 pub mod svgwrite;
 pub mod xml;
 

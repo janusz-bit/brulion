@@ -190,6 +190,112 @@ describe.each(BOARDS)('A gesture on the %s', (which) => {
     expect(drawn()[0]).toHaveAttribute('x', '100');
   });
 
+  it.each(['pen', 'touch'] as const)('is of the %s that comes while a thumb only rests', async (type) => {
+    await open(which);
+    const thumb: Pointer = { id: 5, type: 'touch' };
+    const finger: Pointer = { id: 6, type };
+    const beside = (gesture: () => void) => {
+      pointer('pointerdown', [700, 400], thumb);
+      pointer('pointermove', [701, 401], thumb);
+      gesture();
+      pointer('pointermove', [702, 401], thumb);
+      pointer('pointerup', [702, 401], thumb);
+    };
+    tool('rect');
+    beside(() => drag([10, 10], [60, 40], finger));
+    tool('freedraw');
+    beside(() => drag([10, 90], [60, 120], finger));
+    expect(drawn().map((el) => el.getAttribute('width') ?? el.getAttribute('d'))).toEqual([
+      '50',
+      'M 10.0 90.0 L 60.0 120.0',
+    ]);
+    tool('select');
+    beside(() => drag([20, 20], [30, 20], finger));
+    expect(drawn()[0]).toHaveAttribute('x', '20');
+    tool('hand');
+    const before = place();
+    beside(() => drag([10, 10], [30, 10], finger));
+    expect(place()).not.toBe(before);
+  });
+
+  it('is of the first finger once that one has drawn', async () => {
+    await open(which);
+    tool('rect');
+    pointer('pointerdown', [100, 100], PALM);
+    pointer('pointermove', [140, 130], PALM);
+    drag([300, 300], [380, 380], { id: 6, type: 'touch' });
+    // (Also back where it began: it does not rest any more.)
+    pointer('pointermove', [100, 100], PALM);
+    drag([300, 300], [380, 380], { id: 6, type: 'touch' });
+    pointer('pointermove', [150, 130], PALM);
+    pointer('pointerup', [150, 130], PALM);
+    expect(drawn().map((el) => el.getAttribute('width'))).toEqual(['50']);
+  });
+
+  it.each([1, 30])('gives back what a palm did over %i px, when the system takes it back', async (far) => {
+    await open(which);
+    tool('rect');
+    drag([100, 100], [180, 140]);
+    const palm = () => {
+      pointer('pointerdown', [110, 110], PALM);
+      pointer('pointermove', [110 + far, 110], PALM);
+      pointer('pointercancel', [110 + far, 110], PALM);
+      pointer('lostpointercapture', [110 + far, 110], PALM);
+    };
+    tool('freedraw');
+    palm();
+    drag([10, 10], [60, 40], PEN);
+    tool('select');
+    palm();
+    const shapes = drawn();
+    expect(shapes).toHaveLength(2);
+    expect(shapes[0]).toHaveAttribute('x', '100');
+    expect(shapes[1]).toHaveAttribute('d', 'M 10.0 10.0 L 60.0 40.0');
+    // A pen or a mouse that is taken away leaves what it drew.
+    tool('rect');
+    pointer('pointerdown', [300, 300], PEN);
+    pointer('pointermove', [350, 350], PEN);
+    pointer('pointercancel', [350, 350], PEN);
+    expect(drawn()).toHaveLength(3);
+  });
+
+  it('leaves a dot where a pen taps', async () => {
+    await open(which);
+    pointer('pointerdown', [50, 50], PEN);
+    pointer('pointermove', [51, 50], PEN);
+    pointer('pointerup', [51, 50], PEN);
+    pointer('pointerdown', [70, 50], PEN);
+    pointer('pointerup', [70, 50], PEN);
+    expect(drawn()).toHaveLength(2);
+  });
+
+  it('with a slider is one step, and each key and each new hold another', async () => {
+    await open(which);
+    tool('rect');
+    drag([100, 100], [180, 140]);
+    tool('select');
+    drag([110, 110], [110, 110]);
+    if (which === 'sketch') fireEvent.click(screen.getByTestId('drawing-style-panel-toggle'));
+    const slider = screen.getByTestId('drawing-opacity-slider');
+    const to = (...values: number[]) =>
+      values.forEach((value) => fireEvent.change(slider, { target: { value: String(value) } }));
+    const hold = (...values: number[]) => {
+      fireEvent.pointerDown(slider);
+      to(...values);
+      fireEvent.pointerUp(slider);
+    };
+    const shown = () => drawn()[0]!.getAttribute('opacity');
+    hold(95, 90, 80, 50);
+    hold(45, 40);
+    to(35);
+    to(30);
+    expect(shown()).toBe('0.3');
+    for (const step of ['0.35', '0.4', '0.5', '1']) {
+      fireEvent.click(undo());
+      expect(shown()).toBe(step);
+    }
+  });
+
   it('leaves nothing of a press that the system took back', async () => {
     await open(which);
     for (const name of ['rect', 'line', 'freedraw']) {

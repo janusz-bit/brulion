@@ -45,10 +45,15 @@ async function settle() {
   });
 }
 
-async function open(elements: DrawingElementDto[], pictures?: Record<string, string>) {
+async function open(
+  elements: DrawingElementDto[],
+  pictures?: Record<string, string>,
+  more: Partial<DrawingSceneDto> = {},
+) {
   scene = {
     ...drawingFile({ path: FILE, width: 800, height: 480, darkBacking: false, elements }),
     ...(pictures ? { pictures } : {}),
+    ...more,
   };
   render(<Board />);
   act(() => useAppStore.getState().openDrawingBoard({ path: FILE }));
@@ -278,6 +283,116 @@ describe('What the drawing board draws', () => {
       { ...image, opacity: 100 },
       { ...element('romb', 'diamond'), opacity: 100 },
     ]);
+  });
+});
+
+describe('A drawing made on a slide', () => {
+  it('keeps the slide when it is cleared, at the bottom, and in its own colours', async () => {
+    const slide = { fileId: 'f1', x: 0, y: 0, width: 800, height: 480, locked: true };
+    await open([
+      element('slajd', 'image', slide),
+      element('a', 'rect', { x: 100, y: 100 }),
+      element('b', 'rect', { x: 300, y: 300 }),
+    ]);
+    const ids = () =>
+      [...screen.getByTestId('drawing-svg-canvas').querySelectorAll('[data-element-id]')].map((el) =>
+        el.getAttribute('data-element-id'),
+      );
+    // As the picture in a note: a dark sheet has no slide.
+    fireEvent.click(screen.getByTestId('drawing-dark-backing-toggle'));
+    expect(shown('a')).toHaveAttribute('stroke', '#1971c2');
+    fireEvent.click(screen.getByTestId('drawing-tool-select'));
+    for (const order of ['back', 'backward']) {
+      pointer('pointerdown', [310, 310]);
+      pointer('pointerup', [310, 310]);
+      fireEvent.click(screen.getByTestId(`drawing-order-${order}`));
+      expect(ids(), order).toEqual(['slajd', 'b', 'a']);
+    }
+    fireEvent.click(screen.getByTestId('drawing-clear-btn'));
+    expect(ids()).toEqual(['slajd']);
+    expect(screen.getByTestId('drawing-clear-btn')).toBeDisabled();
+  });
+});
+
+describe('A backdrop', () => {
+  it('is a file of the notebook: an address is never asked for', async () => {
+    vi.stubGlobal('__TAURI_INTERNALS__', { convertFileSrc: (path: string) => `asset://${path}` });
+    const backdrop = () => screen.getByTestId('drawing-svg-canvas').querySelector('image');
+    const show = async (backdropPath: string) => {
+      await open([], undefined, { backdropPath });
+      const href = backdrop()?.getAttribute('href');
+      cleanup();
+      act(() => useAppStore.getState().closeDrawingBoard());
+      return href;
+    };
+    expect(await show('assets/mapa.png')).toContain('mapa.png');
+    for (const address of ['https://example.org/a.png', '//example.org/a.png', 'data:image/png;base64,AA']) {
+      expect(await show(address), address).toBeUndefined();
+    }
+    vi.unstubAllGlobals();
+  });
+});
+
+describe('Text and lines', () => {
+  it('has its text in its box, line under line', async () => {
+    await open([element('t', 'text', { text: 'Żółw\nna łące', fontSize: 20 })]);
+    const lines = [...shown('t')!.querySelectorAll('tspan')];
+    expect(lines.map((line) => line.textContent)).toEqual(['Żółw', 'na łące']);
+    expect(lines.map((line) => Number(line.getAttribute('y')))).toEqual([219.5, 244.5]);
+  });
+
+  it('goes through every bend of a line, and has the head of an arrow at its end', async () => {
+    const points = [
+      { x: 100, y: 200 },
+      { x: 150, y: 100 },
+      { x: 200, y: 100 },
+    ];
+    const closed = [...points, points[0]!];
+    await open([
+      element('l', 'line', { points: closed, fillColor: '#ffec99' }),
+      element('s', 'arrow', { points }),
+    ]);
+    const line = shown('l')!.querySelector('polyline')!;
+    expect(line).toHaveAttribute('points', '100,200 150,100 200,100 100,200');
+    expect(line).toHaveAttribute('fill', '#ffec99');
+    expect(shown('s')!.querySelector('polyline')).toHaveAttribute('fill', 'none');
+    // (Level, as its last part.)
+    expect(shown('s')!.querySelector('polygon')!.getAttribute('points')).toMatch(
+      /^200\.0,100\.0 189\.6,106\.0 189\.6,94\.0$/,
+    );
+  });
+});
+
+describe('The ink of a file', () => {
+  const colours = { strokeColor: '#1e1e1e', fillColor: '#ffffff' };
+
+  it('is seen on a dark sheet as in the picture, and goes back as it was', async () => {
+    await open([element('a', 'rect', colours), element('b', 'rect', { x: 300, y: 300 })]);
+    expect(shown('a')).toHaveAttribute('stroke', '#1e1e1e');
+    fireEvent.click(screen.getByTestId('drawing-dark-backing-toggle'));
+    expect(shown('a')).toHaveAttribute('stroke', '#d3d3d3');
+    expect(shown('a')).toHaveAttribute('fill', '#121212');
+    fireEvent.click(screen.getByTestId('drawing-save-btn'));
+    await settle();
+    expect(saved[0]!.elements[0]).toMatchObject(colours);
+  });
+
+  it('has the outline of the file, moved with the stroke, until it is as thick no more', async () => {
+    const points = [
+      { x: 100, y: 200 },
+      { x: 180, y: 240 },
+    ];
+    const svgPath = 'M100,200 Q180,240 100.5,-3.25 Z';
+    await open([element('p', 'freedraw', { points, svgPath, strokeWidth: 0.5 })]);
+    expect(shown('p')).toHaveAttribute('d', svgPath);
+    fireEvent.click(screen.getByTestId('drawing-tool-select'));
+    pointer('pointerdown', [110, 210]);
+    pointer('pointermove', [120, 205]);
+    pointer('pointerup', [120, 205]);
+    expect(shown('p')).toHaveAttribute('d', 'M110,195 Q190,235 110.5,-8.25 Z');
+    fireEvent.click(screen.getByTestId('drawing-width-8'));
+    expect(shown('p')).toHaveAttribute('d', 'M 110.0 195.0 L 190.0 235.0');
+    expect(Number(shown('p')!.getAttribute('stroke-width'))).toBeCloseTo(8, 1);
   });
 });
 

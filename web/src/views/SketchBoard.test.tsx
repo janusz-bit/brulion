@@ -95,6 +95,8 @@ afterEach(() => {
 
 describe('what a sketch saves', () => {
   it('is as opaque as it was drawn: a pen, a shape, a highlighter, one made fainter', async () => {
+    // (A dark sheet shows a highlighter stronger than it is: `sheetInk.ts`.)
+    useAppStore.setState({ dark: false });
     render(<DrawingBoard />);
     drag('freedraw', [10, 10], [60, 40]);
     drag('rect', [80, 10], [140, 60]);
@@ -236,6 +238,43 @@ describe('a sketch that is not saved', () => {
     expect(useAppStore.getState().toasts.at(-1)?.message).toContain('No space left on device');
     leave();
     expect(asked()).toEqual([['sketch', HOME, null]]);
+  });
+});
+
+describe('a sketch after "Clear"', () => {
+  it('is another one: it does not go over the file of the one before', async () => {
+    render(<DrawingBoard />);
+    drag('rect', [80, 10], [140, 60]);
+    const first = name();
+    await click('drawing-sketch-save-btn');
+    // (Saved again it goes into its own file.)
+    drag('rect', [80, 90], [140, 120]);
+    await click('drawing-sketch-save-btn');
+    expect(sent[1]).toMatchObject({ path: first, expectedHash: expect.any(String) });
+    fireEvent.click(screen.getByText('Clear'));
+    expect(name()).not.toBe(first);
+    drag('ellipse', [80, 10], [140, 60]);
+    await click('drawing-sketch-save-btn');
+    expect(sent[2]).toMatchObject({ path: name(), onlyNew: true });
+    expect(sent[2]).not.toHaveProperty('expectedHash');
+
+    // Also when it was cleared while the one before was on its way into its file.
+    let answer = () => {};
+    heldSave = new Promise((resolve) => {
+      answer = resolve;
+    });
+    const second = name();
+    drag('line', [10, 120], [140, 150]);
+    await click('drawing-sketch-save-btn');
+    fireEvent.click(screen.getByText('Clear'));
+    drag('line', [10, 20], [140, 50]);
+    answer();
+    heldSave = null;
+    await settle();
+    expect(name()).not.toBe(second);
+    await click('drawing-sketch-save-btn');
+    expect(sent.at(-1)).toMatchObject({ onlyNew: true });
+    expect(sent.at(-1)!.path).not.toBe(second);
   });
 });
 

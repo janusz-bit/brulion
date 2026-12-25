@@ -573,6 +573,121 @@ fn the_pictures_of_a_drawing_are_read_with_its_scene() {
     }
 }
 
+/// An SVG of 1.7 KB with nested `<use>` is a million shapes: the window stood still with it.
+#[test]
+fn an_svg_that_repeats_itself_without_end_is_left_out_of_the_pictures() {
+    let svg_url = |body: &str| {
+        let svg = format!("<svg xmlns=\"http://www.w3.org/2000/svg\">{body}</svg>");
+        let data = brulion_drawing::base64::encode(svg.as_bytes());
+        (
+            svg.into_bytes(),
+            format!("data:image/svg+xml;base64,{data}"),
+        )
+    };
+    let mut bomb = String::from("<defs><path id=\"p0\" d=\"M0 0h9\"/>");
+    for level in 1..=6 {
+        let uses = format!("<use href=\"#p{}\"/>", level - 1).repeat(10);
+        bomb += &format!("<g id=\"p{level}\">{uses}</g>");
+    }
+    bomb += "</defs><use href=\"#p6\"/>";
+    let (bomb, bomb_url) = svg_url(&bomb);
+    assert!(bomb.len() < 2000);
+    let (plain, plain_url) = svg_url("<path id=\"p\" d=\"M0 0h9\"/><use href=\"#p\"/>");
+    let image = |id: &str| {
+        json!({
+            "id": id, "type": "image", "fileId": id,
+            "x": 1, "y": 2, "width": 30, "height": 40, "version": 1,
+        })
+    };
+    let entry = |url: &str| json!({ "mimeType": "image/svg+xml", "dataURL": url });
+    let elements = json!([image("bomba"), image("zwykly")]);
+    let own = json!({
+        "type": "excalidraw", "version": 2, "appState": {}, "elements": elements,
+        "files": { "bomba": entry(&bomb_url), "zwykly": entry(&plain_url) },
+    });
+    let two = json!({
+        "type": "excalidraw", "version": 2, "appState": {}, "files": {}, "elements": elements,
+    });
+    let linked = format!(
+        "---\n\nexcalidraw-plugin: parsed\n\n---\n\n# Excalidraw Data\n\n## Embedded Files\n\
+         bomba: [[bomba.svg]]\nzwykly: [[zwykly.svg]]\n\n%%\n## Drawing\n```json\n{two}\n```\n%%"
+    );
+    let own = own.to_string();
+    for (path, bytes) in [
+        ("Szkice/Łąka.excalidraw", own.as_bytes()),
+        ("Szkice/Łąka.excalidraw.md", linked.as_bytes()),
+    ] {
+        let (_, mut shell) = shell_with(&[
+            (path, bytes),
+            ("Szkice/bomba.svg", &bomb),
+            ("Szkice/zwykly.svg", &plain),
+        ]);
+        let scene = shell
+            .handle_rpc("drawing.read", json!({ "path": path }))
+            .expect(path);
+        assert_eq!(
+            scene["elements"].as_array().map(Vec::len),
+            Some(2),
+            "{path}"
+        );
+        assert_eq!(scene["pictures"], json!({ "zwykly": plain_url }), "{path}");
+    }
+}
+
+/// The picture a note shows drew a pen's stroke up to eight times as thick as the board: Excalidraw
+/// counts the width of one otherwise, and makes up a pressure for one that has none.
+#[test]
+fn a_stroke_without_pressure_is_as_thick_everywhere_as_its_width_says() {
+    // Fast at first, then slowly.
+    let xs = (0..10).map(|i| f64::from(i) * 40.0);
+    let xs = xs.chain((0..60).map(|i| 400.0 + f64::from(i) * 2.0));
+    let points: Vec<_> = xs
+        .map(|x| json!({ "x": x, "y": 50.0, "pressure": 0.5 }))
+        .collect();
+    let (fs, mut shell) = shell_with(&[]);
+    // (Three pixels on the board: `PEN` in `sheetInk.ts`.)
+    let width = 0.499;
+    let path = "assets/Pismo żółwia.svg";
+    let scene = json!({
+        "path": path, "width": 800.0, "height": 480.0, "darkBacking": false,
+        "elements": [{
+            "id": "a", "kind": "freedraw", "x": 0.0, "y": 50.0, "width": 518.0, "height": 0.0,
+            "points": points, "strokeColor": "#112233", "strokeWidth": width, "opacity": 100,
+        }],
+    });
+    save(&mut shell, &scene).expect("saved");
+    let element = &drawing(&fs, path).drawing.strokes[0];
+    assert_eq!((element.width, element.simulate_pressure), (width, false));
+    let read = shell
+        .handle_rpc("drawing.read", json!({ "path": path }))
+        .expect("read");
+    let outline = read["elements"][0]["svgPath"].as_str().expect("an outline");
+    assert!(text(&fs, path).contains("<path d=\"M"));
+    let ys: Vec<f64> = outline
+        .split([' ', 'M', 'Q', 'L'])
+        .filter_map(|pair| pair.split_once(',')?.1.parse().ok())
+        .collect();
+    let top = ys.iter().copied().fold(f64::MAX, f64::min);
+    let bottom = ys.iter().copied().fold(f64::MIN, f64::max);
+    assert!((bottom - top - 3.0).abs() < 0.05, "{top}..{bottom}");
+    // The edges are where they should be all along, not only at the thickest place.
+    let inside = ys.iter().filter(|y| (*y - 50.0).abs() < 1.4).count();
+    assert!(inside < ys.len() / 2, "{inside} of {}", ys.len());
+
+    // A pressure the board does not say is Excalidraw's to make up, as before.
+    let mut bare = scene.clone();
+    bare["path"] = json!("assets/Bez nacisku.svg");
+    for point in bare["elements"][0]["points"]
+        .as_array_mut()
+        .expect("points")
+    {
+        point.as_object_mut().expect("a point").remove("pressure");
+    }
+    save(&mut shell, &bare).expect("saved");
+    let element = &drawing(&fs, "assets/Bez nacisku.svg").drawing.strokes[0];
+    assert!(element.simulate_pressure);
+}
+
 /// A drawing with one picture shown thousands of times took minutes to read, and as many copies of it.
 #[test]
 fn a_picture_shown_many_times_is_read_once() {

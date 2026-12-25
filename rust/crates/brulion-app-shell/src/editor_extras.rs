@@ -28,6 +28,7 @@ use brulion_drawing::model::{
 };
 use brulion_drawing::palette::FALLBACK_INK;
 use brulion_drawing::stroke::{StrokePoint, outline_options, outline_to_svg_path, stroke_outline};
+use brulion_drawing::svgcost::is_drawn_in_time;
 use brulion_drawing::svgwrite::{picture_rect, safe_color, safe_data_url};
 use brulion_extensions::appapi::ThemeLayer;
 use brulion_extensions::themepage::{
@@ -1689,14 +1690,15 @@ fn drawing_to_scene_dto(path: String, drawing: &Drawing, hash: String) -> Drawin
 }
 
 /// The pictures of the drawing's elements that can be shown, by `file_id`. (Nothing but a picture's
-/// data: an address in a note's drawing would be asked for as soon as it is looked at.)
+/// data: an address in a note's drawing would be asked for as soon as it is looked at. And no SVG of
+/// a few lines that is millions of shapes: the window would stand still with it.)
 fn pictures_shown(drawing: &Drawing) -> BTreeMap<String, String> {
     // Each once: thousands of elements can show one large picture.
     let shown: HashSet<&str> = drawing.strokes.iter().map(|s| s.file_id.as_str()).collect();
     shown
         .into_iter()
         .map(|id| (id.to_owned(), safe_data_url(&drawing.files, id)))
-        .filter(|(_, url)| !url.is_empty())
+        .filter(|(_, url)| !url.is_empty() && is_drawn_in_time(url))
         .collect()
 }
 
@@ -2279,10 +2281,15 @@ fn element_of(dto: &DrawingElementDto) -> Element {
             .map(str::to_string)
             .collect()
     };
+    // A pen's stroke is drawn about six times as thick as its width says (`outline_options`).
+    let thinnest = match dto.kind {
+        DrawingElementKind::Freedraw => 0.05,
+        _ => 0.5,
+    };
     let mut el = Element {
         color: safe_color(&dto.stroke_color, FALLBACK_INK),
         fill,
-        width: exact(finite_or(dto.stroke_width, 2.0).clamp(0.5, 48.0)),
+        width: exact(finite_or(dto.stroke_width, 2.0).clamp(thinnest, 48.0)),
         opacity: dto.opacity.unwrap_or(100).clamp(5, 100),
         stroke_style: match dto.stroke_dash.as_deref() {
             Some("dashed") => StrokeStyle::Dashed,
@@ -2305,10 +2312,8 @@ fn element_of(dto: &DrawingElementDto) -> Element {
             if dto.highlighter.unwrap_or(false) {
                 el.tool = Tool::Highlighter;
             }
-            el.simulate_pressure = !dto
-                .points
-                .iter()
-                .any(|p| p.pressure.is_some_and(|v| (v - 0.5).abs() > 0.01));
+            // Excalidraw makes up the pressure of a stroke that has none, and draws it thick and thin.
+            el.simulate_pressure = dto.points.iter().all(|p| p.pressure.is_none());
             el.points = dto
                 .points
                 .iter()

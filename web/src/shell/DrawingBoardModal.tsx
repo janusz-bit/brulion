@@ -31,12 +31,12 @@ import {
   pdfRenderPage,
   type AttachmentItem,
   type DrawingElementDto,
+  type DrawingElementKind,
   type DrawingPointDto,
   type DrawingSceneDto,
 } from '@/rpc';
 import { diagLogEvent } from '@/rpc/nativeBridge';
 import { moveDrawingBoard, noteIsSecret, secretIsOpen, useAppStore } from '@/store/appStore';
-import { resolveTokenColorForSvg } from '@/styles/theme';
 import { findVaultAttachment, joinVaultPath, resolveNoteAssetUrl } from './assetUrls';
 import { draftSave } from './draftFlush';
 import { draftPageTitle, fileNameOf } from './draftNames';
@@ -98,6 +98,7 @@ import {
   InkZoomPill,
   isOnSheet,
   pointInPolygon,
+  pressureOf,
   turnedBounds,
   type InkBackdrop,
   type InkDash,
@@ -116,6 +117,14 @@ import {
 } from '@/views/m10a/ink/drawnState';
 import { useGesture, useGesturePointer, type GestureEnd } from '@/views/m10a/ink/gesturePointer';
 import type { Box } from '@/views/m10a/ink/selectionBarPlace';
+import {
+  inkOf,
+  isDarkSheet,
+  LINE_HEIGHT,
+  movedOutline,
+  seenOn,
+  textLines,
+} from '@/views/m10a/ink/sheetInk';
 
 type HandleDir = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w';
 
@@ -273,13 +282,23 @@ function resolveLineEndpoints(el: DrawingElementDto): {
   };
 }
 
+/** The points a line or an arrow goes through. */
+function wayOf(el: DrawingElementDto): Point[] {
+  if (el.points.length >= 2) return el.points;
+  const { x1, y1, x2, y2 } = resolveLineEndpoints(el);
+  return [
+    { x: x1, y: y1 },
+    { x: x2, y: y2 },
+  ];
+}
+
 function translateElement(el: DrawingElementDto, dx: number, dy: number): DrawingElementDto {
   return {
     ...el,
     x: el.x + dx,
     y: el.y + dy,
     points: el.points.map((pt) => ({ ...pt, x: pt.x + dx, y: pt.y + dy })),
-    svgPath: undefined,
+    svgPath: el.svgPath && movedOutline(el.svgPath, dx, dy),
   };
 }
 
@@ -415,7 +434,6 @@ function renderDrawingElement(
   index: number,
   pictures: Record<string, string>,
   isEraser: boolean,
-  usePressure: boolean,
   onErase: (id: string) => void,
 ) {
   const b = getElementBounds(el);
@@ -444,25 +462,16 @@ function renderDrawingElement(
 
   switch (el.kind) {
     case 'freedraw': {
-      if (el.svgPath && el.svgPath.trim().length > 0 && el.points.length === 0) {
+      // The outline as the file, and the picture in a note, has it.
+      if (el.svgPath && !dashArray) {
         return (
-          <path
-            key={elKey}
-            {...commonProps}
-            d={el.svgPath}
-            fill="none"
-            stroke={el.strokeColor}
-            strokeWidth={el.strokeWidth}
-            strokeDasharray={dashArray}
-            strokeLinecap={el.highlighter ? 'butt' : 'round'}
-            strokeLinejoin="round"
-          />
+          <path key={elKey} {...commonProps} d={el.svgPath} fill={el.strokeColor} stroke="none" />
         );
       }
       const { d, filled } = buildPressureStrokePath(
         el.points,
         el.strokeWidth,
-        usePressure && !el.highlighter,
+        !el.highlighter,
       );
       if (filled) {
         return <path key={elKey} {...commonProps} d={d} fill={el.strokeColor} stroke="none" />;
@@ -539,53 +548,56 @@ function renderDrawingElement(
         />
       );
     }
-    case 'line': {
-      const { x1, y1, x2, y2 } = resolveLineEndpoints(el);
-      return (
-        <line
-          key={elKey}
-          {...commonProps}
-          x1={x1}
-          y1={y1}
-          x2={x2}
-          y2={y2}
-          stroke={el.strokeColor}
-          strokeWidth={el.strokeWidth}
-          strokeDasharray={dashArray}
-          strokeLinecap="round"
-        />
-      );
-    }
+    case 'line':
     case 'arrow': {
-      const { x1, y1, x2, y2 } = resolveLineEndpoints(el);
+      const way = wayOf(el);
+      const first = way[0]!;
+      const last = way.at(-1)!;
+      // One that comes back to where it began is a shape, and can be filled.
+      const isClosed = way.length > 2 && first.x === last.x && first.y === last.y;
+      const line = {
+        fill: (isClosed && el.fillColor) || 'none',
+        stroke: el.strokeColor,
+        strokeWidth: el.strokeWidth,
+        strokeDasharray: dashArray,
+        strokeLinecap: 'round' as const,
+        strokeLinejoin: 'round' as const,
+      };
+      const shape =
+        way.length === 2 ? (
+          <line x1={first.x} y1={first.y} x2={last.x} y2={last.y} {...line} />
+        ) : (
+          <polyline points={way.map(({ x, y }) => `${x},${y}`).join(' ')} {...line} />
+        );
+      const before = way.at(-2)!;
       return (
         <g key={elKey} {...commonProps}>
-          <line
-            x1={x1}
-            y1={y1}
-            x2={x2}
-            y2={y2}
-            stroke={el.strokeColor}
-            strokeWidth={el.strokeWidth}
-            strokeDasharray={dashArray}
-            strokeLinecap="round"
-          />
-          <polygon points={buildArrowHeadPoints(x1, y1, x2, y2)} fill={el.strokeColor} />
+          {shape}
+          {el.kind === 'arrow' ? (
+            <polygon
+              points={buildArrowHeadPoints(before.x, before.y, last.x, last.y)}
+              fill={el.strokeColor}
+            />
+          ) : null}
         </g>
       );
     }
     case 'text': {
+      const size = el.fontSize ?? Math.max(14, Math.min(28, el.height || 18));
       return (
         <text
           key={elKey}
           {...commonProps}
-          x={el.x}
-          y={el.y}
           fill={el.strokeColor}
-          fontSize={el.fontSize ?? Math.max(14, Math.min(28, el.height || 18))}
+          fontSize={size}
           fontFamily="var(--brulion-font-ui)"
+          xmlSpace="preserve"
         >
-          {el.text ?? ''}
+          {textLines(el, size).map(([line, y]) => (
+            <tspan key={y} x={el.x} y={y}>
+              {line}
+            </tspan>
+          ))}
         </text>
       );
     }
@@ -1132,6 +1144,8 @@ export function DrawingBoardModal() {
   useEffect(() => {
     if (!backdrop || backdrop.kind !== 'image' || backdrop.url) return;
     const path = backdrop.path;
+    // (Whoever wrote the drawing would learn from an address when it is looked at.)
+    if (/^[a-z][a-z\d+.-]+:|^[\\/]{2}/i.test(path)) return;
     const hit = findVaultAttachment(path, attachments);
     const url = hit
       ? resolveNoteAssetUrl(hit.path, vaultPath, attachments)
@@ -1166,15 +1180,13 @@ export function DrawingBoardModal() {
   }, [backdrop?.path, backdrop?.page, backdrop?.kind]);
 
   const view: Box = { ...pan, width: width / zoom, height: height / zoom };
+  const sheetIsDark = isDarkSheet(darkBacking, elements);
   const viewBoxStr = viewBoxOf(view);
   const sheet = coverOf(view);
 
   const canvasBox = (): Box => svgRef.current!.getBoundingClientRect();
   const toCanvasPoint = (e: ReactPointerEvent): DrawingPointDto => {
-    const pressure =
-      typeof e.pressure === 'number' && Number.isFinite(e.pressure) && e.pressure > 0
-        ? e.pressure
-        : 0.5;
+    const pressure = pressureOf(e, stylus.pressureEnabled && tool !== 'highlighter');
     return { ...pointUnder(canvasBox(), view, e), pressure };
   };
 
@@ -1188,27 +1200,14 @@ export function DrawingBoardModal() {
     }
   };
 
-  const handleStyleChange = (patch: Partial<InkStyle>) => {
+  const handleStyleChange = (patch: Partial<InkStyle>, goesOn = false) => {
     setStyle((prev) => ({ ...prev, ...patch }));
-    if (selectedIds.length > 0) {
-      const idSet = new Set(selectedIds);
-      pushElements(
-        elements.map((el) =>
-          idSet.has(el.id)
-            ? {
-                ...el,
-                ...(patch.strokeColor !== undefined ? { strokeColor: patch.strokeColor } : {}),
-                ...(patch.fillColor !== undefined
-                  ? { fillColor: patch.fillColor ?? 'none' }
-                  : {}),
-                ...(patch.strokeWidth !== undefined ? { strokeWidth: patch.strokeWidth } : {}),
-                ...(patch.dash !== undefined ? { strokeDash: patch.dash } : {}),
-                ...(patch.opacity !== undefined ? { opacity: patch.opacity } : {}),
-              }
-            : el,
-        ),
-      );
-    }
+    if (selectedIds.length === 0 || gesturePointer.isOn) return;
+    const next = elements.map((el) =>
+      selectedIds.includes(el.id) ? { ...el, ...inkOf(patch, el, dark) } : el,
+    );
+    if (goesOn) replaceCurrentElements(next);
+    else pushElements(next);
   };
 
   const handleEraseElement = (id: string) => {
@@ -1371,9 +1370,17 @@ export function DrawingBoardModal() {
     }
 
     const id = `el-${Date.now()}-${Math.floor(Math.random() * 10000)}`;
+    const { strokeColor, strokeWidth, dash, opacity, fillColor } = style;
+    const ink = (kind: DrawingElementKind) => ({
+      strokeColor,
+      strokeWidth,
+      ...inkOf({ strokeColor, strokeWidth, opacity }, { kind }, dark),
+    });
 
     if (tool === 'text') {
       const label = textDraft.trim() || t('drawingDefaultText');
+      const fontSize = 20;
+      const height = fontSize * LINE_HEIGHT;
       gesturePointer.drop();
       pushElements([
         ...onBoard,
@@ -1381,14 +1388,13 @@ export function DrawingBoardModal() {
           id,
           kind: 'text',
           x: pt.x,
-          y: pt.y,
+          // (The pointer is at the middle of the line.)
+          y: pt.y - height / 2,
           width: Math.max(60, label.length * 10),
-          height: 20,
-          fontSize: 20,
+          height,
+          fontSize,
           points: [],
-          strokeColor: style.strokeColor,
-          strokeWidth: style.strokeWidth,
-          opacity: style.opacity,
+          ...ink('text'),
           text: label,
         },
       ]);
@@ -1408,10 +1414,15 @@ export function DrawingBoardModal() {
         width: 0,
         height: 0,
         points: [pt],
-        strokeColor: style.strokeColor,
-        strokeWidth: isHl ? Math.max(12, style.strokeWidth) : style.strokeWidth,
-        strokeDash: isHl ? 'solid' : style.dash,
-        opacity: isHl ? 0.4 : style.opacity,
+        strokeColor,
+        strokeWidth,
+        ...inkOf(
+          isHl
+            ? { strokeColor, strokeWidth: Math.max(12, strokeWidth), dash: 'solid', opacity: 0.4 }
+            : { strokeColor, strokeWidth, dash, opacity },
+          { kind: 'freedraw', highlighter: isHl },
+          dark,
+        ),
         highlighter: isHl,
       });
     } else if (tool === 'rect' || tool === 'ellipse') {
@@ -1423,11 +1434,9 @@ export function DrawingBoardModal() {
         width: 2,
         height: 2,
         points: [],
-        strokeColor: style.strokeColor,
-        fillColor: style.fillColor ?? undefined,
-        strokeWidth: style.strokeWidth,
-        strokeDash: style.dash,
-        opacity: style.opacity,
+        ...ink(tool),
+        ...(fillColor ? inkOf({ fillColor }, { kind: tool }, dark) : {}),
+        strokeDash: dash,
       });
     } else if (tool === 'line' || tool === 'arrow') {
       setDraftElement({
@@ -1438,16 +1447,15 @@ export function DrawingBoardModal() {
         width: 0,
         height: 0,
         points: [pt, pt],
-        strokeColor: style.strokeColor,
-        strokeWidth: style.strokeWidth,
-        strokeDash: style.dash,
-        opacity: style.opacity,
+        ...ink(tool),
+        strokeDash: dash,
       });
     }
   };
 
   const handlePointerMove = (e: ReactPointerEvent<SVGSVGElement>) => {
     if (gesturePointer.isOther(e) || (stylus.stylusOnly && e.pointerType === 'touch')) return;
+    gesturePointer.moved(e);
     trackStylus(e);
 
     if (heldRef.current) {
@@ -1608,10 +1616,17 @@ export function DrawingBoardModal() {
     arrivedRef.current?.();
     arrivedRef.current = null;
   };
-  const gesture = useGesture(gesturePointer, (end) => {
-    finishGesture(end);
-    showArrived();
-  });
+  const gesture = useGesture(
+    gesturePointer,
+    (end) => {
+      finishGesture(end);
+      showArrived();
+    },
+    () => {
+      abandonGesture();
+      showArrived();
+    },
+  );
 
   const handleStageWheel = (e: ReactWheelEvent<HTMLDivElement>) => {
     if (e.ctrlKey || e.metaKey) {
@@ -1662,6 +1677,9 @@ export function DrawingBoardModal() {
     if (selectedIds.length === 0) return;
     const idSet = new Set(selectedIds);
     const list = [...elements];
+    // What is locked at the bottom (a slide) stays under everything.
+    const above = list.findIndex((e) => !e.locked);
+    const bottom = above < 0 ? list.length : above;
     if (op === 'front') {
       const rest = list.filter((e) => !idSet.has(e.id));
       const picked = list.filter((e) => idSet.has(e.id));
@@ -1669,7 +1687,7 @@ export function DrawingBoardModal() {
     } else if (op === 'back') {
       const rest = list.filter((e) => !idSet.has(e.id));
       const picked = list.filter((e) => idSet.has(e.id));
-      pushElements([...picked, ...rest]);
+      pushElements([...rest.slice(0, bottom), ...picked, ...rest.slice(bottom)]);
     } else if (op === 'forward') {
       for (let i = list.length - 2; i >= 0; i -= 1) {
         if (idSet.has(list[i]!.id) && !idSet.has(list[i + 1]!.id)) {
@@ -1680,7 +1698,7 @@ export function DrawingBoardModal() {
       }
       pushElements(list);
     } else {
-      for (let i = 1; i < list.length; i += 1) {
+      for (let i = bottom + 1; i < list.length; i += 1) {
         if (idSet.has(list[i]!.id) && !idSet.has(list[i - 1]!.id)) {
           const tmp = list[i]!;
           list[i] = list[i - 1]!;
@@ -1733,9 +1751,11 @@ export function DrawingBoardModal() {
     }
   };
 
+  // (What is locked, the slide a drawing was made on, stays.)
+  const canClear = elements.some((el) => !el.locked);
   const handleClear = () => {
-    if (elements.length > 0 && !gesturePointer.isOn) {
-      pushElements([]);
+    if (canClear && !gesturePointer.isOn) {
+      pushElements(elements.filter((el) => el.locked));
       setSelectedIds([]);
     }
   };
@@ -1792,8 +1812,6 @@ export function DrawingBoardModal() {
     try {
       const portableElements = elements.map((el) => ({
         ...el,
-        strokeColor: resolveTokenColorForSvg(el.strokeColor),
-        ...(el.fillColor ? { fillColor: resolveTokenColorForSvg(el.fillColor) } : {}),
         opacity: toProtocolOpacity(el.opacity),
       }));
       const from = diskPath && diskHash ? { path: diskPath, hash: diskHash } : null;
@@ -2143,7 +2161,7 @@ export function DrawingBoardModal() {
               type="button"
               variant="ghost"
               size="sm"
-              disabled={elements.length === 0}
+              disabled={!canClear}
               icon={<Trash2 size={14} />}
               data-testid="drawing-clear-btn"
               onClick={handleClear}
@@ -2231,22 +2249,22 @@ export function DrawingBoardModal() {
             onWheel={handleStageWheel}
           >
             <div
-              className={`drawing-board__canvas-wrap ${darkBacking ? 'drawing-board__canvas-wrap--dark' : 'drawing-board__canvas-wrap--light'}`.trim()}
+              className={`drawing-board__canvas-wrap ${sheetIsDark ? 'drawing-board__canvas-wrap--dark' : 'drawing-board__canvas-wrap--light'}`.trim()}
             >
               <svg
                 ref={svgRef}
                 className="drawing-board__svg"
                 data-testid="drawing-svg-canvas"
-                data-dark-backing={darkBacking ? 'true' : 'false'}
+                data-dark-backing={sheetIsDark ? 'true' : 'false'}
                 viewBox={viewBoxStr}
                 onPointerDown={handlePointerDown}
                 onPointerMove={handlePointerMove}
                 onPointerUp={gesture.lifted}
-                // (A palm, a call, a gesture of the system: the gesture ends as it stands.)
-                onPointerCancel={gesture.lost}
+                // (A palm, a call, a gesture of the system.)
+                onPointerCancel={gesture.cancelled}
                 onLostPointerCapture={gesture.lost}
               >
-                {darkBacking ? (
+                {sheetIsDark ? (
                   <rect
                     {...sheet}
                     fill="var(--brulion-preview-dark-bg)"
@@ -2277,21 +2295,19 @@ export function DrawingBoardModal() {
                 ) : null}
                 {elements.map((el, idx) =>
                   renderDrawingElement(
-                    el,
+                    seenOn(el, sheetIsDark),
                     idx,
                     pictures,
                     tool === 'eraser',
-                    stylus.pressureEnabled,
                     handleEraseElement,
                   ),
                 )}
                 {draftElement
                   ? renderDrawingElement(
-                      draftElement,
+                      seenOn(draftElement, sheetIsDark),
                       elements.length,
                       pictures,
                       false,
-                      stylus.pressureEnabled,
                       () => {},
                     )
                   : null}

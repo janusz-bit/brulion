@@ -5803,9 +5803,14 @@ pub struct DrawingElementDto {
     pub height: f64,
     #[serde(default)]
     pub points: Vec<DrawingPointDto>,
+    /// As the file has it, in the terms of a light sheet. On a dark one it is shown as Excalidraw's
+    /// dark mode shows it (`brulion_drawing::palette::dark_color`), but for a highlighter's.
     pub stroke_color: String,
+    /// In the terms of a light sheet, as `stroke_color`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fill_color: Option<String>,
+    /// As Excalidraw counts it: a `Freedraw` is drawn about six times as thick as this
+    /// (`brulion_drawing::stroke::outline_options`), all else as thick.
     pub stroke_width: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,

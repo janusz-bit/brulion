@@ -1140,6 +1140,7 @@ export interface DrawingElementDto {
   endArrowhead?: string;
   /** Embedded file identifier for `Image` elements. */
   fileId?: string;
+  /** In the terms of a light sheet, as `stroke_color`. */
   fillColor?: string;
   /** An `Image` mirrored left to right, and upside down. A save keeps what the file says. */
   flipX?: boolean;
@@ -1169,9 +1170,17 @@ export interface DrawingElementDto {
   roundness?: number;
   /** Optional start arrowhead style (`"arrow"`, `"triangle"`, `"bar"`, `"dot"`, etc.) for `Line`/`Arrow`. */
   startArrowhead?: string;
+  /**
+   * As the file has it, in the terms of a light sheet. On a dark one it is shown as Excalidraw's
+   * dark mode shows it (`brulion_drawing::palette::dark_color`), but for a highlighter's.
+   */
   strokeColor: string;
   /** Stroke dash style: `"solid"`, `"dashed"`, or `"dotted"`. */
   strokeDash?: string;
+  /**
+   * As Excalidraw counts it: a `Freedraw` is drawn about six times as thick as this
+   * (`brulion_drawing::stroke::outline_options`), all else as thick.
+   */
   strokeWidth: number;
   svgPath?: string;
   text?: string;
@@ -1186,6 +1195,7 @@ export interface DrawingElementDtoInput {
   endArrowhead?: string;
   /** Embedded file identifier for `Image` elements. */
   fileId?: string;
+  /** In the terms of a light sheet, as `stroke_color`. */
   fillColor?: string;
   /** An `Image` mirrored left to right, and upside down. A save keeps what the file says. */
   flipX?: boolean;
@@ -1215,9 +1225,17 @@ export interface DrawingElementDtoInput {
   roundness?: number;
   /** Optional start arrowhead style (`"arrow"`, `"triangle"`, `"bar"`, `"dot"`, etc.) for `Line`/`Arrow`. */
   startArrowhead?: string;
+  /**
+   * As the file has it, in the terms of a light sheet. On a dark one it is shown as Excalidraw's
+   * dark mode shows it (`brulion_drawing::palette::dark_color`), but for a highlighter's.
+   */
   strokeColor: string;
   /** Stroke dash style: `"solid"`, `"dashed"`, or `"dotted"`. */
   strokeDash?: string;
+  /**
+   * As Excalidraw counts it: a `Freedraw` is drawn about six times as thick as this
+   * (`brulion_drawing::stroke::outline_options`), all else as thick.
+   */
   strokeWidth: number;
   svgPath?: string;
   text?: string;
