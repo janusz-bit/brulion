@@ -109,6 +109,18 @@ next round runs on the new `origin/main` until one finds 0 bugs.
   - **Acceptance criteria:** fenced code inside a list item is shown and written relative to the column of the line that opens it, preserving indentation inside the code block (including tabs spanning `lm.content_col`) across edits and round-trips.
   - **Test plan:** Rust tests in `brulion-markdown` / `brulion-app-editor` covering `10. Kompilacja` with a fenced `make` block indented by 2 columns and a tab spanning `lm.content_col` (failing before fix).
 
+- [ ] **P1: agents — a quit loses what waits for an agent while another notebook is open, or the app is locked** *(proposed by PR #1073, 2026-12-25)*
+  - **Scope:** `write_owed_on_exit` and `owe_the_rest` in `src-tauri/src/remote_threads.rs`, `keep_conversations_on_exit` in `src-tauri/src/acp_agents.rs`, `persist_agent_thread_without` in `rust/crates/brulion-app-shell/src/shell.rs`.
+  - **Problem:** older than #1073, named there under "Known limits". The messages that wait in the line of a thread, the half of an answer that was being written and what the thread is still to be told are in memory alone; a quit writes them only into the notebook that is open and unlocked.
+  - **Acceptance criteria:** after the quit they are in the thread's file of their own notebook, merged with what a sync brought; conflict copies are left alone, and nothing is written in plain text that the notebook keeps encrypted.
+  - **Test plan:** `src-tauri`: a quit with a waiting message and another notebook open, and one behind the lock, then a start and the thread read; `tests/desktop`: the first of them.
+
+- [ ] **P1: Windows — now and then the app ends by itself within seconds of its start** *(seen in CI on three branches, 2026-12-25)*
+  - **Scope:** what runs in `src-tauri/src/` around the first `app.bootstrap` on Windows (`lib.rs`, `notebook_windows.rs`, `tray.rs`, `webview_privacy.rs`, the window's first frame), `.github/workflows/desktop-e2e.yml`; the cause is not known.
+  - **Problem:** the desktop tests on Windows lost the app right after a start in jobs 159732493120 (#1067), 160030726272 (#1068) and 160036483931 (#1064), in three different test files; the branches share nothing there. Twice the exit code is known: 3221225477 (0xC0000005, an access violation), 1.4 and 1.7 s after the start, just after "first app.bootstrap answered". None of the 202 complete Windows jobs from 2026-12-21 to 2026-12-24 00:52 UTC has it, three of the about sixty since then do; in between `src-tauri` changed on `main` only with #1057 (`7299c67ff`: `notebook_windows.rs`, `tray.rs`, `commands.rs`, `lib.rs`), which v0.54.0 has. That is a pointer, not a proof; the runner image is the same (windows-2022, 20261213.394). Each job starts the app over a hundred times, so it is rare, and nobody has reproduced it at will.
+  - **Acceptance criteria:** a dump of the crash says where it is, the cause is named and mended (or the library's fault is reported and worked around), and at least 2,000 starts in a row on Windows end none of them this way.
+  - **Test plan:** `desktop-e2e.yml` on Windows: Windows Error Reporting keeps dumps of `brulion.exe` (`LocalDumps`) and uploads them with the artifact when a test failed; a script, started by hand, that starts and ends the app many times.
+
 - [ ] **P2: a day whose journal page is encrypted gets a second, plain page**
   - **Scope:** `ensure_journal` and `journal_file_for` in `rust/crates/brulion-notebook/src/journals.rs` and their callers (`planning.rs:1114`, `gym.rs:272`, `shell.rs:1759`, `notebookhost.rs:988`, quick capture). After #1040.
   - **Problem:** found in review of #1045, seen in the desktop app: with `journals/2026-12-23.mdenc` in place, a set logged from the sidebar makes `journals/2026-12-23.md` beside it and says that all went well. `ensure_journal` looks for the plain file only, so every writer of the journal does the same, and what the user adds to a day they encrypted stands in plain text.
@@ -128,9 +140,6 @@ next round runs on the new `origin/main` until one finds 0 bugs.
       steppers of "Today" have no guard against a second press while the first is on its way.
     - Agents (#1058): an approval answered from the phone or the command line stays in the thread's
       view until the turn ends: no event tells of it.
-    - Agents (#1057): an agent stopped while another notebook is open leaves its last words out of
-      its thread, with a line in the log only (`keep_ended_acp_session` in `remote_threads.rs`,
-      `AcpMirror::Pending`).
     - Agents (#1057): in a thread of another computer the text field loses the keyboard when the
       first message turns its start into the conversation (`RemoteNewThreadComposer` and
       `RemoteThreadCanvas` in `web/src/views/AgentsView.tsx`; for the threads here `ThreadCanvas`
