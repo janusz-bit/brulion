@@ -5757,6 +5757,8 @@ export const pl = {
     scanSavePdf: 'Zapisz jako PDF',
     scanSaving: 'Zapisuję PDF…',
     scanSavedToast: 'Zapisano {path}',
+    scanDownloadedToast: 'Pobrano {name}',
+    scanBrowserDownloads: 'Przeglądarka pobierze PDF. Nie trafi on do notatnika.',
     scanSaveFailed: 'Nie udało się zapisać PDF: {error}',
     scanEmptyPages: 'Nie ma jeszcze stron. Zrób zdjęcie albo zaimportuj pierwszą.',
     scanDiscardConfirm: 'Odrzucić zeskanowane strony ({count})?',

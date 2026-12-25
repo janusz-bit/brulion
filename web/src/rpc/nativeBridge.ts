@@ -24,7 +24,8 @@ import type {
 } from './protocol';
 import { loadBrowserParity } from './browserClient';
 import { isTauriRuntime, TAURI_EVENT_CHANNEL } from './transports/tauri';
-import { isWasmRuntime } from './transports/wasm';
+import { getGlobalWasmBridge, isWasmRuntime } from './transports/wasm';
+import { bytesToBase64 } from './wasmVaultAssets';
 import {
   getWebNotificationPermission,
   requestWebNotificationPermission,
@@ -11095,8 +11096,20 @@ export interface DocScanCornersDto {
 export interface DocScanProcessedPageDto {
   width: number;
   height: number;
-  pngDataUrl: string;
-  look: string;
+  jpegDataUrl: string;
+}
+
+/** What a person set for a scanned page; what is left out is as the photo is. */
+export interface DocScanPageOptions {
+  /** Shares of the photo: top left, top right, bottom right, bottom left. */
+  corners?: DocScanCornersDto['corners'];
+  look?: 'original' | 'color' | 'document' | 'bw';
+  /** Quarter turns clockwise. */
+  rotationSteps?: number;
+  brightness?: number;
+  contrast?: number;
+  /** The longest side of the result. */
+  maxSide?: number;
 }
 
 export interface PdfTextSpanDto {
@@ -11602,42 +11615,50 @@ export async function codeOpenInIde(params: {
   return invoke<CodeOpenIdeResultDto>('code_open_in_ide', params);
 }
 
-export async function docscanDetectCorners(
-  rgbaBase64: string,
-  width: number,
-  height: number,
-): Promise<DocScanCornersDto> {
-  if (!isTauriRuntime()) {
-    return {
-      detected: false,
-      corners: [
-        { x: 0.08, y: 0.08 },
-        { x: 0.92, y: 0.08 },
-        { x: 0.92, y: 0.92 },
-        { x: 0.08, y: 0.92 },
-      ],
-    };
-  }
-  return invoke<DocScanCornersDto>('docscan_detect_corners', { rgbaBase64, width, height });
+function dataUrlBytes(dataUrl: string): Uint8Array {
+  const binary = atob(dataUrl.slice(dataUrl.indexOf(',') + 1));
+  return Uint8Array.from(binary, (c) => c.charCodeAt(0));
 }
 
-export async function docscanProcessPage(params: {
-  rgbaBase64: string;
-  width: number;
-  height: number;
-  corners?: [NormalizedCornerDto, NormalizedCornerDto, NormalizedCornerDto, NormalizedCornerDto];
-  look?: string;
-  rotationSteps?: number;
-}): Promise<DocScanProcessedPageDto> {
-  if (!isTauriRuntime()) {
-    return {
-      width: params.width,
-      height: params.height,
-      pngDataUrl: '',
-      look: params.look ?? 'color',
-    };
+/** The corners of the page on an upright photo. The browser has the same Rust code for it. */
+export async function docscanDetectCorners(jpegDataUrl: string): Promise<DocScanCornersDto> {
+  if (isTauriRuntime()) {
+    return invoke<DocScanCornersDto>('docscan_detect_corners', { jpegDataUrl });
   }
-  return invoke<DocScanProcessedPageDto>('docscan_process_page', params);
+  const bridge = getGlobalWasmBridge();
+  if (bridge?.scanFindCorners) {
+    return JSON.parse(bridge.scanFindCorners(dataUrlBytes(jpegDataUrl))) as DocScanCornersDto;
+  }
+  return {
+    detected: false,
+    corners: [
+      { x: 0.06, y: 0.06 },
+      { x: 0.94, y: 0.06 },
+      { x: 0.94, y: 0.94 },
+      { x: 0.06, y: 0.94 },
+    ],
+  };
+}
+
+/** A scanned page: straightened, in its look, turned. The thumbnail and the PDF are both made here. */
+export async function docscanProcessPage(
+  jpegDataUrl: string,
+  options: DocScanPageOptions,
+): Promise<{ jpegDataUrl: string }> {
+  if (isTauriRuntime()) {
+    return invoke<DocScanProcessedPageDto>('docscan_process_page', { jpegDataUrl, options });
+  }
+  const bridge = getGlobalWasmBridge();
+  if (!bridge?.scanRenderPage) throw new Error(MEDIA_SEMANTIC_NATIVE_ONLY_MSG);
+  const page = bridge.scanRenderPage(dataUrlBytes(jpegDataUrl), JSON.stringify(options));
+  return { jpegDataUrl: `data:image/jpeg;base64,${bytesToBase64(page)}` };
+}
+
+/** The browser edition's PDF of the scanned pages, for a download. */
+export async function docscanPagesPdf(jpegDataUrls: string[]): Promise<Uint8Array<ArrayBuffer>> {
+  const bridge = getGlobalWasmBridge();
+  if (!bridge?.scanPagesPdf) throw new Error(MEDIA_SEMANTIC_NATIVE_ONLY_MSG);
+  return new Uint8Array(bridge.scanPagesPdf(jpegDataUrls.map(dataUrlBytes)));
 }
 
 export async function docscanSavePagesPdf(params: {

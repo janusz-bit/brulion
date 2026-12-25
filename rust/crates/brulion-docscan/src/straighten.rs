@@ -118,6 +118,15 @@ pub fn evened_out(page: &Gray) -> Gray {
     out
 }
 
+/// The brightest value that is still ink on a page whose light is evened out ([`evened_out`]).
+pub fn ink_threshold(even: &Gray) -> i32 {
+    let mut histogram = [0i32; 256];
+    for &c in &even.pixels {
+        histogram[usize::from(c)] += 1;
+    }
+    otsu_threshold(&histogram).clamp(100, 220)
+}
+
 /// `page` in the look `look`.
 pub fn apply_look(page: &Rgb, look: Look) -> Rgb {
     if look == Look::Original || page.is_null() {
@@ -125,11 +134,7 @@ pub fn apply_look(page: &Rgb, look: Look) -> Rgb {
     }
     let mut even = evened_out(&to_gray(page));
     if look == Look::BlackWhite {
-        let mut histogram = [0i32; 256];
-        for &c in &even.pixels {
-            histogram[usize::from(c)] += 1;
-        }
-        let threshold = otsu_threshold(&histogram).clamp(100, 220);
+        let threshold = ink_threshold(&even);
         for c in &mut even.pixels {
             *c = if i32::from(*c) > threshold { 255 } else { 0 };
         }

@@ -5738,6 +5738,8 @@ export const de: TranslationDict = {
     scanSavePdf: 'Als PDF speichern',
     scanSaving: 'PDF wird gespeichert…',
     scanSavedToast: '{path} gespeichert',
+    scanDownloadedToast: '{name} heruntergeladen',
+    scanBrowserDownloads: 'Der Browser lädt das PDF herunter. Es kommt nicht ins Notizbuch.',
     scanSaveFailed: 'PDF konnte nicht gespeichert werden: {error}',
     scanEmptyPages: 'Noch keine Seiten. Nimm die erste auf oder importiere sie.',
     scanDiscardConfirm: 'Gescannte Seiten ({count}) verwerfen?',

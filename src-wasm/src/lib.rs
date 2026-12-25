@@ -11,6 +11,7 @@
 pub mod bridge;
 pub mod clock;
 pub mod demo;
+pub mod scan;
 
 pub use bridge::{BrowserShell, SNAPSHOT_VERSION, SnapshotEntry, VaultFileEntry, VaultSnapshot};
 pub use clock::BrowserClock;
@@ -226,6 +227,7 @@ mod wasm_api {
     /// - `dispose(): void`
     /// - `exportSnapshot(): string`
     /// - `importSnapshot(snapshotJson: string): void`
+    /// - `scanFindCorners(jpeg)`, `scanRenderPage(jpeg, optionsJson)`, `scanPagesPdf(pages)`
     #[wasm_bindgen]
     pub fn install_global_bridge(shell: WasmAppShell) -> Result<(), JsValue> {
         let shared = Rc::new(RefCell::new(Some(shell)));
@@ -407,6 +409,30 @@ mod wasm_api {
                 Ok(())
             });
 
+        // The scanner's pages need no notebook, so no shell is borrowed.
+        let scan_corners_closure: Closure<dyn Fn(js_sys::Uint8Array) -> Result<String, JsValue>> =
+            Closure::own_assert_unwind_safe(|jpeg: js_sys::Uint8Array| {
+                crate::scan::find_corners_json(&jpeg.to_vec()).map_err(|e| JsValue::from_str(&e))
+            });
+        let scan_page_closure: Closure<
+            dyn Fn(js_sys::Uint8Array, String) -> Result<js_sys::Uint8Array, JsValue>,
+        > = Closure::own_assert_unwind_safe(|jpeg: js_sys::Uint8Array, options: String| {
+            crate::scan::render_page(&jpeg.to_vec(), &options)
+                .map(|page| js_sys::Uint8Array::from(page.as_slice()))
+                .map_err(|e| JsValue::from_str(&e))
+        });
+        let scan_pdf_closure: Closure<
+            dyn Fn(js_sys::Array) -> Result<js_sys::Uint8Array, JsValue>,
+        > = Closure::own_assert_unwind_safe(|pages: js_sys::Array| {
+            let pages: Vec<Vec<u8>> = pages
+                .iter()
+                .map(|page| js_sys::Uint8Array::new(&page).to_vec())
+                .collect();
+            crate::scan::pages_pdf(&pages)
+                .map(|pdf| js_sys::Uint8Array::from(pdf.as_slice()))
+                .map_err(|e| JsValue::from_str(&e))
+        });
+
         let dispose_shell = Rc::clone(&shared);
         let dispose_closure: Closure<dyn Fn()> = Closure::own_assert_unwind_safe(move || {
             if let Ok(mut guard) = dispose_shell.try_borrow_mut()
@@ -475,6 +501,21 @@ mod wasm_api {
             &bridge,
             &JsValue::from_str("reloadVault"),
             &reload_vault_closure.into_js_value(),
+        )?;
+        js_sys::Reflect::set(
+            &bridge,
+            &JsValue::from_str("scanFindCorners"),
+            &scan_corners_closure.into_js_value(),
+        )?;
+        js_sys::Reflect::set(
+            &bridge,
+            &JsValue::from_str("scanRenderPage"),
+            &scan_page_closure.into_js_value(),
+        )?;
+        js_sys::Reflect::set(
+            &bridge,
+            &JsValue::from_str("scanPagesPdf"),
+            &scan_pdf_closure.into_js_value(),
         )?;
         js_sys::Reflect::set(
             &bridge,

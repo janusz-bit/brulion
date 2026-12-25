@@ -27,6 +27,7 @@ import http from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { jpegFrame, jpegsInPdf } from '../desktop/lib/jpeg.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const siteDir = resolve(process.env.BRULION_WASM_SITE || resolve(here, '../../dist-wasm-web/site'));
@@ -5831,13 +5832,19 @@ async function dragCornersOntoSheet(page, turn, label) {
   }
 }
 
-/** Saves the scan and reads the page back: its size and the colour just inside each of its corners. */
-async function savedScanPage(page) {
+/** Saves the scan and gives the pictures the downloaded PDF holds: its pages, as they are. */
+async function savedScanJpegs(page) {
   const [download] = await Promise.all([
     page.waitForEvent('download'),
     page.getByTestId('scan-save-btn').click(),
   ]);
-  const jpeg = readFileSync(await download.path()).toString('base64');
+  expect(download.suggestedFilename()).toMatch(/\.pdf$/);
+  return jpegsInPdf(readFileSync(await download.path()));
+}
+
+/** Reads a page of the PDF back: its size and the colour just inside each of its corners. */
+function scanPageColours(page, jpegBytes) {
+  const jpeg = jpegBytes.toString('base64');
   return page.evaluate(async (data) => {
     const image = new Image();
     image.src = `data:image/jpeg;base64,${data}`;
@@ -5935,7 +5942,9 @@ for (const size of SCAN_WINDOWS) {
         );
         await dragCornersOntoSheet(page, turn, label);
 
-        const saved = await savedScanPage(page);
+        const [jpeg, ...more] = await savedScanJpegs(page);
+        expect(more).toHaveLength(0);
+        const saved = await scanPageColours(page, jpeg);
         const cut = {
           width: (SHEET.right - SHEET.left) * shape.width,
           height: (SHEET.bottom - SHEET.top) * shape.height,
@@ -5999,15 +6008,30 @@ test('scanner: each thumbnail is the page’s result, however soon the page was 
   const input = page.getByTestId('scan-file-input');
   const thumbSizes = () =>
     page.locator('.scan-thumb__img').evaluateAll((images) => images.map((i) => `${i.naturalWidth}x${i.naturalHeight}`));
-  // The default corners cut 0.88 of each side; a preview's longer side is 1024.
+  // The sheet the core finds is 1800×1600 and 2400×1200 of the photos; a preview's longer side is 1024.
   await input.setInputFiles([await drawnPhoto(page, SCAN_SHAPES.upright), await drawnPhoto(page, SCAN_SHAPES.lying)]);
-  await expect.poll(async () => (await thumbSizes()).sort()).toEqual(['1024x768', '768x1024']);
+  const near = ([width, height], at) => async () => {
+    const [w, h] = ((await thumbSizes())[at] ?? '0x0').split('x').map(Number);
+    return Math.max(Math.abs(w - width), Math.abs(h - height));
+  };
+  await expect.poll(near([1024, 910], 0)).toBeLessThan(16);
+  await expect.poll(near([1024, 512], 1)).toBeLessThan(16);
 
   await page.getByTestId('scan-add-page-btn').click();
   await input.setInputFiles(await drawnPhoto(page, SCAN_SHAPES.upright));
   await page.getByTestId('scan-rotate-right-btn').click();
   await page.getByTestId('scan-keep-page-btn').click();
-  await expect.poll(async () => (await thumbSizes())[2]).toBe('1024x768');
+  await expect.poll(near([910, 1024], 2)).toBeLessThan(16);
+
+  // All three are in the PDF, in their order, as their thumbnails show them.
+  await expect(page.getByTestId('scan-browser-note')).toHaveText('Przeglądarka pobierze PDF. Nie trafi on do notatnika.');
+  const jpegs = await savedScanJpegs(page);
+  expect(jpegs).toHaveLength(3);
+  const shapes = jpegs.map((jpeg) => jpegFrame(jpeg)).map(({ width, height }) => width / height);
+  [1800 / 1600, 2400 / 1200, 1600 / 1800].forEach((ratio, i) => expect(Math.abs(shapes[i] / ratio - 1), `page ${i + 1}`).toBeLessThan(0.03));
+  const turned = await scanPageColours(page, jpegs[2]);
+  // Turned to the right, the sheet's red corner is at the top right.
+  expect(turned.tr[0] - turned.tr[1], `the top right corner is ${turned.tr}`).toBeGreaterThan(120);
   errors.assertClean();
 });
 

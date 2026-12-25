@@ -1,16 +1,24 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { PlatformKind } from '@/rpc';
+import type { DocScanPageOptions, PlatformKind } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { ScanView } from './ScanView';
 
 // The desktop shell's part, for the tests of page previews; off unless a test turns it on.
-const shell = vi.hoisted(() => ({ tauri: false, detect: vi.fn(), process: vi.fn() }));
+const shell = vi.hoisted(() => ({
+  tauri: false,
+  detect: vi.fn(),
+  process: vi.fn(),
+  save: vi.fn(),
+  pdf: vi.fn(),
+}));
 vi.mock('@/rpc', async (original) => ({
   ...(await original<typeof import('@/rpc')>()),
   isTauriRuntime: () => shell.tauri,
   docscanDetectCorners: shell.detect,
   docscanProcessPage: shell.process,
+  docscanSavePagesPdf: shell.save,
+  docscanPagesPdf: shell.pdf,
 }));
 
 // The scanner must never leave a camera track running once its request was superseded:
@@ -326,6 +334,7 @@ describe('ScanView keys and the box for the link', () => {
   });
 
   it('an unticked box for the link stays unticked through the pages', async () => {
+    shell.tauri = true;
     useAppStore.setState({ language: 'pl', platform: 'linux' });
     useAppStore.getState().openScanView({ insertIntoPageId: 'Notatki/Żółw.md' });
     render(<ScanView />);
@@ -337,6 +346,7 @@ describe('ScanView keys and the box for the link', () => {
     fireEvent.click(await screen.findByTestId('scan-keep-page-btn'));
     await flush();
     expect(box).not.toBeChecked();
+    shell.tauri = false;
   });
 });
 
@@ -503,6 +513,8 @@ describe('ScanView page previews', () => {
   let loading = 0;
   let mostAtOnce = 0;
   let lastLoaded = '';
+  /** What was drawn on canvases: the picture's place and size there. */
+  let drawn: number[][] = [];
   const broken = btoa('zepsuty');
 
   class Decoder {
@@ -518,7 +530,8 @@ describe('ScanView page previews', () => {
         loading -= 1;
         if (url.endsWith(broken)) this.onerror?.();
         else this.onload?.();
-      }, 60);
+        // (Longer for the one a test has to act on while it is on its way: `waitFor` looks every 50 ms.)
+      }, url.endsWith(broken) ? 200 : 60);
     }
   }
 
@@ -529,18 +542,20 @@ describe('ScanView page previews', () => {
     loading = 0;
     mostAtOnce = 0;
     lastLoaded = '';
+    drawn = [];
     vi.stubGlobal('Image', Decoder);
     HTMLCanvasElement.prototype.getContext = vi.fn(() => ({
-      save: () => {},
-      restore: () => {},
-      translate: () => {},
-      rotate: () => {},
-      drawImage: () => {},
-      getImageData: (_x: number, _y: number, w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) }),
+      fillRect: () => {},
+      drawImage: (_img: unknown, ...where: number[]) => drawn.push(where),
     })) as unknown as typeof originalContext;
     HTMLCanvasElement.prototype.toDataURL = function toDataURL(this: HTMLCanvasElement) {
-      return `data:preview;${this.width}x${this.height}`;
+      return `data:image/jpeg;${this.width}x${this.height}`;
     };
+    shell.detect.mockResolvedValue({ detected: false, corners: [] });
+    // The Rust core's page: its name says what it was made of.
+    shell.process.mockImplementation(async (part: string, options: DocScanPageOptions) => ({
+      jpegDataUrl: `page:${part.split(';')[1]}:${options.look}:${options.rotationSteps}`,
+    }));
   });
 
   afterEach(() => {
@@ -550,6 +565,8 @@ describe('ScanView page previews', () => {
     shell.tauri = false;
     shell.detect.mockReset();
     shell.process.mockReset();
+    shell.save.mockReset();
+    shell.pdf.mockReset();
   });
 
   const photo = (name: string, bytes = name) => new File([bytes], name, { type: 'image/jpeg' });
@@ -566,8 +583,8 @@ describe('ScanView page previews', () => {
     await flush();
   };
   // The default corners cut 2640×3520 of the photo; a preview's longer side is 1024.
-  const UPRIGHT = 'data:preview;768x1024';
-  const TURNED = 'data:preview;1024x768';
+  const UPRIGHT = 'page:768x1024:color:0';
+  const TURNED = 'page:768x1024:color:1';
 
   async function importOne(name = 'Faktura żółć.jpg') {
     importFiles(photo(name));
@@ -670,23 +687,21 @@ describe('ScanView page previews', () => {
     shell.tauri = true;
     let found!: (value: unknown) => void;
     shell.detect.mockReturnValue(new Promise((resolve) => (found = resolve)));
-    shell.process.mockImplementation(async (req: { corners: { x: number }[] }) => ({
-      pngDataUrl: `data:straightened;${req.corners[0]!.x}`,
-    }));
     openScanner('pl', 'android');
     await importOne();
     await waitFor(() => expect(shell.detect).toHaveBeenCalled());
     keep();
     const at = (x: number, y: number) => ({ x, y });
     await act(async () => found({ detected: true, corners: [at(0.2, 0.2), at(0.8, 0.2), at(0.8, 0.8), at(0.2, 0.8)] }));
-    await waitFor(() => expect(thumbs()).toEqual(['data:straightened;0.2']));
+    // 0.6 of the photo each way: 1800×2400.
+    await waitFor(() => expect(thumbs()).toEqual(['page:768x1024:color:0']));
+    expect(drawn.at(-1)![0]).toBeCloseTo((-0.2 * 3000 * 1024) / 2400);
   });
 
   it('corners moved while the search goes on stay where they were put', async () => {
     shell.tauri = true;
     let found!: (value: unknown) => void;
     shell.detect.mockReturnValue(new Promise((resolve) => (found = resolve)));
-    shell.process.mockImplementation(async () => ({ pngDataUrl: 'data:straightened' }));
     openScanner('pl', 'android');
     await importOne();
     await waitFor(() => expect(shell.detect).toHaveBeenCalled());
@@ -694,5 +709,269 @@ describe('ScanView page previews', () => {
     const at = (x: number, y: number) => ({ x, y });
     await act(async () => found({ detected: true, corners: [at(0.2, 0.2), at(0.8, 0.2), at(0.8, 0.8), at(0.2, 0.8)] }));
     expect(screen.getByTestId('scan-handle-tl').style.left).toBe('9%');
+  });
+
+  // ---- What is saved is what was shown, and nothing photographed is lost -------------------------
+
+  const count = (n: number) => waitFor(() => expect(screen.getByTestId('scan-page-count')).toHaveTextContent(`Strony: ${n}`));
+  const save = () => fireEvent.click(screen.getByTestId('scan-save-btn'));
+  const settled = () => waitFor(() => expect(screen.getByTestId('scan-photo').parentElement!.querySelector('[data-detecting]')).toBeNull());
+  /** The pages given to the shell for the PDF. */
+  const savedPages = () => (shell.save.mock.calls[0]![0] as { jpegDataUrls: string[] }).jpegDataUrls;
+  const inShell = () => {
+    shell.tauri = true;
+    shell.save.mockResolvedValue({ savedPath: 'assets/Skan żółty.pdf', markdownEmbed: '![[assets/Skan żółty.pdf]]' });
+    useAppStore.setState({ loadAttachments: async () => {}, refreshCoreData: async () => {} });
+  };
+
+  it('the PDF gets each page as its thumbnail shows it, only larger', async () => {
+    inShell();
+    openScanner('pl', 'android');
+    await importOne('pierwsza.jpg');
+    await settled();
+    fireEvent.click(screen.getByTestId('scan-look-bw'));
+    fireEvent.click(screen.getByTestId('scan-rotate-left-btn'));
+    fireEvent.change(screen.getByTestId('scan-brightness-slider'), { target: { value: '20' } });
+    fireEvent.change(screen.getByTestId('scan-contrast-slider'), { target: { value: '-10' } });
+    keep();
+    await waitFor(() => expect(thumbs()).toEqual(['page:768x1024:bw:3']));
+    const { maxSide: small, ...shown } = shell.process.mock.calls.at(-1)![1] as DocScanPageOptions;
+    save();
+    await waitFor(() => expect(useAppStore.getState().scanViewOpen).toBe(false));
+    const { maxSide: large, ...kept } = shell.process.mock.calls.at(-1)![1] as DocScanPageOptions;
+    expect(shown).toMatchObject({ look: 'bw', rotationSteps: 3, brightness: 20, contrast: -10 });
+    // (The corners are shares of the cut part, whose edges are whole pixels.)
+    expect(kept).toEqual(shown);
+    expect([small, large]).toEqual([1024, 3508]);
+    expect(savedPages()).toEqual(['page:2631x3508:bw:3']);
+    expect(toasts()).toContain('Zapisano assets/Skan żółty.pdf');
+  });
+
+  it('a page the core cannot make is not saved as something else', async () => {
+    inShell();
+    openScanner('pl', 'android');
+    await importOne();
+    shell.process.mockRejectedValue('EINVAL: narożniki nie wyznaczają strony');
+    save();
+    await waitFor(() => expect(toasts()).toContain('EINVAL: narożniki nie wyznaczają strony'));
+    expect(shell.save).not.toHaveBeenCalled();
+    await count(1);
+    expect(screen.getByTestId('scan-save-btn')).toBeEnabled();
+  });
+
+  it('the photo is drawn whole and moved, never cut out of its picture', async () => {
+    openScanner('pl', 'android');
+    await importOne();
+    keep();
+    await waitFor(() => expect(thumbs()).toEqual([UPRIGHT]));
+    // WebKitGTK takes a source rectangle from another place of a photo with an EXIF turn.
+    for (const where of drawn) expect(where).toHaveLength(4);
+    const [x, y, width, height] = drawn.at(-1)!;
+    // 0.06 … 0.94 of the photo is 1024 high.
+    expect(height).toBeCloseTo(1024 / 0.88, -1);
+    expect(width! / height!).toBeCloseTo(0.75, 2);
+    expect(x! / width!).toBeCloseTo(-0.06, 2);
+    expect(y! / height!).toBeCloseTo(-0.06, 2);
+  });
+
+  it('several photos are pages in the order they were chosen in, each with its corners looked for', async () => {
+    // The first takes longest to read.
+    const originalRead = FileReader.prototype.readAsDataURL;
+    const read = vi.spyOn(FileReader.prototype, 'readAsDataURL').mockImplementation(function (this: FileReader, blob: Blob) {
+      window.setTimeout(() => originalRead.call(this, blob), (blob as File).name.startsWith('1') ? 80 : 0);
+    });
+    const at = (x: number, y: number) => ({ x, y });
+    shell.detect.mockResolvedValue({ detected: true, corners: [at(0.2, 0.2), at(0.8, 0.2), at(0.8, 0.8), at(0.2, 0.8)] });
+    openScanner('pl', 'android');
+    importFiles(photo('1 ósma.jpg', 'a'), photo('2.jpg', 'b'));
+    // Another choice while the first is read comes after it.
+    importFiles(photo('3 źdźbło.jpg', 'c'), photo('notatki.txt.jpg', 'd'));
+    await count(4);
+    const order = [];
+    for (let i = 0; i < 4; i += 1) {
+      fireEvent.click(screen.getByTestId(`scan-thumb-btn-${i}`));
+      order.push(atob(screen.getByTestId('scan-photo').getAttribute('src')!.split(',')[1]!));
+      await waitFor(() => expect(screen.getByTestId('scan-handle-tl').style.left).toBe('20%'));
+    }
+    expect(order).toEqual(['a', 'b', 'c', 'd']);
+    expect(shell.detect).toHaveBeenCalledTimes(4);
+    read.mockRestore();
+  });
+
+  it('a file that is no picture is said so beside the pictures', async () => {
+    openScanner('pl', 'android');
+    importFiles(new File(['x'], 'umowa źródłowa.pdf', { type: 'application/pdf' }), photo('dobra.jpg'));
+    await count(1);
+    expect(toasts()).toEqual(['Pominięto umowa źródłowa.pdf: to nie jest obraz']);
+  });
+
+  it.each([
+    ['a thumbnail is clicked', () => fireEvent.click(screen.getByTestId('scan-thumb-btn-0')), 2],
+    ['another photo comes in', () => importFiles(photo('następna.jpg', 'n')), 3],
+    ['several photos come in', () => importFiles(photo('n1.jpg', 'n'), photo('n2.jpg', 'm')), 4],
+  ] as const)('the page on the stage stays when %s', async (_name, leave, pagesThen) => {
+    openScanner('pl', 'android');
+    await importOne('pierwsza.jpg');
+    keep();
+    await importOne('druga żółta.jpg');
+    await settled();
+    fireEvent.click(screen.getByTestId('scan-rotate-right-btn'));
+    await count(2);
+    leave();
+    await count(pagesThen);
+    // Kept as it was turned, after the page before it.
+    await waitFor(() => expect(thumbs().slice(0, 2)).toEqual([UPRIGHT, TURNED]));
+  });
+
+  it('a save whose scanner was closed neither saves nor touches the next one', async () => {
+    inShell();
+    openScanner('pl', 'android');
+    await importOne('stara.jpg');
+    await settled();
+    let made!: (page: unknown) => void;
+    shell.process.mockImplementation(() => new Promise((resolve) => (made = resolve)));
+    save();
+    await waitFor(() => expect(shell.process).toHaveBeenCalled());
+    fireEvent.click(screen.getByTestId('scan-close-btn'));
+    fireEvent.click(screen.getByText('Odrzuć'));
+    expect(useAppStore.getState().scanViewOpen).toBe(false);
+
+    act(() => useAppStore.getState().openScanView());
+    await importOne('nowa.jpg');
+    await act(async () => made({ jpegDataUrl: 'stara strona' }));
+    await flush();
+    expect(shell.save).not.toHaveBeenCalled();
+    expect(useAppStore.getState().scanViewOpen).toBe(true);
+    expect(toasts()).toEqual([]);
+    await count(1);
+    expect(screen.getByTestId('scan-save-btn')).toBeEnabled();
+  });
+
+  it('a save that was written after its scanner was closed leaves the next one open', async () => {
+    inShell();
+    let written!: (res: unknown) => void;
+    shell.save.mockReturnValue(new Promise((resolve) => (written = resolve)));
+    openScanner('pl', 'android');
+    await importOne('stara.jpg');
+    save();
+    await waitFor(() => expect(shell.save).toHaveBeenCalled());
+    act(() => useAppStore.getState().closeScanView());
+    act(() => useAppStore.getState().openScanView());
+    await act(async () => written({ savedPath: 'assets/Stary skan.pdf' }));
+    await flush();
+    expect(useAppStore.getState().scanViewOpen).toBe(true);
+    // The file is there, and that is said by its name.
+    expect(toasts()).toEqual(['Zapisano assets/Stary skan.pdf']);
+  });
+
+  it('one save at a time, and a photo that arrives during it stays', async () => {
+    inShell();
+    let written!: (res: unknown) => void;
+    shell.save.mockReturnValue(new Promise((resolve) => (written = resolve)));
+    openScanner('pl', 'android');
+    await importOne('pierwsza.jpg');
+    await settled();
+    const saveKey = () => fireEvent.keyDown(screen.getByTestId('scan-view'), { key: 's', ctrlKey: true });
+    saveKey();
+    saveKey();
+    await waitFor(() => expect(shell.save).toHaveBeenCalled());
+    saveKey();
+    // The stage and its tools rest: a change now would not be in the PDF.
+    expect(screen.getByTestId('scan-photo').closest('[inert]')).not.toBeNull();
+    expect(screen.getByTestId('scan-title-input')).toHaveAttribute('readonly');
+    importFiles(photo('spóźniona.jpg', 's'));
+    await count(2);
+    await act(async () => written({ savedPath: 'assets/Skan.pdf' }));
+    await count(1);
+    expect(shell.save).toHaveBeenCalledOnce();
+    expect(savedPages()).toHaveLength(1);
+    expect(useAppStore.getState().scanViewOpen).toBe(true);
+    expect(atob(screen.getByTestId('scan-photo').getAttribute('src')!.split(',')[1]!)).toBe('s');
+  });
+
+  it('the browser downloads all pages as one PDF and says that no note gets a link', async () => {
+    const pdf = new Uint8Array([37, 80, 68, 70]);
+    shell.pdf.mockResolvedValue(pdf);
+    const links: string[] = [];
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      links.push(`${this.download} ${this.href}`);
+    });
+    URL.createObjectURL = vi.fn(() => 'blob:pdf');
+    openScanner('pl', 'web');
+    expect(screen.queryByTestId('scan-insert-checkbox')).not.toBeInTheDocument();
+    expect(screen.getByTestId('scan-browser-note')).toHaveTextContent('Przeglądarka pobierze PDF. Nie trafi on do notatnika.');
+    importFiles(photo('1.jpg', 'a'), photo('2.jpg', 'b'));
+    await count(2);
+    fireEvent.click(screen.getByTestId('scan-look-gray'));
+    fireEvent.change(screen.getByTestId('scan-title-input'), { target: { value: 'Umowa: najem / żółć' } });
+    save();
+    await waitFor(() => expect(useAppStore.getState().scanViewOpen).toBe(false));
+    expect(shell.pdf).toHaveBeenCalledExactlyOnceWith(['page:2631x3508:color:0', 'page:2631x3508:document:0']);
+    expect(links).toEqual(['Umowa-najem-żółć.pdf blob:pdf']);
+    expect(toasts()).toContain('Pobrano Umowa-najem-żółć.pdf');
+    click.mockRestore();
+    delete (URL as { createObjectURL?: unknown }).createObjectURL;
+  });
+
+  it('corners looked for on demand: none found leaves those set by hand, a late answer finds its page', async () => {
+    openScanner('pl', 'android');
+    await importOne('pierwsza.jpg');
+    await settled();
+    fireEvent.keyDown(screen.getByTestId('scan-handle-tl'), { key: 'ArrowRight', shiftKey: true });
+    fireEvent.click(screen.getByTestId('scan-auto-detect-btn'));
+    await waitFor(() => expect(toasts()).toEqual(['Nie znaleziono krawędzi strony. Ustaw narożniki ręcznie.']));
+    expect(screen.getByTestId('scan-handle-tl').style.left).toBe('9%');
+
+    let found!: (value: unknown) => void;
+    shell.detect.mockReturnValue(new Promise((resolve) => (found = resolve)));
+    fireEvent.click(screen.getByTestId('scan-auto-detect-btn'));
+    await waitFor(() => expect(shell.detect).toHaveBeenCalledTimes(3));
+    keep();
+    await importOne('druga.jpg');
+    const at = (x: number, y: number) => ({ x, y });
+    shell.detect.mockResolvedValue({ detected: false, corners: [] });
+    await act(async () => found({ detected: true, corners: [at(0.2, 0.2), at(0.8, 0.2), at(0.8, 0.8), at(0.2, 0.8)] }));
+    await settled();
+    expect(screen.getByTestId('scan-handle-tl').style.left).toBe('6%');
+    fireEvent.click(screen.getByTestId('scan-thumb-btn-0'));
+    expect(screen.getByTestId('scan-handle-tl').style.left).toBe('20%');
+  });
+
+  it('a second finger moves no corner, and a corner is not dragged past another', async () => {
+    openScanner('pl', 'android');
+    await importOne();
+    await settled();
+    const handle = screen.getByTestId('scan-handle-tl');
+    const frame = screen.getByTestId('scan-photo').parentElement!;
+    frame.getBoundingClientRect = () => ({ left: 0, top: 0, width: 100, height: 100 }) as DOMRect;
+    // (jsdom's pointer events carry no pointerId.)
+    const pointer = (el: Element, type: string, pointerId: number, x = 0, y = 0) =>
+      fireEvent(el, Object.assign(new MouseEvent(type, { bubbles: true, clientX: x, clientY: y }), { pointerId }));
+    const place = () => [parseFloat(handle.style.left), parseFloat(handle.style.top)];
+    pointer(handle, 'pointerdown', 1);
+    pointer(frame, 'pointermove', 1, 20, 30);
+    pointer(screen.getByTestId('scan-handle-br'), 'pointerdown', 2);
+    pointer(frame, 'pointermove', 2, 50, 50);
+    pointer(frame, 'pointerup', 2);
+    expect(place()).toEqual([20, 30]);
+    expect(screen.getByTestId('scan-handle-br').style.left).toBe('94%');
+    pointer(frame, 'pointermove', 1, 100, 100);
+    const [x, y] = place();
+    // Three corners on a line are the least a page could be: the diagonal is not crossed.
+    expect(x! + y!).toBeLessThan(100);
+    expect(x! + y!).toBeGreaterThan(95);
+    pointer(frame, 'pointerup', 1);
+    pointer(frame, 'pointermove', 1, 10, 10);
+    expect(place()).toEqual([x, y]);
+  });
+
+  it('a step that throws does not stop the previews of the pages after it', async () => {
+    shell.process.mockImplementationOnce(() => {
+      throw new Error('jednorazowa awaria');
+    });
+    openScanner('pl', 'android');
+    importFiles(photo('1.jpg', 'a'), photo('2.jpg', 'b'));
+    await count(2);
+    await waitFor(() => expect(thumbs().filter((src) => src === UPRIGHT)).toHaveLength(1));
   });
 });

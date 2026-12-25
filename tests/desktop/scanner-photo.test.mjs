@@ -4,6 +4,8 @@
 // cut off, with the lower corners far below it; and what lay under the corners was the straightened
 // page, not the photo they are shares of. The whole photo is in the stage now, the corners the Rust
 // core finds stand on the sheet, and a corner dragged to a place of the photo is saved as that place.
+// What is saved is the page the thumbnail shows: straightened, in its look, all pages in order. (The
+// PDF kept the box around the corners, desk and all, in the photo's colours.)
 //
 // Linux only: the picture comes through the system's file chooser, which is pressed and typed into
 // with X11 input (the remote control's input stays inside the page).
@@ -12,6 +14,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { after, afterEach, test } from 'node:test';
 import { sleep, until, useApp } from './lib/app.mjs';
+import { grayBlocks, jpegFrame, jpegsInPdf } from './lib/jpeg.mjs';
 import { decodePng } from './lib/png.mjs';
 import { encodePng, X11Client } from './lib/x11.mjs';
 
@@ -167,19 +170,34 @@ async function assertSheetUnderHandles(app, label) {
   }
 }
 
-/** The width and height of the first JPEG inside `bytes` (a PDF keeps its pages' as they are). */
-function jpegSize(bytes) {
-  let at = bytes.indexOf(Buffer.from([0xff, 0xd8, 0xff]));
-  assert.ok(at >= 0, 'the PDF holds a JPEG');
-  at += 2;
-  while (bytes[at] === 0xff) {
-    const marker = bytes[at + 1];
-    if (marker >= 0xc0 && marker <= 0xc3) {
-      return { height: bytes.readUInt16BE(at + 5), width: bytes.readUInt16BE(at + 7) };
-    }
-    at += 2 + bytes.readUInt16BE(at + 2);
+/** Saves the scan and gives the pictures its PDF holds. */
+async function savedPages(app) {
+  const pdfs = () => fs.readdirSync(app.profile.vault, { recursive: true }).filter((entry) => entry.endsWith('.pdf'));
+  const before = new Set(pdfs());
+  await app.click({ objectName: 'scan-save-btn' });
+  await app.waitFor({ objectName: 'scan-view', gone: true }, 60_000);
+  const name = await until(async () => pdfs().find((entry) => !before.has(entry)), 'the scan is saved in the notebook');
+  return jpegsInPdf(fs.readFileSync(path.join(app.profile.vault, name)));
+}
+
+/**
+ * A gray page is paper up to its four corners, with nothing dark on it but the mark around `mark`:
+ * no desk was kept, and none of the page was cut off. (Gray looks make a dark place as large as the
+ * desk white, but not where it meets the paper.)
+ */
+function assertPaperWithMark(page, [markX, markY], radius, label) {
+  for (const [x, y] of [[0.02, 0.02], [0.98, 0.02], [0.98, 0.98], [0.02, 0.98]]) {
+    assert.ok(page.at(x, y) > 200, `${label}: the page's corner at ${x},${y} is ${page.at(x, y)}`);
   }
-  throw new Error('no size in the JPEG');
+  assert.ok(page.at(markX, markY) < 100, `${label}: the mark at ${markX},${markY} is ${page.at(markX, markY)}`);
+  const columns = Math.ceil(page.width / 8);
+  const stray = page.means.flatMap((mean, i) => {
+    const x = ((i % columns) * 8 + 4) / page.width;
+    const y = (Math.floor(i / columns) * 8 + 4) / page.height;
+    const inside = Math.min(x, y, 1 - x, 1 - y) > 0.02;
+    return mean < 150 && inside && Math.hypot(x - markX, y - markY) > radius ? [`${x.toFixed(2)},${y.toFixed(2)}`] : [];
+  });
+  assert.deepEqual(stray, [], `${label}: nothing dark is anywhere else`);
 }
 
 for (const size of ['1200x800', '412x915']) {
@@ -216,15 +234,10 @@ for (const size of ['1200x800', '412x915']) {
       }
       assertShares((await handleShares(app)).shares, DRAGGED, 0.01, `${label}, dragged`);
 
-      const pdfs = () =>
-        fs.readdirSync(app.profile.vault, { recursive: true }).filter((entry) => entry.endsWith('.pdf'));
-      const before = new Set(pdfs());
-      await app.click({ objectName: 'scan-save-btn' });
-      await app.waitFor({ objectName: 'scan-view', gone: true });
-      const name = await until(async () => pdfs().find((entry) => !before.has(entry)), 'the scan is saved in the notebook');
-      const pdf = fs.readFileSync(path.join(app.profile.vault, name));
       // The corners span 0.8 of the photo's width and half its height.
-      const saved = jpegSize(pdf);
+      const [page, ...more] = await savedPages(app);
+      assert.equal(more.length, 0);
+      const saved = jpegFrame(page);
       assert.ok(
         Math.abs(saved.width - 0.8 * width) <= 0.03 * width && Math.abs(saved.height - 0.5 * height) <= 0.03 * height,
         `${label}: the saved page is ${saved.width}x${saved.height} of a photo of ${width}x${height}`,
@@ -255,4 +268,83 @@ test('a picture that cannot be read is said so by name and leaves no page', { sk
   await app.waitFor({ text: 'Pominięto broken.png: nie udało się odczytać obrazu' });
   await app.waitFor({ objectName: 'scan-photo', gone: true });
   assert.equal(await app.exists({ objectName: 'scan-thumb-btn-0' }), false, 'no page is left');
+});
+
+test('a coloured sheet lying askew is saved straightened, in black and white, beside a page turned', { skip }, async () => {
+  const [width, height] = [1000, 1400];
+  // Clockwise from the top left: a sheet whose sides are not the photo's.
+  const corners = [[260, 170], [860, 290], [740, 1210], [120, 1080]];
+  const inside = (x, y, inset) =>
+    corners.every(([ax, ay], i) => {
+      const [bx, by] = corners[(i + 1) % 4];
+      return ((bx - ax) * (y - ay) - (by - ay) * (x - ax)) / Math.hypot(bx - ax, by - ay) > inset;
+    });
+  const rgba = Buffer.alloc(width * height * 4, Buffer.from([70, 40, 25, 255]));
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      if (!inside(x, y, 0)) continue;
+      // Yellow paper with a dark red mark near its top left corner.
+      const mark = Math.hypot(x - 340, y - 290) < 50;
+      rgba.set(mark ? [120, 10, 10] : [238, 214, 120], (y * width + x) * 4);
+    }
+  }
+  const photo = encodePng(width, height, rgba);
+  const app = await importInto('1200x800', 'zolta-kartka.png', photo);
+  await app.waitFor({ objectName: 'scan-handle-br' }, 30_000);
+  const found = corners.map(([x, y], i) => [SHEET[i][0], x / width, y / height]);
+  await until(async () => assertShares((await handleShares(app)).shares, found, 0.03, 'askew') ?? true, 'the corners are on the sheet');
+  await app.click({ objectName: 'scan-look-bw' });
+  await app.click({ objectName: 'scan-keep-page-btn' });
+
+  // The same photo again, gray and turned; it is not kept by hand.
+  const second = path.join(app.profile.base, 'druga.png');
+  fs.writeFileSync(second, photo);
+  await chooseFile(app, second);
+  await app.waitFor({ objectName: 'scan-handle-br' }, 30_000);
+  await until(async () => assertShares((await handleShares(app)).shares, found, 0.03, 'askew') ?? true, 'the corners are on the sheet');
+  await app.click({ objectName: 'scan-look-gray' });
+  await app.click({ objectName: 'scan-rotate-right-btn' });
+
+  const pages = (await savedPages(app)).map(grayBlocks);
+  assert.equal(pages.length, 2, 'both pages are in the PDF');
+  const [ink, turned] = pages;
+  assertPaperWithMark(ink, [0.17, 0.1], 0.15, 'black and white');
+  assertPaperWithMark(turned, [0.9, 0.17], 0.15, 'gray, turned');
+  // Ink and paper only; the blocks at the round mark's edge hold both.
+  const between = ink.means.filter((v) => v > 30 && v < 225).length;
+  assert.ok(between < ink.means.length * 0.02, `${between} of ${ink.means.length} blocks are neither ink nor paper`);
+  assert.ok(ink.width < ink.height && turned.width > turned.height, 'the second page alone was turned');
+});
+
+test('a photo turned by its EXIF data is saved as it was shown, whatever the turn', { skip }, async () => {
+  // The sheet lies off the middle of the photo, its mark near the corner that is at the top left in
+  // the file. Where that corner is when the photo is shown:
+  const shown = { 2: 'tr', 3: 'br', 4: 'bl', 5: 'tl', 6: 'tr', 7: 'br', 8: 'bl' };
+  const jpeg = fs.readFileSync(new URL('./fixtures/sheet-exif.jpg', import.meta.url));
+  const tag = jpeg.indexOf(Buffer.from([0x01, 0x12, 0x00, 0x03]));
+  assert.ok(tag > 0, 'the photo says how it is turned');
+  let app;
+  for (const orientation of Object.keys(shown)) {
+    jpeg.writeUInt16BE(Number(orientation), tag + 8);
+    const name = `exif-${orientation}.jpg`;
+    if (!app) app = await importInto('1200x800', name, jpeg);
+    else {
+      fs.writeFileSync(path.join(app.profile.base, name), jpeg);
+      await chooseFile(app, path.join(app.profile.base, name));
+    }
+    await app.waitFor({ objectName: 'scan-handle-br' }, 30_000);
+    await app.click({ objectName: 'scan-look-gray' });
+    // The corners are found before the page is left: it would find them later just as well.
+    await until(async () => (await handleShares(app)).shares.tl[0] > 0.1, `${orientation}: the corners are found`);
+    await app.click({ objectName: 'scan-keep-page-btn' });
+  }
+  const pages = (await savedPages(app)).map(grayBlocks);
+  assert.equal(pages.length, 7);
+  const places = { tl: [0.2, 0.2], tr: [0.8, 0.2], br: [0.8, 0.8], bl: [0.2, 0.8] };
+  Object.entries(shown).forEach(([orientation, corner], i) => {
+    const page = pages[i];
+    const label = `orientation ${orientation}`;
+    assertPaperWithMark(page, places[corner], 0.08, label);
+    assert.equal(page.width < page.height, Number(orientation) >= 5, `${label}: ${page.width}x${page.height}`);
+  });
 });

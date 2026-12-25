@@ -5727,6 +5727,8 @@ export const en: TranslationDict = {
     scanSavePdf: 'Save as PDF',
     scanSaving: 'Saving PDF…',
     scanSavedToast: 'Saved {path}',
+    scanDownloadedToast: 'Downloaded {name}',
+    scanBrowserDownloads: 'The browser downloads the PDF. It is not added to the notebook.',
     scanSaveFailed: 'Could not save the PDF: {error}',
     scanEmptyPages: 'No pages yet. Capture or import the first one.',
     scanDiscardConfirm: 'Discard the scanned pages ({count})?',

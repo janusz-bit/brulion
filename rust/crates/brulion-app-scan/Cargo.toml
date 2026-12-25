@@ -14,6 +14,7 @@ brulion-qt.workspace = true
 brulion-qurl.workspace = true
 brulion-tr.workspace = true
 brulion-util.workspace = true
+image.workspace = true
 jiff.workspace = true
 
 [dev-dependencies]

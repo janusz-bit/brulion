@@ -281,7 +281,7 @@ describe('Deep Audit RPC & Browser Parity Regressions', () => {
     await expect(codeRepoSearch({ projectId: 'p1', query: 'foo' })).resolves.toMatchObject({
       matches: [],
     });
-    await expect(docscanDetectCorners('AAAA', 100, 100)).resolves.toMatchObject({
+    await expect(docscanDetectCorners('data:image/jpeg;base64,AAAA')).resolves.toMatchObject({
       detected: false,
     });
     await expect(pdfRenderPage('assets/a.pdf', 1)).resolves.toMatchObject({
