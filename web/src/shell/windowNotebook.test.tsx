@@ -772,7 +772,7 @@ describe('the quick capture, when another notebook is opened', () => {
     const app = await openFollower('quick-capture');
     let answer = () => {};
     app.beforeCall.do = (method) => {
-      if (method !== 'app.bootstrap') return undefined;
+      if (method !== 'tree.list') return undefined;
       app.beforeCall.do = () => undefined;
       return new Promise<void>((resolve) => (answer = resolve));
     };
