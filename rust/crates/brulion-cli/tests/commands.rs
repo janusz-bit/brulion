@@ -2404,6 +2404,90 @@ fn dry_runs_show_the_real_change() {
     assert!(exists(&dir, "Projekty/Dom.md"));
 }
 
+/// The clean-up, by the same rules as the app's (`brulion-app-shell`'s `cleanup_unread.rs`).
+#[test]
+fn cleanup_list_and_trash() {
+    let mut sandbox = Sandbox::new("cleanup");
+    let board = "{\"nodes\":[{\"id\":\"a\",\"type\":\"file\",\"file\":\"assets/tło.png\",\"x\":0,\"y\":0,\"width\":9,\"height\":9}],\"edges\":[]}";
+    let damaged = board.replace("\"nodes\":[", "\"nodes\":[1,");
+    let dir = sandbox.vault(&[
+        ("Dom.md", "- [[Łąka]]\n"),
+        ("Łąka.md", "- trawa\n"),
+        ("Sierota.md", "- [ ] nic\n"),
+        ("assets/tło.png", "png"),
+        ("assets/sierota.png", "png"),
+        ("Plany/Ogród.canvas", &damaged),
+    ]);
+    let write = |name: &str, text: &str| write_file(&Path::new(&dir).join(name), text.as_bytes());
+    let paths = |r: &Run| -> Vec<String> {
+        r.array("items")
+            .iter()
+            .map(|i| i.to_object().value("path").to_qstring())
+            .collect()
+    };
+    let r = sandbox.run(&dir, &["cleanup", "list"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert_eq!(paths(&r), ["Sierota.md", "assets/sierota.png"]);
+    let first = r.array("items")[0].to_object();
+    assert_eq!(first.value("kind").to_qstring(), "orphanPage");
+    assert_eq!(first.value("openTasks").to_integer(), 1);
+    let unread = r.array("unread")[0].to_object();
+    assert_eq!(unread.value("path").to_qstring(), "Plany/Ogród.canvas");
+    assert_eq!(unread.value("reason").to_qstring(), "damaged");
+    assert_eq!(r.warnings(), ["unread_file"]);
+    assert!(!r.flag("uncertain"));
+
+    // Moved: what is listed, and nothing else.
+    let trash = ["--allow-destructive", "cleanup", "trash"];
+    let run = |sandbox: &Sandbox, path: &str| {
+        let mut args = trash.to_vec();
+        args.push(path);
+        sandbox.run(&dir, &args)
+    };
+    let r = sandbox.run(&dir, &["cleanup", "trash", "Sierota.md"]);
+    assert_ne!(r.code, 0, "destructive");
+    let r = run(&sandbox, "assets/tło.png");
+    assert_eq!((r.code, r.error_code().as_str()), (4, "may_be_used"));
+    let r = run(&sandbox, "Łąka.md");
+    assert_eq!((r.code, r.error_code().as_str()), (4, "in_use"));
+    write("Plany/Ogród.canvas", board);
+    for used in ["assets/tło.png", "Łąka.md", "Dom.md"] {
+        let r = run(&sandbox, used);
+        assert_eq!((r.code, r.error_code().as_str()), (4, "in_use"), "{used}");
+        assert!(exists(&dir, used));
+    }
+    let r = run(&sandbox, "nie ma.png");
+    assert_eq!((r.code, r.error_code().as_str()), (3, "file_not_found"));
+    let r = run(&sandbox, "assets/sierota.png");
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert_eq!(read(&dir, &r.text("trashPath")), b"png");
+    // A name that begins with a space is another file's.
+    write(" Sierota.md", "- a\n");
+    let r = run(&sandbox, " Sierota.md");
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert!(!exists(&dir, " Sierota.md") && exists(&dir, "Sierota.md"));
+    let mut dry = vec!["--dry-run"];
+    dry.extend(trash);
+    dry.push("Sierota.md");
+    assert_eq!(sandbox.run(&dir, &dry).code, 0);
+    assert!(exists(&dir, "Sierota.md"));
+
+    // Half of the board: what its text names is kept, and the rest is told. A locked note is
+    // counted, never named.
+    let half = &board[..board.find(".png").expect("the picture") + 4];
+    write("Plany/Ogród.canvas", half);
+    let r = sandbox.run(&dir, &["cleanup", "list"]);
+    assert_eq!(paths(&r), ["Sierota.md"]);
+    assert!(r.flag("uncertain"));
+    write("Plany/Ogród.canvas", board);
+    write("Sejf.mdenc", "{\"version\":\"3.0\"}");
+    let r = sandbox.run(&dir, &["cleanup", "list"]);
+    assert_eq!(paths(&r), ["Sierota.md"]);
+    assert!(r.flag("uncertain"));
+    assert_eq!(r.warnings(), ["locked_notes"]);
+    assert!(!r.describe().contains("Sejf"), "{}", r.describe());
+}
+
 #[test]
 fn file_delete() {
     let mut sandbox = Sandbox::new("files");

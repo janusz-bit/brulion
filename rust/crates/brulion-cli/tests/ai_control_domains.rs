@@ -1087,7 +1087,11 @@ fn mcp_exposes_all_new_domain_tools_and_enforces_policies() {
         );
     }
     // Destructive tools hidden without allow_destructive.
-    for destructive in ["brulion_comment_delete", "brulion_trash_empty"] {
+    for destructive in [
+        "brulion_comment_delete",
+        "brulion_trash_empty",
+        "brulion_cleanup_trash",
+    ] {
         assert!(
             !default_names.iter().any(|n| n == destructive),
             "destructive tool {destructive} must be hidden by default"
@@ -1105,6 +1109,7 @@ fn mcp_exposes_all_new_domain_tools_and_enforces_policies() {
         .collect();
     assert!(dest_names.iter().any(|n| n == "brulion_comment_delete"));
     assert!(dest_names.iter().any(|n| n == "brulion_trash_empty"));
+    assert!(dest_names.iter().any(|n| n == "brulion_cleanup_trash"));
 
     // Read-only policy exposes only read-only new tools.
     let ro_policy = McpPolicy {
@@ -1115,8 +1120,10 @@ fn mcp_exposes_all_new_domain_tools_and_enforces_policies() {
         .iter()
         .map(|t| t.value("name").to_qstring())
         .collect();
+    assert!(!ro_names.iter().any(|n| n == "brulion_cleanup_trash"));
     for ro_tool in [
         "brulion_trash_list",
+        "brulion_cleanup_list",
         "brulion_conflict_list",
         "brulion_template_list",
         "brulion_config_get",

@@ -9,6 +9,7 @@
 mod app;
 mod calendar;
 mod cards;
+mod cleanup;
 pub(crate) mod clip;
 mod comments;
 mod common;
@@ -65,6 +66,8 @@ pub fn find_handler(id: &str) -> Option<Handler> {
         "trash.list" => trash::trash_list,
         "trash.restore" => trash::trash_restore,
         "trash.empty" => trash::trash_empty,
+        "cleanup.list" => cleanup::cleanup_list,
+        "cleanup.trash" => cleanup::cleanup_trash,
         "conflict.list" => conflicts::conflict_list,
         "conflict.resolve" => conflicts::conflict_resolve,
         "template.list" => templates::template_list,

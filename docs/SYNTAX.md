@@ -801,7 +801,8 @@ line between them. So a canvas's file nodes and the links of its text
 cards are its links: they show in the linked page's backlinks (the card's text as the context; a
 click opens the canvas at that card), in the graph and in "unreferenced files"; its words are found
 by search (a hit opens the canvas zoomed to its card); its text cards' `#tags` list it under the
-tag. Nothing else of a note applies: a card's tasks, reminders, dates, properties, aliases and
+tag. Each card and label is read as a text of its own: what one leaves open (code, a comment, a
+formula) changes no other. Nothing else of a note applies: a card's tasks, reminders, dates, properties, aliases and
 block ids are its text only — never in the tasks view, never armed, never written by anything but
 the canvas view. Unlinked mentions in canvases are not offered. A canvas is named by its file name
 like an attachment: `[[Plan.canvas]]` (Obsidian's form), never `[[Plan]]`.

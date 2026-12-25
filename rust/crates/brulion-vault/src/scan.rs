@@ -589,6 +589,7 @@ impl Vault {
             self.snapshot_cached(&path, reason);
             self.unwatch(&path);
             self.untrack_file(&path);
+            self.not_opened.insert(path.clone());
             return Some(VaultChange::new(ChangeType::Deleted, path, source));
         };
         let hash = brulion_text::fnv1a64_hex(&bytes);
@@ -625,7 +626,8 @@ impl Vault {
             self.read_entry(entry, &mut by_stat)
         };
         if !by_stat && bytes.is_none() {
-            return false; // gone again
+            self.not_opened.insert(path);
+            return false; // gone again, or it does not open
         }
         self.remember_disk_name(&path, &entry.disk_rel);
         self.track_file(&entry.stat);
@@ -1310,6 +1312,7 @@ impl Vault {
         self.pending_dirs.clear();
         self.pending_files.clear();
         self.stop_batch_timer();
+        self.not_opened.clear();
         let scope = ScanScope {
             trees: [String::new()].into(),
             ..Default::default()
@@ -1334,6 +1337,18 @@ impl Vault {
     /// How many folders the vault has listed.
     pub fn listed_folders(&self) -> i64 {
         self.listed_folder_count.get()
+    }
+
+    /// Files that are there and could not be read when the last [`Self::rescan`] or a check since
+    /// then found them new or changed. The vault takes such a file for deleted ([`Self::files`]
+    /// does not list it) until it opens again.
+    pub fn files_not_opened(&self) -> Vec<VaultPath> {
+        self.not_opened
+            .iter()
+            .filter(|path| !self.files.contains_key(*path))
+            .filter(|path| self.fs.metadata(&self.abs_path(path)).is_some())
+            .cloned()
+            .collect()
     }
 
     /// What the last scan could not see.

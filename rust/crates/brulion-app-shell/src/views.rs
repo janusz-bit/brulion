@@ -14,10 +14,10 @@ use brulion_backup::{
 };
 use brulion_dates::{Date, clock_time, iso_date};
 use brulion_extensions::builtin::builtin_extensions;
+use brulion_extensions::pageextension::is_page_extension;
 use brulion_index::VaultIndex;
 use brulion_io::exporters::builtin_exporters;
 use brulion_io::importers::builtin_registry;
-use brulion_markdown::{BlockKind, ParsedNote};
 use brulion_qtjson::{JsonString, Value as QtJsonValue};
 use brulion_text::fold_key;
 use brulion_util::paths;
@@ -702,29 +702,6 @@ pub(crate) fn builtin_commands(
             })
             .collect()
     })
-}
-
-/// Is the page one of the notebook's own extensions, as the list of extensions shows it: a tag or a
-/// property `extension` / `rozszerzenie` and a Luau block?
-pub(crate) fn is_page_extension(note: &ParsedNote) -> bool {
-    let tagged = note
-        .tags
-        .iter()
-        .any(|t| t == "extension" || t == "rozszerzenie")
-        || [&note.properties, &note.frontmatter].iter().any(|map| {
-            map.iter().any(|(k, v)| {
-                (k.eq_ignore_ascii_case("extension") || k.eq_ignore_ascii_case("rozszerzenie")) && {
-                    let raw = v.to_qstring();
-                    let trimmed = raw.trim();
-                    !trimmed.is_empty() && !trimmed.eq_ignore_ascii_case("false") && trimmed != "0"
-                }
-            })
-        });
-    tagged
-        && note
-            .blocks
-            .iter()
-            .any(|b| b.kind == BlockKind::Code && b.lang.eq_ignore_ascii_case("luau"))
 }
 
 /// Build the list of built-in extensions plus any user extension pages / WASM plugin notes

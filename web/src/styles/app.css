@@ -6526,6 +6526,36 @@ input[type='checkbox'].b-switch:focus-visible {
   color: var(--brulion-fg-muted);
 }
 
+.lifecycle-unread {
+  display: flex;
+  flex-direction: column;
+  gap: var(--brulion-space-2);
+  font-size: var(--brulion-text-label);
+  color: var(--brulion-fg-muted);
+}
+
+.lifecycle-unread p,
+.lifecycle-unread ul {
+  margin: 0;
+}
+
+.lifecycle-unread p + p {
+  margin-top: var(--brulion-space-2);
+}
+
+.lifecycle-unread ul {
+  padding: 0;
+  list-style: none;
+}
+
+.lifecycle-unread li {
+  overflow-wrap: anywhere;
+}
+
+.lifecycle-unread__path {
+  color: var(--brulion-fg);
+}
+
 .lifecycle-panel__actions {
   display: inline-flex;
   align-items: center;

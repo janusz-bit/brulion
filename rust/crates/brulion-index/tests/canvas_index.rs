@@ -394,3 +394,43 @@ fn group_background_backlink_and_rename() {
     );
     assert_eq!(f2.after, expected2);
 }
+
+/// The cards after a group (and a card) that leaves something open are linked, found and tagged as
+/// any other.
+#[test]
+fn what_a_label_or_a_card_leaves_open_hides_no_other_card() {
+    for leaky in [
+        "```",
+        "~~~",
+        "%%",
+        "$$",
+        "<!--",
+        "pierwsza\\ndruga",
+        "<pre>",
+        "[",
+    ] {
+        let mut index = VaultIndex::default();
+        index.update("Łąka.md", "- trawa");
+        index.update("Gęś.md", "- pióro");
+        index.update("assets/tło.png", "");
+        let board = format!(
+            r##"{{"nodes":[
+{{"id":"g","type":"group","label":"{leaky}","x":0,"y":0,"width":900,"height":900}},
+{{"id":"o","type":"text","text":"{leaky}","x":0,"y":0,"width":90,"height":90}},
+{{"id":"t","type":"text","text":"Zobacz [[Łąka]], źdźbło #ogród","x":0,"y":0,"width":90,"height":90}},
+{{"id":"f","type":"file","file":"Gęś.md","x":0,"y":0,"width":90,"height":90}},
+{{"id":"p","type":"file","file":"assets/tło.png","x":0,"y":0,"width":90,"height":90}}
+],"edges":[]}}"##
+        );
+        index.update("Plany/Ogród.canvas", &board);
+        for path in ["Łąka.md", "Gęś.md", "assets/tło.png"] {
+            assert_eq!(
+                sources(&index.backlinks(path)),
+                ["Plany/Ogród.canvas"],
+                "{path} after {leaky:?}"
+            );
+        }
+        assert_eq!(index.search("źdźbło", 10).len(), 1, "{leaky:?}");
+        assert!(index.tags().iter().any(|t| t.tag == "ogród"), "{leaky:?}");
+    }
+}

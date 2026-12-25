@@ -188,7 +188,7 @@ import {
   type CalendarItem,
   type CalendarViewMode,
   type CanvasDocument,
-  type CleanupItemDto,
+  type CleanupScanResult,
   type CodeProjectSummary,
   type CommandEntry,
   type CommentListResult,
@@ -1450,8 +1450,8 @@ export interface AppState {
   trashItems: TrashItemDto[];
   pageHistory: HistoryEntryDto[];
   activeHistoryRead: HistoryReadResult | null;
-  cleanupItems: CleanupItemDto[];
-  cleanupTotalBytes: number;
+  /** What the clean-up found last; `null` before the first look at this notebook. */
+  cleanupScan: CleanupScanResult | null;
   periodicNotes: PeriodicListResult | null;
   templates: TemplateEntryDto[];
   activePageStats: PageStatsDto | null;
@@ -1958,7 +1958,11 @@ export interface AppState {
   restorePageHistorySnapshot: (pageId: string, snapshotId: string) => Promise<void>;
   clearActiveHistoryRead: () => void;
   loadCleanupScan: () => Promise<void>;
-  trashCleanupItems: (paths: string[]) => Promise<void>;
+  /**
+   * Moves files of the clean-up to the trash. `false`: nothing was moved, as something that may use
+   * them cannot be read by now, and `evenIfUncertain` was not said.
+   */
+  trashCleanupItems: (paths: string[], evenIfUncertain: boolean) => Promise<boolean>;
   loadPeriodicNotes: (period?: PeriodicKind) => Promise<void>;
   openPeriodicNote: (period: PeriodicKind, date?: string) => Promise<void>;
   loadTemplates: () => Promise<void>;
@@ -2911,6 +2915,9 @@ function navigationLeaves(editor: SourceEditor, target: NavigateTarget): boolean
     : target.destination !== 'page' ||
         stripPageTargetFragment(target.pageId ?? '') !== editor.note().id;
 }
+
+/** The number of the last `cleanup.scan` asked for. */
+let cleanupScanNumber = 0;
 
 /** What is typed goes to the shell before the window does. (One whose notebook is not open keeps it.) */
 async function flushBeforeLeaving(ms: number): Promise<void> {
@@ -4046,8 +4053,7 @@ function createVaultScopedResetState(nextVaultPath: string) {
     trashItems: [] as TrashItemDto[],
     pageHistory: [] as HistoryEntryDto[],
     activeHistoryRead: null as HistoryReadResult | null,
-    cleanupItems: [] as CleanupItemDto[],
-    cleanupTotalBytes: 0,
+    cleanupScan: null as CleanupScanResult | null,
     periodicNotes: null as PeriodicListResult | null,
     templates: [] as TemplateEntryDto[],
     vaultStats: null as VaultStatsDto | null,
@@ -4799,8 +4805,7 @@ const INITIAL_DATA_STATE = {
   trashItems: [] as TrashItemDto[],
   pageHistory: [] as HistoryEntryDto[],
   activeHistoryRead: null as HistoryReadResult | null,
-  cleanupItems: [] as CleanupItemDto[],
-  cleanupTotalBytes: 0,
+  cleanupScan: null as CleanupScanResult | null,
   periodicNotes: null as PeriodicListResult | null,
   templates: [] as TemplateEntryDto[],
   activePageStats: null as PageStatsDto | null,
@@ -10742,22 +10747,46 @@ export const useAppStore = create<AppState>((set, get) => ({
   clearActiveHistoryRead: () => set({ activeHistoryRead: null }),
 
   loadCleanupScan: async () => {
-    const { client } = get();
+    const { client, vaultPath } = get();
     if (!client) return;
+    const scan = ++cleanupScanNumber;
     const res = await client.call('cleanup.scan', {});
-    set({ cleanupItems: res.items, cleanupTotalBytes: res.totalBytes });
+    // An answer about another notebook, or one a later scan has overtaken, is not shown.
+    if (scan !== cleanupScanNumber || get().client !== client || get().vaultPath !== vaultPath) return;
+    set({ cleanupScan: res });
   },
 
-  trashCleanupItems: async (paths) => {
-    const { client, language } = get();
-    if (!client || paths.length === 0) return;
-    const res = await client.call('cleanup.trash', { paths });
+  trashCleanupItems: async (paths, evenIfUncertain) => {
+    const { client, language, vaultPath } = get();
+    if (!client || paths.length === 0) return true;
+    // A link typed a moment ago counts too: the shell looks at what is saved.
+    await settleWithin(flushActiveEdits(), 3000);
+    // (The files are of the notebook they were chosen in, not of one opened meanwhile.)
+    if (get().client !== client || get().vaultPath !== vaultPath) return true;
+    const res = await client.call('cleanup.trash', { paths, evenIfUncertain });
     await Promise.all([get().loadCleanupScan(), get().loadTrash(), get().refreshCoreData()]);
-    get().pushToast({
-      id: `cleanup-trash-${Date.now()}`,
-      message: translatePlural(language, 'lifecycleCleanupTrashedToast', res.trashedCount),
-      tone: 'success',
-    });
+    if (res.trashedCount > 0) {
+      get().pushToast({
+        id: `cleanup-trash-${Date.now()}`,
+        message: translatePlural(language, 'lifecycleCleanupTrashedToast', res.trashedCount),
+        tone: 'success',
+      });
+    }
+    if (res.failedPaths.length > 0) {
+      get().pushToast({
+        id: `cleanup-failed-${Date.now()}`,
+        message: translatePlural(language, 'lifecycleCleanupFailedToast', res.failedPaths.length),
+        tone: 'danger',
+      });
+    }
+    if (res.keptPaths.length > 0) {
+      get().pushToast({
+        id: `cleanup-kept-${Date.now()}`,
+        message: translatePlural(language, 'lifecycleCleanupKeptToast', res.keptPaths.length),
+        tone: 'warning',
+      });
+    }
+    return !res.needsConfirmation;
   },
 
   loadPeriodicNotes: async (period) => {

@@ -1389,6 +1389,7 @@ dependencies = [
  "brulion-views",
  "jiff 1.1.0",
  "regex",
+ "zeroize",
 ]
 
 [[package]]

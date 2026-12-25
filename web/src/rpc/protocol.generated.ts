@@ -885,17 +885,56 @@ export type CleanupItemKind = 'attachment' | 'orphanPage';
 
 export interface CleanupScanResult {
   items: CleanupItemDto[];
+  /**
+   * How many notes are encrypted, or have an encrypted passage, and are locked. Which ones is
+   * not told.
+   */
+  lockedNotes: number;
   totalBytes: number;
+  /** Files of `items` may be used all the same: a note is locked, or a file is `names_unknown`. */
+  uncertain: boolean;
+  /** Files that can name others and could not be read: what they may name is not in `items`. */
+  unread: CleanupUnreadDto[];
+  /** How many files are left out only because one of `unread` may name them. */
+  withheld: number;
 }
 
 export interface CleanupTrashParams {
+  /**
+   * The user was told that the files may be used where Brulion cannot read
+   * (`CleanupScanResult.uncertain`) and wants them moved.
+   */
+  evenIfUncertain?: boolean;
   paths: string[];
 }
 
 export interface CleanupTrashResult {
+  /** Files that could not be moved. */
+  failedPaths: string[];
+  /**
+   * Files that were asked for and stay: something names them by now, or a file that may name
+   * them cannot be read.
+   */
+  keptPaths: string[];
+  /**
+   * Nothing was moved: files that are still offered may be used where something cannot be read by
+   * now, and `evenIfUncertain` was not said.
+   */
+  needsConfirmation: boolean;
   trashedCount: number;
   trashedPaths: string[];
 }
+
+export interface CleanupUnreadDto {
+  /** It may name more than its text at hand does: files of `items` may be used there. */
+  namesUnknown: boolean;
+  /** "" is the notebook's own folder. */
+  path: string;
+  reason: CleanupUnreadReason;
+}
+
+/** Why the clean-up could not read a file. */
+export type CleanupUnreadReason = 'damaged' | 'cutShort' | 'tooLarge' | 'notUtf8' | 'unreadable';
 
 export interface CodeProjectSummary {
   branch: string;

@@ -250,6 +250,8 @@ Never compute a hash yourself.
 | `trash list` | `[--limit N]` | files in `.trash/` with their original paths, sizes, and deletion times | |
 | `trash restore <name>` | | restore a trashed file or folder back to its original path (accepts `.trash/…`, relative trash name, or unambiguous original path); honors `--dry-run` | yes |
 | `trash empty` | | permanently delete every item in `.trash/`; honors `--dry-run` | destructive |
+| `cleanup list` | | what the app's clean-up offers for the trash: the notes and attachments nothing refers to (`items` with `path`, `kind` `attachment` / `orphanPage`, `sizeBytes`, of a page `openTasks` and `reminders`; `totalBytes`), and why others are not offered: `unread` lists the files that can name others and could not be read (`path`, `reason`: `damaged`, `cutShort`, `tooLarge`, `notUtf8`, `unreadable`, and `namesUnknown`; also the warning `unread_file`), `lockedNotes` counts the notes with encrypted text (always locked here; also the warning `locked_notes`), `withheld` the files left out because an unread one names them. With `uncertain: true` listed files may be used all the same: a note is locked, or a file is `namesUnknown` (a part of it is missing or it does not open) (docs/UI.md "Cleaning up") | |
+| `cleanup trash <path>` | | a file `cleanup list` names, to `.trash/`. The notebook is looked at once more first: exit 4 `in_use` when something refers to the file by now, `may_be_used` when a file that cannot be read may name it. A file that may be used where nothing can be read is moved, with the warnings of `cleanup list`. The path is taken as it is, with a space at its start or end, too. One path for each call; the answer says what happened to it (`--dry-run`: what would) | destructive |
 | `conflict list` | `[--content]` | sync conflict sibling files (notes, shared comments, `.brulion/config.json`, chats) with original paths, kinds, previews, and 3-way/2-way hunks (`--content` includes full local/remote/base text) | |
 | `conflict resolve <id>` | `--choice local\|remote\|both\|merged [--content T \| --stdin]` | resolve a conflict copy (`both` performs 3-way merge when a History base exists, or combines both versions: a note under one frontmatter with the properties of both, docs/SYNTAX.md "Two versions of a note kept in one"; exit 4 `not_utf8` for a file that is not UTF-8 and `cannot_merge_auto` for two canvases, drawings or agents' threads, which the app merges: also when their lines alone would merge without a conflict), move the conflict copy to `.trash/`, and snapshot any overwritten original in History; honors `--dry-run` | yes |
 | `template list` | | templates in `templatesFolder` (default `templates/`) with relative paths, previews, and periodic template roles (docs/TEMPLATES.md) | |
@@ -765,7 +767,7 @@ line on standard input and output (the stdio transport), tools only. Both eras o
   tunnel instead of an app of this desktop (the instructions name the device, `BRULION_APP_DEVICE`;
   `app today` and `app open` go there too, `app capture` needs its text, a notebook named here is
   not checked against the device's copy).
-* **Excluded from MCP (`mcp: false`, 39 of 200 registered commands in
+* **Excluded from MCP (`mcp: false`, 39 of 203 registered commands in
   `rust/crates/brulion-cli/src/registry/defs.rs`):**
   * 8 convenience aliases (`task done`, `task doing`, `task todo`, `task cancel`, `task defer`,
     `habit tick`, `habit skip`, `card grade`);
@@ -2254,7 +2256,7 @@ latest read, and check dates with `date parse` before writing them.
 `rust/crates/brulion-cli/` (library `brulion_cli` + executable `brulion-cli-rs`, installed as
 `brulion-cli` in Nix and releases): `rust/crates/brulion-cli/src/registry/mod.rs`,
 `rust/crates/brulion-cli/src/registry/defs.rs`, `rust/crates/brulion-cli/src/registry/help.rs`, and
-`rust/crates/brulion-cli/src/registry/schema.rs` (the 200-command registry, help, JSON Schema, and
+`rust/crates/brulion-cli/src/registry/schema.rs` (the 203-command registry, help, JSON Schema, and
 shell completions), `rust/crates/brulion-cli/src/args.rs` (argv and JSON argument parsing),
 `rust/crates/brulion-cli/src/context.rs` (notebook discovery, refs, dates, safe writes),
 `rust/crates/brulion-cli/src/commands/` (`rust/crates/brulion-cli/src/commands/app.rs`: the running

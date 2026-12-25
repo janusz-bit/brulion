@@ -77,10 +77,10 @@ use crate::index_cache::{
 };
 use crate::lifecycle::{
     LifecycleContext, VaultStatsCache, build_history_list, build_periodic_list,
-    build_stats_summary, build_templates_list, build_trash_list, create_page_from_template,
-    delete_trash_permanently, empty_vault_trash, load_verified_snapshot, open_periodic_note,
-    read_history_snapshot, restore_from_trash, save_template_from_page, scan_vault_cleanup,
-    trash_cleanup_paths,
+    build_stats_summary, build_templates_list, build_trash_list, cleanup_scan_result,
+    create_page_from_template, delete_trash_permanently, empty_vault_trash, load_verified_snapshot,
+    open_periodic_note, read_history_snapshot, restore_from_trash, save_template_from_page,
+    scan_vault_cleanup, trash_cleanup_paths,
 };
 use crate::methods::{RpcMethod, rpc_method};
 use crate::obsidian_features::{
@@ -191,8 +191,8 @@ use crate::unwritten::{UnwrittenNotes, on_disk, utf8_for_edit};
 use crate::vault_ops::{
     ViewContext, build_backlinks, build_locked_encrypted_page_detail, build_page_detail,
     build_tree, build_unlocked_encrypted_page_detail, check_property_base, check_set_property,
-    delete_property_in_content, folder_meta_for_path, load_favorites, resolve_create_folder,
-    resolve_folder_path, save_favorite, set_property_in_content, sync_vault_events_with_stats,
+    delete_property_in_content, folder_meta_for_path, resolve_create_folder, resolve_folder_path,
+    save_favorite, set_property_in_content, sync_vault_events_with_stats,
     validate_relative_folder_input, vault_display_name,
 };
 use crate::views::{
@@ -3580,11 +3580,7 @@ impl AppShell {
                 reply::<rpc_method::HistoryRestore>(method, self.history_restore(&p)?)
             }
             "cleanup.scan" => {
-                let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                reply::<rpc_method::CleanupScan>(
-                    method,
-                    scan_vault_cleanup(&mut open.vault, &open.index, &open.favorites),
-                )
+                reply::<rpc_method::CleanupScan>(method, cleanup_scan_result(self.cleanup_scan()?))
             }
             "cleanup.trash" => {
                 let p: CleanupTrashParams =
@@ -4950,7 +4946,7 @@ impl AppShell {
         // builds the rest in small steps once the app is up (`warm_search_index`). With them the
         // workers prepared the documents beside the notes and they were adopted with them.
 
-        let favorites = load_favorites(&vault);
+        let favorites = brulion_notebook::load_favorites(&vault);
         let root_path = vault.root_path().to_string();
         let name = explicit_name
             .or_else(|| {
@@ -10473,13 +10469,39 @@ impl AppShell {
         Ok(detail)
     }
 
+    /// What the clean-up offers at this moment: the notebook is compared with the disk first, as
+    /// another program may have written into it a moment ago.
+    fn cleanup_scan(&mut self) -> Result<brulion_notebook::CleanupScan, RpcError> {
+        let now = self.moment();
+        let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+        let changed = !open.vault.rescan().is_empty();
+        open.sync_events();
+        let scan = scan_vault_cleanup(
+            &mut open.vault,
+            &open.index,
+            &open.favorites,
+            &mut self.security.open_to_cleanup(now),
+        );
+        if changed {
+            let vault_path = open.vault.root_path().to_string();
+            self.note_index_changes();
+            self.emit(ShellEvent::VaultChanged {
+                vault_path,
+                reason: VaultChangeReason::Pages,
+            });
+        }
+        Ok(scan)
+    }
+
     fn cleanup_trash(
         &mut self,
         params: &CleanupTrashParams,
     ) -> Result<CleanupTrashResult, RpcError> {
+        // Not what was offered when the files were chosen: one may have got a link since.
+        let offered = self.cleanup_scan()?;
         let (result, vault_path) = {
             let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-            let res = trash_cleanup_paths(&mut open.vault, params);
+            let res = trash_cleanup_paths(&mut open.vault, params, &offered);
             if !res.trashed_paths.is_empty() {
                 open.sync_events();
                 for path in &res.trashed_paths {

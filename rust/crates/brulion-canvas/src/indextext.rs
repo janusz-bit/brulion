@@ -11,7 +11,13 @@
 //! On a rename or move (docs/SYNTAX.md §2 "Rewriting on rename and move") the canvas's file paths
 //! and its text nodes' links are rewritten in the file itself: [`rewrite_canvas`].
 
-use brulion_markdown::{ParsedNote, VaultConfig, parse_note};
+use std::collections::HashSet;
+use std::sync::Arc;
+
+use brulion_markdown::structure::StructureOptions;
+use brulion_markdown::{
+    Block, Heading, Link, ParseOptions, ParsedNote, SharedText, VaultConfig, parse_note_with,
+};
 use brulion_qurl::{ParsingMode, Url};
 
 use crate::canvas::{Canvas, canvas_title, read_canvas, write_canvas};
@@ -25,6 +31,10 @@ pub struct IndexSegment {
     pub node_id: String,
     /// "" for a node.
     pub edge_id: String,
+    /// How many bytes at the end of the segment are not the card's: they close a formula or a comment
+    /// it leaves open. A formula or a comment that never ends hides no link in a note, so the links
+    /// are those of the card without them.
+    pub closing: usize,
 }
 
 /// The index text of a canvas and where its lines come from.
@@ -45,8 +55,8 @@ fn fence_of(line: &str) -> Option<(u8, usize)> {
 }
 
 /// A text node's Markdown as one piece of the index text: LF, what is left open closed, no blank
-/// lines at its ends.
-fn sanitized(text: &str) -> String {
+/// lines at its ends; and [`IndexSegment::closing`].
+fn sanitized(text: &str) -> (String, usize) {
     let mut t = text.replace("\r\n", "\n").replace('\r', "\n");
     // Blank lines at the ends go (a card's padding is no paragraph).
     let start = t.len() - t.trim_start_matches('\n').len();
@@ -54,7 +64,7 @@ fn sanitized(text: &str) -> String {
     let end = t.trim_end_matches(['\n', ' ', '\t']).len();
     t.truncate(end);
     if t.is_empty() {
-        return t;
+        return (t, 0);
     }
     let mut fence: Option<(u8, usize)> = None;
     let mut math = false;
@@ -84,7 +94,10 @@ fn sanitized(text: &str) -> String {
     if let Some((c, n)) = fence {
         t.push('\n');
         t.extend(std::iter::repeat_n(char::from(c), n));
-    } else if math {
+    }
+    // (An open fence is code to its end in a note, too.)
+    let own = t.len();
+    if fence.is_none() && math {
         t.push_str("\n$$");
     }
     if let Some(open) = t.rfind("<!--")
@@ -92,7 +105,16 @@ fn sanitized(text: &str) -> String {
     {
         t.push_str(" -->");
     }
-    t
+    let closing = t.len() - own;
+    (t, closing)
+}
+
+/// The text of a card that leaves a formula or a comment open, as the index has it but for the end
+/// that closes it; `None` for any other.
+pub fn open_text(text: &str) -> Option<String> {
+    let (mut text, closing) = sanitized(text);
+    text.truncate(text.len() - closing);
+    (closing > 0).then_some(text)
 }
 
 fn wiki_safe(s: &str) -> bool {
@@ -141,7 +163,7 @@ pub fn file_link(path: &str, subpath: &str) -> String {
 pub fn index_text(c: &Canvas) -> IndexText {
     let mut out = IndexText::default();
     let mut line = 0;
-    let mut add = |piece: String, node_id: &str, edge_id: &str| {
+    let mut add = |piece: String, closing: usize, node_id: &str, edge_id: &str| {
         if piece.trim().is_empty() {
             return;
         }
@@ -160,17 +182,18 @@ pub fn index_text(c: &Canvas) -> IndexText {
             last_line: line,
             node_id: node_id.to_owned(),
             edge_id: edge_id.to_owned(),
+            closing,
         });
     };
     for n in &c.nodes {
         if n.is_file() {
             if !n.file.trim().is_empty() {
-                add(file_link(n.file.trim(), &n.subpath), &n.id, "");
+                add(file_link(n.file.trim(), &n.subpath), 0, &n.id, "");
             }
         } else if n.is_link() {
-            add(url_text(&n.url), &n.id, "");
+            add(url_text(&n.url), 0, &n.id, "");
         } else if n.is_group() {
-            add(brulion_qt::simplified(&n.label), &n.id, "");
+            add(brulion_qt::simplified(&n.label), 0, &n.id, "");
             // The picture is a file of the notebook; one written by hand may be an address (as a
             // link node's) or the picture itself, which is no text to find.
             let picture = n.background.trim();
@@ -178,17 +201,18 @@ pub fn index_text(c: &Canvas) -> IndexText {
                 .get(..5)
                 .is_some_and(|scheme| scheme.eq_ignore_ascii_case("data:"));
             if picture.contains("://") {
-                add(url_text(picture), &n.id, "");
+                add(url_text(picture), 0, &n.id, "");
             } else if !picture.is_empty() && !embedded {
-                add(file_link(picture, ""), &n.id, "");
+                add(file_link(picture, ""), 0, &n.id, "");
             }
         } else {
             // Text nodes, and the text of a type Brulion does not know.
-            add(sanitized(&n.text), &n.id, "");
+            let (text, closing) = sanitized(&n.text);
+            add(text, closing, &n.id, "");
         }
     }
     for e in &c.edges {
-        add(brulion_qt::simplified(&e.label), "", &e.id);
+        add(brulion_qt::simplified(&e.label), 0, "", &e.id);
     }
     out
 }
@@ -200,27 +224,114 @@ pub fn index_text_of_file(file_text: &str) -> IndexText {
         .unwrap_or_default()
 }
 
-/// The index's ParsedNote of a canvas: `parse_note()` of its index text with everything but blocks,
-/// links, headings and tags left out (no tasks, reminders, properties, frontmatter, aliases, block
-/// ids, journal day); the title is the file's name without ".canvas".
-pub fn index_note(path: &str, index_text: &str, config: &VaultConfig) -> ParsedNote {
-    // The tasks are dropped below, so the zone their clocks would be measured in cannot matter.
-    let mut note = parse_note(path, index_text, config, &jiff::tz::TimeZone::UTC);
-    note.title = canvas_title(path);
-    note.frontmatter.clear();
-    note.properties.clear();
-    note.aliases.clear();
-    note.tasks.clear();
-    note.reminders.clear();
-    note.block_ids.clear();
-    note.journal_date = None;
-    for b in &mut note.blocks {
-        b.task = None;
-        b.reminders.clear();
-        b.id.clear();
-        b.properties.clear();
+/// The index's ParsedNote of a canvas, from its index text `text` ([`IndexText::text`]) and the
+/// `segments` of it: blocks, links, headings and tags, and nothing else of a note (no tasks,
+/// reminders, properties, frontmatter, aliases, block ids, journal day); the title is the file's
+/// name without ".canvas".
+///
+/// Each segment is parsed as a text of its own, so nothing a card or a label leaves open (code, a
+/// comment, a formula, HTML, a list) or begins with reaches another card: that holds for every
+/// sign of the dialect, those of later versions too. The blocks' texts share `text`.
+pub fn index_note(
+    path: &str,
+    text: &Arc<str>,
+    segments: &[IndexSegment],
+    config: &VaultConfig,
+) -> ParsedNote {
+    let options = ParseOptions {
+        structure: StructureOptions {
+            frontmatter: false,
+            page_properties: false,
+        },
+        // The tasks are dropped, so the zone their clocks would be measured in cannot matter.
+        time_zone: jiff::tz::TimeZone::UTC,
+    };
+    let mut note = ParsedNote {
+        path: path.to_owned(),
+        title: canvas_title(path),
+        ..ParsedNote::default()
+    };
+    let mut tags: HashSet<String> = HashSet::new();
+    let mut lines = line_starts(text);
+    for s in segments {
+        let (Some(from), Some(to)) = (lines(s.first_line), lines(s.last_line + 1)) else {
+            continue;
+        };
+        // (Without the line break that ends the segment's last line.)
+        let to = if text[from..to].ends_with('\n') {
+            to - 1
+        } else {
+            to
+        };
+        let read = |to| parse_note_with("", &Arc::from(&text[from..to]), config, &options, None);
+        let mut part = read(to);
+        if s.closing > 0 {
+            part.links = read(to - s.closing).links;
+        }
+        let first_block = note.blocks.len();
+        note.blocks.extend(part.blocks.into_iter().map(|b| Block {
+            kind: b.kind,
+            line: b.line + s.first_line,
+            end_line: b.end_line + s.first_line,
+            own_end_line: b.own_end_line + s.first_line,
+            depth: b.depth,
+            heading_level: b.heading_level,
+            parent: b.parent.map(|p| p + first_block),
+            raw: moved(&b.raw, text, from),
+            text: moved(&b.text, text, from),
+            lang: b.lang,
+            tags: b.tags,
+            children: b.children.into_iter().map(|c| c + first_block).collect(),
+            ..Block::default()
+        }));
+        note.links.extend(part.links.into_iter().map(|l| Link {
+            line: l.line + s.first_line,
+            from: l.from + from,
+            to: l.to + from,
+            ..l
+        }));
+        note.headings
+            .extend(part.headings.into_iter().map(|h| Heading {
+                line: h.line + s.first_line,
+                ..h
+            }));
+        for tag in part.tags {
+            if !tags.contains(&tag) {
+                tags.insert(tag.clone());
+                note.tags.push(tag);
+            }
+        }
     }
+    note.blocks.shrink_to_fit();
+    note.links.shrink_to_fit();
+    note.headings.shrink_to_fit();
     note
+}
+
+/// Where the lines of `text` start, asked for in rising order; the end of the text for the line
+/// after its last one, `None` beyond that.
+fn line_starts(text: &str) -> impl FnMut(usize) -> Option<usize> + '_ {
+    let (mut line, mut at) = (0, 0);
+    move |wanted| {
+        while line < wanted {
+            if at >= text.len() {
+                return None;
+            }
+            at = text[at..].find('\n').map_or(text.len(), |n| at + n + 1);
+            line += 1;
+        }
+        (line == wanted).then_some(at)
+    }
+}
+
+/// `part`, a text of a card parsed on its own, in the whole index text `whole`, where the card
+/// starts at `from`.
+fn moved(part: &SharedText, whole: &Arc<str>, from: usize) -> SharedText {
+    if part.is_slice() {
+        SharedText::slice(whole, from + part.from(), from + part.to())
+    } else {
+        part.clone()
+    }
 }
 
 /// The node (or the edge) a 0-based line of the index text comes from: `(node id, edge id)` — the

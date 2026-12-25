@@ -5348,6 +5348,43 @@ pub struct CleanupItemDto {
 pub struct CleanupScanResult {
     pub items: Vec<CleanupItemDto>,
     pub total_bytes: u64,
+    /// Files that can name others and could not be read: what they may name is not in `items`.
+    pub unread: Vec<CleanupUnreadDto>,
+    /// How many notes are encrypted, or have an encrypted passage, and are locked. Which ones is
+    /// not told.
+    pub locked_notes: usize,
+    /// How many files are left out only because one of `unread` may name them.
+    pub withheld: usize,
+    /// Files of `items` may be used all the same: a note is locked, or a file is `names_unknown`.
+    pub uncertain: bool,
+}
+
+/// Why the clean-up could not read a file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub enum CleanupUnreadReason {
+    /// It does not read as what it should be: conflict marks, a typing error.
+    Damaged,
+    /// A part of it is missing.
+    CutShort,
+    /// A canvas beyond the limits.
+    TooLarge,
+    /// Not saved as UTF-8.
+    NotUtf8,
+    /// It does not open; also a folder that cannot be listed.
+    Unreadable,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct CleanupUnreadDto {
+    /// "" is the notebook's own folder.
+    pub path: String,
+    pub reason: CleanupUnreadReason,
+    /// It may name more than its text at hand does: files of `items` may be used there.
+    pub names_unknown: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -5355,6 +5392,10 @@ pub struct CleanupScanResult {
 #[serde(rename_all = "camelCase")]
 pub struct CleanupTrashParams {
     pub paths: Vec<String>,
+    /// The user was told that the files may be used where Brulion cannot read
+    /// (`CleanupScanResult.uncertain`) and wants them moved.
+    #[serde(default)]
+    pub even_if_uncertain: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -5363,6 +5404,14 @@ pub struct CleanupTrashParams {
 pub struct CleanupTrashResult {
     pub trashed_count: usize,
     pub trashed_paths: Vec<String>,
+    /// Files that were asked for and stay: something names them by now, or a file that may name
+    /// them cannot be read.
+    pub kept_paths: Vec<String>,
+    /// Files that could not be moved.
+    pub failed_paths: Vec<String>,
+    /// Nothing was moved: files that are still offered may be used where something cannot be read by
+    /// now, and `evenIfUncertain` was not said.
+    pub needs_confirmation: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

@@ -4421,8 +4421,9 @@ settles; it waits for a notebook that is still being indexed, when links are not
   file named like a linked one in another folder (`old/plan.png` next to `assets/plan.png`) is not
   offered. Plain-text mentions of a note's title do not count. A canvas's links are read by the
   index (`brulion-canvas`'s `index_text`): file nodes, links in text cards and groups' `background`
-  pictures count as references, show the canvas among their backlinks and are not offered. Links
-  inside native SVG drawings are not read, so a note reached only from one of them is offered. A PDF or picture a drawing lies on is offered when no note links to it: the drawing keeps
+  pictures count as references, show the canvas among their backlinks and are not offered. The names
+  in files the index takes no links from count too (`cleanupscan.rs`): the links of a drawing's
+  elements (`.svg`, `.excalidraw`, `*.excalidraw.md`), a base's filters, a sync's conflict copies. A PDF or picture a drawing lies on is offered when no note links to it: the drawing keeps
   its raster (docs/SYNTAX.md "Backdrop") and only "Another PDF page…" needs the file.
 * **Never offered:** daily notes, the templates folder and the journal template, plugin folders
   (`Plugins/`, `Wtyczki/`, `Erweiterungen/`, any letter case), the notebook's own extensions
@@ -4431,16 +4432,34 @@ settles; it waits for a notebook that is still being indexed, when links are not
   canvases (`.canvas`), bases (`.base`), drawings (`.excalidraw`, `*.excalidraw.md`, Markdown notes
   with `excalidraw-plugin:` frontmatter, and native Brulion `.svg` drawings), and encrypted notes
   (`.mdenc`).
+* **Files that cannot be read** (`cleanupscan.rs`): what the text of such a file names is not
+  offered, however little of it reads: a canvas with conflict marks (both sides), over the limits, of
+  another shape or cut in the middle, a damaged drawing, a note, canvas or base that is not UTF-8. The
+  names of files are looked for in the text itself, in any letter case, percent-encoded or with JSON's
+  escapes, also cut off at the end: one file too many kept costs less than one too few. The view names
+  the file (the first 20) and why it could not be read.
+* **What cannot be known** holds nothing back: the missing part of a cut file, a damaged `.svg`
+  drawing (its scene is encoded), a file or folder that does not open, damaged
+  `.brulion/config.json` (it says where the templates are), notes with locked encrypted text. The list
+  is shown, a line above it says that files on it may be used there, and "Move to trash" asks once
+  more; so it does when something stopped being readable after the scan and one of the ticked files is still offered. Otherwise one encrypted note would take the whole view away. Locked notes are counted, never
+  named; what is unlocked, or opens with one of the last two passwords remembered in the session, is read in memory, and
+  what it links to counts as any link (one scan derives keys for about a second, 1,800,000 rounds or one try, and the next goes on from there: notes it did not come to count as locked). A cut
+  that leaves a valid file cannot be noticed. An empty canvas is an empty canvas (docs/SYNTAX.md).
 * **Choosing:** nothing is ticked at first. A `BSegmented` shows everything, the notes or the
   attachments; a tap on a row (or its check box) ticks it, "Select all" ticks what is shown; the row's
   button opens the file. A row says what deleting it would take away (open tasks, reminders).
+* **Looked at once more:** the notebook is compared with the disk and scanned again right before the
+  move. A file that got a link since, or that a file which became unreadable may name, stays, and a
+  toast says how many did.
 * **Removing:** "Move to trash" takes what is **ticked and shown** (a ticked note stays when
   only attachments are shown) after a confirmation, which counts the files holding open tasks or
   reminders; "Undo" in the toast restores all of them, also after leaving the view
   (`Workspace.deletePages`, `restoreAll`). Nothing is deleted for good here: that is the trash's
   business. The list follows the index, so a picture left without links by a removed note appears next.
 
-Tests: `tst_notebook_cleanup` (each kind of reference, what is never offered), `tst_shell_workspace_wiring`
+Tests: `cleanup_unread.rs` (`brulion-app-shell`: files that cannot be read, locked notes, the second look),
+`BackupsView.cleanup.test.tsx`, `tests/desktop/cleanup-unread.test.mjs`, `tst_notebook_cleanup` (each kind of reference, what is never offered), `tst_shell_workspace_wiring`
 (`unreferencedFiles`), `--selftest-shell` (`checkCleanup`: ticks with real taps and clicks, Back, the filter, the
 confirmation, Undo from another view), `tst_content_qml` (the route without QML warnings).
 

@@ -282,7 +282,8 @@ fn indexing(c: &Canvas) -> String {
     out.push(R);
     out += &note_text(&index_note(
         "Plany/Tablica Ąę.canvas",
-        &t.text,
+        &std::sync::Arc::from(t.text.as_str()),
+        &t.segments,
         &VaultConfig::default(),
     ));
     out

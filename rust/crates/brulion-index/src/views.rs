@@ -343,6 +343,14 @@ impl VaultIndex {
         self.entry(path).map(|e| e.content.clone())
     }
 
+    /// The text of the file as last indexed: a note's, a canvas's JSON; `None` when unknown.
+    pub fn file_text(&self, path: &str) -> Option<Arc<str>> {
+        if crate::canvasglue::is_canvas_path(path) {
+            return self.canvas_sources.get(path).cloned();
+        }
+        self.content(path)
+    }
+
     // ---- links ----------------------------------------------------------------------------------
 
     /// Resolves a link target (docs/SYNTAX.md §2) written in note `from`; `#fragment` and

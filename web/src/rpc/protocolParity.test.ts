@@ -728,7 +728,7 @@ const RPC_CONTRACT_MATRIX: RpcContractMatrix = {
     },
   },
   'cleanup.trash': {
-    params: { paths: ['attachments/nieuzywany-zrzut.png'] },
+    params: { paths: ['attachments/nieuzywany-zrzut.png'], evenIfUncertain: false },
     validate: (res) => {
       expect(res.trashedCount).toBe(1);
       expect(res.trashedPaths).toEqual(['attachments/nieuzywany-zrzut.png']);
