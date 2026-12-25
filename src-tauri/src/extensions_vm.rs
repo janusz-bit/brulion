@@ -2518,6 +2518,7 @@ impl VmSession {
         // Whatever an extension stores (`brulion.setSetting`) is saved at once — merged with
         // the keys others saved in the meantime — so the shell and the next run read it.
         vault_raw.store().set_flush_delay(0);
+        vault_raw.leave_outside_changes_to_another();
         vault_raw
             .open()
             .map_err(|e| format!("Cannot open vault for Luau VM: {e}"))?;

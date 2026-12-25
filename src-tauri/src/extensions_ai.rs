@@ -1365,6 +1365,107 @@ end)"#;
         assert!(!renamed.root.join("Lista.md").exists());
     }
 
+    /// The files below `dir` that hold `word`.
+    fn files_with(dir: &std::path::Path, word: &str) -> Vec<PathBuf> {
+        let mut found = Vec::new();
+        for entry in fs::read_dir(dir).unwrap().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                found.extend(files_with(&path, word));
+            } else if fs::read(&path)
+                .is_ok_and(|b| b.windows(word.len()).any(|w| w == word.as_bytes()))
+            {
+                found.push(path);
+            }
+        }
+        found
+    }
+
+    /// A notebook with a page of a secret that reactions have heard of; `hide` is done to it, and
+    /// reactions hear of that and of a note after it. The files that hold the secret then.
+    fn secret_after(page: &str, hide: impl FnOnce(&Stage)) -> Vec<PathBuf> {
+        let stage = Stage::new(
+            &[(
+                "Słuchacz",
+                "write",
+                "brulion.on('change', function(e)\n\
+                     for _, path in e.paths do brulion.appendToPage('Znane', '- ' .. path) end\n\
+                 end)",
+            )],
+            None,
+        );
+        let known = |path: &str| {
+            let text = fs::read_to_string(stage.root.join("Znane.md")).unwrap_or_default();
+            text.matches(path).count()
+        };
+        let path = format!("{page}.md");
+        let feed = with_reactions(&stage, &[page, "Inna"], false);
+        save(&stage, page, "- sekret CHRZĄSZCZ\n");
+        wait_until("the page is known", || known(&path) == 1);
+        hide(&stage);
+        assert_eq!(
+            files_with(stage.dir.path(), "CHRZĄSZCZ"),
+            Vec::<PathBuf>::new()
+        );
+        feed.changed(
+            std::iter::once(path.as_str()),
+            brulion_extensions::events::Origin::App,
+        );
+        wait_until("the page is known to be hidden", || known(&path) == 2);
+        save(&stage, "Inna", "- żółw\n");
+        wait_until("a round after that", || known("Inna.md") > 0);
+        files_with(stage.dir.path(), "CHRZĄSZCZ")
+    }
+
+    #[test]
+    fn what_was_encrypted_or_deleted_for_good_leaves_no_plain_text_beside_reactions() {
+        let password = "Źdźbło trawy 1";
+        let none = Vec::<PathBuf>::new();
+        let encrypted = |page: &str| {
+            let id = format!("{page}.md");
+            secret_after(page, |stage| {
+                stage.rpc(
+                    "encryption.encryptNote",
+                    json!({ "pageId": id, "password": password }),
+                );
+            })
+        };
+        assert_eq!(encrypted("Sejf"), none, "a note");
+        assert_eq!(encrypted("journals/2026-12-24"), none, "a day");
+        let inline = secret_after("Sejf", |stage| {
+            stage.rpc(
+                "encryption.encryptInline",
+                json!({
+                    "pageId": "Sejf.md", "text": "CHRZĄSZCZ", "start": 9, "end": 18,
+                    "password": password,
+                }),
+            );
+        });
+        assert_eq!(inline, none, "a passage");
+        // Encrypted by another device: the sync takes the plain file and this device's versions
+        // are not the extensions' to write.
+        let synced = secret_after("Sejf", |stage| {
+            fs::remove_file(stage.root.join("Sejf.md")).unwrap();
+            fs::write(stage.root.join("Sejf.mdenc"), "{}").unwrap();
+        });
+        assert_eq!(synced, none, "by a sync");
+    }
+
+    #[test]
+    fn a_locked_app_leaves_no_plain_text_of_an_encrypted_note() {
+        let left = secret_after("Sejf", |stage| {
+            stage.rpc("lock.configure", json!({ "newPassphrase": "4829" }));
+            stage.rpc(
+                "encryption.encryptNote",
+                json!({ "pageId": "Sejf.md", "password": "Źdźbło trawy 1" }),
+            );
+            stage.rpc("lock.lock", json!({}));
+            thread::sleep(Duration::from_millis(900));
+            stage.rpc("lock.unlock", json!({ "passphrase": "4829" }));
+        });
+        assert_eq!(left, Vec::<PathBuf>::new());
+    }
+
     #[test]
     fn a_view_shown_reads_what_was_saved_though_nobody_listens_to_changes() {
         let stage = Stage::new(

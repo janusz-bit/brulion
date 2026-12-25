@@ -240,6 +240,9 @@ pub struct Vault {
     pub(crate) obsidian_files: Option<ObsidianRead>,
 
     pub(crate) history: Option<Arc<History>>,
+    /// Whether what others changed or deleted goes into the history
+    /// ([`Self::leave_outside_changes_to_another`]).
+    pub(crate) snapshots_outside_changes: bool,
     pub(crate) store: LocalStore,
 
     // Watching
@@ -457,6 +460,7 @@ impl Vault {
             settings_note_text: String::new(),
             obsidian_files: None,
             history,
+            snapshots_outside_changes: true,
             store,
             watcher: None,
             watcher_factory: None,
@@ -1241,6 +1245,13 @@ impl Vault {
             && self.now_ms() - at >= util::SETTLE_MS
         {
             self.unsettled.remove(path);
+        }
+    }
+
+    /// The text of a note somebody else changed or deleted, as this vault last knew it.
+    pub(crate) fn snapshot_outside_change(&mut self, path: &str, reason: &str) {
+        if self.snapshots_outside_changes {
+            self.snapshot_cached(path, reason);
         }
     }
 
@@ -2297,7 +2308,7 @@ impl Vault {
                 let reason = change_source_name(ChangeSource::External);
                 for path in vanished {
                     if self.files.contains_key(&path) {
-                        self.snapshot_cached(&path, reason);
+                        self.snapshot_outside_change(&path, reason);
                         self.unwatch(&path);
                         self.untrack_file(&path);
                         changes.push(VaultChange::new(
@@ -2787,6 +2798,15 @@ impl Vault {
     }
 
     // --- device-local state ------------------------------------------------------------------
+
+    /// Another vault of the same device state follows this notebook (the app's own, beside the
+    /// extensions'): what others change or delete goes into the history there, and never from here.
+    /// This one hears of it later, and a text that was purged by then — of a note that is encrypted
+    /// now — would come back into the history in plain. Before its own writes it still keeps what
+    /// it writes over.
+    pub fn leave_outside_changes_to_another(&mut self) {
+        self.snapshots_outside_changes = false;
+    }
 
     /// Version history (`None` without a device state folder).
     pub fn history(&self) -> Option<&Arc<History>> {
