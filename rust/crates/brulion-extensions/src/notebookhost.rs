@@ -450,6 +450,11 @@ impl NotebookHost {
     /// `content` now.
     fn wrote(&mut self, extension: &str, path: &str, before: Option<&str>, content: &str) {
         if self.options.update_index {
+            // (A line added to what somebody else wrote: what the extension read before is old, and
+            // the index, which is new from here on, would not tell.)
+            if self.index.borrow().content(path).as_deref() != before {
+                self.read_again.borrow_mut().insert(path.to_owned());
+            }
             self.follow_outside_change(path, before);
             self.index.borrow_mut().update(path, content);
         }

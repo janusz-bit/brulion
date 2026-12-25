@@ -410,6 +410,44 @@ fn a_page_changed_since_it_was_read_is_not_written_over() {
 }
 
 #[test]
+fn a_line_added_first_does_not_let_an_old_text_go_over_the_users() {
+    let mut app = App::open(&[("Lista.md", "- [ ] kupić żółwia\n- żaba\n")]);
+    app.load("pisarz", WRITER);
+    for (n, first) in [
+        "brulion.appendToPage('Lista', '- dopisane')",
+        "brulion.setTask(brulion.blocks({ page = 'Lista' })[1].ref, 'x')",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let typed = format!("- [ ] kupić żółwia\n- żaba\n- od użytkownika {n}\n");
+        app.typed("Lista.md", &typed);
+        let code = format!(
+            "local text = brulion.read('Lista')\n{first}\nbrulion.write('Lista', text .. '- nowe\\n')"
+        );
+        let refused = app.nb.engine.evaluate("pisarz", &code, "test");
+        assert!(
+            refused.error.contains("stale:"),
+            "{first}: {}",
+            refused.error
+        );
+        let there = app.nb.on_disk("Lista.md");
+        assert!(
+            there.contains(&format!("- od użytkownika {n}\n")),
+            "{there}"
+        );
+        // Read again it goes on from what is there.
+        let code = "brulion.write('Lista', brulion.read('Lista') .. '- nowe\\n')";
+        assert!(app.nb.engine.evaluate("pisarz", code, "test").ok());
+        assert_eq!(app.nb.on_disk("Lista.md"), format!("{there}- nowe\n"));
+    }
+    // Its own line alone is no reason to look again.
+    let own = "local text = brulion.read('Lista')\nbrulion.appendToPage('Lista', '- a')\n\
+               brulion.write('Lista', text)";
+    assert!(app.nb.engine.evaluate("pisarz", own, "test").ok());
+}
+
+#[test]
 fn a_page_taken_away_since_the_index_read_it_is_not_made_again() {
     let mut app = App::open(&[("Lista.md", "- [ ] kupić żółwia\n")]);
     app.load("pisarz", WRITER);
