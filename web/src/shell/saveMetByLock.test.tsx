@@ -130,3 +130,17 @@ it('the lock of another note leaves the text of the one that is opened', async (
   expect(state().activePage).toMatchObject({ id: NOTE, unlocked: true });
   expect(state().activePageEncryption?.isUnlocked).toBe(true);
 });
+
+it.each(locks)('another language brings no text when %s lock before the answer', async (_, lock) => {
+  await openNote();
+  shell.hold('page.read');
+  const before = shell.calls.length;
+  void state().updateSettings({ language: state().language === 'de' ? 'en' : 'de' });
+  await run(() => {});
+  expect(shell.calls.slice(before).map(({ method }) => method)).toContain('page.read');
+  await run(async () => void (await lock()));
+  await run(() => shell.release('page.read'));
+  expect(state().activePageId).toBe(NOTE);
+  expect(state().activePage).toMatchObject({ id: NOTE, unlocked: false, content: '' });
+  expect(state().activePageEncryption?.isUnlocked).not.toBe(true);
+});
