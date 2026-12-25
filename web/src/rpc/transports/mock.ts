@@ -5730,12 +5730,14 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
                 const clamped = Math.max(0, Math.min(current.text.length, cmd.offset));
                 const before = current.text.slice(0, clamped);
                 const after = current.text.slice(clamped);
-                blocks[idx] = { ...current, text: before };
-                const insertAt = current.collapsed ? findSubtreeEnd(blocks, idx) + 1 : idx + 1;
-                blocks.splice(insertAt, 0, {
+                // (As the shell: at the start of a text the new block is an empty one above it.)
+                const isAtStart = clamped === 0 && after !== '';
+                if (!isAtStart) blocks[idx] = { ...current, text: before };
+                const below = current.collapsed ? findSubtreeEnd(blocks, idx) + 1 : idx + 1;
+                blocks.splice(isAtStart ? idx : below, 0, {
                   id: nextId('blk'),
                   indent: current.indent,
-                  text: after,
+                  text: isAtStart ? '' : after,
                   isTask: Boolean(current.isTask),
                   done: false,
                 });

@@ -1,10 +1,11 @@
 import { act, fireEvent } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { EditorCommand } from '@/rpc';
+import { RpcCallError, type EditorCommand, type RpcTransport } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import {
   activeField,
   closeOutliner,
+  compose,
   NEXT_PAGE,
   openBlock,
   openOutliner,
@@ -15,7 +16,13 @@ import {
   type,
   type OutlinerShell,
 } from '@/test/outlinerShell';
-import { flushActiveEdits, saveOpenFields, unsavedTexts } from './draftFlush';
+import {
+  FLUSH_ACTIVE_EDIT_EVENT,
+  flushActiveEdits,
+  saveOpenFields,
+  unsavedTexts,
+} from './draftFlush';
+import type { MobileBlockTarget } from './mobileBlockTarget';
 
 /**
  * What is typed while others change the note too, on two pages, and while the shell does not
@@ -82,6 +89,21 @@ describe('a change by somebody else that comes in the answer of a command of the
     if (key === 'Enter') return;
     expect(note).toContain('ma!?');
     expect(isKeptBeside()).toBe(true);
+  });
+
+  it('is shown when nothing was typed over it, and typed on', async () => {
+    const { shell } = await openOutliner(['ala', 'ma']);
+    openBlock(1);
+    type('!');
+    press('Tab');
+    await writes(shell, 'ma!', 'cudzy');
+    press('ArrowUp', { altKey: true });
+    await shell.settle();
+    expect(shown()).toBe('cudzy|');
+    type('?');
+    await leave(shell);
+    expect((await shell.note()).map((line) => line.trim())).toContain('cudzy?');
+    expect(toasts()).toEqual([]);
   });
 
   it.each(['Tab', 'Backspace', 'Enter'])(
@@ -424,4 +446,243 @@ describe('a text typed after a refused save into a block that the keys of a left
     expect(note.join(' ').match(/żółtego/g)).toHaveLength(1);
     expect(isKeptBeside()).toBe(false);
   });
+});
+
+/** What was sent by now is carried out, and its answers wait. */
+const turn = () => act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+
+describe('a composition while keys wait', () => {
+  it.each([
+    ['Home', 'before', saveOpenFields],
+    ['Home', 'after', saveOpenFields],
+    ['a quit', 'before', flushActiveEdits],
+    ['a quit', 'after', flushActiveEdits],
+  ])('is asked for once by %s %s the answer', async (_name, when, ask) => {
+    const { shell } = await openOutliner(['ala', 'ma']);
+    let asked = 0;
+    const count = (event: Event) => {
+      asked += 1;
+      // (Or a circle would hold the test for good.)
+      if (asked > 50) event.stopImmediatePropagation();
+    };
+    window.addEventListener(FLUSH_ACTIVE_EDIT_EVENT, count, true);
+    openBlock(0);
+    press('Enter');
+    await turn();
+    if (when === 'before') act(() => void ask());
+    compose('zół');
+    await shell.answer();
+    if (when === 'after') act(() => void ask());
+    await turn();
+    window.removeEventListener(FLUSH_ACTIVE_EDIT_EVENT, count, true);
+    expect(asked).toBeLessThan(4);
+    expect(unsavedTexts().join(' ')).toContain('zół');
+    fireEvent.compositionEnd(activeField()!, { data: 'zół' });
+    await leave(shell);
+    expect(await shell.note()).toEqual(['ala', 'zół', 'ma']);
+  });
+
+  it.each([
+    [['Tab', 'Tab'], 2, ['ala', '  koZta']],
+    [['Tab', 'Backspace'], 0, ['alaZkota']],
+    [['Tab', 'Enter'], 2, ['ala', '  ko', '  Zta']],
+  ])('is where the caret was (%s)', async (keys, at, note) => {
+    for (const ends of ['before', 'after']) {
+      const { shell } = await openOutliner(['ala', 'kota']);
+      const field = openBlock(1, at);
+      for (const key of keys) press(key);
+      compose('Z');
+      const end = () => fireEvent.compositionEnd(field, { data: 'Z' });
+      if (ends === 'before') end();
+      await shell.settle();
+      if (ends === 'after') end();
+      await shell.settle();
+      await leave(shell);
+      expect(await shell.note(), ends).toEqual(note);
+      closeOutliner();
+    }
+  });
+
+  it('is in the note when its view is closed', async () => {
+    const { shell, unmount } = await openOutliner(['ala', 'ma']);
+    openBlock(0);
+    press('Enter');
+    compose('zół');
+    unmount();
+    await shell.settle();
+    expect(await shell.note()).toEqual(['ala', 'zół', 'ma']);
+  });
+});
+
+describe('what the page’s own commands did before', () => {
+  it('is over for a block that an undo made again', async () => {
+    const { shell } = await openOutliner(['ala', 'l', 'kota']);
+    openBlock(1, 0);
+    press('Backspace');
+    openBlock(2);
+    await shell.settle();
+    press('z', { ctrlKey: true });
+    await shell.settle();
+    openBlock(1);
+    type('ek');
+    await shell.elsewhere((blocks) => ({ type: 'deleteBlock', blockId: blocks[1]!.id }));
+    await showPage(PAGE);
+    await leave(shell);
+    expect(await shell.note()).toEqual(['ala', 'lek', 'kota']);
+  });
+
+  it('is over for a block that an undo elsewhere brought back', async () => {
+    const { shell } = await openOutliner(['ala', 'ma', 'kota']);
+    openBlock(1, 0);
+    press('Backspace');
+    await leave(shell);
+    // (The button of the page: no command of the outliner.)
+    act(() => void useAppStore.getState().runEditorCommand(PAGE, { type: 'undo' }));
+    await shell.settle();
+    openBlock(1);
+    type(' żółwia');
+    await shell.elsewhere((blocks) => ({ type: 'deleteBlock', blockId: blocks[1]!.id }));
+    await showPage(PAGE);
+    await leave(shell);
+    expect(await shell.note()).toEqual(['ala', 'ma żółwia', 'kota']);
+  });
+
+  it('is over for a block that shows what somebody else made of it since', async () => {
+    const { shell } = await openOutliner(['ala', 'ma', 'kota', 'psa']);
+    openBlock(1);
+    type('X');
+    openBlock(2);
+    await shell.settle();
+    await writes(shell, 'maX', 'ma');
+    type('!');
+    openBlock(3);
+    await shell.settle();
+    openBlock(1);
+    type('?');
+    await leave(shell);
+    expect(await shell.note()).toEqual(['ala', 'ma?', 'kota!', 'psa']);
+    expect(toasts()).toEqual([]);
+  });
+});
+
+describe('texts that wait for their turn', () => {
+  it('go to the page under its new name', async () => {
+    const { shell } = await openOutliner(['ala', 'ma', 'kota']);
+    const real = shell.base.call.bind(shell.base) as (...call: unknown[]) => Promise<never>;
+    let isRenamed = false;
+    shell.base.call = (async (method: string, params: { pageId?: string }) => {
+      if (params.pageId === PAGE && isRenamed) throw new RpcCallError('Page not found', 'not_found');
+      if (params.pageId === 'nowa') return real(method, { ...params, pageId: PAGE });
+      return real(method, params);
+    }) as RpcTransport['call'];
+    for (const [row, letter] of [...'!?+'].entries()) {
+      openBlock(row);
+      type(letter);
+    }
+    await turn();
+    const { activePage } = useAppStore.getState();
+    isRenamed = true;
+    shell.renamed(PAGE, 'nowa');
+    act(() =>
+      useAppStore.setState({
+        lastPageRename: { from: PAGE, to: 'nowa' },
+        activePageId: 'nowa',
+        activePage: { ...activePage!, id: 'nowa' },
+      } as never),
+    );
+    await leave(shell);
+    expect(await shell.note('nowa')).toEqual(['ala!', 'ma?', 'kota+']);
+    expect(toasts()).toEqual([]);
+  });
+
+  it('are what the view opened next goes on from', async () => {
+    const { shell, unmount, again } = await openOutliner(['ala', 'ma', 'kota']);
+    openBlock(0);
+    type('!');
+    openBlock(1);
+    type('?');
+    unmount();
+    again();
+    openBlock(1);
+    type('Z');
+    await leave(shell);
+    expect((await shell.note())[0]).toBe('ala!');
+    expect(Array.from((await shell.note())[1]!).toSorted()).toEqual(Array.from('?Zam'));
+    expect(await shell.note()).toHaveLength(3);
+    expect(toasts()).toEqual([]);
+  });
+
+  it('are not written over by the list button of the keyboard bar', async () => {
+    const { shell } = await openOutliner(['ala', 'ma', 'kota']);
+    // (The button reads the lines of the note.)
+    const real = shell.base.call.bind(shell.base) as (...call: unknown[]) => Promise<{ blocks: object[] }>;
+    shell.base.call = (async (method: string, params: unknown) => {
+      const answer = await real(method, params);
+      if (method !== 'editor.command') return answer;
+      return { ...answer, blocks: answer.blocks.map((b, line) => ({ ...b, line, kind: 'listItem' })) };
+    }) as RpcTransport['call'];
+    openBlock(1);
+    let target: MobileBlockTarget | undefined;
+    const detail = { provide: (given: MobileBlockTarget) => (target = given) };
+    const ask = new CustomEvent('brulion:mobile-block-target', { bubbles: true, detail });
+    act(() => void activeField()!.dispatchEvent(ask));
+    act(() => void target!.cycleList('ma'));
+    await turn();
+    openBlock(2);
+    type(' żółw');
+    openBlock(0);
+    await leave(shell);
+    expect(shell.commands.map(({ type: kind }) => kind)).toContain('replaceSource');
+    expect((await shell.note()).join(' ')).toContain('kota żółw');
+  });
+
+  it('are known as saved when a step saved more than its key was pressed with', async () => {
+    const { shell } = await openOutliner(['ala', 'ma']);
+    openBlock(0);
+    type('!');
+    openBlock(1);
+    type('34');
+    press('Tab');
+    type('5');
+    await shell.settle();
+    expect(unsavedTexts()).toEqual([]);
+    expect(await shell.note()).toEqual(['ala!', '  ma345']);
+  });
+});
+
+describe('a block edited again while the keys it was left with are carried out', () => {
+  it.each([
+    ['composed', '!', ['ala', 'ma!', 'x', 'kota']],
+    ['corrected', 'mą', ['ala', 'mą', 'x', 'kota']],
+  ])('has what is %s there', async (how, text, note) => {
+    const { shell } = await openOutliner(['ala', 'ma', 'kota']);
+    openBlock(1);
+    press('Enter');
+    type('x');
+    openBlock(0);
+    const field = openBlock(1);
+    if (how === 'composed') {
+      type(text);
+      compose('?');
+      fireEvent.compositionEnd(field, { data: '?' });
+      press('Backspace');
+    } else fireEvent.change(field, { target: { value: text, selectionStart: 2, selectionEnd: 2 } });
+    openBlock(0);
+    await leave(shell);
+    expect(await shell.note()).toEqual(note);
+    expect(toasts()).toEqual([]);
+  });
+});
+
+it('a composition whose block is joined to another before its end is in that one', async () => {
+  const { shell } = await openOutliner(['ala', 'ma', 'kota']);
+  openBlock(1, 0);
+  press('Backspace');
+  press('ArrowUp');
+  openBlock(2);
+  openBlock(1);
+  press('End');
+  compose('ż');
+  await leave(shell);
+  expect(await shell.note()).toEqual(['alamaż', 'kota']);
 });

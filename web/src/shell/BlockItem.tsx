@@ -299,10 +299,10 @@ function normalizeTaskState(block: EditorBlock): TaskStateValue {
 }
 
 /**
- * What the outliner answers to a step that was given the block's draft: whether the draft is in the
- * note, once that is known. `null`: the key waits for the step before it, and nothing was taken.
+ * What the outliner answers to a step that was given the block's draft: the text it put into the
+ * note, once that is known (`null`: none). `null` at once: the key waits for the step before it, and nothing was taken.
  */
-type StepAnswer = void | null | Promise<boolean | void>;
+type StepAnswer = void | null | Promise<string | null | void>;
 
 export interface BlockItemProps {
   block: EditorBlock;
@@ -1116,7 +1116,11 @@ export function BlockItem({
       before: keptRef.current,
     };
     keptRef.current = kept;
-    void step.then((isSaved) => settleKept(kept, isSaved !== false));
+    void step.then((saved) => {
+      // (The field may have been typed into until the step had its turn, and that was saved.)
+      if (saved) kept.text = saved;
+      settleKept(kept, saved !== null);
+    });
   };
   /** The draft is in the note: the block shows it as the note reads it. */
   const showNoteText = () => {

@@ -41,6 +41,7 @@ import {
 } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { BACK_PRIORITY, useAndroidBackHandler } from './androidBack';
+import { isRetired } from './androidRetire';
 import { BlockItem, findWikiLinkAtCaret, type BlockCommentCount } from './BlockItem';
 import {
   FLUSH_ACTIVE_EDIT_EVENT,
@@ -322,10 +323,12 @@ type SavedText =
   | { kind: 'locked' };
 
 /**
- * A page as the commands of this outliner left it. It stays while one of them is on its way: the
- * page may be left with that, and opened again.
+ * A page as the commands of its view left it. It stays while one of them is on its way: the page may
+ * be left with that, and opened again (`pageNow`).
  */
 interface PageNow {
+  /** A view shows it: another view of the page (a split pane) has its own. */
+  isShown: boolean;
   /** What is on its way to the shell for the page. */
   line: PageLine;
   /** The blocks as they are shown, and those of the last answer that came after that. */
@@ -346,7 +349,26 @@ interface PageNow {
   gone: Set<string>;
 }
 
+/** The pages by their notebook and id, each as it was shown last. */
+const pages = new Map<string, PageNow>();
+
+/**
+ * The page at `key` for the view that opens it: as the last view left it, when something it asked for
+ * is still on its way.
+ */
+function pageNow(key: string): PageNow {
+  const known = pages.get(key);
+  if (known && !known.isShown && !known.line.isIdle) return known;
+  for (const [other, { isShown, line }] of pages) {
+    if (!isShown && line.isIdle) pages.delete(other);
+  }
+  const page = newPage();
+  pages.set(key, page);
+  return page;
+}
+
 const newPage = (): PageNow => ({
+  isShown: false,
   line: new PageLine(),
   shown: [],
   blocks: [],
@@ -485,8 +507,7 @@ function noteLanded(
     noteMoved(texts, blockId, base, text);
   }
   if (draftKeptAs || reads === undefined) return;
-  const isNoted = texts.page.moved.get(holder)?.some(({ from, to }) => from === base && to === reads);
-  if (!isNoted) noteMoved(texts, holder, base, reads);
+  noteMoved(texts, holder, base, reads);
   if (holder === blockId) {
     if (whole !== text) noteMoved(texts, blockId, text, reads);
     return;
@@ -506,13 +527,22 @@ function saveBefore(texts: BlockTexts, blockId: string): BlockSave | undefined {
   return save?.how === 'left' ? undefined : save;
 }
 
+/** `blocks` are the page's now. */
+function noteShown(page: PageNow, blocks: EditorBlock[]) {
+  const before = new Set(page.blocks.map((b) => b.id));
+  page.blocks = blocks;
+  for (const { id } of blocks) {
+    if (before.has(id)) continue;
+    // (A block is there again, by an undo here or elsewhere: what became of it before is over.)
+    for (const known of [page.gone, page.joined, page.emptied]) known.delete(id);
+  }
+}
+
 /** `blocks` are the page's as a command left them, which made these `changes`. */
 function noteBlocks(texts: BlockTexts, blocks: EditorBlock[], changes: BlockChange[]) {
-  const { page } = texts;
-  page.blocks = blocks;
+  noteShown(texts.page, blocks);
   for (const { blockId, from, to } of changes) {
-    if (to === undefined) page.gone.add(blockId);
-    else page.gone.delete(blockId);
+    if (to === undefined) texts.page.gone.add(blockId);
     if (to !== undefined) noteMoved(texts, blockId, from, to);
   }
 }
@@ -713,18 +743,6 @@ export function BlockOutliner({
   // below, with the steps themselves.
   const stepHostRef = useRef<StepHost | null>(null);
   const [steps] = useState(() => new OutlineSteps(() => stepHostRef.current!));
-  const pagesRef = useRef(new Map<string, PageNow>());
-  const pageNow = (ofPageId: string, before: string) => {
-    const known = pagesRef.current.get(ofPageId);
-    if (known && !known.line.isIdle) return known;
-    for (const [id, { line }] of pagesRef.current) {
-      // (What is typed on the page being left is handed over after this render.)
-      if (id !== before && line.isIdle) pagesRef.current.delete(id);
-    }
-    const page = newPage();
-    pagesRef.current.set(ofPageId, page);
-    return page;
-  };
   // A page that only got a new name is the same page, with what is typed into it.
   const visitRef = useRef<{ pageId: string; id: number; texts: BlockTexts } | null>(null);
   if (visitRef.current?.pageId !== pageId) {
@@ -733,13 +751,20 @@ export function BlockOutliner({
     visitRef.current = {
       pageId,
       id: isSame ? id : id + 1,
-      texts: isSame ? texts : noTexts(pageNow(pageId, before)),
+      texts: isSame ? texts : noTexts(pageNow(`${vaultPath}\n${pageId}`)),
     };
   }
   const { id: visit, texts } = visitRef.current;
+  useLayoutEffect(() => {
+    const { page } = texts;
+    page.isShown = true;
+    return () => {
+      page.isShown = false;
+    };
+  }, [texts]);
   if (texts.page.shown !== blocks) {
     texts.page.shown = blocks;
-    texts.page.blocks = blocks;
+    noteShown(texts.page, blocks);
   }
 
   // What is left over here once another notebook is open goes into no note of the same name there:
@@ -751,6 +776,10 @@ export function BlockOutliner({
   //
   // Answered with the shell's answer: what is read again beside the note after it (the tree, the
   // tasks) is waited for by nobody.
+  //
+  // (The page the outliner is given: a clean-up sees by it whether the page changed or went away.)
+  const givenPageIdRef = useRef(pageId);
+  givenPageIdRef.current = pageId;
   const askShell = useCallback(
     (
       commandPageId: string,
@@ -762,6 +791,9 @@ export function BlockOutliner({
           throw new RpcCallError(tRef.current('notebookNotOpen'), 'other_vault');
         }
         const given = typeof command === 'function' ? command() : command;
+        // (The page may have got a new name while this waited for its turn.)
+        const shown = givenPageIdRef.current;
+        const onPage = wasRenamed(commandPageId, shown) ? shown : commandPageId;
         let isAnswered = false;
         const onAnswer = (res: EditorStateResult) => {
           isAnswered = true;
@@ -774,7 +806,7 @@ export function BlockOutliner({
           onSaved?.(res);
           resolve(res);
         };
-        runInOpenNotebook(commandPageId, given, onAnswer).then((res) => {
+        runInOpenNotebook(onPage, given, onAnswer).then((res) => {
           // (A locked note's answer has nothing to show, and is not told before.)
           if (res && !isAnswered) onAnswer(res);
           resolve(res);
@@ -832,7 +864,7 @@ export function BlockOutliner({
     },
     [reportCommandError],
   );
-  // For callbacks made once (`splitCapture`) that must still reach today's `pushToast`.
+  // For callbacks made once (`useState`) that must still reach today's `pushToast`.
   const reportCommandErrorRef = useRef(reportCommandError);
   reportCommandErrorRef.current = reportCommandError;
   /**
@@ -1299,6 +1331,7 @@ export function BlockOutliner({
   // (`BlockTexts`).
   const handleDraftBase = useCallback(
     (blockId: string, base: string | null) => {
+      const isSaving = texts.saves.has(blockId);
       texts.saves.delete(blockId);
       // (An editor that shows the block's text begins anew: the same text typed again is a change.)
       texts.flushed.delete(blockId);
@@ -1307,8 +1340,12 @@ export function BlockOutliner({
       } else {
         texts.bases.set(blockId, base);
         texts.refused.delete(blockId);
-        if (texts.page.line.isIdle) texts.page.moved.delete(blockId);
-        if (isFrozen(blockId)) return;
+        const isLeft = isFrozen(blockId);
+        // (What is typed from here on is made from what the block reads now, however it came to that.
+        // Not what is on its way still.)
+        const isNow = texts.page.blocks.some((b) => b.id === blockId && b.text === base);
+        if (texts.page.line.isIdle || (isNow && !isSaving && !isLeft)) texts.page.moved.delete(blockId);
+        if (isLeft) return;
         // (The field shows what the note reads already, a step on its way or not.)
         if (texts.landed.get(blockId)?.reads === base) {
           texts.landed.set(blockId, { text: base, reads: base });
@@ -1564,18 +1601,21 @@ export function BlockOutliner({
       markdown: string,
       plain?: boolean,
     ): Promise<string | null> => {
-      const base = texts.bases.get(blockId);
       let res: EditorStateResult | null;
       try {
-        res = await runEditorCommand(pageId, {
-          type: 'pasteMarkdown',
-          blockId,
-          text,
-          from,
-          to,
-          markdown,
-          ...(plain ? { plain: true } : {}),
-          ...(base !== undefined ? { baseText: base } : {}),
+        // (Its base is what the step or the save before it leaves.)
+        res = await runEditorCommand(pageId, () => {
+          const base = texts.bases.get(blockId);
+          return {
+            type: 'pasteMarkdown',
+            blockId,
+            text,
+            from,
+            to,
+            markdown,
+            ...(plain ? { plain: true } : {}),
+            ...(base !== undefined ? { baseText: base } : {}),
+          };
         });
       } catch (err) {
         reportCommandError(err);
@@ -1758,8 +1798,8 @@ export function BlockOutliner({
             };
       let holder = saved;
       const write = async (): Promise<AppendRowBlock | null> => {
-        // (Asked for before this, so it is done by now.)
-        if (saving) holder = await saving;
+        // (Asked for before this, so it is done by now, unless no answer comes: `isRetired`.)
+        if (saving && !isRetired()) holder = await saving;
         if (holder && holdsRow(holder, row)) return holder;
         if (holder && text && holder.indent === row.indent && holder.isTask === row.isTask) {
           // Made from the text as it was typed into the row, which the note may read another way.
@@ -1841,9 +1881,6 @@ export function BlockOutliner({
     [reportCommandError, sayTextNotSaved],
   );
 
-  // (The page the outliner is given: a clean-up sees by it whether the page changed or went away.)
-  const givenPageIdRef = useRef(pageId);
-  givenPageIdRef.current = pageId;
   useEffect(() => {
     appendPendingRef.current =
       appendActive && (appendDraft.trim().length > 0 || isAppendRowSaved())
@@ -2149,8 +2186,6 @@ export function BlockOutliner({
     const saved = texts.landed.get(blockId);
     const isInNote = saved?.text === text && saved.reads === block.text && begun.base === text;
     if (!isInNote) texts.landed.delete(blockId);
-    const page = shownRef.current.pageId;
-    const onPage = wasRenamed(pageId, page) ? page : pageId;
 
     /**
      * Where the caret is when the block stays: it read what was typed as `reads` once that was saved,
@@ -2172,7 +2207,7 @@ export function BlockOutliner({
     const save = async (): Promise<string | null> => {
       if (step.isReleased) return text;
       if (isInNote) {
-        step.isSaved = true;
+        step.saved = text;
         return saved.reads;
       }
       const isLeft = step.isAway();
@@ -2181,7 +2216,7 @@ export function BlockOutliner({
       const base = isOwn ? begun.base : (texts.bases.get(blockId) ?? begun.base);
       const saving = saveText(blockId, block.text, text, isLeft ? 'left' : 'step', false, base);
       const kept = saving ? await saving : { kind: 'saved' as const, reads: text };
-      step.isSaved = true;
+      step.saved = text;
       if (kept.kind === 'locked') {
         step.land('gone');
         return null;
@@ -2209,7 +2244,7 @@ export function BlockOutliner({
         return step.land(next);
       };
       const given = 'blockId' in command ? { ...command, blockId: here } : command;
-      return askShell(onPage, given, land).then(land, (err: unknown) => {
+      return askShell(pageId, given, land).then(land, (err: unknown) => {
         // Refused, with the text saved: the block reads that, and the next one is made from it.
         if (texts.landed.has(blockId)) step.land(inBlock());
         // (An empty new block goes away when it is left, and nothing is asked of it any more.)
@@ -2262,6 +2297,10 @@ export function BlockOutliner({
         await send({ type: 'splitBlock', blockId, offset }, (changes) => {
           const created = changes.find((c) => c.from === undefined);
           if (created?.to === undefined) return inBlock();
+          // At the start of a text the new block is an empty one above, and the caret stays before it.
+          if (offset === 0 && reads !== '' && !changes.some((c) => c.blockId === here)) {
+            return { blockId: here, text: reads, start: 0, end: 0, base: reads };
+          }
           const { blockId: next, to: rest } = created;
           if (!step.isAway()) {
             ephemeralEmptyBlockIdRef.current = rest.trim() === '' ? next : null;
@@ -2469,10 +2508,10 @@ export function BlockOutliner({
 
   /**
    * Takes a step from a block whose editor holds `text`, the caret at `at`. `null`: it waits for the
-   * one on its way. Otherwise whether the text is in the note then; a failure is told.
+   * one on its way. Otherwise the text that is in the note then; a failure is told.
    */
   const takeStep = useCallback(
-    (kind: StepKind, blockId: string, text: string, at = 0): Promise<boolean> | null => {
+    (kind: StepKind, blockId: string, text: string, at = 0): Promise<string | null> | null => {
       const focused = focusedBlockField();
       const field = focused?.getAttribute('data-block-input') === blockId ? focused : null;
       const shown = texts.page.blocks.find((b) => b.id === blockId)?.text;
@@ -2545,6 +2584,13 @@ export function BlockOutliner({
       const { detail } = event as CustomEvent<FlushActiveEditDetail | null>;
       const askAgain = () =>
         Promise.allSettled(detail?.keepOpen ? saveOpenFields() : flushActiveEdits());
+      const left = isRetired() ? steps.takeRetired() : null;
+      if (left) {
+        const { spot, typed } = left;
+        if (spot.text !== spot.base) saveApart(spot.blockId, spot.text, spot.base);
+        const below: EditorCommand = { type: 'insertBlockAfter', afterBlockId: spot.blockId, text: typed };
+        if (typed) runSafely(runEditorCommand(pageId, below));
+      }
       detail?.promises.push(...steps.settled(askAgain));
     };
     const nameUnsavedText = (event: Event) => {
@@ -4691,17 +4737,19 @@ export function BlockOutliner({
   const cycleBlockListStyle = async (blockId: string, draft: string): Promise<boolean> => {
     if (!(await flushTextIfDirty(blockId, draft))) return false;
     // Writes nothing (the text is saved): the note's source and lines as they are now.
-    const state = await runEditorCommand(pageId, {
-      type: 'updateBlock',
-      blockId,
-      text: draft,
-      baseText: draft,
+    // (In one turn: what is saved in between would be written over.)
+    const cycled = await inTurn(async () => {
+      const asIs: EditorCommand = { type: 'updateBlock', blockId, text: draft, baseText: draft };
+      const state = await askShell(pageId, asIs);
+      if (!state) return null;
+      const at = state.blocks.findIndex((b) => b.id === blockId);
+      const made = cycleBlockList(state.source, state.blocks, at, documentMode);
+      if (!made) return null;
+      const answer = await askShell(pageId, { type: 'replaceSource', source: made.source });
+      return { cycle: made, next: answer, index: at };
     });
-    if (!state) return false;
-    const index = state.blocks.findIndex((b) => b.id === blockId);
-    const cycle = cycleBlockList(state.source, state.blocks, index, documentMode);
-    if (!cycle) return false;
-    const next = await runEditorCommand(pageId, { type: 'replaceSource', source: cycle.source });
+    if (!cycled) return false;
+    const { cycle, next, index } = cycled;
     const block = next?.blocks.find((b) => b.line === cycle.line) ?? next?.blocks[index];
     if (block) {
       // Only when the editor has to show something else: what is being typed is left alone.

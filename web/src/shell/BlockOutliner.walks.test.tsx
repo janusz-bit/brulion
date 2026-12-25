@@ -5,6 +5,7 @@ import { useAppStore } from '@/store/appStore';
 import {
   activeField,
   closeOutliner,
+  compose,
   NEXT_PAGE,
   openBlock,
   openOutliner,
@@ -377,7 +378,24 @@ async function walkAbout(seed: number, { refuses, others, hangs }: Around = {}) 
       const isHome = random(2) === 0;
       pressed.push(isHome ? '[home]' : '[lock]');
       act(() => void (isHome ? saveOpenFields() : flushActiveEdits()));
-    } else if (chance < 24) {
+    } else if (chance < 28) {
+      // A letter composed: no key of the editor's comes before its end, but answers and saves do.
+      const letter = String.fromCodePoint(0x4e00 + typed.length);
+      typed.push(letter);
+      pressed.push(`(${letter}`);
+      const field = activeField()!;
+      compose(letter);
+      if (random(3) === 0) await shell.answer();
+      if (random(4) === 0) {
+        pressed.push('[home]');
+        act(() => void saveOpenFields());
+      }
+      // (The view may be closed before that.)
+      if (random(6) === 0 && i === 39) continue;
+      if (random(3) === 0) await shell.answer();
+      pressed.push(')');
+      fireEvent.compositionEnd(field, { data: letter });
+    } else if (chance < 32) {
       pressed.push(SAME);
       same += 1;
       press(SAME);

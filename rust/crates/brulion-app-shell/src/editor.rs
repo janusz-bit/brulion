@@ -383,19 +383,15 @@ impl PageEditorSession {
                     });
                 }
                 let before = self.doc.version();
-                // Avoid inserting a literal `[ ] ` marker in the middle of the previous block when
-                // merging two task lines.
-                if !self.doc.at(idx - 1).body.is_empty()
-                    && let Some(m) = match_task_marker(&self.doc.at(idx).body, 0)
-                {
-                    let stripped = self.doc.at(idx).body[m.content_start..].to_string();
-                    self.doc.set_body(idx, &stripped);
-                }
-                // (An empty task whose line ends with its marker gets the blank before the text.)
-                let (marker, shown) = split_task_marker(&self.doc.at(idx - 1).body);
-                if shown.is_empty() && is_glued(marker, &self.doc.at(idx).body) {
-                    let above = format!("{marker} ");
-                    self.doc.set_body(idx - 1, &above);
+                // (A table or a block of code takes no text: nothing is joined, and nothing changes.)
+                let is_text = |row: usize| {
+                    matches!(
+                        self.doc.at(row).kind,
+                        BlockKind::ListItem | BlockKind::Paragraph | BlockKind::Heading
+                    )
+                };
+                if is_text(idx - 1) && is_text(idx) {
+                    self.join_markers(idx);
                 }
                 self.doc.merge_with_previous(idx);
                 let changed = self.record_delta(&before);
@@ -1487,6 +1483,24 @@ impl PageEditorSession {
             }
         }
         (last, caret)
+    }
+
+    /// Readies the task markers of `idx` and the block above, whose texts are about to be joined.
+    fn join_markers(&mut self, idx: usize) {
+        // Avoid inserting a literal `[ ] ` marker in the middle of the previous block when merging
+        // two task lines.
+        if !self.doc.at(idx - 1).body.is_empty()
+            && let Some(m) = match_task_marker(&self.doc.at(idx).body, 0)
+        {
+            let stripped = self.doc.at(idx).body[m.content_start..].to_string();
+            self.doc.set_body(idx, &stripped);
+        }
+        // (An empty task whose line ends with its marker gets the blank before the text.)
+        let (marker, shown) = split_task_marker(&self.doc.at(idx - 1).body);
+        if shown.is_empty() && is_glued(marker, &self.doc.at(idx).body) {
+            let above = format!("{marker} ");
+            self.doc.set_body(idx - 1, &above);
+        }
     }
 
     fn record_delta(&mut self, before: &brulion_markdown::Version) -> bool {
@@ -2790,6 +2804,32 @@ mod tests {
         );
         assert!(outcome.source.starts_with("3. gęś\n"), "{}", outcome.source);
         assert!(outcome.draft_kept_as.is_some());
+    }
+
+    /// Nothing is joined to a table or a block of code, nor one of these to a text.
+    #[test]
+    fn a_join_that_joins_nothing_leaves_the_note_as_it_is() {
+        for (note, text) in [
+            ("```\nkod\n```\n\n- [ ] ważne zadanie\n", "ważne zadanie"),
+            ("| a |\n| --- |\n| b |\n\n- TODO ważne\n", "ważne"),
+            ("- [ ]\n\n```\nkod\n```\n", "```\nkod\n```"),
+        ] {
+            let mut session = PageEditorSession::from_source(note);
+            let blocks =
+                session.to_editor_blocks(None, Date::new(2026, 12, 25).unwrap(), UiLanguage::Pl);
+            let block = blocks.last().expect("the block below");
+            assert!(
+                block.text.contains(text.trim_matches('`').trim()),
+                "{:?}",
+                block.text
+            );
+            let join = EditorCommand::MergeWithPrevious {
+                block_id: block.id.clone(),
+            };
+            let outcome = run(&mut session, NoteMode::Document, &[join]);
+            assert_eq!(outcome.source, note);
+            assert!(!outcome.source_changed);
+        }
     }
 
     /// What another program did before the command is none of its changes.

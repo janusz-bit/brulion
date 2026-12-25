@@ -98,6 +98,11 @@ export class OutlinerShell {
 
   private readonly ids = new Map<string, BlockIds>();
 
+  /** The page gets the id `to`; its blocks keep theirs. */
+  renamed(from: string, to: string) {
+    this.ids.set(to, this.idsOf(from));
+  }
+
   private idsOf(pageId: string): BlockIds {
     if (!this.ids.has(pageId)) this.ids.set(pageId, new BlockIds());
     return this.ids.get(pageId)!;
@@ -263,7 +268,9 @@ export async function openOutliner(lines: string[], nextLines: string[] = []) {
   const view = render(<Note />);
   shell.commands.length = 0;
   shell.holds = () => true;
-  return { shell, ...view };
+  /** The view opened anew, once it was closed. */
+  const again = () => render(<Note />);
+  return { shell, again, ...view };
 }
 
 /** Shows a page in the same view, as a tab or a link does: no field is left with a blur. */
@@ -324,6 +331,20 @@ export function press(key: string, mods: KeyboardEventInit = {}) {
   else if (key === 'End') caret(value.length);
   else if (key === 'ArrowLeft') caret(from === to ? Math.max(0, from - 1) : from);
   else if (key === 'ArrowRight') caret(from === to ? Math.min(value.length, to + 1) : to);
+}
+
+/** Composes `text` at the caret (an input method, a dead key), and leaves the composition open. */
+export function compose(text: string) {
+  const field = activeField()!;
+  const { value, selectionStart: from, selectionEnd: to } = field;
+  fireEvent.compositionStart(field);
+  fireEvent.change(field, {
+    target: {
+      value: `${value.slice(0, from)}${text}${value.slice(to)}`,
+      selectionStart: from + text.length,
+      selectionEnd: from + text.length,
+    },
+  });
 }
 
 export function type(text: string) {

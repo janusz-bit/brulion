@@ -445,7 +445,7 @@ to take typed text away without a word, and no longer do:
   still holds a task as it was typed ("TODO kup"), while the block shows "kup": such a text, sent
   again or typed on from, is taken for what the block reads, marker included
   (`PageEditorSession::put_typed`), not for a change made meanwhile. A block removed under
-  the typing (it has left the page, and no command of the outliner was running): what was typed is
+  the typing (it has left the page, and no command of this outliner took it away): what was typed is
   added as a new block after the nearest block before it that is still there, with a toast, and
   the typing goes on in it.
 * **A key pressed while a step is on its way.** Enter, Backspace at the start of a block, Tab, an
@@ -470,8 +470,8 @@ to take typed text away without a word, and no longer do:
 
 Three rules keep this simple (`web/src/shell/`):
 
-* **One line for each page** (`PageLine`). What is asked of the shell for a page is a job in its
-  line, and begins once the job before it is done. A step is one job, with all that is done for the
+* **One line for each page in a view** (`PageLine`). What the outliner asks of the shell for a page
+  is a job in its line, and begins once the job before it is done. A step is one job, with all that is done for the
   keys behind it. A job waits for the answers to its own commands and for nothing behind it, so no two
   can wait for each other, and a page the shell does not answer about holds up no other page. A block's
   next text is made from what the last save left: the text when it landed, what that was made from
@@ -481,12 +481,13 @@ Three rules keep this simple (`web/src/shell/`):
   (`OutlineSteps.ownsText`): a save asked for meanwhile (Home, a suggestion taken) is made once the
   step has landed, of what the field holds then.
 * **Only the shell says what a command did.** Its answer names the blocks the command made, took away
-  or gave another text (`changes` of `EditorStateResult`). These are kept until the page's line is
-  empty (`PageNow`), and a text typed over an older one is sent with both changes in it
-  (`mergedOver`), into the block that has the text now. A block that reads otherwise without being
-  named was changed by somebody else (another program, a split pane, another window), and what was
-  typed is kept beside it. An empty block that Enter made goes away when it is left; what is typed into
-  it as it goes makes it anew.
+  or gave another text (`changes` of `EditorStateResult`). These are kept for a block until its
+  editor begins anew from what the block reads (`PageNow`; a view opened while the one before has
+  something on its way goes on with that), and a text typed over an older one is sent with both
+  changes in it (`mergedOver`), into the block that has the text now. A block that reads otherwise
+  without being named was changed by somebody else (another program, a split pane, another window),
+  and what was typed is kept beside it. An empty block that Enter made goes away when it is left; what
+  is typed into it as it goes makes it anew.
 
 A text that no field shows any more and the note does not have yet is known (`textOnItsWay`,
 `draftFlush.ts`): a quit and a lock wait for it, and it is among the unsaved texts until it is

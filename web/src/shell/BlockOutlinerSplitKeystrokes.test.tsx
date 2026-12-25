@@ -101,8 +101,15 @@ describe('BlockOutliner: preserving keystrokes typed immediately after Enter dur
     previousRunEditorCommand = useAppStore.getState().runEditorCommand;
   });
 
-  afterEach(() => {
+  afterEach(async () => {
     cleanup();
+    // (What a test left unanswered ends with it: the next one opens the same page.)
+    await act(async () => {
+      while (pendingCommands.length > 0) {
+        pendingCommands.shift()!.reject(new Error('the test is over'));
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      }
+    });
     useAppStore.setState({ runEditorCommand: previousRunEditorCommand });
     vi.restoreAllMocks();
   });
