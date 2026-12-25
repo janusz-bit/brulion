@@ -93,7 +93,9 @@ mod tests {
             .map(|(x, y)| Point::new(x, y));
         let photo = render_sample_photo(Size::new(400, 500), &quad).expect("photo");
         let rgb: Vec<u8> = rgb_to_rgba(&photo)
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .flat_map(|c| [c[0], c[1], c[2]])
             .collect();
         let mut jpeg = Vec::new();

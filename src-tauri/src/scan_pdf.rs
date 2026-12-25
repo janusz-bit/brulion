@@ -1024,7 +1024,9 @@ mod tests {
 
     fn jpeg_data_url(width: u32, height: u32, rgba: &[u8]) -> String {
         let rgb: Vec<u8> = rgba
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .flat_map(|c| [c[0], c[1], c[2]])
             .collect();
         let mut jpeg = Vec::new();
