@@ -30,11 +30,14 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import { useMemo, useState, type CSSProperties, type ReactNode } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { Button, SegmentedControl } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import type { AttachmentItem, DrawingElementDto, DrawingPointDto } from '@/rpc';
 import '@/styles/views/InkControls.css';
+import { coverOf, type View } from './canvasView';
+import { useSelectionBarPlace, type Box } from './selectionBarPlace';
+import { penWidth } from './sheetInk';
 
 export type InkTool =
   | 'select'
@@ -100,6 +103,11 @@ export function dashArrayFor(dash: InkDash | undefined, strokeWidth: number): st
   return undefined;
 }
 
+/** How hard the pointer presses, from 0 to 1; a half when it cannot tell, or is not asked (`isUsed`). */
+export function pressureOf({ pressure }: { pressure?: number }, isUsed: boolean): number {
+  return isUsed && pressure && Number.isFinite(pressure) && pressure > 0 ? pressure : 0.5;
+}
+
 /**
  * Computes a calligraphic variable-width closed outline SVG path when stylus pressure varies
  * across points, falling back to a crisp centerline polyline when pressure is uniform.
@@ -119,7 +127,7 @@ export function buildPressureStrokePath(
   }
   const hasPressureVariation =
     usePressure &&
-    points.some((pt) => pt.pressure !== undefined && Math.abs((pt.pressure ?? 0.5) - 0.5) > 0.04);
+    points.some((pt) => pt.pressure !== undefined && Math.abs((pt.pressure ?? 0.5) - 0.5) > 0.01);
   if (!hasPressureVariation || points.length < 3) {
     const d = points
       .map((pt, idx) => `${idx === 0 ? 'M' : 'L'} ${pt.x.toFixed(1)} ${pt.y.toFixed(1)}`)
@@ -138,8 +146,7 @@ export function buildPressureStrokePath(
     const len = Math.hypot(dx, dy) || 1;
     const nx = -dy / len;
     const ny = dx / len;
-    const pressure = Math.min(1, Math.max(0.15, p.pressure ?? 0.5));
-    const halfW = Math.max(0.6, (baseWidth * (0.35 + pressure * 1.15)) / 2);
+    const halfW = penWidth(baseWidth, p.pressure ?? 0.5) / 2;
     left.push({ x: p.x + nx * halfW, y: p.y + ny * halfW });
     right.push({ x: p.x - nx * halfW, y: p.y - ny * halfW });
   }
@@ -154,12 +161,8 @@ export function buildPressureStrokePath(
   return { d: `${head} ${tail} Z`, filled: true };
 }
 
-export function getElementBounds(el: DrawingElementDto): {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-} {
+/** What an element takes up without its turn, to the unit: a flat line has no height. */
+function extentOf(el: DrawingElementDto): Box {
   if ((el.kind === 'freedraw' || el.kind === 'line' || el.kind === 'arrow') && el.points.length > 0) {
     let minX = Infinity;
     let minY = Infinity;
@@ -174,8 +177,8 @@ export function getElementBounds(el: DrawingElementDto): {
     return {
       x: minX,
       y: minY,
-      width: Math.max(6, maxX - minX),
-      height: Math.max(6, maxY - minY),
+      width: maxX - minX,
+      height: maxY - minY,
     };
   }
   const w = Math.abs(el.width);
@@ -183,8 +186,61 @@ export function getElementBounds(el: DrawingElementDto): {
   return {
     x: el.width < 0 ? el.x + el.width : el.x,
     y: el.height < 0 ? el.y + el.height : el.y,
-    width: Math.max(10, w || 48),
-    height: Math.max(10, h || 24),
+    width: w || 48,
+    height: h || 24,
+  };
+}
+
+/** The frame of an element: large enough to be pointed at, also around a flat line. */
+export function getElementBounds(el: DrawingElementDto): Box {
+  const { x, y, width, height } = extentOf(el);
+  const isLine = el.kind === 'freedraw' || el.kind === 'line' || el.kind === 'arrow';
+  const least = isLine && el.points.length > 0 ? 6 : 10;
+  return { x, y, width: Math.max(least, width), height: Math.max(least, height) };
+}
+
+/** What an element takes up as it is seen, turned by its rotation. */
+export function turnedBounds(el: DrawingElementDto): Box {
+  return turned(el, getElementBounds(el));
+}
+
+/** Whether all of `el` is seen on a sheet of `width` and `height`. */
+export function isOnSheet(el: DrawingElementDto, width: number, height: number): boolean {
+  const { x, y, width: w, height: h } = turned(el, extentOf(el));
+  return x >= 0 && y >= 0 && x + w <= width && y + h <= height;
+}
+
+function turned(el: DrawingElementDto, { x, y, width, height }: Box): Box {
+  const [cos, sin] = [Math.cos(el.rotation ?? 0), Math.sin(el.rotation ?? 0)].map(Math.abs) as [
+    number,
+    number,
+  ];
+  const [w, h] = [width * cos + height * sin, width * sin + height * cos];
+  return { x: x + (width - w) / 2, y: y + (height - h) / 2, width: w, height: h };
+}
+
+/** What `items` take up together (`null` for none), each as `boundsOf` says. */
+export function combinedBounds(
+  items: DrawingElementDto[],
+  boundsOf: (el: DrawingElementDto) => Box = getElementBounds,
+): Box | null {
+  if (items.length === 0) return null;
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const el of items) {
+    const b = boundsOf(el);
+    if (b.x < minX) minX = b.x;
+    if (b.y < minY) minY = b.y;
+    if (b.x + b.width > maxX) maxX = b.x + b.width;
+    if (b.y + b.height > maxY) maxY = b.y + b.height;
+  }
+  return {
+    x: minX,
+    y: minY,
+    width: Math.max(12, maxX - minX),
+    height: Math.max(12, maxY - minY),
   };
 }
 
@@ -213,23 +269,18 @@ export function pointInPolygon(
 export function InkPaperPatternSvg({
   pattern,
   spacing,
-  width,
-  height,
+  view,
   idPrefix,
 }: {
   pattern: InkPaper;
   spacing: number;
-  width: number;
-  height: number;
+  view: View;
   idPrefix: string;
 }) {
   if (pattern === 'blank') return null;
   const s = Math.max(8, Math.min(64, Math.round(spacing)));
   const patId = `${idPrefix}-paper-${pattern}-${s}`;
-  const bigX = -width;
-  const bigY = -height;
-  const bigW = width * 3;
-  const bigH = height * 3;
+  const { x, y, width, height } = coverOf(view);
   const isoH = Math.round(s * 0.866);
 
   return (
@@ -269,7 +320,7 @@ export function InkPaperPatternSvg({
         )}
       </defs>
       <path
-        d={`M ${bigX} ${bigY} H ${bigX + bigW} V ${bigY + bigH} H ${bigX} Z`}
+        d={`M ${x} ${y} H ${x + width} V ${y + height} H ${x} Z`}
         fill={`url(#${patId})`}
         pointerEvents="none"
       />
@@ -407,13 +458,37 @@ export function DrawingStylePanel({
   openMobile = false,
 }: {
   style: InkStyle;
-  onStyleChange: (patch: Partial<InkStyle>) => void;
+  /**
+   * `goesOn`: the slider is still held, so this is one choice with the change before. Answers whether
+   * something of the drawing was changed.
+   */
+  onStyleChange: (patch: Partial<InkStyle>, goesOn?: boolean) => boolean;
   stylus: InkStylusState;
   onStylusChange: (patch: Partial<InkStylusState>) => void;
   collapsed: boolean;
   openMobile?: boolean;
 }) {
   const { t } = useI18n();
+  // A slider that is held says each value it passes: which of them are, and whether they changed
+  // something since. (Two fingers hold two.)
+  const held = useRef(new Map<EventTarget, boolean>());
+  const slide = (slider: HTMLInputElement, patch: Partial<InkStyle>) => {
+    const hasChanged = onStyleChange(patch, held.current.get(slider));
+    if (hasChanged && held.current.has(slider)) held.current.set(slider, true);
+  };
+  const letGo = ({ currentTarget }: { currentTarget: EventTarget }) => {
+    held.current.delete(currentTarget);
+  };
+  const slider = {
+    className: 'm10a-slider',
+    onPointerDown: ({ currentTarget }: { currentTarget: EventTarget }) => {
+      held.current.set(currentTarget, false);
+    },
+    onPointerUp: letGo,
+    onPointerCancel: letGo,
+    onKeyDown: letGo,
+    onBlur: letGo,
+  };
 
   const colorName = (id: string) => {
     switch (id) {
@@ -511,10 +586,10 @@ export function DrawingStylePanel({
             max={24}
             step={1}
             value={style.strokeWidth}
-            className="m10a-slider"
+            {...slider}
             aria-label={t('drawingStrokeWidth')}
             data-testid="drawing-width-slider"
-            onChange={(e) => onStyleChange({ strokeWidth: Number(e.target.value) })}
+            onChange={(e) => slide(e.currentTarget, { strokeWidth: Number(e.target.value) })}
           />
           <span className="m10a-value">{style.strokeWidth}px</span>
         </div>
@@ -552,10 +627,10 @@ export function DrawingStylePanel({
                 max={100}
                 step={5}
                 value={opacityPct}
-                className="m10a-slider"
+                {...slider}
                 aria-label={t('drawingOpacityLabel')}
                 data-testid="drawing-opacity-slider"
-                onChange={(e) => onStyleChange({ opacity: Number(e.target.value) / 100 })}
+                onChange={(e) => slide(e.currentTarget, { opacity: Number(e.target.value) / 100 })}
               />
               <span className="m10a-value">{opacityPct}%</span>
             </div>
@@ -589,7 +664,17 @@ export function DrawingStylePanel({
   );
 }
 
+/** How long after a tap its click may come. */
+const TAP_MS = 500;
+
+/**
+ * The actions for what is selected; none while it is moved. `bounds`: what it takes up of the
+ * drawing, of which `canvas` shows `view`.
+ */
 export function DrawingSelectionBar({
+  canvas,
+  view,
+  bounds,
   count,
   canGroup,
   canUngroup,
@@ -599,6 +684,9 @@ export function DrawingSelectionBar({
   onDuplicate,
   onDelete,
 }: {
+  canvas: RefObject<SVGSVGElement | null>;
+  view: View;
+  bounds: Box | null;
   count: number;
   canGroup: boolean;
   canUngroup: boolean;
@@ -609,102 +697,126 @@ export function DrawingSelectionBar({
   onDelete: () => void;
 }) {
   const { t } = useI18n();
-  if (count <= 0) return null;
+  const barRef = useRef<HTMLDivElement>(null);
+  useSelectionBarPlace(barRef, canvas, view, bounds);
+  // The click of a finger comes once it is up, to what is under it by then: this bar, which came with
+  // the selection. So right after that only a press which began on the bar counts.
+  const isPressed = useRef(false);
+  const shownAt = useRef(0);
+  const isShown = bounds !== null;
+  useLayoutEffect(() => {
+    isPressed.current = false;
+    if (isShown) shownAt.current = performance.now();
+  }, [isShown]);
+  if (!bounds) return null;
 
   return (
     <div
+      ref={barRef}
       className="m10a-pill ink-selbar"
       role="toolbar"
       aria-label={t('drawingSelectionBarAria')}
+      onPointerDownCapture={() => {
+        isPressed.current = true;
+      }}
+      onClickCapture={(event) => {
+        // (A key's click has no `detail`.)
+        const isOfTheTap = event.detail > 0 && performance.now() - shownAt.current < TAP_MS;
+        if (isOfTheTap && !isPressed.current) event.stopPropagation();
+        isPressed.current = false;
+      }}
       data-testid="drawing-selection-bar"
     >
-      <span className="m10a-count" data-testid="drawing-selection-count">
-        {count}
+      <span className="ink-selbar__group">
+        <span className="m10a-count" data-testid="drawing-selection-count">
+          {count}
+        </span>
+        <button
+          type="button"
+          className="m10a-iconbtn"
+          aria-label={t('drawingGroup')}
+          title={t('drawingGroup')}
+          disabled={!canGroup}
+          data-testid="drawing-group-btn"
+          onClick={onGroup}
+        >
+          <Group size={15} />
+        </button>
+        <button
+          type="button"
+          className="m10a-iconbtn"
+          aria-label={t('drawingUngroup')}
+          title={t('drawingUngroup')}
+          disabled={!canUngroup}
+          data-testid="drawing-ungroup-btn"
+          onClick={onUngroup}
+        >
+          <Ungroup size={15} />
+        </button>
+        <span className="ink-selbar__sep" aria-hidden="true" />
+        <button
+          type="button"
+          className="m10a-iconbtn"
+          aria-label={t('drawingToFront')}
+          title={t('drawingToFront')}
+          data-testid="drawing-order-front"
+          onClick={() => onOrder('front')}
+        >
+          <BringToFront size={15} />
+        </button>
+        <button
+          type="button"
+          className="m10a-iconbtn"
+          aria-label={t('drawingBringForward')}
+          title={t('drawingBringForward')}
+          data-testid="drawing-order-forward"
+          onClick={() => onOrder('forward')}
+        >
+          <ArrowUp size={15} />
+        </button>
+        <button
+          type="button"
+          className="m10a-iconbtn"
+          aria-label={t('drawingSendBackward')}
+          title={t('drawingSendBackward')}
+          data-testid="drawing-order-backward"
+          onClick={() => onOrder('backward')}
+        >
+          <ArrowDown size={15} />
+        </button>
+        <button
+          type="button"
+          className="m10a-iconbtn"
+          aria-label={t('drawingToBack')}
+          title={t('drawingToBack')}
+          data-testid="drawing-order-back"
+          onClick={() => onOrder('back')}
+        >
+          <SendToBack size={15} />
+        </button>
       </span>
-      <button
-        type="button"
-        className="m10a-iconbtn"
-        aria-label={t('drawingGroup')}
-        title={t('drawingGroup')}
-        disabled={!canGroup}
-        data-testid="drawing-group-btn"
-        onClick={onGroup}
-      >
-        <Group size={15} />
-      </button>
-      <button
-        type="button"
-        className="m10a-iconbtn"
-        aria-label={t('drawingUngroup')}
-        title={t('drawingUngroup')}
-        disabled={!canUngroup}
-        data-testid="drawing-ungroup-btn"
-        onClick={onUngroup}
-      >
-        <Ungroup size={15} />
-      </button>
-      <span className="ink-selbar__sep" aria-hidden="true" />
-      <button
-        type="button"
-        className="m10a-iconbtn"
-        aria-label={t('drawingToFront')}
-        title={t('drawingToFront')}
-        data-testid="drawing-order-front"
-        onClick={() => onOrder('front')}
-      >
-        <BringToFront size={15} />
-      </button>
-      <button
-        type="button"
-        className="m10a-iconbtn"
-        aria-label={t('drawingBringForward')}
-        title={t('drawingBringForward')}
-        data-testid="drawing-order-forward"
-        onClick={() => onOrder('forward')}
-      >
-        <ArrowUp size={15} />
-      </button>
-      <button
-        type="button"
-        className="m10a-iconbtn"
-        aria-label={t('drawingSendBackward')}
-        title={t('drawingSendBackward')}
-        data-testid="drawing-order-backward"
-        onClick={() => onOrder('backward')}
-      >
-        <ArrowDown size={15} />
-      </button>
-      <button
-        type="button"
-        className="m10a-iconbtn"
-        aria-label={t('drawingToBack')}
-        title={t('drawingToBack')}
-        data-testid="drawing-order-back"
-        onClick={() => onOrder('back')}
-      >
-        <SendToBack size={15} />
-      </button>
-      <span className="ink-selbar__sep" aria-hidden="true" />
-      <button
-        type="button"
-        className="m10a-iconbtn"
-        aria-label={t('duplicateAction')}
-        title={t('duplicateAction')}
-        data-testid="drawing-duplicate-btn"
-        onClick={onDuplicate}
-      >
-        <Copy size={15} />
-      </button>
-      <button
-        type="button"
-        className="m10a-iconbtn m10a-iconbtn--danger"
-        aria-label={t('delete')}
-        title={t('delete')}
-        data-testid="drawing-delete-selection-btn"
-        onClick={onDelete}
-      >
-        <Trash2 size={15} />
-      </button>
+      <span className="ink-selbar__group">
+        <button
+          type="button"
+          className="m10a-iconbtn"
+          aria-label={t('duplicateAction')}
+          title={t('duplicateAction')}
+          data-testid="drawing-duplicate-btn"
+          onClick={onDuplicate}
+        >
+          <Copy size={15} />
+        </button>
+        <button
+          type="button"
+          className="m10a-iconbtn m10a-iconbtn--danger"
+          aria-label={t('delete')}
+          title={t('delete')}
+          data-testid="drawing-delete-selection-btn"
+          onClick={onDelete}
+        >
+          <Trash2 size={15} />
+        </button>
+      </span>
     </div>
   );
 }

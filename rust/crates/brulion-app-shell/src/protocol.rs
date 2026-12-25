@@ -5857,9 +5857,14 @@ pub struct DrawingElementDto {
     pub height: f64,
     #[serde(default)]
     pub points: Vec<DrawingPointDto>,
+    /// As the file has it, in the terms of a light sheet. On a dark one it is shown as Excalidraw's
+    /// dark mode shows it (`brulion_drawing::palette::dark_color`), but for a highlighter's.
     pub stroke_color: String,
+    /// In the terms of a light sheet, as `stroke_color`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fill_color: Option<String>,
+    /// As Excalidraw counts it: a `Freedraw` is drawn about six times as thick as this
+    /// (`brulion_drawing::stroke::outline_options`), all else as thick.
     pub stroke_width: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
@@ -5895,6 +5900,15 @@ pub struct DrawingElementDto {
     /// Embedded file identifier for `Image` elements.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file_id: Option<String>,
+    /// An `Image` mirrored left to right, and upside down. A save keeps what the file says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flip_x: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flip_y: Option<bool>,
+    /// Locked in Excalidraw (the slide under a drawing): neither selected nor erased. A save keeps
+    /// what the file says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub locked: Option<bool>,
     /// Excalidraw corner/curve roundness type (`0` = sharp/linear, `1..=3` = rounded/curved).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub roundness: Option<i32>,
@@ -5919,6 +5933,14 @@ pub struct DrawingSceneDto {
     pub backdrop_page: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backdrop_opacity: Option<f64>,
+    /// The pictures of the `Image` elements by `file_id`, as data URLs: those in the file, and those
+    /// an Excalidraw note links to in the notebook. One that cannot be shown is left out.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub pictures: BTreeMap<String, String>,
+    /// The drawing was made on a slide or a page, the locked picture at its bottom: that keeps its own
+    /// colours, and so does the ink on it, also with `dark_backing`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub on_slide: bool,
     /// The file as read, for [`DrawingSaveParams::expected_hash`].
     pub hash: String,
 }

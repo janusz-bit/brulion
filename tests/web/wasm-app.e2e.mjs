@@ -576,6 +576,55 @@ test('boots real brulion_wasm module with seeded Journal content and zero crash 
   errors.assertClean();
 });
 
+// A finger's click comes once it is up, to what is under it by then. Neither a mouse nor events made by
+// script show that.
+test('a tap that selects a shape on a phone presses no button of the bar that comes up under it', async ({ page, context }, testInfo) => {
+  test.skip(testInfo.project.name !== 'mobile', 'a touch screen');
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.goto(`${baseUrl}/`, { waitUntil: 'domcontentloaded' });
+  await waitForWasmAppBoot(page);
+  await page.keyboard.press('Control+k');
+  await page.locator('input.palette-input').fill('Rysun');
+  await page.locator('.palette-list [role="option"]').filter({ hasText: /rysun/i }).first().click();
+  const canvas = page.getByTestId('drawing-svg-canvas');
+  await expect(canvas).toBeVisible();
+  const shapes = canvas.locator('[data-element-id]');
+  // Chromium takes touches that follow one another at once for a double tap, and drops a click.
+  const rest = () => page.waitForTimeout(400);
+  const choose = async (tool) => {
+    await rest();
+    await page.getByTestId(`drawing-tool-${tool}`).tap();
+    await expect(page.getByTestId(`drawing-tool-${tool}`)).toHaveAttribute('aria-pressed', 'true');
+  };
+  const cdp = await context.newCDPSession(page);
+  const touch = (type, ...touchPoints) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
+
+  // One tap at each part of a shape that is nearly as large as what is free of the canvas.
+  for (const [across, down] of [[0.15, 0.2], [0.35, 0.2], [0.5, 0.5], [0.65, 0.8], [0.85, 0.2], [0.85, 0.8]]) {
+    await choose('rect');
+    await rest();
+    const from = await canvas.boundingBox();
+    const tools = await page.getByTestId('drawing-tool-dock').boundingBox();
+    const shape = { x: from.x + 40, y: tools.y + tools.height + 60, width: 220, height: 130 };
+    const { x, y, width, height } = shape;
+    await touch('touchStart', { x, y });
+    await touch('touchMove', { x: x + width / 2, y: y + height / 2 });
+    await touch('touchMove', { x: x + width, y: y + height });
+    await touch('touchEnd');
+    await expect(shapes).toHaveCount(1);
+    await choose('select');
+    // (The canvas may have moved with the row of the tool.)
+    const moved = (await canvas.boundingBox()).y - from.y;
+    await page.touchscreen.tap(x + width * across, y + moved + height * down);
+    await expect(page.getByTestId('drawing-selection-bar')).toBeVisible();
+    await rest();
+    await expect(shapes, `a tap at ${across}, ${down}`).toHaveCount(1);
+    // Its own buttons work.
+    await page.getByTestId('drawing-delete-selection-btn').tap();
+    await expect(shapes).toHaveCount(0);
+  }
+});
+
 test('navigates cleanly across all core views via Desktop and Mobile chrome with zero mobile horizontal overflow', async ({ page }, testInfo) => {
   const errors = attachErrorCollectors(page);
   const isMobile = testInfo.project.name === 'mobile';

@@ -178,8 +178,22 @@
 :root[data-mobile-shell='true'] .ink-stage > .b-toast-slot { bottom: 72px; max-width: calc(100% - 2 * var(--brulion-space-3)); }
 .ink-status { position: absolute; right: var(--brulion-space-3); bottom: var(--brulion-space-3); z-index: var(--brulion-z-sticky); display: inline-flex; align-items: center; gap: var(--brulion-space-2); }
 .ink-pressure { width: 36px; height: 4px; overflow: hidden; border-radius: var(--brulion-radius-full); background: var(--brulion-bg-sunken); }
-.ink-selbar { position: absolute; z-index: 21; transform: translate(-50%, calc(-100% - 14px)); white-space: nowrap; }
-.ink-selbar[data-flip='true'] { transform: translate(-50%, 14px); }
+/* The bar of a selection: `useSelectionBarPlace` puts it above or below the selection, clear of the
+   tools, the zoom and the messages, unless it would then be over the middle of the selection. */
+.ink-selbar {
+  position: absolute;
+  z-index: var(--brulion-z-sticky);
+  flex-wrap: wrap;
+  justify-content: center;
+  width: max-content;
+  border-radius: var(--brulion-radius-lg);
+}
+.ink-selbar__group { display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 2px; }
+/* The place of a picture that cannot be shown, on a light sheet and on a dark one. */
+.ink-picture-frame rect { fill: var(--brulion-preview-light-rail); stroke: var(--brulion-preview-light-ink); stroke-width: 1; }
+.ink-picture-frame text { fill: var(--brulion-preview-light-ink); font-family: var(--brulion-font-ui); }
+[data-dark-backing='true'] .ink-picture-frame rect { fill: var(--brulion-preview-dark-rail); stroke: var(--brulion-preview-dark-ink); }
+[data-dark-backing='true'] .ink-picture-frame text { fill: var(--brulion-preview-dark-ink); }
 .ink-paper-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; }
 .ink-paper-opt__preview {
   --m10a-ink-line: var(--brulion-border-control);
@@ -216,9 +230,14 @@
   .ink-panel { position: absolute; top: 60px; left: var(--brulion-space-3); bottom: 56px; z-index: 22; width: min(280px, calc(100% - 2 * var(--brulion-space-3))); background: var(--brulion-bg-elevated); box-shadow: var(--brulion-shadow-float); }
   .ink-panel:not([data-open='true']) { display: none; }
   .ink-dock { max-width: calc(100% - 2 * var(--brulion-space-3)); overflow-x: auto; scrollbar-width: none; }
-  .ink-selbar { top: 60px; left: 50%; transform: translateX(-50%); max-width: calc(100% - 2 * var(--brulion-space-3)); overflow-x: auto; }
 }
 @media (max-width: 599px) {
+  /* Its eight buttons fill a phone's row side by side; on the narrowest the second group goes below. */
+  .ink-selbar { gap: 0; max-width: calc(100% - 2 * var(--brulion-space-2)); padding: 0; }
+  .ink-selbar__group { gap: 0; }
+  .ink-selbar .m10a-count { display: none; }
+  /* Room for that row between the tools (three rows), a message and the zoom; the board scrolls. */
+  .m10a-modal--stage .drawing-board--m10a .ink-workspace { min-height: 380px; }
   .ink-dock { left: var(--brulion-space-2); right: var(--brulion-space-2); transform: none; top: var(--brulion-space-2); }
   /* The floating dock holds ~14 buttons: wider than a phone, so it wraps into rows rather than
      scrolling out of sight, where its last tools (arrow, text) were cut mid-glyph with no cue. */

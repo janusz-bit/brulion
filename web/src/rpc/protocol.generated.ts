@@ -1181,7 +1181,11 @@ export interface DrawingElementDto {
   endArrowhead?: string;
   /** Embedded file identifier for `Image` elements. */
   fileId?: string;
+  /** In the terms of a light sheet, as `stroke_color`. */
   fillColor?: string;
+  /** An `Image` mirrored left to right, and upside down. A save keeps what the file says. */
+  flipX?: boolean;
+  flipY?: boolean;
   /** Explicit font size in scene pixels for `Text` elements. */
   fontSize?: number;
   /** Optional group identifier shared by grouped elements. */
@@ -1193,6 +1197,11 @@ export interface DrawingElementDto {
   highlighter?: boolean;
   id: string;
   kind: DrawingElementKind;
+  /**
+   * Locked in Excalidraw (the slide under a drawing): neither selected nor erased. A save keeps
+   * what the file says.
+   */
+  locked?: boolean;
   /** Opacity in 0..=100 (optional, defaults to 100). */
   opacity?: number;
   points: DrawingPointDto[];
@@ -1202,9 +1211,17 @@ export interface DrawingElementDto {
   roundness?: number;
   /** Optional start arrowhead style (`"arrow"`, `"triangle"`, `"bar"`, `"dot"`, etc.) for `Line`/`Arrow`. */
   startArrowhead?: string;
+  /**
+   * As the file has it, in the terms of a light sheet. On a dark one it is shown as Excalidraw's
+   * dark mode shows it (`brulion_drawing::palette::dark_color`), but for a highlighter's.
+   */
   strokeColor: string;
   /** Stroke dash style: `"solid"`, `"dashed"`, or `"dotted"`. */
   strokeDash?: string;
+  /**
+   * As Excalidraw counts it: a `Freedraw` is drawn about six times as thick as this
+   * (`brulion_drawing::stroke::outline_options`), all else as thick.
+   */
   strokeWidth: number;
   svgPath?: string;
   text?: string;
@@ -1219,7 +1236,11 @@ export interface DrawingElementDtoInput {
   endArrowhead?: string;
   /** Embedded file identifier for `Image` elements. */
   fileId?: string;
+  /** In the terms of a light sheet, as `stroke_color`. */
   fillColor?: string;
+  /** An `Image` mirrored left to right, and upside down. A save keeps what the file says. */
+  flipX?: boolean;
+  flipY?: boolean;
   /** Explicit font size in scene pixels for `Text` elements. */
   fontSize?: number;
   /** Optional group identifier shared by grouped elements. */
@@ -1231,6 +1252,11 @@ export interface DrawingElementDtoInput {
   highlighter?: boolean;
   id: string;
   kind: DrawingElementKind;
+  /**
+   * Locked in Excalidraw (the slide under a drawing): neither selected nor erased. A save keeps
+   * what the file says.
+   */
+  locked?: boolean;
   /** Opacity in 0..=100 (optional, defaults to 100). */
   opacity?: number;
   points?: DrawingPointDto[];
@@ -1240,9 +1266,17 @@ export interface DrawingElementDtoInput {
   roundness?: number;
   /** Optional start arrowhead style (`"arrow"`, `"triangle"`, `"bar"`, `"dot"`, etc.) for `Line`/`Arrow`. */
   startArrowhead?: string;
+  /**
+   * As the file has it, in the terms of a light sheet. On a dark one it is shown as Excalidraw's
+   * dark mode shows it (`brulion_drawing::palette::dark_color`), but for a highlighter's.
+   */
   strokeColor: string;
   /** Stroke dash style: `"solid"`, `"dashed"`, or `"dotted"`. */
   strokeDash?: string;
+  /**
+   * As Excalidraw counts it: a `Freedraw` is drawn about six times as thick as this
+   * (`brulion_drawing::stroke::outline_options`), all else as thick.
+   */
   strokeWidth: number;
   svgPath?: string;
   text?: string;
@@ -1346,9 +1380,19 @@ export interface DrawingSceneDto {
   /** The file as read, for [`DrawingSaveParams::expected_hash`]. */
   hash: string;
   height: number;
+  /**
+   * The drawing was made on a slide or a page, the locked picture at its bottom: that keeps its own
+   * colours, and so does the ink on it, also with `dark_backing`.
+   */
+  onSlide?: boolean;
   paperPattern?: string;
   paperSpacing?: number;
   path: string;
+  /**
+   * The pictures of the `Image` elements by `file_id`, as data URLs: those in the file, and those
+   * an Excalidraw note links to in the notebook. One that cannot be shown is left out.
+   */
+  pictures?: Record<string, string>;
   width: number;
 }
 

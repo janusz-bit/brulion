@@ -3736,7 +3736,8 @@ impl AppShell {
             "drawing.read" => {
                 let p: DrawingReadParams = parse_params::<rpc_method::DrawingRead>(method, params)?;
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                let scene = read_drawing_scene(&mut open.vault, &mut self.drawing_bases, &p)?;
+                let bases = &mut self.drawing_bases;
+                let scene = read_drawing_scene(&mut open.vault, &open.index, bases, &p)?;
                 reply::<rpc_method::DrawingRead>(method, scene)
             }
             "drawing.save" => {

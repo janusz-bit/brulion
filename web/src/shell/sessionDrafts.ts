@@ -67,6 +67,8 @@ export interface DrawingBaselineSnapshot {
 export interface DrawingDraft {
   draftId: string;
   vaultPath: string;
+  /** The sketch of the Canvas view (`sketchDraftId`): it is on that board only, and named as one. */
+  sketch?: boolean;
   /** When the work last changed. */
   changedAtMs: number;
   /** The drawing file the board is on: the one it was opened on or its work was saved to (`null`
@@ -95,6 +97,10 @@ export interface DrawingDraft {
   textDraft: string;
   zoom: number;
   pan: { x: number; y: number };
+  /** The pictures the drawing shows, by their file ids, as its file had them. */
+  pictures?: Record<string, string>;
+  /** The drawing was made on a slide, as its file says. */
+  onSlide?: boolean;
   /** What the work is compared with to tell whether it is unsaved. */
   baseline: DrawingBaselineSnapshot;
   /** The file the baseline came from or went to (`null` before any read or save), and the
@@ -954,6 +960,11 @@ export function allocateDrawingDraftId(): string {
   return `drawing-draft-${drawingDraftSeq}`;
 }
 
+/** The draft of a notebook's sketch in the Canvas view: it has one. */
+export function sketchDraftId(vaultPath: string): string {
+  return `sketch\u0000${vaultPath}`;
+}
+
 export function drawingBackdropKey(backdrop: InkBackdrop | null): string {
   return backdrop
     ? `${backdrop.path}\u0000${backdrop.page}\u0000${backdrop.opacity}\u0000${backdrop.visible}`
@@ -984,15 +995,22 @@ export function getDrawingDraft(draftId: string | null | undefined): DrawingDraf
   return draft && !draft.hidden ? draft : null;
 }
 
+/** Whether the draft is there, hidden or not. */
+export function hasDrawingDraft(draftId: string): boolean {
+  return drawingDrafts.has(draftId);
+}
+
 /**
  * Writes a board's unsaved work, stamped with the time of this change. What was once drawn for a
- * note whose secret was open stays a secret, also after "Insert into note" is unticked.
+ * note whose secret was open stays a secret, also after "Insert into note" is unticked; a hidden one
+ * stays hidden.
  */
 export function putDrawingDraft(draft: Omit<DrawingDraft, 'changedAtMs'>): void {
   const prev = drawingDrafts.get(draft.draftId);
   drawingDrafts.set(draft.draftId, {
     ...draft,
     secret: draft.secret || Boolean(prev?.secret),
+    ...(prev?.hidden ? { hidden: true } : {}),
     changedAtMs: Date.now(),
   });
 }
@@ -1001,11 +1019,11 @@ export function deleteDrawingDraft(draftId: string | null | undefined): void {
   if (draftId) drawingDrafts.delete(draftId);
 }
 
-/** A notebook's drawing drafts, the last changed first. */
+/** The drafts of a notebook's drawing board, the last changed first. */
 export function listDrawingDrafts(vaultPath: string | null | undefined): DrawingDraft[] {
   const vault = vaultPath ?? '';
   return [...drawingDrafts.values()]
-    .filter((draft) => draft.vaultPath === vault && !draft.hidden)
+    .filter((draft) => draft.vaultPath === vault && !draft.hidden && !draft.sketch)
     .sort((a, b) => b.changedAtMs - a.changedAtMs);
 }
 
@@ -1258,6 +1276,7 @@ export interface UnsavedDraft {
   key: string;
   kind:
     | 'drawing'
+    | 'sketch'
     | 'comment'
     | 'table'
     | 'pdfNote'
@@ -1311,7 +1330,7 @@ export function unsavedDrafts(): UnsavedDraft[] {
   };
 
   for (const draft of drawingDrafts.values()) {
-    add('drawing', draft.draftId, draft, {
+    add(draft.sketch ? 'sketch' : 'drawing', draft.draftId, draft, {
       vaultPath: draft.vaultPath,
       file: draft.activeDrawingPath ?? draft.diskPath,
       pageId: draft.insertTargetPageId,

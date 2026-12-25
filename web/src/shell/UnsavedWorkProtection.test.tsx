@@ -21,6 +21,7 @@ import {
   clearAllSessionDrafts,
   getPageCommentDraft,
   listDrawingDrafts,
+  unsavedDrafts,
 } from '@/shell/sessionDrafts';
 import { ShellAiReportDialog } from '@/shell/ShellAiReportDialog';
 import { ShellMacroDialog } from '@/shell/ShellMacroDialog';
@@ -2057,6 +2058,68 @@ describe('Drawing drafts — one map in the session', () => {
     await run(() => useAppStore.getState().lockEncryptedNote());
     await unlock();
     expect(draftElementIds('/vault-1').has(stroke)).toBe(false);
+  });
+
+  it.each([
+    ['a first stroke', false],
+    ['a stroke on an unsaved board', true],
+  ])('%s that a pointer is at goes with the lock of its note, and is not in sight', async (_what, isUnsaved) => {
+    const env = await startDrawingEnv();
+    render(<MountedBoard />);
+    const beginStroke = async () => {
+      await openBoardFor(SECRET);
+      const before = isUnsaved ? 1 : 0;
+      if (isUnsaved) {
+        drawNewStroke(0);
+        // (Drawn for the secret note, whatever the tick says now.)
+        fireEvent.click(screen.getByTestId('drawing-insert-checkbox'));
+      }
+      const canvas = screen.getByTestId('drawing-svg-canvas');
+      // (jsdom's pointer events have no place.)
+      fireEvent(canvas, new MouseEvent('pointerdown', { bubbles: true, clientX: 200, clientY: 200 }));
+      fireEvent(canvas, new MouseEvent('pointermove', { bubbles: true, clientX: 260, clientY: 240 }));
+      expect(boardElementIds().size).toBe(before + 1);
+    };
+    const kept = () => unsavedDrafts().filter(({ kind }) => kind === 'drawing');
+
+    // The time is over: what there was of the drawing is hidden, with the stroke.
+    await beginStroke();
+    await run(() => {
+      env.expireKeys();
+      env.tell({ type: 'encryption.locked', timeOver: true });
+    });
+    expect(useAppStore.getState().drawingBoardOpen).toBe(false);
+    expect(listDrawingDrafts('/vault-1')).toEqual([]);
+    expect(kept().map(({ hidden }) => hidden)).toEqual(isUnsaved ? [true] : []);
+    if (isUnsaved) {
+      await run(() => useAppStore.getState().unlockEncryptedNote(SECRET, 'hasło'));
+      expect(boardElementIds().size).toBe(2);
+      putBoardAside();
+    }
+
+    // Locked by hand, and the whole app: gone.
+    for (const lock of [
+      () => useAppStore.getState().lockEncryptedNote(SECRET),
+      () => useAppStore.getState().lockVault(),
+    ]) {
+      clearAllSessionDrafts();
+      await beginStroke();
+      await run(lock);
+      expect(useAppStore.getState().drawingBoardOpen).toBe(false);
+      expect(kept()).toEqual([]);
+    }
+  });
+
+  it('a first stroke for an open secret note stays when another drawing is opened under it', async () => {
+    await startDrawingEnv();
+    render(<MountedBoard />);
+    await openBoardFor(SECRET);
+    const canvas = screen.getByTestId('drawing-svg-canvas');
+    // (jsdom's pointer events have no place.)
+    fireEvent(canvas, new MouseEvent('pointerdown', { bubbles: true, clientX: 200, clientY: 200 }));
+    fireEvent(canvas, new MouseEvent('pointermove', { bubbles: true, clientX: 260, clientY: 240 }));
+    await openFileBoard();
+    expect(listDrawingDrafts('/vault-1').map(({ secret }) => secret)).toEqual([true]);
   });
 
   it.each([

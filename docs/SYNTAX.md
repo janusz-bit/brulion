@@ -647,8 +647,8 @@ stay in the file, as in any scene (its preview: the plugin's export beside it â€
 `Szkic.excalidraw.svg` / `.png`, also `Szkic.svg` / `.png` â€” when there is one, else its elements
 with a dashed grey box for each of those). A `.md` file is such a drawing only by the key (a note
 quoting a `## Drawing` block is a note). The index keeps such a file a page (its text entries
-searchable, the tag `excalidraw` lists the drawings); opened as a page it shows its drawing (the
-picture view: "Edit drawing", "Show as text"), never the block editor. A new drawing is an SVG, or
+searchable, the tag `excalidraw` lists the drawings); opened as a page it shows its drawing on the
+drawing board, never the block editor. A new drawing is an SVG, or
 such a file when the board's "Excalidraw note" is chosen (or a name with `.excalidraw`): the
 plugin's own frontmatter, warning line and an empty `## Text Elements`, with a `compressed-json`
 block. An SVG is saved inside `assets/`; an Excalidraw file in any folder of the notebook that is

@@ -32,7 +32,7 @@
 
 mod grammar;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use grammar::*;
 
@@ -765,6 +765,9 @@ enum Flow {
     Return(bool),
 }
 
+/// The UTF-16 units that the entities of one document may come to in all.
+const MOST_OF_ENTITIES: i64 = 16_000_000;
+
 /// `QXmlStreamReader` (its `QXmlStreamReaderPrivate`: the state of one reader) on bytes
 /// ([`Reader::from_bytes`]) or on UTF-16 text ([`Reader::from_utf16`]).
 pub struct Reader {
@@ -786,6 +789,8 @@ pub struct Reader {
     entity_reference_stack: Vec<(bool, Vec<u16>)>,
     entity_expansion_limit: i64,
     entity_length: i64,
+    /// What the entities of the whole document came to so far.
+    entities_in_all: i64,
     entity_parser: Option<Box<Reader>>,
 
     current_context: Context,
@@ -857,6 +862,7 @@ impl Reader {
             entity_reference_stack: Vec::new(),
             entity_expansion_limit: 4096,
             entity_length: 0,
+            entities_in_all: 0,
             entity_parser: None,
             current_context: Context::Prolog,
             found_dtd: false,
@@ -966,6 +972,7 @@ impl Reader {
         self.tags_done = false;
         self.attributes.clear();
         self.entity_declarations.clear();
+        self.entities_in_all = 0;
         self.character_offset = 0;
         self.read_buffer_pos = 0;
         self.nbytesread = 0;
@@ -1910,7 +1917,7 @@ impl Reader {
         self.namespace_uri = uri;
 
         self.attributes.clear();
-        let mut seen: Vec<(Vec<u16>, Vec<u16>)> = Vec::with_capacity(n);
+        let mut seen: HashSet<(Vec<u16>, Vec<u16>)> = HashSet::with_capacity(n);
         for i in 0..n {
             let (key, value) = self.attribute_stack[i];
             let prefix = self.value_prefix(key).unwrap_or_default();
@@ -1938,12 +1945,11 @@ impl Reader {
                 namespace_uri: attr_ns,
                 value,
             });
-            if seen.contains(&id) {
+            if !seen.insert(id) {
                 self.raise_well_formed_error(); // attribute redefined
                 self.attribute_stack.clear();
                 return;
             }
-            seen.push(id);
         }
 
         for k in 0..self.dtd_attributes.len() {
@@ -1976,12 +1982,11 @@ impl Reader {
             };
             if self.namespace_processing {
                 let id = (local_name.clone(), ns);
-                if seen.contains(&id) {
+                if !seen.insert(id) {
                     self.raise_well_formed_error();
                     self.attribute_stack.clear();
                     return;
                 }
-                seen.push(id);
             }
             self.attributes.push(Attribute {
                 qualified_name: qn,
@@ -1993,6 +1998,9 @@ impl Reader {
         self.attribute_stack.clear();
     }
 
+    /// Goes on with the value of the entity `name`. Answers false for one that is not declared, and for
+    /// one that would come to too much: by itself, as in Qt, or with all before it, which Qt lets go on
+    /// (a file of 300 KB was 400 million characters).
     fn reference_entity(&mut self, parameter: bool, name: &[u16]) -> bool {
         let hash = if parameter {
             &mut self.parameter_entity_hash
@@ -2014,7 +2022,10 @@ impl Reader {
             ref_len
         };
         self.entity_length += value_len - effective;
-        if self.entity_length > self.entity_expansion_limit {
+        self.entities_in_all += value_len;
+        if self.entity_length > self.entity_expansion_limit
+            || self.entities_in_all > MOST_OF_ENTITIES
+        {
             self.raise_well_formed_error(); // expansion limit
             return false;
         }

@@ -257,10 +257,7 @@ describe('unsavedDrafts', () => {
 const strokes = () =>
   screen.getByTestId('drawing-svg-canvas').querySelectorAll('[data-element-id]').length;
 
-/** Opens the drawing board and draws a stroke on it. */
-async function drawOnBoard(insertIntoPageId?: string) {
-  act(() => state().openDrawingBoard({ insertIntoPageId }));
-  const canvas = await screen.findByTestId('drawing-svg-canvas');
+function drawStroke(canvas: HTMLElement) {
   fireEvent.click(screen.getByTestId('drawing-tool-freedraw'));
   for (const [type, at] of [
     ['pointerdown', 30],
@@ -272,6 +269,12 @@ async function drawOnBoard(insertIntoPageId?: string) {
     Object.defineProperty(event, 'pointerType', { value: 'mouse' });
     fireEvent(canvas, event);
   }
+}
+
+/** Opens the drawing board and draws a stroke on it. */
+async function drawOnBoard(insertIntoPageId?: string) {
+  act(() => state().openDrawingBoard({ insertIntoPageId }));
+  drawStroke(await screen.findByTestId('drawing-svg-canvas'));
   expect(strokes()).toBe(1);
 }
 
@@ -296,6 +299,29 @@ describe('the app asked to quit', () => {
       expect(quits(shell.commands)).toEqual(['quit_hold', 'quit_hold', 'quit_request']),
     );
     // The shell asks every window once more: this one says nothing again.
+    await shell.emit(QUIT_REQUESTED_EVENT);
+    await waitFor(() => expect(quits(shell.commands).at(-1)).toBe('quit_app'));
+    expect(isAsked()).toBe(false);
+  });
+
+  it('asks about the sketch of the Canvas view, which another view has taken the place of', async () => {
+    const { shell } = await open();
+    await act(() => state().navigate({ destination: 'canvas' }));
+    fireEvent.click(await screen.findByRole('tab', { name: 'Sketch / drawing' }));
+    drawStroke(await screen.findByTestId('drawing-svg'));
+    await act(() => state().navigate({ destination: 'journal' }));
+    await waitFor(() => expect(screen.queryByTestId('drawing-svg')).toBeNull());
+
+    await shell.emit(QUIT_REQUESTED_EVENT);
+    expect(await told()).toEqual(['Your sketch in “Canvas” is not saved.']);
+    await answer('Keep editing');
+    await act(() => state().navigate({ destination: 'canvas' }));
+    fireEvent.click(await screen.findByRole('tab', { name: 'Sketch / drawing' }));
+    const sketch = await screen.findByTestId('drawing-svg');
+    expect(sketch.querySelectorAll('[data-stroke-id]')).toHaveLength(1);
+
+    // Cleared, it is nothing to ask about.
+    fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
     await shell.emit(QUIT_REQUESTED_EVENT);
     await waitFor(() => expect(quits(shell.commands).at(-1)).toBe('quit_app'));
     expect(isAsked()).toBe(false);
