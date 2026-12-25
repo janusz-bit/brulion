@@ -124,6 +124,28 @@ fn a_message_given_up_behind_the_lock_is_told_of_after_it() {
     phone.waits_for_reason(&thread, &texts, &UNREACHED);
 }
 
+#[test]
+fn what_waited_goes_back_behind_the_lock() {
+    let computer = Computer::start();
+    let phone = Phone::paired_with(&computer, PATIENCE.as_millis() as u64);
+    phone.open_notebook("notatnik");
+    phone.rpc("lock.configure", json!({ "newPassphrase": "źdźbło" }));
+    let thread = with_an_answer(&phone);
+    let working = phone.write(Some(&thread), "czekaj", "").unwrap();
+    phone.assert_taken(&working);
+    phone.waits_for_words(&working.session_id.unwrap(), "Zaczynam…");
+    let waiting = phone.write(Some(&thread), "żółw", "queue").unwrap();
+    phone.rpc("lock.lock", json!({}));
+    computer.restart();
+    assert!(phone.asks_back(&waiting, &ended()), "nothing else has it");
+    phone.rpc("lock.unlock", json!({ "passphrase": "źdźbło" }));
+    phone.waits_for_reason(
+        &thread,
+        &["pierwsza", "Odpowiedź: pierwsza", "czekaj", "Zaczynam…"],
+        &ended(),
+    );
+}
+
 /// A thread deleted meanwhile is not made anew by what it was owed.
 #[test]
 fn a_deleted_thread_is_owed_nothing() {

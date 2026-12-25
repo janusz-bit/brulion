@@ -2713,7 +2713,7 @@ fn end_session<R: Runtime>(
     let mut untold = Vec::new();
     let is_remote = tracker.link.is_some();
     if let Some(link) = tracker.link.clone() {
-        if link.is_doubtful() && ctx.unsent_prompt.take().is_some() {
+        if link.may_have_arrived() && ctx.unsent_prompt.take().is_some() {
             // (Sent again it might be done twice: the thread keeps it, and says so.)
             link.forget_prompt();
             reason = LinkFailure::Doubtful.text(link.target());
@@ -3861,11 +3861,9 @@ impl AcpAgentsRuntime {
     /// (The offer stays in the notebook: this computer is still paired.)
     pub(crate) fn end_sharing_on_exit(&self) {
         let mut host = self.share_host.lock().unwrap_or_else(|e| e.into_inner());
-        if host.child.is_some() {
-            host.end_child();
-            host.running = false;
-            let _ = fs::remove_file(self.share_agents_path());
-        }
+        host.end_child();
+        host.running = false;
+        let _ = fs::remove_file(self.share_agents_path());
     }
 
     fn is_sharing(&self) -> bool {
@@ -7892,7 +7890,6 @@ pub async fn acp_share_start<R: Runtime>(
     let app_for_work = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let runtime = app_for_work.state::<AcpAgentsRuntime>();
-        let vault_root = read_active_vault_path(&app_for_work);
         let state_file = runtime.acp_remote_state_path();
         let cli_path = find_brulion_cli();
         let _guard = runtime
@@ -7918,6 +7915,11 @@ pub async fn acp_share_start<R: Runtime>(
         };
 
         let prev_root = runtime.shared_vault_root();
+        // (Started again, for another port say, it goes on with the notebook it serves.)
+        let vault_root = prev_root
+            .clone()
+            .filter(|_| prev_status.as_ref().is_some_and(|prev| prev.running))
+            .or_else(|| read_active_vault_path(&app_for_work));
 
         let projects_file = export_shared_projects_file(&app_for_work);
         let share_grant = app_for_work

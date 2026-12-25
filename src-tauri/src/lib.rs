@@ -693,7 +693,6 @@ fn cleanup_on_exit<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
     // First, and before anything that waits: plaintext secrets must not outlive the app.
     if let Some(acp) = app.try_state::<acp_agents::AcpAgentsRuntime>() {
         acp.close_secret_drops();
-        acp.end_sharing_on_exit();
     }
     if let Some(local_ai) = app.try_state::<local_ai::LocalLlamaRuntime>() {
         local_ai.stop_all();
@@ -702,6 +701,8 @@ fn cleanup_on_exit<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
         .close_all();
     if let Some(acp) = app.try_state::<acp_agents::AcpAgentsRuntime>() {
         acp.keep_conversations_on_exit(app);
+        // (After what must be saved: it waits for the server to end.)
+        acp.end_sharing_on_exit();
     }
     index_cache::on_exit(app);
 }

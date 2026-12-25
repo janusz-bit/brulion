@@ -349,3 +349,29 @@ it.each([
   expect(send.mock.calls[1]![0]).not.toMatchObject({ threadId: thread.id });
   await act(async () => settle());
 });
+
+it('keeps the pane on its conversation when another thread is opened in Agents meanwhile', async () => {
+  const other = { ...thread, id: 'thread-2', title: 'Inny' };
+  const shell = installShell([thread, other]);
+  await open(shell, thread.id);
+  let arrive!: () => void;
+  const send = vi.fn(({ onThread }: { onThread: (id: string, isTaken: boolean) => void }) => {
+    onThread(thread.id, false);
+    return new Promise<void>((resolve) => (arrive = resolve));
+  });
+  useAppStore.setState({ chatSidePaneOpen: true, sendAgentMessage: send as never });
+  render(<ChatSidePane />);
+  const input = await screen.findByTestId<HTMLTextAreaElement>('chat-pane-input');
+  const write = (value: string) => {
+    fireEvent.change(input, { target: { value } });
+    fireEvent.keyDown(input, { key: 'Enter', ctrlKey: true });
+  };
+  write('pierwsza');
+  await waitFor(() => expect(send).toHaveBeenCalledOnce());
+  useAppStore.setState({ activeThreadId: other.id });
+  await act(async () => arrive());
+  write('druga');
+  await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+  expect(send.mock.calls[1]![0]).toMatchObject({ threadId: thread.id });
+  await act(async () => arrive());
+});

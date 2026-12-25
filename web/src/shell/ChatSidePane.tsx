@@ -182,6 +182,7 @@ export function ChatSidePane({ compact = false }: { compact?: boolean }) {
       const sent = draft;
       const { vaultPath } = useAppStore.getState();
       let threadId = paneThreadId;
+      let takenBy: string | null = null;
       setDraft('');
       const settle = holdQuitFor();
       try {
@@ -192,6 +193,7 @@ export function ChatSidePane({ compact = false }: { compact?: boolean }) {
           mode: 'notes',
           onThread: (id) => {
             threadId = id;
+            takenBy = id;
           },
         });
       } catch (err) {
@@ -220,7 +222,8 @@ export function ChatSidePane({ compact = false }: { compact?: boolean }) {
       } finally {
         settle();
       }
-      const latestId = useAppStore.getState().activeThreadId;
+      // (Another thread may have been opened in Agents meanwhile.)
+      const latestId = takenBy ?? useAppStore.getState().activeThreadId;
       if (latestId && shownThreadRef.current === paneThreadId) setPaneThreadId(latestId);
     },
     [isStreamingThis, draft, sendAgentMessage, paneThreadId, contextLabel, pushToast],

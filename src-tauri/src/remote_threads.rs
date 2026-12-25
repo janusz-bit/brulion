@@ -944,7 +944,8 @@ enum Recorded {
     Written(Value),
     /// The thread is not there any more: nothing makes it anew.
     Gone,
-    /// Another notebook is open, the app is locked, or it could not be saved.
+    /// Another notebook is open, or the app is locked. (A thread whose file cannot be written is
+    /// `Written`: the shell has it in memory, and writes it with the next change.)
     NotNow,
 }
 
@@ -1206,6 +1207,12 @@ pub(crate) fn keep_ended_acp_session<R: Runtime>(app: &AppHandle<R>, session_id:
     if let Some(acp) = app.try_state::<AcpAgentsRuntime>() {
         acp.end_conversation(session_id);
     }
+    mirror_or_owe(app, session_id);
+}
+
+/// Writes what the session said into its thread, or keeps it for the thread: the session is about to
+/// forget it.
+fn mirror_or_owe<R: Runtime>(app: &AppHandle<R>, session_id: &str) {
     if mirror_acp_session(app, session_id) == AcpMirror::Pending {
         let links = acp_thread_links(app);
         let _mirror_guard = links.mirror_lock.lock().unwrap_or_else(|e| e.into_inner());
@@ -1462,7 +1469,7 @@ pub(crate) fn resume_acp_queue<R: Runtime>(
     session_id: &str,
 ) -> Result<bool, String> {
     // (The next turn wipes the reason why the one before failed.)
-    mirror_acp_session(app, session_id);
+    mirror_or_owe(app, session_id);
     let is_resumed = app
         .state::<AcpAgentsRuntime>()
         .session_resume_queue(session_id)?;
@@ -15718,6 +15725,32 @@ for line in sys.stdin:
             "Połowa",
             "Czekam — jaźń",
             "Błąd dostawcy AI: ACP agent closed its standard output",
+        ]);
+    }
+
+    /// The turn failed unseen, and the next one wipes its reason in the session.
+    #[test]
+    fn a_line_let_go_from_another_notebook_keeps_the_reason_for_its_own() {
+        let stage = HalfAnswerStage::new();
+        stage.queue("Czekam — jaźń");
+        stage.open("inny");
+        stage.tell_agent("fail");
+        wait_for("the turn's end", || {
+            let session = stage.acp().session_live_by_id(&stage.session_id)?;
+            (session.status == "error").then_some(())
+        });
+        assert!(resume_acp_queue(&stage.handle, &stage.session_id).unwrap());
+        wait_for("the answer to what waited", || {
+            let session = stage.acp().session_live_by_id(&stage.session_id)?;
+            (session.messages.last()?.text == "Odpowiedź: Czekam — jaźń").then_some(())
+        });
+        stage.open("notatnik");
+        stage.thread_becomes(&[
+            "DŁUGO żółw",
+            "Połowa",
+            "Błąd dostawcy AI: Limit",
+            "Czekam — jaźń",
+            "Odpowiedź: Czekam — jaźń",
         ]);
     }
 
