@@ -48,10 +48,12 @@ export type SplitBufferOp =
 
 /**
  * What changes the text or moves the caret in it, and leaves the block whole. `place`: the caret was
- * put (by a click) into `of`, the text the field showed by then.
+ * put (by a click) into `of`, the text the field showed by then. `unselect`: the caret stays behind
+ * what was selected.
  */
 export type TextOp =
   | Exclude<SplitBufferOp, { type: 'split' }>
+  | { type: 'unselect' }
   | { type: 'place'; of: string; start: number; end: number };
 
 /** A text with the caret in it; `start` and `end` part where it is selected. */
@@ -155,7 +157,9 @@ export function classifySplitKey(event: SplitKeyLike): SplitBufferOp | null {
     return { type: 'backspace', word: event.ctrlKey || event.altKey };
   }
 
-  if (event.key === 'Delete' && !event.metaKey) {
+  // (Shift+Delete is a cut.)
+  const isCut = event.shiftKey && !event.ctrlKey && !event.altKey && !isMac();
+  if (event.key === 'Delete' && !event.metaKey && !isCut) {
     return { type: 'delete', word: event.ctrlKey || event.altKey };
   }
 
@@ -289,6 +293,8 @@ export function applyTextOp({ text, start, end, isBackward }: TextSpot, op: Text
       const at = (place: number) => (isEnd(place) ? text.length : placeInReading(op.of, place, text));
       return { text, start: at(op.start), end: at(op.end), isBackward: undefined };
     }
+    case 'unselect':
+      return caret(end);
     case 'selectAll':
       return { text, start: 0, end: text.length, isBackward: undefined };
     case 'caret': {

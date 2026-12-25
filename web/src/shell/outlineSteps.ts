@@ -207,12 +207,12 @@ type TextFieldLike = Pick<HTMLTextAreaElement, 'value' | 'selectionStart' | 'sel
 /** What of a `copy` or `cut` event is used. */
 interface CopyEventLike {
   type: string;
-  currentTarget: TextFieldLike;
+  currentTarget: TextFieldLike & Pick<HTMLTextAreaElement, 'setSelectionRange'>;
   clipboardData: Pick<DataTransfer, 'setData'>;
   preventDefault: () => void;
 }
 
-type CopyKeyLike = Pick<SplitKeyLike, 'key' | 'ctrlKey' | 'metaKey'> & { currentTarget: TextFieldLike };
+type CopyKeyLike = Pick<SplitKeyLike, 'key' | 'ctrlKey' | 'metaKey' | 'shiftKey'>;
 
 /** What `BlockItem` asks. */
 export interface BlockStepKeys {
@@ -301,7 +301,8 @@ const isUntouched = ({ keys, frozen }: StepRun) => keys.length === 0 && frozen?.
 /** The text and the caret after the keys that wait, where that is known without the shell. */
 function spotAfter({ kind, frozen, keys }: StepRun): TextSpot | null {
   if (!frozen || (!TYPED_ON.has(kind) && kind !== 'split' && kind !== 'back') || kind === 'join') return null;
-  const cut = ({ text, end }: TextSpot): TextSpot => ({ text: text.slice(end), start: 0, end: 0 });
+  // (Enter takes nothing away: what is selected goes into the new block.)
+  const cut = ({ text, start }: TextSpot): TextSpot => ({ text: text.slice(start), start: 0, end: 0 });
   let spot: TextSpot = kind === 'split' ? cut(frozen) : frozen;
   for (const held of keys) {
     const asked = stepOf(held, spot);
@@ -680,25 +681,36 @@ export class OutlineSteps implements BlockStepKeys {
   }
 
   copy(blockId: string, event: CopyEventLike) {
-    const { selectionStart, selectionEnd } = event.currentTarget;
+    const field = event.currentTarget;
+    const { selectionStart: start, selectionEnd: end } = field;
     const run = this.runOf(blockId);
-    // (What was selected before the keys began to wait the browser takes itself.)
-    if (!run?.frozen || selectionStart !== selectionEnd) return;
+    if (!run?.frozen) return;
     this.lookAgain(run);
     this.noteCaret(run);
+    // (With no key after the step the browser takes itself what the field shows selected.)
+    if (start !== end && run.keys.length === 0) {
+      this.isClipboardOutdated = false;
+      return;
+    }
     const spot = spotAfter(run);
     event.preventDefault();
     this.isClipboardOutdated = spot === null;
+    // (Nor may what is typed or pasted next take the place of a text that no clipboard has.)
+    if (!spot) run.keys.push({ op: { type: 'unselect' } });
     if (!spot || spot.start === spot.end) return;
     event.clipboardData.setData('text/plain', spot.text.slice(spot.start, spot.end));
     if (event.type === 'cut') run.keys.push({ op: { type: 'delete' } });
+    if (start === end) return;
+    // (Else a paste of the text that the field shows selected would change nothing there.)
+    field.setSelectionRange(end, end);
+    run.seen = { start: end, end };
   }
 
-  noteCopyKey(blockId: string, { key, ctrlKey, metaKey, currentTarget: field }: CopyKeyLike) {
+  noteCopyKey(blockId: string, { key, ctrlKey, metaKey, shiftKey }: CopyKeyLike) {
     if (!this.isHolding(blockId)) this.isClipboardOutdated = false;
     // (Until its event comes: a browser may send none for a field with nothing selected.)
-    else if ((ctrlKey || metaKey) && /^[xc]$/i.test(key)) {
-      this.isClipboardOutdated = field.selectionStart === field.selectionEnd;
+    else if (((ctrlKey || metaKey) && /^[xc]$/i.test(key)) || (shiftKey && key === 'Delete')) {
+      this.isClipboardOutdated = true;
     }
   }
 

@@ -1005,6 +1005,77 @@ it.each([
   expect(await shell.note()).toEqual(note);
 });
 
+describe('a cut while keys wait, after others that select', () => {
+  const setUp = async (selects: [number, number]) => {
+    const { shell } = await openOutliner(['ala', 'kota pies', 'psy']);
+    const field = openBlock(1);
+    act(() => field.setSelectionRange(...selects));
+    let clipboard = 'schowek';
+    const as = {
+      setData: (_kind: string, data: string) => void (clipboard = data),
+      getData: () => clipboard,
+      types: ['text/plain'],
+      items: [],
+      files: [],
+    };
+    const cut = () => {
+      const { value, selectionStart: start, selectionEnd: end } = field;
+      if (!fireEvent.cut(field, { clipboardData: as }) || start === end) return;
+      clipboard = value.slice(start, end);
+      const to = value.slice(0, start) + value.slice(end);
+      fireEvent.change(field, { target: { value: to, selectionStart: start, selectionEnd: start } });
+    };
+    return { shell, field, cut, copied: () => clipboard };
+  };
+
+  it('takes what is selected by then, not what was before the steps', async () => {
+    const { shell, field, cut, copied } = await setUp([5, 9]);
+    press('Tab');
+    press('Tab', { shiftKey: true });
+    press('a', { ctrlKey: true });
+    cut();
+    expect(copied()).toBe('kota pies');
+    // (A paste of what the field showed selected would be no change of it.)
+    expect(field.selectionStart).toBe(field.selectionEnd);
+    type('b');
+    await leave(shell);
+    expect(await shell.note()).toEqual(['ala', 'b', 'psy']);
+  });
+
+  it('takes what Enter brought into the new block with it', async () => {
+    const { shell, cut, copied } = await setUp([5, 9]);
+    press('Enter');
+    type('raz');
+    press('a', { ctrlKey: true });
+    cut();
+    expect(copied()).toBe('razpies');
+    await leave(shell);
+    expect(await shell.note()).toEqual(['ala', 'kota ', '', 'psy']);
+  });
+
+  it('leaves what is not known yet, also from what is typed next', async () => {
+    const { shell, cut } = await setUp([0, 0]);
+    press('Backspace');
+    press('a', { ctrlKey: true });
+    cut();
+    type('b');
+    await leave(shell);
+    expect(await shell.note()).toEqual(['alakota piesb', 'psy']);
+  });
+
+  it('with Shift+Delete is the browser’s', async () => {
+    const { shell, field, cut, copied } = await setUp([9, 9]);
+    press('Tab');
+    press('Tab', { shiftKey: true });
+    press('a', { ctrlKey: true });
+    expect(fireEvent.keyDown(field, { key: 'Delete', shiftKey: true })).toBe(true);
+    cut();
+    expect(copied()).toBe('kota pies');
+    await leave(shell);
+    expect(await shell.note()).toEqual(['ala', '', 'psy']);
+  });
+});
+
 it.each(['cut', 'none'])('a paste after a cut in the row for a new block puts no older text there (event: %s)', async (sent) => {
   const { shell } = await openOutliner(['ala']);
   fireEvent.click(document.querySelector('[data-testid="outliner-append-trigger"]')!);
