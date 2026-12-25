@@ -603,6 +603,8 @@ export function CanvasView() {
   }, [boardKey, fitDocumentToView]);
 
   /** The boards last listed, of this notebook. One that is open and not among them may be new. */
+  /** The notebook whose first board was opened, or had not to be. */
+  const firstOpenedRef = useRef<string | null>(null);
   const listedRef = useRef<{
     vaultPath: string;
     keys: Set<string>;
@@ -646,7 +648,7 @@ export function CanvasView() {
     if (now.history.doc.nodes.length === 0) fitDocumentToView(history.doc, false);
     // (Its file may be gone, renamed or deleted elsewhere: the boards are listed as for a first one.)
     else if (history.doc.nodes.length === 0) {
-      listedRef.current = null;
+      firstOpenedRef.current = null;
       setListAsked((count) => count + 1);
     }
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- the blank board's title is no reason
@@ -681,17 +683,16 @@ export function CanvasView() {
   const isLocked = useAppStore((s) => s.lockStatus.locked);
 
   useEffect(() => {
-    if (!client) return;
-    if (isLocked) {
-      listedRef.current = null;
-      return;
-    }
+    // (A notebook left before its first board was open gets it when it is opened again.)
+    if (firstOpenedRef.current !== vaultPath) firstOpenedRef.current = null;
+    if (!client || isLocked) return;
+    const isFirstWanted = firstOpenedRef.current === null;
     const listed = listedRef.current?.vaultPath === vaultPath ? listedRef.current : null;
     // (An empty one that was not saved has no file.)
     const isFile = justSaved || openRef.current.history.doc.nodes.length > 0;
     // (The tree is read again when files changed: another program may have made a board.)
     const isNewest = listed?.asked === listAsked && listed.tree === tree;
-    if (listed && isNewest && (listed.keys.has(boardKey) || !isFile)) return;
+    if (!isFirstWanted && listed && isNewest && (listed.keys.has(boardKey) || !isFile)) return;
     let cancelled = false;
     void client
       .call('canvas.list', {})
@@ -705,17 +706,30 @@ export function CanvasView() {
           tree,
         };
         // The first one is opened where there is none yet, not in the place of a new one.
-        if (listed || res.canvases.length === 0) return;
+        if (!isFirstWanted) return;
+        const settle = () => {
+          if (useAppStore.getState().vaultPath === vaultPath) firstOpenedRef.current = vaultPath;
+        };
+        if (res.canvases.length === 0) {
+          settle();
+          return;
+        }
         // A board opened explicitly (link, switcher, tab, file tree) is still being read: its
         // answer decides what is shown, never the first listed board.
         const isAnotherAsked = () => {
           const { canvasRequestedId: asked } = useAppStore.getState();
           return asked !== null && canvasDraftKey(vaultPath, asked) !== boardKey;
         };
-        if (isAnotherAsked()) return;
+        if (isAnotherAsked()) {
+          settle();
+          return;
+        }
         // (The one that was open last is shown as it was until it is read, and its file may be gone.)
         await canvasIsRead();
+        if (isAnotherAsked()) settle();
+        // (Also when the tree changed meanwhile: the boards are listed again, and the first opened.)
         if (cancelled || isAnotherAsked()) return;
+        settle();
         const { activeCanvas: current } = useAppStore.getState();
         const matchesListed = Boolean(
           current &&

@@ -52,4 +52,4 @@ A canvas is a `.canvas` file in the open **JSON Canvas** format — the same one
 - **More** → **Export as PNG picture** or **Export as SVG picture** saves a picture of the whole canvas next to it. An HTML export of the notebook shows canvases as pictures.
 
 > [!example] Try it
-> The sample notebook (*Settings → About → Sample notebook*) has a canvas, *Home renovation plan.canvas* — open it from the list in the **Canvas** view and move things around.
+> In the **Canvas** view press **New board**, double-click two empty spots to add two cards, and move them around.

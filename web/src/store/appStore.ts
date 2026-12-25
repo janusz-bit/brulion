@@ -3644,7 +3644,12 @@ async function readAppLock(get: () => AppState, set: StoreSetter): Promise<void>
   followHabits(get);
   followBoard(get);
   void followConflicts(get);
-  if (listsBehindLock === get().vaultPath) void readListsBehindLock(client, get, set);
+  if (listsBehindLock === get().vaultPath) {
+    readListsBehindLock(client, get, set).catch((err: unknown) => {
+      const reason = normalizeRpcError(err).message;
+      void diagLogEvent('app', 'warning', `the lists were not read after the unlock: ${reason}`);
+    });
+  }
 }
 
 /** `refreshCoreData` after something that is done, for a caller that does not wait for it. */
@@ -4130,6 +4135,8 @@ async function hydrateBootstrapData(args: {
  * are read after the unlock.
  */
 let listsBehindLock: string | null = null;
+/** That notebook is to show its journal, which a locked shell does not open. */
+let isJournalBehindLock = false;
 
 /** The first look at a notebook that was opened. `false`: it is locked, and read after the unlock. */
 async function readOpenedNotebook(
@@ -4140,6 +4147,7 @@ async function readOpenedNotebook(
 ): Promise<boolean> {
   const { vaultPath } = get();
   listsBehindLock = vaultPath;
+  isJournalBehindLock = false;
   try {
     await get().refreshCoreData();
   } catch (err) {
@@ -4155,12 +4163,14 @@ async function readListsBehindLock(
   get: () => AppState,
   set: StoreSetter,
 ): Promise<void> {
-  // (`AppShell` asked for these two when the notebook changed, and was refused as well.)
-  void get().loadUserMacros();
-  void get().loadExtensionContributions();
+  // (`AppShell` asked for these two when the notebook changed, and was refused as well. First, so
+  // a lock that comes meanwhile is met by the lists below too, and all is read after the unlock.)
+  await Promise.all([get().loadUserMacros(), get().loadExtensionContributions()]);
+  if (listsBehindLock !== get().vaultPath || get().lockStatus.locked) return;
   // (A page of the notebook before it is no page of this one.)
-  if (get().activeDestination === 'page' && !get().activePageId) {
-    await get().navigate({ destination: 'journal' }).catch(() => {});
+  if (isJournalBehindLock || (get().activeDestination === 'page' && !get().activePageId)) {
+    await get().navigate({ destination: 'journal' });
+    isJournalBehindLock = false;
   }
   await reloadVaultSecondaryData(client, get().vaultPath, get, set, calendarPickGuard.begin());
 }
@@ -5958,7 +5968,12 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
 
     if (target.destination === 'journal') {
-      void get().loadPeriodicNotes();
+      get()
+        .loadPeriodicNotes()
+        .catch((err: unknown) => {
+          const reason = normalizeRpcError(err).message;
+          void diagLogEvent('app', 'warning', `the periodic notes were not read: ${reason}`);
+        });
     } else if (target.destination === 'calendar') {
       const targetDate = target.date;
       const existingRange = get().calendarRange;
@@ -8693,7 +8708,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const ticket = macrosGuard.begin();
     try {
       const res = await client.call('macros.list', {});
-      if (!ticket.isCurrent()) return get().userMacros;
+      if (!ticket.isCurrent() || get().lockStatus.locked) return get().userMacros;
       set({ userMacros: res.macros, macrosFileProblem: res.fileProblem ?? null });
       return res.macros;
     } catch {
@@ -8907,7 +8922,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const ticket = contributionsGuard.begin();
     try {
       const res = await client.call('extensions.contributions', {});
-      if (!ticket.isCurrent()) return get().extensionContributions;
+      if (!ticket.isCurrent() || get().lockStatus.locked) return get().extensionContributions;
       set({ extensionContributions: res.items });
       return res.items;
     } catch {
@@ -9954,8 +9969,11 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (needsFullHydration) {
       await get().bootstrap(client);
     } else {
-      await readOpenedNotebook(client, get, set, dayTicket);
-      await get().navigate({ destination: 'journal' });
+      if (await readOpenedNotebook(client, get, set, dayTicket)) {
+        await get().navigate({ destination: 'journal' });
+      } else {
+        isJournalBehindLock = true;
+      }
     }
     return true;
   },
@@ -10055,14 +10073,17 @@ export const useAppStore = create<AppState>((set, get) => ({
       reloadListsOfReopenedVault(prevVaultPath, get);
       docsVaultTransitionInFlight = false;
 
+      let isRead = true;
       if (needsFullHydration) {
         await get().bootstrap(client);
       } else {
-        await readOpenedNotebook(client, get, set, dayTicket);
+        isRead = await readOpenedNotebook(client, get, set, dayTicket);
       }
 
       if (res.isDocsVault && res.welcomePageId) {
         await get().openPage(res.welcomePageId);
+      } else if (!isRead) {
+        isJournalBehindLock = true;
       } else if (!res.isDocsVault) {
         await get().navigate({ destination: 'journal' });
       }

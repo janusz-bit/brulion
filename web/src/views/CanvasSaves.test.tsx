@@ -1006,6 +1006,31 @@ describe('the board on the screen', () => {
     expect(store().activeCanvas?.id).toBe(OGROD);
   });
 
+  it('shows its first board also when files change while the empty one is read', async () => {
+    await goTo('journal');
+    act(() => useAppStore.setState({ activeCanvas: null }));
+    const letGo = files.holdReadsOf('canvas-main');
+    const read = files.callsOf('canvas.read');
+    act(() => void store().navigate({ destination: 'canvas' }));
+    await waitFor(() => expect(files.callsOf('canvas.read')).toBe(read + 1));
+    await aMoment();
+    await act(async () => files.tell());
+    await aMoment();
+    await letGo();
+    expect(await screen.findByText('Żółw')).toBeInTheDocument();
+  });
+
+  it('stays after a lock and its PIN, though it has no file yet', async () => {
+    await act(() => store().loadCanvas('Nowa.canvas'));
+    await aMoment();
+    expect(store().activeCanvas?.id).toBe('Nowa.canvas');
+    await files.lock(true);
+    await aMoment();
+    await files.lock(false);
+    await aMoment();
+    expect(store().activeCanvas?.id).toBe('Nowa.canvas');
+  });
+
   it('keeps on the screen a card put there before all of it was read', async () => {
     files.second.clear();
     const call = files.client.call.bind(files.client);
