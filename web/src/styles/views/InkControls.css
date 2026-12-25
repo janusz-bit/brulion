@@ -238,6 +238,24 @@
   .ink-selbar .m10a-count { display: none; }
   /* Room for that row between the tools (three rows), a message and the zoom; the board scrolls. */
   .m10a-modal--stage .drawing-board--m10a .ink-workspace { min-height: 380px; }
+  /* "Close" and "Save" (or the question before a drawing is thrown away) stay in sight at its lower
+     edge, over what scrolls. Without the box of the footer they stick within the whole board. */
+  .m10a-modal--stage .drawing-board__footer { display: contents; }
+  .m10a-modal--stage .drawing-board__save-inputs { flex: none; }
+  .m10a-modal--stage .drawing-board__footer-actions {
+    position: sticky;
+    /* (Over the board's own padding as well.) */
+    bottom: calc(-1 * var(--brulion-space-2));
+    z-index: var(--brulion-z-sticky);
+    margin-block: calc(-1 * var(--brulion-space-2));
+    padding-block: var(--brulion-space-2);
+    background: var(--brulion-bg-elevated);
+  }
+  /* A field or a button that the focus goes to is not left under them. (Not every engine keeps this
+     room: for the keyboard's focus DrawingBoardModal.tsx measures, too.) */
+  .m10a-modal--stage :is(.ink-zoom, .drawing-board__library, .drawing-board__save-inputs) :is(button, input) {
+    scroll-margin-bottom: calc(var(--brulion-touch-target) + 2 * var(--brulion-space-2));
+  }
   .ink-dock { left: var(--brulion-space-2); right: var(--brulion-space-2); transform: none; top: var(--brulion-space-2); }
   /* The floating dock holds ~14 buttons: wider than a phone, so it wraps into rows rather than
      scrolling out of sight, where its last tools (arrow, text) were cut mid-glyph with no cue. */

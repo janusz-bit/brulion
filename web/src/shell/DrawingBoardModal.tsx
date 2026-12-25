@@ -17,11 +17,12 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type FocusEvent as ReactFocusEvent,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   type WheelEvent as ReactWheelEvent,
 } from 'react';
-import { Badge, Button, Chip, Modal, SegmentedControl } from '@/components';
+import { Badge, Button, Chip, isKeyboardFocus, Modal, SegmentedControl } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import {
   isTauriRuntime,
@@ -241,6 +242,29 @@ function showFile(fromId: string | null, path: string): boolean {
   if (!isShowing(fromId)) return false;
   useAppStore.setState({ drawingDraftId: allocateDrawingDraftId(), activeDrawingPath: path });
   return true;
+}
+
+/**
+ * On a phone "Close" and "Save" lie over the lower edge of what scrolls. A field or a button that
+ * the keyboard comes to scrolls out from under them, by as much of it as they cover. Measured,
+ * because the room a `scroll-margin` asks for is not kept everywhere: Chromium 126 to 145 (a
+ * WebView2 or an Android WebView may be one) leaves it out for what is in the scrolled part
+ * already, and WebKit brings the text of a field into view, not the field.
+ */
+function bringOutFromUnderActions(e: ReactFocusEvent<HTMLDivElement>): void {
+  const board = e.currentTarget;
+  const control = e.target;
+  const actions = board.querySelector('.drawing-board__footer-actions');
+  if (!actions || actions.contains(control)) return;
+  // (The "Style" panel and a sheet such as "Paper" lie over the two, and scroll by themselves.)
+  if (control.closest('.ink-panel, .m10a-popover')) return;
+  if (!control.matches('button, input') || !isKeyboardFocus(control)) return;
+  const place = control.getBoundingClientRect();
+  const cover = actions.getBoundingClientRect();
+  // (Beside the file's name, as on a wide board, they cover nothing.)
+  if (place.right <= cover.left) return;
+  const covered = Math.ceil(place.bottom - cover.top);
+  if (covered > 0) board.scrollTop += covered;
 }
 
 function normalizeLoadedElements(items: DrawingElementDto[]): DrawingElementDto[] {
@@ -2113,7 +2137,11 @@ export function DrawingBoardModal() {
       ariaLabel={t('drawingBoardTitle')}
       className="b-modal--wide m10a-modal--stage"
     >
-      <div className="drawing-board drawing-board--m10a" data-testid="drawing-board-modal">
+      <div
+        className="drawing-board drawing-board--m10a"
+        data-testid="drawing-board-modal"
+        onFocus={bringOutFromUnderActions}
+      >
         <div className="drawing-board__head">
           <div className="drawing-board__title-row">
             <h2 className="drawing-board__title">{t('drawingBoardTitle')}</h2>

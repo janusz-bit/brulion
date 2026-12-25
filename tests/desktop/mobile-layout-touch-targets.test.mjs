@@ -7,8 +7,9 @@
 //   2. `allpages-bulk-bar` wraps with zero overlapping buttons, keeps `×` inside the bar, and sits
 //      above `mobile-pill`.
 //   3. `DrawingBoardModal` footer shows full format labels (`"Notatka Excalidraw"`, `"SVG…"`)
-//      without clipping, and `drawing-zoom-value`, `drawing-load-svg-0`, `drawing-insert-checkbox`
-//      pass `layoutProbe` (`>= 44 px`).
+//      without clipping, `drawing-zoom-value`, `drawing-load-svg-0`, `drawing-insert-checkbox`
+//      pass `layoutProbe` (`>= 44 px`), and "Close" and "Save" are in sight in a low window too, over
+//      the board that scrolls.
 //   4. All remaining mobile subview/modal targets (`TaskStatusMenu` priority buttons, `BasesMapView`
 //      SVG pins & chips, `PageView` expanded properties & `page-arrived-from-chip`,
 //      `itable-formula-input`, `outliner-append-input`, `search-more-toggle-*`,
@@ -25,6 +26,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { after, afterEach, test } from 'node:test';
 import { sleep, until, useApp } from './lib/app.mjs';
+import { drawStroke } from './lib/drawing.mjs';
 
 const session = useApp({ after, afterEach }, { setup: true });
 
@@ -72,6 +74,47 @@ async function assertZeroTargetFindings(app, contextLabel) {
     `${contextLabel}: unexpected < 44 px target-size findings: ${JSON.stringify(badTargets)}`,
   );
   return st;
+}
+
+/** The buttons at the drawing board's lower edge, and those of the question that takes their place. */
+const BOARD_ACTIONS = ['drawing-close-btn', 'drawing-save-btn', 'drawing-discard-keep', 'drawing-discard-btn'];
+
+/** An item of the drawing board that is whole and in sight, and does not reach under its buttons. */
+async function assertInSightOnBoard(app, objectName, label) {
+  const [board] = await app.find({ objectName: 'drawing-board-modal' });
+  const [item] = await app.find({ objectName });
+  assert.ok(
+    item?.onScreen && !item.obscured && boxInside(item.geometry, board.geometry, 2),
+    `${label} ${objectName} clipped or obscured in DrawingBoardModal: item=${JSON.stringify(item)} board=${JSON.stringify(board.geometry)}`,
+  );
+  if (!BOARD_ACTIONS.includes(objectName)) {
+    // (`obscured` asks for the item's middle alone.)
+    const [close] = await app.find({ objectName: 'drawing-close-btn' });
+    const [keep] = close ? [] : await app.find({ objectName: 'drawing-discard-keep' });
+    const row = (close ?? keep).geometry;
+    const lowerEdge = item.geometry.y + item.geometry.height;
+    assert.ok(lowerEdge <= row.y, `${label} ${objectName} ends at ${lowerEdge}, the buttons begin at ${row.y}`);
+  }
+  return item;
+}
+
+/** Scrolls the drawing board to its end, or back to its top. */
+async function scrollBoard(app, dy) {
+  await app.control.call('scroll', { objectName: 'drawing-filename-input', dx: 0, dy });
+  await app.idle();
+}
+
+/**
+ * "Close" and "Save" are in sight as the board opens, and both formats are whole above them. (CI's
+ * Macs and Windows give a phone's window less of a height: the board scrolls there, to the formats.)
+ */
+async function assertDrawingBoardFooter(app, label, excalidraw) {
+  await assertInSightOnBoard(app, 'drawing-close-btn', label);
+  await assertInSightOnBoard(app, 'drawing-save-btn', label);
+  if ((await app.state()).window.height < 800) await scrollBoard(app, 2000);
+  await assertInSightOnBoard(app, 'drawing-format-svg', label);
+  const { text } = await assertInSightOnBoard(app, 'drawing-format-excalidraw', label);
+  assert.match(text, excalidraw);
 }
 
 async function seedMobileQaFixture(app) {
@@ -353,17 +396,7 @@ async function verifyPhoneGeometryAndTargets(app, expectedWidth) {
   await app.waitFor({ objectName: 'drawing-insert-checkbox' });
   await assertZeroTargetFindings(app, `${expectedWidth}px DrawingBoardModal`);
 
-  const [drawModal] = await app.find({ objectName: 'drawing-board-modal' });
-  const [svgFmt] = await app.find({ objectName: 'drawing-format-svg' });
-  const [excalFmt] = await app.find({ objectName: 'drawing-format-excalidraw' });
-  assert.ok(drawModal && svgFmt && excalFmt, 'DrawingBoardModal format buttons exist');
-  assert.match(excalFmt.text, /Notatka Excalidraw/);
-  for (const fmtBtn of [svgFmt, excalFmt]) {
-    assert.ok(
-      !fmtBtn.obscured && boxInside(fmtBtn.geometry, drawModal.geometry, 2),
-      `${expectedWidth}px ${fmtBtn.objectName} clipped or obscured in DrawingBoardModal footer: btn=${JSON.stringify(fmtBtn)} modal=${JSON.stringify(drawModal.geometry)}`,
-    );
-  }
+  await assertDrawingBoardFooter(app, `${expectedWidth}px`, /Notatka Excalidraw/);
   await closeAllPopups(app);
 
   // 4. TaskStatusMenu priority buttons, BasesMapView pins/chips, SearchView more-toggle, WebViewer input, QuickCapture, AppLock, TrayCalendarPopup
@@ -459,10 +492,7 @@ test('phone width 360×800 and 412×915 (PL/EN/DE, dark & light): Calendar 7-day
     await app.control.call('command', { id: 'open-drawing' });
     await app.waitFor({ objectName: 'drawing-board-modal' });
     await assertZeroTargetFindings(app, `360px (${lang}) DrawingBoardModal`);
-    const [modal] = await app.find({ objectName: 'drawing-board-modal' });
-    const [excal] = await app.find({ objectName: 'drawing-format-excalidraw' });
-    assert.match(excal.text, expectedExcal);
-    assert.ok(!excal.obscured && boxInside(excal.geometry, modal.geometry, 2));
+    await assertDrawingBoardFooter(app, `360px (${lang})`, expectedExcal);
     await closeAllPopups(app);
   }
 
@@ -473,6 +503,76 @@ test('phone width 360×800 and 412×915 (PL/EN/DE, dark & light): Calendar 7-day
 
   app = await session.restart(['--size', '412x915']);
   await verifyPhoneGeometryAndTargets(app, 412);
+});
+
+test('phone width 360×640: “Save” and “Close” stay at the lower edge of the drawing board while it scrolls, and nothing that is reached is left under them', async () => {
+  const vault = await (await session.app()).vault();
+  fs.writeFileSync(path.join(vault, 'Łąka.md'), '- Żółw idzie przez łąkę\n');
+  const assets = path.join(vault, 'assets');
+  fs.mkdirSync(assets, { recursive: true });
+  // Each has a row of its own on the board, above the file's name.
+  for (const name of ['Żółw na łące o świcie', 'Żółw na łące o zmierzchu', 'Ścieżka przez łąkę do źródła']) {
+    fs.writeFileSync(
+      path.join(assets, `${name}.svg`),
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 48"><path d="M8 8 L72 40" stroke="#1b1b1f" stroke-width="3"/></svg>',
+    );
+  }
+  const app = await session.restart(['--size', '360x640']);
+  await app.control.call('open', { ref: 'Łąka' });
+  await app.control.call('command', { id: 'open-drawing' });
+  await app.waitFor({ objectName: 'drawing-board-modal' });
+  await app.waitFor({ objectName: 'drawing-insert-checkbox' });
+  await assertZeroTargetFindings(app, '360×640 DrawingBoardModal');
+
+  const buttons = async (label, names = ['drawing-close-btn', 'drawing-save-btn']) => {
+    const places = [];
+    for (const name of names) places.push((await assertInSightOnBoard(app, name, label)).geometry);
+    return places;
+  };
+  const places = await buttons('as it opens:');
+  const name = await app.find({ objectName: 'drawing-filename-input', visibleOnly: false });
+  assert.equal(name[0].onScreen, false, 'the board is higher than the window');
+  await scrollBoard(app, 2000);
+  assert.deepEqual(await buttons('at its end:'), places);
+  for (const field of ['drawing-filename-input', 'drawing-format-svg', 'drawing-insert-checkbox']) {
+    await assertInSightOnBoard(app, field, 'at its end:');
+  }
+  await assertZeroTargetFindings(app, '360×640 DrawingBoardModal, at its end');
+  await scrollBoard(app, -2000);
+  await assertInSightOnBoard(app, 'drawing-tool-freedraw', 'at its top:');
+  assert.deepEqual(await buttons('at its top:'), places);
+
+  // With Tab from the canvas down to the file's name, one stop at a time.
+  await app.click({ objectName: 'drawing-zoom-in' });
+  const stops = [];
+  while (stops.at(-1) !== 'drawing-filename-input') {
+    assert.ok(stops.length < 12, `Tab does not come to the file's name: ${stops.join(', ')}`);
+    stops.push((await app.key('Tab')).focusedItem?.objectName);
+    if (stops.at(-1)) await assertInSightOnBoard(app, stops.at(-1), 'reached with Tab:');
+  }
+  assert.ok(stops.includes('drawing-load-svg-2'), `the saved drawings come before it: ${stops.join(', ')}`);
+  await scrollBoard(app, -2000);
+
+  // The question before a drawing is thrown away stands there as well, and does not move the board.
+  await drawStroke(app, '360×640');
+  const top = async () => (await app.find({ objectName: 'drawing-svg-canvas' }))[0].geometry;
+  const before = await top();
+  await app.key('Escape');
+  await app.waitFor({ objectName: 'drawing-discard-btn' });
+  await buttons('the question:', ['drawing-discard-keep', 'drawing-discard-btn']);
+  assert.deepEqual(await top(), before, 'the board has not moved');
+
+  // From the question back through the footer: what has the focus is in sight, not under the buttons.
+  for (const field of ['drawing-insert-checkbox', 'drawing-filename-input']) {
+    let focused = null;
+    for (let step = 0; step < 6 && focused !== field; step += 1) {
+      focused = (await app.key('Shift+Tab')).focusedItem?.objectName ?? null;
+    }
+    assert.equal(focused, field);
+    await assertInSightOnBoard(app, field, 'with the focus:');
+  }
+  await app.click({ objectName: 'drawing-discard-btn' });
+  await app.waitFor({ objectName: 'drawing-board-modal', gone: true });
 });
 
 // ---- The windows no sweep opens ------------------------------------------------------------------

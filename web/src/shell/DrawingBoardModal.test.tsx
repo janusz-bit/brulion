@@ -1,6 +1,6 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AttachmentItem, DrawingElementDto, DrawingSceneDto } from '@/rpc';
+import type { AttachmentItem, DrawingElementDto, DrawingSceneDto, DrawingSummaryDto } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { drawingFile } from '@/test/drawingFiles';
 import { DrawingBoardModal } from './DrawingBoardModal';
@@ -326,5 +326,89 @@ describe('DrawingBoardModal — a gesture let go outside the canvas', () => {
     pointer('pointerup', stroke, 30, 25);
     fireEvent.click(stroke);
     expect(elementCount()).toBe(0);
+  });
+});
+
+describe('DrawingBoardModal — “Close” and “Save” over what scrolls, on a phone', () => {
+  const place = (el: Element, left: number, top: number, width: number, height: number) => {
+    el.getBoundingClientRect = () => new DOMRect(left, top, width, height);
+  };
+  const board = () => screen.getByTestId('drawing-board-modal');
+  const actions = () => screen.getByTestId('drawing-close-btn').parentElement!;
+  const focusWith = (modality: 'keyboard' | 'pointer', el: HTMLElement) => {
+    document.documentElement.dataset.inputModality = modality;
+    act(() => el.focus());
+  };
+
+  beforeEach(async () => {
+    attachmentItems = [];
+    installStore(() => Promise.resolve(null));
+    render(<DrawingBoardModal />);
+    await act(async () =>
+      useAppStore.setState({
+        drawingBoardOpen: true,
+        drawingsList: [
+          { path: 'assets/żółw.svg', name: 'żółw.svg', isExcalidraw: false } as DrawingSummaryDto,
+        ],
+      }),
+    );
+    place(actions(), 12, 570, 336, 60);
+    board().scrollTop = 40;
+  });
+
+  afterEach(() => {
+    cleanup();
+    delete document.documentElement.dataset.inputModality;
+  });
+
+  it.each(['drawing-load-svg-0', 'drawing-filename-input', 'drawing-format-svg', 'drawing-zoom-in'])(
+    '%s scrolls out from under them when the keyboard comes to it',
+    (id) => {
+      const control = screen.getByTestId(id);
+      place(control, 12, 541.5, 200, 44);
+      focusWith('keyboard', control);
+      expect(board().scrollTop).toBe(56);
+    },
+  );
+
+  it('nothing scrolls for what is above them, or beside them on a wider board', () => {
+    const zoom = screen.getByTestId('drawing-zoom-in');
+    place(zoom, 12, 300, 44, 44);
+    focusWith('keyboard', zoom);
+    const chip = screen.getByTestId('drawing-load-svg-0');
+    place(chip, 12, 526, 200, 44);
+    focusWith('keyboard', chip);
+    expect(board().scrollTop).toBe(40);
+    place(actions(), 900, 570, 200, 36);
+    const name = screen.getByTestId('drawing-filename-input');
+    place(name, 12, 570, 300, 36);
+    focusWith('keyboard', name);
+    expect(document.activeElement).toBe(name);
+    expect(board().scrollTop).toBe(40);
+  });
+
+  it('nothing scrolls under a sheet or the “Style” panel, which lie over them', () => {
+    fireEvent.click(screen.getByTestId('drawing-paper-btn'));
+    const close = within(screen.getByTestId('drawing-paper-dialog')).getByRole('button');
+    for (const control of [close, screen.getByTestId('drawing-palm-toggle')]) {
+      place(control, 12, 572, 200, 44);
+      focusWith('keyboard', control);
+      expect(document.activeElement).toBe(control);
+    }
+    expect(board().scrollTop).toBe(40);
+  });
+
+  it('nothing scrolls under a pointer that presses, for the canvas, or for the two themselves', () => {
+    const name = screen.getByTestId('drawing-filename-input');
+    place(name, 12, 542, 200, 44);
+    focusWith('pointer', name);
+    const stage = screen.getByTestId('drawing-ink-stage');
+    place(stage, 12, 200, 336, 380);
+    focusWith('keyboard', stage);
+    const save = screen.getByTestId('drawing-save-btn');
+    place(save, 200, 578, 120, 44);
+    focusWith('keyboard', save);
+    expect(document.activeElement).toBe(save);
+    expect(board().scrollTop).toBe(40);
   });
 });
