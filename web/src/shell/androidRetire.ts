@@ -3,10 +3,17 @@ import { flushActiveEdits } from './draftFlush';
 
 type AndroidWindow = Window & { __BRULION_RETIRE_PAGE__?: () => void };
 
+let isOver = false;
 let noAnswersAnyMore = () => {};
 const retired = new Promise<void>((resolve) => {
-  noAnswersAnyMore = resolve;
+  noAnswersAnyMore = () => {
+    isOver = true;
+    resolve();
+  };
 });
+
+/** Whether the page was retired: nothing it sends is answered to it any more. */
+export const isRetired = (): boolean => isOver;
 
 /**
  * `save`, taken as done once the page is retired: its answer goes to the new page, and a newer text
