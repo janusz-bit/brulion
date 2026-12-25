@@ -4978,11 +4978,14 @@ export const useAppStore = create<AppState>((set, get) => ({
             break;
           }
           case 'vault.changed': {
-            const isMadeElsewhere =
-              event.reason === 'created' && event.vaultPath !== get().vaultPath;
-            if (event.reason === 'deleted' || isMadeElsewhere) {
+            if (event.reason === 'created' && event.vaultPath === get().vaultPath) {
+              // Told after `createVault` had its answer, and has dropped the drafts kept there: what
+              // was typed since is the new notebook's.
+              followNotebook(get, event.vaultPath);
+              break;
+            }
+            if (event.reason === 'deleted' || event.reason === 'created') {
               // A notebook deleted, or made anew at a path, starts without the drafts kept there.
-              // (`createVault` drops them itself: told late, this would take what is new.)
               forgetNotebookSessionDrafts(event.vaultPath);
             }
             if (event.reason !== 'closed' && get().vaultPath) {
