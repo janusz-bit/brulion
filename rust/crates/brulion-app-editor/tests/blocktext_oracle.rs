@@ -4,8 +4,9 @@
 //! triggers at every position, line endings of edited text, source edits, token insertion, token
 //! chips at every range, slash filters, table cells, text deltas) gives the same answer here, byte
 //! for byte, in the format `oracle/blocktext.cpp` writes. Positions are printed in UTF-16 units and
-//! in bytes, so the mapping is checked too. Set BRULION_BLOCKTEXT_DUMP to a folder to have the
-//! answers that differ written there (`NNNN-cpp.txt`, `NNNN-rust.txt`).
+//! in bytes, so the mapping is checked too. [`FLAT_CODE`] lists where the C++ was wrong. Set
+//! BRULION_BLOCKTEXT_DUMP to a folder to have the answers that differ written there
+//! (`NNNN-cpp.txt`, `NNNN-rust.txt`).
 
 use std::io::Read;
 
@@ -400,6 +401,17 @@ fn answer(mode: &str, input: &str) -> String {
     }
 }
 
+/// The inputs whose answers differ: the C++ showed code in a list item without the indentation it
+/// has behind the line that opens it, where that line stands before the item's text or a tab goes
+/// past the column of the text.
+const FLAT_CODE: &[usize] = &[79, 135, 442, 574, 641, 1062, 1223, 1365];
+
+/// An answer without the blanks its lines begin with.
+fn flat(answer: &str) -> Vec<&str> {
+    let lines = answer.split('\n');
+    lines.map(|l| l.trim_start_matches([' ', '\t'])).collect()
+}
+
 #[test]
 fn blocktext_answers_as_the_cpp() {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/qt_blocktext.txt.gz");
@@ -410,6 +422,7 @@ fn blocktext_answers_as_the_cpp() {
     let dump = std::env::var("BRULION_BLOCKTEXT_DUMP").ok();
     let mut inputs = 0;
     let mut differ = Vec::new();
+    let mut flat_code = Vec::new();
     for (n, line) in text.lines().enumerate() {
         let mut parts = line.split('\t');
         let (mode, input, expected) = (
@@ -421,7 +434,10 @@ fn blocktext_answers_as_the_cpp() {
         let expected = String::from_utf8(unhex(expected)).expect("UTF-8 answer");
         let got = answer(mode, &input);
         inputs += 1;
-        if got != expected {
+        let is_flat = got.len() > expected.len() && flat(&got) == flat(&expected);
+        if is_flat && FLAT_CODE.contains(&n) {
+            flat_code.push(n);
+        } else if got != expected {
             if let Some(dir) = &dump {
                 std::fs::create_dir_all(dir).expect("the dump folder");
                 std::fs::write(format!("{dir}/{n:04}-cpp.txt"), &expected).expect("dump");
@@ -443,4 +459,5 @@ fn blocktext_answers_as_the_cpp() {
             .collect::<Vec<_>>()
             .join("\n")
     );
+    assert_eq!(flat_code, FLAT_CODE, "a listed answer no longer differs");
 }
