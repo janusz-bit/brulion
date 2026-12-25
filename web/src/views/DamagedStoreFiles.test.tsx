@@ -184,6 +184,18 @@ describe('a damaged file of habits', () => {
     expect(screen.getByTestId('habits-kpi-strip')).toBeInTheDocument();
   });
 
+  it('hands the focus on also when the file is read without a click', async () => {
+    damaged = true;
+    await act(() => useAppStore.getState().loadHabits());
+    render(<HabitsView />);
+    const retry = screen.getByTestId('habits-file-retry-btn');
+    retry.focus();
+    damaged = false;
+    await act(() => useAppStore.getState().loadHabits());
+    expect(retry).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Nawyki' })).toHaveFocus();
+  });
+
   it('leaves the focus with whoever went elsewhere while the file was read', async () => {
     damaged = true;
     await act(() => useAppStore.getState().loadHabits());

@@ -106,12 +106,16 @@ function stackedCard(id: string, title: string): StackedSidebarPage {
 }
 
 describe('store navigation history', () => {
+  const { refreshCoreData } = store();
+
   beforeEach(() => {
     window.localStorage.clear();
   });
 
   afterEach(() => {
     store().dispose();
+    // (A mock of one test, which the next line empties, is not for the tests after it.)
+    useAppStore.setState({ refreshCoreData });
     vi.restoreAllMocks();
   });
 

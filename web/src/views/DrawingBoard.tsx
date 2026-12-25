@@ -366,13 +366,15 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
     [draftId],
   );
 
+  // (A locked shell refuses it: the pictures of a notebook with a PIN are asked for after the unlock.)
+  const isLocked = useAppStore((s) => s.lockStatus.locked);
   useEffect(() => {
-    if (!client) return;
+    if (!client || isLocked) return;
     void client
       .call('attachments.list', {})
       .then((res) => setAttachments(res.items))
       .catch(() => {});
-  }, [client]);
+  }, [client, isLocked]);
 
   useEffect(() => {
     if (!backdrop || backdrop.kind !== 'pdf' || !isTauriRuntime()) return;
