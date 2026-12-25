@@ -24,6 +24,8 @@ fn pin_c_numeric_locale() {
 fn main() {
     #[cfg(unix)]
     pin_c_numeric_locale();
+    #[cfg(target_os = "linux")]
+    brulion_lib::process_memory::prepare_linux_allocator_env();
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     if brulion_lib::clipper::maybe_run_native_messaging_host() {
         return;
