@@ -470,8 +470,8 @@ export function isPaneChat(id: string | null): id is string {
   return id !== null && id.startsWith(PANE_CHAT);
 }
 
-/** A new chat for the pane: the one that is written and not sent, or an empty one. */
-export function newPaneChat(vaultPath: string): string {
+/** The new chat of the pane that is written and not sent. */
+export function writtenPaneChat(vaultPath: string): string | null {
   for (const { place, text } of promptDrafts.values()) {
     if (
       place.of === 'paneChat' &&
@@ -482,6 +482,13 @@ export function newPaneChat(vaultPath: string): string {
       return place.chat;
     }
   }
+  return null;
+}
+
+/** A new chat for the pane: the one that is written and not sent, or an empty one. */
+export function newPaneChat(vaultPath: string): string {
+  const written = writtenPaneChat(vaultPath);
+  if (written !== null) return written;
   paneChatSeq += 1;
   return `${PANE_CHAT}${paneChatSeq}`;
 }

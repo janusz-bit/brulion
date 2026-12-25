@@ -495,6 +495,38 @@ describe('the built-in AI in a notebook that is left while it answers', () => {
       { threadId: GARDEN.id, name: 'Ogród', work: [{ text: 'Żółty' }] },
     ]);
   });
+
+  it('leaves no answer to a question of a thread that is deleted by then', async () => {
+    const { list, tell } = await start([GARDEN, HOUSE]);
+    let done!: Promise<void>;
+    act(() => {
+      done = state().answerAiQuestion(GARDEN.id, 'pytanie', { displayLabel: 'Żółty' });
+    });
+    await held('acp_thread_send');
+    list.splice(0, 1);
+    await tell(GARDEN.id);
+    await act(async () => {
+      desktop!.held.acp_thread_send![0]!.reject(new Error('Żółw odmawia'));
+      await done;
+    });
+    expect(state().toasts.map(({ message }) => message)).toContain('Żółw odmawia');
+    expect(unsavedDrafts()).toEqual([]);
+  });
+
+  it('of a notebook that was left holds no thread that is deleted later', async () => {
+    const { hold, list, tell } = await start([GARDEN], { agents: false, provider: 'anthropic' });
+    const { vaultPath } = state();
+    hold('ai_send_message_stream');
+    type(FIRST);
+    await send();
+    await held('ai_send_message_stream');
+    leave();
+    await finish();
+    act(() => useAppStore.setState({ vaultPath, agentThreads: [GARDEN] }));
+    list.splice(0, 1);
+    await tell(GARDEN.id);
+    expect(state().agentThreads).toEqual([]);
+  });
 });
 
 describe('what goes into the field besides the keys', () => {

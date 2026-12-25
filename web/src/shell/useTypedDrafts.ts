@@ -111,7 +111,7 @@ function takeAlong(vaultPath: string, places: PromptPlace[]) {
  * Whether the thread of the notebook `vaultPath` is no more, for a text that would go back into its
  * field. `false` where that cannot be told: a text kept for nothing is better than one dropped.
  */
-async function isThreadGone(vaultPath: string, threadId: string): Promise<boolean> {
+export async function isThreadGone(vaultPath: string, threadId: string): Promise<boolean> {
   const { client } = useAppStore.getState();
   const isThere = (threads: { id: string }[]) => threads.some((th) => th.id === threadId);
   const isOpen = () => useAppStore.getState().vaultPath === vaultPath;

@@ -131,6 +131,11 @@ export async function startDesktopAgents(
         case 'agents.delete':
           if (at >= 0) list.splice(at, 1);
           return { deleted: at >= 0, threadId: params.threadId };
+        case 'agents.fork': {
+          const copy = { ...list[at]!, id: `${params.threadId}-copy` };
+          list.unshift(copy);
+          return { thread: copy };
+        }
         case 'agents.recordTurn': {
           if (useAppStore.getState().lockStatus.locked) throw new Error('Application is locked.');
           recorded.push(params.threadId);

@@ -512,6 +512,51 @@ describe('the chat beside the page and Agents, side by side', () => {
     expect(field()).toHaveValue(TYPED);
   });
 
+  it.each([
+    { what: 'deleted', change: () => state().deleteAgentThread(HOUSE.id) },
+    { what: 'copied', change: () => state().forkAgentThread(HOUSE.id) },
+    { what: 'read again', change: () => state().refreshCoreData() },
+  ])('a new chat stays while the built-in AI answers it and threads are $what', async ({ change }) => {
+    const { hold, held } = await start([GARDEN, HOUSE], { agents: false, provider: 'anthropic' });
+    hold('ai_send_message_stream');
+    newChat();
+    type(TYPED);
+    await send();
+    await waitFor(() => expect(held.ai_send_message_stream).toHaveLength(1));
+    type(OTHER);
+    const id = state().chatPaneThreadId;
+    // (Another one is answered since: the stream on the screen is that one's.)
+    act(() => useAppStore.setState({ activeAiStream: null }));
+    await act(async () => expect(await change()).not.toBeNull());
+    expect(state().agentThreads.map((th) => th.id)).toContain(id);
+    expect(state().chatPaneThreadId).toBe(id);
+    expect(field()).toHaveValue(OTHER);
+  });
+
+  it('a thread deleted here is gone also while the built-in AI answers it', async () => {
+    const { hold, held } = await start([GARDEN, HOUSE], { agents: false, provider: 'anthropic' });
+    hold('ai_send_message_stream');
+    type(TYPED);
+    await send();
+    await waitFor(() => expect(held.ai_send_message_stream).toHaveLength(1));
+    await act(async () => void (await state().deleteAgentThread(GARDEN.id)));
+    expect(state().agentThreads.map((th) => th.id)).toEqual([HOUSE.id]);
+  });
+
+  it('a new chat that is written is in the pane again after another notebook', async () => {
+    await start([GARDEN]);
+    const { vaultPath } = state();
+    newChat();
+    type(TYPED);
+    await act(async () => void (await state().openVault('/home/jan/Drugi')));
+    await beat();
+    expect(field()).toHaveValue('');
+    await act(async () => void (await state().openVault(vaultPath)));
+    await beat();
+    expect(state().activeThreadId).toBe(GARDEN.id);
+    expect(field()).toHaveValue(TYPED);
+  });
+
   it('a new chat found again after another notebook is shown once it is a thread', async () => {
     const { list, accept } = await start([]);
     const { vaultPath } = state();

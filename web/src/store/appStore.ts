@@ -20,6 +20,7 @@ import {
   settleWithin,
   unsavedTexts,
 } from '@/shell/draftFlush';
+import { isThreadGone } from '@/shell/useTypedDrafts';
 import {
   allocateDrawingDraftId,
   canvasDraftKey,
@@ -39,6 +40,7 @@ import {
   getDrawingDraft,
   getPromptDraft,
   updatePromptDraft,
+  writtenPaneChat,
   renameDrawingDraftTarget,
   renamePageDrafts,
   unsavedDrafts,
@@ -3885,7 +3887,8 @@ function createVaultScopedResetState(nextVaultPath: string) {
     splitPage: null as PageDetail | null,
     stackedPages: [] as StackedSidebarPage[],
     activeThreadId: null as string | null,
-    chatPaneThreadId: null as string | null,
+    // (A chat written there before is in the pane again, not the notebook's latest thread.)
+    chatPaneThreadId: writtenPaneChat(nextVaultPath),
     activeProjectFilter: null as string | null,
     activeTag: null as string | null,
     navigationOrigin: null as { title: string; target: NavigateTarget } | null,
@@ -5645,7 +5648,7 @@ export const useAppStore = create<AppState>((set, get) => ({
                   ]
                 : agentsRes.threads;
               return {
-                agentThreads: nextThreads,
+                agentThreads: withAnsweredThreads(state.agentThreads, nextThreads),
                 agentDevices: agentsRes.devices,
                 waitingAgentsCount: agentsRes.waitingCount,
                 runningAgentsCount: Math.max(
@@ -8016,7 +8019,12 @@ export const useAppStore = create<AppState>((set, get) => ({
         const streamSnapshot = activeStream?.streamId === streamId ? activeStream : null;
         const wasStopped = streamSnapshot?.status === 'stopped';
         if (streamSnapshot) set({ activeAiStream: null });
-        stayInNotebook();
+        try {
+          stayInNotebook();
+        } catch (err) {
+          answeredThreadIds.delete(targetThreadId);
+          throw err;
+        }
 
         const answered = res.ok || (wasStopped && Boolean(res.text || streamSnapshot?.text));
         const errMsg = res.error || streamSnapshot?.error || 'Unknown AI provider error';
@@ -8408,7 +8416,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         activeThreadId: res.thread.id,
         ...(ticket.take()
           ? {
-              agentThreads: list.threads,
+              agentThreads: withAnsweredThreads(get().agentThreads, list.threads),
               agentDevices: list.devices,
               waitingAgentsCount: list.waitingCount,
               runningAgentsCount: list.runningCount,
@@ -8457,7 +8465,10 @@ export const useAppStore = create<AppState>((set, get) => ({
         set((state) => ({
           ...(isNewest
             ? {
-                agentThreads: list.threads,
+                agentThreads: withAnsweredThreads(
+                  state.agentThreads.filter((th) => th.id !== threadId),
+                  list.threads,
+                ),
                 agentDevices: list.devices,
                 waitingAgentsCount: list.waitingCount,
                 runningAgentsCount: list.runningCount,
@@ -8687,11 +8698,14 @@ export const useAppStore = create<AppState>((set, get) => ({
         openedAtSend: null,
       });
     } catch (err) {
-      // (The question takes one answer: what did not go waits in the composer of its thread.)
-      updatePromptDraft({ of: 'thread', vaultPath: notebook, threadId }, (now) => ({
-        text: [now.text, answer.displayLabel].filter((text) => text.trim()).join('\n\n'),
-        name: now.name || name,
-      }));
+      // (The question takes one answer: what did not go waits in the composer of its thread, and
+      // nowhere once that is deleted.)
+      if (!(await isThreadGone(notebook, threadId))) {
+        updatePromptDraft({ of: 'thread', vaultPath: notebook, threadId }, (now) => ({
+          text: [now.text, answer.displayLabel].filter((text) => text.trim()).join('\n\n'),
+          name: now.name || name,
+        }));
+      }
       get().pushToast({
         id: `agents-send-err-${Date.now()}`,
         message: err instanceof Error ? err.message : String(err),
