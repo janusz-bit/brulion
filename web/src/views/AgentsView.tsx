@@ -32,6 +32,7 @@ import {
   useEffect,
   useRef,
   useState,
+  useSyncExternalStore,
   type CSSProperties,
   type FormEvent,
   type ReactNode,
@@ -88,11 +89,13 @@ import { useSaveMadeFrom } from '@/shell/PropertiesModal';
 import {
   endOutgoingLine,
   getOutgoingLine,
+  isPromptInUse,
   passOutgoing,
   queueOutgoing,
   startOutgoingLine,
   takeOutgoing,
   updatePromptDraft,
+  watchFieldDrafts,
   withdrawOutgoing,
   type PromptPlace,
 } from '@/shell/sessionDrafts';
@@ -778,6 +781,9 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     deviceId: string;
     project?: string;
   } | null>(null);
+  /** The start field shown now, for a start that answers when it may be another or none. */
+  const newRemoteDraftRef = useRef(newRemoteDraft);
+  newRemoteDraftRef.current = newRemoteDraft;
 
   // Variant A — Unified T3 Code + Normative Nocny 2 state
   const [scope, setScope] = useState<AgentsScope>(initialScope);
@@ -1301,13 +1307,22 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     ? threads.filter((th) => th.project === activeProjectFilter)
     : threads;
 
+  // With no thread chosen in this list the first one is shown, and stays while others come up; not
+  // over a start field that is written in or whose message is on its way: the shell lists the new
+  // thread a moment before it says that it is that one's.
+  const startPlace: PromptPlace = { of: 'start', vaultPath, project: activeProjectFilter ?? '' };
+  const isStartInUse = useSyncExternalStore(watchFieldDrafts, () => isPromptInUse(startPlace));
+  const shownThreadIdRef = useRef<string | null>(null);
+  const threadOf = (id: string | null) => filteredThreads.find((th) => th.id === id);
   const activeThread =
-    filteredThreads.find((th) => th.id === activeThreadId) ?? filteredThreads[0] ?? null;
+    threadOf(activeThreadId) ??
+    (isStartInUse ? null : (threadOf(shownThreadIdRef.current) ?? filteredThreads[0] ?? null));
+  shownThreadIdRef.current = activeThread?.id ?? null;
 
   // The composer's text is the open thread's own, and the start field's where there is none.
   const composerPlace: PromptPlace = activeThread
     ? { of: 'thread', vaultPath, threadId: activeThread.id }
-    : { of: 'start', vaultPath, project: activeProjectFilter ?? '' };
+    : startPlace;
   const { text: draft, setText: setDraft } = usePromptDraft(composerPlace, activeThread?.title);
 
   // A question handed over by a note goes below what was being written.
@@ -1860,6 +1875,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
           : 'queue'
         : deliveryMode;
     const submittedText = draft;
+    const { activeThreadId: openedAtSend } = useAppStore.getState();
     // The messages of one conversation go one after another, as they were written: one sent while
     // the agent still starts for the one before it would be refused.
     const messagesAhead = getOutgoingLine(composerPlace);
@@ -1892,6 +1908,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     ) => {
       await sendAgentMessage({
         onThread,
+        openedAtSend,
         threadId: activeThread?.id,
         message: submittedText,
         project: finalProject,
@@ -3800,7 +3817,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                 type="button"
                 className="t3-starter-chip"
                 onClick={() => {
-                  setDraft(prompt);
+                  setDraft((now) => (now.trim() ? `${now}\n\n${prompt}` : prompt));
                   composerTextareaRef.current?.focus();
                 }}
               >
@@ -4782,10 +4799,13 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
             onOpenMobileThreads={compact ? () => openMobileThreads() : undefined}
             onCancel={() => setNewRemoteDraft(null)}
             onStarted={(deviceId, path) => {
+              void refreshRemoteOverview();
+              // (Another thread opened meanwhile stays: it may be written to.)
+              const shown = newRemoteDraftRef.current;
+              if (shown?.deviceId !== deviceId || shown.project !== newRemoteDraft.project) return;
               setNewRemoteDraft(null);
               setOpenedRemoteSummary(null);
               setActiveRemoteThread({ deviceId, path });
-              void refreshRemoteOverview();
             }}
             onNotify={(message, tone) =>
               pushToast({

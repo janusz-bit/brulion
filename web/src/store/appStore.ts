@@ -12,6 +12,7 @@ import {
   flushActiveEdits,
   holdsNotSavedText,
   saveOpenFields,
+  sendsOnTheirWay,
   settleWithin,
   unsavedTexts,
 } from '@/shell/draftFlush';
@@ -524,6 +525,8 @@ interface StartAcpTurnStreamParams {
   knownMessageIds: ReadonlySet<string>;
   /** The notebook the thread is in: the one open at the send. */
   notebook: string;
+  /** The thread open when the message was written: only over that one its own thread is opened. */
+  openedAtSend: string | null;
   fallbackThreadId?: string;
   effectiveProject?: string;
   effectiveMode?: AgentMode;
@@ -550,6 +553,7 @@ async function startAcpTurnStream(params: StartAcpTurnStreamParams): Promise<str
     trimmedMessage,
     knownMessageIds,
     notebook,
+    openedAtSend,
     fallbackThreadId,
     effectiveProject,
     effectiveMode,
@@ -674,7 +678,8 @@ async function startAcpTurnStream(params: StartAcpTurnStreamParams): Promise<str
   }
 
   set({
-    activeThreadId: targetThreadId,
+    // (One opened while the agent was starting stays: it may be written to.)
+    ...(get().activeThreadId === openedAtSend ? { activeThreadId: targetThreadId } : {}),
     agentThreads: nextThreads,
     acpSetupNotice: null,
     ...(listAfterSend
@@ -1531,6 +1536,11 @@ export interface AppState {
     targetDeviceId?: string;
     deliveryMode?: 'send' | 'queue' | 'steer';
     sessionOptions?: Record<string, string>;
+    /**
+     * The thread that was open when the message was written, for one that had to wait in line. The
+     * message's own thread is opened only while that one still is.
+     */
+    openedAtSend?: string | null;
     /**
      * Called once the thread that has the message, or was just made, is in the list: maybe long
      * before the call answers, while the reply is still coming.
@@ -2699,7 +2709,8 @@ function navigationLeaves(editor: SourceEditor, target: NavigateTarget): boolean
 /** What is typed goes to the shell before the window does. (One whose notebook is not open keeps it.) */
 async function flushBeforeLeaving(ms: number): Promise<void> {
   const { notebookIsAway } = useAppStore.getState();
-  await settleWithin(notebookIsAway ? draftSavesOnTheirWay() : flushActiveEdits(), ms);
+  const saves = notebookIsAway ? draftSavesOnTheirWay() : flushActiveEdits();
+  await settleWithin([...saves, ...sendsOnTheirWay()], ms);
 }
 
 const flushActiveEditorBeforeQuit = (): Promise<void> => flushBeforeLeaving(500);
@@ -2788,6 +2799,9 @@ async function flushActiveEditsBeforeLock(): Promise<void> {
 
 /** When the shell last heard that the user is here: its idle lock counts from then. */
 let lastLockActivityAt = 0;
+
+/** The app was left, until the shell has heard of it: that waits for the saves (`lock.activity`). */
+let leavingTold: Promise<void> = Promise.resolve();
 
 /**
  * Text typed and not saved yet goes into its note first: a replace, its preview and its undo work
@@ -7478,7 +7492,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   clearAcpSetupNotice: () => set({ acpSetupNotice: null }),
 
   sendAgentMessage: async (params) => {
-    const { client, language, vaultPath: notebook } = get();
+    const { client, language, vaultPath: notebook, activeThreadId } = get();
+    const { openedAtSend = activeThreadId } = params;
     if (!client) return;
 
     const trimmedMessage = params.message?.trim() ?? '';
@@ -7569,6 +7584,7 @@ export const useAppStore = create<AppState>((set, get) => ({
             trimmedMessage,
             knownMessageIds: new Set(existingThread?.messages.map((msg) => msg.id)),
             notebook,
+            openedAtSend,
             fallbackThreadId: params.threadId,
             effectiveProject,
             effectiveMode,
@@ -7679,7 +7695,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         }
 
         set({
-          activeThreadId: targetThreadId,
+          ...(get().activeThreadId === openedAtSend ? { activeThreadId: targetThreadId } : {}),
           agentThreads: workingThreads,
           runningAgentsCount: workingThreads.filter((th) => th.state === 'working').length,
         });
@@ -7996,7 +8012,9 @@ export const useAppStore = create<AppState>((set, get) => ({
                   )
               : [mergedThread, ...state.agentThreads];
             return {
-              activeThreadId: mergedThread.id,
+              ...(state.activeThreadId === targetThreadId
+                ? { activeThreadId: mergedThread.id }
+                : {}),
               agentThreads: replaced,
             };
           });
@@ -8114,7 +8132,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   delegateAgentThread: async (args) => {
     if (!isTauriRuntime()) return null;
-    const notebook = get().vaultPath;
+    const { vaultPath: notebook, activeThreadId: openedAtSend } = get();
     const trimmedPrompt = args.prompt.trim();
     if (!args.parentThreadId.trim() || !trimmedPrompt) return null;
 
@@ -8160,6 +8178,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         trimmedMessage: trimmedPrompt,
         knownMessageIds: new Set(),
         notebook,
+        openedAtSend,
         fallbackThreadId: acpRouted.threadId,
         effectiveProject: parentThread?.project,
         effectiveMode: parentThread?.mode ?? 'build',
@@ -10025,6 +10044,11 @@ export const useAppStore = create<AppState>((set, get) => ({
   reportLockActivity: async (event) => {
     const { client } = get();
     if (!client) return;
+    let toldNow = () => {};
+    if (event === 'background') leavingTold = new Promise((resolve) => (toldNow = resolve));
+    // (A return the shell hears of first locks nothing, and the leaving told after it leaves the
+    // app in the background for good: no idle lock.)
+    if (event === 'foreground') await settleWithin([leavingTold], 1500);
     try {
       const { locked: prevLocked, idleTimeoutMinutes, lockOnBackground } = get().lockStatus;
       if (event === 'activity' || event === 'foreground') lastLockActivityAt = Date.now();
@@ -10044,6 +10068,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       set((state) => shownLockStatus(state, asked, status));
     } catch {
       // Best-effort idle/background activity reporting; never interrupt user input.
+    } finally {
+      toldNow();
     }
   },
 

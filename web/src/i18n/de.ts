@@ -6337,6 +6337,8 @@ export const de: TranslationDict = {
   unsavedPromptNew: 'Deine Nachricht für einen neuen Thread ist nicht gesendet.',
   unsavedPromptNewIn: 'Deine Nachricht für einen neuen Thread im Projekt „{project}“ ist nicht gesendet.',
   unsavedPromptNewOn: 'Deine Nachricht für einen neuen Thread auf {device} ist nicht gesendet.',
+  unsavedPromptNewInOn:
+    'Deine Nachricht für einen neuen Thread im Projekt „{project}“ auf {device} ist nicht gesendet.',
   unsavedTerminalCommand: 'Dein Befehl für das Terminal auf {device} ist nicht gesendet.',
   unsavedNewTask: 'Deine neue Aufgabe ist nicht hinzugefügt.',
   settingsToggleOn: "Ein",

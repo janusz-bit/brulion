@@ -171,9 +171,9 @@ export function ChatSidePane({ compact = false }: { compact?: boolean }) {
         message: text,
         project: contextLabel,
         mode: 'notes',
+        // (Not the open one by then: another may have been opened in Agents.)
+        onThread: setPaneThreadId,
       });
-      const latestId = useAppStore.getState().activeThreadId;
-      if (latestId) setPaneThreadId(latestId);
     },
     [isStreamingThis, draft, sendAgentMessage, paneThreadId, contextLabel],
   );

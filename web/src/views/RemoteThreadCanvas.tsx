@@ -743,7 +743,8 @@ function RemoteTerminalDock({
     try {
       await sendRemoteInput(sid, { data: `${cmd}\r` });
     } catch {
-      setCommandDraft(cmd);
+      // (Not over the next command, typed since.)
+      setCommandDraft((now) => now || cmd);
     }
   };
 
@@ -1354,10 +1355,12 @@ export function RemoteThreadCanvas({
     attachQueueRef.current = attachQueueRef.current
       .then(async () => {
         if (!isCurrent(ticket)) return;
-        const added = await addComposerPictures(getPromptDraft(promptPlace).pictures, files);
+        const before = getPromptDraft(promptPlace).pictures;
+        const added = await addComposerPictures(before, files);
         // (Pictures read for a thread no longer open are not attached to another.)
         if (!isCurrent(ticket)) return;
-        setPictures(() => added.pictures);
+        // (Those sent or taken away while these were read are gone.)
+        setPictures((now) => [...now, ...added.pictures.slice(before.length)]);
         const refusal = added.refusals[0];
         setPictureError(refusal ? pictureRefusalText(refusal, t, tp) : null);
       })
@@ -2748,10 +2751,7 @@ export function RemoteNewThreadComposer({
     text: prompt,
     isOnItsWay: starting,
     setText: setPrompt,
-  } = usePromptDraft(
-    startPlace,
-    initialProject ? `${host.name} · ${initialProject}` : host.name,
-  );
+  } = usePromptDraft(startPlace, host.name);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {

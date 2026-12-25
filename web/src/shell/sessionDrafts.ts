@@ -238,7 +238,7 @@ export interface OutgoingLine {
   isDropped: boolean;
 }
 
-const outgoingLines = new Drafts<OutgoingLine>();
+const outgoingLines = new FieldDrafts<OutgoingLine>();
 const commentDrafts = new Drafts<PageCommentDraft>();
 /** Those written while a note was open that is locked now, until it is unlocked. */
 const hiddenCommentDrafts = new Drafts<PageCommentDraft>();
@@ -421,6 +421,13 @@ export function forgetThreadPrompts(vaultPath: string, threadId: string): void {
   outgoingLines.delete(promptKey(place));
 }
 
+/** The computer was removed: what is typed for it has no field any more, and nowhere to go. */
+export function forgetDevicePrompts(deviceId: string): void {
+  for (const { place } of promptDrafts.values()) {
+    if ('deviceId' in place && place.deviceId === deviceId) forgetPromptDraft(place);
+  }
+}
+
 /** The thread has another title: what is written to it is named by that one. */
 export function renameThreadPrompts(vaultPath: string, threadId: string, name: string): void {
   const place: PromptPlace = { of: 'thread', vaultPath, threadId };
@@ -431,6 +438,11 @@ export function renameThreadPrompts(vaultPath: string, threadId: string, name: s
 
 export function getOutgoingLine(place: PromptPlace): OutgoingLine | undefined {
   return outgoingLines.get(promptKey(place));
+}
+
+/** Something is written there, or on its way from there. */
+export function isPromptInUse(place: PromptPlace): boolean {
+  return getPromptDraft(place).text.trim() !== '' || getOutgoingLine(place) !== undefined;
 }
 
 /** Tells those who ask about unsent messages that the line is another now. */
@@ -1076,7 +1088,7 @@ export interface UnsavedDraft {
   name?: string;
   /** Of a prompt for a thread of this computer, to name it by the title it has now. */
   threadId?: string;
-  /** Of the start of a new thread of this computer: the project it is for ('': none chosen). */
+  /** Of the start of a new thread: the project it is for ('': none chosen). */
   project?: string;
   /** The drawing's own file (`null`: it has none yet), or the PDF the note is on. */
   file: string | null;
@@ -1167,7 +1179,8 @@ export function unsavedDrafts(): UnsavedDraft[] {
       pageId: null,
       name,
       threadId: place.of === 'thread' ? place.threadId : undefined,
-      project: place.of === 'start' ? place.project : undefined,
+      project:
+        place.of === 'start' || place.of === 'remoteStart' ? place.project : undefined,
       work,
     });
   }

@@ -4,10 +4,12 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadLanguage } from '@/i18n';
 import type { RemoteHostStateDto } from '@/rpc';
-import { draftSavesOnTheirWay } from '@/shell/draftFlush';
-import { unsavedDrafts } from '@/shell/sessionDrafts';
+import { draftSavesOnTheirWay, sendsOnTheirWay } from '@/shell/draftFlush';
+import { forgetDevicePrompts, unsavedDrafts, updatePromptDraft } from '@/shell/sessionDrafts';
 import { useUnsavedSources } from '@/shell/sourceSaves';
+import { UnsavedSourceQuestion } from '@/shell/UnsavedSourceQuestion';
 import { leaveWindow, useAppStore } from '@/store/appStore';
+import { AcpDevicesPanel } from './AcpDevicesPanel';
 import { RemoteNewThreadComposer, RemoteThreadCanvas } from './RemoteThreadCanvas';
 
 const THREAD_A = 'AI/Wątek żółw — łąka.md';
@@ -119,7 +121,7 @@ afterEach(async () => {
   // (One answered already takes no other answer.)
   await act(async () => unanswered.splice(0).forEach((answer) => answer()));
   cleanup();
-  await waitFor(() => expect(draftSavesOnTheirWay()).toEqual([]));
+  await waitFor(() => expect([...draftSavesOnTheirWay(), ...sendsOnTheirWay()]).toEqual([]));
   delete window.__TAURI_INTERNALS__;
   vi.restoreAllMocks();
 });
@@ -346,5 +348,169 @@ describe('the command line of another computer’s terminal', () => {
     expect(unsavedDrafts().map(({ kind, name }) => [kind, name])).toEqual([
       ['terminalCommand', 'nixos'],
     ]);
+  });
+});
+
+describe('a computer that is removed', () => {
+  const PAIRED = {
+    id: HOST.deviceId,
+    name: HOST.name,
+    url: HOST.url,
+    agents: [],
+    tailnetTrusted: true,
+    hasToken: true,
+  };
+  const answer = (devices: unknown[]) => ({
+    ok: true,
+    action: 'status',
+    tailscale: {
+      available: false,
+      running: false,
+      backendState: 'Disabled',
+      dnsName: '',
+      hostName: '',
+      login: '',
+      displayName: '',
+      tailnet: '',
+      peers: [],
+    },
+    devices,
+    notebookOffers: [],
+    message: '',
+  });
+
+  it('takes what was written for it along, and nothing of another one', async () => {
+    const next = installTauri();
+    const write = (deviceId: string) => {
+      const text = { text: TYPED, name: deviceId };
+      updatePromptDraft({ of: 'remoteThread', deviceId, path: THREAD_A }, () => text);
+      updatePromptDraft({ of: 'remoteStart', deviceId, project: 'brulion' }, () => text);
+      updatePromptDraft({ of: 'remoteTerminal', deviceId, project: '', worktree: '' }, () => text);
+    };
+    write(HOST.deviceId);
+    write('dev_inny');
+    const names = () => unsavedDrafts().map(({ name }) => name);
+    render(<AcpDevicesPanel variant="settings" />);
+    const status = await next('acp_devices_manage');
+    await act(async () => status.resolve(answer([PAIRED])));
+    fireEvent.click(await screen.findByTestId('acp-remove-device-btn'));
+    const removal = await next('acp_devices_manage');
+    expect(names()).toHaveLength(6);
+    await act(async () => removal.resolve(answer([])));
+    expect(names()).toEqual(['dev_inny', 'dev_inny', 'dev_inny']);
+    forgetDevicePrompts('dev_inny');
+  });
+
+  it('keeps what was written while the removal is refused', async () => {
+    const next = installTauri();
+    const place = { of: 'remoteThread', deviceId: HOST.deviceId, path: THREAD_A } as const;
+    updatePromptDraft(place, () => ({ text: TYPED, name: 'Żółw' }));
+    render(<AcpDevicesPanel variant="settings" />);
+    const status = await next('acp_devices_manage');
+    await act(async () => status.resolve(answer([PAIRED])));
+    fireEvent.click(await screen.findByTestId('acp-remove-device-btn'));
+    const removal = await next('acp_devices_manage');
+    await act(async () => removal.reject(new Error('odmowa')));
+    expect(unsavedDrafts()).toHaveLength(1);
+    updatePromptDraft(place, () => ({ text: '' }));
+  });
+});
+
+describe('the question about a new thread of another computer', () => {
+  it.each([
+    ['en', 'Your message for a new thread in “brulion” on nixos is not sent.'],
+    ['pl', 'Twoja wiadomość do nowego wątku w projekcie „brulion” na urządzeniu nixos nie jest wysłana.'],
+    ['de', 'Deine Nachricht für einen neuen Thread im Projekt „brulion“ auf nixos ist nicht gesendet.'],
+  ] as const)('names the project and the computer (%s)', async (language, sentence) => {
+    await loadLanguage(language);
+    act(() => useAppStore.setState({ language }));
+    installTauri();
+    render(
+      <>
+        <RemoteNewThreadComposer
+          host={HOST}
+          initialProject="brulion"
+          onCancel={() => {}}
+          onStarted={() => {}}
+          onNotify={() => {}}
+        />
+        <UnsavedSourceQuestion />
+      </>,
+    );
+    const field = screen.getByTestId<HTMLTextAreaElement>('remote-new-prompt-input');
+    fireEvent.change(field, { target: { value: TYPED } });
+    act(() => void leaveWindow());
+    expect(await screen.findByTestId('unsaved-draft')).toHaveTextContent(sentence);
+    await act(async () => fireEvent.click(screen.getByTestId('unsaved-source-keep')));
+    fireEvent.change(field, { target: { value: '' } });
+  });
+});
+
+const PNG = () => new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])], 'a.png', { type: 'image/png' });
+const PNG2 = () => new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1])], 'b.png', { type: 'image/png' });
+const attach = (file: File) => fireEvent.change(screen.getByTestId('remote-attach-input'), { target: { files: [file] } });
+const canvasOf = (host: RemoteHostStateDto, path: string) => (
+  <RemoteThreadCanvas host={host} path={path} onBack={() => {}} onRefreshOverview={() => {}} onNotify={() => {}} />
+);
+async function question() {
+  render(<UnsavedSourceQuestion />);
+  let left: boolean | undefined;
+  act(() => void leaveWindow().then((res) => (left = res)));
+  await waitFor(() => expect(left !== undefined || useUnsavedSources.getState().asked !== null).toBe(true));
+  const lines = screen.queryAllByTestId('unsaved-draft').map((l) => l.textContent);
+  const keep = screen.queryByTestId('unsaved-source-keep');
+  if (keep) await act(async () => fireEvent.click(keep));
+  return { left, lines };
+}
+
+describe('pictures and computers', () => {
+  it('two computers with a thread at the same path have a field each', async () => {
+    installTauri();
+    const other = { ...HOST, deviceId: 'dev_laptop', name: 'laptop' };
+    const view = render(canvasOf(HOST, THREAD_A));
+    await screen.findByText('Żółw', { selector: '[data-testid="remote-thread-title"]' });
+    type(TYPED);
+    view.rerender(canvasOf(other, THREAD_A));
+    expect(composer()).toHaveValue('');
+    view.rerender(canvasOf(HOST, THREAD_A));
+    expect(composer()).toHaveValue(TYPED);
+    type('');
+  });
+
+  it('a picture alone is asked about, and hidden behind the lock', async () => {
+    installTauri();
+    render(canvasOf(HOST, THREAD_A));
+    await screen.findByText('Żółw', { selector: '[data-testid="remote-thread-title"]' });
+    attach(PNG());
+    await waitFor(() => expect(pictures()).not.toBeNull());
+    const { lockStatus } = useAppStore.getState();
+    act(() => useAppStore.setState({ lockStatus: { ...lockStatus, locked: true } }));
+    const behindLock = pictures() !== null;
+    act(() => useAppStore.setState({ lockStatus }));
+    const back = pictures() !== null;
+    const { lines } = await question();
+    expect(behindLock).toBe(false);
+    expect(back).toBe(true);
+    expect(lines).toHaveLength(1);
+  });
+
+  it('two pictures attached one right after the other are both there; one attached while sending stays', async () => {
+    const next = installTauri();
+    render(canvasOf(HOST, THREAD_A));
+    await screen.findByText('Żółw', { selector: '[data-testid="remote-thread-title"]' });
+    attach(PNG());
+    attach(PNG2());
+    await waitFor(() => expect(unsavedDrafts()[0]?.work[0]).toMatchObject({ pictures: [{}, {}] }));
+    type(TYPED);
+    await waitFor(() => expect(screen.getByTestId('remote-send-btn')).toBeEnabled());
+    fireEvent.click(screen.getByTestId('remote-send-btn'));
+    const send = await next('acp_remote_thread_send');
+    expect((send.args.pictures as unknown[]).length).toBe(2);
+    const third = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2])], 'c.png', { type: 'image/png' });
+    attach(third);
+    await waitFor(() => expect(unsavedDrafts()[0]?.work[0]).toMatchObject({ pictures: [{}, {}, {}] }));
+    await act(async () => send.resolve({ ok: true, path: THREAD_A }));
+    const kept = (unsavedDrafts()[0]?.work[0] as { text: string; pictures: { name: string }[] }) ?? null;
+    expect(kept.pictures.map((p) => p.name)).toEqual(['c.png']);
   });
 });

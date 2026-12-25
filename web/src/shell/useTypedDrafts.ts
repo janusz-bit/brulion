@@ -17,7 +17,7 @@ import {
   type NewTaskDraft,
   type PromptPlace,
 } from './sessionDrafts';
-import { draftSave } from './draftFlush';
+import { draftSave, sendOnItsWay } from './draftFlush';
 
 const NO_PICTURES: ComposerPicture[] = [];
 
@@ -65,12 +65,15 @@ export function usePromptDraft(place: PromptPlace, name = '') {
 }
 
 /**
- * Something is being sent: whoever waits for what is typed (a quit, a lock) waits for its answer,
- * and asks then about what is still here. Answers how to say that it is settled.
+ * Something is being sent: a quit waits for its answer, and asks then about what is still here.
+ * `inNotebook`: it is written into the notebook, so whatever waits for the saves of drafts (a lock,
+ * another notebook) waits for it, too. Answers how to say that it is settled.
  */
-export function holdQuitFor(): () => void {
+export function holdQuitFor({ inNotebook = false } = {}): () => void {
   let settle!: () => void;
-  draftSave(new Promise<void>((resolve) => (settle = resolve)));
+  const answered = new Promise<void>((resolve) => (settle = resolve));
+  if (inNotebook) draftSave(answered);
+  else sendOnItsWay(answered);
   return settle;
 }
 

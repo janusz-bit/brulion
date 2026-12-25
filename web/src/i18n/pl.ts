@@ -6356,6 +6356,8 @@ export const pl = {
   unsavedPromptNew: 'Twoja wiadomość do nowego wątku nie jest wysłana.',
   unsavedPromptNewIn: 'Twoja wiadomość do nowego wątku w projekcie „{project}” nie jest wysłana.',
   unsavedPromptNewOn: 'Twoja wiadomość do nowego wątku na urządzeniu {device} nie jest wysłana.',
+  unsavedPromptNewInOn:
+    'Twoja wiadomość do nowego wątku w projekcie „{project}” na urządzeniu {device} nie jest wysłana.',
   unsavedTerminalCommand: 'Twoje polecenie dla terminala na urządzeniu {device} nie jest wysłane.',
   unsavedNewTask: 'Twoje nowe zadanie nie jest dodane.',
   settingsToggleOn: "Wł.",
