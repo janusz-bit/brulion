@@ -31,6 +31,10 @@ pub struct IndexSegment {
     pub node_id: String,
     /// "" for a node.
     pub edge_id: String,
+    /// How many bytes at the end of the segment are not the card's: they close a formula or a comment
+    /// it leaves open. A formula or a comment that never ends hides no link in a note, so the links
+    /// are those of the card without them.
+    pub closing: usize,
 }
 
 /// The index text of a canvas and where its lines come from.
@@ -51,8 +55,8 @@ fn fence_of(line: &str) -> Option<(u8, usize)> {
 }
 
 /// A text node's Markdown as one piece of the index text: LF, what is left open closed, no blank
-/// lines at its ends.
-fn sanitized(text: &str) -> String {
+/// lines at its ends; and [`IndexSegment::closing`].
+fn sanitized(text: &str) -> (String, usize) {
     let mut t = text.replace("\r\n", "\n").replace('\r', "\n");
     // Blank lines at the ends go (a card's padding is no paragraph).
     let start = t.len() - t.trim_start_matches('\n').len();
@@ -60,7 +64,7 @@ fn sanitized(text: &str) -> String {
     let end = t.trim_end_matches(['\n', ' ', '\t']).len();
     t.truncate(end);
     if t.is_empty() {
-        return t;
+        return (t, 0);
     }
     let mut fence: Option<(u8, usize)> = None;
     let mut math = false;
@@ -90,7 +94,10 @@ fn sanitized(text: &str) -> String {
     if let Some((c, n)) = fence {
         t.push('\n');
         t.extend(std::iter::repeat_n(char::from(c), n));
-    } else if math {
+    }
+    // (An open fence is code to its end in a note, too.)
+    let own = t.len();
+    if fence.is_none() && math {
         t.push_str("\n$$");
     }
     if let Some(open) = t.rfind("<!--")
@@ -98,7 +105,8 @@ fn sanitized(text: &str) -> String {
     {
         t.push_str(" -->");
     }
-    t
+    let closing = t.len() - own;
+    (t, closing)
 }
 
 fn wiki_safe(s: &str) -> bool {
@@ -147,7 +155,7 @@ pub fn file_link(path: &str, subpath: &str) -> String {
 pub fn index_text(c: &Canvas) -> IndexText {
     let mut out = IndexText::default();
     let mut line = 0;
-    let mut add = |piece: String, node_id: &str, edge_id: &str| {
+    let mut add = |piece: String, closing: usize, node_id: &str, edge_id: &str| {
         if piece.trim().is_empty() {
             return;
         }
@@ -166,17 +174,18 @@ pub fn index_text(c: &Canvas) -> IndexText {
             last_line: line,
             node_id: node_id.to_owned(),
             edge_id: edge_id.to_owned(),
+            closing,
         });
     };
     for n in &c.nodes {
         if n.is_file() {
             if !n.file.trim().is_empty() {
-                add(file_link(n.file.trim(), &n.subpath), &n.id, "");
+                add(file_link(n.file.trim(), &n.subpath), 0, &n.id, "");
             }
         } else if n.is_link() {
-            add(url_text(&n.url), &n.id, "");
+            add(url_text(&n.url), 0, &n.id, "");
         } else if n.is_group() {
-            add(brulion_qt::simplified(&n.label), &n.id, "");
+            add(brulion_qt::simplified(&n.label), 0, &n.id, "");
             // The picture is a file of the notebook; one written by hand may be an address (as a
             // link node's) or the picture itself, which is no text to find.
             let picture = n.background.trim();
@@ -184,17 +193,18 @@ pub fn index_text(c: &Canvas) -> IndexText {
                 .get(..5)
                 .is_some_and(|scheme| scheme.eq_ignore_ascii_case("data:"));
             if picture.contains("://") {
-                add(url_text(picture), &n.id, "");
+                add(url_text(picture), 0, &n.id, "");
             } else if !picture.is_empty() && !embedded {
-                add(file_link(picture, ""), &n.id, "");
+                add(file_link(picture, ""), 0, &n.id, "");
             }
         } else {
             // Text nodes, and the text of a type Brulion does not know.
-            add(sanitized(&n.text), &n.id, "");
+            let (text, closing) = sanitized(&n.text);
+            add(text, closing, &n.id, "");
         }
     }
     for e in &c.edges {
-        add(brulion_qt::simplified(&e.label), "", &e.id);
+        add(brulion_qt::simplified(&e.label), 0, "", &e.id);
     }
     out
 }
@@ -245,7 +255,11 @@ pub fn index_note(
         } else {
             to
         };
-        let part = parse_note_with("", &Arc::from(&text[from..to]), config, &options, None);
+        let read = |to| parse_note_with("", &Arc::from(&text[from..to]), config, &options, None);
+        let mut part = read(to);
+        if s.closing > 0 {
+            part.links = read(to - s.closing).links;
+        }
         let first_block = note.blocks.len();
         note.blocks.extend(part.blocks.into_iter().map(|b| Block {
             kind: b.kind,

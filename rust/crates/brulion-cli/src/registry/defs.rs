@@ -9120,7 +9120,7 @@ pub(super) static COMMANDS: &[CommandDef] = &[
     CommandDef {
         id: "cleanup.trash",
         summary: "Move a file that cleanup list names to the trash, if nothing refers to it by now",
-        help: "Looks at the notebook once more first: exit 4 in_use when something refers to the file by now, may_be_used when a file that may use it cannot be read.",
+        help: "Looks at the notebook once more first: exit 4 in_use when something refers to the file by now, may_be_used when a file that may use it cannot be read. While cleanup list says uncertain, the file is moved all the same, with the warnings unread_file and locked_notes.",
         args: &[ArgDef {
             name: "path",
             ty: ArgType::Path,

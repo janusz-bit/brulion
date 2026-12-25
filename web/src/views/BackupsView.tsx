@@ -849,6 +849,12 @@ export function BackupsView({ initialTab, embedded = false }: BackupsViewProps) 
     );
   };
 
+  // (Another choice is asked about by itself.)
+  const hasSelection = selectedPaths.length > 0;
+  useEffect(() => {
+    if (confirmTrash && !hasSelection) setConfirmTrash(false);
+  }, [confirmTrash, hasSelection]);
+
   const handleTrashSelected = async (evenIfUncertain: boolean) => {
     setConfirmTrash(false);
     if (selectedPaths.length === 0) return;

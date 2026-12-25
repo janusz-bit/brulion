@@ -110,6 +110,8 @@ pub struct CleanupTrash {
     pub kept: Vec<VaultPath>,
     /// Files that could not be moved.
     pub failed: Vec<VaultPath>,
+    /// Nothing was moved: files that are still offered may be used where nothing can be read.
+    pub needs_confirmation: bool,
 }
 
 /// Reads what is encrypted, as far as it is open in this session.
@@ -218,29 +220,48 @@ pub fn scan_cleanup(
     out
 }
 
-/// Moves those of `requested` to the trash that `offered`, a scan made for this move (not the one
-/// they were chosen from), still offers.
-pub fn trash_unreferenced(
+/// Those of `requested` that are there, as `offered` still offers them (first) or not. A name is
+/// taken as it is: " Plan.md" is another file than "Plan.md".
+fn still_offered(
     vault: &mut Vault,
     requested: &[String],
     offered: &CleanupScan,
-) -> CleanupTrash {
+) -> (Vec<VaultPath>, Vec<VaultPath>) {
     let offered: HashSet<&str> = offered
         .items
         .iter()
         .map(|item| item.file.path.as_str())
         .collect();
     let mut seen = HashSet::new();
-    let mut out = CleanupTrash::default();
-    for raw in requested {
-        let path = paths::normalize(raw.trim());
-        if path.is_empty() || is_hidden(&path) || !seen.insert(path.clone()) || !vault.exists(&path)
-        {
-            continue;
-        }
-        if !offered.contains(path.as_str()) {
-            out.kept.push(path);
-        } else if vault.remove(&path, ChangeSource::User) {
+    requested
+        .iter()
+        .map(|raw| paths::normalize(raw))
+        .filter(|path| {
+            !path.is_empty() && !is_hidden(path) && seen.insert(path.clone()) && vault.exists(path)
+        })
+        .partition(|path| offered.contains(path.as_str()))
+}
+
+/// Moves those of `requested` to the trash that `offered`, a scan made for this move (not the one
+/// they were chosen from), still offers. While one of them may be used all the same
+/// ([`CleanupScan::is_uncertain`]), nothing is moved until `even_if_uncertain` is said.
+pub fn trash_unreferenced(
+    vault: &mut Vault,
+    requested: &[String],
+    offered: &CleanupScan,
+    even_if_uncertain: bool,
+) -> CleanupTrash {
+    let (movable, kept) = still_offered(vault, requested, offered);
+    let mut out = CleanupTrash {
+        kept,
+        ..CleanupTrash::default()
+    };
+    if offered.is_uncertain() && !even_if_uncertain && !movable.is_empty() {
+        out.needs_confirmation = true;
+        return out;
+    }
+    for path in movable {
+        if vault.remove(&path, ChangeSource::User) {
             out.trashed.push(path);
         } else {
             out.failed.push(path);

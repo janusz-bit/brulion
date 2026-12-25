@@ -147,7 +147,7 @@ pub(super) fn cleanup_list(call: &mut Call<'_>) -> CommandResult {
 /// `cleanup trash <path>`: like `file delete`, but only what `cleanup list` would list now.
 pub(super) fn cleanup_trash(call: &mut Call<'_>) -> CommandResult {
     let raw = call.str("path");
-    let Some(path) = call.vault_path(&raw) else {
+    let Some(path) = call.exact_vault_path(&raw) else {
         return call.failed();
     };
     // Before the scan: nothing of ours writes between the look and the move.

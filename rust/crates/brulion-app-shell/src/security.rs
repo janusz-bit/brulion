@@ -12,7 +12,7 @@
 //!   `lock.lock`, vault switch/close, `encryption.lockNote`, or when they were not used for the
 //!   time set ([`SecurityState::expire_secrets`]).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fmt;
 
 use brulion_applock::{Attempts, LockState, Method, Policy, hash_pin, is_valid_pin, verify_pin};
@@ -46,9 +46,10 @@ const MIN_LOCK_SECRET_CHARS: usize = 4;
 const MAX_LOCK_SECRET_CHARS: usize = 256;
 const MAX_IDLE_TIMEOUT_MINUTES: u32 = 24 * 60;
 const KEYRING_CANDIDATE_LIMIT: usize = 2;
-/// How many times one clean-up tries a remembered password: each takes a tenth of a second and
-/// more, and the window waits. Notes that were not tried count as locked.
-const CLEANUP_PASSWORD_TRIES: usize = 24;
+/// How many rounds of key derivation one look of the clean-up at the encrypted notes may take: about
+/// a second, as the window waits. (A note says itself how many it needs, up to 2,000,000, and may
+/// come by a sync; one of Brulion's has 220,000.) Notes that were not tried count as locked.
+const CLEANUP_ROUNDS: u32 = 1_800_000;
 /// How long encrypted notes stay open without being used, until the settings say otherwise, and
 /// with "Every time", which remembers no password but cannot lock a note while it is read.
 const DEFAULT_SECRETS_TIMEOUT_MS: i64 = 5 * 60_000;
@@ -167,8 +168,9 @@ pub struct SecurityState {
     cleanup_keys: HashMap<String, NoteKey>,
     /// Passages the clean-up read in notes that are not open, by path and payload.
     cleanup_passages: HashMap<(String, String), Plaintext>,
-    /// Encrypted texts the remembered passwords do not open, by their hash.
-    cleanup_refused: HashSet<u64>,
+    /// How many of the remembered passwords were tried on an encrypted text and did not open it, by
+    /// the text's hash.
+    cleanup_refused: HashMap<u64, usize>,
     /// `None`: never by themselves.
     secrets_timeout_ms: Option<i64>,
     /// When encrypted notes were last used: opened, written, or typed and moved in.
@@ -238,7 +240,7 @@ impl SecurityState {
             decrypted_fragments: HashMap::new(),
             cleanup_keys: HashMap::new(),
             cleanup_passages: HashMap::new(),
-            cleanup_refused: HashSet::new(),
+            cleanup_refused: HashMap::new(),
             secrets_timeout_ms: Some(DEFAULT_SECRETS_TIMEOUT_MS),
             secrets_used: Moment::default(),
             closing: HashMap::new(),
@@ -878,7 +880,7 @@ impl SecurityState {
         CleanupSecrets {
             security: self,
             now,
-            tries_left: CLEANUP_PASSWORD_TRIES,
+            rounds: 0,
         }
     }
 
@@ -1033,29 +1035,35 @@ impl SecurityState {
 pub struct CleanupSecrets<'a> {
     security: &'a mut SecurityState,
     now: Moment,
-    tries_left: usize,
+    /// The rounds of key derivation taken.
+    rounds: u32,
 }
 
 impl CleanupSecrets<'_> {
-    /// What `open` gives for the first of the remembered passwords that opens `sealed`, as long as
-    /// tries are left.
+    /// What `open` gives for the first of the remembered passwords that opens `sealed`, each try
+    /// taking `rounds`. The first try of a look is always made, however long it takes, and the next
+    /// look goes on after the passwords tried: so every text has its turn.
     fn with_passwords<T>(
         &mut self,
         path: &str,
         sealed: &str,
+        rounds: u32,
         open: impl Fn(&SecureBytes) -> Option<T>,
     ) -> Option<T> {
         let known = brulion_text::fnv1a64(sealed.as_bytes());
-        if self.security.cleanup_refused.contains(&known) {
-            return None;
-        }
-        for password in self.security.candidates(path, self.now) {
-            self.tries_left = self.tries_left.checked_sub(1)?;
-            if let Some(opened) = open(&password) {
+        let refused = self.security.cleanup_refused.get(&known).copied();
+        let candidates = self.security.candidates(path, self.now);
+        for password in candidates.iter().skip(refused.unwrap_or(0)) {
+            let rounds_after = self.rounds.saturating_add(rounds);
+            if self.rounds > 0 && rounds_after > CLEANUP_ROUNDS {
+                break;
+            }
+            self.rounds = rounds_after;
+            if let Some(opened) = open(password) {
                 return Some(opened);
             }
+            *self.security.cleanup_refused.entry(known).or_default() += 1;
         }
-        self.security.cleanup_refused.insert(known);
         None
     }
 }
@@ -1072,7 +1080,9 @@ impl OpenSecrets for CleanupSecrets<'_> {
                 return Some(opened.text);
             }
         }
-        let opened = self.with_passwords(path, file_text, |password| {
+        // (One that cannot be read is refused before a key is derived.)
+        let rounds = meld::read_note_file(file_text).map_or(0, |file| file.iterations);
+        let opened = self.with_passwords(path, file_text, rounds, |password| {
             let opened = meld::open_note(file_text, password, None);
             opened.ok().then_some(opened)
         })?;
@@ -1092,7 +1102,8 @@ impl OpenSecrets for CleanupSecrets<'_> {
         if let Some(plain) = known.into_iter().flatten().next() {
             return Some(plain.clone());
         }
-        let plain = self.with_passwords(path, payload, |password| {
+        let rounds = meld::payload_iterations(span.version, payload);
+        let plain = self.with_passwords(path, payload, rounds, |password| {
             fragments::decrypt_fragment(text, span, password).ok()
         })?;
         self.security.cleanup_passages.insert(place, plain.clone());
@@ -1279,4 +1290,55 @@ fn unread_applock_message(language: UiLanguage) -> String {
         }
     }
     .to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use super::*;
+
+    /// One look of the clean-up at texts that take 2,000,000 rounds a try, and how many tries it
+    /// makes of them. None of the passwords opens any.
+    fn tries_of_a_look(state: &mut SecurityState, texts: &[&str], rounds: u32) -> usize {
+        let tries = Cell::new(0);
+        let mut secrets = state.open_to_cleanup(Moment::default());
+        for text in texts {
+            let opened = secrets.with_passwords("Sejf.mdenc", text, rounds, |_| {
+                tries.set(tries.get() + 1);
+                None::<()>
+            });
+            assert!(opened.is_none());
+        }
+        tries.get()
+    }
+
+    #[test]
+    fn the_cleanup_derives_keys_for_about_a_second() {
+        let mut state = SecurityState::new(0, false, None, 0);
+        for (path, password) in [("Żółw.mdenc", "raz"), ("Ćma.mdenc", "dwa")] {
+            state.remember_password(path, &SecureBytes::from_utf8(password), Moment::default());
+        }
+        let texts = ["a", "b", "c"];
+        // The dearest there are: one try a look, and every text has its turn, with each password.
+        for look in 0..6 {
+            assert_eq!(
+                tries_of_a_look(&mut state, &texts, meld::MAX_ITERATIONS),
+                1,
+                "look {look}"
+            );
+        }
+        assert_eq!(
+            tries_of_a_look(&mut state, &texts, meld::MAX_ITERATIONS),
+            0,
+            "all were tried"
+        );
+        // Those Brulion writes.
+        let many: Vec<String> = (0..30).map(|i| format!("sejf {i}")).collect();
+        let many: Vec<&str> = many.iter().map(String::as_str).collect();
+        assert_eq!(
+            tries_of_a_look(&mut state, &many, meld::DEFAULT_ITERATIONS),
+            8
+        );
+    }
 }

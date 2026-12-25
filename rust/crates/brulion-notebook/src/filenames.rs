@@ -141,6 +141,14 @@ impl Table {
 /// Do the characters around `text[from..to]` look like those of a link, a path, a tag or a quoted
 /// name?
 fn is_in_link(text: &str, from: usize, to: usize) -> bool {
+    // A wiki link may have spaces around its target ("[[ Łąka |on]]").
+    if text[..from].trim_end().ends_with("[[")
+        && text[to..]
+            .trim_start()
+            .starts_with([']', '|', '#', '^', '.'])
+    {
+        return true;
+    }
     let before = text[..from].chars().next_back();
     let after = text[to..].chars().next();
     match before {
@@ -435,6 +443,9 @@ mod tests {
         for text in [
             "[[Plan]]",
             "[[Plan|on]]",
+            "[[ Plan ]]",
+            "[[Plan |on]]",
+            "[[ Plan|on]]",
             "[[Praca/Plan#Cel]]",
             "[on](Plan.md)",
             "#plan ",

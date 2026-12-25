@@ -914,7 +914,10 @@ export interface CleanupTrashResult {
    * them cannot be read.
    */
   keptPaths: string[];
-  /** Nothing was moved: by now something cannot be read, and `evenIfUncertain` was not said. */
+  /**
+   * Nothing was moved: files that are still offered may be used where something cannot be read by
+   * now, and `evenIfUncertain` was not said.
+   */
   needsConfirmation: boolean;
   trashedCount: number;
   trashedPaths: string[];

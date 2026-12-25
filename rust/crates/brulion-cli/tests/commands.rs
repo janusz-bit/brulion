@@ -2461,6 +2461,11 @@ fn cleanup_list_and_trash() {
     let r = run(&sandbox, "assets/sierota.png");
     assert_eq!(r.code, 0, "{}", r.describe());
     assert_eq!(read(&dir, &r.text("trashPath")), b"png");
+    // A name that begins with a space is another file's.
+    write(" Sierota.md", "- a\n");
+    let r = run(&sandbox, " Sierota.md");
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert!(!exists(&dir, " Sierota.md") && exists(&dir, "Sierota.md"));
     let mut dry = vec!["--dry-run"];
     dry.extend(trash);
     dry.push("Sierota.md");

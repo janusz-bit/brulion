@@ -5404,7 +5404,8 @@ pub struct CleanupTrashResult {
     pub kept_paths: Vec<String>,
     /// Files that could not be moved.
     pub failed_paths: Vec<String>,
-    /// Nothing was moved: by now something cannot be read, and `evenIfUncertain` was not said.
+    /// Nothing was moved: files that are still offered may be used where something cannot be read by
+    /// now, and `evenIfUncertain` was not said.
     pub needs_confirmation: bool,
 }
 

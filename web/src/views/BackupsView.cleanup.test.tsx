@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CleanupScanResult, CleanupTrashResult, BrulionClient } from '@/rpc';
 import type { UiLanguage } from '@/rpc';
+import { FLUSH_ACTIVE_EDIT_EVENT } from '@/shell/draftFlush';
 import { useAppStore } from '@/store/appStore';
 import { BackupsView } from './BackupsView';
 
@@ -122,6 +123,45 @@ describe('the clean-up says what it could not read', () => {
       fireEvent.click(screen.getByTestId('cleanup-scan-btn'));
     });
     expect(screen.queryByTestId('cleanup-trash-confirm')).toBeNull();
+  });
+
+  it('does not ask by itself about another choice', async () => {
+    const other = { ...ORPHAN, path: 'assets/ćma.png', title: 'ćma.png' };
+    let scans = 0;
+    await show(
+      {},
+      { trashedCount: 0, trashedPaths: [], keptPaths: [], failedPaths: [], needsConfirmation: true },
+      'pl',
+      async () => ({ ...NOTHING, items: [scans++ === 0 ? ORPHAN : other], lockedNotes: 1, uncertain: scans > 1 }),
+    );
+    fireEvent.click(screen.getByRole('checkbox'));
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('cleanup-trash-selected-btn'));
+    });
+    expect(await screen.findByText('ćma.png')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('checkbox'));
+    expect(screen.getByRole('checkbox')).toBeChecked();
+    expect(screen.queryByTestId('cleanup-trash-confirm')).toBeNull();
+  });
+
+  it('moves nothing in a notebook that was opened while the save was awaited', async () => {
+    const call = await show({ items: [ORPHAN] });
+    const held: Array<() => void> = [];
+    const hold = (event: Event) => {
+      const { detail } = event as CustomEvent<{ promises: Promise<void>[] }>;
+      detail.promises.push(new Promise((resolve) => held.push(resolve)));
+    };
+    window.addEventListener(FLUSH_ACTIVE_EDIT_EVENT, hold);
+    fireEvent.click(screen.getByRole('checkbox'));
+    fireEvent.click(screen.getByTestId('cleanup-trash-selected-btn'));
+    window.removeEventListener(FLUSH_ACTIVE_EDIT_EVENT, hold);
+    expect(held).toHaveLength(1);
+    await act(async () => {
+      useAppStore.setState({ vaultPath: '/inny notatnik' });
+      held[0]!();
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(call).not.toHaveBeenCalledWith('cleanup.trash', expect.anything());
   });
 
   it('does not claim there is nothing while some is held back', async () => {

@@ -10499,10 +10499,12 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   trashCleanupItems: async (paths, evenIfUncertain) => {
-    const { client, language } = get();
+    const { client, language, vaultPath } = get();
     if (!client || paths.length === 0) return true;
     // A link typed a moment ago counts too: the shell looks at what is saved.
     await settleWithin(flushActiveEdits(), 3000);
+    // (The files are of the notebook they were chosen in, not of one opened meanwhile.)
+    if (get().client !== client || get().vaultPath !== vaultPath) return true;
     const res = await client.call('cleanup.trash', { paths, evenIfUncertain });
     await Promise.all([get().loadCleanupScan(), get().loadTrash(), get().refreshCoreData()]);
     if (res.trashedCount > 0) {

@@ -24,6 +24,7 @@ const ORPHAN_PAGE: &str = "Sierota.md";
 
 struct App {
     fs: MemFs,
+    clock: Arc<FixedClock>,
     shell: AppShell,
 }
 
@@ -42,13 +43,13 @@ impl App {
         {
             write(&fs, path, bytes);
         }
-        let clock = FixedClock::new(
+        let clock = Arc::new(FixedClock::new(
             jiff::civil::date(2026, 12, 25).at(10, 0, 0, 0),
             1_798_192_800_000,
-        );
+        ));
         let shell = AppShell::new(
             Arc::new(fs.clone()),
-            Arc::new(clock),
+            clock.clone(),
             ShellConfig {
                 platform: PlatformKind::Linux,
                 language: UiLanguage::Pl,
@@ -56,7 +57,7 @@ impl App {
                 ..ShellConfig::default()
             },
         );
-        Self { fs, shell }
+        Self { fs, clock, shell }
     }
 
     fn rpc<T: DeserializeOwned>(&mut self, method: &str, params: Value) -> T {
@@ -493,7 +494,8 @@ fn what_got_a_link_since_the_scan_stays() {
     // (Something cannot be read by now, which the window has not told of: nothing moves.)
     let moved = app.trash(&[PAGE, ORPHAN_PAGE]);
     assert!(moved.needs_confirmation);
-    assert!(moved.trashed_paths.is_empty() && moved.kept_paths.is_empty());
+    assert!(moved.trashed_paths.is_empty());
+    assert_eq!(moved.kept_paths, [PAGE], "its text names it");
     let moved: CleanupTrashResult = app.rpc(
         "cleanup.trash",
         json!({ "paths": [PAGE], "evenIfUncertain": true }),
@@ -611,8 +613,11 @@ fn many_notes_of_one_password_are_read_after_a_few_scans() {
     );
     let first = app.scan().locked_notes;
     assert!((1..30).contains(&first), "{first}");
-    let scan = app.scan();
-    assert_eq!((scan.locked_notes, scan.uncertain), (0, false));
+    let second = app.scan().locked_notes;
+    assert!(second < first, "{second}");
+    let later: Vec<usize> = (0..4).map(|_| app.scan().locked_notes).collect();
+    assert_eq!(later.last(), Some(&0), "{later:?}");
+    assert!(!app.scan().uncertain);
     let _: Value = app.rpc("encryption.lockNote", json!({}));
     assert_eq!(app.scan().locked_notes, 30, "a lock forgets the keys");
 }
@@ -737,4 +742,118 @@ fn a_note_refused_before_is_tried_again_after_a_lock() {
     assert_eq!(app.scan().locked_notes, 1, "D");
     let _: Value = app.rpc("encryption.lockNote", json!({ "pageId": "A.mdenc" }));
     assert_eq!(app.scan().locked_notes, 1, "A, and D is open");
+}
+
+/// A card of a plugin's type counts whatever else stands on the board.
+#[test]
+fn the_file_of_a_plugins_card_beside_other_cards() {
+    let card = format!("{{\"id\":\"a\",\"type\":\"galeria\",\"file\":\"{PICTURE}\"}}");
+    for beside in [
+        "{\"id\":\"b\",\"type\":\"file\"}",
+        "{\"id\":\"b\",\"type\":\"text\",\"text\":\"a\",\"meta\":{\"type\":\"file\"}}",
+    ] {
+        let board = format!("{{\"nodes\":[{beside},{card}]}}");
+        let mut app = App::new(&[("Ogród.canvas", board.as_bytes())]);
+        assert!(!offered(&app.scan()).contains(&PICTURE), "{board}");
+    }
+}
+
+/// What a card leaves open hides none of its links, as in a note.
+#[test]
+fn links_of_a_card_that_leaves_a_formula_or_a_comment_open() {
+    for text in [
+        "$$\n![[Zdjęcie żółwia.png]] [[Łąka]]",
+        "Uwaga <!-- [[Łąka]] ![[Zdjęcie żółwia.png]]",
+    ] {
+        let board = json!({ "nodes": [{ "id": "a", "type": "text", "text": text }] }).to_string();
+        let note = App::new(&[("Dom.md", text.as_bytes())]).scan();
+        assert_eq!(offered(&note), ORPHANS, "a note: {text}");
+        let board = App::new(&[("Ogród.canvas", board.as_bytes())]).scan();
+        assert_eq!(offered(&board), ORPHANS, "a card: {text}");
+    }
+}
+
+/// A base follows a link with spaces around its target.
+#[test]
+fn a_spaced_link_in_a_base_keeps_its_page() {
+    for link in ["[[ Łąka ]]", "[[Łąka |x]]", "[[ Łąka|x]]"] {
+        let base = format!("filters: 'file.hasLink(\"{link}\")'\nviews: []\n");
+        let mut app = App::new(&[("Spis.base", base.as_bytes())]);
+        assert!(!offered(&app.scan()).contains(&PAGE), "{link}");
+    }
+}
+
+/// A name is taken as it is.
+#[test]
+fn a_name_that_begins_with_a_space_is_another_file() {
+    let spaced = " Sierota.md";
+    let picture = "assets/obraz.png ";
+    let mut app = App::new(&[(spaced, b"- a\n"), (picture, b"png")]);
+    assert!(offered(&app.scan()).contains(&spaced));
+    let moved = app.trash(&[spaced]);
+    assert_eq!(moved.trashed_paths, [spaced]);
+    assert!(offered(&app.scan()).contains(&ORPHAN_PAGE));
+    let moved = app.trash(&[picture]);
+    let answered = [moved.trashed_paths, moved.kept_paths, moved.failed_paths].concat();
+    assert_eq!(answered, [picture]);
+}
+
+/// What stays is told at once; asked is only about what would move.
+#[test]
+fn nothing_is_asked_about_files_that_stay_anyway() {
+    let mut app = App::new(&[]);
+    assert_eq!(offered(&app.scan()), ALL);
+    let board = board();
+    let half = &board[..board.find("\"x\"").expect("a number")];
+    write(&app.fs, "Ogród.canvas", half.as_bytes());
+
+    let answer = app.trash(&[PICTURE]);
+    assert!(!answer.needs_confirmation);
+    assert_eq!(answer.kept_paths, [PICTURE]);
+
+    let answer = app.trash(&[PICTURE, ORPHAN_PICTURE]);
+    assert!(answer.needs_confirmation && answer.trashed_paths.is_empty());
+    assert_eq!(answer.kept_paths, [PICTURE]);
+}
+
+/// Neither a key nor a passage the clean-up found outlives the lock of the note its password is of,
+/// or the time encrypted notes stay open.
+#[test]
+fn what_the_cleanup_read_goes_with_a_lock_and_with_time() {
+    for ends_by_time in [false, true] {
+        let mut app = App::new(&[("Bank.md", b"- a\n")]);
+        let sealed: Value = app.rpc(
+            "encryption.encryptInline",
+            json!({ "pageId": "Bank.md", "text": "zob. [[Łąka]]", "password": PASSWORD }),
+        );
+        let fragment = sealed
+            .as_object()
+            .expect("an answer")
+            .values()
+            .filter_map(Value::as_str)
+            .find(|s| s.contains('🔐'))
+            .expect("a passage");
+        write(&app.fs, "Bank.md", format!("- {fragment}\n").as_bytes());
+        for page in ["Ania.md", "Basia.md"] {
+            write(&app.fs, page, b"- a\n");
+            app.scan();
+            let _: Value = app.rpc(
+                "encryption.encryptNote",
+                json!({ "pageId": page, "password": PASSWORD }),
+            );
+        }
+        let _: Value = app.rpc("encryption.lockNote", json!({}));
+        assert_eq!(app.scan().locked_notes, 3);
+        let _: Value = app.rpc(
+            "encryption.unlockNote",
+            json!({ "pageId": "Ania.mdenc", "password": PASSWORD }),
+        );
+        assert_eq!(app.scan().locked_notes, 0);
+        if ends_by_time {
+            app.clock.advance(301_000);
+        } else {
+            let _: Value = app.rpc("encryption.lockNote", json!({ "pageId": "Ania.mdenc" }));
+        }
+        assert_eq!(app.scan().locked_notes, 3, "by time: {ends_by_time}");
+    }
 }

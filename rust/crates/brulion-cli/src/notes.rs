@@ -78,8 +78,13 @@ pub(crate) fn expand_home(path: &str, home: &str) -> String {
 /// A vault path given by the user: refused when outside the notebook, in .brulion/ or .trash/.
 /// `root` is the notebook's folder.
 pub(crate) fn vault_path_of(raw: &str, root: &str, home: &str) -> Result<String, CliError> {
-    let mut t = expand_home(trimmed(raw), home);
-    if t.is_empty() {
+    exact_vault_path_of(trimmed(raw), root, home)
+}
+
+/// [`vault_path_of`] a name that may begin or end with a space.
+fn exact_vault_path_of(raw: &str, root: &str, home: &str) -> Result<String, CliError> {
+    let mut t = expand_home(raw, home);
+    if trimmed(&t).is_empty() {
         return Err(CliError::new(
             EXIT_USAGE,
             "path_required",
@@ -481,6 +486,15 @@ impl Call<'_> {
                 None
             }
         }
+    }
+
+    /// [`Self::vault_path`] for a file that is taken as it is named: " Plan.md" is another one than
+    /// "Plan.md".
+    pub(crate) fn exact_vault_path(&mut self, raw: &str) -> Option<String> {
+        let home = self.ctx.env("HOME").unwrap_or_default();
+        exact_vault_path_of(raw, self.ctx.vault_root(), &home)
+            .map_err(|error| self.error = Some(error))
+            .ok()
     }
 
     /// The clock and the language a reference is resolved with.
