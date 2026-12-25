@@ -146,6 +146,10 @@ export function ScanView() {
   readingRef.current = reading;
   const savingRef = useRef(false);
   const undoToasts = useRef<string[]>([]);
+  /** Photos that could not be read, so far: a save stops when one is missing. */
+  const unreadable = useRef(0);
+  /** Settles when "Discard the pages?" is answered. */
+  const question = useRef<{ answered: Promise<void>; answer: () => void } | null>(null);
 
   const activePage = useMemo(() => {
     if (draftPage) return draftPage;
@@ -244,7 +248,6 @@ export function ScanView() {
       stopCamera();
       return;
     }
-    setConfirmDiscard(false);
     if (mode === 'capture' && !isAndroid) {
       void startCamera();
     } else {
@@ -258,6 +261,19 @@ export function ScanView() {
     };
   }, [open, mode, isAndroid, startCamera, stopCamera]);
 
+  const askDiscard = useCallback(() => {
+    let answer = () => {};
+    const answered = new Promise<void>((resolve) => (answer = resolve));
+    question.current = { answered, answer };
+    setConfirmDiscard(true);
+  }, []);
+
+  const endQuestion = useCallback(() => {
+    question.current?.answer();
+    question.current = null;
+    setConfirmDiscard(false);
+  }, []);
+
   /** Nothing of this opening is left for the next one. */
   const reset = useCallback(() => {
     opening.invalidate();
@@ -270,10 +286,10 @@ export function ScanView() {
     setLoupePos(null);
     setTitle('');
     setMode('capture');
-    setConfirmDiscard(false);
+    endQuestion();
     // "Undo" of a deleted page has no scanner to put it back into.
     for (const id of undoToasts.current.splice(0)) dismissToast(id);
-  }, [dismissToast, opening, setWork]);
+  }, [dismissToast, endQuestion, opening, setWork]);
 
   useEffect(() => {
     if (!open) reset();
@@ -289,15 +305,15 @@ export function ScanView() {
 
   const requestClose = useCallback(() => {
     if (confirmDiscard) {
-      setConfirmDiscard(false);
+      endQuestion();
       return;
     }
     if (pages.length > 0 || draftPage || reading > 0) {
-      setConfirmDiscard(true);
+      askDiscard();
     } else {
       resetAndClose();
     }
-  }, [confirmDiscard, draftPage, pages.length, reading, resetAndClose]);
+  }, [askDiscard, confirmDiscard, draftPage, endQuestion, pages.length, reading, resetAndClose]);
 
   /** A new page goes on the stage; the one there before is kept. */
   const showNewPage = useCallback((sourceUrl: string, name?: string) => {
@@ -352,6 +368,7 @@ export function ScanView() {
           if (!ticket.isCurrent()) return;
           setReading((n) => n - 1);
           if (url === null) {
+            unreadable.current += 1;
             pushToast({
               id: `scan-bad-${file.name}`,
               message: t('scanUnreadableFile', { name: file.name }),
@@ -384,6 +401,7 @@ export function ScanView() {
   const dropUnreadable = useCallback(
     (page: ScanPage) => {
       if (!allPages(workRef.current).some((p) => p.id === page.id)) return;
+      unreadable.current += 1;
       pushToast({
         id: `scan-bad-${page.id}`,
         // A photo of the camera has no name.
@@ -581,8 +599,12 @@ export function ScanView() {
       jpegDataUrls.push(picture);
     }
     setSavingPage(null);
+    const pdf = isTauriRuntime() ? null : await docscanPagesPdf(jpegDataUrls);
+    // Nothing is written behind an open "Discard the pages?".
+    while (question.current) await question.current.answered;
+    if (!ticket.isCurrent()) return false;
 
-    if (isTauriRuntime()) {
+    if (!pdf) {
       const res = await docscanSavePagesPdf({
         jpegDataUrls,
         ...(title.trim() ? { outputName: title.trim() } : {}),
@@ -598,7 +620,7 @@ export function ScanView() {
         logFailure('the lists were not read again after a scan was saved', err),
       );
     } else {
-      const name = downloadPdf(await docscanPagesPdf(jpegDataUrls), title);
+      const name = downloadPdf(pdf, title);
       pushToast({
         id: `scan-saved-web-${Date.now()}`,
         message: t('scanDownloadedToast', { name }),
@@ -616,10 +638,12 @@ export function ScanView() {
     const focused = document.activeElement;
     if (focused instanceof HTMLElement && focused.closest('[data-rests]')) cancelRef.current?.focus();
     const ticket = opening.watch();
+    const missing = unreadable.current;
     let isSaved = false;
     try {
       const saved = await pagesToSave(ticket);
-      if (!ticket.isCurrent() || saved.length === 0) return;
+      // Without a photo that was chosen it is another scan than the person thinks: they see it first.
+      if (!ticket.isCurrent() || saved.length === 0 || unreadable.current !== missing) return;
       isSaved = await savePages(saved, ticket);
       if (!isSaved || !ticket.isCurrent()) return;
       // A photo chosen during the save is a page that is not saved yet.
@@ -634,7 +658,8 @@ export function ScanView() {
         savingRef.current = false;
         setSaving(false);
         setSavingPage(null);
-        if (!isSaved && focused instanceof HTMLElement) window.setTimeout(() => focused.focus(), 0);
+        const isWaiting = [cancelRef.current, document.body].some((el) => el === document.activeElement);
+        if (!isSaved && isWaiting && focused instanceof HTMLElement) window.setTimeout(() => focused.focus(), 0);
       }
     }
   };
@@ -754,7 +779,7 @@ export function ScanView() {
           if (e.key === 'Escape' && confirmDiscard) {
             e.preventDefault();
             e.stopPropagation();
-            setConfirmDiscard(false);
+            endQuestion();
             return;
           }
           if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
@@ -1319,7 +1344,7 @@ export function ScanView() {
               confirmLabel={t('scanDiscard')}
               cancelLabel={t('scanKeepScanning')}
               onConfirm={resetAndClose}
-              onCancel={() => setConfirmDiscard(false)}
+              onCancel={endQuestion}
               testId="scan-discard-confirm"
             />
           ) : (

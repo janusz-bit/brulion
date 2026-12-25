@@ -1013,7 +1013,8 @@ describe('ScanView page previews', () => {
     importFiles(photo('2.jpg', 'b'), photo('z chmury.jpg', 'y'));
     await count(2);
     save();
-    await flush();
+    // (Long enough for the two that are there.)
+    await act(() => new Promise((resolve) => window.setTimeout(resolve, 600)));
     expect(shell.save).not.toHaveBeenCalled();
     release();
     await waitFor(() => expect(useAppStore.getState().scanViewOpen).toBe(false));
@@ -1090,5 +1091,78 @@ describe('ScanView page previews', () => {
     expect(screen.getByText('Anuluj')).toHaveFocus();
     await waitFor(() => expect(toasts()).toEqual(['dysk pełny']));
     await waitFor(() => expect(handle).toHaveFocus());
+  });
+
+  /** Photos whose name begins with "z chmury" are read when the test says so. */
+  function slowPhotos() {
+    const originalRead = FileReader.prototype.readAsDataURL;
+    const waiting: (() => void)[] = [];
+    vi.spyOn(FileReader.prototype, 'readAsDataURL').mockImplementation(function (this: FileReader, blob: Blob) {
+      if ((blob as File).name.startsWith('z chmury')) waiting.push(() => originalRead.call(this, blob));
+      else originalRead.call(this, blob);
+    });
+    return { arrive: () => waiting.shift()!(), waiting };
+  }
+  afterEach(() => vi.restoreAllMocks());
+
+  it('a photo chosen during a save and still being read at its end keeps the scanner open', async () => {
+    inShell();
+    let written!: (res: unknown) => void;
+    shell.save.mockReturnValue(new Promise((resolve) => (written = resolve)));
+    const { arrive, waiting } = slowPhotos();
+    openScanner('pl', 'android');
+    await importOne();
+    save();
+    await waitFor(() => expect(shell.save).toHaveBeenCalled());
+    importFiles(photo('z chmury.jpg', 'x'));
+    await waitFor(() => expect(waiting).toHaveLength(1));
+    await act(async () => written({ savedPath: 'assets/Skan.pdf' }));
+    await count(0);
+    expect(useAppStore.getState().scanViewOpen).toBe(true);
+    arrive();
+    await count(1);
+  });
+
+  it.each(['android', 'web'] as const)('nothing is saved behind an open question (%s)', async (platform) => {
+    if (platform === 'android') inShell();
+    shell.pdf.mockResolvedValue(new Uint8Array([37]));
+    URL.createObjectURL = vi.fn(() => 'blob:pdf');
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    const { arrive, waiting } = slowPhotos();
+    openScanner('pl', platform);
+    await importOne();
+    keep();
+    importFiles(photo('z chmury.jpg', 'x'));
+    await waitFor(() => expect(waiting).toHaveLength(1));
+    save();
+    fireEvent.click(screen.getByTestId('scan-close-btn'));
+    arrive();
+    await count(2);
+    await act(() => new Promise((resolve) => window.setTimeout(resolve, 600)));
+    // The question stays through the photo's arrival, and the save waits for its answer.
+    expect(screen.getByTestId('scan-discard-confirm')).toBeInTheDocument();
+    expect(shell.save).not.toHaveBeenCalled();
+    expect(click).not.toHaveBeenCalled();
+    if (platform === 'web') fireEvent.click(screen.getByText('Odrzuć'));
+    else fireEvent.click(screen.getByText('Skanuj dalej'));
+    await waitFor(() => expect(useAppStore.getState().scanViewOpen).toBe(false));
+    await flush();
+    expect(click).not.toHaveBeenCalled();
+    expect(shell.save).toHaveBeenCalledTimes(platform === 'web' ? 0 : 1);
+    delete (URL as { createObjectURL?: unknown }).createObjectURL;
+  });
+
+  it('a photo found unreadable by a save stops it: the scan without it is seen first', async () => {
+    inShell();
+    openScanner('pl', 'android');
+    importFiles(photo('dobra.jpg', 'a'), photo('zła.jpg', 'zepsuty'));
+    await count(2);
+    save();
+    await waitFor(() => expect(toasts()).toEqual(['Pominięto zła.jpg: nie udało się odczytać obrazu']));
+    await waitFor(() => expect(screen.getByTestId('scan-save-btn')).toBeEnabled());
+    expect(shell.save).not.toHaveBeenCalled();
+    await count(1);
+    save();
+    await waitFor(() => expect(savedPages()).toHaveLength(1));
   });
 });

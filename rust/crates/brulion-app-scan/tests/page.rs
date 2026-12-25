@@ -245,6 +245,39 @@ fn a_page_with_hardly_any_ink_keeps_its_paper_white() {
     }
 }
 
+/// The ink of a full page is dark in "Gray" and there in "B&W", be it a pencil's.
+#[test]
+fn faint_ink_on_a_full_page_is_made_dark() {
+    let (width, height) = (900, 1200);
+    for ink in [0.2, 0.6, 0.75, 0.85] {
+        let mut photo = Rgb::filled(width, height, 0);
+        for y in 0..height {
+            for x in 0..width {
+                let light = 235.0 * (1.0 - 0.33 * f64::from(x) / f64::from(width));
+                let written = y % 50 < 4 && (80..820).contains(&x);
+                let grain = (x * 7 + y * 13) % 5 - 2;
+                let v = (light * if written { ink } else { 1.0 }) as i32 + grain;
+                photo.set(x, y, rgb(v, v, v));
+            }
+        }
+        let photo = jpeg_of(&photo);
+        for (look, darkest) in [(PageLook::Document, 60), (PageLook::BlackWhite, 40)] {
+            let settings = PageSettings {
+                corners: None,
+                look,
+                ..AS_IT_IS
+            };
+            let page = Pixels::of(&render_page(&photo, &settings).expect("page"));
+            for x in [0.2, 0.5, 0.8] {
+                let written = page.at(x, 602.0 / 1200.0)[0];
+                assert!(written < darkest, "{look:?}, ink {ink}, at {x}: {written}");
+                let paper = page.at(x, 625.0 / 1200.0)[0];
+                assert!(paper > 200, "{look:?}, ink {ink}, at {x}: paper {paper}");
+            }
+        }
+    }
+}
+
 /// The numbers are CSS's: `brightness(b) contrast(c)`, for the look "color" after `saturate(118%)`,
 /// each step kept within 0 … 255. The stage draws the photo with those.
 #[test]
