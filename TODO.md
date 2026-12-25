@@ -50,7 +50,6 @@ next round runs on the new `origin/main` until one finds 0 bugs.
   loads, the toasts of sync conflicts, the context menu of a calendar event (needs CalDAV), the
   picture occlusion and annotation editors, a question asked by a notebook's own extension, and
   the windows of the phone's second pass at 360×800 and 844×390.
-* Begun, not finished: `feat/extension-reactions`.
 * Open questions to the owner, no items:
   * #910 made Agents answer through ACP agents only, and the chat pane went the same way, while
     Settings → AI and the user guide still promise answers of the provider set up there.
@@ -99,7 +98,7 @@ next round runs on the new `origin/main` until one finds 0 bugs.
 
 - [ ] **P1: Windows — now and then the app ends by itself within seconds of its start** *(seen in CI on three branches, 2026-12-25)*
   - **Scope:** what runs in `src-tauri/src/` around the first `app.bootstrap` on Windows (`lib.rs`, `notebook_windows.rs`, `tray.rs`, `webview_privacy.rs`, the window's first frame), `.github/workflows/desktop-e2e.yml`; the cause is not known.
-  - **Problem:** the desktop tests on Windows lost the app right after a start in jobs 159732493120 (#1067), 160030726272 (#1068) and 160036483931 (#1064), in three different test files; the branches share nothing there. Twice the exit code is known: 3221225477 (0xC0000005, an access violation), 1.4 and 1.7 s after the start, just after "first app.bootstrap answered". None of the 202 complete Windows jobs from 2026-12-21 to 2026-12-24 00:52 UTC has it, three of the about sixty since then do; in between `src-tauri` changed on `main` only with #1057 (`7299c67ff`: `notebook_windows.rs`, `tray.rs`, `commands.rs`, `lib.rs`), which v0.54.0 has. That is a pointer, not a proof; the runner image is the same (windows-2022, 20261213.394). Each job starts the app over a hundred times, so it is rare, and nobody has reproduced it at will.
+  - **Problem:** the desktop tests on Windows lost the app right after a start in jobs 159732493120 (#1067), 160030726272 (#1068), 160036483931 (#1064) and 160180070147 (#1086, which changes texts only), in four different test files; the branches share nothing there. Three times the exit code is known: twice 3221225477 (0xC0000005, an access violation), 1.4 and 1.7 s after the start, and once 3221226356 (0xC0000374, a corrupted heap), 1 s after it, each time just after "first app.bootstrap answered". None of the 202 complete Windows jobs from 2026-12-21 to 2026-12-24 00:52 UTC has it, three of the about sixty since then do; in between `src-tauri` changed on `main` only with #1057 (`7299c67ff`: `notebook_windows.rs`, `tray.rs`, `commands.rs`, `lib.rs`), which v0.54.0 has. That is a pointer, not a proof; the runner image is the same (windows-2022, 20261213.394). Each job starts the app over a hundred times, so it is rare, and nobody has reproduced it at will.
   - **Acceptance criteria:** a dump of the crash says where it is, the cause is named and mended (or the library's fault is reported and worked around), and at least 2,000 starts in a row on Windows end none of them this way.
   - **Test plan:** `desktop-e2e.yml` on Windows: Windows Error Reporting keeps dumps of `brulion.exe` (`LocalDumps`) and uploads them with the artifact when a test failed; a script, started by hand, that starts and ends the app many times.
 
@@ -138,6 +137,18 @@ next round runs on the new `origin/main` until one finds 0 bugs.
   - **Problem:** shown in review with a simulated shell, not as a race in the app; older than #1068. A new drawing that is saved while another notebook is being opened is written there. `page.write` and `canvas.save` refuse that with `other_vault`.
   - **Acceptance criteria:** a save names the notebook its drawing was begun in, and is refused in another one; the drawing stays unsaved and says so.
   - **Test plan:** Rust: `drawing.save` with another notebook's path; Vitest: a save on its way while the notebook changes.
+
+- [ ] **P1: sync — what the app's own sync writes over is in no version history** *(found in the review of PR #1081, 2026-12-25)*
+  - **Scope:** `run_sync_blocking_with_options` and `execute_sync_pass` in `src-tauri/src/sync.rs`; `History` in `rust/crates/brulion-vault/src/history.rs` is only used.
+  - **Problem:** seen in the desktop app with a folder sync: a page that another device had replaced by one line came down, and the page's version history is empty; what it held is nowhere on this device. (A page deleted there is in `.trash/`.) The pass opens the notebook with `Vault::new(&vault_root_norm, "", …)`, and a vault without a device folder has no `History` (`Vault::new` in `vault.rs`), so `snapshot_cached` keeps nothing for a write with `ChangeSource::Sync`, although `history.rs` says that versions with the reason "sync" are always kept. After the pass `on_external_change` opens the notebook again and drops the old contents, so the file watcher leaves a version only when it happens to be faster.
+  - **Acceptance criteria:** the text that a pass replaces or merges into is in the page's version history with the reason "sync", in the device folder the app reads, on desktop and Android, without waiting for the watcher; a pass that changes nothing adds no version; the history stays outside the notebook and is never synced.
+  - **Test plan:** `src-tauri/src/sync.rs` with the folder provider: a download over a page and a merge, then the page's versions and their texts, with Polish names; the same with the app's shell open and no watcher.
+
+- [ ] **P1: extensions — a plugin's companion `.wasm` is read again after its approval was checked** *(proposed by PR #1081, 2026-12-25)*
+  - **Scope:** `wasm_note_code_state`, `discover` and `load_code` in `src-tauri/src/extensions_vm.rs`.
+  - **Problem:** older than #1081, reproduced in a throwaway test. The fingerprint of the companion file is compared with the approved one, then `load_code` reads the file again and loads what is there then. A sync or another program that replaces the file between the two reads gets code run that nobody approved on this device, with the note's permissions.
+  - **Acceptance criteria:** the bytes that are loaded are the bytes whose fingerprint was compared; a file replaced in between is loaded only after its own approval.
+  - **Test plan:** in `extensions_vm.rs`: approve a note with `listener.wasm` (no commands), `discover`, write `example_hello.wasm` over the file, `apply_candidates`: today the plugin is loaded with the 4 commands of the other binary. A plugin with an unchanged companion loads and keeps running.
 
 - [ ] **P3: small faults found in the independent reviews of 2026-12-23**
   - **Scope:** one line each; every point stands by itself and can be its own pull request.
@@ -297,12 +308,6 @@ move from Qt, and the built-in modules exist twice.
   every component replaceable. It means taking apart `web/src/store/appStore.ts` (10,413 lines) and
   `AppShell.tsx` and keeping an API for each part of the screen: a great cost for little gain in a
   notes app. Begun only when the owner asks for it.
-
-- [ ] **P2: extensions — reactions (`brulion.on`) never run**
-  - **Scope:** `src-tauri/src/{extensions_vm,backend}.rs`, `rust/crates/brulion-app-shell/src/ext_overlay.rs` for the browser, `rust/crates/brulion-extensions/src/events.rs`, the reactions in `rust/crates/brulion-app-extensions/src/workspace_extensions.rs`.
-  - **Problem:** the app registers and counts them (`extensions_vm.rs:3845`) and calls none: `run_hook` has no caller in `src-tauri`, `src-wasm` and `brulion-app-shell`, only in `brulion-cli extension run --hook`. A page that listens to all eight events heard nothing after a block typed (`"save"`, `"change"`), a task ticked (`"task"`), a change by another program, several changes of view (`"route"`) and the end of a timer. `"journal"`, `"open"` and `"day"`: read in the code. So the examples of "Hooks" (an index page kept in step, a line in the journal for each task done) do nothing.
-  - **Acceptance criteria:** every event of the table in `docs/EXTENSIONS.md` "Hooks" comes with its fields and origin; an extension never hears its own write, a chain ends after four rounds, a reaction that fails three times is taken off and the console says so; none runs in a locked app, in Restricted Mode, or for an extension that is off or not approved; typing never waits for one, and a notebook without reactions costs nothing more. In the browser WASM plugins get them too, or the reference says that they do not.
-  - **Test plan:** Rust over `MemFs`: each event, no echo, two extensions answering each other, a failing one, a burst of 200 tasks; `tests/desktop`: an approved page writes a line for each event, read from the file.
 
 - [ ] **P2: `brulion.app` — `set`, `navigate`, `run` and `back` do nothing and report no error, and the state is made up**
   - **Scope:** `on_app` in `src-tauri/src/extensions_vm.rs` and in `rust/crates/brulion-app-shell/src/ext_overlay.rs`; what serves the same for the remote control in `src-tauri/src/ipc_server.rs`; the answer of a call in `web/src/store/appStore.ts`.
