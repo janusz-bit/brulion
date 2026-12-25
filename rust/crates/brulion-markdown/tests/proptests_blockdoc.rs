@@ -7,6 +7,7 @@
 
 use std::collections::BTreeSet;
 
+use brulion_markdown::lines::{chars_for_columns, columns_of, indent_of};
 use brulion_markdown::*;
 use jiff::tz::TimeZone;
 use proptest::prelude::*;
@@ -109,6 +110,19 @@ fn mixed_list() -> impl Strategy<Value = String> {
             .map(|(k, (w, n, more))| format!("{}- punkt {n}\n{more}", if k == 0 { "" } else { w }))
             .collect()
     })
+}
+
+/// The lines of code in a [`mixed_list`] without the indentation of the line that opens it, as
+/// Markdown has them (of a tab across it the rest stays, as spaces).
+fn code(list: &str) -> Vec<String> {
+    let lines: Vec<&str> = list.lines().collect();
+    let code = lines.windows(2).filter(|pair| pair[1].ends_with("kod"));
+    code.map(|pair| {
+        let from = indent_of(pair[0]).col;
+        let (indentation, text) = pair[1].split_at(chars_for_columns(pair[1], from));
+        " ".repeat(columns_of(indentation).saturating_sub(from)) + text
+    })
+    .collect()
 }
 
 fn uids(doc: &BlockDocument) -> Vec<u64> {
@@ -278,7 +292,8 @@ proptest! {
     }
 
     /// A block taken out alone: what is under it moves one level up and reads as before, also
-    /// from the file, and every line outside its subtree stays byte for byte.
+    /// from the file, and every line outside its subtree stays byte for byte. (Of code that begins
+    /// before its item's text a row does not show all the indentation; the file has it.)
     #[test]
     fn a_removed_block_lifts_its_children_and_touches_nothing_else(text in mixed_list(), pick in 0usize..9) {
         let mut doc = BlockDocument::new(&text);
@@ -297,10 +312,18 @@ proptest! {
         let line = |k: usize| if k < doc.count() { doc.at(k).line } else { text.lines().count() };
         let (first, after) = (line(i), line(end));
         let lines: Vec<&str> = text.lines().collect();
+        let others = [&lines[..first], &lines[line(i + 1)..]].concat().join("\n");
         doc.remove_lifting_children(i);
         let written = doc.to_string();
-        prop_assert_eq!(shown(&doc), expected.clone(), "{:?} -> {:?}", text, written);
-        prop_assert_eq!(shown(&BlockDocument::new(&written)), expected, "{:?} -> {:?}", text, written);
+        prop_assert_eq!(shown(&BlockDocument::new(&written)), shown(&doc), "{:?} -> {:?}", text, written);
+        let texts = |mut rows: Vec<(BlockKind, String, usize)>| {
+            for (_, body, _) in rows.iter_mut().filter(|(_, body, _)| body.contains("```")) {
+                *body = body.replace([' ', '\t'], "");
+            }
+            rows
+        };
+        prop_assert_eq!(texts(shown(&doc)), texts(expected), "{:?} -> {:?}", text, written);
+        prop_assert_eq!(code(&written), code(&others), "{:?} -> {:?}", text, written);
         let left: Vec<&str> = written.lines().collect();
         prop_assert!(left.starts_with(&lines[..first]) && left.ends_with(&lines[after..]), "{:?} -> {:?}", text, written);
     }

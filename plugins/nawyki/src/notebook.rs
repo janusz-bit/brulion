@@ -221,16 +221,11 @@ fn check_of(lower: &mut LowerCache, block: &Value) -> ApiResult<Option<Check>> {
 
 pub fn scan_notebook(lower: &mut LowerCache, revision: i64) -> ApiResult<NotebookCache> {
     let mut habits: Vec<Habit> = Vec::new();
-    for title in brulion::pages(Some(json!({ "prop": DEFINING_PROPS })))? {
-        if let Some(page) = brulion::page(&title)? {
+    for path in brulion::pages(Some(json!({ "prop": DEFINING_PROPS, "paths": true })))? {
+        if let Some(page) = brulion::page(&path)? {
             let name = simplify(page.get("name").and_then(Value::as_str).unwrap_or(""));
             let props = page.get("props").and_then(Value::as_object);
             if !name.is_empty() && defines_habit(props) {
-                let path = page
-                    .get("path")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_string();
                 let h = make_habit(lower, name, props, path.clone(), 0, path, true)?;
                 if !h.key.is_empty() {
                     habits.push(h);

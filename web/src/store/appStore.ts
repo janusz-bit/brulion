@@ -3916,6 +3916,9 @@ function createVaultScopedResetState(nextVaultPath: string) {
   };
 }
 
+/** Counts the ticks answered: a summary asked for before one may not have it. */
+let habitTicks = 0;
+
 /** The state after a `habits.summary`. */
 function habitsPatch(
   res: RpcResult<'habits.summary'>,
@@ -9228,8 +9231,14 @@ export const useAppStore = create<AppState>((set, get) => ({
     const { client, extensions, vaultPath: expectedVaultPath } = get();
     if (!client || !isExtensionEnabled(extensions, 'nawyki')) return;
     try {
-      const res = await client.call('habits.summary', {});
-      if (get().vaultPath !== expectedVaultPath) return;
+      let res: RpcResult<'habits.summary'>;
+      let ticks: number;
+      do {
+        ticks = habitTicks;
+        res = await client.call('habits.summary', {});
+        if (get().vaultPath !== expectedVaultPath) return;
+        // A day ticked meanwhile may not be in it yet.
+      } while (ticks !== habitTicks);
       set(habitsPatch(res));
     } catch {
       // Extension disabled.
@@ -9240,6 +9249,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const { client } = get();
     if (!client) return;
     const res = await client.call('habits.toggle', { habitId, date });
+    habitTicks += 1;
     set((state) => ({
       habits: state.habits.map((h) => (h.id === habitId ? res.habit : h)),
     }));
@@ -9250,6 +9260,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!client) return null;
     const res = await client.call('habits.create', params);
     set((state) => ({ habits: [...state.habits, res.habit] }));
+    // Beside the new one another habit may be shown with its tags from now on.
+    await get().loadHabits();
     return res.habit;
   },
 
@@ -9260,6 +9272,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     set((state) => ({
       habits: state.habits.map((h) => (h.id === params.habitId ? res.habit : h)),
     }));
+    // A new name can change how another habit is shown.
+    await get().loadHabits();
     return res.habit;
   },
 
@@ -9269,6 +9283,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     const res = await client.call('habits.delete', { habitId });
     if (res.deleted) {
       set((state) => ({ habits: state.habits.filter((h) => h.id !== habitId) }));
+      // One of the same name but for a link may be shown without it from now on.
+      await get().loadHabits();
     }
     return res.deleted;
   },
@@ -9277,6 +9293,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const { client } = get();
     if (!client) return null;
     const res = await client.call('habits.log', params);
+    habitTicks += 1;
     set((state) => ({
       habits: state.habits.map((h) => (h.id === params.habitId ? res.habit : h)),
     }));

@@ -776,7 +776,7 @@ impl PageController {
                 continue;
             }
             // The block alone: its source re-based like a copy (its children left out).
-            let one = BlockDocument::new(doc.block_source(r as usize));
+            let one = BlockDocument::new(&doc.closed_source(r as usize));
             let tops: &[usize] = if one.is_empty() { &[] } else { &[0] };
             parts.push(brulion_markdown::blocks_markdown(&one, tops));
         }

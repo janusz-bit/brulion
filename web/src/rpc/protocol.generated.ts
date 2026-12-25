@@ -2751,6 +2751,10 @@ export interface HabitEntry {
   kind: HabitKind;
   last14Days: boolean[];
   monthDay?: number;
+  /**
+   * The name it is shown with: without the tags and links of its definition, unless they tell it
+   * apart from another habit. Calls go by `id`.
+   */
   name: string;
   scheduleInterval?: number;
   scheduleKind: HabitScheduleKind;

@@ -1467,6 +1467,31 @@ fn structure_nesting() {
     }
 }
 
+/// What more lines after the text could go on with: a quote ends with its own lines.
+#[test]
+fn what_is_open_at_the_end() {
+    type Fence = Option<(u8, usize, usize)>;
+    let rows: [(&str, Fence, &[usize]); 11] = [
+        ("Akapit\n", None, &[]),
+        ("```js\nkod", Some((b'`', 3, 0)), &[]),
+        ("```js\nkod\n```\n", None, &[]),
+        ("- Żółw\n  ~~~~\n  ~~~\n", Some((b'~', 4, 1)), &[0]),
+        ("- Żółw\n  ~~~\n  ~~~~\n", None, &[0]),
+        ("- Żółw\n  - Ryba\n\n    ```\n", Some((b'`', 3, 3)), &[0, 2]),
+        ("- Żółw\n  - Ryba\n\n    ```\n  dalej\n", None, &[0]),
+        ("- Żółw\n  - Ryba\n\nAkapit\n", None, &[]),
+        ("> ```\n> kod ąę\n", None, &[]),
+        ("- Żółw\n\n> [!note]\n> - ```\n>   kod\n", None, &[]),
+        ("> - Żółw\n\n- Ryba\n", None, &[0]),
+    ];
+    for (text, fence, items) in rows {
+        let read = structure(text);
+        let open = read.fence_open_at_end;
+        assert_eq!(open.map(|f| (f.ch, f.length, f.line)), fence, "{text}");
+        assert_eq!(read.items_open_at_end, items, "{text}");
+    }
+}
+
 #[test]
 fn display_math_openers_in_linear_time() {
     // An outline of `- $$` items with no closing line: each item's search would run to the end
