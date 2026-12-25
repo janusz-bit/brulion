@@ -13,9 +13,8 @@ use brulion_markdown::{TaskStatus, set_task_status};
 use brulion_notebook::{append_block, day_note};
 use brulion_text::{fold_key, preferred_eol, split_lines};
 use brulion_util::paths;
-use brulion_vault::{ChangeSource, Vault};
+use brulion_vault::Vault;
 
-use crate::editor::PageEditorSession;
 use crate::extensions_m9b::stored_extension_settings;
 use crate::gym_media::{CatalogPictures, collect_exercise_media, media_for};
 use crate::open_notes::OpenNotes;
@@ -28,7 +27,6 @@ use crate::protocol::{
     GymWorkoutDto, RpcError, UiLanguage,
 };
 use crate::rich_blocks::fenced_lines;
-use crate::vault_ops::sync_vault_events;
 
 const LB_PER_KG: f64 = 2.204_622_621_8;
 const DEFAULT_REST_SECONDS: u32 = 120;
@@ -488,22 +486,6 @@ fn with_set(
     format!("{}{before}{set}{ending}", &line[..end])
 }
 
-/// The text of the note at `path` for an edit that writes it back. [`Vault::read_text`] decodes
-/// lossily (a Windows-1250 note would be saved with U+FFFD in place of its letters), so a file
-/// that is not UTF-8 is refused, as is one that cannot be read (an empty text would replace it).
-/// A BOM is left out here; the vault's write puts it back.
-fn read_utf8_for_edit(vault: &mut Vault, path: &str) -> Result<String, RpcError> {
-    let bytes = vault
-        .read_binary(path)
-        .ok_or_else(|| RpcError::io(format!("Cannot read {path}")))?;
-    if std::str::from_utf8(&bytes).is_err() {
-        return Err(RpcError::invalid_params(format!(
-            "Cannot change {path}: the file is not valid UTF-8 text"
-        )));
-    }
-    Ok(brulion_vault::util::decode_utf8(&bytes))
-}
-
 /// Start a workout from a `#plan-treningowy` / `#workout-plan` page by appending its exercises
 /// with auto-progressed weights into today's journal.
 pub fn start_gym_plan(
@@ -621,51 +603,40 @@ pub fn start_gym_plan(
 
 /// Toggle `[ ]` / `[x]` on an exercise line inside a workout daily note.
 pub fn toggle_gym_exercise(
-    vault: &mut Vault,
-    index: &mut VaultIndex,
-    sessions: &mut HashMap<String, PageEditorSession>,
+    notes: &mut OpenNotes<'_>,
     params: &GymToggleExerciseParams,
     ctx: &PlanningContext,
 ) -> Result<GymMutationResult, RpcError> {
     let path = paths::normalize(params.page_id.trim());
-    let content = read_utf8_for_edit(vault, &path).map_err(|error| {
-        if vault.exists(&path) {
-            error
-        } else {
-            RpcError::not_found(format!("Workout note not found: {path}"))
-        }
-    })?;
-
-    let today = ctx.now_local.date();
-    let target_status = match params.done {
-        Some(true) => TaskStatus::Done,
-        Some(false) => TaskStatus::Todo,
-        None => {
-            let is_done = content.lines().nth(params.line).is_some_and(|l| {
-                l.trim_start().starts_with("- [x]") || l.trim_start().starts_with("- [X]")
-            });
-            if is_done {
-                TaskStatus::Todo
-            } else {
-                TaskStatus::Done
-            }
-        }
-    };
-
-    let updated = set_task_status(&content, params.line, target_status, today);
-    if updated != content {
-        if !vault.write_text(&path, &updated, ChangeSource::User) {
-            return Err(RpcError::io(vault.error_string().to_string()));
-        }
-        sync_vault_events(vault, index);
-        if let Some(session) = sessions.get_mut(&path) {
-            session.sync_from_source(&updated);
-        }
+    if !notes.vault.exists(&path) && notes.vault.read_binary(&path).is_none() {
+        return Err(RpcError::not_found(format!(
+            "Workout note not found: {path}"
+        )));
     }
 
+    let today = ctx.now_local.date();
+    notes.change_note(&path, |_, content| {
+        let target_status = match params.done {
+            Some(true) => TaskStatus::Done,
+            Some(false) => TaskStatus::Todo,
+            None => {
+                let is_done = content.lines().nth(params.line).is_some_and(|l| {
+                    l.trim_start().starts_with("- [x]") || l.trim_start().starts_with("- [X]")
+                });
+                if is_done {
+                    TaskStatus::Todo
+                } else {
+                    TaskStatus::Done
+                }
+            }
+        };
+        let updated = set_task_status(content, params.line, target_status, today);
+        Ok((updated, ()))
+    })?;
+
     let summary = build_gym_summary(
-        vault,
-        index,
+        notes.vault,
+        notes.index,
         &GymSummaryParams::default(),
         today,
         ctx.language,

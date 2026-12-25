@@ -30,7 +30,7 @@ use brulion_media::transcript::{MomentLinks, moment_link, place_transcript, tran
 use brulion_media::{
     Kind as MediaKind, TimeRange, format_time, kind_of, parse_time_fragment, time_fragment,
 };
-use brulion_notebook::append_block;
+use brulion_notebook::{append_block, encrypted_day_at};
 use brulion_pdfoutline::{
     Limits as PdfLimits, NewAnnotation, NewAnnotationKind, add_annotations, read_annotations,
     read_outline,
@@ -61,8 +61,8 @@ use walkdir::WalkDir;
 
 use crate::backend::AppBackend;
 use crate::paths::{
-    AiProviderKind, PersistedAiConfig, SKIPPED_DIRS, TEMP_PREFIX, io_err, normalize_root_str,
-    rel_from_abs, resolve_entry, validate_root,
+    AiProviderKind, PersistedAiConfig, Resolved, SKIPPED_DIRS, TEMP_PREFIX, io_err,
+    normalize_root_str, rel_from_abs, resolve_entry, validate_root,
 };
 use crate::rpc::SHELL_EVENT;
 
@@ -473,11 +473,9 @@ fn before_note_write(abs: &Path) {
 #[cfg(not(test))]
 fn before_note_write(_abs: &Path) {}
 
-fn append_markdown_embed_to_page(
-    vault_root: &str,
-    page_id: &str,
-    markdown_embed: &str,
-) -> Result<String, String> {
+/// The Markdown page `page_id` for a link that will go into it, which may still be to be made: never
+/// an encrypted one, whose file is no text, nor a plain one beside a day's encrypted page.
+fn page_for_embed(vault_root: &str, page_id: &str) -> Result<(Vault, Resolved), String> {
     let (canonical_root, root_norm) = canonical_vault_root(vault_root)?;
     let resolved = resolve_entry(&root_norm, page_id.trim())?;
     if !vault_paths::is_markdown(&resolved.rel) {
@@ -486,7 +484,8 @@ fn append_markdown_embed_to_page(
             resolved.rel
         ));
     }
-    if resolved.abs.exists() {
+    let is_there = resolved.abs.exists();
+    if is_there {
         let canonical_page =
             fs::canonicalize(&resolved.abs).map_err(|e| io_err(&e, &resolved.rel))?;
         if !canonical_page.starts_with(&canonical_root) {
@@ -495,15 +494,44 @@ fn append_markdown_embed_to_page(
                 resolved.rel
             ));
         }
-    } else {
+    }
+    let mut vault = open_native_vault(vault_root)?;
+    if let Some(day) = encrypted_day_at(&mut vault, &resolved.rel) {
+        return Err(format!("Cannot write {}: {day}", resolved.rel));
+    }
+    if !is_there {
         ensure_parent_within_canonical(&resolved.abs, &canonical_root)?;
     }
+    Ok((vault, resolved))
+}
 
-    let mut vault = open_native_vault(vault_root)?;
-    update_note_text(&mut vault, &resolved.rel, &resolved.abs, true, |existing| {
+/// Whether [`append_scan_to_page`] can take a link for `page_id`: asked before the scan is saved.
+pub(crate) fn check_page_for_embed(vault_root: &str, page_id: &str) -> Result<(), String> {
+    page_for_embed(vault_root, page_id).map(|_| ())
+}
+
+/// Adds the link of a scan as the last item of the page `page_id`.
+pub(crate) fn append_scan_to_page(
+    vault_root: &str,
+    page_id: &str,
+    markdown_embed: &str,
+) -> Result<(), String> {
+    let (mut vault, page) = page_for_embed(vault_root, page_id)?;
+    update_note_text(&mut vault, &page.rel, &page.abs, true, |existing| {
+        append_block(existing, &format!("- {markdown_embed}"))
+    })
+}
+
+fn append_markdown_embed_to_page(
+    vault_root: &str,
+    page_id: &str,
+    markdown_embed: &str,
+) -> Result<String, String> {
+    let (mut vault, page) = page_for_embed(vault_root, page_id)?;
+    update_note_text(&mut vault, &page.rel, &page.abs, true, |existing| {
         append_block(existing, &separated_block(existing, markdown_embed))
     })?;
-    Ok(resolved.rel)
+    Ok(page.rel)
 }
 
 /// How often a note update is tried when another program keeps changing the note between our

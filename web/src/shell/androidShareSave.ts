@@ -41,17 +41,22 @@ export class ShareEmptyError extends Error {
   }
 }
 
+/** A page encrypted as a whole, by the name of its file. */
+export function isEncryptedPageId(pageId: string): boolean {
+  return /\.(mdenc|encrypted)$/i.test(pageId);
+}
+
 /**
  * An encrypted page that is locked takes no share (`page.append` refuses it); asked before the
  * shared files are copied into the notebook, where nothing would lead to them.
  */
-async function refuseLockedPage(
+export async function refuseLockedPage(
   client: BrulionClient,
   pageId: string,
   page: string,
-  { lockedMessage }: ShareSaveDeps,
+  { lockedMessage }: Pick<ShareSaveDeps, 'lockedMessage'>,
 ): Promise<void> {
-  if (!/\.(mdenc|encrypted)$/i.test(pageId)) return;
+  if (!isEncryptedPageId(pageId)) return;
   const { isUnlocked } = await client.call('encryption.status', { pageId });
   if (!isUnlocked) throw new RpcCallError(lockedMessage(page), 'note_locked');
 }

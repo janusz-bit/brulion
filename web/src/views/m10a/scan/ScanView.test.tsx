@@ -5,12 +5,18 @@ import { useAppStore } from '@/store/appStore';
 import { ScanView } from './ScanView';
 
 // The desktop shell's part, for the tests of page previews; off unless a test turns it on.
-const shell = vi.hoisted(() => ({ tauri: false, detect: vi.fn(), process: vi.fn() }));
+const shell = vi.hoisted(() => ({
+  tauri: false,
+  detect: vi.fn(),
+  process: vi.fn(),
+  save: vi.fn(),
+}));
 vi.mock('@/rpc', async (original) => ({
   ...(await original<typeof import('@/rpc')>()),
   isTauriRuntime: () => shell.tauri,
   docscanDetectCorners: shell.detect,
   docscanProcessPage: shell.process,
+  docscanSavePagesPdf: shell.save,
 }));
 
 // The scanner must never leave a camera track running once its request was superseded:
@@ -659,5 +665,68 @@ describe('ScanView page previews', () => {
     const at = (x: number, y: number) => ({ x, y });
     await act(async () => found({ detected: true, corners: [at(0.2, 0.2), at(0.8, 0.2), at(0.8, 0.8), at(0.2, 0.8)] }));
     expect(screen.getByTestId('scan-handle-tl').style.left).toBe('9%');
+  });
+
+  it.each([
+    ['Notatki/Żółw.md', false],
+    ['journals/2026-12-24.mdenc', true],
+  ])('the link of a scan for %s goes in by who has its key', async (pageId, isEncrypted) => {
+    // (Every photo can be read here.)
+    vi.stubGlobal(
+      'Image',
+      class {
+        onload = () => {};
+        set src(_: string) {
+          queueMicrotask(() => this.onload());
+        }
+      },
+    );
+    try {
+      shell.tauri = true;
+      shell.detect.mockResolvedValue({ detected: false, corners: [] });
+      shell.process.mockResolvedValue({ pngDataUrl: 'data:straightened' });
+      shell.save.mockReset().mockResolvedValue({
+        savedPath: 'assets/Skan.pdf',
+        markdownEmbed: '![[assets/Skan.pdf]]',
+      });
+      let isUnlocked = false;
+      const call = vi.fn(async (method: string) =>
+        method === 'encryption.status' ? { isUnlocked } : {},
+      );
+      useAppStore.setState({
+        client: { call } as never,
+        loadAttachments: async () => {},
+        refreshCoreData: async () => {},
+      });
+      useAppStore.setState({ language: 'pl', platform: 'android' });
+      useAppStore.getState().openScanView({ insertIntoPageId: pageId });
+      render(<ScanView />);
+      await importOne();
+      const save = () => fireEvent.click(screen.getByTestId('scan-save-btn'));
+      const appended = () => call.mock.calls.filter(([method]) => method === 'page.append');
+      if (isEncrypted) {
+        // Locked: nothing is saved, and the pages stay.
+        save();
+        await waitFor(() =>
+          expect(toasts()).toEqual([
+            'Strona „2026-12-24” jest zaszyfrowana i zablokowana. Odblokuj ją, a potem spróbuj ponownie.',
+          ]),
+        );
+        expect(shell.save).not.toHaveBeenCalled();
+        isUnlocked = true;
+      }
+      await waitFor(() => expect(screen.getByTestId('scan-save-btn')).toBeEnabled());
+      save();
+      await waitFor(() => expect(useAppStore.getState().scanViewOpen).toBe(false));
+      const { insertIntoPageId } = shell.save.mock.calls[0]![0] as { insertIntoPageId?: string };
+      expect(insertIntoPageId).toBe(isEncrypted ? undefined : pageId);
+      expect(appended()).toEqual(
+        isEncrypted
+          ? [['page.append', { pageId, text: '- ![[assets/Skan.pdf]]', separator: 'line' }]]
+          : [],
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

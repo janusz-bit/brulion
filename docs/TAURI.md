@@ -432,12 +432,11 @@ the first). The day's folder on the disk is asked, not only the list of the note
 that a sync brought just now counts, and so do another letter case and another Unicode form of its
 name. What is added to such a day is never written in plain text into its page or beside it. Not
 covered yet: a page that is made by its name or gets it — from a link or "New page", a rename, a
-move, an extract, an import (Logseq, Trilium) — and a scan or a downloaded picture whose link goes
-into a page that is not there (`append_markdown_embed_to_page`). Each makes a plain page of the day,
-which is the day's from then on.
+move or an extract. Each makes a plain page of the day, which is the day's from then on. An import
+skips such a day with a warning.
 
-* **What the app adds to a day** — quick capture, `tasks.add`, a set, a plan or a weigh-in of the
-  gym, `page.append` (sharing on Android), the tray's note, the widgets' queue, a `brulion://`
+* **What the app adds to a day** — quick capture, `tasks.add`, a set, a plan, its ticks or a weigh-in of the
+  gym, a scanned QR text, `page.append` (sharing on Android), the tray's note, the widgets' queue, a `brulion://`
   address — goes into the page while it is unlocked: decrypted in memory, changed and encrypted with
   the note's key, as the editor saves it (`rust/crates/brulion-app-shell/src/open_notes.rs`). The
   10 s in which a closing note takes its last saves are not for these. While it is locked the answer is `note_locked`, with a message in the app's language that names the page;
@@ -450,7 +449,9 @@ which is the day's from then on.
   version that was there before the call is safe with every change of a part, and with `page.write`
   that has a `baseContent`. `page.write` without it and `replaceSource` are texts for the whole note:
   they replace what is there when they come. A plain day that is encrypted meanwhile is asked for
-  anew the same way.
+  anew the same way by what goes through `OpenNotes` (what the app adds to a day). A habit's tick,
+  `page.append` and every edit of the plain note itself do not see it when that happens in the
+  milliseconds between their read and their write, and write the plain file again.
 * **Its history** holds the encrypted file as it was before each change, never the text.
 * **The draft of a quick capture for such a day** is in the memory of its window only, not in the
   WebView's storage, which is a file; so is one typed before the window knows what today's page is.

@@ -29,6 +29,7 @@ import {
 } from 'react';
 import { Button, Modal, SegmentedControl, Spinner } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
+import { isEncryptedPageId, refuseLockedPage } from '@/shell/androidShareSave';
 import { ToastSlot } from '@/shell/toastSlot';
 import { useLatestWins } from '@/utils/latestWins';
 import {
@@ -724,11 +725,25 @@ export function ScanView() {
       }
 
       if (isTauriRuntime()) {
+        const { client } = useAppStore.getState();
+        const page = insertLink ? insertTargetPageId : null;
+        // (The shell has the key of an encrypted page, not the code that writes the PDF.)
+        const encryptedPage = page && client && isEncryptedPageId(page) ? page : null;
+        if (client && encryptedPage) {
+          const name = encryptedPage.replace(/^.*\//, '').replace(/\.[^.]+$/, '');
+          await refuseLockedPage(client, encryptedPage, name, {
+            lockedMessage: (locked) => t('androidSharePageLocked', { page: locked }),
+          });
+        }
         const res = await docscanSavePagesPdf({
           jpegDataUrls,
           ...(title.trim() ? { outputName: title.trim() } : {}),
-          ...(insertLink && insertTargetPageId ? { insertIntoPageId: insertTargetPageId } : {}),
+          ...(page && !encryptedPage ? { insertIntoPageId: page } : {}),
         });
+        if (client && encryptedPage) {
+          const text = `- ${res.markdownEmbed}`;
+          await client.call('page.append', { pageId: encryptedPage, text, separator: 'line' });
+        }
         pushToast({
           id: `scan-saved-${Date.now()}`,
           message: t('scanSavedToast', { path: res.savedPath }),

@@ -3268,15 +3268,9 @@ impl AppShell {
                 let p: GymToggleExerciseParams =
                     parse_params::<rpc_method::GymToggleExercise>(method, params)?;
                 let ctx = self.planning_context();
-                let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                let vault_path = open.vault.root_path().to_string();
-                let result = toggle_gym_exercise(
-                    &mut open.vault,
-                    &mut open.index,
-                    &mut self.sessions,
-                    &p,
-                    &ctx,
-                )?;
+                let mut notes = self.open_notes()?;
+                let vault_path = notes.vault.root_path().to_string();
+                let result = toggle_gym_exercise(&mut notes, &p, &ctx)?;
                 self.emit(ShellEvent::VaultChanged {
                     vault_path,
                     reason: VaultChangeReason::Journal,
@@ -4176,17 +4170,10 @@ impl AppShell {
             }
             "qr.receive" => {
                 let p: QrReceiveParams = parse_params::<rpc_method::QrReceive>(method, params)?;
-                let now_local = self.clock.now_local();
-                let (result, vault_path) = {
-                    let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                    let res = crate::io_bridge::receive_qr_into_vault(
-                        &mut open.vault,
-                        &mut open.index,
-                        &p,
-                        now_local,
-                    )?;
-                    (res, open.vault.root_path().to_string())
-                };
+                let ctx = self.planning_context();
+                let mut notes = self.open_notes()?;
+                let vault_path = notes.vault.root_path().to_string();
+                let result = crate::io_bridge::receive_qr_into_vault(&mut notes, &p, &ctx)?;
                 self.emit(ShellEvent::VaultChanged {
                     vault_path,
                     reason: VaultChangeReason::Pages,

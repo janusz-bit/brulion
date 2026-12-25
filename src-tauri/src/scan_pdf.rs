@@ -31,6 +31,7 @@ use tauri::{AppHandle, Manager, Runtime};
 use crate::backend::AppBackend;
 use crate::media_semantic::{
     DocScanToPdfResultDto, PdfAddAnnotationResultDto, PdfAnnotationDto, PdfOutlineEntryDto,
+    append_scan_to_page, check_page_for_embed,
 };
 
 const MAX_SCAN_RGBA_BYTES: usize = 32 * 1024 * 1024;
@@ -341,6 +342,13 @@ pub fn docscan_save_pages_pdf_blocking(
     let canon_root =
         fs::canonicalize(vault_root).map_err(|e| format!("Invalid vault root: {e}"))?;
 
+    // Asked before anything is saved. The file of an encrypted page is no text for a link: the window
+    // adds it with `page.append`, which has the page's key.
+    let page_id = insert_into_page_id.map(str::trim).filter(|s| !s.is_empty());
+    if let Some(page_id) = page_id {
+        check_page_for_embed(vault_root, page_id)?;
+    }
+
     let mut pages: Vec<Vec<u8>> = Vec::with_capacity(jpeg_data_urls.len());
     for (idx, raw) in jpeg_data_urls.iter().enumerate() {
         let bytes = decode_base64_payload(raw)?;
@@ -388,17 +396,9 @@ pub fn docscan_save_pages_pdf_blocking(
         .map_err(|e| format!("Cannot save scanned PDF '{saved_rel}': {e}"))?;
 
     let markdown_embed = format!("![[{saved_rel}]]");
-    if let Some(page_id) = insert_into_page_id.map(str::trim).filter(|s| !s.is_empty())
-        && let Ok((note_abs, _)) = resolve_vault_file(vault_root, page_id)
-        && let Ok(existing) = fs::read_to_string(&note_abs)
-        && !existing.contains(&markdown_embed)
-    {
-        let updated = if existing.trim_end().is_empty() {
-            format!("- {markdown_embed}\n")
-        } else {
-            format!("{}\n- {markdown_embed}\n", existing.trim_end_matches('\n'))
-        };
-        let _ = fs::write(&note_abs, updated);
+    if let Some(page_id) = page_id {
+        append_scan_to_page(vault_root, page_id, &markdown_embed)
+            .map_err(|e| format!("Saved {saved_rel}, but its link is in no note: {e}"))?;
     }
 
     Ok(DocScanToPdfResultDto {
@@ -1336,6 +1336,32 @@ trailer << /Size 5 /Root 1 0 R >>\nstartxref\n291\n%%EOF\n";
         assert!(dir.path().join(&saved.saved_path).is_file());
         let note_after = fs::read_to_string(&note_path).unwrap();
         assert!(note_after.contains(&saved.markdown_embed));
+    }
+
+    /// The file of an encrypted page is no text a link could go behind: it would not open again.
+    #[test]
+    fn a_scan_for_an_encrypted_page_leaves_its_file_alone() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path().to_string_lossy().to_string();
+        let page = "journals/2026-12-24.mdenc";
+        let cipher = r#"{"version": "2.0", "hint": "", "encodedData": "AAAA"}"#;
+        fs::create_dir_all(dir.path().join("journals")).unwrap();
+        fs::write(dir.path().join(page), cipher).unwrap();
+        let jpeg: &[u8] = &[
+            0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x0B, 0x08, 0x00, 0x10, 0x00, 0x20, 0x03, 0xFF, 0xD9,
+        ];
+        let scan = [format!("data:image/jpeg;base64,{}", base64::encode(jpeg))];
+        let refused = docscan_save_pages_pdf_blocking(&root, &scan, Some("Żółw"), Some(page));
+        assert!(refused.unwrap_err().contains(page));
+        assert_eq!(fs::read_to_string(dir.path().join(page)).unwrap(), cipher);
+        // Nor is a scan left that is in no note.
+        assert!(!dir.path().join("assets").exists());
+        // Nor is a plain page made beside it.
+        let plain = "journals/2026-12-24.md";
+        let refused = docscan_save_pages_pdf_blocking(&root, &scan, Some("Żółw"), Some(plain));
+        assert!(refused.unwrap_err().contains(page));
+        assert!(!dir.path().join(plain).exists());
+        assert!(!dir.path().join("assets").exists());
     }
 
     #[test]

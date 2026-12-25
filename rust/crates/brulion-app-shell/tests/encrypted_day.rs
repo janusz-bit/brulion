@@ -195,7 +195,82 @@ fn writers() -> Vec<Writer> {
             added: "- z zasobnika: piernik\r\n",
             words: &["piernik"],
         },
+        Writer {
+            method: "qr.receive",
+            params: json!({ "text": "numer PIN 4321", "target": "journal" }),
+            added: "\r\nnumer PIN 4321",
+            words: &["PIN 4321"],
+        },
     ]
+}
+
+/// A plan started in an encrypted day is ticked off there: its page is the day's encrypted one.
+#[test]
+fn an_exercise_is_ticked_in_the_encrypted_day() {
+    let mut app = app(&[]);
+    app.unlock();
+    let started = app.rpc("gym.startPlan", json!({ "planPageId": "Plan.md" }));
+    let page = started["pageId"].clone();
+    assert_eq!(page, TODAY);
+    let line = app.day().lines().position(|l| l.contains("[[Przysiad]]"));
+    let tick = json!({ "pageId": page, "line": line.expect("the exercise"), "done": true });
+    app.rpc("gym.toggleExercise", tick.clone());
+    let day = app.day();
+    assert!(day.contains("  - [x] [[Przysiad]] 60 kg 3×5"), "{day}");
+    app.assert_no_plain_page("ticked");
+    app.assert_nowhere(&["Przysiad]] 60 kg 3×5 ✅", "- [x]"], "ticked");
+
+    app.rpc("encryption.lockNote", json!({ "pageId": TODAY }));
+    let before = app.encrypted();
+    let refused = app
+        .shell
+        .handle_rpc("gym.toggleExercise", tick)
+        .unwrap_err();
+    assert_eq!(refused.code, "note_locked");
+    assert_eq!(app.encrypted(), before);
+}
+
+/// A scanned text goes to the day's note, whatever its file is called.
+#[test]
+fn a_scanned_text_makes_no_second_page_of_the_day() {
+    let config = r#"{ "journalFileFormat": "yyyy_MM_dd" }"#;
+    let fs = MemFs::new();
+    fs.mkdir_p("/vault");
+    let day = "journals/2026_12_24.md";
+    let mut app = app_over(fs, &[(".brulion/config.json", config), (day, "- jawne\n")]);
+    let params = json!({ "text": "Zeskanowane źdźbło", "target": "journal" });
+    let saved = app.rpc("qr.receive", params);
+    assert_eq!(saved["path"], day);
+    assert_eq!(saved["title"], "2026_12_24");
+    assert_eq!(app.text(day), "- jawne\n\nZeskanowane źdźbło");
+    assert_eq!(app.fs.files_below("/vault/journals"), ["2026_12_24.md"]);
+}
+
+/// An imported day is no page beside the encrypted one: it is skipped, and the warning names it.
+#[test]
+fn an_import_makes_no_plain_page_beside_the_encrypted_day() {
+    for dry_run in [true, false] {
+        let mut app = app(&[]);
+        let content = |text: &str| brulion_crypto::encode_base64(text.as_bytes());
+        let res = app.rpc(
+            "io.importFiles",
+            json!({
+                "importerId": "logseq",
+                "dryRun": dry_run,
+                "files": [
+                    { "path": "logseq/config.edn", "contentBase64": content("{}") },
+                    { "path": "journals/2026_12_24.md", "contentBase64": content("- tajne z Logseq\n") },
+                    { "path": "journals/2026_12_23.md", "contentBase64": content("- jawne z Logseq\n") },
+                ],
+            }),
+        );
+        let warnings = res["warnings"].to_string();
+        assert!(warnings.contains(TODAY), "{dry_run}: {res}");
+        assert_eq!(res["skipped"], 1, "{dry_run}: {res}");
+        assert_eq!(res["importedPages"], 1, "{dry_run}: {res}");
+        app.assert_no_plain_page("imported");
+        app.assert_nowhere(&["tajne z Logseq"], "imported");
+    }
 }
 
 #[test]
