@@ -103,16 +103,16 @@ fn paper_and_grain(histogram: &[usize; 256]) -> (usize, usize) {
     (paper, below.map_or(0, |edge| paper - edge))
 }
 
-/// The value that becomes black: the darkest percent of the page. With less ink than that (a
-/// signature, a short letter) it is the darker half of the ink, and no more than leaves the grain
-/// of the paper nearly white.
+/// The value that becomes black: the darkest percent of the page, but at most the darker half of its
+/// ink (the soft edges of the letters are the other half). With less ink than a percent (a
+/// signature, a short letter) also no more than leaves the grain of the paper nearly white.
 fn black_point(histogram: &[usize; 256]) -> usize {
     let pixels: usize = histogram.iter().sum();
     let (paper, grain) = paper_and_grain(histogram);
     let ceiling = paper.saturating_sub((grain * 5 / 2).max(12));
     let ink: usize = histogram[..=ceiling].iter().sum();
     let (share, most) = if ink > pixels / 100 {
-        (pixels / 100, ceiling)
+        ((pixels / 100).min(ink / 2), ceiling)
     } else if ink > pixels / 2000 {
         // Where paper − grain becomes 200 of 255.
         let most = (paper.saturating_sub(grain + 200) * 255) / 55;

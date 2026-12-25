@@ -77,11 +77,25 @@ function logFailure(what: string, err: unknown) {
   void diagLogEvent('app', 'warning', `${what}: ${reason(err)}`);
 }
 
+/** So long without a byte, and a photo is given up: one in a cloud that is not there never comes. */
+const READ_STALLED_MS = 30_000;
+
 function readAsDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
+    let stalled = 0;
+    const waitOn = () => {
+      window.clearTimeout(stalled);
+      stalled = window.setTimeout(() => {
+        reject(new Error(`${file.name}: nothing was read for ${READ_STALLED_MS / 1000} s`));
+        reader.abort();
+      }, READ_STALLED_MS);
+    };
+    reader.onprogress = waitOn;
     reader.onload = () => resolve(String(reader.result));
     reader.onerror = () => reject(reader.error ?? new Error(file.name));
+    reader.onloadend = () => window.clearTimeout(stalled);
+    waitOn();
     reader.readAsDataURL(file);
   });
 }
@@ -446,14 +460,17 @@ export function ScanView() {
     } catch (err) {
       logFailure("a scanned page's corners could not be looked for", err);
     }
-    if (!hasPage(page.id)) return;
+    if (!hasPage(page.id)) {
+      // (Another message may stand there by now.)
+      setLiveMsg((said) => (said === t('scanDetecting') ? '' : said));
+      return;
+    }
     if (isOnStage) setLiveMsg(found ? '' : t('scanDetectFailed'));
     if (!found && search.asked) {
       pushToast({ id: 'scan-no-corners', message: t('scanDetectFailed'), tone: 'warning' });
     }
     setWork((prev) =>
       withPageChanged(prev, page.id, (p) => {
-        if (p.search !== search) return p;
         // Corners the person has moved meanwhile stay theirs.
         return { ...p, search: null, quad: found && p.quad === search.from ? found : p.quad };
       }),
@@ -652,7 +669,7 @@ export function ScanView() {
       else setWork((prev) => withoutPages(prev, ids));
     } catch (err) {
       if (!ticket.isCurrent()) return;
-      pushToast({ id: `scan-save-err-${Date.now()}`, message: reason(err), tone: 'danger' });
+      pushToast({ id: `scan-save-err-${Date.now()}`, message: t('scanSaveFailed', { error: reason(err) }), tone: 'danger' });
     } finally {
       if (ticket.isCurrent()) {
         savingRef.current = false;

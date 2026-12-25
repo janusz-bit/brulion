@@ -515,6 +515,8 @@ describe('ScanView page previews', () => {
   let lastLoaded = '';
   /** What was drawn on canvases: the picture's place and size there. */
   let drawn: number[][] = [];
+  /** What was painted, one after another: a colour and where, or a photo. */
+  let grounds: string[] = [];
   const broken = btoa('zepsuty');
 
   class Decoder {
@@ -543,10 +545,17 @@ describe('ScanView page previews', () => {
     mostAtOnce = 0;
     lastLoaded = '';
     drawn = [];
+    grounds = [];
     vi.stubGlobal('Image', Decoder);
     HTMLCanvasElement.prototype.getContext = vi.fn(() => ({
-      fillRect: () => {},
-      drawImage: (_img: unknown, ...where: number[]) => drawn.push(where),
+      fillStyle: '',
+      fillRect(this: { fillStyle: string }, ...where: number[]) {
+        grounds.push([this.fillStyle, ...where].join());
+      },
+      drawImage: (_img: unknown, ...where: number[]) => {
+        drawn.push(where);
+        grounds.push('photo');
+      },
     })) as unknown as typeof originalContext;
     HTMLCanvasElement.prototype.toDataURL = function toDataURL(this: HTMLCanvasElement) {
       return `data:image/jpeg;${this.width}x${this.height}`;
@@ -753,7 +762,7 @@ describe('ScanView page previews', () => {
     await importOne();
     shell.process.mockRejectedValue('EINVAL: narożniki nie wyznaczają strony');
     save();
-    await waitFor(() => expect(toasts()).toContain('EINVAL: narożniki nie wyznaczają strony'));
+    await waitFor(() => expect(toasts()).toContain('Nie udało się zapisać PDF: EINVAL: narożniki nie wyznaczają strony'));
     expect(shell.save).not.toHaveBeenCalled();
     await count(1);
     expect(screen.getByTestId('scan-save-btn')).toBeEnabled();
@@ -1089,7 +1098,7 @@ describe('ScanView page previews', () => {
     handle.focus();
     fireEvent.keyDown(handle, { key: 's', ctrlKey: true });
     expect(screen.getByText('Anuluj')).toHaveFocus();
-    await waitFor(() => expect(toasts()).toEqual(['dysk pełny']));
+    await waitFor(() => expect(toasts()).toEqual(['Nie udało się zapisać PDF: dysk pełny']));
     await waitFor(() => expect(handle).toHaveFocus());
   });
 
@@ -1164,5 +1173,175 @@ describe('ScanView page previews', () => {
     await count(1);
     save();
     await waitFor(() => expect(savedPages()).toHaveLength(1));
+  });
+
+  // ---- Guards that no test noticed the loss of ---------------------------------------------------
+
+  const onStage = () => atob(screen.getByTestId('scan-photo').getAttribute('src')!.split(',')[1]!);
+  /** The photos in the order of their pages, each looked at on the stage. */
+  const photosInOrder = (n: number) =>
+    Array.from({ length: n }, (_, i) => {
+      fireEvent.click(screen.getByTestId(`scan-thumb-btn-${i}`));
+      return onStage();
+    });
+
+  it.each([
+    [true, { insertIntoPageId: 'Notatki/Żółw.md' }],
+    [false, {}],
+  ])('the shell is told the title, and the note only with the box ticked (%s)', async (ticked, link) => {
+    inShell();
+    useAppStore.setState({ language: 'pl', platform: 'android' });
+    useAppStore.getState().openScanView({ insertIntoPageId: 'Notatki/Żółw.md' });
+    render(<ScanView />);
+    await importOne();
+    await settled();
+    if (!ticked) fireEvent.click(screen.getByTestId('scan-insert-checkbox'));
+    fireEvent.change(screen.getByTestId('scan-title-input'), { target: { value: '  Umowa żółć ' } });
+    save();
+    await waitFor(() => expect(useAppStore.getState().scanViewOpen).toBe(false));
+    expect(shell.save).toHaveBeenCalledExactlyOnceWith({
+      jpegDataUrls: ['page:2631x3508:color:0'],
+      outputName: 'Umowa żółć',
+      ...link,
+    });
+  });
+
+  it('pages moved by the buttons and by dragging are saved in the new order', async () => {
+    inShell();
+    openScanner('pl', 'android');
+    importFiles(photo('1.jpg', 'a'), photo('2.jpg', 'b'), photo('3.jpg', 'c'));
+    await count(3);
+    ['original', 'gray', 'bw'].forEach((look, i) => {
+      fireEvent.click(screen.getByTestId(`scan-thumb-btn-${i}`));
+      fireEvent.click(screen.getByTestId(`scan-look-${look}`));
+    });
+    fireEvent.click(screen.getByTestId('scan-thumb-move-right-0'));
+    expect(photosInOrder(3)).toEqual(['b', 'a', 'c']);
+    fireEvent.dragStart(screen.getByTestId('scan-thumb-2'));
+    fireEvent.drop(screen.getByTestId('scan-thumb-0'));
+    expect(photosInOrder(3)).toEqual(['c', 'b', 'a']);
+    save();
+    await waitFor(() => expect(useAppStore.getState().scanViewOpen).toBe(false));
+    expect(savedPages().map((page) => page.split(':')[2])).toEqual(['bw', 'document', 'original']);
+  });
+
+  it('"Undo" puts a page back in its place, and the one on the stage stays', async () => {
+    openScanner('pl', 'android');
+    importFiles(photo('1.jpg', 'a'), photo('2.jpg', 'b'), photo('3.jpg', 'c'));
+    await count(3);
+    importFiles(photo('4.jpg', 'd'));
+    await count(4);
+    fireEvent.click(screen.getByTestId('scan-thumb-delete-1'));
+    await count(3);
+    act(() => useAppStore.getState().toasts.find((toast) => toast.actionLabel === 'Cofnij')!.onAction!());
+    await count(4);
+    expect(onStage()).toBe('b');
+    expect(photosInOrder(4)).toEqual(['a', 'b', 'c', 'd']);
+  });
+
+  it('keys and tools rest while a save goes on', async () => {
+    inShell();
+    let refuse!: (err: Error) => void;
+    shell.save.mockReturnValue(new Promise((_, reject) => (refuse = reject)));
+    openScanner('pl', 'android');
+    await importOne('pierwsza.jpg');
+    keep();
+    fireEvent.click(screen.getByTestId('scan-thumb-btn-0'));
+    await settled();
+    save();
+    await waitFor(() => expect(shell.save).toHaveBeenCalled());
+    for (const part of ['scan-thumb-btn-0', 'scan-rotate-right-btn', 'scan-keep-page-btn', 'scan-handle-tl']) {
+      expect(screen.getByTestId(part).closest('[inert]'), part).not.toBeNull();
+    }
+    for (const key of [']', '4']) fireEvent.keyDown(screen.getByTestId('scan-view'), { key });
+    await act(async () => refuse(new Error('dysk pełny')));
+    await waitFor(() => expect(thumbs()).toEqual([UPRIGHT]));
+    expect(screen.getByTestId('scan-photo').closest('[inert]')).toBeNull();
+  });
+
+  it.each([
+    ['corners of no page found', { detected: false, corners: FOUND }],
+    ['crossed corners', { detected: true, corners: [FOUND[1], FOUND[0], FOUND[2], FOUND[3]] }],
+  ])('%s are not taken', async (_name, answer) => {
+    shell.detect.mockResolvedValue(answer);
+    openScanner('pl', 'android');
+    await importOne();
+    await settled();
+    expect(screen.getByTestId('scan-handle-tl').style.left).toBe('6%');
+  });
+
+  it('a preview of the page as it was before a change is never shown', async () => {
+    const answers: ((page: unknown) => void)[] = [];
+    shell.process.mockImplementation(() => new Promise((resolve) => answers.push(resolve)));
+    openScanner('pl', 'android');
+    await importOne();
+    keep();
+    await waitFor(() => expect(answers).toHaveLength(1));
+    fireEvent.click(screen.getByTestId('scan-thumb-btn-0'));
+    fireEvent.click(screen.getByTestId('scan-rotate-right-btn'));
+    await act(async () => answers[0]!({ jpegDataUrl: 'dawna' }));
+    expect(thumbs()).not.toContain('dawna');
+    await waitFor(() => expect(answers).toHaveLength(2));
+    await act(async () => answers[1]!({ jpegDataUrl: 'nowa' }));
+    expect(thumbs()).toEqual(['nowa']);
+  });
+
+  it('a photo that was being read when the scanner was closed is not in the next one', async () => {
+    const { arrive, waiting } = slowPhotos();
+    openScanner('pl', 'android');
+    importFiles(photo('z chmury.jpg', 'x'));
+    await waitFor(() => expect(waiting).toHaveLength(1));
+    act(() => useAppStore.getState().closeScanView());
+    act(() => useAppStore.getState().openScanView());
+    arrive();
+    await importOne('nowa.jpg');
+    await count(1);
+    expect(onStage()).toBe('nowa.jpg');
+  });
+
+  it('what is see-through in a picture is white paper', async () => {
+    openScanner('pl', 'android');
+    await importOne();
+    keep();
+    await waitFor(() => expect(thumbs()).toEqual([UPRIGHT]));
+    // (A search of the test before may still draw here: a photo and its ground are one step.)
+    expect(grounds).toContain('white,0,0,768,1024');
+    grounds.forEach((ground, i) => expect(ground).toMatch(i % 2 ? /^photo$/ : /^white,0,0,/));
+  });
+
+  it('a photo that never comes is given up, and holds neither the next ones nor the save', async () => {
+    inShell();
+    // The half minute without a byte passes when the test says so.
+    const later = window.setTimeout.bind(window);
+    const stalled: (() => void)[] = [];
+    vi.spyOn(window, 'setTimeout').mockImplementation(((run: () => void, ms?: number) =>
+      ms === 30_000 ? stalled.push(run) && 0 : later(run, ms)) as unknown as typeof window.setTimeout);
+    const { waiting } = slowPhotos();
+    openScanner('pl', 'android');
+    importFiles(photo('1.jpg', 'a'), photo('z chmury żółtej.jpg', 'x'), photo('3.jpg', 'c'));
+    await waitFor(() => expect(waiting).toHaveLength(1));
+    await count(1);
+    save();
+    await flush();
+    await act(async () => stalled.at(-1)!());
+    await waitFor(() => expect(toasts()).toEqual(['Pominięto z chmury żółtej.jpg: nie udało się odczytać obrazu']));
+    await count(2);
+    await waitFor(() => expect(screen.getByTestId('scan-save-btn')).toBeEnabled());
+    expect(shell.save).not.toHaveBeenCalled();
+    save();
+    await waitFor(() => expect(savedPages()).toHaveLength(2));
+  });
+
+  it('the search is no longer announced when its page was taken back', async () => {
+    let found!: (value: unknown) => void;
+    shell.detect.mockReturnValue(new Promise((resolve) => (found = resolve)));
+    openScanner('pl', 'android');
+    await importOne();
+    await waitFor(() => expect(shell.detect).toHaveBeenCalled());
+    const said = () => screen.getByTestId('scan-live-region').textContent;
+    expect(said()).toBe('Szukam krawędzi strony…');
+    fireEvent.click(screen.getByTestId('scan-retake-btn'));
+    await act(async () => found({ detected: false, corners: [] }));
+    await waitFor(() => expect(said()).toBe(''));
   });
 });

@@ -11617,7 +11617,10 @@ export async function codeOpenInIde(params: {
 
 function dataUrlBytes(dataUrl: string): Uint8Array {
   const binary = atob(dataUrl.slice(dataUrl.indexOf(',') + 1));
-  return Uint8Array.from(binary, (c) => c.charCodeAt(0));
+  // (A loop: `Uint8Array.from` with a function takes thirty times as long, a quarter of a second.)
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+  return bytes;
 }
 
 /** The corners of the page on an upright photo. The browser has the same Rust code for it. */

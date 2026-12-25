@@ -278,6 +278,79 @@ fn faint_ink_on_a_full_page_is_made_dark() {
     }
 }
 
+/// However little or much is written, only the writing is dark: strokes with soft edges, as a
+/// camera sees letters, in a light that falls off by two fifths, from half a percent of the page to
+/// two.
+#[test]
+fn no_amount_of_writing_turns_the_paper_dark() {
+    let (width, height) = (900, 1200);
+    for written in (600..=1500).step_by(50) {
+        let mut photo = Rgb::filled(width, height, 0);
+        let mut seed = 11u32;
+        let mut inked = 0;
+        for y in 0..height {
+            for x in 0..width {
+                // Lines of 600 px, 10 px high, 60 px apart; the last one shorter.
+                let (line, row) = ((y - 100).div_euclid(60), (y - 100).rem_euclid(60));
+                let here = line >= 0 && (100..700).contains(&x) && line * 600 + x - 100 < written;
+                let depth = if here { row.min(9 - row) } else { -1 };
+                let ink = [1.0, 0.8, 0.55, 0.35, 0.25, 0.2][(depth + 1).clamp(0, 5) as usize];
+                inked += i32::from(depth >= 0);
+                let light = 235.0 * (1.0 - 0.4 * f64::from(x) / f64::from(width));
+                // (The sum of three is near enough a camera's grain, about 3.5 levels.)
+                let mut grain = 0;
+                for _ in 0..3 {
+                    seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    grain += (seed >> 16) as i32 % 8;
+                }
+                let v = (light * ink) as i32 + grain - 10;
+                photo.set(x, y, rgb(v, v, v));
+            }
+        }
+        let share = f64::from(inked) / f64::from(width * height);
+        let photo = jpeg_of(&photo);
+        for look in [PageLook::Document, PageLook::BlackWhite] {
+            let settings = PageSettings {
+                corners: None,
+                look,
+                ..AS_IT_IS
+            };
+            let page = Pixels::of(&render_page(&photo, &settings).expect("page"));
+            let dark = page.rgb.iter().filter(|v| **v < 128).count() as f64 / page.rgb.len() as f64;
+            assert!(
+                dark < share + 0.002,
+                "{look:?}, {:.2} % written: {:.2} % is dark",
+                share * 100.0,
+                dark * 100.0
+            );
+        }
+    }
+}
+
+#[test]
+fn a_blank_page_stays_blank() {
+    let mut photo = Rgb::filled(900, 1200, rgb(225, 222, 214));
+    for (i, p) in photo.pixels.iter_mut().enumerate() {
+        let v = 222 + (i * 7 % 11) as i32 - 5;
+        *p = rgb(v, v, v);
+    }
+    // One speck, a pinhole.
+    for i in 0..9 {
+        photo.set(400 + i % 3, 500 + i / 3, rgb(30, 30, 30));
+    }
+    let photo = jpeg_of(&photo);
+    for look in [PageLook::Document, PageLook::BlackWhite] {
+        let settings = PageSettings {
+            corners: None,
+            look,
+            ..AS_IT_IS
+        };
+        let page = Pixels::of(&render_page(&photo, &settings).expect("page"));
+        let dark = page.rgb.iter().filter(|v| **v < 200).count();
+        assert!(dark < 600, "{look:?}: {dark} dark");
+    }
+}
+
 /// The numbers are CSS's: `brightness(b) contrast(c)`, for the look "color" after `saturate(118%)`,
 /// each step kept within 0 … 255. The stage draws the photo with those.
 #[test]
@@ -461,6 +534,10 @@ fn what_is_no_page_is_refused_not_saved_as_something_else() {
     enormous[frame + 5..frame + 9].copy_from_slice(&[0xff, 0xf0, 0xff, 0xf0]);
     assert!(u32::from(u16::MAX) > MAX_INPUT_SIDE);
     assert_eq!(render_page(&enormous, &AS_IT_IS), Err(PageError::TooLarge));
+    // Nor one whose sides are allowed, but not both at once.
+    enormous[frame + 5..frame + 9].copy_from_slice(&[0x20, 0x00, 0x20, 0x00]);
+    assert_eq!(render_page(&enormous, &AS_IT_IS), Err(PageError::TooLarge));
+    assert_eq!(find_corners(&enormous), Err(PageError::TooLarge));
 }
 
 #[test]
