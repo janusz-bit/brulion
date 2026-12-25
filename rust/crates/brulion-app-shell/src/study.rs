@@ -5228,9 +5228,12 @@ pub fn delete_habit(
 ) -> Result<HabitsDeleteResult, RpcError> {
     let merged = load_merged_habits(fs, vault, index).map_err(|e| e.refusal(language))?;
     let MergedHabits {
-        mut store, defined, ..
+        mut store,
+        defined,
+        passed_over,
     } = merged;
     let followers = store.followers(&defined);
+    let beside_pages = store.followers(&passed_over);
     let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut store.habits)
         .into_iter()
         .partition(|h| h.id == params.habit_id);
@@ -5264,6 +5267,12 @@ pub fn delete_habit(
                 store.deleted_ids.insert(former);
             } else {
                 store.hide_definitions(&key);
+            }
+        }
+        // It followed another definition of the name than this page: added again, it does so again.
+        for (page, follower) in passed_over.iter().zip(&beside_pages) {
+            if follower.as_ref() == Some(&params.habit_id) {
+                store.hold_back(&page.key);
             }
         }
         for habit in &gone {
@@ -6654,12 +6663,14 @@ fn merged_with_notes(
         // A page called like another habit but for a tag or a link brings no second one. That it
         // overrules a block of its very name is then void as well. (One that was deleted stays the
         // definition to change when it is added again.)
-        if store.was_never_shown(def)
-            && store.follower(&def.habit.id, &def.key).is_none()
-            && beside_pages.contains(&habit_check_key(&def.key))
+        let is_held = def.new_to_view && store.deleted_ids.contains(&held_back_page(&def.key));
+        if is_held
+            || (store.was_never_shown(def)
+                && store.follower(&def.habit.id, &def.key).is_none()
+                && beside_pages.contains(&habit_check_key(&def.key)))
         {
             match def.before.take() {
-                Some(before) => *def = *before,
+                Some(before) => passed_over.push(std::mem::replace(def, *before)),
                 None => continue,
             }
         }

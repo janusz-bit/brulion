@@ -607,6 +607,33 @@ fn a_page_deleted_beside_a_tagged_habit_is_added_again_in_its_frontmatter() {
 }
 
 #[test]
+fn a_habit_that_followed_a_block_and_not_its_page_is_added_again_in_the_block() {
+    let page = "---\nhabit: co 9 dni\n---\n";
+    // The page came when the view had the block's habit, or is held back beside a tagged one.
+    for other in ["", "- Joga #a\n  habit:: wt\n"] {
+        let notes = |value: &str| format!("{other}- Joga\n  habit:: {value}\n");
+        let (mut shell, fs) = notebook(&[("Nawyki.md", &notes("pn"))]);
+        if other.is_empty() {
+            log(&mut shell, "Joga", "2026-12-21", "done");
+        }
+        put(&fs, "Joga.md", page);
+        reopen(&mut shell);
+        assert_eq!(brief(&shown_of(&mut shell, "Joga")), "Joga: on [1]");
+        let id = id_of(&mut shell, "Joga");
+        delete(&mut shell, &id);
+        let left = usize::from(!other.is_empty());
+        assert_eq!(shown(&mut shell).len(), left, "{other:?}");
+
+        add(&mut shell, "Joga", &[4], true);
+        assert_eq!(note(&fs, "Joga.md"), page, "{other:?}");
+        assert_eq!(note(&fs, "Nawyki.md"), notes("czw"), "{other:?}");
+        put(&fs, "Nawyki.md", &notes("sob"));
+        reopen(&mut shell);
+        assert_eq!(brief(&shown_of(&mut shell, "Joga")), "Joga: on [6]");
+    }
+}
+
+#[test]
 fn a_page_that_was_never_shown_is_not_changed_however_often_its_name_is_added() {
     let page = "---\nhabit: wt\n---\n";
     let beside_a_habit_without_a_definition = || {

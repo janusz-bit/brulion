@@ -1366,7 +1366,8 @@ blocks. Anywhere in the notebook; Brulion's "Add habit" appends `- Name` and
 habit a block defines, else to `Nawyki.md` (`Habits.md` in English), made where new pages go — or to
 `Lista nawyków.md` (`Habit list.md`) when that name is the habits' own code as an extension page
 ("Edit the code", §13). When a deleted habit is added again and its definition
-still stands in a note, the Habits view changes that one instead of adding a second: the value of
+still stands in a note, or one of its very name has been written since (a page counts too), the
+Habits view changes that one instead of adding a second: the value of
 `habit::` / `nawyk::` becomes the schedule chosen, and the block's own `start::` / `od::` line goes
 (a block id at its end moves to the block's last line). Every other byte stays. Of a YAML
 frontmatter only the value changes, where it stands on the line of its key, plain or in quotes
