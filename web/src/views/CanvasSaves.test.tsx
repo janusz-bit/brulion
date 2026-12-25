@@ -1254,6 +1254,21 @@ describe('a board on the screen', () => {
     expect(names.map((o) => o.textContent)).toEqual(['Ogród', 'Remont 2']);
   });
 
+  it('stays, with its undo, when its file is away for a moment (a sync that replaces it)', async () => {
+    await show(REMONT);
+    addCard();
+    await waitFor(() => expect(files.texts(REMONT)).toContain('Nowa karta'));
+    await aMoment();
+    const was = files.file(REMONT);
+    files.files.delete(REMONT);
+    await act(async () => files.tell());
+    await aMoment();
+    await files.write(was);
+    await aMoment();
+    expect(store().activeCanvas?.id).toBe(REMONT);
+    expect(screen.getByTestId('canvas-undo-btn')).toBeEnabled();
+  });
+
   it('stays when another program takes all of its cards away', async () => {
     await show(REMONT);
     await files.write(board(REMONT, 'Remont'));

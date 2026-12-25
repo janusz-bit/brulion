@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { after, afterEach, test } from 'node:test';
-import { until, useApp } from './lib/app.mjs';
+import { sleep, until, useApp } from './lib/app.mjs';
 import { encodePng } from './lib/png.mjs';
 import { X11Client } from './lib/x11.mjs';
 
@@ -42,6 +42,14 @@ test('a board whose file another program renames gives way to one that is there'
     'the board is open',
   );
   await app.waitFor({ text: 'Żółw', exact: true });
+
+  // Away for a moment, as a sync that replaces it takes it: the board stays.
+  fs.rmSync(file('Żonkil'));
+  await sleep(500);
+  fs.writeFileSync(file('Żonkil'), board('Żółw'));
+  await sleep(3_500);
+  assert.equal(await app.exists({ text: 'Żółw', exact: true }), true, 'the board is still there');
+  assert.equal(await app.exists({ text: 'Ćma', exact: true }), false, 'and not another one');
 
   fs.renameSync(file('Żonkil'), file('Żonkil stary'));
   await app.waitFor({ text: 'Ćma', exact: true });

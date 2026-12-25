@@ -447,6 +447,9 @@ function openBoard(vaultPath: string, doc: CanvasDocument): OpenBoard {
   return { vaultPath, key, history: boardHistory(getCanvasDraft(key)?.canvas ?? doc) };
 }
 
+/** How long a file may be away before another board is opened in its place. */
+const EMPTIED_BOARD_WAIT_MS = 2000;
+
 export function CanvasView() {
   const { t, tp } = useI18n();
   const client = useAppStore((s) => s.client);
@@ -613,6 +616,22 @@ export function CanvasView() {
   } | null>(null);
   /** "Save board" reads the list again; a board that saves itself does not. */
   const [listAsked, setListAsked] = useState(0);
+  /** The board whose file has no cards any more, though the screen had some. */
+  const [emptiedKey, setEmptiedKey] = useState<string | null>(null);
+  const isEmptied = emptiedKey === boardKey && draft.nodes.length === 0;
+  useEffect(() => {
+    if (emptiedKey === null) return;
+    if (!isEmptied) {
+      setEmptiedKey(null);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setEmptiedKey(null);
+      firstOpenedRef.current = null;
+      setListAsked((count) => count + 1);
+    }, EMPTIED_BOARD_WAIT_MS);
+    return () => window.clearTimeout(timer);
+  }, [emptiedKey, isEmptied]);
 
   const [composed, setComposed] = useState(0);
   const { isComposing, onCompositionStart, onCompositionEnd } = useComposition(() =>
@@ -646,11 +665,9 @@ export function CanvasView() {
     setSelectedNodeIds((ids) => ids.filter((id) => there.has(id)));
     setEditingNodeId((id) => (id !== null && there.has(id) ? id : null));
     if (now.history.doc.nodes.length === 0) fitDocumentToView(history.doc, false);
-    // (Its file may be gone, renamed or deleted elsewhere: the boards are listed as for a first one.)
-    else if (history.doc.nodes.length === 0) {
-      firstOpenedRef.current = null;
-      setListAsked((count) => count + 1);
-    }
+    // (Its file may be gone, renamed or deleted elsewhere: the boards are listed as for a first one,
+    // but a moment later, as a sync that replaces the file takes it away first.)
+    else if (history.doc.nodes.length === 0) setEmptiedKey(now.key);
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- the blank board's title is no reason
   }, [activeCanvas, vaultPath, dirty, composed, isComposing, editingNodeId, fitDocumentToView]);
 

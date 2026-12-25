@@ -258,3 +258,23 @@ describe('a notebook that is read again while the app locks', () => {
     });
   }
 });
+
+describe('an open notebook that locks while its lists are read', () => {
+  for (const method of ['macros.list', 'extensions.contributions'] as const) {
+    it(`has them after the unlock (${method})`, async () => {
+      useAppStore.setState({ userMacros: [], extensionContributions: [] });
+      const shown = () =>
+        method === 'macros.list' ? store().userMacros : store().extensionContributions;
+      app.hold(method);
+      const read =
+        method === 'macros.list' ? store().loadUserMacros() : store().loadExtensionContributions();
+      await vi.waitFor(() => expect(app.waiting()).toBe(1));
+      await app.lock(true);
+      await app.letGo();
+      await read;
+      expect(shown()).toEqual([]);
+      await app.lock(false);
+      await vi.waitFor(() => expect(shown().length).toBeGreaterThan(0));
+    });
+  }
+});

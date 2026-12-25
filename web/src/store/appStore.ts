@@ -3721,6 +3721,11 @@ async function readAppLock(get: () => AppState, set: StoreSetter): Promise<void>
       const reason = normalizeRpcError(err).message;
       void diagLogEvent('app', 'warning', `the lists were not read after the unlock: ${reason}`);
     });
+  } else if (refusedByLock.size > 0) {
+    // (Both swallow a refusal and note it again.)
+    const again = [...refusedByLock];
+    refusedByLock.clear();
+    for (const list of again) void get()[list]();
   }
 }
 
@@ -4214,6 +4219,8 @@ async function hydrateBootstrapData(args: {
 let listsBehindLock: string | null = null;
 /** That notebook is to show its journal, which a locked shell does not open. */
 let isJournalBehindLock = false;
+/** The lists of an open notebook that a lock kept from the store: they are read after the unlock. */
+const refusedByLock = new Set<'loadUserMacros' | 'loadExtensionContributions'>();
 
 /** The first look at a notebook that was opened. `false`: it is locked, and read after the unlock. */
 async function readOpenedNotebook(
@@ -8852,10 +8859,15 @@ export const useAppStore = create<AppState>((set, get) => ({
     const ticket = macrosGuard.begin();
     try {
       const res = await client.call('macros.list', {});
-      if (!ticket.isCurrent() || get().lockStatus.locked) return get().userMacros;
+      if (!ticket.isCurrent()) return get().userMacros;
+      if (get().lockStatus.locked) {
+        refusedByLock.add('loadUserMacros');
+        return get().userMacros;
+      }
       set({ userMacros: res.macros, macrosFileProblem: res.fileProblem ?? null });
       return res.macros;
-    } catch {
+    } catch (err) {
+      if (normalizeRpcError(err).code === 'locked') refusedByLock.add('loadUserMacros');
       return get().userMacros;
     }
   },
@@ -9066,10 +9078,15 @@ export const useAppStore = create<AppState>((set, get) => ({
     const ticket = contributionsGuard.begin();
     try {
       const res = await client.call('extensions.contributions', {});
-      if (!ticket.isCurrent() || get().lockStatus.locked) return get().extensionContributions;
+      if (!ticket.isCurrent()) return get().extensionContributions;
+      if (get().lockStatus.locked) {
+        refusedByLock.add('loadExtensionContributions');
+        return get().extensionContributions;
+      }
       set({ extensionContributions: res.items });
       return res.items;
-    } catch {
+    } catch (err) {
+      if (normalizeRpcError(err).code === 'locked') refusedByLock.add('loadExtensionContributions');
       return get().extensionContributions;
     }
   },
