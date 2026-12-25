@@ -1140,7 +1140,9 @@ end)"#;
         let there = |name: &str| stage.root.join(name).exists();
         let mut longest = Duration::ZERO;
         let mut typed = 0;
+        let begun = Instant::now();
         while !there("Koniec.md") {
+            assert!(begun.elapsed() < Duration::from_secs(30), "no reaction ran");
             let started = Instant::now();
             save(&stage, "Żółw", &format!("- zażółć {typed}\n"));
             if there("Początek.md") && !there("Koniec.md") {
@@ -1212,7 +1214,14 @@ end)"#;
                  end\n\
              end)"
         );
-        let other = format!("local HEARD = 'Słyszy inny'\n{hears}");
+        let other = format!(
+            "local HEARD = 'Słyszy inny'\n{hears}\n\
+             brulion.on('change', function(e)\n\
+                 if table.find(e.paths, 'Lista.md') and not brulion.read('Znane') then\n\
+                     brulion.write('Znane', '- Lista')\n\
+                 end\n\
+             end)"
+        );
         let stage = Stage::new(
             &[("Pisarz", "write", &writer), ("Inny", "write", &other)],
             None,
@@ -1230,8 +1239,8 @@ end)"#;
         };
         shows("journals");
         save(&stage, "Lista", "- [ ] kupić żółwia\n- [ ] zażółcić\n");
-        // (The burst with the page itself is over once both know its tasks.)
-        thread::sleep(Duration::from_millis(1500));
+        // (The burst with the page itself is over once somebody was told of it.)
+        wait_until("the page is known", || read("Znane") != "");
 
         // Ticked, and another view at once: its reaction writes the page first.
         save(&stage, "Lista", "- [x] kupić żółwia\n- [ ] zażółcić\n");

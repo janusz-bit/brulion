@@ -84,6 +84,8 @@ test('nothing runs in Restricted mode, and what happened in it is not told later
 
   await app.click({ objectName: 'extensions-restricted-mode-toggle' });
   await app.waitFor({ objectName: 'extensions-restricted-hint', gone: true });
+  // (What happened until the switch is dropped with the first round: the note comes after it.)
+  await sleep(1_500);
   await app.writeNote('Zadania.md', '- [ ] Nakarmić żółwia\n');
   await hears(app, 'change', 'pages=Zadania;', 'paths=Zadania.md', 'sources=other', 'by=');
   assert.ok(!(await heard(app)).some((line) => line.includes('ograniczonym')));
@@ -150,6 +152,8 @@ test('it heard none of its own writes, and hears nothing once it is switched off
     async () => (await app.find({ type: 'switch', text: 'Słuchacz' }))[0]?.checked === false,
     'it is off',
   );
+  // (The reaction to the view shown last may still be writing.)
+  await sleep(1_500);
   const before = await heard(app);
   await app.writeNote('Po wyłączeniu.md', '- cisza\n');
   await sleep(2_500);

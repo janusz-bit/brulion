@@ -567,8 +567,7 @@ add commands, views and hooks) and try them without the app:
 4. **Test it**: `extension run "Word count" count --page Dom` (`--args '{"limit": 10}'` is the
    command's `ctx.args`), `--view today --args '{"week": 2}'`, `--hook save --page Dom`, questions
    answered with `--answers '["Przysiad", {"kg": 80}, null]'` (a form's text fields as texts:
-   `{"name": "Medytacja"}`). `--hook` takes every event (`save`, `change`, `task`, `journal`,
-   `open`, `day`, `timer`), each with the event the app would give (`--page`, `--block` fill it in);
+   `{"name": "Medytacja"}`). `--hook` takes every event (`save`, `change`, `task`, `journal`,   `open`, `day`, `timer`, `route`), each with the event the app would give (`--page`, `--block` fill it in);
    `--args` gives an event of its own.
 
 The sandbox is the app's engine with the app's limits (2 s a call, 64 MB), a fresh one for every

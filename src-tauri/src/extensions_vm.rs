@@ -126,6 +126,8 @@ const REACTIONS_SLICE: Duration = Duration::from_millis(250);
 /// What the reactions of one extension may write in an hour (docs/EXTENSIONS.md "Hooks").
 const MAX_REACTION_WRITES: usize = 5_000;
 const MAX_REACTION_GROWTH: usize = 4_000_000;
+/// … and how often ask the model, which may cost the user money.
+const MAX_REACTION_ASKS: usize = 200;
 const REACTION_WRITES_TIME: Duration = Duration::from_secs(60 * 60);
 
 /// The notifications one extension may show in an hour (docs/EXTENSIONS.md "Notifications").
@@ -2029,11 +2031,29 @@ impl VmNotebook {
     }
 }
 
+/// When each extension showed its notifications.
+#[derive(Default)]
+struct Shown(HashMap<String, VecDeque<Instant>>);
+
+impl Shown {
+    fn one_more(&mut self, extension: &str) -> Result<(), String> {
+        let times = self.0.entry(extension.to_owned()).or_default();
+        times.retain(|then| then.elapsed() < NOTIFICATIONS_TIME);
+        if times.len() >= MAX_NOTIFICATIONS {
+            return Err(format!("too many: at most {MAX_NOTIFICATIONS} an hour"));
+        }
+        times.push_back(Instant::now());
+        Ok(())
+    }
+}
+
 /// What the reactions of one extension wrote since `since`.
 struct Written {
     since: Instant,
     writes: usize,
     grown: usize,
+    /// Requests to the model.
+    asked: usize,
 }
 
 /// How much reactions may write: nobody watches them, and what they are told of comes from a sync
@@ -2046,23 +2066,13 @@ struct ReactionWrites {
 }
 
 impl ReactionWrites {
-    /// `extension` writes a page that grows by `grown` bytes (`None`: it asks whether it may).
-    fn write(&mut self, extension: &str, grown: Option<usize>, now: Instant) -> Result<(), String> {
+    /// `extension` writes a page that grows by `grown` bytes.
+    fn write(&mut self, extension: &str, grown: usize, now: Instant) -> Result<(), String> {
         if !self.counting {
             return Ok(());
         }
-        let so_far = self
-            .of
-            .entry(extension.to_owned())
-            .or_insert_with(|| Written {
-                since: now,
-                writes: 0,
-                grown: 0,
-            });
-        if now.saturating_duration_since(so_far.since) >= REACTION_WRITES_TIME {
-            (so_far.since, so_far.writes, so_far.grown) = (now, 0, 0);
-        }
-        let after = so_far.grown.saturating_add(grown.unwrap_or(0));
+        let so_far = self.so_far(extension, now);
+        let after = so_far.grown.saturating_add(grown);
         if so_far.writes >= MAX_REACTION_WRITES || after > MAX_REACTION_GROWTH {
             return Err(format!(
                 "too much: the reactions of an extension make at most {MAX_REACTION_WRITES} \
@@ -2070,11 +2080,36 @@ impl ReactionWrites {
                 MAX_REACTION_GROWTH / 1_000_000
             ));
         }
-        if grown.is_some() {
-            so_far.writes += 1;
-            so_far.grown = after;
-        }
+        so_far.writes += 1;
+        so_far.grown = after;
         Ok(())
+    }
+
+    /// A reaction of `extension` asks the model.
+    fn ask(&mut self, extension: &str, now: Instant) -> Result<(), String> {
+        let so_far = self.so_far(extension, now);
+        if so_far.asked >= MAX_REACTION_ASKS {
+            return Err(format!(
+                "too much: the reactions of an extension ask the model at most \
+                 {MAX_REACTION_ASKS} times in an hour"
+            ));
+        }
+        so_far.asked += 1;
+        Ok(())
+    }
+
+    fn so_far(&mut self, extension: &str, now: Instant) -> &mut Written {
+        let fresh = || Written {
+            since: now,
+            writes: 0,
+            grown: 0,
+            asked: 0,
+        };
+        let so_far = self.of.entry(extension.to_owned()).or_insert_with(fresh);
+        if now.saturating_duration_since(so_far.since) >= REACTION_WRITES_TIME {
+            *so_far = fresh();
+        }
+        so_far
     }
 }
 
@@ -2483,6 +2518,7 @@ impl VmSession {
         let capture = Rc::new(RefCell::new(CallCapture::default()));
         let steps = Rc::new(RefCell::new(Vec::new()));
         let reaction_writes = Rc::new(RefCell::new(ReactionWrites::default()));
+        let shown = Rc::new(RefCell::new(Shown::default()));
         let timer_calls = TimerCalls::default();
         let timers = ReactionTimers::from_store(
             &vault.borrow().store_ref().get(TIMERS_KEY),
@@ -2595,14 +2631,9 @@ impl VmSession {
         }
         {
             let cap = Rc::clone(&capture);
-            let mut shown: HashMap<String, VecDeque<Instant>> = HashMap::new();
+            let shown = Rc::clone(&shown);
             host_raw.on_notify = Some(Box::new(move |ext, spec| {
-                let times = shown.entry(ext.to_owned()).or_default();
-                times.retain(|then| then.elapsed() < NOTIFICATIONS_TIME);
-                if times.len() >= MAX_NOTIFICATIONS {
-                    return Err(format!("too many: at most {MAX_NOTIFICATIONS} an hour"));
-                }
-                times.push_back(Instant::now());
+                shown.borrow_mut().one_more(ext)?;
                 let msg = if spec.title.is_empty() {
                     spec.text.clone()
                 } else {
@@ -2618,6 +2649,8 @@ impl VmSession {
         {
             let cap = Rc::clone(&capture);
             let vault_for_app = Rc::clone(&vault);
+            let shown = Rc::clone(&shown);
+            let writes = Rc::clone(&reaction_writes);
             let lang_for_app = lang.clone();
             host_raw.on_app = Some(Box::new(move |ext, operation, args| {
                 let read_vault_cfg = || -> VariantMap {
@@ -2668,6 +2701,10 @@ impl VmSession {
                             .map(Variant::to_qstring)
                             .unwrap_or_default();
                         if !msg.trim().is_empty() {
+                            // (Nobody waits for a reaction's message: it counts as a notification.)
+                            if writes.borrow().counting {
+                                shown.borrow_mut().one_more(ext)?;
+                            }
                             cap.borrow_mut().notices.push(msg.trim().to_owned());
                         }
                         cap.borrow_mut()
@@ -3991,9 +4028,12 @@ impl VmSession {
 
     /// The answer `answer` of the model to the call `ticket` waits with; `None` when that call is
     /// gone, or a reaction's that may not run any more.
-    fn answer_model(&mut self, ticket: u64, answer: VariantMap) -> Option<CallStep> {
+    /// `switches`: [`ReactionFeed::switches`] when the app was asked whether it may be used.
+    fn answer_model(&mut self, ticket: u64, answer: VariantMap, switches: u64) -> Option<CallStep> {
         let asked = &self.ai_calls.get(&ticket)?.call.origin;
-        if matches!(asked, CallOrigin::Reaction { .. }) && !self.feed.may_run() {
+        if matches!(asked, CallOrigin::Reaction { .. })
+            && !self.feed.may_use_answer(&self.notebook(), switches)
+        {
             self.give_up_model(ticket);
             return None;
         }
@@ -4155,9 +4195,15 @@ impl VmSession {
             CallOrigin::Command => CallDone::Command(Box::new(self.finish_command(result, call))),
             CallOrigin::Reaction { hook, .. } => {
                 self.finish_reaction(&result, &hook);
+                // (A message nobody asked for says whose it is.)
+                let title = one_line_label(
+                    &self.extension_display_title(&hook.extension),
+                    &hook.extension,
+                );
+                let notices = call.done.notices.iter();
                 CallDone::Reaction(ReactionDone {
                     mutated_paths: call.done.mutated_paths,
-                    notices: call.done.notices,
+                    notices: notices.map(|n| format!("{title}: {n}")).collect(),
                 })
             }
         })
@@ -4188,7 +4234,12 @@ impl VmSession {
                 "{MAX_AI_WAITING} requests are already waiting for an answer"
             ));
         }
-        brulion_ai::request_from(&result.value.get("request").to_map(), None)
+        let request = brulion_ai::request_from(&result.value.get("request").to_map(), None)?;
+        if matches!(call.origin, CallOrigin::Reaction { .. }) {
+            let mut so_far = self.reaction_writes.borrow_mut();
+            so_far.ask(&call.extension, Instant::now())?;
+        }
+        Ok(request)
     }
 
     fn finish_action(
@@ -4428,10 +4479,10 @@ impl VmSession {
             {
                 continue;
             }
-            if vault.exists(path) {
-                index_file(&mut vault, &mut index, path);
-            } else {
-                index.remove(path);
+            match vault.stat(path) {
+                Some(found) if found.is_dir => {}
+                Some(_) => index_file(&mut vault, &mut index, path),
+                None => index.remove(path),
             }
         }
         index.end_batch(Links::AtEnd);
@@ -4449,10 +4500,15 @@ impl VmSession {
             // (Nor is the end of a timer that ran out meanwhile told of.)
             self.take_ended_timers();
         }
-        let changed = if news.rest.is_some() {
+        // Every note that changed is read before a reaction reads it, also of a burst that goes on:
+        // what it makes of an old text it would write over the new one. And so are the pages of the
+        // extensions themselves.
+        let changed = if news.read_all || news.rest.is_some() {
             self.sync_from_disk()
         } else {
-            let paths = news.named.keys().chain(&news.saved).cloned().collect();
+            let paths = news.named.keys().chain(&news.saved).chain(&news.pending);
+            let pages = self.meta.iter().filter_map(|m| own_page(&m.id));
+            let paths = paths.cloned().chain(pages.map(str::to_owned)).collect();
             self.sync_paths(&paths)
         };
         let mut enabled_map = self.enabled_map.clone();
@@ -4460,8 +4516,13 @@ impl VmSession {
         // (What was switched off, changed or is no longer approved is unloaded here.)
         self.follow_loaded(Some(&enabled_map), changed);
         let others = news.rest.or(news.untold.then_some(Origin::Other));
-        self.reactions
-            .told(&news.named, others, &self.index.borrow());
+        let mut named = news.named;
+        if others.is_some() {
+            for path in self.feed.written_by_app() {
+                named.insert(path, Origin::App);
+            }
+        }
+        self.reactions.told(&named, others, &self.index.borrow());
 
         if news.opened {
             let today = self.today();
@@ -4625,7 +4686,12 @@ impl VmSession {
             } else {
                 &result.error
             };
-            log::warn!("extension {id}, reaction to \"{}\": {error}", hook.event);
+            // (The text is the script's and may quote a note: the console has it, a file has not.)
+            log::warn!(
+                "extension {id}, reaction to \"{}\": {}",
+                hook.event,
+                result.status.name()
+            );
             self.console_line("error", error, id);
         } else if !matches!(result.value, Variant::Null) {
             self.console_line("result", &format_variant_output(&result.value), id);
@@ -5614,6 +5680,8 @@ enum WorkerCommand {
         enabled_map: EnabledMap,
         ticket: u64,
         answer: VariantMap,
+        /// [`ReactionFeed::switches`] before the app was asked.
+        switches: u64,
         /// `None`: the call is gone.
         reply: mpsc::Sender<Result<Option<CallStep>, String>>,
     },
@@ -5621,12 +5689,11 @@ enum WorkerCommand {
     GiveUpModel { ticket: u64 },
     /// Nobody can answer the questions extensions ask any longer.
     CancelQuestions,
-    /// Runs the reactions to `news` in the session of `notebook`; without one there is nothing
+    /// Runs the reactions to what the feed has in the session of `notebook`; without one there is nothing
     /// that could react.
     React {
         notebook: VmNotebook,
         switches: Vec<(String, bool)>,
-        news: Box<News>,
         reply: mpsc::Sender<ReactionRound>,
     },
     LoadLive {
@@ -5702,7 +5769,10 @@ fn ensure_session<'a>(
         };
         let switches_known = enabled_map.is_some()
             || (same_vault && slot.as_ref().is_some_and(|s| s.switches_known));
-        *slot = None;
+        let earlier = slot.take().filter(|_| same_vault).map(|s| {
+            let written = std::mem::take(&mut *s.reaction_writes.borrow_mut());
+            (s.reactions, written)
+        });
         let mut opened = VmSession::open_with_shared(
             &VmNotebook {
                 root: norm_root,
@@ -5714,6 +5784,10 @@ fn ensure_session<'a>(
             carried_live,
         )?;
         opened.switches_known = switches_known;
+        if let Some((reactions, written)) = earlier {
+            opened.reactions.carry_on(reactions);
+            *opened.reaction_writes.borrow_mut() = written;
+        }
         *slot = Some(opened);
     }
     slot.as_mut()
@@ -5922,6 +5996,7 @@ fn vm_worker_loop(rx: mpsc::Receiver<WorkerCommand>, shared: SharedVmState) {
                 enabled_map,
                 ticket,
                 answer,
+                switches,
                 reply,
             } => {
                 // (Following the switches and the files first: an extension switched off or
@@ -5933,7 +6008,7 @@ fn vm_worker_loop(rx: mpsc::Receiver<WorkerCommand>, shared: SharedVmState) {
                     Some(&enabled_map),
                     &shared,
                 )
-                .map(|s| s.answer_model(ticket, answer));
+                .map(|s| s.answer_model(ticket, answer, switches));
                 let _ = reply.send(res);
             }
             WorkerCommand::GiveUpModel { ticket } => {
@@ -5949,11 +6024,14 @@ fn vm_worker_loop(rx: mpsc::Receiver<WorkerCommand>, shared: SharedVmState) {
             WorkerCommand::React {
                 notebook,
                 switches,
-                news,
                 reply,
             } => {
                 let (round, left) = match session.as_mut().filter(|open| open.is_of(&notebook)) {
-                    Some(open) => (open.react(switches, *news), open.report()),
+                    // (Something came in between while this waited: the feed keeps its news.)
+                    Some(open) => match shared.feed.take_for(&notebook) {
+                        Some(news) => (open.react(switches, news), open.report()),
+                        None => (ReactionRound::default(), open.report()),
+                    },
                     None => (ReactionRound::default(), VmReport::default()),
                 };
                 // (Whoever asked decides on the next round by what this one left.)
@@ -6023,6 +6101,12 @@ fn vm_worker_loop(rx: mpsc::Receiver<WorkerCommand>, shared: SharedVmState) {
     }
 }
 
+/// The note an extension's code is in, by its id.
+fn own_page(id: &str) -> Option<&str> {
+    id.strip_prefix("page:")
+        .or_else(|| id.strip_prefix("wasm:"))
+}
+
 fn report_of(session: Option<&VmSession>) -> VmReport {
     session.map(VmSession::report).unwrap_or_default()
 }
@@ -6070,18 +6154,16 @@ impl ExtensionsVmRuntime {
         &self.shared.feed
     }
 
-    /// Runs the reactions to `news` in the session of `notebook`.
+    /// Runs the reactions to what the feed has in the session of `notebook`.
     pub(crate) fn react_blocking(
         &self,
         notebook: &VmNotebook,
         switches: Vec<(String, bool)>,
-        news: News,
     ) -> Result<ReactionRound, String> {
         let (tx, rx) = mpsc::channel();
         self.send(WorkerCommand::React {
             notebook: notebook.clone(),
             switches,
-            news: Box::new(news),
             reply: tx,
         })?;
         rx.recv()
@@ -6569,6 +6651,8 @@ fn answer_model_in_vm<R: Runtime>(
     ticket: u64,
     answer: VariantMap,
 ) -> Result<Option<CallStep>, String> {
+    // (Before the app is asked: what is switched after that is seen when the answer is used.)
+    let switches = app.state::<ExtensionsVmRuntime>().feed().switches();
     let Ok(ctx) = read_backend_context(app, None) else {
         return Ok(None);
     };
@@ -6583,6 +6667,7 @@ fn answer_model_in_vm<R: Runtime>(
             enabled_map: ctx.enabled_map,
             ticket,
             answer,
+            switches,
             reply: tx,
         })?;
     rx.recv()
@@ -8401,7 +8486,11 @@ pub(crate) mod tests {
             ticket.call_gone.try_recv(),
             Err(oneshot::error::TryRecvError::Closed)
         );
-        assert!(session.answer_model(ticket.id, VariantMap::new()).is_none());
+        assert!(
+            session
+                .answer_model(ticket.id, VariantMap::new(), 0)
+                .is_none()
+        );
         assert!(listed(&session.list_dto(), page_id).permissions.is_empty());
         let refused = |session: &mut VmSession| {
             let why = session.run_command(page_id, "pytaj", None).error;
@@ -8736,8 +8825,18 @@ brulion.command("start", function() brulion.timer(1, { label = "Sesja żółwia"
         }
 
         fn react(&mut self, news: News) -> ReactionRound {
-            let round = self.session.react(Vec::new(), news);
+            let mut round = self.session.react(Vec::new(), news);
             self.session.settle(1);
+            // (A slow machine makes the calls in more than one slice of time.)
+            while self.session.feed.may_go_on(&self.session.notebook())
+                && self.session.report().turns
+            {
+                let more = self.session.react(Vec::new(), News::default());
+                self.session.settle(1);
+                round.mutated_paths.extend(more.mutated_paths);
+                round.notices.extend(more.notices);
+                round.waiting.extend(more.waiting);
+            }
             round
         }
 
@@ -9238,6 +9337,18 @@ brulion.command("start", function() brulion.timer(1, { label = "Sesja żółwia"
         };
         notebook.react(saved("Ąę"));
         assert_eq!(notebook.text("Duża Ąę.md").len(), 3_200_000);
+        // A day it may not write is not made either, however often it tries.
+        for day in 1..=3 {
+            notebook.react(News {
+                day: Some((
+                    jiff::civil::date(2026, 11, day),
+                    jiff::civil::date(2026, 10, 31),
+                )),
+                ..News::default()
+            });
+        }
+        assert!(!notebook.dir.path().join("journals").exists());
+        notebook.heard();
         // (The same page again adds nothing.)
         notebook.react(saved("Ąę"));
         assert_eq!(notebook.heard(), Vec::<String>::new());
@@ -9255,13 +9366,136 @@ brulion.command("start", function() brulion.timer(1, { label = "Sesja żółwia"
         };
         let start = Instant::now();
         for n in 0..MAX_REACTION_WRITES {
-            assert_eq!(writes.write("pisarz", Some(1), start), Ok(()), "{n}");
+            assert_eq!(writes.write("pisarz", 1, start), Ok(()), "{n}");
         }
-        assert!(writes.write("pisarz", None, start).is_err());
-        assert!(writes.write("pisarz", Some(0), start).is_err());
-        assert_eq!(writes.write("inny", Some(1), start), Ok(()));
+        assert!(writes.write("pisarz", 0, start).is_err());
+        assert_eq!(writes.write("inny", 1, start), Ok(()));
         let later = start + REACTION_WRITES_TIME;
-        assert_eq!(writes.write("pisarz", Some(1), later), Ok(()));
+        assert_eq!(writes.write("pisarz", 1, later), Ok(()));
+
+        for _ in 0..MAX_REACTION_ASKS {
+            assert_eq!(writes.ask("pisarz", later), Ok(()));
+        }
+        assert!(writes.ask("pisarz", later).is_err());
+        assert_eq!(writes.ask("inny", later), Ok(()));
+        assert_eq!(writes.ask("pisarz", later + REACTION_WRITES_TIME), Ok(()));
+    }
+
+    #[test]
+    fn a_reaction_reads_what_was_just_saved_also_while_the_burst_goes_on() {
+        let code = "brulion.on('route', function(e)\n\
+                        brulion.write('Żółw', brulion.read('Żółw') .. '- z reakcji\\n')\n\
+                    end)";
+        let mut notebook = Notebook::new(&[("Pisarz", "write", code)]);
+        notebook.write("Żółw.md", "- dawny tekst\n");
+        notebook.changed(&["Żółw.md"], Origin::App);
+        notebook.write("Żółw.md", "- dawny tekst\n- właśnie zapisane: gęś\n");
+        let route = || {
+            let view = WindowRoute {
+                view: "calendar".to_owned(),
+                ..WindowRoute::default()
+            };
+            Some((view, "page".to_owned()))
+        };
+        notebook.react(News {
+            pending: vec!["Żółw.md".to_owned()],
+            route: route(),
+            ..News::default()
+        });
+        let both = "- dawny tekst\n- właśnie zapisane: gęś\n- z reakcji\n";
+        assert_eq!(notebook.text("Żółw.md"), both);
+
+        // Nobody has told of the change yet: whatever the reaction knows of it, the text stays.
+        notebook.write("Żółw.md", "- całkiem nowy\n");
+        notebook.react(News {
+            route: route(),
+            ..News::default()
+        });
+        assert!(notebook.text("Żółw.md").starts_with("- całkiem nowy\n"));
+    }
+
+    #[test]
+    fn a_folder_is_no_page_and_a_name_in_other_letters_is_the_same_page() {
+        let mut notebook = Notebook::new(&[(
+            "Słuchacz",
+            "",
+            "brulion.on('change', function(e) return table.concat(e.paths, '+') .. \n\
+                 ': ' .. table.concat(e.sources, '+') .. ' ' .. #brulion.attachments() end)",
+        )]);
+        notebook.write("Łąka/Żaba.md", "- kum\n");
+        notebook.changed(&["Łąka", "Łąka/Żaba.md"], Origin::App);
+        assert_eq!(notebook.heard(), ["Łąka/Żaba.md: app 0"]);
+    }
+
+    #[test]
+    fn what_the_user_saved_while_a_syncs_notes_were_read_is_the_users() {
+        let mut notebook = Notebook::new(&[("Słuchacz", "", LISTENER)]);
+        notebook.write("Zadania.md", "- [ ] Nakarmić żółwia\n");
+        notebook.changed(&["Zadania.md"], Origin::App);
+        notebook.heard();
+        let report = notebook.session.report();
+        notebook.session.feed.reported(report);
+        notebook.write("Z telefonu.md", "- gęś\n");
+        notebook.write("Zadania.md", "- [x] Nakarmić żółwia\n");
+        // (The app tells of its own write after the sync's round took its news.)
+        let feed = Arc::clone(&notebook.session.feed);
+        feed.changed(["Zadania.md"].into_iter(), Origin::App);
+        notebook.react(News {
+            rest: Some(Origin::Sync),
+            settled: true,
+            ..News::default()
+        });
+        let heard = notebook.heard();
+        assert!(heard[0].ends_with("sources=sync+app") || heard[0].ends_with("sources=app+sync"));
+        assert!(heard[1].contains("source=app"), "{heard:?}");
+    }
+
+    #[test]
+    fn messages_of_reactions_say_whose_they_are_and_ten_come_in_an_hour() {
+        let mut notebook = Notebook::new(&[(
+            "Gaduła",
+            "app",
+            "brulion.on('save', function(e)\n\
+                 for i = 1, 30 do pcall(brulion.app.toast, 'Sesja wygasła ' .. i) end\n\
+             end)",
+        )]);
+        let round = notebook.react(News {
+            saved: vec!["Żółw.md".to_owned()],
+            ..News::default()
+        });
+        assert_eq!(round.notices.len(), MAX_NOTIFICATIONS);
+        assert_eq!(round.notices[0], "Gaduła: Sesja wygasła 1");
+    }
+
+    #[test]
+    fn another_language_forgets_neither_what_changed_nor_what_was_written() {
+        let mut notebook = Notebook::new(&[("Słuchacz", "", LISTENER)]);
+        notebook.write("Żółw.md", "- tekst\n");
+        notebook.session.sync_from_disk();
+        notebook.session.settle(1);
+        assert!(notebook.session.report().untold);
+        {
+            let mut writes = notebook.session.reaction_writes.borrow_mut();
+            writes.counting = true;
+            writes.write("page:Słuchacz.md", 7, Instant::now()).unwrap();
+            writes.counting = false;
+        }
+        let shared = SharedVmState {
+            feed: Arc::clone(&notebook.session.feed),
+            console_log: Arc::clone(&notebook.session.console_log),
+            ..SharedVmState::default()
+        };
+        let of = notebook.session.notebook();
+        let map = notebook.session.enabled_map.clone();
+        let Notebook { session, dir, .. } = notebook;
+        let mut slot = Some(session);
+        let german = ensure_session(&mut slot, &of, Some("de"), Some(&map), &shared).unwrap();
+        assert!(german.report().untold);
+        assert_eq!(
+            german.reaction_writes.borrow().of["page:Słuchacz.md"].grown,
+            7
+        );
+        drop(dir);
     }
 
     #[test]
@@ -9327,7 +9561,7 @@ brulion.command("start", function() brulion.timer(1, { label = "Sesja żółwia"
             ..News::default()
         });
         assert_eq!(round.notices.len(), 10);
-        assert_eq!(round.notices[0], "Żółw 1");
+        assert_eq!(round.notices[0], "Pytalski: Żółw 1");
         let heard = notebook.heard();
         assert!(
             heard.len() == 1 && heard[0].starts_with("11: ") && heard[0].contains("10 an hour"),

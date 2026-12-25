@@ -76,6 +76,9 @@ test('the index page follows what other programs write and what is ticked in the
     'Written by the extension; changes here are replaced.\n\n- [[Łódka]] — open tasks: 2\n',
   );
 
+  // The first start writes today's page: without it the line of the example makes the day.
+  const journal = `journals/${await app.today()}.md`;
+  fs.rmSync(path.join(await app.vault(), journal));
   await app.control.call('open', { ref: 'Łódka' });
   await app.waitFor({ route: 'page' }, 15_000);
   const [box] = await until(async () => {
@@ -86,14 +89,14 @@ test('the index page follows what other programs write and what is ticked in the
   await indexIs(app, ['- [[Łódka]] — open tasks: 1'], 'the index follows the tick');
 
   const line = '- Done: Zażółcić żagiel ([[Łódka]])';
-  const journal = `journals/${await app.today()}.md`;
   await until(async () => (await app.read(journal)).includes(line), 'the journal has its line');
   // The day was made by that line: its own extension hears nothing of it.
+  await sleep(2_500);
   assert.ok(!(await app.read(journal)).includes('Three things for today'));
   await app.assertNoJsErrors();
 });
 
-test('a task done on another device is no line in the journal, and 500 notes are one round', async () => {
+test('a task done on another device is no line in the journal, and 500 notes at once are followed', async () => {
   const app = await session.app();
   const vault = await app.vault();
   const journal = `journals/${await app.today()}.md`;
@@ -117,6 +120,7 @@ test('a task done on another device is no line in the journal, and 500 notes are
     'the index follows',
     30_000,
   );
+  await sleep(2_500);
   assert.equal(await app.read(journal), before, "the other device's own extension writes that line");
   await app.assertNoJsErrors();
 });

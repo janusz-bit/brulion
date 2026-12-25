@@ -152,8 +152,8 @@ pub type ExtensionFn = Box<dyn FnMut(&str)>;
 pub type AppFn = Box<dyn FnMut(&str, &str, &VariantMap) -> Result<Variant, String>>;
 /// `brulion.aiModel`.
 pub type AiModelFn = Box<dyn FnMut() -> VariantMap>;
-/// Whether an extension may write now, a page that grows by so many bytes (`None`: it only asks).
-pub type MayWriteFn = Box<dyn FnMut(&str, Option<usize>) -> Result<(), String>>;
+/// Whether an extension may write a page that grows by so many bytes.
+pub type MayWriteFn = Box<dyn FnMut(&str, usize) -> Result<(), String>>;
 /// What somebody else made of a page: its path, the note as the index held it and as it is.
 pub type OutsideChangeFn = Box<dyn FnMut(&str, Option<ReplacedNote>, Option<ReplacedNote>)>;
 
@@ -423,7 +423,7 @@ impl NotebookHost {
             };
             if let Some(may) = self.on_may_write.as_mut() {
                 let held = before.as_deref().map_or(0, str::len);
-                may(extension, Some(content.len().saturating_sub(held)))?;
+                may(extension, content.len().saturating_sub(held))?;
             }
             if !vault.write_text(path, content, ChangeSource::User) {
                 return Err(vault.error_string().to_string());
@@ -443,6 +443,49 @@ impl NotebookHost {
         if let Some(f) = self.on_written.as_mut() {
             f(extension, path);
         }
+    }
+
+    /// Whether `extension` may write a page that grows by `grown` bytes ([`Self::on_may_write`]).
+    fn may_write(&mut self, extension: &str, grown: usize) -> Result<(), HostError> {
+        match self.on_may_write.as_mut() {
+            Some(may) if !self.options.dry_run => may(extension, grown),
+            _ => Ok(()),
+        }
+    }
+
+    /// Replaces the whole text of the page at `path`, which the extension knows as the index holds
+    /// it: when somebody else wrote it since, nothing is written, and it can be read again.
+    fn replace_page(
+        &mut self,
+        extension: &str,
+        path: &str,
+        content: &str,
+    ) -> Result<(), HostError> {
+        let held = if self.options.update_index && !self.options.dry_run {
+            self.index.borrow().content(path)
+        } else {
+            None
+        };
+        let Some(held) = held else {
+            return self.write_file(extension, path, content);
+        };
+        self.may_write(extension, content.len().saturating_sub(held.len()))?;
+        if self.write_if_unchanged(extension, path, &held, content)? {
+            return Ok(());
+        }
+        let there = self.vault.borrow_mut().read_text(path);
+        if self.tells_outside_changes() {
+            self.follow_outside_change(path, there.as_deref());
+        } else {
+            let mut index = self.index.borrow_mut();
+            match there {
+                Some(text) => index.update(path, &text),
+                None => index.remove(path),
+            }
+        }
+        Err(format!(
+            "stale: the page changed since it was read ({path})"
+        ))
     }
 
     fn tells_outside_changes(&self) -> bool {
@@ -487,9 +530,6 @@ impl NotebookHost {
         if self.options.dry_run {
             return self.write_file(extension, path, edited).map(|()| true);
         }
-        if let Some(may) = self.on_may_write.as_mut() {
-            may(extension, Some(edited.len().saturating_sub(content.len())))?;
-        }
         {
             let mut vault = self.vault.borrow_mut();
             match vault.write_text_if_unchanged(path, edited, content, ChangeSource::User) {
@@ -512,6 +552,7 @@ impl NotebookHost {
         content: &str,
         edited: &str,
     ) -> Result<(), HostError> {
+        self.may_write(extension, edited.len().saturating_sub(content.len()))?;
         if self.write_if_unchanged(extension, path, content, edited)? {
             Ok(())
         } else {
@@ -520,7 +561,17 @@ impl NotebookHost {
     }
 
     /// Adds `markdown` at the end of the page at `path`, whatever is written to it meanwhile.
-    fn append(&mut self, extension: &str, path: &str, markdown: &str) -> Result<(), HostError> {
+    /// `asked`: [`Self::on_may_write`] allowed it already.
+    fn append(
+        &mut self,
+        extension: &str,
+        path: &str,
+        markdown: &str,
+        asked: bool,
+    ) -> Result<(), HostError> {
+        if !asked {
+            self.may_write(extension, markdown.len())?;
+        }
         for _ in 0..MAX_APPEND_TRIES {
             let content = match self.current_text(path) {
                 Some(c) => c,
@@ -1049,9 +1100,7 @@ impl Host for NotebookHost {
             path = planned.path;
         }
         if path.is_empty() {
-            if let Some(may) = self.on_may_write.as_mut() {
-                may(extension, Some(content.len()))?;
-            }
+            self.may_write(extension, content.len())?;
             let created = create_page(
                 &mut self.vault.borrow_mut(),
                 page,
@@ -1080,7 +1129,7 @@ impl Host for NotebookHost {
             }
             path = created.path;
         }
-        self.write_file(extension, &path, content)
+        self.replace_page(extension, &path, content)
     }
 
     fn append_to_journal(
@@ -1112,9 +1161,22 @@ impl Host for NotebookHost {
             let content = content.unwrap_or_default();
             return self.write_file(extension, &path, &append_block(&content, markdown));
         }
-        // (No empty day is left behind by a line that may not be written.)
-        if let Some(may) = self.on_may_write.as_mut() {
-            may(extension, None)?;
+        // (Asked before the day's file is made, for what its template brings too: no empty day is
+        // left behind by a line that may not be written.)
+        let mut asked = false;
+        if self.on_may_write.is_some() {
+            let grown = {
+                let mut vault = self.vault.borrow_mut();
+                let path = journal_file_for(&mut vault, day);
+                (!path.is_empty() && !vault.exists(&path)).then(|| {
+                    let made = new_journal_text(&mut vault, day, &Now::floating(clock), locale);
+                    made.len() + markdown.len()
+                })
+            };
+            if let (Some(grown), Some(may)) = (grown, self.on_may_write.as_mut()) {
+                may(extension, grown)?;
+                asked = true;
+            }
         }
         let journal = ensure_journal(
             &mut self.vault.borrow_mut(),
@@ -1138,7 +1200,7 @@ impl Host for NotebookHost {
             self.writes += 1;
             self.wrote(extension, &journal.path, None, &text);
         }
-        self.append(extension, &journal.path, markdown)
+        self.append(extension, &journal.path, markdown, asked)
     }
 
     fn replace_block(
@@ -1170,7 +1232,7 @@ impl Host for NotebookHost {
         if path.is_empty() {
             return self.write(extension, page, &append_block("", markdown));
         }
-        self.append(extension, &path, markdown)
+        self.append(extension, &path, markdown, false)
     }
 
     fn insert_block(

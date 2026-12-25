@@ -1328,6 +1328,12 @@ impl AppShell {
         self.fs_tracker.drain_written_paths()
     }
 
+    /// Whether [`Self::drain_written_paths`] left paths out since the previous call of this: a
+    /// request wrote more files than it keeps.
+    pub fn take_written_paths_lost(&self) -> bool {
+        self.fs_tracker.take_paths_lost()
+    }
+
     /// Push or clear an external host extension overlay (for example declarative `brulion.app.*`
     /// contributions collected by the desktop Luau VM thread) and emit reactive events.
     pub fn set_host_extension_overlay(&mut self, overlay: Option<ExtensionAppOverlayDto>) {

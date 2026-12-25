@@ -611,9 +611,7 @@ Rules that keep data safe:
   a result of an older generation (another page loaded since) is ignored; a *Changed* result goes
   to `onFileChanged` (merge or conflict) as before and the merged text is sent again; a failure
   leaves the page dirty. The echo of the own write is recognised without reading the page
-  (`EditorHost::holdsText` → `Vault::holdsText`: the very string written, nothing seen since).
-  The shell's "save" hooks of extensions run before the write is started, as for the synchronous
-  save.
+  (`EditorHost::holdsText` → `Vault::holdsText`: the very string written, nothing seen since).  (The "save" hooks of extensions run after the write: docs/EXTENSIONS.md "Hooks".)
 
 ## Data safety
 

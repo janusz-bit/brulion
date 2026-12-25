@@ -109,6 +109,11 @@ static CALDAV_SYNC_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
 /// Monotonic counter for atomic `.stignore` writes.
 static STIGNORE_WRITE_SEQ: AtomicU64 = AtomicU64::new(0);
 
+/// Whether a GitHub or calendar sync writes into the notebook now.
+pub fn is_syncing() -> bool {
+    GITHUB_SYNC_IN_FLIGHT.load(Ordering::Acquire) || CALDAV_SYNC_IN_FLIGHT.load(Ordering::Acquire)
+}
+
 struct InFlightGuard(&'static AtomicBool);
 
 impl Drop for InFlightGuard {

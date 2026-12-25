@@ -134,6 +134,11 @@ pub(crate) struct News {
     pub named: BTreeMap<String, Origin>,
     /// … and all the others the VM finds, in the whole notebook.
     pub rest: Option<Origin>,
+    /// Changed notes that are told of once the burst is over: the reactions read them as they are
+    /// now, and hear nothing of them yet …
+    pub pending: Vec<String>,
+    /// … or all the notes are read again: many changed, or the notebook's settings did.
+    pub read_all: bool,
     /// The changes the VM found and nobody told of are another program's.
     pub untold: bool,
     /// The burst is over: the reactions hear of it.
@@ -165,6 +170,7 @@ struct FeedState {
     allowed: Option<bool>,
     named: BTreeMap<String, Origin>,
     rest: Option<Origin>,
+    read_all: bool,
     /// The first and the last change of the burst.
     burst: Option<(Instant, Instant)>,
     untold_since: Option<Instant>,
@@ -180,6 +186,8 @@ struct FeedState {
     /// An extension was switched or approved since the round that runs was asked for: it ends, and
     /// the next one asks again what may run.
     halted: bool,
+    /// How often extensions were switched or approved.
+    switches: u64,
     /// What the window was told of the view it shows: 0, that nobody wants it, or a number that
     /// asks for it (another one asks again).
     view_asked: u64,
@@ -215,9 +223,21 @@ impl FeedState {
             report: if same { report } else { VmReport::default() },
             views_asked: self.views_asked,
             locked: self.locked,
+            switches: self.switches,
+            // (Of the same notebook the VM still knows what happened in Restricted Mode.)
+            drop_waiting: self.drop_waiting || self.allowed == Some(false),
             ..Self::default()
         };
         self.ask_for_view();
+    }
+
+    /// `begins`: the round that begins tells the VM itself to drop what waits.
+    fn may_go_on(&self, notebook: &VmNotebook, begins: bool) -> bool {
+        self.allowed == Some(true)
+            && (begins || !self.drop_waiting)
+            && !self.locked
+            && !self.halted
+            && self.notebook.as_ref() == Some(notebook)
     }
 
     fn ask_for_view(&mut self) {
@@ -234,15 +254,17 @@ impl FeedState {
             return;
         }
         for path in paths {
+            // (As the vault names its files: composed letters, whatever the disk has.)
+            let path = vault_paths::normalize(path);
             if path == VAULT_CONFIG_PATH {
                 // (Which notes are daily notes, and more, is read again with the notebook.)
-                self.add_rest(origin);
-            } else if path.is_empty() || vault_paths::is_ignored(path) {
+                self.read_all = true;
+            } else if path.is_empty() || vault_paths::is_ignored(&path) {
                 continue;
-            } else if let Some(known) = self.named.get_mut(path) {
+            } else if let Some(known) = self.named.get_mut(&path) {
                 *known = stronger(*known, origin);
             } else if self.named.len() < MAX_NAMED {
-                self.named.insert(path.to_owned(), origin);
+                self.named.insert(path, origin);
             } else {
                 self.add_rest(origin);
             }
@@ -271,11 +293,12 @@ impl FeedState {
             return;
         }
         for path in paths {
-            if vault_paths::is_markdown(path)
-                && !vault_paths::is_ignored(path)
-                && !self.saved.iter().any(|known| known == path)
+            let path = vault_paths::normalize(path);
+            if vault_paths::is_markdown(&path)
+                && !vault_paths::is_ignored(&path)
+                && !self.saved.contains(&path)
             {
-                self.saved.push(path.to_owned());
+                self.saved.push(path);
             }
         }
     }
@@ -302,6 +325,7 @@ impl FeedState {
             self.drop_waiting = true;
             self.named.clear();
             self.rest = None;
+            self.read_all = false;
             self.burst = None;
             self.untold_since = None;
             self.saved.clear();
@@ -315,6 +339,7 @@ impl FeedState {
     /// loads now was not there when it was opened.
     fn extensions_changed(&mut self) {
         self.halted = true;
+        self.switches += 1;
         if !self.report.loaded {
             self.opening = false;
         }
@@ -374,7 +399,13 @@ impl FeedState {
             by(until((last + BURST_QUIET).min(first + BURST_LONGEST)));
         }
         if let Some(since) = self.untold_since {
-            by(until(since + UNTOLD_FOR));
+            // (While a burst goes on somebody may tell yet: `take` waits for its end.)
+            let burst = self
+                .burst
+                .map(|(first, last)| (last + BURST_QUIET).min(first + BURST_LONGEST));
+            by(until(burst.map_or(since + UNTOLD_FOR, |end| {
+                end.max(since + UNTOLD_FOR)
+            })));
         }
         if let Some((_, since)) = &self.next_route {
             by(until(*since + ROUTE_SETTLES));
@@ -410,6 +441,7 @@ impl FeedState {
             opened: self.opening && self.report.loaded,
             opened_ms: self.opened_ms,
             drop_waiting: self.drop_waiting,
+            read_all: std::mem::take(&mut self.read_all) || self.rest.is_some(),
             ..News::default()
         };
         if self.allowed == Some(true) {
@@ -427,6 +459,8 @@ impl FeedState {
                 news.named.retain(|_, origin| *origin != Origin::Other);
             }
             self.burst = None;
+        } else {
+            news.pending = self.named.keys().cloned().collect();
         }
         if untold {
             self.untold_since = None;
@@ -573,6 +607,8 @@ pub struct ReactionFeed {
     /// Whether anything listens: what the app's requests look at before anything else.
     listening: AtomicBool,
     links: OnceLock<Links>,
+    /// What the window was told last.
+    told_view: Mutex<u64>,
 }
 
 impl fmt::Debug for ReactionFeed {
@@ -595,13 +631,17 @@ impl ReactionFeed {
             change(&mut state);
             let listening = state.report.notebook.is_some() && !state.report.events.is_empty();
             self.listening.store(listening, Ordering::Release);
-            (state.view_asked != before).then_some(state.view_asked)
+            state.view_asked != before
         };
         self.wake.notify_all();
-        if let Some(asked) = asked
-            && let Some(links) = self.links.get()
-        {
-            (links.ask_for_view)(asked);
+        if asked && let Some(links) = self.links.get() {
+            // (Two threads may come here at once: whoever tells last tells what holds.)
+            let mut told = self.told_view.lock().unwrap_or_else(|e| e.into_inner());
+            let now = self.state().view_asked;
+            if *told != now {
+                *told = now;
+                (links.ask_for_view)(now);
+            }
         }
     }
 
@@ -683,12 +723,7 @@ impl ReactionFeed {
     /// Whether the round that runs in `notebook` may call one more reaction: what the app said
     /// when it began still holds.
     pub(crate) fn may_go_on(&self, notebook: &VmNotebook) -> bool {
-        let state = self.state();
-        state.allowed == Some(true)
-            && !state.drop_waiting
-            && !state.locked
-            && !state.halted
-            && state.notebook.as_ref() == Some(notebook)
+        self.state().may_go_on(notebook, false)
     }
 
     /// Whether anything listens.
@@ -718,15 +753,49 @@ impl ReactionFeed {
         }
     }
 
-    fn take(&self) -> News {
-        self.state().take(Moment::now())
+    /// The news of a round in `notebook`, taken by the VM's thread as it begins; `None`: no
+    /// reaction may run there (any more), and what happened stays here.
+    pub(crate) fn take_for(&self, notebook: &VmNotebook) -> Option<News> {
+        let mut state = self.state();
+        state
+            .may_go_on(notebook, true)
+            .then(|| state.take(Moment::now()))
+    }
+
+    /// The notes the app was told to have written since the news were taken: a scan of the whole
+    /// notebook may have come upon them, and they are not whose it was made for.
+    pub(crate) fn written_by_app(&self) -> Vec<String> {
+        let state = self.state();
+        let named = state.named.iter();
+        named
+            .filter(|(_, origin)| **origin == Origin::App)
+            .map(|(path, _)| path.clone())
+            .collect()
+    }
+
+    /// How often extensions were switched or approved: a call that waited is asked about again
+    /// ([`Self::may_use_answer`]).
+    pub(crate) fn switches(&self) -> u64 {
+        self.state().switches
+    }
+
+    /// Whether a reaction in `notebook` may go on with an answer of the model that was brought
+    /// after `switches` were looked at.
+    pub(crate) fn may_use_answer(&self, notebook: &VmNotebook, switches: u64) -> bool {
+        let state = self.state();
+        state.switches == switches
+            && state.allowed == Some(true)
+            && !state.drop_waiting
+            && !state.locked
+            && state.notebook.as_ref() == Some(notebook)
     }
 
     /// The news of a round that begins now, as [`round`] takes them.
     #[cfg(test)]
     pub(crate) fn next_news(&self) -> News {
-        self.state().halted = false;
-        self.take()
+        let mut state = self.state();
+        state.halted = false;
+        state.take(Moment::now())
     }
 
     /// What was told until now, as though the burst were over.
@@ -828,7 +897,7 @@ fn round<R: Runtime>(
     };
     let vm = app.state::<ExtensionsVmRuntime>();
     vm.set_ai_model(ai_model_info(app, &ai_config));
-    match vm.react_blocking(&notebook, switches, feed.take()) {
+    match vm.react_blocking(&notebook, switches) {
         Ok(done) => deliver(app, &notebook, done),
         Err(e) => {
             log::error!("the extensions' reactions did not run: {e}");
@@ -1097,7 +1166,11 @@ mod tests {
         feed.wait(600);
         let news = feed.round();
         assert!(news.named.is_empty());
-        assert_eq!(news.rest, Some(Origin::App));
+        assert!(news.read_all);
+        assert_eq!(
+            news.rest, None,
+            "whose the notes are that changed meanwhile it does not say"
+        );
     }
 
     #[test]
@@ -1310,6 +1383,7 @@ mod tests {
             let news = feed.round();
             assert_eq!(news.saved, ["Żółw.md"]);
             assert!(!news.settled, "after {half_seconds} half seconds");
+            assert_eq!(news.pending, ["Żółw.md"], "it is read, and told of later");
             // (The VM read the page for its `"save"`, and nobody has named the change yet.)
             feed.report(VmReport {
                 untold: true,
@@ -1321,6 +1395,79 @@ mod tests {
         assert!(news.settled);
         assert_eq!(named(&news), [("Żółw.md", Origin::App)]);
         assert_eq!(news.rest, None, "the notebook is not read again");
+    }
+
+    #[test]
+    fn no_round_after_the_other_while_a_long_burst_brings_what_nobody_named() {
+        let mut feed = Feed::listens(&["change"]);
+        let untold = VmReport {
+            untold: true,
+            ..listening(&["change"])
+        };
+        let mut rounds = 0;
+        // Twenty seconds of a sync by another program, a file every 0.3 s.
+        for n in 0..67 {
+            feed.changed(&[format!("Zdjęcia/{n}.md").as_str()], Origin::Other);
+            feed.report(untold.clone());
+            for _ in 0..3 {
+                feed.wait(100);
+                if feed.due() == Some(0) {
+                    feed.round();
+                    rounds += 1;
+                    feed.report(untold.clone());
+                    assert_ne!(feed.due(), Some(0), "at once again, after {n}");
+                }
+            }
+        }
+        assert!((3..=5).contains(&rounds), "{rounds}");
+    }
+
+    #[test]
+    fn a_notebook_opened_again_in_restricted_mode_still_forgets_what_happened_in_it() {
+        let mut feed = Feed::listens(&["change"]);
+        feed.state.restricted(true, feed.at);
+        feed.state.opened(Some(notebook("Żółw")), feed.at);
+        feed.report(VmReport {
+            untold: true,
+            ..listening(&["change"])
+        });
+        feed.state.restricted(false, feed.at);
+        assert!(feed.round().drop_waiting);
+    }
+
+    #[test]
+    fn an_answer_is_used_only_as_long_as_what_the_app_said_holds() {
+        let here = notebook("Żółw");
+        let feed = ReactionFeed::default();
+        feed.notebook_opened(Some(here.clone()));
+        feed.window(false, None);
+        let switches = feed.switches();
+        assert!(feed.may_use_answer(&here, switches));
+        assert!(!feed.may_use_answer(&notebook("Inny"), switches));
+        feed.locked(true);
+        assert!(!feed.may_use_answer(&here, switches), "locked");
+        assert_eq!(feed.take_for(&here), None, "nor does a round begin");
+        feed.locked(false);
+        assert!(feed.may_use_answer(&here, switches));
+        feed.extensions_changed();
+        assert!(!feed.may_use_answer(&here, switches), "switched");
+        // (A round that begins afterwards has asked again which are on.)
+        feed.next_news();
+        assert!(!feed.may_use_answer(&here, switches));
+        assert!(feed.may_use_answer(&here, feed.switches()));
+        assert!(feed.take_for(&here).is_some());
+    }
+
+    #[test]
+    fn a_name_in_decomposed_letters_is_the_vaults() {
+        let mut feed = Feed::listens(&["change", "save"]);
+        let decomposed = "Z\u{307}o\u{301}łw.md";
+        feed.changed(&[decomposed], Origin::Other);
+        feed.state.saved([decomposed].into_iter());
+        feed.wait(600);
+        let news = feed.round();
+        assert_eq!(named(&news), [("Żółw.md", Origin::Other)]);
+        assert_eq!(news.saved, ["Żółw.md"]);
     }
 
     #[test]
@@ -1557,6 +1704,18 @@ mod tests {
             .on_watcher_events(&shell.root, &[event], false);
         assert!(!shown(&mut shell), "an echo refreshes nothing");
         assert_eq!(named(&shell.feed.told()), [("Żółw.md", Origin::Other)]);
+    }
+
+    #[test]
+    fn a_lock_is_told_at_once_and_an_unlock_too() {
+        let mut shell = Shell::new(&["change"]);
+        let here = VmNotebook::of_backend(&shell.backend).expect("a notebook");
+        shell.rpc("lock.configure", json!({ "newPassphrase": "4829" }));
+        assert!(shell.feed.may_go_on(&here));
+        shell.rpc("lock.lock", json!({}));
+        assert!(!shell.feed.may_go_on(&here));
+        shell.rpc("lock.unlock", json!({ "passphrase": "4829" }));
+        assert!(shell.feed.may_go_on(&here));
     }
 
     #[test]

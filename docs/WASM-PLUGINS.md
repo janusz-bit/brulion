@@ -488,7 +488,8 @@ register, in every interface language.
 ### Reactions (`hooks`)
 
 `"hooks": ["task", "save"]` in the manifest names the events the plugin reacts to — those of
-`brulion.on` in [docs/EXTENSIONS.md](EXTENSIONS.md) "Hooks", with the same rules, fields and limits.
+`brulion.on` in [docs/EXTENSIONS.md](EXTENSIONS.md) "Hooks", with the same rules, fields and limits (a call's time is bounded by instructions, below, not by
+seconds).
 Each is a call with `kind = "hook"`, the event as `name` and its fields as `params`:
 
 ```rust

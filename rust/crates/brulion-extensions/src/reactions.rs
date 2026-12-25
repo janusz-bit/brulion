@@ -25,6 +25,7 @@
 //! [`Reactions::MAX_WAITING`] each of `"task"`, `"journal"`, `"save"` and `"timer"`.
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use brulion_index::{ReplacedNote, SharedPath, VaultIndex};
@@ -65,8 +66,8 @@ impl Hook {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Turn {
     pub hook: Hook,
-    /// Its one argument.
-    pub event: VariantMap,
+    /// Its one argument (one for all the hooks of an extension: a long list of pages is kept once).
+    pub event: Arc<VariantMap>,
     /// How deep in a chain of extensions answering each other the call is: what it writes is one
     /// deeper (`events`).
     pub depth: i64,
@@ -352,6 +353,15 @@ impl Reactions {
         }
     }
 
+    /// Takes over what `earlier` knows of the notes: the same notebook's extensions were loaded anew
+    /// (another interface language). Its calls that wait are of functions that are gone.
+    pub fn carry_on(&mut self, earlier: Reactions) {
+        self.found = earlier.found;
+        self.batch = earlier.batch;
+        self.returns = earlier.returns;
+        self.left_out = earlier.left_out;
+    }
+
     /// Forgets the changes and the calls that wait: nothing of them is to run.
     pub fn drop_waiting(&mut self) {
         self.found.clear();
@@ -426,25 +436,28 @@ impl Reactions {
     pub fn flush(&mut self) {
         let burst = std::mem::take(&mut self.batch);
         let mut journals_left_out = 0;
+        let mut changes: HashMap<String, Arc<VariantMap>> = HashMap::new();
         for hook in self.hooks.clone() {
             let extension = hook.extension.as_str();
             let events = match hook.event.as_str() {
                 "change" => {
-                    let event = burst.change_event(extension);
+                    let event = changes
+                        .entry(extension.to_owned())
+                        .or_insert_with(|| Arc::new(burst.change_event(extension)));
                     if event.is_empty() {
                         Vec::new()
                     } else {
-                        vec![event]
+                        vec![Arc::clone(event)]
                     }
                 }
-                "task" => burst.task_events(extension),
+                "task" => shared(burst.task_events(extension)),
                 "journal" => {
                     let mut made = burst.journal_events(extension);
                     made.sort_by_key(|e| e.get("date").map(Variant::to_qstring));
                     // (Of the days of years, the newest.)
                     let over = made.len().saturating_sub(Self::MAX_WAITING);
                     journals_left_out = journals_left_out.max(over);
-                    made.split_off(over)
+                    shared(made.split_off(over))
                 }
                 _ => Vec::new(),
             };
@@ -464,11 +477,12 @@ impl Reactions {
     /// Something else happened (`"save"`, `"open"`, `"day"`, `"timer"`, `"route"`): every hook of
     /// `event` hears of it, or those of the extension `only`.
     pub fn raise(&mut self, event: &str, arg: &VariantMap, only: Option<&str>) {
+        let arg = Arc::new(arg.clone());
         for hook in self.hooks.clone() {
             if hook.event == event && only.is_none_or(|id| id == hook.extension) {
                 self.push(Turn {
                     hook,
-                    event: arg.clone(),
+                    event: Arc::clone(&arg),
                     depth: 0,
                 });
             }
@@ -480,17 +494,17 @@ impl Reactions {
         let mut waiting = self.turns.iter_mut().filter(|t| t.hook == turn.hook);
         let joined = match event {
             "change" => waiting.next().map(|there| {
-                join_change(&mut there.event, &turn.event);
+                join_change(Arc::make_mut(&mut there.event), &turn.event);
                 there.depth = there.depth.max(turn.depth);
             }),
             "open" | "day" => waiting
                 .next()
                 .map(|there| there.event.clone_from(&turn.event)),
             "route" => waiting.next().map(|there| {
-                let from = there.event.remove("previous");
+                let from = there.event.get("previous").cloned();
                 there.event.clone_from(&turn.event);
                 if let Some(from) = from {
-                    there.event.insert("previous".into(), from);
+                    Arc::make_mut(&mut there.event).insert("previous".into(), from);
                 }
             }),
             "save" => waiting
@@ -543,6 +557,10 @@ impl Reactions {
     pub fn take_left_out(&mut self) -> LeftOut {
         std::mem::take(&mut self.left_out)
     }
+}
+
+fn shared(events: Vec<VariantMap>) -> Vec<Arc<VariantMap>> {
+    events.into_iter().map(Arc::new).collect()
 }
 
 fn differs(before: &Option<ReplacedNote>, after: &Option<ReplacedNote>) -> bool {

@@ -40,7 +40,7 @@ use crate::host::{Variant, VariantMap, vmap, vtext};
 /// Where a change comes from (an event's `source`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Origin {
-    /// This device's app: the editor, a capture, a journal opened for the first time.
+    /// This device's app: the editor, a capture, the first line written into a day.
     #[default]
     App,
     /// An extension on this device ([`NoteChange::by`] says which).
@@ -264,13 +264,15 @@ impl ChangeBatch {
             Vec::<String>::new(),
             Vec::<String>::new(),
         );
+        let (mut known_paths, mut known_pages) = (HashSet::new(), HashSet::new());
         for c in &self.changes {
             if !extension.is_empty() && c.by == extension {
                 continue; // its own write: no echo
             }
-            if !paths.contains(&c.path) {
+            // (Sets: a sync may bring tens of thousands of them.)
+            if known_paths.insert(c.path.as_str()) {
                 paths.push(c.path.clone());
-                if !pages.contains(&c.page) {
+                if known_pages.insert(c.page.as_str()) {
                     pages.push(c.page.clone());
                 }
             }

@@ -90,7 +90,7 @@ notes, `ai` to ask a model ("Extensions in the notebook" below).
   `brulion.form`, `brulion.ai` are errors while loading).
 * **Calls.** Afterwards Brulion calls what was registered: a command when it is chosen, a view's
   function whenever the view is drawn, an action when its control is tapped, a hook when its
-  event happens. Every call has its own time limit (2 s, not counting the time it waits for an
+  event happens. Every call has its own time limit (5 s in the app, 2 s in the console, not counting the time it waits for an
   answer) and ends with a value or an error ("Errors" below).
 * **State.** The script's variables stay in memory between calls — until its code is loaded again
   (the page changed, the extension was switched off and on, "Reload extensions", another
@@ -339,7 +339,7 @@ line stays byte for byte, the index, the views and a sync follow.
 
 | Function | Does |
 |---|---|
-| `brulion.write(name, content)` | replaces the page's whole text, or creates the page where new pages go (`"Meetings/Budget"` makes the folder). Returns `true`. Read first what you do not want to lose |
+| `brulion.write(name, content)` | replaces the page's whole text, or creates the page where new pages go (`"Meetings/Budget"` makes the folder). Returns `true`. Read first what you do not want to lose. When somebody else — the user, a sync — wrote the page after the extension's call began, nothing is written: an error with `stale:` in it; read the page again |
 | `brulion.appendToJournal(date, markdown)` | adds `markdown` as written — start an item with `- ` — at the end of that day's note. A missing note is created from the journal template; a template's empty last bullet is filled instead of left above |
 | `brulion.appendToPage(name, markdown)` | the same at the end of any page — `markdown` its last block, an empty last bullet filled —, without reading and writing the whole page; a page that does not exist is made where new pages go |
 | `brulion.replaceBlock(ref, text, task?)` | gives the block's first line the new `text` (one line): its indentation and list marker stay, and so do the Obsidian Tasks dates (`✅ ❌ ➕ 📅 ⏳ 🛫`, a date's time too) wherever they stand — before a tag as well, not in code — and the block id at its end, unless `text` brings its own: they go after the new text, in their order. `task` — one character, as a block's `task` — sets the checkbox as the editor does (`"x"` adds `✅` with today's date; a plain line becomes a task). Returns the block's new `ref` |
@@ -1044,13 +1044,13 @@ end, { description = "Open tasks due by the note's day" })
 | `brulion.on("journal", fn)` | a daily note was made: its file came into the notebook — by this device (the first line written into a day, a capture, an extension) or by a sync. A day only opened has no file yet and is none | `{ date, page, path, source, by }` |
 | `brulion.on("open", fn)` | the notebook was opened: once, after every extension that runs there loaded (not for one approved later) | `{ date }` |
 | `brulion.on("day", fn)` | a new day began while the app runs (midnight passed, the device woke up on a later day) | `{ date, previous }` |
-| `brulion.on("timer", fn)` | the extension's own timer ended ("Timers"); only its own hooks hear it — one that ended while the app was closed when the notebook opens next (`late`) | `{ label, seconds, late }` |
+| `brulion.on("timer", fn)` | the extension's own timer ended ("Timers"); only its own hooks hear it — one that ended while the app was closed, at most a day ago, when the notebook opens next (`late`) | `{ label, seconds, late }` |
 | `brulion.on("route", fn)` | the main view shows something else — a page, a day, the calendar, a view of an extension — once it settled (150 ms; a burst is one event) | `{ view, page?, path?, date?, previous, extension?, name? }`: the view's name (below), the page or file on screen, the calendar's day, the view before; an extension's view by its `extension` and `name` |
 
 The names of the views: `page`, `journals`, `calendar`, `tasks`, `search`, `tags`, `graph`,
 `allPages`, `attachments`, `canvas`, `bases`, `pdf`, `webViewer`, `flashcards`, `habits`, `gym`,
-`chat`, `code`, `extensions`, `extension` and `settings`. An event of another name is an error when
-the extension loads.
+`chat`, `code`, `extensions`, `extension` and `settings`. `brulion.on` with an event that is not in
+the table is an error when the extension loads.
 
 **Who hears what.** A hook never hears what its own extension wrote — no echoes, no loop of one
 extension —, and every other change it hears: one extension's tick in its view reaches the page
@@ -1076,8 +1076,9 @@ it did, stays yours: every hook hears of it, the writer's too.
 **When none runs.** Not while the app is locked: what happened meanwhile is told once it is
 unlocked. Not in **Restricted mode** (the Extensions page; on in a new installation), and what
 happened in it — the end of a timer too — is not told later; when it is switched on, the hook that
-runs right then still comes to its end, and no other starts. Not for an extension that is off, or
-whose code changed since it was approved on this device. A hook that waits for the model
+runs right then still comes to its end, and no other starts. Not for an extension that is off, or whose code changed since it
+was approved on this device (code loaded with `brulion-cli app load`, "Live code", is approved by
+whoever loads it). A hook that waits for the model
 (`brulion.ai`) when one of these comes ends there. Encrypted notes (`.mdenc`) are no change, no task and no save; `"route"` names one by its
 file, never by anything in it. `"route"` follows the main window; a note in a window of its own is
 none.
@@ -1085,7 +1086,7 @@ none.
 **Nobody waits for a hook.** Hooks run on the extensions' own thread, after the change is saved and on
 screen, one after another within the engine's limits of time and memory ("Limits"). One that waits
 for the model (`brulion.ai`) lets the others go on; the next calls of the same extension wait their
-turn. A notebook in which nothing calls `brulion.on` keeps no record of what changed and has no thread for it.
+turn. A notebook in which nothing calls `brulion.on` keeps no record of what changed and starts no thread for it.
 
 **Where they run.** In the desktop and the Android app, for Luau and for WASM plugins (the
 manifest's `hooks`, docs/WASM-PLUGINS.md), while the app runs. **The browser edition runs no
@@ -1093,13 +1094,16 @@ hooks**, not those of WASM plugins either. `brulion-cli extension run --hook` ru
 
 **What a reaction may write.** The hooks of one extension make at most 5 000 writes and add at most
 4 MB to the notebook in an hour; the write after that is an error (`too much: …`), which counts as
-a failure of the hook. A command and an action, which the user starts, have no such limit. A hook
-runs for at most 5 s ("Sandbox and limits"), and while it runs the other calls of extensions wait
+a failure of the hook. What a day's template brings counts too. They ask the model (`brulion.ai`) at most 200 times and show at most 10 messages (`brulion.notify` and `brulion.app.toast` together) in an hour; a message says which extension it is from. A command and an action, which the user starts, have only the limit of notifications. A hook
+runs for at most 5 s, a WASM plugin's for 500 million instructions ("Sandbox and limits"), and while it runs the other calls of extensions wait
 for it: do little in each.
 
 **Another notebook, a switch, a lock.** A hook that runs when the app is locked, Restricted mode is
-switched on, an extension is switched off or another notebook is opened finishes its call — in the
-notebook it was called for — and no other hook is called after it.
+switched on, an extension is switched off or another notebook is opened finishes its call, in the
+notebook it was called for, and no other hook starts before the app was asked again what may run:
+after a lock the rest runs once it is unlocked, after a switch those of the extensions still on, after
+Restricted mode or in another notebook none of them. Another interface language loads
+every extension anew: the calls that waited are gone, the changes nobody was told of yet are not.
 
 **Twice in a synced notebook.** A sync brings what another device's extensions wrote, and its
 hooks ran there: `"change"`, `"task"` and `"journal"` say `source = "sync"` then (`sources`
@@ -1115,7 +1119,7 @@ A hook may write, may ask a model and may notify (`brulion.notify`: at most 10 a
 extension, which keeps a `"save"` hook from flooding the user), but never asks a question
 (`brulion.ask` there is an error); what it returns is written to the console; and one that fails three
 times in a row is taken off until its extension loads again (Emacs does the same to a failing
-`post-command-hook` function), its errors and that in the console and the event log. At most 256
+`post-command-hook` function), its errors and that in the console (the event log has no text of an error, which may quote a note). At most 256
 hooks in all. A view is not drawn again after a hook: keep what a view shows in the notebook, not in
 variables a hook fills.
 
@@ -1141,7 +1145,7 @@ end)
 
 ```luau
 -- Every task done on this device gets a line in the day's journal; a new daily note a line to
--- start from; and the first opening of a day says so in the console.
+-- start from; and every opening of the notebook and every new day say so in the console.
 local here = { app = true, extension = true }     -- "sync" and "other" may be another device
 
 brulion.on("task", function(e)
@@ -1351,7 +1355,7 @@ extension, a new one replaces it; any number of extensions may time something at
 countdown shows in a banner under the top bar in every view (the gym's rest in the Gym view's own
 banner instead), with × to stop it; `brulion.stopTimer()` stops it from the code. When it ends: a
 notification "`label` is over" with `message` (without one: "The timer of … has ended"), the
-message as a toast, and the extension's `brulion.on("timer", fn)` hooks with `{ label, seconds }` — to
+message as a toast, and the extension's `brulion.on("timer", fn)` hooks with `{ label, seconds, late }` — to
 write the session into the journal, to start the next one. `brulion.timer(seconds, label)` is the short
 form. A label is cut to 100 characters, a message to 300, both one line.
 
@@ -2894,9 +2898,9 @@ In the current desktop app (`src-tauri/src/extensions_vm.rs` + `web/src/`), the 
 
 | Area | Missing or partial items | Closing `TODO.md` item |
 |---|---|---|
-| **Reactions (`brulion.on`)** | `brulion.on` registers and counts handlers, but `run_hook` has no caller in `src-tauri`, `src-wasm`, or `brulion-app-shell`. Events never fire: `"save"`, `"change"`, `"task"`, `"journal"`, `"open"`, `"day"`, `"timer"`, `"route"`. | ``P2: extensions — reactions (`brulion.on`) never run`` |
+| **A new day (`brulion.on("day")`)** | It runs, and is tested in Rust alone (`src-tauri/src/{reactions,extensions_vm}.rs`): no desktop test makes midnight pass. The browser edition runs no reactions at all, by design ("Hooks"). | untracked |
 | **`brulion.app` operations** | `state` returns constant placeholders (`view = "extensions"`, `dark = false`, `width = 0`, `height = 0`, `narrow = false`, `sidePanel = false`, `route = {}`); `commands` is always empty; `settings` and `get` only know notebook settings from `.brulion/config.json` (not device settings like `theme`); `set`, `navigate`, `back`, and `run` append to unread `app_calls` and return `null`; `open` only attaches a toast button when `res.toast` is also non-empty; `toast` only shows the first notice with neutral tone and no button when the command returned no message. | ``P2: `brulion.app` — `set`, `navigate`, `run` and `back` do nothing and report no error, and the state is made up`` |
-| **Timers & notifications** | `brulion.timer` sets `last_timer` and `CallCapture::reset_call` never clears it (`src-tauri/src/extensions_vm.rs:1550`), so the VM keeps one timer across all extensions and hands its full duration to every later view until `brulion.stopTimer` runs (no global countdown banner, no end notification, no restart persistence). `brulion.ui.timer` renders only inside the Extensions preview. `brulion.notify` reports `true` without showing a system notification, formats `"{title}: {text}"` (`:2413`) into the fallback toast when the command returned no message, and ignores page link, rate limit, and the off switch. | ``P2: extensions — a timer shows no countdown and never ends, `brulion.notify` answers `true` and shows nothing`` |
+| **Timers & notifications** | `brulion.timer` shows no countdown banner and no notification at its end: the end reaches only the extension's own `"timer"` hooks, and only the timer of an extension that has one is kept over a restart. `CallCapture::reset_call` never clears `last_timer` (`src-tauri/src/extensions_vm.rs`), so the VM hands one timer with its full duration to every later view of all extensions until `brulion.stopTimer` runs. `brulion.ui.timer` renders only inside the Extensions preview. `brulion.notify` answers `true` without a notification of the system: a reaction's is a message in the app, a command's (`"{title}: {text}"`) only when the command returned no text; the page link and the off switch are ignored. | ``P2: extensions — a timer shows no countdown and never ends, `brulion.notify` answers `true` and shows nothing`` |
 | **UI slots, `run`, context, icons & shortcuts** | Six slots are accepted by the engine but not rendered in `web/src/`: `toolbar`, `slash`, `tabMenu`, `folderMenu`, `bottomNav`, `share`. `statusbar`, `sidebar`, `pageMenu`, and `blockMenu` are verified rendered in desktop E2E; `keyboardToolbar` renders on phone width in `web/src/shell/MobileKeyboardBar.tsx` without a running-app test yet. The side rail (`railSlotIcon`, `web/src/shell/ShellContributionItems.tsx:53`) accepts every icon in `BRULION_ICONS`; `slotIcon` for the other slots maps only 4 icon names (`dumbbell`, `flame`, `layers`, `sparkles`). An item with `run = "go.tasks"` does not run the palette command and returns `ok: false` (“cannot be run here.”, `rust/crates/brulion-app-shell/src/shell.rs:8379`). Every command receives only `ctx.page`, always-empty `ctx.selection`, and `ctx.args` (`src-tauri/src/extensions_vm.rs:3754`) — `block`, `folder`, `path`, and `shared` are missing for all commands. `brulion.command` also ignores its `key` shortcut option. | `P2: extensions' items of the UI — six of the eleven places show nothing, a command does not learn what it was used on, and shortcuts are ignored` |
 | **Macros, template variables, view blocks & panels** | `brulion.macro` chips show the extension/macro names without calling `expandMacro`; `brulion.variable` stays unexpanded in `expand_template_text`; fenced ```` ```view ```` blocks with `extension/view` are treated as Obsidian bases; `brulion.view` `panel` views are not shown in the side panel. | `P2: extensions inside a note — a macro shows its name instead of its value, a view block never finishes, panels and template variables do nothing` |
 | **Input rules, tag styles & view replacement** | `brulion.app.inputRule` rules are collected but `evaluate_input_rule` runs only `default_input_rules()`; `brulion.app.tagStyle` is collected but unused in `web/src/`; `brulion.app.replaceView("journals", ...)` does not match `DestinationKind::Journal` (`"journal"`); replacement `params` are dropped from `ExtensionViewReplacementDto`. | `P2: extensions — input rules and tag styles are collected and never used, the journal cannot be replaced, a replaced view loses its parameters` |

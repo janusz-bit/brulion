@@ -381,27 +381,77 @@ fn a_tick_an_extension_first_sees_when_it_writes_the_note_is_the_users() {
 }
 
 #[test]
-fn a_tick_an_extension_writes_over_is_told_and_so_is_who_took_it_back() {
+fn a_page_changed_since_it_was_read_is_not_written_over() {
     let mut app = App::open(&[("Lista.md", "- [ ] kupić żółwia\n")]);
     app.load("pisarz", WRITER);
     app.load("sluchacz", LISTENER);
     app.typed("Lista.md", "- [x] kupić żółwia\n");
-    app.command("pisarz", "zapisz");
+    let refused = app.nb.command("pisarz", "zapisz", &VariantMap::new());
+    assert!(refused.error.contains("stale:"), "{}", refused.error);
+    assert_eq!(app.nb.on_disk("Lista.md"), "- [x] kupić żółwia\n");
+    app.settle(1);
     app.tell(&[("Lista.md", Origin::App)], None);
     app.run();
-    assert_eq!(
-        heard_task(&app, "pisarz"),
-        ("x".into(), "app".into(), String::new())
+    let users = ("x".to_owned(), "app".to_owned(), String::new());
+    assert_eq!(heard_task(&app, "pisarz"), users);
+
+    // The page is known as it is by then: written now, it is the extension's change.
+    app.command("pisarz", "zapisz");
+    app.run();
+    assert_eq!(app.nb.on_disk("Lista.md"), "- [ ] kupić żółwia\n");
+    let told = app.ran("sluchacz", "task");
+    assert_eq!(told.len(), 2);
+    assert_eq!(text(&told[1].event, "source"), "extension");
+}
+
+#[test]
+fn a_day_is_not_made_for_a_line_that_may_not_be_written_and_its_template_counts() {
+    let mut app = App::open(&[]);
+    app.load("pisarz", "brulion.command('nic', function() end)");
+    let asked = Rc::new(RefCell::new(Vec::new()));
+    let seen = Rc::clone(&asked);
+    app.nb.host.borrow_mut().on_may_write = Some(Box::new(move |_, grown| {
+        seen.borrow_mut().push(grown);
+        if grown > 100 {
+            Err("too much".into())
+        } else {
+            Ok(())
+        }
+    }));
+    let long = "brulion.appendToJournal('2026-11-14', string.rep('ż', 100))";
+    let refused = app.nb.engine.evaluate("pisarz", long, "test");
+    assert!(refused.error.contains("too much"), "{}", refused.error);
+    assert!(!app.nb.vault.borrow_mut().exists("journals/2026-11-14.md"));
+    let short = "brulion.appendToJournal('2026-11-14', '- żółw')";
+    assert!(app.nb.engine.evaluate("pisarz", short, "test").ok());
+    assert_eq!(asked.borrow().len(), 2, "each line is asked about once");
+}
+
+#[test]
+fn a_burst_of_twenty_thousand_pages_is_one_event_made_quickly() {
+    let mut app = App::open(&[]);
+    app.load(
+        "sluchacz",
+        "brulion.on('change', function(e) end) brulion.on('change', function(e) end)",
     );
-    let told: Vec<(String, String)> = app
-        .ran("sluchacz", "task")
-        .iter()
-        .map(|t| (text(&t.event, "task"), text(&t.event, "source")))
-        .collect();
-    assert_eq!(
-        told,
-        [(" ".into(), "extension".into()), ("x".into(), "app".into())]
+    for n in 0..20_000 {
+        app.nb
+            .index
+            .borrow_mut()
+            .update(&format!("Żółwie/{n}.md"), "- gęś\n");
+    }
+    app.tell(&[], Some(Origin::Sync));
+    let started = std::time::Instant::now();
+    app.reactions.flush();
+    assert!(
+        started.elapsed().as_millis() < 1_500,
+        "{:?}",
+        started.elapsed()
     );
+    let first = app.reactions.next(|_| false).expect("a call");
+    let second = app.reactions.next(|_| false).expect("a call");
+    assert_eq!(strings(&first.event, "paths").len(), 20_000);
+    assert!(Arc::ptr_eq(&first.event, &second.event), "kept once");
 }
 
 #[test]
@@ -660,7 +710,7 @@ end
     assert_eq!(app.ran("sluchacz", "open").len(), 1);
     let routes = app.ran("sluchacz", "route");
     assert_eq!(routes.len(), 1);
-    assert_eq!(routes[0].event, route("tasks", "page"));
+    assert_eq!(*routes[0].event, route("tasks", "page"));
     assert!(app.ran("sluchacz", "timer").is_empty(), "another's timer");
     assert_eq!(app.ran("inny", "timer").len(), 1);
 }

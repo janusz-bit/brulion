@@ -1150,6 +1150,7 @@ impl AppBackend {
         // Clear any stray non-RPC TrackingFs paths before dispatch so only writes performed by
         // this RPC receive a fresh own-write echo timestamp.
         let _ = self.shell.drain_written_paths();
+        let _ = self.shell.take_written_paths_lost();
         let mut result = self.shell.handle_rpc(method, params);
         let mut events = self.drain_events();
         let mut watcher = WatcherTransition::default();
@@ -1253,7 +1254,7 @@ impl AppBackend {
             return;
         }
         // (A sync writes into the notebook as any other program does.)
-        let origin = if crate::sync::is_syncing() {
+        let origin = if crate::sync::is_syncing() || crate::integrations::is_syncing() {
             Origin::Sync
         } else {
             Origin::Other
@@ -1662,6 +1663,9 @@ impl AppBackend {
             }
             let paths = || written.iter().map(String::as_str);
             self.reactions.changed(paths(), Origin::App);
+            if self.shell.take_written_paths_lost() {
+                self.reactions.changed_somewhere(Origin::App);
+            }
             if EDITOR_SAVES.contains(&method) {
                 self.reactions.saved(paths());
             }
