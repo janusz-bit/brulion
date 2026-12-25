@@ -7,14 +7,15 @@ use std::sync::Arc;
 
 use brulion_app_shell::{
     AccentName, AttachmentKind, AttachmentsListResult, BackupsCreateResult, BackupsListResult,
-    BootstrapResult, CanvasDocument, CleanupScanResult, CleanupTrashResult, CommentListResult,
-    ConflictsListResult, ConflictsResolveResult, DatesParseResult, DrawingImportExcalidrawResult,
-    DrawingListResult, DrawingSaveResult, DrawingSceneDto, EditorStateResult,
-    EncryptionDecryptInlineResult, EncryptionEncryptInlineResult, EncryptionLockNoteResult,
-    EncryptionNoteTransformResult, EncryptionStatusResult, EncryptionUnlockNoteResult,
-    ExtensionsListResult, FlashcardReviewResult, FlashcardsDueResult, GraphDataResult,
-    HabitsSummaryResult, HabitsToggleResult, HistoryListResult, HistoryReadResult, IoFormatsResult,
-    JournalListResult, LockLockResult, LockStatus, LockUnlockResult, NoteMode, NotificationKind,
+    BootstrapResult, CanvasDocument, CanvasFileChange, CanvasSaveResult, CleanupScanResult,
+    CleanupTrashResult, CommentListResult, ConflictsListResult, ConflictsResolveResult,
+    DatesParseResult, DrawingImportExcalidrawResult, DrawingListResult, DrawingSaveResult,
+    DrawingSceneDto, EditorStateResult, EncryptionDecryptInlineResult,
+    EncryptionEncryptInlineResult, EncryptionLockNoteResult, EncryptionNoteTransformResult,
+    EncryptionStatusResult, EncryptionUnlockNoteResult, ExtensionsListResult,
+    FlashcardReviewResult, FlashcardsDueResult, GraphDataResult, HabitsSummaryResult,
+    HabitsToggleResult, HistoryListResult, HistoryReadResult, IoFormatsResult, JournalListResult,
+    LockLockResult, LockStatus, LockUnlockResult, NoteMode, NotificationKind,
     NotificationsListResult, NotificationsMarkAllReadResult, OutlineStyle, PageDetail,
     PageQrResult, PageRichBlocksResult, PeriodicListResult, PeriodicOpenResult, PlatformKind,
     RPC_METHODS, ReplaceApplyResult, ReplacePreviewResult, SearchQueryResult, ShellEvent,
@@ -756,7 +757,10 @@ fn m3_m4_rpc_methods_work_end_to_end_and_catalog_names_each_method_once() {
     );
 
     // 5–6. canvas.save + canvas.read
-    let saved_canvas: CanvasDocument = rpc(
+    let CanvasSaveResult {
+        canvas: saved_canvas,
+        change,
+    } = rpc(
         &mut shell,
         "canvas.save",
         json!({
@@ -794,6 +798,7 @@ fn m3_m4_rpc_methods_work_end_to_end_and_catalog_names_each_method_once() {
             }
         }),
     );
+    assert_eq!(change, CanvasFileChange::Created);
     assert_eq!(saved_canvas.id, "mapa-wasm");
     assert_eq!(saved_canvas.title, "Mapa WASM");
     assert_eq!(saved_canvas.nodes.len(), 2);
@@ -813,6 +818,14 @@ fn m3_m4_rpc_methods_work_end_to_end_and_catalog_names_each_method_once() {
     );
     assert_eq!(loaded_canvas.edges.len(), 1);
     assert_eq!(loaded_canvas.edges[0].label.as_deref(), Some("łączy"));
+
+    let again: CanvasSaveResult = rpc(
+        &mut shell,
+        "canvas.save",
+        json!({ "canvas": loaded_canvas, "base": loaded_canvas }),
+    );
+    assert_eq!(again.change, CanvasFileChange::None);
+    assert_eq!(again.canvas, loaded_canvas);
 
     // 7–8. notifications.list + notifications.markAllRead
     let notifs: NotificationsListResult = rpc(&mut shell, "notifications.list", json!({}));
