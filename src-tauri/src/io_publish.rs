@@ -44,7 +44,7 @@ use brulion_io::importutil::path_key;
 use brulion_io::paperdoc::{PAPER_STYLE_SHEET, PaperDocument, paper_layout};
 use brulion_io::papersize::{PaperSize, paper_size_from_id};
 use brulion_io::staging::is_staged_kind;
-use brulion_notebook::{dialect_config, encrypted_day_at};
+use brulion_notebook::{EncryptedDays, dialect_config};
 use brulion_publish::manifest::{
     ManifestFile, PublishManifest, manifest_from_json, manifest_to_json,
 };
@@ -955,6 +955,7 @@ pub(crate) fn import_entries_into_vault_blocking(
     let mut skipped = 0usize;
     let mut sample_paths: Vec<String> = Vec::new();
 
+    let mut encrypted_days = EncryptedDays::new(&vault);
     for file in import_res.files {
         let resolved = match resolve_entry(&vault_root_norm, &file.path) {
             Ok(r) => r,
@@ -971,7 +972,7 @@ pub(crate) fn import_entries_into_vault_blocking(
         }
 
         // Nothing plain goes beside a day's encrypted page, and an importer has no key to that.
-        if let Some(day) = encrypted_day_at(&mut vault, &resolved.rel) {
+        if let Some(day) = encrypted_days.at(&mut vault, &resolved.rel) {
             skipped += 1;
             warnings.push(format!("Cannot write {}: {day}", resolved.rel));
             continue;

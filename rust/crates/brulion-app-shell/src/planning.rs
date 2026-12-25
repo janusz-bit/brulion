@@ -12,7 +12,8 @@ use brulion_dates::{
 use brulion_index::tasktime::{TimeGroup, summarize_time, task_spent_seconds};
 use brulion_index::{DependencyState, TaskDependencyInfo, TaskRef, VaultIndex};
 use brulion_markdown::{
-    BlockKind, Priority, TaskStatus, TokenKind, format_spent_time, is_encrypted_note_path,
+    BlockKind, Priority, TaskStatus, TokenKind, VaultConfig, format_spent_time,
+    is_encrypted_note_path,
     lines::mask_inline_code,
     parse::block_at_line,
     set_task_status, start_task_clock, stop_task_clock, toggle_task,
@@ -1136,8 +1137,17 @@ pub fn add_task_item(
     }
 
     // The new text, and the 0-based line of the task in it.
-    let append = |_: &str, existing: &str| {
+    let config = notes.index.config().clone();
+    let append = |path: &str, existing: &str| {
         let updated = append_block(existing, &line);
+        // (Below a code block that is not closed the line would be code, and a page may say that its
+        // tasks do not count: a task nobody sees.)
+        let tasks = |text: &str| tasks_of_text(&config, path, text, ctx).len();
+        if tasks(&updated) <= tasks(existing) {
+            return Err(RpcError::invalid_params(format!(
+                "The task was not added: at the end of {path} it would not count as one (a code block left open there, or \"tasks: ignore\")"
+            )));
+        }
         let at = updated.lines().count().saturating_sub(1);
         Ok((updated, at))
     };
@@ -1167,7 +1177,13 @@ pub fn add_task_item(
     let path = changed.path;
     let task = if is_encrypted_note_path(&path) {
         // The index never has a line of an encrypted page: the task is read here, once.
-        encrypted_task_item(notes.index, &path, &changed.text, changed.made, ctx)
+        encrypted_task_item(
+            notes.index.config(),
+            &path,
+            &changed.text,
+            changed.made,
+            ctx,
+        )
     } else {
         let expected_id = format!("{path}#L{}", changed.made);
         all_tasks
@@ -1184,28 +1200,44 @@ pub fn add_task_item(
 
 /// The task on `line` of the encrypted page `path`, whose decrypted text is `text`.
 fn encrypted_task_item(
-    index: &VaultIndex,
+    config: &VaultConfig,
     path: &str,
     text: &str,
     line: usize,
     ctx: &PlanningContext,
 ) -> Option<TaskItem> {
-    let mut own = VaultIndex::new(index.config().clone());
-    own.set_time_zone(ctx.tz.clone());
-    // (The name of a Markdown page: the index reads no other.)
-    let read_as = format!("{}.md", strip_encrypted_extension(path));
-    own.update(&read_as, text);
-    let clock = Some((ctx.now_local, &ctx.tz));
-    let id = format!("{read_as}#L{line}");
-    let mut tasks = collect_task_items(&own, ctx.now_local.date(), ctx.language, clock);
+    let mut tasks = tasks_of_text(config, path, text, ctx);
+    let id = format!("{path}#L{line}");
     let at = tasks
         .iter()
         .position(|t| t.id == id)
         .or_else(|| tasks.len().checked_sub(1))?;
-    let mut task = tasks.swap_remove(at);
-    task.id = task.id.replacen(&read_as, path, 1);
-    path.clone_into(&mut task.page_id);
-    Some(task)
+    Some(tasks.swap_remove(at))
+}
+
+/// The tasks of the page `path`, encrypted or not, were `text` its text.
+fn tasks_of_text(
+    config: &VaultConfig,
+    path: &str,
+    text: &str,
+    ctx: &PlanningContext,
+) -> Vec<TaskItem> {
+    let mut own = VaultIndex::new(config.clone());
+    own.set_time_zone(ctx.tz.clone());
+    // (The name of a Markdown page: the index reads no other.)
+    let read_as = if is_encrypted_note_path(path) {
+        format!("{}.md", strip_encrypted_extension(path))
+    } else {
+        path.to_owned()
+    };
+    own.update(&read_as, text);
+    let clock = Some((ctx.now_local, &ctx.tz));
+    let mut tasks = collect_task_items(&own, ctx.now_local.date(), ctx.language, clock);
+    for task in &mut tasks {
+        task.id = task.id.replacen(&read_as, path, 1);
+        path.clone_into(&mut task.page_id);
+    }
+    tasks
 }
 
 /// Build the `calendar.range` response from `brulion_reminders::calendar_items`.

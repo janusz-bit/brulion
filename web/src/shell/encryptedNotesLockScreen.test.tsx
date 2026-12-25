@@ -266,7 +266,8 @@ describe('what is typed and not saved yet when the notes lock', () => {
   it('goes from the text field to the shell at once when the time is over', async () => {
     await typeLast();
     // The shell still takes it: it keeps the keys for the last saves.
-    shell.answers.set('page.write', () => ({ ok: true }));
+    const locked = { content: '', blocks: [], unlocked: false };
+    shell.answers.set('page.write', () => ({ ...state().activePage, ...locked }));
     shell.hold('page.write');
     await pass(LEFT_MS);
     expect(writes()).toEqual([expect.stringContaining('na koniec: gęś')]);

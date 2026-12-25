@@ -6399,6 +6399,10 @@ pub struct PageSaveAttachmentParams {
     pub base64_data: String,
     #[serde(default)]
     pub page_id: Option<String>,
+    /// The page the caller adds the link to itself (`page.append`): when it can take none, the
+    /// answer is its refusal and nothing is saved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub for_page_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

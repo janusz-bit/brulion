@@ -235,7 +235,7 @@ export function setCaptureText(vaultPath: string, text: string, day: CaptureDay)
     const pageId = encryptedPageOf(before, day);
     if (pageId === null) {
       drafts.delete(vaultPath);
-      store(vaultPath, taken === stored ? text : lines(stored, text));
+      store(vaultPath, taken === stored ? text : lines(stored, withoutTaken(text, taken, stored)));
     } else {
       const secret = (day.isOpen && pageId === day.encryptedPage) || Boolean(before?.secret);
       drafts.set(vaultPath, { text, pageId, secret, taken: '', kept: '' });
@@ -243,6 +243,13 @@ export function setCaptureText(vaultPath: string, text: string, day: CaptureDay)
     }
   }
   changed();
+}
+
+/** What is new in `text` where another window typed on below the same `taken` text. */
+function withoutTaken(text: string, taken: string, stored: string): string {
+  const base = `${taken.trimEnd()}\n`;
+  const isInBoth = base !== '\n' && [text, stored].every((it) => `${it}\n`.startsWith(base));
+  return isInBoth ? text.slice(base.length) : text;
 }
 
 /** Removes the stored draft, unless another window has stored another one since it was `taken`. */
@@ -291,13 +298,19 @@ export function settleCaptureDraft(vaultPath: string, day: CaptureDay, isInUse: 
   } else if (draft.text) setCaptureText(vaultPath, draft.text, day);
 }
 
-/** What was hidden when a save began. */
-export type CaptureSave = ReadonlySet<string>;
+/** What was hidden when a save began, and by notebook what a lock by hand would keep. */
+export interface CaptureSave {
+  hidden: ReadonlySet<string>;
+  kept: ReadonlyMap<string, string>;
+}
 
 const keyOf = ({ vaultPath, text }: HiddenDraft) => `${vaultPath}\u0000${text}`;
 
 export function startCaptureSave(): CaptureSave {
-  return new Set([...hiddenDrafts].map(keyOf));
+  return {
+    hidden: new Set([...hiddenDrafts].map(keyOf)),
+    kept: new Map([...drafts].map(([vaultPath, { kept }]) => [vaultPath, kept])),
+  };
 }
 
 /**
@@ -306,7 +319,7 @@ export function startCaptureSave(): CaptureSave {
  */
 export function endCaptureDraft(vaultPath: string, text: string, save?: CaptureSave): void {
   if (!text) return;
-  const hiddenSince = save ? [...hiddenDrafts].filter((hidden) => !save.has(keyOf(hidden))) : [];
+  const hiddenSince = save ? [...hiddenDrafts].filter((hidden) => !save.hidden.has(keyOf(hidden))) : [];
   for (const hidden of hiddenSince) {
     if (hidden.vaultPath !== vaultPath || !hidden.text.startsWith(text)) continue;
     hiddenDrafts.delete(hidden);
@@ -323,6 +336,11 @@ export function endCaptureDraft(vaultPath: string, text: string, save?: CaptureS
       else drafts.delete(vaultPath);
       removeTaken(vaultPath, draft.taken);
     }
+  } else if (save) {
+    // (A lock by hand before the answer left only what was kept of the saved text.)
+    const kept = drafts.get(vaultPath)?.kept;
+    const isSaved = kept === now && save.kept.get(vaultPath) === now;
+    if (isSaved && `\n${text}\n`.includes(`\n${now}\n`)) drafts.delete(vaultPath);
   }
   changed();
 }

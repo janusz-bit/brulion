@@ -3243,6 +3243,28 @@ function blankLockedPage(page: PageDetail): PageDetail {
   return { ...page, unlocked: false, content: '', blocks: [], properties: [], tags: [] };
 }
 
+/** What is shown beside a page, without anything of its text. */
+const NOTHING_OF_A_PAGE = {
+  activePageOutline: [],
+  activePageRichBlocks: null,
+  activePageBacklinks: { linked: [], unlinked: [], outgoing: [], outgoingUnlinked: [] },
+  activePageStats: null,
+  activePageComments: null,
+};
+
+/** The encryption of a page whose passages are locked. */
+function lockedEncryption(
+  encryption: EncryptionStatusResult,
+  keyringCount: number,
+): EncryptionStatusResult {
+  return {
+    ...encryption,
+    isUnlocked: false,
+    keyringCount,
+    inlineSpans: encryption.inlineSpans.map((span) => ({ ...span, decryptedText: undefined })),
+  };
+}
+
 /**
  * What locking encrypted notes takes out of the store, so no decrypted text stays on screen or in
  * memory: for every page `locks` names, the active page and everything derived from it (outline,
@@ -3295,17 +3317,7 @@ function scrubLockedNotes(
       day.blocks.length > 0 && locks(day.pageId, !!day.encrypted) ? { ...day, blocks: [] } : day,
     ),
     ...(encryption && (spansLocked || activeLocked)
-      ? {
-          activePageEncryption: {
-            ...encryption,
-            isUnlocked: false,
-            keyringCount,
-            inlineSpans: encryption.inlineSpans.map((span) => ({
-              ...span,
-              decryptedText: undefined,
-            })),
-          },
-        }
+      ? { activePageEncryption: lockedEncryption(encryption, keyringCount) }
       : {}),
   };
 }
@@ -3508,6 +3520,42 @@ function unlockedSince(shown: PageDetail | null, read: PageDetail, asked: number
   );
 }
 
+/** Up to which question the answers are from before a lock: of every encrypted note, and of one. */
+const textLocks = { every: 0, notes: new Map<string, number>() };
+
+/** Encrypted notes lock now: all, or the one with `pageId`. */
+function textLocked(pageId?: string): void {
+  if (pageId) textLocks.notes.set(pageId, lockOrder.asked);
+  else textLocks.every = lockOrder.asked;
+}
+
+/** Whether `pageId`, or passages in it, locked after question `asked` was sent. */
+function lockedSince(pageId: string, asked: number): boolean {
+  return Math.max(textLocks.every, textLocks.notes.get(pageId) ?? 0) >= asked;
+}
+
+/**
+ * `read`, asked for with question `asked`, as it may be shown: without its text when the note locked
+ * while the answer was on its way, unless the user opened it again since.
+ */
+function withoutLockedText(state: AppState, read: PageDetail, asked: number): PageDetail {
+  const isOpenAgain = [state.activePage, state.splitPage].some(
+    (shown) => shown?.id === read.id && isOpenEncryptedPage(shown),
+  );
+  const isStale = isOpenEncryptedPage(read) && !isOpenAgain && lockedSince(read.id, asked);
+  return isStale ? blankLockedPage(read) : read;
+}
+
+/** `encryption` of `pageId`, asked for with question `asked`: no passage that locked since is open. */
+function passagesAsShown(
+  encryption: EncryptionStatusResult | null,
+  pageId: string,
+  asked: number,
+): EncryptionStatusResult | null {
+  const isStale = encryption !== null && lockedSince(pageId, asked) && asked >= lockOrder.opened;
+  return isStale ? lockedEncryption(encryption, 0) : encryption;
+}
+
 /** What the user did with question `asked` opened the app, or a note's key: see `lockOrder`. */
 function openedLock(part: 'unlocked' | 'opened', asked: number): void {
   lockOrder[part] = Math.max(lockOrder[part], asked);
@@ -3556,6 +3604,7 @@ function answeredLock(
 /** The answer to question `asked` about the app's lock, and what a lock takes off the screen. */
 function shownLockStatus(state: AppState, asked: number, answer: LockStatus): Partial<AppState> {
   const lockStatus = answeredLock(state, asked, answer);
+  if (lockStatus.locked && !state.lockStatus.locked) textLocked();
   return {
     lockStatus,
     ...(lockStatus.locked && !state.lockStatus.locked
@@ -3699,6 +3748,7 @@ function followHabits(get: () => AppState): void {
 function followAppLock(get: () => AppState, set: StoreSetter, locked: boolean): void {
   const asked = askLock();
   if (locked) {
+    textLocked();
     set((state) =>
       shownLockStatus(state, asked, { ...state.lockStatus, locked: true, keyringCount: 0 }),
     );
@@ -3743,6 +3793,7 @@ async function showNotesLocked(
   const activeReadId = lockedId(before.activePage);
   const splitReadId = lockedId(before.splitPage);
   if (!pageId) encryptedTextUsedAt = null;
+  textLocked(pageId);
   set((state) => {
     const lockStatus = answeredLock(state, asked, keys);
     return {
@@ -4438,16 +4489,19 @@ async function refreshLocalizedData(
         client.call('comments.list', { pageId: activePageId }).catch(() => null),
       ]);
     if (get().vaultPath !== expectedVaultPath || get().activePageId !== activePageId) return;
+    const shownPage = page && withoutLockedText(get(), page, lockAsked);
     set((state) => ({
-      ...(page ? { activePage: page } : {}),
+      ...(page ? { activePage: shownPage } : {}),
       ...(backlinks ? { activePageBacklinks: backlinks } : {}),
       ...(outline ? { activePageOutline: outline.items } : {}),
       ...(richBlocks ? { activePageRichBlocks: richBlocks } : {}),
       ...(statsRes ? { activePageStats: statsRes.page ?? null, vaultStats: statsRes.vault } : {}),
-      ...(encStatus ? { activePageEncryption: encStatus } : {}),
+      ...(encStatus
+        ? { activePageEncryption: passagesAsShown(encStatus, activePageId, lockAsked) }
+        : {}),
       lockStatus: answeredLock(state, lockAsked, encStatus),
       ...(commentsRes ? { activePageComments: commentsRes } : {}),
-      ...(state.activePage ? {} : {}),
+      ...(shownPage === page ? {} : NOTHING_OF_A_PAGE),
     }));
   }
 }
@@ -5650,10 +5704,12 @@ export const useAppStore = create<AppState>((set, get) => ({
             ]);
           if (!epoch.isCurrent() || get().vaultPath !== expectedVaultPath) return;
           if (get().activeDestination !== 'page' || get().activePageId !== activePageId) return;
+          const lockedMeanwhile = withoutLockedText(get(), page, lockAsked) !== page;
           const editorMutatedDuringPageRead =
             !pageReadEditorTicket.isCurrent() ||
             inFlightEditorCommands.length > 0 ||
-            unlockedSince(get().activePage, page, lockAsked);
+            unlockedSince(get().activePage, page, lockAsked) ||
+            lockedMeanwhile;
           const derivedStaleDuringPageRead = !pageReadDerivedTicket.isCurrent();
           set((state) => ({
             ...(!editorMutatedDuringPageRead ? { activePage: page } : {}),
@@ -5666,9 +5722,10 @@ export const useAppStore = create<AppState>((set, get) => ({
                   vaultStats: statsRes?.vault ?? state.vaultStats,
                 }
               : {}),
-            activePageEncryption: encStatus,
+            // (A lock asks for it again: these passages were read before it.)
+            ...(lockedSince(activePageId, lockAsked) ? {} : { activePageEncryption: encStatus }),
+            ...(lockedMeanwhile ? {} : { activePageComments: commentsRes }),
             lockStatus: answeredLock(state, lockAsked, encStatus),
-            activePageComments: commentsRes,
           }));
         } catch {
           // Page may have been deleted; keep current state safe.
@@ -5684,7 +5741,8 @@ export const useAppStore = create<AppState>((set, get) => ({
           const editorMutatedDuringSplitRead =
             !splitReadEditorTicket.isCurrent() ||
             inFlightEditorCommands.length > 0 ||
-            unlockedSince(get().splitPage, splitPage, splitLockAsked);
+            unlockedSince(get().splitPage, splitPage, splitLockAsked) ||
+            withoutLockedText(get(), splitPage, splitLockAsked) !== splitPage;
           if (!editorMutatedDuringSplitRead && get().splitPageId === currentSplitId) {
             set({ splitPage });
           }
@@ -5872,7 +5930,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (target.destination === 'page' && target.pageId) {
       const lockAsked = askLock();
       try {
-        const [page, backlinks, outline, richBlocks, statsRes, encStatus, commentsRes] =
+        const [read, backlinks, outline, richBlocks, statsRes, encStatus, commentsRes] =
           await Promise.all([
             client.call('page.read', { pageId: target.pageId }),
             client.call('page.backlinks', { pageId: target.pageId }).catch(() => ({
@@ -5890,6 +5948,8 @@ export const useAppStore = create<AppState>((set, get) => ({
         if (!navTicket.isCurrent()) {
           return;
         }
+        const page = withoutLockedText(get(), read, lockAsked);
+        const status = passagesAsShown(encStatus, target.pageId, lockAsked);
         tabTitle = page.title;
         set({
           activePage: page,
@@ -5898,9 +5958,10 @@ export const useAppStore = create<AppState>((set, get) => ({
           activePageRichBlocks: richBlocks,
           activePageStats: statsRes?.page ?? null,
           vaultStats: statsRes?.vault ?? get().vaultStats,
-          activePageEncryption: encStatus,
+          activePageEncryption: status,
           lockStatus: answeredLock(get(), lockAsked, encStatus),
           activePageComments: commentsRes,
+          ...(page === read ? {} : NOTHING_OF_A_PAGE),
         });
       } catch (err) {
         if (!navTicket.isCurrent()) {
@@ -6663,6 +6724,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         navTicket.isCurrent() && (state.activePageId === pageId || state.activePage?.id === pageId)
       );
     };
+    const writeAsked = askLock();
     const updated = await client.call('page.write', {
       pageId,
       content,
@@ -6672,10 +6734,29 @@ export const useAppStore = create<AppState>((set, get) => ({
     });
     const journalDayAfterWrite = get().journalDays.find((day) => day.pageId === pageId);
     const lockAsked = askLock();
+    // The saved page as it is shown: a lock since then took its text off the screen.
+    const shownNow = (state: AppState) => withoutLockedText(state, updated, writeAsked);
+    const savedCard = (state: AppState, card: AppState['stackedPages'][number]) => {
+      if (card.id !== pageId) return card;
+      const { id, title: name, content: text, tags, encrypted } = shownNow(state);
+      return {
+        ...card,
+        id,
+        title: name,
+        content: text,
+        tags: tags ?? card.tags,
+        encrypted: encrypted ?? card.encrypted,
+      };
+    };
+    // (Written: a caller that hears of a failure saves it again, a new page as a second one.)
+    const notRead = (err: unknown) => {
+      notebookNotRead('a save of a page', err);
+      return null;
+    };
     const followUps = stillMain()
       ? await Promise.all([
-          client.call('page.backlinks', { pageId: updated.id }),
-          client.call('page.outline', { pageId: updated.id }),
+          client.call('page.backlinks', { pageId: updated.id }).catch(notRead),
+          client.call('page.outline', { pageId: updated.id }).catch(notRead),
           client.call('page.richBlocks', { pageId: updated.id }).catch(() => null),
           client.call('stats.summary', { pageId: updated.id }).catch(() => null),
           client.call('encryption.status', { pageId: updated.id }).catch(() => null),
@@ -6685,33 +6766,31 @@ export const useAppStore = create<AppState>((set, get) => ({
       // The save's answer is from the lock, and the user opened the note again while the rest was
       // read: the unlock read what is shown now.
       set(nextWidgetRevisionPatch);
+    } else if (followUps && stillMain() && shownNow(get()) !== updated) {
+      set((state) => ({
+        ...nextWidgetRevisionPatch(state),
+        activePage: shownNow(state),
+        activePageId: updated.id,
+        splitPage: state.splitPage?.id === pageId ? shownNow(state) : state.splitPage,
+        stackedPages: state.stackedPages.map((card) => savedCard(state, card)),
+      }));
     } else if (followUps && stillMain()) {
       const [backlinks, outline, richBlocks, statsRes, encStatus] = followUps;
       set((state) => ({
         ...nextWidgetRevisionPatch(state),
         activePage: updated,
         activePageId: updated.id,
-        activePageBacklinks: backlinks,
-        activePageOutline: outline.items,
+        activePageBacklinks: backlinks ?? state.activePageBacklinks,
+        activePageOutline: outline?.items ?? state.activePageOutline,
         activePageRichBlocks: richBlocks,
         activePageStats: statsRes?.page ?? state.activePageStats,
         vaultStats: statsRes?.vault ?? state.vaultStats,
-        activePageEncryption: encStatus,
+        // (A lock asks for it again: these passages were read before it.)
+        ...(lockedSince(updated.id, writeAsked) ? {} : { activePageEncryption: encStatus }),
         lockStatus: answeredLock(state, lockAsked, encStatus),
         splitPage:
-          state.splitPage && state.splitPage.id === pageId ? updated : state.splitPage,
-        stackedPages: state.stackedPages.map((card) =>
-          card.id === pageId
-            ? {
-                ...card,
-                id: updated.id,
-                title: updated.title,
-                content: updated.content,
-                tags: updated.tags ?? card.tags,
-                encrypted: updated.encrypted ?? card.encrypted,
-              }
-            : card,
-        ),
+          state.splitPage?.id === pageId ? shownNow(state) : state.splitPage,
+        stackedPages: state.stackedPages.map((card) => savedCard(state, card)),
         journalDays: state.journalDays.map((day) =>
           day.pageId === pageId && day === journalDayAfterWrite
             ? dayWithBlocks(day, updated.blocks)
@@ -6722,19 +6801,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       set((state) => ({
         ...nextWidgetRevisionPatch(state),
         splitPage:
-          state.splitPage && state.splitPage.id === pageId ? updated : state.splitPage,
-        stackedPages: state.stackedPages.map((card) =>
-          card.id === pageId
-            ? {
-                ...card,
-                id: updated.id,
-                title: updated.title,
-                content: updated.content,
-                tags: updated.tags ?? card.tags,
-                encrypted: updated.encrypted ?? card.encrypted,
-              }
-            : card,
-        ),
+          state.splitPage?.id === pageId ? shownNow(state) : state.splitPage,
+        stackedPages: state.stackedPages.map((card) => savedCard(state, card)),
         journalDays: state.journalDays.map((day) =>
           day.pageId === pageId ? dayWithBlocks(day, updated.blocks) : day,
         ),
@@ -10176,6 +10244,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     await flushActiveEditsBeforeLock();
     const asked = askLock();
     const res = await client.call('lock.lock', {});
+    textLocked();
     set((state) => ({
       ...scrubLockedNotes(state, locksEveryEncryptedNote, true, 0),
       ...(res.locked ? lockDrawingBoard(state) : {}),
@@ -10889,10 +10958,11 @@ export const useAppStore = create<AppState>((set, get) => ({
       return;
     }
     try {
+      const asked = askLock();
       const page = await client.call('page.read', { pageId });
       const leave = page.id === get().splitPageId || leaveSources(isInSplitPane);
       if (leave !== true && !(await leave)) return;
-      set({ splitPageId: page.id, splitPage: page });
+      set((state) => ({ splitPageId: page.id, splitPage: withoutLockedText(state, page, asked) }));
     } catch {
       // Ignore if page no longer exists.
     }

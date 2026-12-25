@@ -31,7 +31,7 @@ use tauri::{AppHandle, Manager, Runtime};
 use crate::backend::AppBackend;
 use crate::media_semantic::{
     DocScanToPdfResultDto, PdfAddAnnotationResultDto, PdfAnnotationDto, PdfOutlineEntryDto,
-    append_scan_to_page, check_page_for_embed,
+    append_scan_to_page, check_page_is_there,
 };
 
 const MAX_SCAN_RGBA_BYTES: usize = 32 * 1024 * 1024;
@@ -346,7 +346,9 @@ pub fn docscan_save_pages_pdf_blocking(
     // adds it with `page.append`, which has the page's key.
     let page_id = insert_into_page_id.map(str::trim).filter(|s| !s.is_empty());
     if let Some(page_id) = page_id {
-        check_page_for_embed(vault_root, page_id)?;
+        // (The window adds the link of a page not written yet itself: one that is not there was
+        // deleted, or a sync encrypted it.)
+        check_page_is_there(vault_root, page_id)?;
     }
 
     let mut pages: Vec<Vec<u8>> = Vec::with_capacity(jpeg_data_urls.len());
@@ -1362,6 +1364,15 @@ trailer << /Size 5 /Root 1 0 R >>\nstartxref\n291\n%%EOF\n";
         let refused = docscan_save_pages_pdf_blocking(&root, &scan, None, Some("Stara.md"));
         assert!(refused.unwrap_err().contains("UTF-8"));
         assert_eq!(fs::read(dir.path().join("Stara.md")).unwrap(), old);
+        // A page that is gone is not made anew.
+        let refused = docscan_save_pages_pdf_blocking(&root, &scan, None, Some("Usunięta.md"));
+        assert!(refused.unwrap_err().contains("Usunięta.md"));
+        assert!(!dir.path().join("Usunięta.md").exists());
+        // One whose file has its name in another Unicode form (from a Mac) is there.
+        let nfd = dir.path().join("Zo\u{301}\u{142}w.md");
+        fs::write(&nfd, "- jawne\n").unwrap();
+        docscan_save_pages_pdf_blocking(&root, &scan, None, Some("Z\u{f3}\u{142}w.md")).unwrap();
+        assert!(fs::read_to_string(&nfd).unwrap().contains(".pdf]]"));
         // Nor is a plain page made beside it.
         let plain = "journals/2026-12-24.md";
         let refused = docscan_save_pages_pdf_blocking(&root, &scan, Some("Żółw"), Some(plain));

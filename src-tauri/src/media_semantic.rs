@@ -513,8 +513,20 @@ fn page_for_embed(vault_root: &str, page_id: &str) -> Result<(Vault, Resolved), 
 }
 
 /// Whether a link can go into the page `page_id`: asked before the scan is saved.
-pub(crate) fn check_page_for_embed(vault_root: &str, page_id: &str) -> Result<(), String> {
+fn check_page_for_embed(vault_root: &str, page_id: &str) -> Result<(), String> {
     page_for_embed(vault_root, page_id).map(|_| ())
+}
+
+/// [`check_page_for_embed`] of a page that is not made for the link.
+pub(crate) fn check_page_is_there(vault_root: &str, page_id: &str) -> Result<(), String> {
+    let (mut vault, page) = page_for_embed(vault_root, page_id)?;
+    match vault.read_binary(&page.rel) {
+        Some(_) => Ok(()),
+        None => Err(format!(
+            "ENOENT: the page is not there any more: {}",
+            page.rel
+        )),
+    }
 }
 
 /// Adds the link of a scan as the last item of the page `page_id`.
@@ -524,7 +536,7 @@ pub(crate) fn append_scan_to_page(
     markdown_embed: &str,
 ) -> Result<(), String> {
     let (mut vault, page) = page_for_embed(vault_root, page_id)?;
-    update_note_text(&mut vault, &page.rel, &page.abs, true, |existing| {
+    update_note_text(&mut vault, &page.rel, &page.abs, false, |existing| {
         append_block(existing, &format!("- {markdown_embed}"))
     })
 }
@@ -2898,6 +2910,19 @@ mod tests {
         );
         assert!(after_picture.starts_with(BOM.as_bytes()));
         assert_all_crlf(&after_picture);
+    }
+
+    #[test]
+    fn a_picture_for_an_encrypted_day_is_not_saved() {
+        let (dir, root) = vault_with_scan_source();
+        let day = dir.path().join("journals/2026-12-24.mdenc");
+        fs::create_dir_all(day.parent().unwrap()).unwrap();
+        fs::write(&day, "{}").unwrap();
+        for page in ["journals/2026-12-24.md", "journals/2026-12-24.mdenc"] {
+            let refused = picture_into(&root, "żaba", page);
+            assert!(refused.unwrap_err().contains("2026-12-24.mdenc"));
+        }
+        assert_eq!(fs::read_dir(dir.path().join("assets")).unwrap().count(), 2);
     }
 
     #[test]

@@ -9166,6 +9166,14 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         if (p.pageId && !pages.has(p.pageId)) {
           throw new RpcCallError(`Page not found: ${p.pageId}`, 'not_found');
         }
+        // (As the shell: that page has to take the link its caller adds.)
+        if (p.forPageId) {
+          const page = pages.get(p.forPageId) ?? unwrittenDay(p.forPageId);
+          if (!page) throw new RpcCallError(`Page not found: ${p.forPageId}`, 'not_found');
+          if (page.encrypted && page.unlocked === false) {
+            throw new RpcCallError(`Page is locked: ${p.forPageId}`, 'note_locked');
+          }
+        }
         const path = `assets/${p.filename}`;
         return reply<'page.saveAttachment'>({
           path,

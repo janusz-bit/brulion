@@ -292,16 +292,19 @@ describe('AndroidPlatformBridge share import & error handling', () => {
     await waitFor(() =>
       expect(screen.queryByTestId('android-share-sheet')).not.toBeInTheDocument(),
     );
-    expect(asked()).toContain('page.saveAttachment');
+    expect(server.calls.find((call) => call.method === 'page.saveAttachment')?.params).toMatchObject({
+      forPageId: ENCRYPTED_TODAY,
+    });
     const append = server.calls.find((call) => call.method === 'page.append');
     expect(append?.params).toMatchObject({ pageId: ENCRYPTED_TODAY });
     expect((append!.params as { text: string }).text).toContain('![[assets/żaba.png]]');
   });
 
   it.each([
-    ['today', ENCRYPTED_TODAY],
-    ['a day before', 'journals/2026-12-06.mdenc'],
-  ])('what the widgets took down on %s is saved once its page is unlocked', async (_, pageId) => {
+    ['today', ENCRYPTED_TODAY, 'activePage'],
+    ['a day before', 'journals/2026-12-06.mdenc', 'activePage'],
+    ['a day in the split pane', 'journals/2026-12-06.mdenc', 'splitPage'],
+  ])('what the widgets took down on %s is saved once its page is unlocked', async (_, pageId, pane) => {
     const server = createEncryptedTodayClient();
     await useAppStore.getState().bootstrap(server.client);
     act(() => useAppStore.setState({ platform: 'android' }));
@@ -330,7 +333,7 @@ describe('AndroidPlatformBridge share import & error handling', () => {
     const page = (await server.client.call('page.read', { pageId: 'page-nocny2' })) as PageDetail;
     const show = (unlocked: boolean) =>
       act(async () =>
-        useAppStore.setState({ activePage: { ...page, id: pageId, encrypted: true, unlocked } }),
+        useAppStore.setState({ [pane]: { ...page, id: pageId, encrypted: true, unlocked } }),
       );
     const before = passes();
     await show(false);

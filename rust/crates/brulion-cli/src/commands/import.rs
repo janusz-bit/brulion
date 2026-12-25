@@ -23,7 +23,7 @@ use brulion_io::importer::{ImportOptions, append_imported, prepare_import_files,
 use brulion_io::importers::builtin_registry;
 use brulion_io::zip::ZipReadOptions;
 use brulion_markdown::{find_frontmatter, journal_date_from_path};
-use brulion_notebook::{EncryptedDay, dialect_config, encrypted_day_at};
+use brulion_notebook::{EncryptedDay, EncryptedDays, dialect_config};
 use brulion_qt::{ends_with_ignoring_case, from_utf8};
 use brulion_qtjson::{Object, Value};
 use brulion_sync::Task;
@@ -781,8 +781,9 @@ pub(super) fn import_command(call: &mut Call<'_>) -> CommandResult {
     let vault = nb.vault();
     // Days whose page is encrypted: nothing plain goes beside it, and there is no key to it here.
     let mut encrypted: Vec<(String, EncryptedDay)> = Vec::new();
+    let mut encrypted_days = EncryptedDays::new(vault);
     for f in &plan.files {
-        if let Some(day) = encrypted_day_at(vault, &f.path) {
+        if let Some(day) = encrypted_days.at(vault, &f.path) {
             encrypted.push((f.path.clone(), day));
             continue;
         }

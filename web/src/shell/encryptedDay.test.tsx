@@ -120,6 +120,34 @@ describe('today’s page is encrypted', () => {
     await waitFor(() => expect(stored()).toBe('Lista lektur'));
   }, 30_000);
 
+  it('a recording for it is copied nowhere while it is locked', async () => {
+    const { calls } = await openApp();
+    class Recorder {
+      state = 'inactive';
+      mimeType = 'audio/webm';
+      ondataavailable?: (ev: { data: Blob }) => void;
+      onstop?: () => void;
+      start() {
+        this.state = 'recording';
+      }
+      stop() {
+        this.state = 'inactive';
+        this.ondataavailable?.({ data: new Blob(['żółć']) });
+        this.onstop?.();
+      }
+    }
+    vi.stubGlobal('MediaRecorder', Recorder);
+    const getUserMedia = async () => ({ getTracks: () => [{ stop: () => {} }] });
+    vi.stubGlobal('navigator', Object.assign(navigator, { mediaDevices: { getUserMedia } }));
+    await openCapture('Prezent dla Łucji');
+    fireEvent.click(screen.getByTestId('voice-record-btn'));
+    fireEvent.click(await screen.findByTestId('voice-stop-btn'));
+    await screen.findByTestId('voice-filename');
+    fireEvent.click(screen.getByTestId('capture-save-btn'));
+    expect(await screen.findByTestId('capture-error')).toHaveTextContent(/encrypted and locked/);
+    expect(calls.map(({ method }) => method)).not.toContain('page.saveAttachment');
+  }, 20_000);
+
   it('a draft for it is never shown or stored in another notebook', async () => {
     await openApp();
     const home = useAppStore.getState().vaultPath;

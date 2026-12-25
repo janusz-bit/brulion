@@ -957,3 +957,25 @@ fn the_host_changes_an_encrypted_note_of_the_open_notebook_only() {
     assert_eq!(app.day(), format!("{DAY}- z linku\r\n"));
     app.assert_nowhere(&["z linku"], "address");
 }
+
+/// Below a code block that is not closed a new task would be code. It is refused before anything is
+/// written, so that another try does not add it again.
+#[test]
+fn a_task_that_would_be_code_is_not_written() {
+    let text = "- [ ] Barszcz\n\n```\nkod\n";
+    let fs = MemFs::new();
+    fs.mkdir_p("/vault");
+    fs.write_file(&format!("/vault/{TODAY}"), &encrypt(text), None);
+    let mut encrypted = app_over(fs, &[]);
+    encrypted.unlock();
+    let before = encrypted.encrypted();
+    let mut plain = app_over(MemFs::new(), &[(PLAIN, text)]);
+    let params = json!({ "text": "Kupić opłatek" });
+    for app in [&mut encrypted, &mut plain] {
+        let refused = app.shell.handle_rpc("tasks.add", params.clone());
+        let message = refused.expect_err("no task").message;
+        assert!(message.contains("was not added"), "{message}");
+    }
+    assert_eq!(encrypted.encrypted(), before);
+    assert_eq!(plain.text(PLAIN), text);
+}

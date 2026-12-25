@@ -2,6 +2,8 @@
 //! where the note of a day is (also under another name the journal folder accepts), creating it
 //! from the journal template, and appending a block to a note.
 
+use std::collections::HashSet;
+
 use brulion_dates::{Now, QtLocale, UiLocale};
 use brulion_markdown::templates::{TemplateVars, apply_template};
 use brulion_markdown::{
@@ -167,6 +169,57 @@ pub fn encrypted_day_at(vault: &mut Vault, path: &str) -> Option<EncryptedDay> {
     }
     let date = journal_date_from_path(path, &dialect_config(vault.config()))?;
     day_note(vault, date).to_write().err()
+}
+
+/// [`encrypted_day_at`] for the many files of an import. The notebook's list and each folder are
+/// read once, not again for every file: only a day that has an encrypted page is looked up.
+#[derive(Debug)]
+pub struct EncryptedDays {
+    days: HashSet<Date>,
+    /// Folders whose files on the disk are in `days` too.
+    folders: HashSet<String>,
+}
+
+impl EncryptedDays {
+    pub fn new(vault: &Vault) -> Self {
+        let dialect = dialect_config(vault.config());
+        let listed = vault.files_where(|f| !f.is_dir && is_encrypted_note_path(&f.path));
+        let days = listed.iter();
+        let days = days.filter_map(|f| day_of_encrypted(&f.path, &dialect));
+        let mut found = Self {
+            days: days.collect(),
+            folders: HashSet::new(),
+        };
+        found.read_folder(vault, &vault.config().journals_folder, &dialect);
+        // (A plain page on the list may have been encrypted elsewhere since it was read.)
+        let is_day = |path: &str| journal_date_from_path(path, &dialect).is_some();
+        for day in vault.files_where(|f| !f.is_dir && is_day(&f.path)) {
+            found.read_folder(vault, paths::dirname(&day.path), &dialect);
+        }
+        found
+    }
+
+    fn read_folder(&mut self, vault: &Vault, folder: &str, dialect: &DialectConfig) {
+        if self.folders.insert(folder.to_owned()) {
+            let files = vault.files_on_disk(folder, is_encrypted_note_path);
+            let days = files.iter().filter_map(|f| day_of_encrypted(f, dialect));
+            self.days.extend(days);
+        }
+    }
+
+    /// What [`encrypted_day_at`] says of `path`, the next file to be written.
+    pub fn at(&mut self, vault: &mut Vault, path: &str) -> Option<EncryptedDay> {
+        let dialect = dialect_config(vault.config());
+        // (An encrypted page may be among the imported files.)
+        self.days.extend(day_of_encrypted(path, &dialect));
+        let date = journal_date_from_path(path, &dialect)?;
+        let plain = journal_path_for_date(date, &dialect, QtLocale::C);
+        self.read_folder(vault, paths::dirname(&plain), &dialect);
+        if !self.days.contains(&date) {
+            return None;
+        }
+        encrypted_day_at(vault, path)
+    }
 }
 
 /// The plain file of the day `date`: the existing one, else where it would be created. It says

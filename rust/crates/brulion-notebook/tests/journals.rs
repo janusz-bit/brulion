@@ -8,11 +8,13 @@ mod common;
 
 use brulion_dates::{UiLocale, ui_locale_or};
 use brulion_notebook::{
-    DayNote, EncryptedDay, append_block, block_from_text, day_note, encrypted_day_at,
-    ensure_journal, existing_journal, journal_file_for, new_journal_text, template_text,
+    DayNote, EncryptedDay, EncryptedDays, append_block, block_from_text, day_note,
+    encrypted_day_at, ensure_journal, existing_journal, journal_file_for, new_journal_text,
+    template_text,
 };
 use brulion_vault::{ChangeSource, VaultFs};
 use common::{Fixture, now};
+use jiff::ToSpan;
 use jiff::civil::date;
 
 #[test]
@@ -298,6 +300,75 @@ fn an_encrypted_day_is_no_place_for_plain_text() {
         day_note(&mut f.vault, day),
         DayNote::Plain("journals/2026-12-24.md".to_owned())
     );
+}
+
+/// An import of years of days asks once what is encrypted, and hears of each day what a writer of
+/// that day alone hears.
+#[test]
+fn the_encrypted_days_of_an_import_are_looked_up_once() {
+    let mut f = Fixture::open(&[
+        ("journals/2026_12_24.mdenc", "{}"),
+        ("journals/2026-12-22.mdenc", "{}"),
+        ("journals/2026_12_22.md", "- jawne\n"),
+        ("Projekty/2026-12-21.mdenc", "{}"),
+    ]);
+    f.write_behind("Journals/2026-12-23.encrypted", b"{}");
+    let mut days = EncryptedDays::new(&f.vault);
+    for path in [
+        "journals/2026-12-24.md",
+        "journals/2026-12-23.md",
+        "journals/2026-12-22.md",
+        "journals/2026_12_22.md",
+        "journals/2026-12-21.md",
+        "Projekty/2026-12-21.md",
+        "assets/zdjęcie.png",
+    ] {
+        let alone = encrypted_day_at(&mut f.vault, path);
+        assert_eq!(days.at(&mut f.vault, path), alone, "{path}");
+    }
+    assert!(days.at(&mut f.vault, "journals/2026-12-24.md").is_some());
+    assert!(days.at(&mut f.vault, "journals/2026-12-23.md").is_some());
+
+    // An encrypted page the import itself brings.
+    assert_eq!(days.at(&mut f.vault, "journals/2026-12-20.mdenc"), None);
+    f.write_behind("journals/2026-12-20.mdenc", b"{}");
+    assert!(days.at(&mut f.vault, "journals/2026_12_20.md").is_some());
+
+    let listings = f.fs.listings();
+    for day in date(2020, 1, 1).series(1.day()).take(500) {
+        let path = day.strftime("journals/%Y_%m_%d.md").to_string();
+        assert_eq!(days.at(&mut f.vault, &path), None);
+    }
+    assert_eq!(f.fs.listings(), listings);
+
+    // A plain page on the list that a sync has put the encrypted one in the place of, in a folder
+    // no new page would go into.
+    let config = r#"{"journalFileFormat": "yyyy/MMMM/dd"}"#;
+    let mut f = Fixture::open(&[
+        (".brulion/config.json", config),
+        ("journals/2026/grudnia/24.md", "- jawne\n"),
+    ]);
+    f.write_behind("journals/2026/grudnia/24.mdenc", b"{}");
+    f.fs.remove_file(&f.abs("journals/2026/grudnia/24.md"));
+    let mut days = EncryptedDays::new(&f.vault);
+    let path = "journals/2026/December/24.md";
+    let alone = encrypted_day_at(&mut f.vault, path);
+    assert!(alone.is_some());
+    assert_eq!(days.at(&mut f.vault, path), alone);
+
+    // A format with folders of its own: each is read once.
+    let config = r#"{"journalFileFormat": "yyyy/yyyy-MM-dd"}"#;
+    let mut f = Fixture::open(&[(".brulion/config.json", config)]);
+    f.write_behind("journals/2026/2026-12-24.mdenc", b"{}");
+    let mut days = EncryptedDays::new(&f.vault);
+    for (path, is_encrypted) in [
+        ("journals/2026/2026-12-23.md", false),
+        ("journals/2026/2026-12-24.md", true),
+    ] {
+        let alone = encrypted_day_at(&mut f.vault, path);
+        assert_eq!(alone.is_some(), is_encrypted, "{path}");
+        assert_eq!(days.at(&mut f.vault, path), alone, "{path}");
+    }
 }
 
 /// macOS and Windows keep the letter case of a name and ignore it: the day is answered by the name

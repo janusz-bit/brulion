@@ -24,7 +24,7 @@ use brulion_io::files::{FileEntry, InputFile};
 use brulion_io::importer::{ExistsFn, ImportOptions, ImportedFile, append_imported, run_import};
 use brulion_io::importers::builtin_registry;
 use brulion_markdown::parse_note;
-use brulion_notebook::{dialect_config, encrypted_day_at};
+use brulion_notebook::{EncryptedDays, dialect_config};
 use brulion_publish::protect::{PROTECT_ITERATIONS, SiteProtection, lock_texts, protect_site};
 use brulion_qr::{
     MAX_BYTES, MAX_CODES, NoteTextOptions, TextFormat, encode as encode_qr, note_text, split_text,
@@ -521,6 +521,7 @@ fn write_imported_files(
     warnings: &mut Vec<String>,
 ) -> ImportCounts {
     let mut counts = ImportCounts::default();
+    let mut encrypted_days = EncryptedDays::new(vault);
     for file in files {
         let norm = paths::normalize(&file.path);
         if norm.is_empty() {
@@ -529,7 +530,7 @@ fn write_imported_files(
         }
         let is_md = norm.to_ascii_lowercase().ends_with(".md");
         // Nothing plain goes beside a day's encrypted page, and an importer has no key to that.
-        if let Some(day) = encrypted_day_at(vault, &norm) {
+        if let Some(day) = encrypted_days.at(vault, &norm) {
             warnings.push(format!("Cannot write {norm}: {day}"));
             counts.skipped += 1;
             continue;

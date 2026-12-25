@@ -15,6 +15,16 @@ export interface AudioRecorderModalProps {
   onClose: () => void;
 }
 
+interface Recording {
+  filename: string;
+  base64Data: string;
+}
+
+interface Refusal {
+  recorded: Recording;
+  reason: string;
+}
+
 export function AudioRecorderModal({
   open,
   pageId,
@@ -28,8 +38,13 @@ export function AudioRecorderModal({
   const [saving, setSaving] = useState(false);
   const [seconds, setSeconds] = useState(0);
   const [error, setError] = useState<string | null>(null);
-  /** A recording whose save was refused. */
-  const [unsaved, setUnsaved] = useState<{ filename: string; base64Data: string } | null>(null);
+  /** By page: a recording whose save was refused, and why. A closed dialog keeps it, as a locked
+   * page is unlocked behind it. */
+  const [refusals, setRefusals] = useState<Record<string, Refusal | undefined>>({});
+  const refused = refusals[pageId];
+  const setRefused = (refusal?: Refusal) =>
+    setRefusals((prev) => ({ ...prev, [pageId]: refusal }));
+  const problem = error ?? refused?.reason;
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const streamRef = useRef<MediaStream | null>(null);
@@ -63,17 +78,16 @@ export function AudioRecorderModal({
     return () => window.clearInterval(id);
   }, [recording, pageId]);
 
+  // (A save goes on behind a closed dialog, which shows it when it is opened again: a second one, or
+  // another recording, waits for it.)
   useEffect(() => {
-    setUnsaved(null);
     if (open) {
       setError(null);
       setSeconds(0);
-      setSaving(false);
       return;
     }
     stopMediaResources();
     setRecording(false);
-    setSaving(false);
   }, [open]);
 
   useEffect(() => {
@@ -85,7 +99,6 @@ export function AudioRecorderModal({
   const startRecording = async () => {
     if (saving) return;
     setError(null);
-    setUnsaved(null);
     setSeconds(0);
     chunksRef.current = [];
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
@@ -101,6 +114,8 @@ export function AudioRecorderModal({
       };
       recorder.start();
       recorderRef.current = recorder;
+      // (Not before: without a microphone the refused one is still there.)
+      setRefused();
       setRecording(true);
     } catch (err) {
       streamRef.current?.getTracks().forEach((tr) => tr.stop());
@@ -109,7 +124,7 @@ export function AudioRecorderModal({
     }
   };
 
-  const saveRecording = async (recorded: { filename: string; base64Data: string }) => {
+  const saveRecording = async (recorded: Recording) => {
     if (!client) return;
     setSaving(true);
     setError(null);
@@ -120,11 +135,11 @@ export function AudioRecorderModal({
       });
       // (No page is named: the shell would put the link in as well, and `onSaved` does.)
       const res = await client.call('page.saveAttachment', recorded);
+      setRefused();
       onSaved(res.embedMarkdown);
       onClose();
     } catch (err) {
-      setUnsaved(recorded);
-      setError(err instanceof Error ? err.message : String(err));
+      setRefused({ recorded, reason: err instanceof Error ? err.message : String(err) });
     } finally {
       setSaving(false);
     }
@@ -198,24 +213,24 @@ export function AudioRecorderModal({
           {String(Math.floor(seconds / 60)).padStart(2, '0')}:
           {String(seconds % 60).padStart(2, '0')}
         </div>
-        {error ? <div className="base-card__problems">{error}</div> : null}
+        {problem ? <div className="base-card__problems">{problem}</div> : null}
         <div className="obsidian-inline-row">
-          {unsaved && !recording ? (
+          {refused && !recording ? (
             <Button
               variant="primary"
               size="sm"
               loading={saving}
               disabled={saving}
-              onClick={() => void saveRecording(unsaved)}
+              onClick={() => void saveRecording(refused.recorded)}
             >
               {t('save')}
             </Button>
           ) : null}
           {!recording ? (
             <Button
-              variant={unsaved ? 'ghost' : 'primary'}
+              variant={refused ? 'ghost' : 'primary'}
               size="sm"
-              loading={saving && !unsaved}
+              loading={saving && !refused}
               disabled={saving}
               icon={<Mic size={14} />}
               onClick={() => void startRecording()}

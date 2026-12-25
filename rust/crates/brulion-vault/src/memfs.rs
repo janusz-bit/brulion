@@ -72,6 +72,7 @@ struct State {
     watchers: Vec<std::sync::Weak<Mutex<WatchState>>>,
     sleeps: Vec<u64>,
     reads: u64,
+    listings: u64,
     refusal: Option<Refusal>,
     replace_calls: u32,
     tick_before_replace: Option<String>,
@@ -337,6 +338,7 @@ impl MemFs {
                 watchers: Vec::new(),
                 sleeps: Vec::new(),
                 reads: 0,
+                listings: 0,
                 refusal: None,
                 replace_calls: 0,
                 tick_before_replace: None,
@@ -421,6 +423,10 @@ impl MemFs {
     /// How many reads of whole files there were.
     pub fn reads(&self) -> u64 {
         self.lock().reads
+    }
+    /// How many times a folder was listed.
+    pub fn listings(&self) -> u64 {
+        self.lock().listings
     }
 
     /// Renames (`VaultFs::replace`) over a file whose path ends with `suffix` are refused the next
@@ -740,7 +746,8 @@ impl VaultFs for MemFs {
     }
 
     fn read_dir(&self, path: &str) -> Result<Vec<String>, String> {
-        let s = self.lock();
+        let mut s = self.lock();
+        s.listings += 1;
         let (id, _) = s
             .resolve(path, true, 0)
             .ok_or("No such file or directory")?;

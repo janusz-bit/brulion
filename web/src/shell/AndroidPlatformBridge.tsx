@@ -121,6 +121,7 @@ function formatShareErrorWithSkipped(
 async function importSharedFileToVault(
   client: BrulionClient,
   file: AndroidSharedFileDto,
+  forPageId?: string,
 ): Promise<string> {
   const label = file.name?.trim() || file.path?.split(/[\\/]/).pop()?.trim() || 'attachment';
   const rawPath = file.path?.trim() ?? '';
@@ -169,10 +170,11 @@ async function importSharedFileToVault(
     throw new Error(`Shared file "${label}" has no data`);
   }
 
-  // (Without a page: its link goes into the page with the rest of the share.)
+  // (Not `pageId`: its link goes into the page with the rest of the share.)
   const saved = await client.call('page.saveAttachment', {
     filename: sanitizeAttachmentName(label),
     base64Data,
+    ...(forPageId ? { forPageId } : {}),
   });
   if (saved.embedMarkdown) {
     return `- ${saved.embedMarkdown}`;
@@ -186,6 +188,7 @@ async function importSharedFileToVault(
 async function formatShareContentWithAssets(
   client: BrulionClient,
   req: AndroidShareSaveRequest,
+  forPageId?: string,
 ): Promise<string> {
   const lines: string[] = [];
   const trimmed = req.text.trim();
@@ -195,7 +198,7 @@ async function formatShareContentWithAssets(
     lines.push(req.url);
   }
   for (const file of req.files) {
-    lines.push(await importSharedFileToVault(client, file));
+    lines.push(await importSharedFileToVault(client, file, forPageId));
   }
   return lines.join('\n').trim();
 }
@@ -840,7 +843,7 @@ export function AndroidPlatformBridge() {
         try {
           saved = await saveShareToVault(client, req, {
             currentPage: activePage ? { id: activePage.id, title: activePage.title } : null,
-            formatBody: () => formatShareContentWithAssets(client, req),
+            formatBody: (forPageId) => formatShareContentWithAssets(client, req, forPageId),
             fallbackTitle: t('androidShareTitlePlaceholder'),
             lockedMessage: (page) => t('androidSharePageLocked', { page }),
           });

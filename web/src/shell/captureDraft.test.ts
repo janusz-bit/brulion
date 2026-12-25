@@ -62,6 +62,17 @@ describe('the drafts of two windows of one notebook', () => {
     expect(stored()).toBe('Lista lektur\nKupić żółty ser');
   });
 
+  it('hold a stored text once that both typed on while the day was unknown', async () => {
+    const dialog = await newWindow();
+    const capture = await newWindow();
+    dialog.setCaptureText(VAULT, 'Żółta lista\n', PLAIN);
+    capture.setCaptureText(VAULT, 'Żółta lista\nser', UNKNOWN);
+    dialog.setCaptureText(VAULT, 'Żółta lista\nchleb', UNKNOWN);
+    capture.settleCaptureDraft(VAULT, PLAIN, true);
+    dialog.settleCaptureDraft(VAULT, PLAIN, true);
+    expect(stored()).toBe('Żółta lista\nser\nchleb');
+  });
+
   it('are both there when the storage took nothing for a while', async () => {
     const dialog = await newWindow();
     const capture = await newWindow();
@@ -75,6 +86,34 @@ describe('the drafts of two windows of one notebook', () => {
 });
 
 describe('a stored draft on an encrypted day', () => {
+  it('is gone once it was saved with a secret, also after a lock by hand before the answer', async () => {
+    const dialog = await newWindow();
+    dialog.setCaptureText(VAULT, 'Prezent', OPEN);
+    dialog.hideCaptureDrafts();
+    window.localStorage.setItem(KEY, 'Żółta lista');
+    dialog.settleCaptureDraft(VAULT, ENCRYPTED, true);
+    dialog.showCaptureDrafts({ vaultPath: VAULT, pageId: TODAY });
+    const text = dialog.captureText(VAULT);
+    expect(text).toBe('Prezent\nŻółta lista');
+    const save = dialog.startCaptureSave();
+    dialog.dropCaptureDrafts();
+    dialog.endCaptureDraft(VAULT, 'Prezent', save);
+    expect(dialog.captureText(VAULT)).toBe('Żółta lista');
+    dialog.endCaptureDraft(VAULT, text, save);
+    expect(dialog.captureText(VAULT)).toBe('');
+  });
+
+  it('stays when another window stored the same line while a save with it went on', async () => {
+    const dialog = await newWindow();
+    dialog.setCaptureText(VAULT, 'Prezent\nser', OPEN);
+    const save = dialog.startCaptureSave();
+    dialog.dropCaptureDrafts();
+    window.localStorage.setItem(KEY, 'ser');
+    dialog.settleCaptureDraft(VAULT, ENCRYPTED, true);
+    dialog.endCaptureDraft(VAULT, 'Prezent\nser', save);
+    expect(dialog.captureText(VAULT)).toBe('ser');
+  });
+
   it('leaves the disk only in the window that the user is in', async () => {
     const hidden = await newWindow();
     const dialog = await newWindow();

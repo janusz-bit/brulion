@@ -3600,6 +3600,11 @@ export interface PageRichBlocksResult {
 export interface PageSaveAttachmentParams {
   base64Data: string;
   filename: string;
+  /**
+   * The page the caller adds the link to itself (`page.append`): when it can take none, the
+   * answer is its refusal and nothing is saved.
+   */
+  forPageId?: string;
   pageId?: string;
 }
 

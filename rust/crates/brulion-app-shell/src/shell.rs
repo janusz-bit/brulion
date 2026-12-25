@@ -3962,6 +3962,9 @@ impl AppShell {
             "page.saveAttachment" => {
                 let p: PageSaveAttachmentParams =
                     parse_params::<rpc_method::PageSaveAttachment>(method, params)?;
+                if let Some(page) = &p.for_page_id {
+                    self.page_text_for_write(&normalize_page_id(page)?)?;
+                }
                 let fs = Arc::clone(&self.fs);
                 let (result, vault_path) = {
                     let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
