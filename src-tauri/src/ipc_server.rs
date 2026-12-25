@@ -63,8 +63,8 @@ use crate::automation::{
 };
 use crate::backend::AppBackend;
 use crate::extensions_vm::{
-    ExtensionsVmRuntime, LiveExtensionSnapshot, VmNotebook, parse_luau_error_line,
-    show_extension_writes,
+    ExtensionRuntimeDto, ExtensionsVmRuntime, LiveExtensionSnapshot, VmNotebook,
+    parse_luau_error_line, show_extension_writes,
 };
 use crate::paths::{
     AutomationTargetMode, ScheduleCadenceKind, load_desktop_config, save_desktop_config,
@@ -4127,6 +4127,39 @@ pub fn parse_theme_tokens(tokens: &serde_json::Value) -> Result<ThemeLayer, (Str
     theme_layer_from(&map).map_err(|why| (control_error::BAD_PARAMS.to_owned(), why))
 }
 
+/// Adds to the answer of `extensions.list` what only the VM knows of each: whether it runs and what
+/// is wrong with it, and what the code of a page registered.
+fn add_what_the_vm_knows(answer: &mut serde_json::Value, known: &[ExtensionRuntimeDto]) {
+    let listed = answer
+        .get_mut("extensions")
+        .and_then(serde_json::Value::as_array_mut);
+    for entry in listed.into_iter().flatten() {
+        let Some(vm) = known.iter().find(|k| entry["id"] == k.id.as_str()) else {
+            continue;
+        };
+        let kind = match &vm.path {
+            _ if vm.live.is_some() => "live",
+            _ if vm.builtin => "builtin",
+            Some(path) if brulion_util::paths::is_markdown(path) => "page",
+            _ => "file",
+        };
+        entry["title"] = vm.name.as_str().into();
+        entry["kind"] = kind.into();
+        entry["state"] = vm.state.as_str().into();
+        entry["message"] = vm.errors.join("\n").into();
+        entry["permissions"] = serde_json::json!(vm.permissions);
+        entry["commands"] = serde_json::json!(vm.commands);
+        entry["views"] = serde_json::json!(vm.views);
+        entry["hooks"] = serde_json::json!(vm.hooks);
+        if let Some(path) = &vm.path {
+            entry["path"] = path.as_str().into();
+        }
+        if let Some(why) = &vm.reactions_stopped {
+            entry["reactionsStopped"] = why.as_str().into();
+        }
+    }
+}
+
 fn theme_catalog_json() -> serde_json::Value {
     serde_json::Value::Array(
         theme_tokens()
@@ -5989,6 +6022,11 @@ fn dispatch_sync_method<R: Runtime>(
                 .try_state::<ExtensionsVmRuntime>()
                 .map(|vm| vm.list_live_blocking())
                 .unwrap_or_default();
+            if app.try_state::<ExtensionsVmRuntime>().is_some() {
+                let known = crate::extensions_vm::list_blocking(app, None)
+                    .map_err(|e| MethodFailure::new(control_error::FAILED, e))?;
+                add_what_the_vm_knows(&mut out, &known.extensions);
+            }
             if let Some(obj) = out.as_object_mut() {
                 obj.insert(
                     "live".to_owned(),
@@ -9275,6 +9313,56 @@ done
     }
 
     #[test]
+    fn an_extension_is_listed_with_its_state_and_the_events_it_hears() {
+        let extension = |id: &str, path: Option<&str>| ExtensionRuntimeDto {
+            id: id.to_owned(),
+            name: "Żółw".to_owned(),
+            description: String::new(),
+            builtin: path.is_none(),
+            enabled: true,
+            state: "running".to_owned(),
+            permissions: vec!["write".to_owned()],
+            path: path.map(str::to_owned),
+            commands: Vec::new(),
+            views: Vec::new(),
+            errors: Vec::new(),
+            hooks: vec!["change".to_owned(), "open".to_owned()],
+            reactions_stopped: None,
+            live: None,
+        };
+        let mut stopped = extension("page:Zbieg.md", Some("Zbieg.md"));
+        stopped.hooks.clear();
+        stopped.reactions_stopped = Some("model".to_owned());
+        stopped.errors = vec!["pierwszy".to_owned(), "drugi".to_owned()];
+        let known = [
+            extension("fiszki", None),
+            stopped,
+            extension("plik", Some(".brulion/extensions/plik.luau")),
+        ];
+        let mut answer = serde_json::json!({ "extensions": [
+            { "id": "fiszki", "trusted": true }, { "id": "page:Zbieg.md" }, { "id": "plik" },
+            { "id": "nieznane" }
+        ] });
+        add_what_the_vm_knows(&mut answer, &known);
+        let all = &answer["extensions"];
+        assert_eq!(
+            all[0],
+            serde_json::json!({
+                "id": "fiszki", "trusted": true, "title": "Żółw", "kind": "builtin",
+                "state": "running", "message": "", "permissions": ["write"], "commands": [],
+                "views": [], "hooks": ["change", "open"]
+            })
+        );
+        assert_eq!(all[1]["kind"], "page");
+        assert_eq!(all[1]["path"], "Zbieg.md");
+        assert_eq!(all[1]["message"], "pierwszy\ndrugi");
+        assert_eq!(all[1]["hooks"], serde_json::json!([]));
+        assert_eq!(all[1]["reactionsStopped"], "model");
+        assert_eq!(all[2]["kind"], "file");
+        assert_eq!(all[3], serde_json::json!({ "id": "nieznane" }));
+    }
+
+    #[test]
     fn settings_and_set_cover_all_desktop_app_settings_fields() {
         let mut backend = AppBackend::new();
         let snapshot = backend
@@ -9391,7 +9479,13 @@ done
 
         // 4. `extensions` reports the live extension, and `contributions` exposes its toolbar button.
         let exts = stage.call("extensions", serde_json::json!({}));
-        assert!(exts.ok);
+        assert!(exts.ok, "{} {}", exts.code, exts.message);
+        let listed = exts.result["extensions"].as_array().unwrap();
+        assert!(!listed.is_empty());
+        for ext in listed {
+            assert_eq!(ext["kind"], "builtin", "{ext}");
+            assert!(ext["state"].is_string() && ext["hooks"].is_array(), "{ext}");
+        }
         assert!(
             exts.result["live"]
                 .as_array()

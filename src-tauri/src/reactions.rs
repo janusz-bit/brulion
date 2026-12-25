@@ -190,6 +190,8 @@ struct FeedState {
     halted: bool,
     /// How often extensions were switched or approved.
     switches: u64,
+    /// The extensions the user switched on since the VM asked last.
+    switched_on: BTreeSet<String>,
     /// What the window was told of the view it shows: 0, that nobody wants it, or a number that
     /// asks for it (another one asks again).
     view_asked: u64,
@@ -705,6 +707,15 @@ impl ReactionFeed {
         self.with(FeedState::extensions_changed);
     }
 
+    /// The user switched the extension on: reactions of it that were stopped may run again.
+    pub fn switched_on(&self, extension: &str) {
+        self.state().switched_on.insert(extension.to_owned());
+    }
+
+    pub(crate) fn take_switched_on(&self) -> BTreeSet<String> {
+        std::mem::take(&mut self.state().switched_on)
+    }
+
     /// What the window says: whether Restricted Mode is on, and the view it shows. Answers
     /// whether the view is wanted ([`VIEW_WANTED_EVENT`]).
     pub fn window(&self, restricted: bool, route: Option<WindowRoute>) -> u64 {
@@ -977,6 +988,50 @@ pub(crate) fn written_in_turns(most: u32, changes: usize) -> String {
         most,
         changes
     )
+}
+
+/// Why the reactions of an extension were stopped on this device, until the user switches it on
+/// again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Stopped {
+    /// They wrote all they may in an hour.
+    Writes,
+    /// They asked the model as often as they may in an hour.
+    Asks,
+    /// They made pages in answer to another device or program again and again.
+    Answers,
+}
+
+impl Stopped {
+    /// As the notebook's device state keeps it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Writes => "writes",
+            Self::Asks => "model",
+            Self::Answers => "answers",
+        }
+    }
+}
+
+/// The reactions of the extension `title` were stopped.
+pub(crate) fn stopped(title: &str, why: Stopped) -> String {
+    match why {
+        Stopped::Writes => tr!(
+            "brulion::reactions",
+            "%1: its reactions wrote more than they may in an hour. They are off on this device until you switch the extension off and on.",
+            title
+        ),
+        Stopped::Asks => tr!(
+            "brulion::reactions",
+            "%1: its reactions asked the AI model more often than they may in an hour. They are off on this device until you switch the extension off and on.",
+            title
+        ),
+        Stopped::Answers => tr!(
+            "brulion::reactions",
+            "%1: its reactions kept making pages in answer to changes from another device or program. They are off on this device until you switch the extension off and on.",
+            title
+        ),
+    }
 }
 
 /// A burst was longer than what a reaction hears of.
@@ -1887,7 +1942,7 @@ mod tests {
     #[test]
     fn every_text_of_the_console_is_in_the_catalog() {
         let keys = brulion_tr::source_keys(include_str!("reactions.rs"));
-        assert_eq!(keys.len(), 4, "{keys:#?}");
+        assert_eq!(keys.len(), 7, "{keys:#?}");
         for key in &keys {
             for language in CatalogLanguage::ALL {
                 assert!(

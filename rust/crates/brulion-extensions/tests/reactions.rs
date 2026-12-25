@@ -520,6 +520,44 @@ fn a_page_taken_away_since_the_index_read_it_is_not_made_again() {
 }
 
 #[test]
+fn a_page_found_to_be_gone_is_refused_by_its_other_names_too() {
+    let secret = "---\naliases: [Skrytka]\n---\n- tajne\n";
+    for follows in [true, false] {
+        let mut app = App::open(&[("Dom/Sejf.md", secret), ("Praca/Sejf.md", "- praca\n")]);
+        // (With a reaction to changes the host tells of what others did, and else it does not.)
+        let event = if follows { "change" } else { "open" };
+        app.load("pisarz", &format!("brulion.on('{event}', function(e) end)"));
+        assert_eq!(app.nb.index.borrow().records_replaced(), follows);
+        let file = format!("{}/Dom/Sejf.md", common::nb::ROOT);
+        assert!(brulion_vault::VaultFs::remove_file(&app.nb.fs, &file));
+        let code = "local text = brulion.read('Dom/Sejf.md')\n\
+                    local said = {}\n\
+                    for _, name in { 'Dom/Sejf.md', 'Sejf', 'skrytka' } do\n\
+                        for _, f in { brulion.write, brulion.appendToPage } do\n\
+                            local ok, err = pcall(f, name, text)\n\
+                            table.insert(said, if ok then 'ok' else string.match(tostring(err), 'stale') or err)\n\
+                        end\n\
+                    end\n\
+                    return table.concat(said, ' ')";
+        let done = app.nb.engine.evaluate("pisarz", code, "test");
+        assert_eq!(
+            done.value.to_qstring(),
+            "stale stale stale stale stale stale",
+            "{}",
+            done.error
+        );
+        assert_eq!(app.nb.on_disk("Praca/Sejf.md"), "- praca\n");
+        assert!(!app.nb.vault.borrow_mut().exists("Skrytka.md"));
+        // The other page by its own path, and each name once it was read again, are written.
+        let code = "brulion.appendToPage('Praca/Sejf', '- a')\n\
+                    brulion.read('Sejf') brulion.write('sejf', '- b')";
+        let done = app.nb.engine.evaluate("pisarz", code, "test");
+        assert!(done.ok(), "{}", done.error);
+        assert_eq!(app.nb.on_disk("Praca/Sejf.md"), "- b");
+    }
+}
+
+#[test]
 fn a_day_is_not_made_for_a_line_that_may_not_be_written_and_its_template_counts() {
     let mut app = App::open(&[]);
     app.load("pisarz", "brulion.command('nic', function() end)");

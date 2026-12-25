@@ -217,6 +217,13 @@ impl ChangeBatch {
         }
     }
 
+    /// Whether a sync or another program had a part in it and the user here had none. (What an
+    /// extension wrote in answer to the burst before often comes with the next one.)
+    pub fn is_from_outside(&self) -> bool {
+        let has = |sought: &[Origin]| self.changes.iter().any(|c| sought.contains(&c.origin));
+        has(&[Origin::Sync, Origin::Other]) && !has(&[Origin::App])
+    }
+
     pub fn is_empty(&self) -> bool {
         self.changes.is_empty() && self.tasks.is_empty()
     }

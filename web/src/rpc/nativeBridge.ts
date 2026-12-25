@@ -941,6 +941,10 @@ export interface ExtensionRuntimeDto {
   commands: ExtensionCommandRefDto[];
   views: ExtensionViewRefDto[];
   errors: string[];
+  /** The events it reacts to now (`brulion.on`). */
+  hooks?: string[];
+  /** Its reactions were stopped on this device: `writes`, `model` or `answers`. */
+  reactionsStopped?: string;
   /** Loaded for this run of the app (`brulion-cli app load`): who sent it. */
   live?: string;
 }

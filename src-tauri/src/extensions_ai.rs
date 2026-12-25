@@ -1365,6 +1365,66 @@ end)"#;
         assert!(!renamed.root.join("Lista.md").exists());
     }
 
+    #[test]
+    fn the_text_of_a_page_that_is_gone_goes_into_no_other_page_by_any_of_its_names() {
+        // (Read by `read`, then written by `last`: by path and title, an alias in other letters, a
+        // block's text, and a line added by the name it was read by.)
+        let writes = "brulion.write(NAME, text .. '- ' .. a .. '\\n')";
+        let appends = "brulion.appendToPage(NAME, '- ' .. a)";
+        let blocks = "brulion.blocks({ page = 'Skrytka' })[1].text";
+        for (read, last, name) in [
+            ("brulion.read(e.path)", writes, "e.page"),
+            ("brulion.read(e.path)", appends, "e.page"),
+            ("brulion.read(e.page)", appends, "e.page"),
+            ("brulion.read('Dom/Sejf')", writes, "'Sejf.md'"),
+            ("brulion.read('Skrytka')", writes, "'skrytka'"),
+            ("brulion.read(e.path)", writes, "'Skrytka'"),
+            (blocks, writes, "'Skrytka'"),
+            (blocks, appends, "'Skrytka'"),
+        ] {
+            let case = format!("{read}, {last}, {name}");
+            let server = ModelServer::start(Reply::Later(completion("STRESZCZENIE")));
+            let code = format!(
+                "brulion.on('save', function(e)\n if e.path ~= 'Dom/Sejf.md' then return end\n\
+                 local text = {read}\n local a = brulion.ai('?')\n {}\n end)",
+                last.replace("NAME", name)
+            );
+            let stage = Stage::new(&[("Dopisuje", "ai, write", &code)], Some(&server));
+            for folder in ["Dom", "Praca"] {
+                fs::create_dir_all(stage.root.join(folder)).unwrap();
+            }
+            fs::write(stage.root.join("Praca/Sejf.md"), "- praca\n").unwrap();
+            let secret = |line: &str| format!("---\naliases: [Skrytka]\n---\n- {line}\n");
+            fs::write(stage.root.join("Dom/Sejf.md"), secret("x")).unwrap();
+            with_reactions(&stage, &["Inna"], false);
+            stage.rpc(
+                "page.write",
+                json!({ "pageId": "Dom/Sejf.md", "content": secret("TAJNE") }),
+            );
+            wait_until("the model is asked", || server.asked() == 1);
+            stage.rpc(
+                "encryption.encryptNote",
+                json!({ "pageId": "Dom/Sejf.md", "password": "Źdźbło trawy" }),
+            );
+            server.release();
+            let stale = || {
+                let vm = stage.app.state::<ExtensionsVmRuntime>();
+                let lines = vm.console_lines(Some(0), 100).lines;
+                lines.iter().any(|l| l.text.contains("stale:"))
+            };
+            wait_until(&format!("the write is refused: {case}"), stale);
+            let other = fs::read_to_string(stage.root.join("Praca/Sejf.md")).unwrap();
+            assert_eq!(other, "- praca\n", "{case}");
+            for word in ["TAJNE", "STRESZCZENIE"] {
+                assert_eq!(
+                    files_with(&stage.root, word),
+                    Vec::<PathBuf>::new(),
+                    "{case}"
+                );
+            }
+        }
+    }
+
     /// The files below `dir` that hold `word`.
     fn files_with(dir: &std::path::Path, word: &str) -> Vec<PathBuf> {
         let mut found = Vec::new();
@@ -1449,6 +1509,13 @@ end)"#;
             fs::write(stage.root.join("Sejf.mdenc"), "{}").unwrap();
         });
         assert_eq!(synced, none, "by a sync");
+        let deleted = secret_after("Sejf", |stage| {
+            stage.rpc("page.delete", json!({ "pageId": "Sejf.md" }));
+            let trash = stage.rpc("trash.list", json!({}));
+            let path = &trash["items"][0]["trashPath"];
+            stage.rpc("trash.deletePermanent", json!({ "trashPath": path }));
+        });
+        assert_eq!(deleted, none, "deleted for good");
     }
 
     #[test]

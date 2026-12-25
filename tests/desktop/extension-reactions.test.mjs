@@ -84,6 +84,11 @@ test('nothing runs in Restricted mode, and what happened in it is not told later
 
   await app.click({ objectName: 'extensions-restricted-mode-toggle' });
   await app.waitFor({ objectName: 'extensions-restricted-hint', gone: true });
+  const { extensions } = await app.control.call('extensions', {});
+  const listed = extensions.find((e) => e.id === ID);
+  assert.equal(listed.state, 'running');
+  assert.equal(listed.kind, 'page');
+  assert.deepEqual(listed.hooks, ['change', 'journal', 'open', 'route', 'save', 'task', 'timer']);
   // (What happened until the switch is dropped with the first round: the note comes after it.)
   await sleep(1_500);
   await app.writeNote('Zadania.md', '- [ ] Nakarmić żółwia\n');

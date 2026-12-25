@@ -432,6 +432,27 @@ pub static CATALOG: &[CatalogEntry] = &[
     },
     CatalogEntry {
         context: "brulion::reactions",
+        text: "%1: its reactions wrote more than they may in an hour. They are off on this device until you switch the extension off and on.",
+        disambiguation: "",
+        pl: "%1: jego reakcje zapisały więcej, niż mogą w ciągu godziny. Są wyłączone na tym urządzeniu, dopóki nie wyłączysz i nie włączysz rozszerzenia.",
+        de: "Die Reaktionen von %1 haben mehr geschrieben, als in einer Stunde erlaubt ist. Sie sind auf diesem Gerät aus, bis du die Erweiterung aus- und wieder einschaltest.",
+    },
+    CatalogEntry {
+        context: "brulion::reactions",
+        text: "%1: its reactions asked the AI model more often than they may in an hour. They are off on this device until you switch the extension off and on.",
+        disambiguation: "",
+        pl: "%1: jego reakcje pytały model AI częściej, niż mogą w ciągu godziny. Są wyłączone na tym urządzeniu, dopóki nie wyłączysz i nie włączysz rozszerzenia.",
+        de: "Die Reaktionen von %1 haben das KI-Modell öfter gefragt, als in einer Stunde erlaubt ist. Sie sind auf diesem Gerät aus, bis du die Erweiterung aus- und wieder einschaltest.",
+    },
+    CatalogEntry {
+        context: "brulion::reactions",
+        text: "%1: its reactions kept making pages in answer to changes from another device or program. They are off on this device until you switch the extension off and on.",
+        disambiguation: "",
+        pl: "%1: jego reakcje wciąż tworzyły strony w odpowiedzi na zmiany z innego urządzenia lub programu. Są wyłączone na tym urządzeniu, dopóki nie wyłączysz i nie włączysz rozszerzenia.",
+        de: "Die Reaktionen von %1 haben immer wieder Seiten als Antwort auf Änderungen von einem anderen Gerät oder Programm angelegt. Sie sind auf diesem Gerät aus, bis du die Erweiterung aus- und wieder einschaltest.",
+    },
+    CatalogEntry {
+        context: "brulion::reactions",
         text: "Too much happened at once: a reaction hears of at most %1 events. Not passed on: %2.",
         disambiguation: "",
         pl: "Za dużo wydarzyło się naraz: reakcja dostaje najwyżej %1 zdarzeń. Nieprzekazane: %2.",

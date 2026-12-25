@@ -23,9 +23,11 @@ use std::cell::RefCell;
 use std::collections::HashSet;
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use brulion_dates::{Date, Now, ui_locale_or};
 use brulion_index::query::{QueryOptions, parse_query};
+use brulion_index::resolve::{NameTable, TargetForm};
 use brulion_index::{ParsedNote, ReplacedNote, VaultIndex, run_query};
 use brulion_markdown::types::{Block, BlockKind, LinkKind};
 use brulion_markdown::{
@@ -165,9 +167,45 @@ pub struct SeenPages {
     /// Pages somebody changed, or took away, since the call read them, though the index has them as
     /// they are now: refused until they are read again.
     pub read_again: HashSet<String>,
-    /// The page each name (as the script wrote it) led to when it was read: a name or an alias may
-    /// lead to another page of the same title by now, or to none.
+    /// The page each name (folded) led to when it was read; "": to none.
     names: HashMap<String, String>,
+    /// Where the names led before others changed them during the call: a title or an alias may lead
+    /// to another page by now, or to none, however the script came by the text it has.
+    before: Vec<NamesBefore>,
+}
+
+/// The names of the pages as they were ([`VaultIndex::names_now`]).
+#[derive(Debug, Clone)]
+struct NamesBefore(Arc<NameTable>);
+
+impl PartialEq for NamesBefore {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for NamesBefore {}
+
+impl SeenPages {
+    /// Others changed notes since `before` was taken; `now`: the names after that.
+    pub fn others_changed_names(&mut self, before: Arc<NameTable>, now: &Arc<NameTable>) {
+        if !Arc::ptr_eq(&before, now) {
+            self.before.push(NamesBefore(before));
+        }
+    }
+
+    /// The page `page` led to when the extension knew it last, unless that is `path`, where it leads
+    /// now ("": nowhere). What the extension wants to write there was meant for the other one.
+    fn led_elsewhere(&self, page: &str, path: &str) -> Option<String> {
+        if let Some(read) = self.names.get(&fold_key(page.trim())) {
+            return (!read.is_empty() && read != path).then(|| read.clone());
+        }
+        self.before
+            .iter()
+            .filter_map(|names| names.0.resolve(page.trim(), "", TargetForm::Raw))
+            .find(|led| paths::is_markdown(led) && **led != *path)
+            .map(|led| led.to_string())
+    }
 }
 
 /// Whether `page`, a name as scripts write it (`"Dom"`, `"Prywatne/Dom"`, a path), may mean the note
@@ -204,6 +242,9 @@ pub struct NotebookHost {
     /// Asked before every write (never in a dry run); its error is the script's, and nothing is
     /// written.
     pub on_may_write: Option<MayWriteFn>,
+    /// Called before [`Self::on_written`] when the write made the page (told where
+    /// [`Self::on_may_write`] is asked).
+    pub on_made: Option<TextFn>,
     /// Called after every write the host made (the path written).
     pub on_written: Option<TextFn>,
     /// Called before [`Self::on_written`] when the page held another text than the index right
@@ -329,6 +370,7 @@ impl NotebookHost {
             on_notify: None,
             on_log: None,
             on_status: None,
+            on_made: None,
             on_written: None,
             on_outside_change: None,
             on_may_write: None,
@@ -469,8 +511,25 @@ impl NotebookHost {
             self.follow_outside_change(path, before);
             self.index.borrow_mut().update(path, content);
         }
+        if before.is_none()
+            && self.on_may_write.is_some()
+            && let Some(f) = self.on_made.as_mut()
+        {
+            f(extension, path);
+        }
         if let Some(f) = self.on_written.as_mut() {
             f(extension, path);
+        }
+    }
+
+    /// Refuses a write to `path` when `page` meant another page as far as the extension knows
+    /// ([`SeenPages::led_elsewhere`]).
+    fn leads_where_it_did(&self, page: &str, path: &str) -> Result<(), HostError> {
+        match self.seen.borrow().led_elsewhere(page, path) {
+            Some(led) if !self.options.dry_run => {
+                Err(format!("stale: the page is not where it was read ({led})"))
+            }
+            _ => Ok(()),
         }
     }
 
@@ -511,10 +570,13 @@ impl NotebookHost {
             self.follow_outside_change(path, there.as_deref());
         } else {
             let mut index = self.index.borrow_mut();
+            let names = index.names_now();
             match there {
                 Some(text) => index.update(path, &text),
                 None => index.remove(path),
             }
+            let mut seen = self.seen.borrow_mut();
+            seen.others_changed_names(names, &index.names_now());
         }
         // (Trying again with the old text is no better.)
         self.seen.borrow_mut().read_again.insert(path.to_owned());
@@ -539,10 +601,13 @@ impl NotebookHost {
             if held.as_ref().map(|note| &*note.content) == before {
                 return;
             }
+            let names = index.names_now();
             match before {
                 Some(text) => index.update(path, text),
                 None => index.remove(path),
             }
+            let mut seen = self.seen.borrow_mut();
+            seen.others_changed_names(names, &index.names_now());
             (held, as_indexed(&index, path))
         };
         if let Some(f) = self.on_outside_change.as_mut() {
@@ -698,7 +763,7 @@ impl Host for NotebookHost {
             // (From here on the extension knows that it is gone.)
             let mut seen = self.seen.borrow_mut();
             seen.read_again.retain(|gone| !is_named(gone, page));
-            seen.names.remove(page);
+            seen.names.insert(fold_key(page.trim()), String::new());
             return None;
         }
         if let Some(at) = self.dry_write_index(&path) {
@@ -707,7 +772,7 @@ impl Host for NotebookHost {
         {
             let mut seen = self.seen.borrow_mut();
             seen.read_again.remove(&path);
-            seen.names.insert(page.to_owned(), path.clone());
+            seen.names.insert(fold_key(page.trim()), path.clone());
         }
         Some(
             self.index
@@ -1123,12 +1188,7 @@ impl Host for NotebookHost {
     fn write(&mut self, extension: &str, page: &str, content: &str) -> Result<(), HostError> {
         let cannot = || format!("cannot create the page \"{page}\"");
         let mut path = self.path_of(page);
-        if let Some(read) = self.seen.borrow().names.get(page)
-            && *read != path
-            && !self.options.dry_run
-        {
-            return Err(format!("stale: the page is not where it was read ({read})"));
-        }
+        self.leads_where_it_did(page, &path)?;
         if path.is_empty() && self.options.dry_run {
             let planned = planned_page(&mut self.vault.borrow_mut(), page, None);
             if planned.path.is_empty() {
@@ -1187,6 +1247,9 @@ impl Host for NotebookHost {
                         .read_text(&created.path)
                         .unwrap_or_default();
                     self.index.borrow_mut().update(&created.path, &text);
+                }
+                if let Some(f) = self.on_made.as_mut() {
+                    f(extension, &created.path);
                 }
                 if let Some(f) = self.on_written.as_mut() {
                     f(extension, &created.path);
@@ -1298,6 +1361,7 @@ impl Host for NotebookHost {
         if path.is_empty() {
             return self.write(extension, page, &append_block("", markdown));
         }
+        self.leads_where_it_did(page, &path)?;
         self.append(extension, &path, markdown, false)
     }
 

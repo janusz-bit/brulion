@@ -1141,6 +1141,8 @@ impl AppBackend {
                 | "spell.setConfig"
                 | "settings.set"
                 | "commands.run"
+                | "extensions.toggle"
+                | "extensions.approveVersion"
         ) {
             Some(params.clone())
         } else {
@@ -1613,6 +1615,13 @@ impl AppBackend {
             }
             // ("Run this version" approves and switches on: `enable`.)
             "extensions.toggle" | "extensions.approveVersion" => {
+                let given = |key: &str| params.and_then(|p| p.get(key));
+                let on = ["enabled", "enable"]
+                    .iter()
+                    .any(|key| given(key).and_then(Value::as_bool) == Some(true));
+                if on && let Some(id) = given("id").and_then(Value::as_str) {
+                    self.reactions.switched_on(id);
+                }
                 self.reactions.extensions_changed();
                 self.persisted.extension_enabled = self.shell.extension_enabled_snapshot();
                 self.persist_state();
@@ -5941,6 +5950,22 @@ mod tests {
             (&ext["enabled"], &ext["trusted"]),
             (&json!(true), &json!(true))
         );
+    }
+
+    #[test]
+    fn only_switching_an_extension_on_lets_its_stopped_reactions_run_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault_dir = dir.path().join("vault");
+        std::fs::create_dir_all(&vault_dir).unwrap();
+        let state_path = dir.path().join("shell-state.json");
+        let mut backend = AppBackend::with_paths(Some(state_path), Some(vault_dir), None);
+        let mut toggle = |enabled: bool| {
+            let params = json!({ "id": "silownia", "enabled": enabled });
+            backend.dispatch("extensions.toggle", params).unwrap();
+            backend.reactions.take_switched_on()
+        };
+        assert!(toggle(false).is_empty());
+        assert!(toggle(true).into_iter().eq(["silownia".to_owned()]));
     }
 
     #[test]

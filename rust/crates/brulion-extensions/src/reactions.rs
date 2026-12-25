@@ -71,6 +71,9 @@ pub struct Turn {
     /// How deep in a chain of extensions answering each other the call is: what it writes is one
     /// deeper (`events`).
     pub depth: i64,
+    /// The burst it answers, when nobody here had a hand in that: it came by a sync or from another
+    /// program alone.
+    pub outside: Option<u64>,
 }
 
 /// What of a burst no reaction hears of.
@@ -169,6 +172,15 @@ impl Returns {
     }
 }
 
+/// How often an extension made pages in answer to what came from outside alone.
+#[derive(Debug, Clone, Copy)]
+struct Answers {
+    count: u32,
+    /// The burst it answered last: what it writes for one counts once.
+    burst: u64,
+    at: Instant,
+}
+
 /// See the module's documentation.
 #[derive(Debug, Default)]
 pub struct Reactions {
@@ -182,6 +194,8 @@ pub struct Reactions {
     off: HashSet<Hook>,
     left_out: LeftOut,
     returns: Returns,
+    answers: HashMap<String, Answers>,
+    bursts: u64,
 }
 
 impl Reactions {
@@ -194,6 +208,10 @@ impl Reactions {
     /// passed on this often; then not before it was left alone for an hour or the user wrote it
     /// here.
     pub const MAX_RETURNS: u32 = 30;
+    /// An extension that makes pages in answer to so many bursts from outside, with no hour of quiet
+    /// in between, most likely answers another device's extension, which answers it. (A page it
+    /// only writes again counts for [`Self::MAX_RETURNS`].)
+    pub const MAX_ANSWERS: u32 = 100;
 
     /// The hooks there are now. The calls that wait for a hook that is gone are dropped.
     pub fn set_hooks(&mut self, hooks: Vec<Hook>) {
@@ -359,6 +377,8 @@ impl Reactions {
         self.found = earlier.found;
         self.batch = earlier.batch;
         self.returns = earlier.returns;
+        self.answers = earlier.answers;
+        self.bursts = earlier.bursts;
         self.left_out = earlier.left_out;
     }
 
@@ -435,6 +455,8 @@ impl Reactions {
     /// events of it.
     pub fn flush(&mut self) {
         let burst = std::mem::take(&mut self.batch);
+        self.bursts += 1;
+        let outside = burst.is_from_outside().then_some(self.bursts);
         let mut journals_left_out = 0;
         let mut changes: HashMap<String, Arc<VariantMap>> = HashMap::new();
         for hook in self.hooks.clone() {
@@ -462,7 +484,7 @@ impl Reactions {
                 _ => Vec::new(),
             };
             let depth = burst.depth_for(extension);
-            self.push_all(&hook, events, depth);
+            self.push_all(&hook, events, depth, outside);
         }
         self.left_out.too_many += burst.left_out() + journals_left_out;
         self.left_out.too_deep += burst.dropped();
@@ -478,17 +500,25 @@ impl Reactions {
                     hook,
                     event: Arc::clone(&arg),
                     depth: 0,
+                    outside: None,
                 });
             }
         }
     }
 
     /// [`Self::push`] of what one burst has for `hook`; the queue is counted once.
-    fn push_all(&mut self, hook: &Hook, events: Vec<Arc<VariantMap>>, depth: i64) {
+    fn push_all(
+        &mut self,
+        hook: &Hook,
+        events: Vec<Arc<VariantMap>>,
+        depth: i64,
+        outside: Option<u64>,
+    ) {
         let turn = |event| Turn {
             hook: hook.clone(),
             event,
             depth,
+            outside,
         };
         if hook.event == "change" {
             events.into_iter().for_each(|event| self.push(turn(event)));
@@ -510,6 +540,8 @@ impl Reactions {
             "change" => waiting.next().map(|there| {
                 join_change(Arc::make_mut(&mut there.event), &turn.event);
                 there.depth = there.depth.max(turn.depth);
+                // (Of several bursts one from here is enough.)
+                there.outside = there.outside.and(turn.outside);
             }),
             "open" | "day" => waiting
                 .next()
@@ -546,6 +578,29 @@ impl Reactions {
     /// Whether [`Self::next`] has a call to make.
     pub fn has_turn(&self, held: impl Fn(&Hook) -> bool) -> bool {
         self.turns.iter().any(|t| !held(&t.hook))
+    }
+
+    /// `extension` made a page in answer to the burst `outside` ([`Turn::outside`]): true when that was
+    /// once too often ([`Self::MAX_ANSWERS`]).
+    pub fn answered(&mut self, extension: &str, outside: u64, now: Instant) -> bool {
+        let answers = self.answers.entry(extension.to_owned()).or_insert(Answers {
+            count: 0,
+            burst: 0,
+            at: now,
+        });
+        if now.saturating_duration_since(answers.at) >= Returns::QUIET {
+            answers.count = 0;
+        }
+        if answers.burst != outside {
+            (answers.burst, answers.at) = (outside, now);
+            answers.count += 1;
+        }
+        answers.count > Self::MAX_ANSWERS
+    }
+
+    /// The user lets the reactions of `extension` run again: what it did before counts no more.
+    pub fn begin_anew(&mut self, extension: &str) {
+        self.answers.remove(extension);
     }
 
     /// A call of `hook` ended: true when it failed for the third time in a row and is taken off
@@ -625,6 +680,30 @@ pub fn page_event(path: &str) -> VariantMap {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn answers_to_the_outside_count_once_a_burst_until_an_hour_of_quiet() {
+        let mut reactions = Reactions::default();
+        let start = Instant::now();
+        let at = |minutes: u64| start + Duration::from_secs(minutes * 60);
+        let most = u64::from(Reactions::MAX_ANSWERS);
+        for burst in 1..=most {
+            assert!(!reactions.answered("żółw", burst, at(burst)), "{burst}");
+            assert!(!reactions.answered("żółw", burst, at(burst)), "the same");
+        }
+        assert!(!reactions.answered("inny", most + 1, at(most)));
+        assert!(reactions.answered("żółw", most + 1, at(most + 59)));
+        assert!(
+            !reactions.answered("żółw", most + 2, at(most + 119)),
+            "an hour of quiet"
+        );
+        for burst in 0..most - 1 {
+            reactions.answered("żółw", most + 3 + burst, at(most + 119));
+        }
+        assert!(reactions.answered("żółw", 2 * most + 3, at(most + 119)));
+        reactions.begin_anew("żółw");
+        assert!(!reactions.answered("żółw", 2 * most + 4, at(most + 119)));
+    }
 
     #[test]
     fn a_note_written_in_turns_with_the_outside_stops_until_it_is_left_alone() {
