@@ -170,12 +170,13 @@ export function LockScreenOverlay() {
     };
   }, [lockStatus.locked]);
 
-  // The place changes when the biometric state does.
+  // The place changes when the biometric state does, and when the PIN is told of: of a notebook that
+  // opens locked it is known only a moment after the lock.
   useEffect(() => {
     if (!lockStatus.locked) return;
     const raf = requestAnimationFrame(placeFocus);
     return () => cancelAnimationFrame(raf);
-  }, [lockStatus.locked, bioAvailable, bioState]);
+  }, [lockStatus.locked, lockStatus.pinConfigured, bioAvailable, bioState]);
 
   useEffect(() => {
     if (lockStatus.locked && (lockStatus.retryAfterMs ?? 0) > 0) {
