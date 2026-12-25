@@ -768,6 +768,30 @@ describe('the quick capture, when another notebook is opened', () => {
     expect(JSON.stringify({ ...window.localStorage })).not.toContain(TYPED);
   });
 
+  it('saves nothing before the other one is read, and then once', async () => {
+    const app = await openFollower('quick-capture');
+    let answer = () => {};
+    app.beforeCall.do = (method) => {
+      if (method !== 'app.bootstrap') return undefined;
+      app.beforeCall.do = () => undefined;
+      return new Promise<void>((resolve) => (answer = resolve));
+    };
+    await app.opened(SECOND);
+    expect(state().ready).toBe(false);
+    typeInto(field(), TYPED);
+    fireEvent.click(screen.getByTestId('capture-target-task'));
+    const added = () => app.answered.filter((call) => call.endsWith('tasks.add'));
+    save();
+    await settle();
+    expect(added()).toEqual([]);
+    await act(async () => answer());
+    await waitFor(() => expect(state().ready).toBe(true));
+    expect(field()).toHaveValue(TYPED);
+    save();
+    await waitFor(() => expect(field()).toHaveValue(''));
+    expect(added()).toEqual([`${SECOND} tasks.add`]);
+  });
+
   it('keeps the draft of one that was only taken off the list', async () => {
     const app = await openFollower('quick-capture');
     typeInto(field(), TYPED);

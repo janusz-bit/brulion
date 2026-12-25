@@ -192,9 +192,9 @@ function useNotebookOfCapture() {
   const isEncrypted = useAppStore((s) => s.journalDays.some((d) => d.isToday && d.encrypted));
   // The documentation takes no capture: what is typed there is for the notebook the user comes back
   // to (without one, for the next that is opened), whose days are not known here.
-  if (isDocsVault) return { vaultPath: previousVaultPath ?? '', todayPage: null, encryptedPage: null };
   // (A window that follows another notebook does not know yet whether that is the documentation.)
   if (!ready) return { vaultPath: '', todayPage: null, encryptedPage: null };
+  if (isDocsVault) return { vaultPath: previousVaultPath ?? '', todayPage: null, encryptedPage: null };
   return { vaultPath, todayPage, encryptedPage: isEncrypted ? todayPage : null };
 }
 
@@ -442,7 +442,8 @@ export function QuickCaptureBody({
   })();
 
   const handleSave = useCallback(async () => {
-    if (saving) return;
+    // (Before the notebook is read it is not known where the text would go.)
+    if (saving || !useAppStore.getState().ready) return;
     let recorded = voiceNote;
     if (voiceRef.current?.isRecording()) {
       recorded = await voiceRef.current.stopIfRecording();
@@ -906,12 +907,12 @@ export function QuickCaptureWindow({
   const [earlyText, setEarlyText] = useState('');
   // Behind the lock a quick hand types the PIN, which belongs in no text: no field takes it
   // before the lock screen's own is there.
-  const presence = useCaptureIsInUse();
   const awaitsLockRef = useRef(startsLocked);
   if (isLocked) awaitsLockRef.current = false;
   // The window starts again with another notebook, and what is typed into it stays.
   const hasStartedRef = useRef(false);
   if (ready) hasStartedRef.current = true;
+  const presence = useCaptureIsInUse();
   useAppLockActivity(true);
   useEncryptedNotesLock();
 

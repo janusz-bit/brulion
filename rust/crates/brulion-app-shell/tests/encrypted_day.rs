@@ -327,6 +327,10 @@ fn a_reminder_that_will_not_ring_is_told() {
             "page.append",
             json!({ "pageId": TODAY, "text": "- [ ] Prezent ⏰ 2026-12-25 18:00", "separator": "line" }),
         ),
+        (
+            "qr.receive",
+            json!({ "text": "- [ ] Prezent ⏰ 2026-12-25 18:00", "target": "journal" }),
+        ),
     ];
     for (method, params) in with_reminder {
         let mut encrypted = app(&[]);

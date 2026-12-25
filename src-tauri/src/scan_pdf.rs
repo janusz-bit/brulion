@@ -1356,6 +1356,12 @@ trailer << /Size 5 /Root 1 0 R >>\nstartxref\n291\n%%EOF\n";
         assert_eq!(fs::read_to_string(dir.path().join(page)).unwrap(), cipher);
         // Nor is a scan left that is in no note.
         assert!(!dir.path().join("assets").exists());
+        // A note that is no UTF-8 would lose its letters.
+        let old = b"\xAF\xF3\xB3w\r\n";
+        fs::write(dir.path().join("Stara.md"), old).unwrap();
+        let refused = docscan_save_pages_pdf_blocking(&root, &scan, None, Some("Stara.md"));
+        assert!(refused.unwrap_err().contains("UTF-8"));
+        assert_eq!(fs::read(dir.path().join("Stara.md")).unwrap(), old);
         // Nor is a plain page made beside it.
         let plain = "journals/2026-12-24.md";
         let refused = docscan_save_pages_pdf_blocking(&root, &scan, Some("Żółw"), Some(plain));

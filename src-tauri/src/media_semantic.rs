@@ -496,8 +496,9 @@ fn page_for_embed(vault_root: &str, page_id: &str) -> Result<(Vault, Resolved), 
         }
     }
     let mut vault = open_native_vault(vault_root)?;
-    if let Some(day) = encrypted_day_at(&mut vault, &resolved.rel) {
-        return Err(format!("Cannot write {}: {day}", resolved.rel));
+    refuse_encrypted_day(&mut vault, &resolved.rel)?;
+    if let Some(bytes) = vault.read_binary(&resolved.rel) {
+        utf8_text(&resolved.rel, &bytes)?;
     }
     if !is_there {
         ensure_parent_within_canonical(&resolved.abs, &canonical_root)?;
@@ -505,7 +506,7 @@ fn page_for_embed(vault_root: &str, page_id: &str) -> Result<(Vault, Resolved), 
     Ok((vault, resolved))
 }
 
-/// Whether [`append_scan_to_page`] can take a link for `page_id`: asked before the scan is saved.
+/// Whether a link can go into the page `page_id`: asked before the scan is saved.
 pub(crate) fn check_page_for_embed(vault_root: &str, page_id: &str) -> Result<(), String> {
     page_for_embed(vault_root, page_id).map(|_| ())
 }
@@ -547,6 +548,23 @@ fn separated_block(existing: &str, block: &str) -> String {
     }
 }
 
+/// The text of a note that is written back: decoded lossily, it would lose its letters.
+fn utf8_text(rel: &str, bytes: &[u8]) -> Result<String, String> {
+    if std::str::from_utf8(bytes).is_err() {
+        return Err(format!(
+            "Cannot change {rel}: the file is not valid UTF-8 text"
+        ));
+    }
+    Ok(brulion_vault::util::decode_utf8(bytes))
+}
+
+fn refuse_encrypted_day(vault: &mut Vault, rel: &str) -> Result<(), String> {
+    match encrypted_day_at(vault, rel) {
+        Some(day) => Err(format!("Cannot write {rel}: {day}")),
+        None => Ok(()),
+    }
+}
+
 /// Rewrites the note `rel` (at `abs`) as `edit` of its current text with a compare-and-swap
 /// write, so a change another program makes meanwhile is never overwritten: the edit is made
 /// again on the new text, and after [`NOTE_UPDATE_ATTEMPTS`] an error is returned. A missing note
@@ -560,10 +578,13 @@ fn update_note_text(
     mut edit: impl FnMut(&str) -> String,
 ) -> Result<(), String> {
     for _ in 0..NOTE_UPDATE_ATTEMPTS {
-        let existing = match vault.read_text(rel) {
-            Some(text) => text,
-            None => match fs::metadata(abs) {
-                Err(e) if e.kind() == io::ErrorKind::NotFound && create => String::new(),
+        let bytes = vault.read_binary(rel);
+        if bytes.is_none() {
+            match fs::metadata(abs) {
+                Err(e) if e.kind() == io::ErrorKind::NotFound && create => {
+                    // (A sync may have brought the day's encrypted page in its place.)
+                    refuse_encrypted_day(vault, rel)?;
+                }
                 Err(e) => return Err(io_err(&e, rel)),
                 Ok(_) => {
                     return Err(match File::open(abs) {
@@ -571,11 +592,19 @@ fn update_note_text(
                         Ok(_) => format!("EIO: cannot read target page: {rel}"),
                     });
                 }
-            },
+            }
+        }
+        let existing = match &bytes {
+            Some(bytes) => utf8_text(rel, bytes)?,
+            None => String::new(),
         };
         let updated = edit(&existing);
         before_note_write(abs);
-        match vault.write_text_if_unchanged(rel, &updated, &existing, ChangeSource::System) {
+        let written = match &bytes {
+            Some(bytes) => vault.write_text_over(rel, &updated, bytes, ChangeSource::System),
+            None => vault.write_text_if_unchanged(rel, &updated, "", ChangeSource::System),
+        };
+        match written {
             WriteOutcome::Written => return Ok(()),
             WriteOutcome::Changed => continue,
             WriteOutcome::Failed => {
@@ -1202,6 +1231,10 @@ pub fn save_webpicture_to_vault_blocking(
     if format.is_empty() {
         return Err("Bytes are not a recognized image format".to_owned());
     }
+    let page_id = insert_into_page_id.map(str::trim).filter(|s| !s.is_empty());
+    if let Some(page_id) = page_id {
+        check_page_for_embed(vault_root, page_id)?;
+    }
     let (canonical_root, root_norm) = canonical_vault_root(vault_root)?;
     let filename = build_webpicture_filename(final_url, format, target_name);
     let (dest_abs, saved_rel) = next_non_colliding_asset_path(&root_norm, &filename)?;
@@ -1209,7 +1242,7 @@ pub fn save_webpicture_to_vault_blocking(
     write_bytes_atomic(&dest_abs, data)?;
 
     let markdown_embed = format!("![[{saved_rel}]]");
-    if let Some(page_id) = insert_into_page_id.map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(page_id) = page_id {
         append_markdown_embed_to_page(vault_root, page_id, &markdown_embed)?;
     }
 
@@ -1271,6 +1304,10 @@ pub fn docscan_to_pdf_blocking(
         ));
     }
 
+    let page_id = insert_into_page_id.map(str::trim).filter(|s| !s.is_empty());
+    if let Some(page_id) = page_id {
+        check_page_for_embed(vault_root, page_id)?;
+    }
     let (canonical_root, root_norm) = canonical_vault_root(vault_root)?;
     let mut pages: Vec<Vec<u8>> = Vec::with_capacity(source_image_paths.len());
     let mut total_input_bytes: u64 = 0;
@@ -1337,7 +1374,7 @@ pub fn docscan_to_pdf_blocking(
     write_bytes_atomic(&dest_abs, &pdf_bytes)?;
 
     let markdown_embed = format!("![[{saved_rel}]]");
-    if let Some(page_id) = insert_into_page_id.map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(page_id) = page_id {
         append_markdown_embed_to_page(vault_root, page_id, &markdown_embed)?;
     }
 

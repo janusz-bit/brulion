@@ -725,24 +725,26 @@ export function ScanView() {
       }
 
       if (isTauriRuntime()) {
-        const { client } = useAppStore.getState();
+        const { client, activePage } = useAppStore.getState();
         const page = insertLink ? insertTargetPageId : null;
-        // (The shell has the key of an encrypted page, not the code that writes the PDF.)
-        const encryptedPage = page && client && isEncryptedPageId(page) ? page : null;
-        if (client && encryptedPage) {
-          const name = encryptedPage.replace(/^.*\//, '').replace(/\.[^.]+$/, '');
-          await refuseLockedPage(client, encryptedPage, name, {
+        // (The shell has the key of an encrypted page and the template of a note that is not written
+        // yet, not the code that writes the PDF.)
+        const isUnwritten = activePage?.id === page && Boolean(activePage?.unwritten);
+        const pageOfShell = page && client && (isEncryptedPageId(page) || isUnwritten) ? page : null;
+        if (client && pageOfShell) {
+          const name = pageOfShell.replace(/^.*\//, '').replace(/\.[^.]+$/, '');
+          await refuseLockedPage(client, pageOfShell, name, {
             lockedMessage: (locked) => t('androidSharePageLocked', { page: locked }),
           });
         }
         const res = await docscanSavePagesPdf({
           jpegDataUrls,
           ...(title.trim() ? { outputName: title.trim() } : {}),
-          ...(page && !encryptedPage ? { insertIntoPageId: page } : {}),
+          ...(page && !pageOfShell ? { insertIntoPageId: page } : {}),
         });
-        if (client && encryptedPage) {
+        if (client && pageOfShell) {
           const text = `- ${res.markdownEmbed}`;
-          await client.call('page.append', { pageId: encryptedPage, text, separator: 'line' });
+          await client.call('page.append', { pageId: pageOfShell, text, separator: 'line' });
         }
         pushToast({
           id: `scan-saved-${Date.now()}`,

@@ -670,7 +670,10 @@ describe('ScanView page previews', () => {
   it.each([
     ['Notatki/Żółw.md', false],
     ['journals/2026-12-24.mdenc', true],
-  ])('the link of a scan for %s goes in by who has its key', async (pageId, isEncrypted) => {
+    ['journals/2026-12-25.md', false],
+  ])('the link of a scan for %s goes in by who can write it', async (pageId, isEncrypted) => {
+    const isUnwritten = pageId.endsWith('25.md');
+    const isOfShell = isEncrypted || isUnwritten;
     // (Every photo can be read here.)
     vi.stubGlobal(
       'Image',
@@ -697,6 +700,7 @@ describe('ScanView page previews', () => {
         client: { call } as never,
         loadAttachments: async () => {},
         refreshCoreData: async () => {},
+        activePage: { id: pageId, unwritten: isUnwritten } as never,
       });
       useAppStore.setState({ language: 'pl', platform: 'android' });
       useAppStore.getState().openScanView({ insertIntoPageId: pageId });
@@ -719,9 +723,9 @@ describe('ScanView page previews', () => {
       save();
       await waitFor(() => expect(useAppStore.getState().scanViewOpen).toBe(false));
       const { insertIntoPageId } = shell.save.mock.calls[0]![0] as { insertIntoPageId?: string };
-      expect(insertIntoPageId).toBe(isEncrypted ? undefined : pageId);
+      expect(insertIntoPageId).toBe(isOfShell ? undefined : pageId);
       expect(appended()).toEqual(
-        isEncrypted
+        isOfShell
           ? [['page.append', { pageId, text: '- ![[assets/Skan.pdf]]', separator: 'line' }]]
           : [],
       );

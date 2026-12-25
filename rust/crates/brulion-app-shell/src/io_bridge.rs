@@ -193,7 +193,7 @@ fn encode_payload_to_qr(
 }
 
 /// Puts a scanned text into today's note (`target` `journal`), encrypted or not, or into a new page.
-pub fn receive_qr_into_vault(
+pub(crate) fn receive_qr_into_vault(
     notes: &mut OpenNotes<'_>,
     params: &QrReceiveParams,
     ctx: &PlanningContext,

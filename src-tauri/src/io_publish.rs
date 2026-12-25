@@ -44,7 +44,7 @@ use brulion_io::importutil::path_key;
 use brulion_io::paperdoc::{PAPER_STYLE_SHEET, PaperDocument, paper_layout};
 use brulion_io::papersize::{PaperSize, paper_size_from_id};
 use brulion_io::staging::is_staged_kind;
-use brulion_notebook::dialect_config;
+use brulion_notebook::{dialect_config, encrypted_day_at};
 use brulion_publish::manifest::{
     ManifestFile, PublishManifest, manifest_from_json, manifest_to_json,
 };
@@ -915,7 +915,7 @@ pub(crate) fn import_entries_into_vault_blocking(
     }
 
     let target_folder = validate_target_folder(target_folder_raw)?;
-    let (vault, vault_path, vault_root_norm) = open_native_vault(vault_root)?;
+    let (mut vault, vault_path, vault_root_norm) = open_native_vault(vault_root)?;
     let canonical_vault =
         fs::canonicalize(&vault_path).map_err(|e| io_err(&e, &vault_path.to_string_lossy()))?;
 
@@ -967,6 +967,13 @@ pub(crate) fn import_entries_into_vault_blocking(
         if vault_paths::is_ignored(&resolved.rel) {
             skipped += 1;
             warnings.push(format!("Skipped protected vault path '{}'", resolved.rel));
+            continue;
+        }
+
+        // Nothing plain goes beside a day's encrypted page, and an importer has no key to that.
+        if let Some(day) = encrypted_day_at(&mut vault, &resolved.rel) {
+            skipped += 1;
+            warnings.push(format!("Cannot write {}: {day}", resolved.rel));
             continue;
         }
 
@@ -3545,6 +3552,38 @@ mod tests {
                 "exporter {} has empty default_extension",
                 exp.id
             );
+        }
+    }
+
+    /// An imported day is no page beside the encrypted one: it is skipped, and a warning names it.
+    #[test]
+    fn an_import_makes_no_plain_page_beside_an_encrypted_day() {
+        let tmp = tempfile::tempdir().unwrap();
+        let vault = tmp.path().join("vault");
+        let graph = tmp.path().join("graf");
+        fs::create_dir_all(vault.join("journals")).unwrap();
+        fs::write(vault.join("journals/2026-12-24.mdenc"), "{}").unwrap();
+        for (file, text) in [
+            ("logseq/config.edn", "{}"),
+            ("journals/2026_12_24.md", "- tajne z Logseq\n"),
+            ("journals/2026_12_23.md", "- jawne z Logseq\n"),
+        ] {
+            fs::create_dir_all(graph.join(file).parent().unwrap()).unwrap();
+            fs::write(graph.join(file), text).unwrap();
+        }
+        for dry_run in [true, false] {
+            let request = ImportRunRequest {
+                importer_id: "logseq".to_owned(),
+                source_path: graph.to_string_lossy().into_owned(),
+                dry_run,
+                ..ImportRunRequest::default()
+            };
+            let res = import_into_vault_blocking(&vault.to_string_lossy(), &request).unwrap();
+            let warnings = res.warnings.join("\n");
+            assert!(warnings.contains("journals/2026-12-24.mdenc"), "{warnings}");
+            assert_eq!(res.imported_pages, 1);
+            assert!(!vault.join("journals/2026-12-24.md").exists());
+            assert_eq!(vault.join("journals/2026-12-23.md").exists(), !dry_run);
         }
     }
 

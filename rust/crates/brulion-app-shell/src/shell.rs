@@ -4174,10 +4174,12 @@ impl AppShell {
                 let mut notes = self.open_notes()?;
                 let vault_path = notes.vault.root_path().to_string();
                 let result = crate::io_bridge::receive_qr_into_vault(&mut notes, &p, &ctx)?;
+                let warning = notes.warning;
                 self.emit(ShellEvent::VaultChanged {
                     vault_path,
                     reason: VaultChangeReason::Pages,
                 });
+                self.warn(warning);
                 reply::<rpc_method::QrReceive>(method, result)
             }
             "io.analyzeCsv" => {
