@@ -3819,10 +3819,17 @@ async function showNotesLocked(
   const readsBack = (shown: PageDetail | null, read: PageDetail | null) =>
     read !== null && shown?.id === read.id && !unlockedSince(shown, read, statusAsked);
   const statusCounts = encStatus && statusAsked >= lockOrder.opened;
+  // (Another lock may have come since: what it took off the screen stays off.)
   set((state) => ({
-    ...(page && readsBack(state.activePage, page) ? { activePage: page } : {}),
-    ...(statusCounts && state.activePageId === activeId ? { activePageEncryption: encStatus } : {}),
-    ...(splitPage && readsBack(state.splitPage, splitPage) ? { splitPage } : {}),
+    ...(page && readsBack(state.activePage, page)
+      ? { activePage: withoutLockedText(state, page, statusAsked) }
+      : {}),
+    ...(statusCounts && state.activePageId === activeId
+      ? { activePageEncryption: passagesAsShown(encStatus, activeId ?? '', statusAsked) }
+      : {}),
+    ...(splitPage && readsBack(state.splitPage, splitPage)
+      ? { splitPage: withoutLockedText(state, splitPage, statusAsked) }
+      : {}),
     lockStatus: answeredLock(state, statusAsked, encStatus),
   }));
 }
@@ -10387,6 +10394,8 @@ export const useAppStore = create<AppState>((set, get) => ({
         client.call('stats.summary', { pageId }).catch(() => null),
         client.call('encryption.status', { pageId }).catch(() => null),
       ]);
+      // (It locked again before all of it was read.)
+      if (withoutLockedText(get(), res.page, act) !== res.page) return res;
       set((state) => ({
         activePage: state.activePageId === pageId ? res.page! : state.activePage,
         splitPage: state.splitPageId === pageId ? res.page! : state.splitPage,
@@ -11041,8 +11050,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     });
 
     try {
-      const page = await client.call('page.read', { pageId: resolvedPageId });
+      const asked = askLock();
+      const read = await client.call('page.read', { pageId: resolvedPageId });
       if (get().vaultPath !== expectedVaultPath) return;
+      const page = withoutLockedText(get(), read, asked);
       const loadedCard: StackedSidebarPage = {
         id: page.id,
         title: page.title,

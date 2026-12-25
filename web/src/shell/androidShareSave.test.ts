@@ -163,6 +163,14 @@ describe('Android share: saving through the backend, never over newer text', () 
     expect(formatBody).not.toHaveBeenCalled();
   });
 
+  it('asks for the files with the current page that takes their links', async () => {
+    const { client } = recordingClient();
+    const formatBody = vi.fn(async () => SHARED);
+    const page = { id: 'page-nocny2', title: 'Nocny 2' };
+    await saveShareToVault(client, request('currentPage'), { ...deps(page), formatBody });
+    expect(formatBody).toHaveBeenCalledWith(page.id);
+  });
+
   it('refuses an empty share without writing', async () => {
     const { client, calls } = recordingClient();
     await expect(

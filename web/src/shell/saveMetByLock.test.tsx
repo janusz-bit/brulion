@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { RpcCallError, type RpcMethodName } from '@/rpc';
 import {
   NOTE,
+  PASSWORD,
   openNote,
   pageText,
   PLAIN_PAGE,
@@ -90,6 +91,62 @@ it.each(locks)('opening a note brings no text when %s lock before the answer', a
   expect(state().splitPage).toMatchObject({ id: NOTE, unlocked: false, content: '' });
   expect(state().activePageOutline).toEqual([]);
   expect(state().activePageEncryption?.isUnlocked).not.toBe(true);
+});
+
+/** The next `page.read` of the note is answered with its open text, but not before the end. */
+async function readBeforeLock() {
+  const open = state().activePage!;
+  expect(open).toMatchObject({ id: NOTE, unlocked: true });
+  const plain = { ...open, id: PLAIN_PAGE, encrypted: false, unlocked: undefined };
+  let answer!: () => void;
+  const waits = new Promise<void>((resolve) => (answer = resolve));
+  shell.answers.set('page.read', async (params) => {
+    if ((params as { pageId: string }).pageId !== NOTE) return plain;
+    shell.answers.delete('page.read');
+    await waits;
+    return open;
+  });
+  return () => run(answer);
+}
+
+it('a lock leaves no text in the sidebar stack that was asked for before it', async () => {
+  await openNote();
+  const answer = await readBeforeLock();
+  await run(() => void state().pushToSidebarStack(NOTE));
+  await run(() => shell.lock());
+  await answer();
+  expect(state().stackedPages[0]).toMatchObject({ id: NOTE, content: '' });
+});
+
+it('a note that locks again while the rest of its unlock is read stays locked', async () => {
+  await openNote();
+  await run(() => shell.lock());
+  shell.hold('page.outline');
+  await run(() => void state().unlockEncryptedNote(NOTE, PASSWORD));
+  await run(() => shell.lock());
+  await run(() => shell.release('page.outline'));
+  expect(state().activePage).toMatchObject({ id: NOTE, unlocked: false, content: '' });
+});
+
+it('what one lock reads again brings no text back after an unlock and another lock', async () => {
+  await openNote();
+  const answer = await readBeforeLock();
+  await run(() => shell.lock());
+  await unlockNote();
+  await run(() => shell.lock());
+  await answer();
+  expect(state().activePage).toMatchObject({ id: NOTE, unlocked: false, content: '' });
+});
+
+it('a refresh brings no text into the split pane that locked meanwhile', async () => {
+  await openNote();
+  await run(() => state().openInSplitPane(NOTE));
+  const answer = await readBeforeLock();
+  useAppStore.setState({ activePageId: PLAIN_PAGE, activePage: null });
+  await run(() => void state().refreshCoreData().catch(() => {}));
+  await run(() => shell.lock());
+  await answer();
+  expect(state().splitPage).toMatchObject({ id: NOTE, unlocked: false, content: '' });
 });
 
 it('the lock of another note, or one before an unlock, takes no text away', async () => {

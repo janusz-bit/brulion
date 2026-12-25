@@ -371,6 +371,20 @@ fn the_encrypted_days_of_an_import_are_looked_up_once() {
     }
 }
 
+/// A day that just arrived encrypted lies in the journals' folder itself, and new pages go into
+/// folders below it.
+#[test]
+fn an_import_finds_an_encrypted_day_above_the_folders_of_new_pages() {
+    let config = r#"{"journalFileFormat": "yyyy/MM/dd"}"#;
+    let mut f = Fixture::open(&[(".brulion/config.json", config)]);
+    f.write_behind("journals/2026-12-22.mdenc", b"{}");
+    let mut days = EncryptedDays::new(&f.vault);
+    let path = "journals/2026/12/22.md";
+    let alone = encrypted_day_at(&mut f.vault, path);
+    assert!(alone.is_some());
+    assert_eq!(days.at(&mut f.vault, path), alone);
+}
+
 /// macOS and Windows keep the letter case of a name and ignore it: the day is answered by the name
 /// its file has, the one its key is kept under.
 #[test]

@@ -25,6 +25,10 @@ interface Refusal {
   reason: string;
 }
 
+/** By notebook and page: a recording whose save was refused, and why. A closed dialog keeps it, as a
+ * locked page is unlocked behind it, and so does another view that takes the page's place. */
+const refusals = new Map<string, Refusal>();
+
 export function AudioRecorderModal({
   open,
   pageId,
@@ -38,12 +42,15 @@ export function AudioRecorderModal({
   const [saving, setSaving] = useState(false);
   const [seconds, setSeconds] = useState(0);
   const [error, setError] = useState<string | null>(null);
-  /** By page: a recording whose save was refused, and why. A closed dialog keeps it, as a locked
-   * page is unlocked behind it. */
-  const [refusals, setRefusals] = useState<Record<string, Refusal | undefined>>({});
-  const refused = refusals[pageId];
-  const setRefused = (refusal?: Refusal) =>
-    setRefusals((prev) => ({ ...prev, [pageId]: refusal }));
+  const vaultPath = useAppStore((s) => s.vaultPath);
+  const [, setRefusedRevision] = useState(0);
+  const refusedKey = `${vaultPath}\u0000${pageId}`;
+  const refused = refusals.get(refusedKey);
+  const setRefused = (refusal?: Refusal) => {
+    if (refusal) refusals.set(refusedKey, refusal);
+    else refusals.delete(refusedKey);
+    setRefusedRevision((revision) => revision + 1);
+  };
   const problem = error ?? refused?.reason;
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);

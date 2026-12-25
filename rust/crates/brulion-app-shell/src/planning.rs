@@ -1145,7 +1145,7 @@ pub fn add_task_item(
         let tasks = |text: &str| tasks_of_text(&config, path, text, ctx).len();
         if tasks(&updated) <= tasks(existing) {
             return Err(RpcError::invalid_params(format!(
-                "The task was not added: at the end of {path} it would not count as one (a code block left open there, or \"tasks: ignore\")"
+                "The task was not added: at the end of {path} it would not count as one (because of a code block left open there, for example, or of \"tasks: ignore\")"
             )));
         }
         let at = updated.lines().count().saturating_sub(1);

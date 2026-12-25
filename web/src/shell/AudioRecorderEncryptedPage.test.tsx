@@ -14,6 +14,7 @@ import {
   Watcher,
 } from '@/test/timedShell';
 import { RpcCallError } from '@/rpc';
+import { useAppStore } from '@/store/appStore';
 import { PageView } from '@/views/PageView';
 
 let shell: TimedShell;
@@ -93,6 +94,25 @@ it('a long recording keeps its page open, and one refused by a lock waits for th
   expect(saves()).toHaveLength(1);
   expect(screen.queryByTestId('audio-recorder-modal')).toBeNull();
   expect(state().activePage?.content).toMatch(/!\[\[assets\/recording-.*\.webm\]\]/);
+});
+
+it('a refused recording is still there after another view took the place of its page', async () => {
+  await run(() => state().openPage(PLAIN_PAGE));
+  const Main = () => (useAppStore((s) => s.activeDestination) === 'page' ? <PageView /> : null);
+  await show(<Main />);
+  shell.answers.set('page.saveAttachment', () => {
+    throw new RpcCallError('dysk pełny', 'io');
+  });
+  await openRecorder();
+  await run(() => fireEvent.click(button('Rozpocznij nagrywanie')));
+  await run(() => fireEvent.click(button('Zatrzymaj i wstaw')));
+  shell.answers.delete('page.saveAttachment');
+  await run(() => state().navigate({ destination: 'tasks' }));
+  expect(screen.queryByTestId('audio-recorder-modal')).toBeNull();
+  await run(() => state().openPage(PLAIN_PAGE));
+  await openRecorder();
+  await run(() => fireEvent.click(button('Zapisz')));
+  expect(state().activePage?.content.match(/!\[\[assets\/recording/g)).toHaveLength(1);
 });
 
 it('a refused recording says why, waits for its own page, and is saved once', async () => {
