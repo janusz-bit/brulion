@@ -425,6 +425,13 @@ pub static CATALOG: &[CatalogEntry] = &[
     },
     CatalogEntry {
         context: "brulion::reactions",
+        text: "An extension here and another device or program changed the same note in turns more than %1 times. Changes not passed on: %2.",
+        disambiguation: "",
+        pl: "Rozszerzenie na tym urządzeniu oraz inne urządzenie lub program zmieniały na przemian tę samą notatkę ponad %1 razy. Nieprzekazane zmiany: %2.",
+        de: "Eine Erweiterung auf diesem Gerät und ein anderes Gerät oder Programm haben dieselbe Notiz mehr als %1 Mal abwechselnd geändert. Nicht weitergegebene Änderungen: %2.",
+    },
+    CatalogEntry {
+        context: "brulion::reactions",
         text: "Too much happened at once: a reaction hears of at most %1 events. Not passed on: %2.",
         disambiguation: "",
         pl: "Za dużo wydarzyło się naraz: reakcja dostaje najwyżej %1 zdarzeń. Nieprzekazane: %2.",

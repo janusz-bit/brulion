@@ -731,3 +731,49 @@ fn what_waits_can_be_dropped() {
     assert!(app.run().is_empty());
     assert!(app.ran.is_empty(), "{:?}", app.ran);
 }
+
+#[test]
+fn two_devices_that_answer_each_other_through_the_sync_stop() {
+    // The same extension on two devices, without the check of `source` the reference asks for.
+    let code = r#"
+brulion.on("change", function(e)
+    if table.find(e.paths, "Dziennik zmian.md") then
+        brulion.appendToPage("Dziennik zmian", "- zażółcone")
+    end
+end)
+"#;
+    let page = "Dziennik zmian.md";
+    let mut here = App::open(&[(page, "- początek\n")]);
+    let mut there = App::open(&[(page, "- początek\n")]);
+    here.load("dziennikarz", code);
+    there.load("dziennikarz", code);
+    here.outside(page, "- początek\n- od użytkownika\n", Origin::App);
+    here.run();
+    let mut syncs = 0;
+    while here.nb.on_disk(page) != there.nb.on_disk(page) {
+        syncs += 1;
+        assert!(syncs < 200, "they never stop");
+        let (from, to) = if syncs % 2 == 1 {
+            (&here, &mut there)
+        } else {
+            (&there, &mut here)
+        };
+        // (Syncthing is another program.)
+        let origin = [Origin::Sync, Origin::Other][syncs % 2];
+        let text = from.nb.on_disk(page);
+        to.outside(page, &text, origin);
+        to.run();
+    }
+    let left_out =
+        here.reactions.take_left_out().returned + there.reactions.take_left_out().returned;
+    assert_eq!(left_out, 1, "the console says so once");
+
+    // What the user types here is heard as before, and so is another note.
+    let before = here.ran("dziennikarz", "change").len();
+    here.outside("Żółw.md", "- z telefonu\n", Origin::Sync);
+    here.run();
+    here.outside(page, "- od nowa\n", Origin::App);
+    here.run();
+    assert_eq!(here.ran("dziennikarz", "change").len(), before + 2);
+    assert_eq!(here.nb.on_disk(page), "- od nowa\n- zażółcone\n");
+}

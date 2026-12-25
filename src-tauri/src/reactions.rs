@@ -175,6 +175,11 @@ struct FeedState {
     day: Option<Date>,
     held_until: Option<Instant>,
     drop_waiting: bool,
+    /// The app is locked, as it said last.
+    locked: bool,
+    /// An extension was switched or approved since the round that runs was asked for: it ends, and
+    /// the next one asks again what may run.
+    halted: bool,
     /// What the window was told of the view it shows: 0, that nobody wants it, or a number that
     /// asks for it (another one asks again).
     view_asked: u64,
@@ -209,6 +214,7 @@ impl FeedState {
             allowed: self.allowed,
             report: if same { report } else { VmReport::default() },
             views_asked: self.views_asked,
+            locked: self.locked,
             ..Self::default()
         };
         self.ask_for_view();
@@ -308,6 +314,7 @@ impl FeedState {
     /// The user approved or switched an extension: in a notebook where none ran before, what
     /// loads now was not there when it was opened.
     fn extensions_changed(&mut self) {
+        self.halted = true;
         if !self.report.loaded {
             self.opening = false;
         }
@@ -392,7 +399,7 @@ impl FeedState {
             .burst
             .is_some_and(|(first, last)| (last + BURST_QUIET).min(first + BURST_LONGEST) <= at.now);
         // (Of a burst that goes on somebody may tell yet.)
-        let untold = (over || self.burst.is_none() || self.burst.is_some())
+        let untold = (over || self.burst.is_none())
             && self
                 .untold_since
                 .is_some_and(|since| since + UNTOLD_FOR <= at.now);
@@ -643,6 +650,19 @@ impl ReactionFeed {
         self.state().view_asked
     }
 
+    /// The app was locked or unlocked.
+    pub fn locked(&self, locked: bool) {
+        if self.state().locked != locked {
+            self.with(|state| {
+                state.locked = locked;
+                // (What waited for the unlock need not wait for the next look at the lock.)
+                if !locked {
+                    state.held_until = None;
+                }
+            });
+        }
+    }
+
     /// What the VM's session says after a request.
     pub(crate) fn reported(&self, report: VmReport) {
         self.with(|state| state.reported(report, Moment::now()));
@@ -658,6 +678,17 @@ impl ReactionFeed {
     pub fn may_run(&self) -> bool {
         let state = self.state();
         state.allowed == Some(true) && !state.drop_waiting
+    }
+
+    /// Whether the round that runs in `notebook` may call one more reaction: what the app said
+    /// when it began still holds.
+    pub(crate) fn may_go_on(&self, notebook: &VmNotebook) -> bool {
+        let state = self.state();
+        state.allowed == Some(true)
+            && !state.drop_waiting
+            && !state.locked
+            && !state.halted
+            && state.notebook.as_ref() == Some(notebook)
     }
 
     /// Whether anything listens.
@@ -691,6 +722,13 @@ impl ReactionFeed {
         self.state().take(Moment::now())
     }
 
+    /// The news of a round that begins now, as [`round`] takes them.
+    #[cfg(test)]
+    pub(crate) fn next_news(&self) -> News {
+        self.state().halted = false;
+        self.take()
+    }
+
     /// What was told until now, as though the burst were over.
     #[cfg(test)]
     fn told(&self) -> News {
@@ -718,6 +756,7 @@ enum Gate {
 fn gate<R: Runtime>(app: &AppHandle<R>, notebook: &VmNotebook, ids: &BTreeSet<String>) -> Gate {
     let state = app.state::<Mutex<AppBackend>>();
     let backend = state.lock().unwrap_or_else(|e| e.into_inner());
+    backend.tell_lock();
     if backend.is_locked() {
         return Gate::Locked;
     }
@@ -780,6 +819,8 @@ fn round<R: Runtime>(
     notebook: VmNotebook,
     ids: &BTreeSet<String>,
 ) {
+    // (From here on: what is switched while the round is on its way ends it.)
+    feed.state().halted = false;
     let (switches, ai_config) = match gate(app, &notebook, ids) {
         Gate::Open(switches, ai_config) => (switches, ai_config),
         Gate::Locked => return feed.hold(),
@@ -838,6 +879,16 @@ pub(crate) fn chain_stopped(rounds: i64, changes: usize) -> String {
     )
 }
 
+/// An extension here and another device, or another program, went on writing a note in turns.
+pub(crate) fn written_in_turns(most: u32, changes: usize) -> String {
+    tr!(
+        "brulion::reactions",
+        "An extension here and another device or program changed the same note in turns more than %1 times. Changes not passed on: %2.",
+        most,
+        changes
+    )
+}
+
 /// A burst was longer than what a reaction hears of.
 pub(crate) fn too_many_at_once(most: usize, left_out: usize) -> String {
     tr!(
@@ -862,11 +913,16 @@ pub(crate) fn taken_off(title: &str, event: &str) -> String {
 /// while that is wanted, the view it shows. Answers whether it is ([`VIEW_WANTED_EVENT`]).
 #[tauri::command]
 pub fn ext_vm_report_window(
+    window: tauri::WebviewWindow,
     vm: tauri::State<'_, ExtensionsVmRuntime>,
     restricted: bool,
     route: Option<WindowRoute>,
-) -> u64 {
-    vm.feed().window(restricted, route)
+) -> Result<u64, String> {
+    // (A note's own window has a switch of its own in memory, and shows no view.)
+    if window.label() != crate::tray::MAIN_WINDOW {
+        return Err("only the main window says what reactions may run".to_owned());
+    }
+    Ok(vm.feed().window(restricted, route))
 }
 
 #[cfg(test)]
@@ -1514,7 +1570,7 @@ mod tests {
     #[test]
     fn every_text_of_the_console_is_in_the_catalog() {
         let keys = brulion_tr::source_keys(include_str!("reactions.rs"));
-        assert_eq!(keys.len(), 3, "{keys:#?}");
+        assert_eq!(keys.len(), 4, "{keys:#?}");
         for key in &keys {
             for language in CatalogLanguage::ALL {
                 assert!(

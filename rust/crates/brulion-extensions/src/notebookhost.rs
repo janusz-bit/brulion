@@ -152,6 +152,8 @@ pub type ExtensionFn = Box<dyn FnMut(&str)>;
 pub type AppFn = Box<dyn FnMut(&str, &str, &VariantMap) -> Result<Variant, String>>;
 /// `brulion.aiModel`.
 pub type AiModelFn = Box<dyn FnMut() -> VariantMap>;
+/// Whether an extension may write now, a page that grows by so many bytes (`None`: it only asks).
+pub type MayWriteFn = Box<dyn FnMut(&str, Option<usize>) -> Result<(), String>>;
 /// What somebody else made of a page: its path, the note as the index held it and as it is.
 pub type OutsideChangeFn = Box<dyn FnMut(&str, Option<ReplacedNote>, Option<ReplacedNote>)>;
 
@@ -176,6 +178,9 @@ pub struct NotebookHost {
     pub on_notify: Option<NotifyFn>,
     pub on_log: Option<TextFn>,
     pub on_status: Option<TextFn>,
+    /// Asked before every write (never in a dry run); its error is the script's, and nothing is
+    /// written.
+    pub on_may_write: Option<MayWriteFn>,
     /// Called after every write the host made (the path written).
     pub on_written: Option<TextFn>,
     /// Called before [`Self::on_written`] when the page held another text than the index right
@@ -303,6 +308,7 @@ impl NotebookHost {
             on_status: None,
             on_written: None,
             on_outside_change: None,
+            on_may_write: None,
             on_setting_changed: None,
             on_app: None,
             on_app_changed: None,
@@ -410,11 +416,15 @@ impl NotebookHost {
         let before;
         {
             let mut vault = self.vault.borrow_mut();
-            before = if self.tells_outside_changes() {
+            before = if self.on_may_write.is_some() || self.tells_outside_changes() {
                 vault.read_text(path)
             } else {
                 None
             };
+            if let Some(may) = self.on_may_write.as_mut() {
+                let held = before.as_deref().map_or(0, str::len);
+                may(extension, Some(content.len().saturating_sub(held)))?;
+            }
             if !vault.write_text(path, content, ChangeSource::User) {
                 return Err(vault.error_string().to_string());
             }
@@ -476,6 +486,9 @@ impl NotebookHost {
     ) -> Result<bool, HostError> {
         if self.options.dry_run {
             return self.write_file(extension, path, edited).map(|()| true);
+        }
+        if let Some(may) = self.on_may_write.as_mut() {
+            may(extension, Some(edited.len().saturating_sub(content.len())))?;
         }
         {
             let mut vault = self.vault.borrow_mut();
@@ -1096,6 +1109,10 @@ impl Host for NotebookHost {
             let content = content.unwrap_or_default();
             return self.write_file(extension, &path, &append_block(&content, markdown));
         }
+        // (No empty day is left behind by a line that may not be written.)
+        if let Some(may) = self.on_may_write.as_mut() {
+            may(extension, None)?;
+        }
         let journal = ensure_journal(
             &mut self.vault.borrow_mut(),
             day,
@@ -1110,7 +1127,7 @@ impl Host for NotebookHost {
                 journal.error
             });
         }
-        if journal.created && self.writes < 0 {
+        if journal.created {
             let text = match self.current_text(&journal.path) {
                 Some(text) => text,
                 None => return Err(self.vault.borrow().error_string().to_string()),

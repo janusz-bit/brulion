@@ -85,7 +85,7 @@ use crate::local_ai::{ModelKind, models_dir_for, resolve_local_model};
 use crate::paths::{AiProviderKind, PersistedAiConfig, normalize_root_str, validate_root};
 use crate::reactions::{
     News, ReactionFeed, ReactionTimers, RunningTimer, TIMERS_KEY, VmReport, WindowRoute,
-    chain_stopped, taken_off, too_many_at_once,
+    chain_stopped, taken_off, too_many_at_once, written_in_turns,
 };
 use crate::rpc::{RpcError, SHELL_EVENT};
 
@@ -122,6 +122,11 @@ const MAX_AI_ROUNDS: u32 = 64;
 
 /// How long the reactions hold the VM's thread at a time: the other requests come in between.
 const REACTIONS_SLICE: Duration = Duration::from_millis(250);
+
+/// What the reactions of one extension may write in an hour (docs/EXTENSIONS.md "Hooks").
+const MAX_REACTION_WRITES: usize = 5_000;
+const MAX_REACTION_GROWTH: usize = 4_000_000;
+const REACTION_WRITES_TIME: Duration = Duration::from_secs(60 * 60);
 
 /// The notifications one extension may show in an hour (docs/EXTENSIONS.md "Notifications").
 const MAX_NOTIFICATIONS: usize = 10;
@@ -2024,6 +2029,55 @@ impl VmNotebook {
     }
 }
 
+/// What the reactions of one extension wrote since `since`.
+struct Written {
+    since: Instant,
+    writes: usize,
+    grown: usize,
+}
+
+/// How much reactions may write: nobody watches them, and what they are told of comes from a sync
+/// too. A command or an action, which the user starts, has no such limit.
+#[derive(Default)]
+struct ReactionWrites {
+    /// Whether a reaction runs now.
+    counting: bool,
+    of: HashMap<String, Written>,
+}
+
+impl ReactionWrites {
+    /// `extension` writes a page that grows by `grown` bytes (`None`: it asks whether it may).
+    fn write(&mut self, extension: &str, grown: Option<usize>, now: Instant) -> Result<(), String> {
+        if !self.counting {
+            return Ok(());
+        }
+        let so_far = self
+            .of
+            .entry(extension.to_owned())
+            .or_insert_with(|| Written {
+                since: now,
+                writes: 0,
+                grown: 0,
+            });
+        if now.saturating_duration_since(so_far.since) >= REACTION_WRITES_TIME {
+            (so_far.since, so_far.writes, so_far.grown) = (now, 0, 0);
+        }
+        let after = so_far.grown.saturating_add(grown.unwrap_or(0));
+        if so_far.writes >= MAX_REACTION_WRITES || after > MAX_REACTION_GROWTH {
+            return Err(format!(
+                "too much: the reactions of an extension make at most {MAX_REACTION_WRITES} \
+                 writes and add at most {} MB in an hour",
+                MAX_REACTION_GROWTH / 1_000_000
+            ));
+        }
+        if grown.is_some() {
+            so_far.writes += 1;
+            so_far.grown = after;
+        }
+        Ok(())
+    }
+}
+
 /// The timers extensions started, each with its extension (`None`: stopped).
 type TimerCalls = Rc<RefCell<Vec<(String, Option<TimerSpec>)>>>;
 
@@ -2066,6 +2120,7 @@ struct VmSession {
     /// What happened to the notes while extensions ran that [`Self::reactions`] has yet to hear
     /// of.
     steps: Rc<RefCell<Vec<Step>>>,
+    reaction_writes: Rc<RefCell<ReactionWrites>>,
     /// Of the calls since the last [`Self::settle`].
     timer_calls: TimerCalls,
     timers: ReactionTimers,
@@ -2427,6 +2482,7 @@ impl VmSession {
         let index = Rc::new(RefCell::new(index_raw));
         let capture = Rc::new(RefCell::new(CallCapture::default()));
         let steps = Rc::new(RefCell::new(Vec::new()));
+        let reaction_writes = Rc::new(RefCell::new(ReactionWrites::default()));
         let timer_calls = TimerCalls::default();
         let timers = ReactionTimers::from_store(
             &vault.borrow().store_ref().get(TIMERS_KEY),
@@ -2474,6 +2530,12 @@ impl VmSession {
                     extension: ext.to_owned(),
                     path: path.to_owned(),
                 });
+            }));
+        }
+        {
+            let writes = Rc::clone(&reaction_writes);
+            host_raw.on_may_write = Some(Box::new(move |ext, grown| {
+                writes.borrow_mut().write(ext, grown, Instant::now())
             }));
         }
         {
@@ -2668,6 +2730,7 @@ impl VmSession {
             switches_known: false,
             reactions: Reactions::default(),
             steps,
+            reaction_writes,
             timer_calls,
             timers,
             feed,
@@ -3903,6 +3966,8 @@ impl VmSession {
 
         let is_wasm = self.wasm_engine.is_loaded(&ext_id);
         let result = if is_wasm {
+            // (A plugin is in one call at a time, and the user went on without answering it.)
+            self.cancel_questions(|asking| asking == ext_id);
             self.wasm_engine.run_command(&ext_id, cmd_id, &ctx)
         } else {
             self.engine.run_command(&ext_id, cmd_id, &ctx)
@@ -3928,12 +3993,14 @@ impl VmSession {
     /// gone, or a reaction's that may not run any more.
     fn answer_model(&mut self, ticket: u64, answer: VariantMap) -> Option<CallStep> {
         let asked = &self.ai_calls.get(&ticket)?.call.origin;
-        if matches!(asked, CallOrigin::Reaction { .. }) && ticket == 0 {
+        if matches!(asked, CallOrigin::Reaction { .. }) && !self.feed.may_run() {
             self.give_up_model(ticket);
             return None;
         }
         let waiting = self.ai_calls.remove(&ticket)?;
         self.capture.borrow_mut().reset_call();
+        let is_reaction = matches!(waiting.call.origin, CallOrigin::Reaction { .. });
+        self.reaction_writes.borrow_mut().counting = is_reaction;
         let result = self.resume_engine_call(
             waiting.call.is_wasm,
             waiting.engine_call,
@@ -3941,6 +4008,7 @@ impl VmSession {
         );
         let depth = waiting.call.depth_of_writes();
         let step = self.go_on(result, waiting.call);
+        self.reaction_writes.borrow_mut().counting = false;
         self.settle(depth);
         Some(step)
     }
@@ -4224,6 +4292,13 @@ impl VmSession {
 
     // ---- reactions (`brulion.on`) ------------------------------------------------------------
 
+    fn notebook(&self) -> VmNotebook {
+        VmNotebook {
+            root: self.vault_root.clone(),
+            device_state: self.device_state.clone(),
+        }
+    }
+
     fn is_of(&self, notebook: &VmNotebook) -> bool {
         self.vault_root == normalize_root_str(&notebook.root)
             && self.device_state == notebook.device_state
@@ -4310,10 +4385,7 @@ impl VmSession {
         let hooks = self.reactions.hooks();
         let held = self.held();
         VmReport {
-            notebook: Some(VmNotebook {
-                root: self.vault_root.clone(),
-                device_state: self.device_state.clone(),
-            }),
+            notebook: Some(self.notebook()),
             loaded: self.switches_known,
             events: hooks.iter().map(|h| h.event.clone()).collect(),
             extensions: self
@@ -4374,6 +4446,8 @@ impl VmSession {
             self.sync_from_disk();
             self.settle(1);
             self.reactions.drop_waiting();
+            // (Nor is the end of a timer that ran out meanwhile told of.)
+            self.take_ended_timers();
         }
         let changed = if news.rest.is_some() {
             self.sync_from_disk()
@@ -4416,8 +4490,9 @@ impl VmSession {
         self.tell_left_out();
 
         let mut round = ReactionRound::default();
+        let notebook = self.notebook();
         let until = Instant::now() + REACTIONS_SLICE;
-        while Instant::now() < until {
+        while Instant::now() < until && self.feed.may_go_on(&notebook) {
             let held = self.held();
             let Some(turn) = self.reactions.next(|h| held.contains(&h.extension)) else {
                 break;
@@ -4495,6 +4570,13 @@ impl VmSession {
                 "",
             );
         }
+        if left_out.returned > 0 {
+            self.console_line(
+                "info",
+                &written_in_turns(Reactions::MAX_RETURNS, left_out.returned),
+                "",
+            );
+        }
         if left_out.too_many > 0 {
             self.console_line(
                 "info",
@@ -4507,6 +4589,7 @@ impl VmSession {
     fn run_reaction(&mut self, turn: Turn) -> CallStep {
         self.capture.borrow_mut().reset_call();
         let Turn { hook, event, depth } = turn;
+        self.reaction_writes.borrow_mut().counting = true;
         let result = match hook.luau {
             Some(id) => self.engine.run_hook(id, &event),
             None => self
@@ -4524,6 +4607,7 @@ impl VmSession {
         };
         let depth = call.depth_of_writes();
         let step = self.go_on(result, call);
+        self.reaction_writes.borrow_mut().counting = false;
         self.settle(depth);
         step
     }
@@ -5011,6 +5095,7 @@ impl VmSession {
         };
 
         // (The window shows one question at a time: this one takes an older one's place.)
+        self.cancel_questions(|_| true);
         self.suspended_meta
             .insert((result.call, is_wasm), (ext_id.to_owned(), call.ai_rounds));
 
@@ -5857,6 +5942,9 @@ fn vm_worker_loop(rx: mpsc::Receiver<WorkerCommand>, shared: SharedVmState) {
                 }
             }
             WorkerCommand::CancelQuestions => {
+                if let Some(open) = session.as_mut() {
+                    open.cancel_questions(|_| true);
+                }
             }
             WorkerCommand::React {
                 notebook,
@@ -8618,6 +8706,7 @@ brulion.command("start", function() brulion.timer(1, { label = "Sesja żółwia"
             let root = dir.path().to_string_lossy().into_owned();
             let mut session = VmSession::open_with(&root, "pl", on).expect("open VM session");
             session.switches_known = true;
+            session.feed.notebook_opened(Some(session.notebook()));
             session.feed.window(false, None);
             session.settle(1);
             Self {
@@ -9046,8 +9135,12 @@ brulion.command("start", function() brulion.timer(1, { label = "Sesja żółwia"
         assert!(session.run_command(WASM_ID, "hello", None).ok);
     }
 
-    #[test]
-    fn restricted_mode_ends_a_round_after_the_reaction_that_runs() {
+    /// Eight pages are saved, and `switch` is made while the first reaction to it runs: what was
+    /// written after that round, and after the next one, for which the feed says `then`.
+    fn switched_during_a_round(
+        switch: impl FnOnce(&ReactionFeed) + Send + 'static,
+        then: impl FnOnce(&ReactionFeed) -> News,
+    ) -> (String, String) {
         let mut notebook = Notebook::new(&[(
             "Dziennikarz",
             "write",
@@ -9057,6 +9150,7 @@ brulion.command("start", function() brulion.timer(1, { label = "Sesja żółwia"
              end)",
         )]);
         let feed = Arc::clone(&notebook.session.feed);
+        let switched = Arc::clone(&feed);
         let console = Arc::clone(&notebook.session.console_log);
         let written = notebook.dir.path().join("Zapisane.md");
         let (holds, held) = mpsc::channel();
@@ -9069,7 +9163,7 @@ brulion.command("start", function() brulion.timer(1, { label = "Sesja żółwia"
                 assert!(started.elapsed() < Duration::from_secs(20), "nothing ran");
                 thread::sleep(Duration::from_millis(1));
             }
-            feed.window(true, None);
+            switch(&switched);
         });
         held.recv().expect("the console is held");
         notebook.react(News {
@@ -9077,7 +9171,97 @@ brulion.command("start", function() brulion.timer(1, { label = "Sesja żółwia"
             ..News::default()
         });
         user.join().expect("the user");
-        assert_eq!(notebook.text("Zapisane.md"), "- Żółw 1\n");
+        let first = notebook.text("Zapisane.md");
+        let news = then(&feed);
+        notebook.react(news);
+        (first, notebook.text("Zapisane.md"))
+    }
+
+    #[test]
+    fn a_round_ends_after_the_reaction_that_runs_when_no_more_may() {
+        let one = "- Żółw 1\n";
+        let all: String = (1..=8).map(|n| format!("- Żółw {n}\n")).collect();
+
+        // Restricted mode: what waited is forgotten.
+        let restricted = switched_during_a_round(
+            |feed| {
+                feed.window(true, None);
+            },
+            |feed| {
+                feed.window(false, None);
+                feed.next_news()
+            },
+        );
+        assert_eq!(restricted, (one.to_owned(), one.to_owned()));
+
+        // The app is locked: it runs after the unlock.
+        let locked = switched_during_a_round(
+            |feed| feed.locked(true),
+            |feed| {
+                feed.locked(false);
+                feed.next_news()
+            },
+        );
+        assert_eq!(locked, (one.to_owned(), all.clone()));
+
+        // An extension is switched: the next round asks which are on.
+        let switched =
+            switched_during_a_round(ReactionFeed::extensions_changed, ReactionFeed::next_news);
+        assert_eq!(switched, (one.to_owned(), all));
+
+        // Another notebook is opened.
+        let other = switched_during_a_round(
+            |feed| {
+                feed.notebook_opened(Some(VmNotebook {
+                    root: "/inny/notatnik".to_owned(),
+                    device_state: "/stan/inny".to_owned(),
+                }));
+            },
+            ReactionFeed::next_news,
+        );
+        assert_eq!(other, (one.to_owned(), one.to_owned()));
+    }
+
+    #[test]
+    fn reactions_add_so_much_in_an_hour_and_a_command_as_it_likes() {
+        let mut notebook = Notebook::new(&[(
+            "Pisarz",
+            "write",
+            "local text = string.rep('żółw ', 400000)\n\
+             brulion.on('save', function(e) brulion.write('Duża ' .. e.page, text) end)\n\
+             brulion.on('day', function(e) brulion.appendToJournal(e.date, text) end)\n\
+             brulion.command('pisz', function() brulion.write('Z polecenia', text) end)",
+        )]);
+        let saved = |name: &str| News {
+            saved: vec![format!("{name}.md")],
+            ..News::default()
+        };
+        notebook.react(saved("Ąę"));
+        assert_eq!(notebook.text("Duża Ąę.md").len(), 3_200_000);
+        // (The same page again adds nothing.)
+        notebook.react(saved("Ąę"));
+        assert_eq!(notebook.heard(), Vec::<String>::new());
+        notebook.react(saved("Łó"));
+        assert!(!notebook.dir.path().join("Duża Łó.md").exists());
+        let heard = notebook.heard();
+        assert!(heard[0].contains("at most 5000 writes"), "{heard:?}");
+        let done = notebook.session.run_command("page:Pisarz.md", "pisz", None);
+        assert!(done.ok, "{:?}", done.error);
+        notebook.session.settle(1);
+
+        let mut writes = ReactionWrites {
+            counting: true,
+            ..ReactionWrites::default()
+        };
+        let start = Instant::now();
+        for n in 0..MAX_REACTION_WRITES {
+            assert_eq!(writes.write("pisarz", Some(1), start), Ok(()), "{n}");
+        }
+        assert!(writes.write("pisarz", None, start).is_err());
+        assert!(writes.write("pisarz", Some(0), start).is_err());
+        assert_eq!(writes.write("inny", Some(1), start), Ok(()));
+        let later = start + REACTION_WRITES_TIME;
+        assert_eq!(writes.write("pisarz", Some(1), later), Ok(()));
     }
 
     #[test]

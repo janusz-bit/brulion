@@ -25,6 +25,7 @@
 //! [`Reactions::MAX_WAITING`] each of `"task"`, `"journal"`, `"save"` and `"timer"`.
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::time::{Duration, Instant};
 
 use brulion_index::{ReplacedNote, SharedPath, VaultIndex};
 use brulion_util::paths;
@@ -76,6 +77,9 @@ pub struct Turn {
 pub struct LeftOut {
     /// Changes of extensions answering each other for more than [`ChangeBatch::MAX_DEPTH`] rounds.
     pub too_deep: usize,
+    /// Changes of a note that an extension here and another device, or another program, went on
+    /// writing in turns ([`Reactions::MAX_RETURNS`]).
+    pub returned: usize,
     /// Tasks, daily notes and the like beyond [`Reactions::MAX_WAITING`].
     pub too_many: usize,
 }
@@ -110,6 +114,60 @@ struct Found {
     after: Option<Option<ReplacedNote>>,
 }
 
+/// A note extensions write here and somebody outside the app writes too.
+#[derive(Debug, Clone, Copy)]
+struct Return {
+    /// How often it came back changed after an extension wrote it.
+    rounds: u32,
+    /// An extension wrote it since it came back last.
+    written: bool,
+    at: Instant,
+}
+
+/// Notes written in turns by an extension here and from outside. The same extension on two devices
+/// that adds a line whenever a note changes answers itself through the sync, and no device can
+/// tell the other's answer from what its user typed: only that it goes on and on.
+#[derive(Debug, Default)]
+struct Returns(HashMap<String, Return>);
+
+impl Returns {
+    /// So long without a change from outside ends the count of a note.
+    const QUIET: Duration = Duration::from_secs(60 * 60);
+
+    /// An extension wrote the note.
+    fn wrote(&mut self, path: &str, now: Instant) {
+        self.0
+            .retain(|_, note| now.saturating_duration_since(note.at) < Self::QUIET);
+        self.0
+            .entry(path.to_owned())
+            .or_insert(Return {
+                rounds: 0,
+                written: true,
+                at: now,
+            })
+            .written = true;
+    }
+
+    /// The note came changed from outside; `false`: once too often.
+    fn came_back(&mut self, path: &str, now: Instant) -> bool {
+        let Some(note) = self.0.get_mut(path) else {
+            return true;
+        };
+        if now.saturating_duration_since(note.at) >= Self::QUIET {
+            self.0.remove(path);
+            return true;
+        }
+        note.rounds += u32::from(std::mem::take(&mut note.written));
+        note.at = now;
+        note.rounds <= Reactions::MAX_RETURNS
+    }
+
+    /// The user wrote the note here.
+    fn users(&mut self, path: &str) {
+        self.0.remove(path);
+    }
+}
+
 /// See the module's documentation.
 #[derive(Debug, Default)]
 pub struct Reactions {
@@ -122,6 +180,7 @@ pub struct Reactions {
     /// Taken off, though a plugin's manifest still names them.
     off: HashSet<Hook>,
     left_out: LeftOut,
+    returns: Returns,
 }
 
 impl Reactions {
@@ -130,6 +189,10 @@ impl Reactions {
     pub const MAX_WAITING: usize = ChangeBatch::MAX_TASKS;
     /// A hook that fails this many times in a row is taken off.
     pub const MAX_FAILURES: u32 = 3;
+    /// A note an extension writes and that comes back changed from outside, again and again, is
+    /// passed on this often; then not before it was left alone for an hour or the user wrote it
+    /// here.
+    pub const MAX_RETURNS: u32 = 30;
 
     /// The hooks there are now. The calls that wait for a hook that is gone are dropped.
     pub fn set_hooks(&mut self, hooks: Vec<Hook>) {
@@ -207,7 +270,6 @@ impl Reactions {
                 match step {
                     // (One extension runs at a time: the last writer's text is the one there is.)
                     Step::Written { extension, .. } => writer = Some(extension.as_str()),
-                    Step::Outside { .. } if writer.is_none() || writer.is_some() => {}
                     Step::Outside { held, there, .. } => {
                         if let Some(by) = writer.take() {
                             self.wrote_note(&path, before, held.clone(), by, depth);
@@ -245,6 +307,7 @@ impl Reactions {
         {
             open.after = Some(before.clone());
         }
+        self.returns.wrote(path, Instant::now());
         self.add(path, before, after, Origin::Extension, by, depth);
     }
 
@@ -271,6 +334,19 @@ impl Reactions {
         for (path, origin) in known {
             for part in self.found.remove(&path).unwrap_or_default() {
                 let after = part.after.unwrap_or_else(|| as_indexed(index, &path));
+                if !differs(&part.before, &after) {
+                    continue;
+                }
+                match origin {
+                    Origin::App => self.returns.users(&path),
+                    Origin::Sync | Origin::Other => {
+                        if !self.returns.came_back(&path, Instant::now()) {
+                            self.left_out.returned += 1;
+                            continue;
+                        }
+                    }
+                    Origin::Extension => {}
+                }
                 self.add(&path, part.before, after, origin, "", 0);
             }
         }
@@ -300,12 +376,7 @@ impl Reactions {
         if !paths::is_markdown(path) {
             return;
         }
-        let same = match (&before, &after) {
-            (Some(before), Some(after)) => before.content == after.content,
-            (None, None) => true,
-            _ => false,
-        };
-        if same {
+        if !differs(&before, &after) {
             return;
         }
         let change = NoteChange {
@@ -474,6 +545,14 @@ impl Reactions {
     }
 }
 
+fn differs(before: &Option<ReplacedNote>, after: &Option<ReplacedNote>) -> bool {
+    match (before, after) {
+        (Some(before), Some(after)) => before.content != after.content,
+        (None, None) => false,
+        _ => true,
+    }
+}
+
 /// The note at `path` as the index holds it now.
 pub(crate) fn as_indexed(index: &VaultIndex, path: &str) -> Option<ReplacedNote> {
     Some(ReplacedNote {
@@ -509,4 +588,52 @@ pub fn page_event(path: &str) -> VariantMap {
         ("page".into(), vtext(paths::page_title(path))),
         ("path".into(), vtext(path)),
     ])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_note_written_in_turns_with_the_outside_stops_until_it_is_left_alone() {
+        let mut returns = Returns::default();
+        let start = Instant::now();
+        let at = |minutes: u64| start + Duration::from_secs(minutes * 60);
+        assert!(
+            returns.came_back("Dziennik zmian.md", at(0)),
+            "nobody here writes it"
+        );
+        for round in 0..u64::from(Reactions::MAX_RETURNS) {
+            returns.wrote("Dziennik zmian.md", at(round));
+            assert!(returns.came_back("Dziennik zmian.md", at(round)), "{round}");
+            // (Typed on another device without an answer from here: no round.)
+            assert!(returns.came_back("Dziennik zmian.md", at(round)));
+        }
+        returns.wrote("Dziennik zmian.md", at(30));
+        returns.wrote("Żółw.md", at(30));
+        assert!(!returns.came_back("Dziennik zmian.md", at(31)));
+        assert!(
+            returns.came_back("Żółw.md", at(31)),
+            "each note has its own count"
+        );
+        assert!(
+            !returns.came_back("Dziennik zmian.md", at(90)),
+            "it goes on"
+        );
+        assert!(
+            returns.came_back("Dziennik zmian.md", at(150)),
+            "an hour of quiet"
+        );
+
+        for _ in 0..=Reactions::MAX_RETURNS {
+            returns.wrote("Dziennik zmian.md", at(151));
+            returns.came_back("Dziennik zmian.md", at(151));
+        }
+        assert!(!returns.came_back("Dziennik zmian.md", at(152)));
+        returns.users("Dziennik zmian.md");
+        assert!(returns.came_back("Dziennik zmian.md", at(152)));
+
+        returns.wrote("Nowa.md", at(300));
+        assert_eq!(returns.0.len(), 1, "what is over is forgotten");
+    }
 }

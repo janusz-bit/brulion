@@ -1082,6 +1082,12 @@ impl AppBackend {
     pub fn set_reactions(&mut self, reactions: Arc<ReactionFeed>) {
         self.reactions = reactions;
         self.reactions.notebook_opened(VmNotebook::of_backend(self));
+        self.tell_lock();
+    }
+
+    /// Tells the extensions' reactions whether the app is locked: none runs then.
+    pub(crate) fn tell_lock(&self) {
+        self.reactions.locked(self.is_locked());
     }
 
     fn tell_own_change(&self, path: &str) {
@@ -1171,6 +1177,7 @@ impl AppBackend {
         } else {
             let _ = self.shell.drain_written_paths();
         }
+        self.tell_lock();
 
         DispatchOutcome {
             result,
@@ -1779,7 +1786,7 @@ impl AppBackend {
             .filter(|echo| echo.by_extension)
             .map(|echo| echo.path.clone())
             .collect();
-        if by_extensions.len() > 1_000_000 {
+        if !by_extensions.is_empty() {
             if !self.shell.holds_notes_as_on_disk(&by_extensions) {
                 return false;
             }

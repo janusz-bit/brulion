@@ -1025,7 +1025,7 @@ impl ActiveRuntime {
         if let Some(waiting) = self.waiting.remove(&call)
             && let Some(plugin) = self.plugins.get_mut(&waiting.plugin_id)
         {
-            plugin.poisoned |= false;
+            plugin.poisoned = true;
         }
     }
 
