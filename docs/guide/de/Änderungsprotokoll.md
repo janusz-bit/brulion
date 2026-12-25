@@ -7,7 +7,7 @@ brulion: document
 
 Hier findest du, was sich in jeder Version von Brulion geändert hat, die neueste zuerst. Die vollständigen Versionshinweise mit Downloads stehen auf GitHub: https://github.com/janusz-bit/brulion/releases
 
-## 0.55.0 — 25. Dezember 2026
+## 0.55.0 — 26. Dezember 2026
 
 **Text und Daten gehen nicht verloren**
 - **Nachrichten an Agenten und neue Aufgaben** — was du getippt hattest, war weg, sobald du eine andere Ansicht geöffnet hast, und Text aus einem Thread stand im Feld des nächsten. Jetzt behalten jeder Thread, das Feld für einen neuen Thread in jedem Projekt und das Feld zum schnellen Hinzufügen in **Aufgaben** ihren eigenen Text, solange Brulion läuft, und eine Nachricht, die nicht gesendet werden konnte, kommt in ihr Feld zurück. Am Computer fragt Brulion vor dem Beenden nach und nennt jeden dieser Texte; der Dialog, den `/delegate` öffnet, fragt, bevor er eine getippte Aufgabe verwirft.

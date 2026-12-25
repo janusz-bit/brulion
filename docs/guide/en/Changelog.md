@@ -7,7 +7,7 @@ brulion: document
 
 Here you'll find what changed in every version of Brulion, newest first. Full release notes with downloads are on GitHub: https://github.com/janusz-bit/brulion/releases
 
-## 0.55.0 — December 25, 2026
+## 0.55.0 — December 26, 2026
 
 **Your text and data are not lost**
 - **Messages to agents and new tasks** — what you had typed was gone once you opened another view, and text written in one thread stood in the field of the next. Now each thread, the field for a new thread in each project and the quick add field in **Tasks** keep their own text while Brulion runs, and a message that could not be sent comes back into its field. On your computer, Brulion asks before it quits and names each such text; the dialog that `/delegate` opens asks before it drops a task.

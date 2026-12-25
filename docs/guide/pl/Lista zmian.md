@@ -7,7 +7,7 @@ brulion: document
 
 Tu znajdziesz zmiany w każdej wersji Brulionu, od najnowszej. Pełne opisy wydań z plikami do pobrania są na GitHubie: https://github.com/janusz-bit/brulion/releases
 
-## 0.55.0 — 25 grudnia 2026
+## 0.55.0 — 26 grudnia 2026
 
 **Tekst i dane nie giną**
 - **Wiadomości do agentów i nowe zadania** — wpisany tekst znikał po przejściu do innego widoku, a tekst z jednego wątku pojawiał się w polu następnego. Teraz każdy wątek, pole nowego wątku w każdym projekcie i pole szybkiego dodawania w widoku **Zadania** zachowują swój tekst, dopóki Brulion działa, a wiadomość, której nie udało się wysłać, wraca do swojego pola. Na komputerze Brulion pyta przed zamknięciem i wymienia każdy taki tekst; okno otwierane przez `/delegate` pyta, zanim odrzuci wpisane zadanie.
