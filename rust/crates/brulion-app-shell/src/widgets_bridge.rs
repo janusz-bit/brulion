@@ -447,7 +447,7 @@ pub fn apply_widget_inbox(
     let mut applied_ids: Vec<String> = Vec::new();
     let mut failed_ids: Vec<String> = Vec::new();
     let mut first_failed_text: Option<String> = None;
-    let mut locked_message: Option<String> = None;
+    let mut locked_messages: Vec<String> = Vec::new();
 
     // 1. Apply queued quick-add entries (`WidgetInbox.kt` JSON array).
     let trimmed = params.actions_json.trim();
@@ -511,7 +511,7 @@ pub fn apply_widget_inbox(
                     Err(error) => {
                         entries.iter().for_each(|(action, _)| fail(action));
                         if error.code == "note_locked" {
-                            locked_message.get_or_insert(error.message);
+                            locked_messages.push(error.message);
                         }
                     }
                 }
@@ -556,10 +556,11 @@ pub fn apply_widget_inbox(
         }
     }
 
+    let locked_message = (!locked_messages.is_empty()).then(|| locked_messages.join(" "));
     let message = if applied > 0 {
         widget_actions_added_message(applied as i32)
-    } else if let Some(message) = locked_message {
-        message
+    } else if let Some(message) = &locked_message {
+        message.clone()
     } else if let Some(failed_text) = first_failed_text {
         widget_action_failed_message(&failed_text)
     } else if done_toggled > 0 && failed == 0 {
@@ -576,6 +577,7 @@ pub fn apply_widget_inbox(
         modified_paths,
         applied_ids,
         failed_ids,
+        locked_message,
     })
 }
 

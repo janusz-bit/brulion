@@ -602,6 +602,8 @@ fn what_the_widgets_took_down_belongs_to_its_encrypted_day_after_midnight() {
     assert_eq!(both["failed"], 1);
     assert_eq!(both["appliedIds"], json!(["w-2"]));
     assert_eq!(both["failedIds"], json!(["w-1"]));
+    // It is still said what the other one waits for.
+    assert_eq!(both["lockedMessage"], locked["message"]);
     assert_eq!(both["modifiedPaths"], json!([TOMORROW]));
     assert_eq!(app.text(TOMORROW), "- Świąteczne śniadanie\n");
     app.assert_nowhere(&["Łucji"], "the 24th is locked");
@@ -610,6 +612,7 @@ fn what_the_widgets_took_down_belongs_to_its_encrypted_day_after_midnight() {
     let saved = app.rpc("widgets.applyInbox", inbox(&[&evening]));
     assert_eq!(saved["appliedIds"], json!(["w-1"]));
     assert_eq!(saved["modifiedPaths"], json!([TODAY]));
+    assert_eq!(saved["lockedMessage"], Value::Null);
     assert_eq!(app.day(), format!("{DAY}- Prezent dla Łucji\r\n"));
     assert_eq!(app.text(TOMORROW), "- Świąteczne śniadanie\n");
     app.assert_no_plain_page("unlocked");

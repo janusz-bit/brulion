@@ -372,7 +372,8 @@ Tapping **+** on a widget (or using a Quick Settings tile / launcher shortcut) o
   (or unlocks), `AndroidPlatformBridge.tsx` runs `take_widget_inbox` → `widgets.applyInbox` →
   `ack_widget_inbox` for the open notebook, refreshes it, and republishes the widgets (you can also
   trigger this manually under *Settings → Android → Home-screen widgets → Process widget inbox*).
-* **Nothing is lost:** an entry leaves the queue only when it is acknowledged, i.e. once it is in
+* **What is queued stays:** apart from the limits of the queue (200 entries, the oldest go first; one of
+  an automation replaces a waiting one with the same `id`), an entry leaves it only when it is acknowledged, i.e. once it is in
   the notebook. A failed one stays queued — also when its summary sheet is closed or the app
   restarts — and is tried again at each drain; after *Process widget inbox* the same settings card
   offers to discard it. Entries of another notebook wait until that notebook is open.

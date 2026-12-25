@@ -5161,6 +5161,11 @@ export interface WidgetsApplyInboxResult {
   failed: number;
   /** Entries that were not applied; they stay queued. */
   failedIds: string[];
+  /**
+   * Which encrypted pages some of the failed entries wait for, and what to do about it. (`message`
+   * says it only when nothing was applied.)
+   */
+  lockedMessage?: string;
   message: string;
   modifiedPaths: string[];
 }

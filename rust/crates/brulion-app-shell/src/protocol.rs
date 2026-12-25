@@ -8269,6 +8269,10 @@ pub struct WidgetsApplyInboxResult {
     pub applied_ids: Vec<String>,
     /// Entries that were not applied; they stay queued.
     pub failed_ids: Vec<String>,
+    /// Which encrypted pages some of the failed entries wait for, and what to do about it. (`message`
+    /// says it only when nothing was applied.)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub locked_message: Option<String>,
 }
 
 // ---- Milestone 9B: User Macros & Plugin/Extension UX (Desktop, Android & WASM) ------------------
