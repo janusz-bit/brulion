@@ -5343,6 +5343,41 @@ pub struct CleanupItemDto {
 pub struct CleanupScanResult {
     pub items: Vec<CleanupItemDto>,
     pub total_bytes: u64,
+    /// Files that can name others and could not be read: what they may name is not in `items`.
+    pub unread: Vec<CleanupUnreadDto>,
+    /// How many notes are encrypted, or have an encrypted passage, and are locked. Which ones is
+    /// not told.
+    pub locked_notes: usize,
+    /// How many files are left out only because of `unread` and `locked_notes`.
+    pub withheld: usize,
+    /// A locked note, or a file of which a part is missing, may name anything: `items` is empty.
+    pub blocked: bool,
+}
+
+/// Why the clean-up could not read a file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub enum CleanupUnreadReason {
+    /// It does not read as what it should be: conflict marks, a typing error.
+    Damaged,
+    /// A part of it is missing.
+    CutShort,
+    /// A canvas beyond the limits.
+    TooLarge,
+    /// Not saved as UTF-8.
+    NotUtf8,
+    /// It does not open; also a folder that cannot be listed.
+    Unreadable,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct CleanupUnreadDto {
+    /// "" is the notebook's own folder.
+    pub path: String,
+    pub reason: CleanupUnreadReason,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -5358,6 +5393,9 @@ pub struct CleanupTrashParams {
 pub struct CleanupTrashResult {
     pub trashed_count: usize,
     pub trashed_paths: Vec<String>,
+    /// Files that were asked for and stay: something names them by now, or a file that may name
+    /// them cannot be read.
+    pub kept_paths: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

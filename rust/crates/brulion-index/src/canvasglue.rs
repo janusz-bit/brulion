@@ -3,12 +3,18 @@
 
 use std::sync::Arc;
 
+pub use brulion_canvas::ReadError as CanvasError;
 use brulion_canvas::{IndexSegment, IndexText};
 use brulion_markdown::{ParsedNote, VaultConfig};
 
 /// Is `path` a canvas file by its name (".canvas", any case)?
 pub fn is_canvas_path(path: &str) -> bool {
     brulion_canvas::is_canvas_path(path)
+}
+
+/// Why a file's text is no canvas; `None` for one.
+pub fn read_error(file: &str) -> Option<CanvasError> {
+    brulion_canvas::read_canvas(file).err()
 }
 
 /// The cards' text of a canvas file and which lines are whose (empty for a file that is no

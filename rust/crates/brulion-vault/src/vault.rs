@@ -197,6 +197,9 @@ pub struct Vault {
     pub(crate) storage_id: String,
     pub(crate) follow_outside_links: bool,
     pub(crate) outside_links_skipped: bool,
+    /// Files on the disk that could not be read when they changed or appeared, so the vault does
+    /// not list them; since the last whole scan.
+    pub(crate) not_opened: BTreeSet<VaultPath>,
     pub(crate) scan_status: VaultScanStatus,
     /// Monotonic ns of the last successful require_storage() check.
     pub(crate) storage_checked: Option<u64>,
@@ -423,6 +426,7 @@ impl Vault {
             storage_id: String::new(),
             follow_outside_links: false,
             outside_links_skipped: false,
+            not_opened: BTreeSet::new(),
             scan_status: VaultScanStatus::default(),
             storage_checked: None,
             is_open: false,

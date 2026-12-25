@@ -20,7 +20,10 @@ use brulion_crypto::{
     DEFAULT_SECRET_ITERATIONS, SecureBytes, hash_secret, parse_secret_hash, verify_secret,
 };
 use brulion_encryption::{Failure, Keyring, NoteKey, Plaintext, fragments, meld};
-use brulion_markdown::{EncryptedVersion, find_encrypted_fragments, is_encrypted_note_path};
+use brulion_markdown::{
+    EncryptedSpan, EncryptedVersion, find_encrypted_fragments, is_encrypted_note_path,
+};
+use brulion_notebook::OpenSecrets;
 use brulion_util::paths;
 use brulion_vault::VaultFs;
 use serde::{Deserialize, Serialize};
@@ -43,6 +46,9 @@ const MIN_LOCK_SECRET_CHARS: usize = 4;
 const MAX_LOCK_SECRET_CHARS: usize = 256;
 const MAX_IDLE_TIMEOUT_MINUTES: u32 = 24 * 60;
 const KEYRING_CANDIDATE_LIMIT: usize = 2;
+/// How many times one clean-up tries a remembered password: each takes a tenth of a second and
+/// more, and the window waits. Notes that were not tried count as locked.
+const CLEANUP_PASSWORD_TRIES: usize = 24;
 /// How long encrypted notes stay open without being used, until the settings say otherwise, and
 /// with "Every time", which remembers no password but cannot lock a note while it is read.
 const DEFAULT_SECRETS_TIMEOUT_MS: i64 = 5 * 60_000;
@@ -841,6 +847,16 @@ impl SecurityState {
         }
     }
 
+    /// What the clean-up may read of the encrypted notes: what is open, and what opens with the
+    /// passwords remembered in this session. That is no use of them.
+    pub fn open_to_cleanup(&self, now: Moment) -> CleanupSecrets<'_> {
+        CleanupSecrets {
+            security: self,
+            now,
+            tries_left: CLEANUP_PASSWORD_TRIES,
+        }
+    }
+
     /// Inspect inline `%%🔐...🔐%%` Meld Encrypt fragments in `content`, opportunistically
     /// returning already-cached or keyring-decryptable plaintexts (bounded to at most 2 keyring
     /// candidates per fragment). That is no use of them: the app asks by itself after a sync too.
@@ -986,6 +1002,59 @@ impl SecurityState {
 }
 
 // ---- Cryptographic PIN / Passphrase Helpers -----------------------------------------------------
+
+/// [`SecurityState::open_to_cleanup`].
+#[derive(Debug)]
+pub struct CleanupSecrets<'a> {
+    security: &'a SecurityState,
+    now: Moment,
+    tries_left: usize,
+}
+
+impl CleanupSecrets<'_> {
+    /// The first text `open` gives for one of the passwords remembered, as long as tries are left.
+    fn with_passwords(
+        &mut self,
+        path: &str,
+        open: impl Fn(&SecureBytes) -> Option<Plaintext>,
+    ) -> Option<Plaintext> {
+        for password in self.security.candidates(path, self.now) {
+            self.tries_left = self.tries_left.checked_sub(1)?;
+            if let Some(text) = open(&password) {
+                return Some(text);
+            }
+        }
+        None
+    }
+}
+
+impl OpenSecrets for CleanupSecrets<'_> {
+    fn note(&mut self, path: &str, file_text: &str) -> Option<Plaintext> {
+        if let Some(entry) = self.security.unlocked_note(path) {
+            let opened = meld::open_note_with_key(file_text, &entry.key);
+            if opened.ok() {
+                return Some(opened.text);
+            }
+        }
+        self.with_passwords(path, |password| {
+            meld::decrypt_note(file_text, password).ok()
+        })
+    }
+
+    fn passage(&mut self, path: &str, text: &str, span: &EncryptedSpan) -> Option<Plaintext> {
+        let payload = text.get(span.payload_from..span.payload_to)?;
+        let revealed = self
+            .security
+            .decrypted_fragments
+            .get(&(path.to_string(), payload.to_string()));
+        if let Some(plain) = revealed {
+            return Some(plain.clone());
+        }
+        self.with_passwords(path, |password| {
+            fragments::decrypt_fragment(text, span, password).ok()
+        })
+    }
+}
 
 /// Hash a 4–16 digit PIN via `brulion_applock::hash_pin` or a 4+ char passphrase via
 /// `brulion_crypto::hash_secret` (same salted PBKDF2-HMAC-SHA512 format, 210,000 rounds).

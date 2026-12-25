@@ -9,38 +9,37 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use brulion_dates::{Date, Now, UiLocale, Weekday, add_days, days_to, iso_date, parse_iso_date};
-use brulion_drawing::drawingfile::looks_like_drawing_file;
-use brulion_extensions::pageextension::is_extension_page;
+use brulion_extensions::pageextension::{is_extension_page, is_page_extension};
 use brulion_index::{VaultIndex, content_key, is_indexable};
 use brulion_markdown::templates::{TemplateVars, apply_template};
 use brulion_markdown::{TaskStatus, find_frontmatter, is_encrypted_note_path};
-use brulion_notebook::cleanup::unreferenced_files;
-use brulion_notebook::create_page;
+use brulion_notebook::cleanup::is_in_templates_folder;
 use brulion_notebook::periodicnotes::periodic_file_for;
+use brulion_notebook::{
+    CleanupHost, CleanupScan, OpenSecrets, UnreadReason, create_page, scan_cleanup,
+    trash_unreferenced,
+};
 use brulion_periodic::{Period, date_from_path, parse_period_phrase, period_label, period_start};
 use brulion_stats::{CountOptions, TextStats, count_markdown, reading_minutes};
 use brulion_util::paths;
 use brulion_util::unicode::to_lower;
-use brulion_vault::config::VaultConfig;
-use brulion_vault::util::{is_strictly_within, is_within};
+use brulion_vault::util::is_strictly_within;
 use brulion_vault::{ChangeSource, ChangeType, TRASH_FOLDER, Vault, VaultEvent};
-use brulion_wasm_plugins::is_wasm_plugin_folder;
 use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
 
 use crate::protocol::{
     CleanupItemDto, CleanupItemKind, CleanupScanResult, CleanupTrashParams, CleanupTrashResult,
-    DiffLineDto, DiffLineKind, HistoryEntryDto, HistoryListResult, HistoryReadResult,
-    HistorySnapshotParams, NoteMode, PageStatsDto, PeriodicKind, PeriodicListParams,
-    PeriodicListResult, PeriodicNoteSummary, PeriodicOpenParams, PeriodicOpenResult, RpcError,
-    StatsSummaryParams, StatsSummaryResult, TemplateCreatePageParams, TemplateCreatePageResult,
-    TemplateEntryDto, TemplateSaveFromPageParams, TemplateSaveFromPageResult, TemplatesListResult,
-    TrashDeleteResult, TrashEmptyResult, TrashItemDto, TrashListResult, TrashRestoreResult,
-    UiLanguage, VaultStatsDto,
+    CleanupUnreadDto, CleanupUnreadReason, DiffLineDto, DiffLineKind, HistoryEntryDto,
+    HistoryListResult, HistoryReadResult, HistorySnapshotParams, NoteMode, PageStatsDto,
+    PeriodicKind, PeriodicListParams, PeriodicListResult, PeriodicNoteSummary, PeriodicOpenParams,
+    PeriodicOpenResult, RpcError, StatsSummaryParams, StatsSummaryResult, TemplateCreatePageParams,
+    TemplateCreatePageResult, TemplateEntryDto, TemplateSaveFromPageParams,
+    TemplateSaveFromPageResult, TemplatesListResult, TrashDeleteResult, TrashEmptyResult,
+    TrashItemDto, TrashListResult, TrashRestoreResult, UiLanguage, VaultStatsDto,
 };
 use crate::security::note_display_title;
 use crate::vault_ops::resolve_create_folder;
-use crate::views::is_page_extension;
 
 /// Time and locale context passed from [`crate::AppShell`] into lifecycle handlers.
 #[derive(Debug, Clone)]
@@ -395,111 +394,82 @@ fn split_diff_lines(text: &str) -> Vec<&str> {
 
 // ---- Vault Cleanup ------------------------------------------------------------------------------
 
+/// What the clean-up offers. The notebook was compared with the disk just now.
 pub fn scan_vault_cleanup(
     vault: &mut Vault,
     index: &VaultIndex,
     favorites: &HashSet<String>,
-) -> CleanupScanResult {
-    let config = vault.config().clone();
-    let settings_note = paths::normalize(vault.settings_note());
-    let unreferenced = unreferenced_files(index, &config);
-
-    let mut items = Vec::new();
-    let mut total_bytes: u64 = 0;
-
-    for entry in unreferenced {
-        // Nobody links to a favourite or a notebook plugin folder file on purpose.
-        if is_encrypted_note_path(&entry.path)
-            || favorites.contains(&entry.path)
-            || is_wasm_plugin_folder(&entry.path)
-        {
-            continue;
-        }
-        if entry.attachment {
-            // Native Brulion `.svg` drawings carry an embedded Excalidraw scene; they live in the
-            // Drawings list and may stand on their own without being embedded in a note. Plain
-            // `.svg` pictures without a drawing scene are still offered as attachments; an `.svg`
-            // that cannot be read is never offered for deletion.
-            if paths::extension(&entry.path) == ".svg"
-                && vault
-                    .read_binary(&entry.path)
-                    .is_none_or(|bytes| looks_like_drawing_file(&entry.path, &bytes))
-            {
-                continue;
-            }
-            let size_bytes = vault
-                .stat(&entry.path)
-                .map_or(0, |s| u64::try_from(s.size).unwrap_or(0));
-            total_bytes = total_bytes.saturating_add(size_bytes);
-            items.push(CleanupItemDto {
-                title: paths::basename(&entry.path).to_string(),
-                path: entry.path,
-                kind: CleanupItemKind::Attachment,
-                size_bytes,
-            });
-        } else {
-            // `unreferenced_files` already verifies 0 incoming references and excludes journals,
-            // periodic notes, hidden files, configured templates, canvases, and Excalidraw
-            // drawings. Also enforce:
-            // - only Markdown notes become orphan pages
-            // - not the settings note, the page of the theme or an extension of the notebook
-            // - not inside `templates/` under any letter case
-            // - 0 outgoing links to other pages
-            if !paths::is_markdown(&entry.path)
-                || (!settings_note.is_empty() && entry.path == settings_note)
-                || is_in_templates_folder(&entry.path, &config)
-                || entry.path == paths::normalize(&config.theme_page)
-                || index
-                    .note(&entry.path)
-                    .is_some_and(|note| is_extension_page(note) || is_page_extension(note))
-            {
-                continue;
-            }
-            let has_outgoing_links = index
-                .outgoing_links(&entry.path)
-                .iter()
-                .any(|link| link.target.as_deref() != Some(entry.path.as_str()));
-            if has_outgoing_links {
-                continue;
-            }
-            let size_bytes = vault
-                .stat(&entry.path)
-                .map_or(0, |s| u64::try_from(s.size).unwrap_or(0));
-            total_bytes = total_bytes.saturating_add(size_bytes);
-            items.push(CleanupItemDto {
-                title: paths::page_title(&entry.path).to_string(),
-                path: entry.path,
-                kind: CleanupItemKind::OrphanPage,
-                size_bytes,
-            });
-        }
-    }
-
-    CleanupScanResult { items, total_bytes }
+    secrets: &mut dyn OpenSecrets,
+) -> CleanupScan {
+    scan_cleanup(
+        vault,
+        index,
+        &mut CleanupHost {
+            favorites,
+            is_extension: &|note| is_extension_page(note) || is_page_extension(note),
+            secrets,
+        },
+    )
 }
 
-pub fn trash_cleanup_paths(vault: &mut Vault, params: &CleanupTrashParams) -> CleanupTrashResult {
-    let mut seen = HashSet::new();
-    let mut trashed_paths = Vec::new();
-
-    for raw in &params.paths {
-        let norm = paths::normalize(raw.trim());
-        if norm.is_empty()
-            || !seen.insert(norm.clone())
-            || is_within(&norm, TRASH_FOLDER)
-            || is_hidden_path(&norm)
-            || !vault.exists(&norm)
-        {
-            continue;
-        }
-        if vault.remove(&norm, ChangeSource::User) {
-            trashed_paths.push(norm);
-        }
+/// `cleanup.scan`'s answer.
+pub fn cleanup_scan_result(scan: CleanupScan) -> CleanupScanResult {
+    let blocked = scan.is_blocked();
+    let items: Vec<CleanupItemDto> = scan
+        .items
+        .into_iter()
+        .map(|item| {
+            let path = item.file.path;
+            let (title, kind) = if item.file.attachment {
+                (paths::basename(&path), CleanupItemKind::Attachment)
+            } else {
+                (paths::page_title(&path), CleanupItemKind::OrphanPage)
+            };
+            CleanupItemDto {
+                title: title.to_string(),
+                kind,
+                size_bytes: item.size_bytes,
+                path,
+            }
+        })
+        .collect();
+    CleanupScanResult {
+        total_bytes: items
+            .iter()
+            .fold(0, |sum, item| sum.saturating_add(item.size_bytes)),
+        items,
+        unread: scan
+            .unread
+            .into_iter()
+            .map(|file| CleanupUnreadDto {
+                path: file.path,
+                reason: match file.reason {
+                    UnreadReason::Damaged => CleanupUnreadReason::Damaged,
+                    UnreadReason::CutShort => CleanupUnreadReason::CutShort,
+                    UnreadReason::TooLarge => CleanupUnreadReason::TooLarge,
+                    UnreadReason::NotUtf8 => CleanupUnreadReason::NotUtf8,
+                    UnreadReason::Unreadable => CleanupUnreadReason::Unreadable,
+                },
+            })
+            .collect(),
+        locked_notes: scan.locked_notes,
+        withheld: scan.withheld,
+        blocked,
     }
+}
 
+/// Moves what was asked for to the trash, as far as `offered`, a scan of this moment, still
+/// offers it.
+pub fn trash_cleanup_paths(
+    vault: &mut Vault,
+    params: &CleanupTrashParams,
+    offered: &CleanupScan,
+) -> CleanupTrashResult {
+    let moved = trash_unreferenced(vault, &params.paths, offered);
     CleanupTrashResult {
-        trashed_count: trashed_paths.len(),
-        trashed_paths,
+        trashed_count: moved.trashed.len(),
+        trashed_paths: moved.trashed,
+        kept_paths: moved.kept,
     }
 }
 
@@ -773,27 +743,6 @@ pub fn save_template_from_page(
         template_path,
         name: sanitized,
     })
-}
-
-fn is_in_templates_folder(path: &str, config: &VaultConfig) -> bool {
-    let configured = paths::normalize(&config.templates_folder);
-    (!configured.is_empty() && is_under_folder_ci(path, &configured))
-        || is_under_folder_ci(path, "templates")
-}
-
-fn is_under_folder_ci(path: &str, folder: &str) -> bool {
-    let folder_segs: Vec<&str> = folder.split('/').filter(|s| !s.is_empty()).collect();
-    if folder_segs.is_empty() {
-        return false;
-    }
-    let path_segs: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
-    if path_segs.len() <= folder_segs.len() {
-        return false;
-    }
-    folder_segs
-        .iter()
-        .zip(path_segs.iter())
-        .all(|(a, b)| to_lower(a) == to_lower(b))
 }
 
 fn strip_md_suffix(name: &str) -> &str {
@@ -1460,10 +1409,6 @@ fn normalize_vault_path(raw: &str, field_name: &str) -> Result<String, RpcError>
         )));
     }
     Ok(norm)
-}
-
-fn is_hidden_path(path: &str) -> bool {
-    path.starts_with('.') || path.contains("/.")
 }
 
 fn format_local_datetime(ms: i64, tz: &TimeZone) -> String {

@@ -20,6 +20,7 @@
 //! | [`indexcachekeeper`] | `indexcachekeeper.h` | [`IndexCacheKeeper`]: the index cache file kept up to date (timers are the host's), [`index_cache_budget`] |
 //! | [`session`] | `session.h` | [`Notebook`]: a vault opened headless — lazy index following the vault, the device's write lock, compare-and-swap edits with History |
 //! | [`cleanup`] | `cleanup.h` | [`unreferenced_files`] |
+//! | [`cleanupscan`] | (none) | [`scan_cleanup`], [`trash_unreferenced`], [`load_favorites`]: what the clean-up offers and moves |
 //! | [`tasktools`] | `tasktools.h` | task dependencies and clocks for the app's views |
 //! | [`reviewlog`] | `reviewlog.h` | the flashcards' review log and the notebook's FSRS weights |
 //!
@@ -33,7 +34,9 @@
 
 pub mod capture;
 pub mod cleanup;
+pub mod cleanupscan;
 pub mod embeds;
+mod filenames;
 pub mod follow;
 pub mod indexcachekeeper;
 pub mod indexloader;
@@ -55,6 +58,10 @@ pub mod views;
 
 pub use capture::{CaptureKind, CaptureLine, build_capture_line, capture_kind_name};
 pub use cleanup::{UnreferencedFile, unreferenced_files};
+pub use cleanupscan::{
+    AllLocked, CleanupHost, CleanupItem, CleanupScan, CleanupTrash, FAVORITE_PREFIX, OpenSecrets,
+    UnreadFile, UnreadReason, load_favorites, scan_cleanup, trash_unreferenced,
+};
 pub use embeds::{EmbedInsertion, insert_block_after_embed, insert_block_before_embed};
 pub use follow::{apply_changes, follow_events, index_file};
 pub use indexcachekeeper::{
