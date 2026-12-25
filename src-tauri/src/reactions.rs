@@ -53,8 +53,8 @@ const UNTOLD_FOR: Duration = Duration::from_secs(2);
 /// The clock is looked at this often for a new day or the end of a timer: a device that slept
 /// has another time than the one waited for.
 const CLOCK_CHECK: Duration = Duration::from_secs(30);
-/// How long a round waits before it asks a locked app again.
-const LOCKED_CHECK: Duration = Duration::from_secs(2);
+/// The local date goes back this far with a right clock: from the first time zone to the last one.
+const DATE_GOES_BACK: Duration = Duration::from_secs(2 * 24 * 60 * 60);
 /// More notes than this are "the notebook changed": the VM finds which.
 const MAX_NAMED: usize = 2_000;
 
@@ -182,7 +182,6 @@ struct FeedState {
     route: Option<WindowRoute>,
     next_route: Option<(WindowRoute, Instant)>,
     day: Option<Date>,
-    held_until: Option<Instant>,
     drop_waiting: bool,
     /// The app is locked, as it said last.
     locked: bool,
@@ -401,7 +400,12 @@ impl FeedState {
 
     /// How long until the next round; `None`: until something happens.
     fn due_in(&self, at: Moment) -> Option<Duration> {
-        if self.notebook.is_none() || self.allowed != Some(true) || self.report.events.is_empty() {
+        // (Locked: the unlock is told, and wakes whoever waits.)
+        if self.notebook.is_none()
+            || self.allowed != Some(true)
+            || self.locked
+            || self.report.events.is_empty()
+        {
             return None;
         }
         let until = |then: Instant| then.saturating_duration_since(at.now);
@@ -411,7 +415,7 @@ impl FeedState {
             || !self.saved.is_empty()
             || self.report.turns
             || (self.opening && self.report.loaded)
-            || self.day.is_some_and(|day| day != at.today)
+            || self.day_is_over(at.today)
         {
             by(Duration::ZERO);
         }
@@ -437,15 +441,21 @@ impl FeedState {
         if self.day.is_some() {
             by(CLOCK_CHECK);
         }
-        match self.held_until {
-            Some(then) => due.map(|wait| wait.max(until(then))),
-            None => due,
-        }
+        due
+    }
+
+    /// Whether `today` is another day than the one the reactions know. One day back, and forward
+    /// again, is a journey over the date line or a clock put right by a little: no new day. Further
+    /// back the clock was wrong before.
+    fn day_is_over(&self, today: Date) -> bool {
+        self.day.is_some_and(|day| {
+            let back = Duration::try_from(day.duration_since(today)).unwrap_or_default();
+            today > day || back > DATE_GOES_BACK
+        })
     }
 
     /// What the round made at `at` tells the VM.
     fn take(&mut self, at: Moment) -> News {
-        self.held_until = None;
         let over = self
             .burst
             .is_some_and(|(first, last)| (last + BURST_QUIET).min(first + BURST_LONGEST) <= at.now);
@@ -494,9 +504,9 @@ impl FeedState {
             news.route = Some((route, before.view));
         }
         if let Some(day) = self.day
-            && day != at.today
+            && self.day_is_over(at.today)
         {
-            news.day = Some((at.today, day));
+            news.day = (at.today > day).then_some((at.today, day));
             self.day = Some(at.today);
         }
         news
@@ -714,10 +724,6 @@ impl ReactionFeed {
         if self.state().locked != locked {
             self.with(|state| {
                 state.locked = locked;
-                // (What waited for the unlock need not wait for the next look at the lock.)
-                if !locked {
-                    state.held_until = None;
-                }
             });
         }
     }
@@ -824,11 +830,6 @@ impl ReactionFeed {
         at.now += BURST_LONGEST;
         self.state().take(at)
     }
-
-    /// Tries again a little later: nothing may run now.
-    fn hold(&self) {
-        self.state().held_until = Some(Instant::now() + LOCKED_CHECK);
-    }
 }
 
 /// What the app says to a round.
@@ -911,7 +912,8 @@ fn round<R: Runtime>(
     feed.state().halted = false;
     let (switches, ai_config) = match gate(app, &notebook, ids) {
         Gate::Open(switches, ai_config) => (switches, ai_config),
-        Gate::Locked => return feed.hold(),
+        // (The feed was told, and begins no round before the unlock.)
+        Gate::Locked => return,
         Gate::Elsewhere(open) => return feed.notebook_opened(open),
     };
     let vm = app.state::<ExtensionsVmRuntime>();
@@ -1522,18 +1524,59 @@ mod tests {
     }
 
     #[test]
-    fn a_locked_app_is_asked_again_and_loses_nothing() {
-        let mut feed = Feed::listens(&["change"]);
+    fn a_locked_app_waits_for_the_unlock_and_loses_nothing() {
+        let mut feed = Feed::listens(&["change", "day"]);
         feed.changed(&["Żółw.md"], Origin::App);
+        feed.state.locked = true;
         feed.wait(600);
-        feed.state.held_until = Some(feed.at.now + LOCKED_CHECK);
-        assert_eq!(feed.due(), Some(2_000));
+        assert_eq!(feed.due(), None, "nobody wakes up meanwhile");
         feed.changed(&["Żaba.md"], Origin::App);
-        feed.wait(2_000);
+        feed.wait(3_600_000);
+        assert_eq!(feed.due(), None);
+        feed.state.locked = false;
         let news = feed.round();
         assert_eq!(
             named(&news),
             [("Żaba.md", Origin::App), ("Żółw.md", Origin::App)]
+        );
+    }
+
+    #[test]
+    fn a_day_back_and_forward_again_is_no_new_day() {
+        let mut feed = Feed::listens(&["day"]);
+        feed.at.today = date(2026, 12, 24);
+        assert!(feed.round().day.is_some());
+        for today in [date(2026, 12, 23), date(2026, 12, 22), date(2026, 12, 24)] {
+            feed.at.today = today;
+            assert_eq!(feed.due(), Some(30_000), "{today}");
+        }
+        feed.at.today = date(2026, 12, 25);
+        let news = feed.round();
+        assert_eq!(news.day, Some((date(2026, 12, 25), date(2026, 12, 24))));
+
+        // A clock that was a year ahead is no reason to be silent for a year.
+        feed.state.day = Some(date(2027, 12, 25));
+        assert_eq!(feed.round().day, None);
+        feed.at.today = date(2026, 12, 26);
+        assert!(feed.round().day.is_some());
+    }
+
+    #[test]
+    fn many_changed_notes_nobody_hears_of_are_read_as_all() {
+        let mut feed = Feed::listens(&["day"]);
+        for n in 0..=MAX_NAMED {
+            feed.changed(&[format!("Żółwie/{n}.md").as_str()], Origin::Sync);
+        }
+        assert_eq!(feed.state.to_read.len(), MAX_NAMED);
+        feed.at.today = date(2026, 12, 24);
+        assert!(feed.round().read_all);
+        feed.changed(&["Żółw.md"], Origin::App);
+        feed.state.opened(Some(notebook("Łąka")), feed.at);
+        assert!(feed.state.to_read.is_empty() && !feed.state.read_all);
+        feed.state.opened(Some(notebook("Łąka")), feed.at);
+        assert!(
+            feed.state.read_all,
+            "the same one again: whatever was to be read"
         );
     }
 
@@ -1621,6 +1664,31 @@ mod tests {
                 ..News::default()
             }
         );
+    }
+
+    #[test]
+    fn a_property_set_is_a_save_and_more_files_than_are_kept_are_a_change_somewhere() {
+        let mut shell = Shell::new(&["change", "save"]);
+        shell.rpc(
+            "page.setProperty",
+            json!({ "pageId": "Żółw.md", "key": "wiek", "value": "sto lat" }),
+        );
+        let news = shell.feed.told();
+        assert_eq!((news.saved.len(), news.rest), (1, None), "{news:?}");
+
+        // A page that hundreds link to gets another name.
+        for n in 0..600 {
+            let link = Path::new(&shell.root).join(format!("Odnośnik {n}.md"));
+            std::fs::write(link, "- [[Żółw]]\n").unwrap();
+        }
+        shell.rpc("vault.open", json!({ "path": shell.root }));
+        shell.report(&["change", "save"]);
+        shell.feed.told();
+        shell.rpc(
+            "page.rename",
+            json!({ "pageId": "Żółw.md", "title": "Żaba" }),
+        );
+        assert_eq!(shell.feed.told().rest, Some(Origin::App));
     }
 
     #[test]

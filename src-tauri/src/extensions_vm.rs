@@ -51,7 +51,9 @@ use brulion_extensions::appapi::{
 };
 use brulion_extensions::builtin::{builtin_extensions, builtin_for};
 use brulion_extensions::events::{ChangeBatch, Origin};
-use brulion_extensions::notebookhost::{ModuleAllowedFn, NotebookHost, Options as HostOptions};
+use brulion_extensions::notebookhost::{
+    ModuleAllowedFn, NotebookHost, Options as HostOptions, SeenPages,
+};
 use brulion_extensions::pageextension::{
     PageExtension, extension_code, extension_id, is_extension_page, read_page_extension,
 };
@@ -1982,6 +1984,9 @@ struct SharedVmState {
     ai_model: Arc<Mutex<VariantMap>>,
     /// Told after every request what the extensions react to.
     feed: Arc<ReactionFeed>,
+    /// What the extensions of the notebooks that were open wrote and showed in the last hour, by the
+    /// notebook's folder: opening it again begins no new hour.
+    spent: Arc<Mutex<HashMap<String, (ReactionWrites, Shown)>>>,
 }
 
 /// Shared snapshot of active live IPC extensions and their UI contributions.
@@ -2032,7 +2037,7 @@ impl VmNotebook {
 }
 
 /// When each extension showed its notifications.
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct Shown(HashMap<String, VecDeque<Instant>>);
 
 impl Shown {
@@ -2048,6 +2053,7 @@ impl Shown {
 }
 
 /// What the reactions of one extension wrote since `since`.
+#[derive(Debug)]
 struct Written {
     since: Instant,
     writes: usize,
@@ -2058,7 +2064,7 @@ struct Written {
 
 /// How much reactions may write: nobody watches them, and what they are told of comes from a sync
 /// too. A command or an action, which the user starts, has no such limit.
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct ReactionWrites {
     /// Whether a reaction runs now.
     counting: bool,
@@ -2118,8 +2124,8 @@ struct Parked {
     extension: String,
     /// The notes as they were.
     texts: HashMap<SharedPath, Arc<str>>,
-    /// What it had to read again already.
-    read_again: HashSet<String>,
+    /// What it read, and has to read again already.
+    seen: SeenPages,
 }
 
 /// The timers extensions started, each with its extension (`None`: stopped).
@@ -2168,8 +2174,8 @@ struct VmSession {
     shown: Rc<RefCell<Shown>>,
     /// The calls that wait for an answer, by their number and engine.
     parked: RefCell<HashMap<(i64, bool), Parked>>,
-    /// [`NotebookHost::read_again`].
-    read_again: Rc<RefCell<HashSet<String>>>,
+    /// [`NotebookHost::seen`].
+    seen: Rc<RefCell<SeenPages>>,
     /// Of the calls since the last [`Self::settle`].
     timer_calls: TimerCalls,
     timers: ReactionTimers,
@@ -2498,6 +2504,7 @@ impl VmSession {
             live_registry,
             ai_model,
             feed,
+            spent,
         } = shared;
         let root_path = validate_root(&notebook.root)?;
         let root_norm = normalize_root_str(&root_path.to_string_lossy());
@@ -2532,8 +2539,13 @@ impl VmSession {
         let index = Rc::new(RefCell::new(index_raw));
         let capture = Rc::new(RefCell::new(CallCapture::default()));
         let steps = Rc::new(RefCell::new(Vec::new()));
-        let reaction_writes = Rc::new(RefCell::new(ReactionWrites::default()));
-        let shown = Rc::new(RefCell::new(Shown::default()));
+        let (written, shown_before) = spent
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&root_norm)
+            .unwrap_or_default();
+        let reaction_writes = Rc::new(RefCell::new(written));
+        let shown = Rc::new(RefCell::new(shown_before));
         let timer_calls = TimerCalls::default();
         let timers = ReactionTimers::from_store(
             &vault.borrow().store_ref().get(TIMERS_KEY),
@@ -2756,7 +2768,7 @@ impl VmSession {
             }));
         }
 
-        let read_again = Rc::clone(&host_raw.read_again);
+        let seen = Rc::clone(&host_raw.seen);
         let host: Rc<RefCell<dyn Host>> = Rc::new(RefCell::new(host_raw));
         let engine = Engine::new();
         engine.start(Rc::clone(&host), DEFAULT_VM_LIMITS)?;
@@ -2790,7 +2802,7 @@ impl VmSession {
             reaction_writes,
             shown,
             parked: RefCell::default(),
-            read_again,
+            seen,
             timer_calls,
             timers,
             feed,
@@ -3468,7 +3480,7 @@ impl VmSession {
     /// version stays untouched. Failed extension loads are NEVER inserted into `self.loaded` as
     /// `"running"`.
     fn apply_candidates(&mut self, candidates: Vec<Candidate>) {
-        self.capture.borrow_mut().reset_call();
+        self.begin_call();
 
         let stale: Vec<String> = self
             .loaded
@@ -3813,7 +3825,7 @@ impl VmSession {
         params_json: Option<&JsonValue>,
     ) -> ExtViewResultDto {
         let started = Instant::now();
-        self.capture.borrow_mut().reset_call();
+        self.begin_call();
 
         let run_id = match self.runnable_id(extension_id) {
             Ok(id) => id,
@@ -3938,7 +3950,7 @@ impl VmSession {
         form_state: Option<&JsonValue>,
     ) -> CallStep {
         let started = Instant::now();
-        self.capture.borrow_mut().reset_call();
+        self.begin_call();
         let refused = |view: ExtViewResultDto, error: String| {
             CallStep::Done(CallDone::Action(Box::new(ExtActionResultDto {
                 ok: false,
@@ -4004,7 +4016,7 @@ impl VmSession {
         page: Option<&str>,
     ) -> CallStep {
         let started = Instant::now();
-        self.capture.borrow_mut().reset_call();
+        self.begin_call();
 
         let ext_id = match self.callable_id(extension_id) {
             Ok(id) => id,
@@ -4062,7 +4074,7 @@ impl VmSession {
             return None;
         }
         let waiting = self.ai_calls.remove(&ticket)?;
-        self.capture.borrow_mut().reset_call();
+        self.begin_call();
         let is_reaction = matches!(waiting.call.origin, CallOrigin::Reaction { .. });
         self.reaction_writes.borrow_mut().counting = is_reaction;
         let result = self.resume_engine_call(
@@ -4103,6 +4115,20 @@ impl VmSession {
         }
     }
 
+    /// The session closes: what its reactions wrote and showed counts on when the notebook is
+    /// opened again within the hour.
+    fn keep_spent(&self, shared: &SharedVmState) {
+        let spent = (self.reaction_writes.take(), self.shown.take());
+        let mut all = shared.spent.lock().unwrap_or_else(|e| e.into_inner());
+        all.insert(self.vault_root.clone(), spent);
+    }
+
+    /// A call begins, or goes on ([`Self::unpark`] brings back what it knew).
+    fn begin_call(&self) {
+        self.capture.borrow_mut().reset_call();
+        self.seen.take();
+    }
+
     /// The call `call` waits for an answer from here on, maybe for minutes.
     fn park(&self, extension: &str, is_wasm: bool, call: i64) {
         let index = self.index.borrow();
@@ -4112,7 +4138,7 @@ impl VmSession {
         let parked = Parked {
             extension: extension.to_owned(),
             texts: texts.collect(),
-            read_again: self.read_again.take(),
+            seen: self.seen.take(),
         };
         self.parked.borrow_mut().insert((call, is_wasm), parked);
     }
@@ -4123,17 +4149,17 @@ impl VmSession {
             return;
         };
         let index = self.index.borrow();
-        let mut read_again = parked.read_again;
+        let mut seen = parked.seen;
         for path in index.paths().iter() {
             let now = index.content(path);
             if now.as_deref() != parked.texts.get(path).map(|text| &**text) {
-                read_again.insert(path.to_string());
+                seen.read_again.insert(path.to_string());
             }
         }
         // (Gone: encrypted, deleted or renamed. It must not come back with its old text.)
         let gone = parked.texts.keys().filter(|p| index.content(p).is_none());
-        read_again.extend(gone.map(|path| path.to_string()));
-        *self.read_again.borrow_mut() = read_again;
+        seen.read_again.extend(gone.map(|path| path.to_string()));
+        self.seen.replace(seen);
     }
 
     fn cancel_engine_call(&self, is_wasm: bool, call: i64) {
@@ -4251,7 +4277,7 @@ impl VmSession {
         if result.status == Status::Suspended {
             self.park(&call.extension, call.is_wasm, result.call);
         }
-        self.read_again.borrow_mut().clear();
+        self.seen.take();
         CallStep::Done(match call.origin.clone() {
             CallOrigin::Action { view_id } => {
                 CallDone::Action(Box::new(self.finish_action(&result, call, view_id)))
@@ -4713,7 +4739,7 @@ impl VmSession {
     }
 
     fn run_reaction(&mut self, turn: Turn) -> CallStep {
-        self.capture.borrow_mut().reset_call();
+        self.begin_call();
         let Turn { hook, event, depth } = turn;
         self.reaction_writes.borrow_mut().counting = true;
         let result = match hook.luau {
@@ -4773,8 +4799,7 @@ impl VmSession {
 
     fn eval_console(&mut self, code: &str, extension_id: Option<&str>) -> ExtConsoleResultDto {
         let started = Instant::now();
-        self.capture.borrow_mut().reset_call();
-        self.read_again.borrow_mut().clear();
+        self.begin_call();
 
         // The console's own environment needs no extension; one named by the caller must be
         // switched on, approved and written in Luau.
@@ -4916,7 +4941,7 @@ impl VmSession {
         let ext = Extension::new(run_id.clone(), spec.source.clone())
             .permissions(spec.permissions.clone())
             .named(effective_title.clone());
-        self.capture.borrow_mut().reset_call();
+        self.begin_call();
         // The calls of the code it takes the place of are over.
         let waiting: Vec<u64> = self
             .ai_calls
@@ -5402,7 +5427,7 @@ impl VmSession {
         answer_json: Option<&JsonValue>,
     ) -> CallStep {
         let started = Instant::now();
-        self.capture.borrow_mut().reset_call();
+        self.begin_call();
         let owner = self.suspended_meta.remove(&(call_id, is_wasm));
         if cancelled {
             self.cancel_engine_call(is_wasm, call_id);
@@ -5835,12 +5860,15 @@ fn ensure_session<'a>(
         };
         let switches_known = enabled_map.is_some()
             || (same_vault && slot.as_ref().is_some_and(|s| s.switches_known));
-        let earlier = slot.take().filter(|_| same_vault).map(|mut s| {
-            // (The new session begins with the notes as they are now: what changed is found here.)
-            s.sync_from_disk();
-            s.settle(1);
-            let (written, shown) = (s.reaction_writes.take(), s.shown.take());
-            (s.reactions, written, shown)
+        let earlier = slot.take().and_then(|mut s| {
+            s.keep_spent(shared);
+            same_vault.then(|| {
+                // (The new session begins with the notes as they are now: what changed is found
+                // here.)
+                s.sync_from_disk();
+                s.settle(1);
+                s.reactions
+            })
         });
         let mut opened = VmSession::open_with_shared(
             &VmNotebook {
@@ -5853,10 +5881,8 @@ fn ensure_session<'a>(
             carried_live,
         )?;
         opened.switches_known = switches_known;
-        if let Some((reactions, written, shown)) = earlier {
+        if let Some(reactions) = earlier {
             opened.reactions.carry_on(reactions);
-            opened.reaction_writes.replace(written);
-            opened.shown.replace(shown);
         }
         *slot = Some(opened);
     }
@@ -5917,7 +5943,9 @@ fn vm_worker_loop(rx: mpsc::Receiver<WorkerCommand>, shared: SharedVmState) {
                     )
                     .map(|s| (s.list_dto(), Some(s.collect_host_overlay(dark)))),
                     None => {
-                        session = None;
+                        if let Some(closed) = session.take() {
+                            closed.keep_spent(&shared);
+                        }
                         let mut reg = shared
                             .live_registry
                             .lock()
@@ -8812,6 +8840,26 @@ pub(crate) mod tests {
 
     // ---- reactions (`brulion.on`, docs/EXTENSIONS.md "Hooks") -----------------------------------
 
+    /// The text of the console that begins with `begins` in every language, with `args`: which one is
+    /// set is the whole process's, and other tests set it.
+    fn in_every_language(begins: &str, args: &[&str]) -> Vec<String> {
+        let keys = brulion_tr::source_keys(include_str!("reactions.rs"));
+        let key = keys.iter().find(|key| key.text.starts_with(begins));
+        let key = key.expect("a text of reactions.rs");
+        let translated = brulion_tr::CatalogLanguage::ALL
+            .into_iter()
+            .filter_map(|language| key.translation(language).map(str::to_owned));
+        std::iter::once(key.text.clone())
+            .chain(translated)
+            .map(|text| {
+                let with = |text: String, (n, arg): (usize, &&str)| {
+                    text.replace(&format!("%{}", n + 1), arg)
+                };
+                args.iter().enumerate().fold(text, with)
+            })
+            .collect()
+    }
+
     /// Writes what each event says of itself to the console, one line for each: `key=value; …`.
     const LISTENER: &str = r#"
 local function told(e)
@@ -9106,10 +9154,15 @@ brulion.command("start", function() brulion.timer(1, { label = "Sesja żółwia"
         let hits = |page: &str| notebook.text(page).matches("- raz").count();
         // (Four answers are answered, the fifth is not.)
         assert_eq!((hits("Pong.md"), hits("Ping.md")), (3, 2));
+        let heard = notebook.heard();
         assert_eq!(
-            notebook.heard(),
-            [chain_stopped(ChangeBatch::MAX_DEPTH, 1)],
-            "the console says that it was stopped"
+            heard.len(),
+            1,
+            "the console says that it was stopped: {heard:?}"
+        );
+        assert!(
+            in_every_language("Extensions answering", &["4", "1"]).contains(&heard[0]),
+            "{heard:?}"
         );
     }
 
@@ -9174,7 +9227,11 @@ brulion.command("start", function() brulion.timer(1, { label = "Sesja żółwia"
             .collect();
         assert_eq!(errors.len(), 4, "{lines:?}");
         assert!(errors[..3].iter().all(|e| e.contains("nie udało się")));
-        assert_eq!(errors[3], taken_off("Zawodny żółw", "save"));
+        assert!(
+            in_every_language("%1: the reaction to", &["Zawodny żółw", "save"])
+                .contains(&errors[3].to_string()),
+            "{errors:?}"
+        );
         assert!(
             lines
                 .iter()
@@ -9202,10 +9259,10 @@ brulion.command("start", function() brulion.timer(1, { label = "Sesja żółwia"
             notebook.react(News::default());
         }
         assert_eq!(notebook.text("Zrobione.md").matches("- Żółw").count(), 200);
-        assert_eq!(
-            notebook.heard(),
-            [too_many_at_once(Reactions::MAX_WAITING, 50)]
-        );
+        let heard = notebook.heard();
+        assert_eq!(heard.len(), 1, "{heard:?}");
+        let said = in_every_language("Too much happened", &["200", "50"]);
+        assert!(said.contains(&heard[0]), "{heard:?}");
     }
 
     #[test]
@@ -9523,6 +9580,198 @@ brulion.command("start", function() brulion.timer(1, { label = "Sesja żółwia"
             "- jeden\n- użytkownik pisze dalej\n- żółw\n"
         );
         assert!(notebook.session.parked.borrow().is_empty());
+    }
+
+    /// A command that reads `Lista`, asks twice, and writes the page its last answer names.
+    const ASKS_TWICE: &str = "brulion.command('pisz', function()\n\
+             brulion.read('Lista')\n\
+             brulion.ask('Raz?')\n\
+             local page = brulion.ask('Dwa?')\n\
+             brulion.write(page, '- od nowa')\n\
+         end)\n\
+         brulion.command('od razu', function() brulion.write('Lista', '- od razu') end)";
+
+    fn asked(result: ExtCommandResultDto) -> i64 {
+        result.question.expect("a question").serial
+    }
+
+    #[test]
+    fn what_changed_during_the_first_of_two_waits_is_still_old_after_the_second() {
+        let mut notebook = Notebook::new(&[("Pisarz", "write", ASKS_TWICE)]);
+        let id = "page:Pisarz.md";
+        for (page, meanwhile) in [("Lista", "Lista.md"), ("Nowa", "Nowa.md")] {
+            notebook.write("Lista.md", "- jeden\n");
+            notebook.session.sync_from_disk();
+            let first = asked(notebook.session.run_command(id, "pisz", None));
+            notebook.write(meanwhile, "- od użytkownika\n");
+            notebook.session.sync_from_disk();
+            let session = &mut notebook.session;
+            let answer = json!("tak");
+            let second =
+                asked(session.answer_suspended_question(first, false, false, Some(&answer)));
+            let page = json!(page);
+            let done = session.answer_suspended_question(second, false, false, Some(&page));
+            let error = done.error.unwrap_or_default();
+            assert!(error.contains("stale:"), "{meanwhile}: {error}");
+            assert_eq!(notebook.text(meanwhile), "- od użytkownika\n");
+            // The next call begins anew: it has read nothing that could be old.
+            assert_eq!(*notebook.session.seen.borrow(), SeenPages::default());
+        }
+        let done = notebook.session.run_command(id, "od razu", None);
+        assert!(done.ok, "{:?}", done.error);
+        assert_eq!(notebook.text("Lista.md"), "- od razu");
+    }
+
+    #[test]
+    fn a_line_of_the_console_leaves_nothing_old_behind() {
+        let mut notebook = Notebook::new(&[("Pisarz", "write", ASKS_TWICE)]);
+        let id = "page:Pisarz.md";
+        notebook.write("Lista.md", "- jeden\n");
+        notebook.session.sync_from_disk();
+        notebook.write("Lista.md", "- dwa\n");
+        let line = "brulion.write('Lista', '- z konsoli')";
+        let refused = notebook.session.eval_console(line, Some(id));
+        assert!(refused.error.unwrap_or_default().contains("stale:"));
+        let done = notebook.session.eval_console(line, Some(id));
+        assert!(done.ok, "{:?}", done.error);
+        notebook.write("Lista.md", "- trzy\n");
+        assert!(!notebook.session.eval_console(line, Some(id)).ok);
+        let done = notebook.session.run_command(id, "od razu", None);
+        assert!(done.ok, "{:?}", done.error);
+    }
+
+    #[test]
+    fn what_a_call_knew_goes_with_it() {
+        let mut notebook = Notebook::new(&[("Pisarz", "write", ASKS_TWICE)]);
+        let id = "page:Pisarz.md";
+        let parked = |notebook: &Notebook| notebook.session.parked.borrow().len();
+        let question = asked(notebook.session.run_command(id, "pisz", None));
+        assert_eq!(parked(&notebook), 1);
+        notebook
+            .session
+            .answer_suspended_question(question, false, true, None);
+        assert_eq!(parked(&notebook), 0, "cancelled");
+        asked(notebook.session.run_command(id, "pisz", None));
+        notebook
+            .session
+            .react(vec![(id.to_owned(), false)], News::default());
+        assert_eq!(parked(&notebook), 0, "switched off");
+    }
+
+    #[test]
+    fn a_name_that_leads_to_another_page_after_a_wait_is_refused() {
+        // By its folder, by an alias, and where another page has the same title.
+        for (name, path, text) in [
+            ("Prywatne/Sejf", "Prywatne/Sejf.md", "- hasło\n"),
+            (
+                "Skrytka",
+                "Prywatne/Sejf.md",
+                "---\naliases: [Skrytka]\n---\n\n- hasło\n",
+            ),
+            ("Sejf", "Prywatne/Sejf.md", "- hasło\n"),
+        ] {
+            let code = format!(
+                "brulion.command('pisz', function()\n\
+                     local text = brulion.read('{name}')\n\
+                     brulion.write('{name}', text .. brulion.ask('Co?'))\n\
+                 end)"
+            );
+            let mut notebook = Notebook::new(&[("Pisarz", "write", &code)]);
+            notebook.write(path, text);
+            notebook.session.sync_from_disk();
+            let id = "page:Pisarz.md";
+            let question = asked(notebook.session.run_command(id, "pisz", None));
+            fs::remove_file(notebook.dir.path().join(path)).unwrap();
+            if name == "Sejf" {
+                notebook.write("Praca/Sejf.md", "- inna strona\n");
+            }
+            notebook.session.sync_from_disk();
+            let answer = json!("żółw");
+            let done =
+                notebook
+                    .session
+                    .answer_suspended_question(question, false, false, Some(&answer));
+            let error = done.error.unwrap_or_default();
+            assert!(error.contains("stale:"), "{name}: {error}");
+            assert_eq!(notebook.text(path), "", "{name}");
+            for made in ["Sejf.md", "Skrytka.md"] {
+                assert!(!notebook.dir.path().join(made).exists(), "{name}: {made}");
+            }
+            if name == "Sejf" {
+                assert_eq!(notebook.text("Praca/Sejf.md"), "- inna strona\n");
+            }
+        }
+    }
+
+    #[test]
+    fn a_file_that_is_no_utf8_text_keeps_its_letters() {
+        let mut notebook = Notebook::new(&[(
+            "Dopisuje",
+            "write",
+            "brulion.on('save', function(e) brulion.appendToPage('Stary', '- x') end)\n\
+             brulion.on('day', function(e) brulion.write('Stary', brulion.read('Stary') .. 'x') end)",
+        )]);
+        let old = b"za\xbf\xf3\xb3\xe6\r\n";
+        let file = notebook.dir.path().join("Stary.md");
+        fs::write(&file, old).unwrap();
+        notebook.changed(&["Stary.md"], Origin::Sync);
+        notebook.react(News {
+            saved: vec!["Żółw.md".to_owned()],
+            day: Some((
+                jiff::civil::date(2026, 12, 26),
+                jiff::civil::date(2026, 12, 25),
+            )),
+            ..News::default()
+        });
+        assert_eq!(fs::read(&file).unwrap(), old);
+        let heard = notebook.heard();
+        assert_eq!(heard.len(), 2, "{heard:?}");
+        assert!(
+            heard.iter().all(|line| line.contains("not valid UTF-8")),
+            "{heard:?}"
+        );
+    }
+
+    #[test]
+    fn another_notebook_in_between_begins_no_new_hour() {
+        let notebook = Notebook::new(&[("Słuchacz", "", LISTENER)]);
+        let other = tempdir().expect("another notebook");
+        let shared = SharedVmState::default();
+        let mut slot = None;
+        let here = notebook.session.notebook();
+        let there = VmNotebook {
+            root: other.path().to_string_lossy().into_owned(),
+            device_state: other.path().join("stan").to_string_lossy().into_owned(),
+        };
+        let open = |slot: &mut Option<VmSession>, of: &VmNotebook, locale| {
+            ensure_session(slot, of, Some(locale), None, &shared).expect("a session");
+        };
+        let shown = |slot: &Option<VmSession>| {
+            let shown = &slot.as_ref().unwrap().shown.borrow().0;
+            shown.get("page:Słuchacz.md").map_or(0, VecDeque::len)
+        };
+        open(&mut slot, &here, "pl");
+        {
+            let session = slot.as_ref().unwrap();
+            session
+                .shown
+                .borrow_mut()
+                .one_more("page:Słuchacz.md")
+                .unwrap();
+            let mut writes = session.reaction_writes.borrow_mut();
+            writes.ask("page:Słuchacz.md", Instant::now()).unwrap();
+        }
+        open(&mut slot, &here, "de");
+        assert_eq!(shown(&slot), 1, "another language");
+        open(&mut slot, &there, "de");
+        assert_eq!(shown(&slot), 0, "another notebook has its own");
+        open(&mut slot, &here, "de");
+        assert_eq!(shown(&slot), 1, "and back");
+        let session = slot.as_ref().unwrap();
+        assert_eq!(
+            session.reaction_writes.borrow().of["page:Słuchacz.md"].asked,
+            1
+        );
     }
 
     #[test]

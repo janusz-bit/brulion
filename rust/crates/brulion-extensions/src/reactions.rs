@@ -462,13 +462,7 @@ impl Reactions {
                 _ => Vec::new(),
             };
             let depth = burst.depth_for(extension);
-            for event in events {
-                self.push(Turn {
-                    hook: hook.clone(),
-                    event,
-                    depth,
-                });
-            }
+            self.push_all(&hook, events, depth);
         }
         self.left_out.too_many += burst.left_out() + journals_left_out;
         self.left_out.too_deep += burst.dropped();
@@ -487,6 +481,26 @@ impl Reactions {
                 });
             }
         }
+    }
+
+    /// [`Self::push`] of what one burst has for `hook`; the queue is counted once.
+    fn push_all(&mut self, hook: &Hook, events: Vec<Arc<VariantMap>>, depth: i64) {
+        let turn = |event| Turn {
+            hook: hook.clone(),
+            event,
+            depth,
+        };
+        if hook.event == "change" {
+            events.into_iter().for_each(|event| self.push(turn(event)));
+            return;
+        }
+        if events.is_empty() {
+            return;
+        }
+        let waiting = self.turns.iter().filter(|t| t.hook == *hook).count();
+        let room = Self::MAX_WAITING.saturating_sub(waiting);
+        self.left_out.too_many += events.len().saturating_sub(room);
+        self.turns.extend(events.into_iter().take(room).map(turn));
     }
 
     fn push(&mut self, turn: Turn) {

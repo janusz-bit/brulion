@@ -423,6 +423,8 @@ export const de: TranslationDict = {
   extensionsLiveRemoved: '„{name}“ entfernt',
   extLuauNotInBrowser:
     'Das ist Luau-Code. Er läuft in der Desktop- und Android-App, nicht im Browser.',
+  extReactionsNotInBrowser:
+    'Auf Ereignisse im Notizbuch reagiert sie in der Desktop- und Android-App, nicht im Browser.',
   extCommandWorking: '„{name}“ arbeitet noch…',
   extCommandFailed: 'Der Befehl von „{name}“ konnte nicht ausgeführt werden',
   extCommandNotOffered:

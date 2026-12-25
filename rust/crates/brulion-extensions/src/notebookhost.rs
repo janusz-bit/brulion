@@ -158,6 +158,18 @@ pub type MayWriteFn = Box<dyn FnMut(&str, usize) -> Result<(), String>>;
 /// What somebody else made of a page: its path, the note as the index held it and as it is.
 pub type OutsideChangeFn = Box<dyn FnMut(&str, Option<ReplacedNote>, Option<ReplacedNote>)>;
 
+/// What a call of an extension knows of the pages it read, so that `write` puts no old text over a
+/// new one. Whoever makes the calls clears it for each ([`NotebookHost::seen`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SeenPages {
+    /// Pages somebody changed, or took away, since the call read them, though the index has them as
+    /// they are now: refused until they are read again.
+    pub read_again: HashSet<String>,
+    /// The page each name (as the script wrote it) led to when it was read: a name or an alias may
+    /// lead to another page of the same title by now, or to none.
+    names: HashMap<String, String>,
+}
+
 /// Whether `page`, a name as scripts write it (`"Dom"`, `"Prywatne/Dom"`, a path), may mean the note
 /// at `path`.
 fn is_named(path: &str, page: &str) -> bool {
@@ -187,9 +199,8 @@ pub struct NotebookHost {
     pub on_notify: Option<NotifyFn>,
     pub on_log: Option<TextFn>,
     pub on_status: Option<TextFn>,
-    /// Pages somebody changed, or took away, while the call that runs waited for an answer: what it
-    /// read of them before is old, though the index is not. `write` refuses them until they are read again.
-    pub read_again: Rc<RefCell<HashSet<String>>>,
+    /// What the call that runs knows of the notebook's pages.
+    pub seen: Rc<RefCell<SeenPages>>,
     /// Asked before every write (never in a dry run); its error is the script's, and nothing is
     /// written.
     pub on_may_write: Option<MayWriteFn>,
@@ -321,7 +332,7 @@ impl NotebookHost {
             on_written: None,
             on_outside_change: None,
             on_may_write: None,
-            read_again: Rc::default(),
+            seen: Rc::default(),
             on_setting_changed: None,
             on_app: None,
             on_app_changed: None,
@@ -453,7 +464,7 @@ impl NotebookHost {
             // (A line added to what somebody else wrote: what the extension read before is old, and
             // the index, which is new from here on, would not tell.)
             if self.index.borrow().content(path).as_deref() != before {
-                self.read_again.borrow_mut().insert(path.to_owned());
+                self.seen.borrow_mut().read_again.insert(path.to_owned());
             }
             self.follow_outside_change(path, before);
             self.index.borrow_mut().update(path, content);
@@ -480,7 +491,7 @@ impl NotebookHost {
         content: &str,
     ) -> Result<(), HostError> {
         let stale = || format!("stale: the page changed since it was read ({path})");
-        if self.read_again.borrow().contains(path) {
+        if self.seen.borrow().read_again.contains(path) {
             return Err(stale());
         }
         let held = if self.options.update_index && !self.options.dry_run {
@@ -506,7 +517,7 @@ impl NotebookHost {
             }
         }
         // (Trying again with the old text is no better.)
-        self.read_again.borrow_mut().insert(path.to_owned());
+        self.seen.borrow_mut().read_again.insert(path.to_owned());
         Err(stale())
     }
 
@@ -554,6 +565,11 @@ impl NotebookHost {
         }
         {
             let mut vault = self.vault.borrow_mut();
+            // (Read as text its letters are gone, and this would write that down.)
+            let bytes = vault.read_binary(path);
+            if bytes.is_some_and(|bytes| std::str::from_utf8(&bytes).is_err()) {
+                return Err(format!("the file is not valid UTF-8 text ({path})"));
+            }
             match vault.replace_text_if_unchanged(path, edited, content, ChangeSource::User) {
                 WriteOutcome::Written => {}
                 WriteOutcome::Changed => return Ok(false),
@@ -680,14 +696,19 @@ impl Host for NotebookHost {
         let path = self.path_of(page);
         if path.is_empty() {
             // (From here on the extension knows that it is gone.)
-            let mut read_again = self.read_again.borrow_mut();
-            read_again.retain(|gone| !is_named(gone, page));
+            let mut seen = self.seen.borrow_mut();
+            seen.read_again.retain(|gone| !is_named(gone, page));
+            seen.names.remove(page);
             return None;
         }
         if let Some(at) = self.dry_write_index(&path) {
             return Some(self.dry_writes[at].after.clone());
         }
-        self.read_again.borrow_mut().remove(&path);
+        {
+            let mut seen = self.seen.borrow_mut();
+            seen.read_again.remove(&path);
+            seen.names.insert(page.to_owned(), path.clone());
+        }
         Some(
             self.index
                 .borrow()
@@ -1102,6 +1123,12 @@ impl Host for NotebookHost {
     fn write(&mut self, extension: &str, page: &str, content: &str) -> Result<(), HostError> {
         let cannot = || format!("cannot create the page \"{page}\"");
         let mut path = self.path_of(page);
+        if let Some(read) = self.seen.borrow().names.get(page)
+            && *read != path
+            && !self.options.dry_run
+        {
+            return Err(format!("stale: the page is not where it was read ({read})"));
+        }
         if path.is_empty() && self.options.dry_run {
             let planned = planned_page(&mut self.vault.borrow_mut(), page, None);
             if planned.path.is_empty() {
@@ -1128,7 +1155,13 @@ impl Host for NotebookHost {
         if path.is_empty() {
             // A page that was there when the call began and is gone — encrypted, deleted, renamed —
             // does not come back with what was read of it.
-            if let Some(gone) = self.read_again.borrow().iter().find(|p| is_named(p, page)) {
+            if let Some(gone) = self
+                .seen
+                .borrow()
+                .read_again
+                .iter()
+                .find(|p| is_named(p, page))
+            {
                 return Err(format!(
                     "stale: the page is gone since it was read ({gone})"
                 ));

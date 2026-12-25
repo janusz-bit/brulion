@@ -1165,6 +1165,11 @@ export function ExtensionsView() {
                               {t('extLuauNotInBrowser')}
                             </p>
                           ) : null}
+                          {!isNative && 'reactions' in ext && (ext.reactions?.length ?? 0) > 0 ? (
+                            <p className="extension-row__desc" data-testid={`ext-no-reactions-${ext.id}`}>
+                              {t('extReactionsNotInBrowser')}
+                            </p>
+                          ) : null}
                         </div>
 
                         <div className="extension-row__controls">

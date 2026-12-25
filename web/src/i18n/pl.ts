@@ -437,6 +437,8 @@ export const pl = {
   extensionsLiveRemoved: 'Usunięto „{name}”',
   extLuauNotInBrowser:
     'To kod Luau. Działa w aplikacji na komputer i Androida, nie w przeglądarce.',
+  extReactionsNotInBrowser:
+    'Reaguje na zdarzenia w notatniku w aplikacji na komputer i Androida, nie w przeglądarce.',
   extCommandWorking: '„{name}” wciąż pracuje…',
   extCommandFailed: 'Nie udało się uruchomić polecenia rozszerzenia „{name}”',
   extCommandNotOffered:

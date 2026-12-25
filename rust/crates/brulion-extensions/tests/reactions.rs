@@ -448,6 +448,60 @@ fn a_line_added_first_does_not_let_an_old_text_go_over_the_users() {
 }
 
 #[test]
+fn a_write_of_the_user_begins_the_turns_with_the_outside_anew() {
+    let mut app = App::open(&[("Lista.md", "- żaba\n")]);
+    app.load("pisarz", WRITER);
+    let most = Reactions::MAX_RETURNS;
+    for turn in 0..most * 2 {
+        app.command("pisarz", "dopisz");
+        app.outside("Lista.md", &format!("- z telefonu {turn}\n"), Origin::Sync);
+        if turn % most == most - 1 {
+            app.outside("Lista.md", &format!("- tutaj {turn}\n"), Origin::App);
+        }
+    }
+    app.run();
+    assert_eq!(app.reactions.take_left_out().returned, 0);
+    for turn in 0..=most {
+        app.command("pisarz", "dopisz");
+        app.outside("Lista.md", &format!("- z komputera {turn}\n"), Origin::Sync);
+    }
+    assert!(app.reactions.has_burst());
+    app.run();
+    assert_eq!(app.reactions.take_left_out().returned, 1);
+}
+
+#[test]
+fn a_burst_for_every_hook_there_may_be_is_told_quickly() {
+    let hooks = (0..256).map(|n| Hook {
+        luau: Some(n),
+        extension: format!("r{}", n % 16),
+        event: "journal".into(),
+    });
+    let mut app = App::open(&[]);
+    app.reactions.set_hooks(hooks.collect());
+    app.nb.index.borrow_mut().record_replaced(true);
+    for n in 0..250 {
+        let day = nov_14()
+            .date()
+            .checked_sub(jiff::Span::new().days(n))
+            .unwrap();
+        app.nb
+            .index
+            .borrow_mut()
+            .update(&format!("journals/{day}.md"), "- gęś\n");
+    }
+    app.tell(&[], Some(Origin::Sync));
+    let started = std::time::Instant::now();
+    app.reactions.flush();
+    assert!(started.elapsed().as_secs() < 3, "{:?}", started.elapsed());
+    let mut calls = 0;
+    while calls < 256 && app.reactions.next(|_| false).is_some() {
+        calls += 1;
+    }
+    assert_eq!(calls, 256);
+}
+
+#[test]
 fn a_page_taken_away_since_the_index_read_it_is_not_made_again() {
     let mut app = App::open(&[("Lista.md", "- [ ] kupić żółwia\n")]);
     app.load("pisarz", WRITER);

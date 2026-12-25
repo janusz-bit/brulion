@@ -1043,7 +1043,7 @@ end, { description = "Open tasks due by the note's day" })
 | `brulion.on("task", fn)` | a task's status changed — ticked, opened again, cancelled, in progress — anywhere, as `"change"` | the task as a block (`ref`, `page`, `path`, `line`, `text`, `plain`, `task`, `date?`) with `previous` (its status before), `source` and `by` (the extension that wrote it, else `""`). A task found again by its text without the status and the done date (a recurring task completed: the done one); a task added, removed or rewritten is none. At most 200 of a burst |
 | `brulion.on("journal", fn)` | a daily note was made: its file came into the notebook — by this device (the first line written into a day, a capture, an extension) or by a sync. A day only opened has no file yet and is none | `{ date, page, path, source, by }` |
 | `brulion.on("open", fn)` | the notebook was opened: once, after every extension that runs there loaded (not for one approved later) | `{ date }` |
-| `brulion.on("day", fn)` | a new day began while the app runs (midnight passed, the device woke up on a later day) | `{ date, previous }` |
+| `brulion.on("day", fn)` | a new day began while the app runs (midnight passed, the device woke up on a later day); a date that goes back by a day or two and forward again, as on a journey, is no new day | `{ date, previous }` |
 | `brulion.on("timer", fn)` | the extension's own timer ended ("Timers"); only its own hooks hear it — one that ended while the app was closed, at most a day ago, when the notebook opens next (`late`) | `{ label, seconds, late }` |
 | `brulion.on("route", fn)` | the main view shows something else — a page, a day, the calendar, a view of an extension — once it settled (150 ms; a burst is one event) | `{ view, page?, path?, date?, previous, extension?, name? }`: the view's name (below), the page or file on screen, the calendar's day, the view before; an extension's view by its `extension` and `name` |
 
@@ -1118,6 +1118,9 @@ changes even answers its own copy on the other device, back and forth: once a pa
 writes came back changed from outside 30 times, its changes from outside reach no hook until they
 stopped for an hour or the page is written in the app here, and the console says so ("An extension
 here and another device or program changed the same note in turns more than 30 times").
+Only one and the same page is counted: hooks that make another page for every change they hear of
+answer each other across the devices until one is switched off, held only by the limits of an hour
+on each device (5 000 writes, 200 requests to the model). Look at `sources`.
 
 A hook may write, may ask a model and may notify (`brulion.notify`: at most 10 an hour of one
 extension, which keeps a `"save"` hook from flooding the user), but never asks a question
