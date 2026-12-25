@@ -16,6 +16,9 @@ const MOST_REPEATED: u64 = 100_000;
 const DEEPEST: usize = 32;
 /// Steps of the count itself.
 const MOST_STEPS: u64 = 2_000_000;
+/// How many times its own size, and more, the attributes of a picture may come to: a `<!ATTLIST>`
+/// gives each element those it does not have, and an entity is what it stands for.
+const MOST_GIVEN: (usize, usize) = (4, 1_000_000);
 /// Pictures inside pictures.
 const MOST_INSIDE: usize = 3;
 /// How often the parts of a filter may be made: each goes into those that name it.
@@ -23,22 +26,22 @@ const MOST_FILTERED: u64 = 1_000;
 
 /// A shape that is drawn with a filter, or in dashes, is the work of so many plain ones.
 const FILTERED: u64 = 500;
-/// A shape with a shadow, whose filter has only the parts that are little work ([`Filter::price`]).
+/// A shape with a shadow, whose filter has only the parts that are little work ([`Filter::price`]):
+/// at least so much, and that for blurs up to so far.
 const SHADOWED: u64 = 250;
-/// How far such a filter may blur, in a picture that is at least so wide and high and scales nothing.
-const MOST_BLURRED: f64 = 10.0;
-const LEAST_SHEET: f64 = 100.0;
+const BLURRED: f64 = 10.0;
 /// A blur is so many of the other parts of a shadow.
 const BLUR: u64 = 20;
-/// Shadows and blurs that a style may name without a `<filter>` (`drop-shadow()`), and the work of one
-/// for each element it is for, or when that is not known.
+/// Shadows and blurs that a style may name without a `<filter>` (`drop-shadow()`).
 const MOST_FUNCTIONS: u64 = 4;
-const FUNCTION: u64 = 1_000;
-const FUNCTION_FOR_ANY: u64 = 160;
-/// How far one may blur, or lie aside, in pixels.
-const MOST_FUNCTION_BLUR: f64 = 20.0;
 /// Functions of a filter that are no shadows, which are little work.
 const MOST_PLAIN_FUNCTIONS: u64 = 20;
+/// What a browser draws in a millisecond: [`MOST_REPEATED`] is some three seconds.
+const IN_A_MILLISECOND: f64 = 33.0;
+/// How large a picture is shown, in pixels: what is less wide and high in it is enlarged.
+const SHOWN: (f64, f64) = (800.0, 600.0);
+/// The letters of a picture that does not say how large they are.
+const LETTER: f64 = 16.0;
 /// Elements with filters inside each other: each draws all that is in it anew.
 const MOST_NESTED: usize = 12;
 /// The layers of a background or a shadow in HTML, by their commas.
@@ -49,8 +52,7 @@ const IN_FILTERS: &str = " url blur drop-shadow brightness contrast grayscale hu
 const IN_VALUES: &str = " var rgb rgba hsl hsla hwb lab lch oklab oklch color color-mix light-dark calc \
     min max clamp abs round mod rem sign pow sqrt hypot exp log sin cos tan translate rotate scale \
     linear-gradient radial-gradient cubic-bezier ";
-const IN_SIZES: &str = " var calc min max clamp abs round mod rem sign pow sqrt hypot exp log \
-    sin cos tan ";
+const COLOURS: &str = " rgb rgba hsl hsla hwb lab lch oklab oklch color color-mix light-dark ";
 const DASHED: u64 = 200;
 /// The layers of the noise that a filter makes.
 const MOST_OCTAVES: f64 = 16.0;
@@ -93,8 +95,7 @@ enum Times {
     Shapes,
     /// At each point of those shapes: a marker.
     Points,
-    /// Once, as a filter, which is more work than its parts: each of them [`FILTERED`] times, or once
-    /// what is in `Picture::shadows`.
+    /// Once, as a filter, which is more work than its parts ([`Picture::filtered`]).
     Filter,
 }
 
@@ -126,8 +127,67 @@ struct Picture {
     pictures: Vec<u64>,
     /// The work of each, beyond that of a plain shape.
     work: Vec<u64>,
-    /// The work of the filters that are little, by their places.
-    shadows: HashMap<usize, u64>,
+    /// The filters that are little work, by their places.
+    shadows: HashMap<usize, Filter>,
+    /// How each element is drawn.
+    around: Vec<Around>,
+}
+
+/// What the elements around one, and itself, do to a filter in it.
+#[derive(Clone, Copy)]
+struct Around {
+    /// The filters: each one draws all that is in it anew, and wider.
+    filters: u64,
+    /// How many times larger it is shown, and a blur with it.
+    scale: f64,
+}
+
+impl Around {
+    const NOTHING: Self = Self {
+        filters: 0,
+        scale: 1.0,
+    };
+
+    fn with(self, other: Self) -> Self {
+        let scale = self.scale * other.scale;
+        Self {
+            filters: self.filters.saturating_add(other.filters),
+            // (Nothing, without end.)
+            scale: if scale.is_nan() { f64::INFINITY } else { scale },
+        }
+    }
+
+    fn most(self, other: Self) -> Self {
+        Self {
+            filters: self.filters.max(other.filters),
+            scale: self.scale.max(other.scale),
+        }
+    }
+}
+
+/// The milliseconds a browser takes for a filter that blurs `by` so many pixels, over a whole picture,
+/// as measured in Chromium.
+fn alone(by: f64) -> f64 {
+    2.5 + 0.1 * by
+}
+
+/// And the milliseconds more for each filter around it.
+fn inside_another(by: f64) -> f64 {
+    0.2 + 0.75 * by + 0.025 * by * by
+}
+
+/// So many times larger; what is nothing stays that.
+fn larger(by: f64, scale: f64) -> f64 {
+    if by > 0.0 { by * scale } else { 0.0 }
+}
+
+/// The work of so many milliseconds.
+fn work_of(milliseconds: f64) -> u64 {
+    // (Without end, and none of it: that is no number, and would be nothing.)
+    if milliseconds.is_nan() {
+        return u64::MAX;
+    }
+    (milliseconds * IN_A_MILLISECOND) as u64
 }
 
 struct Count<'a> {
@@ -164,8 +224,8 @@ impl Count<'_> {
                         cost
                     }
                 };
-                let each = match picture.shadows.get(&target) {
-                    Some(&price) if reference.times == Times::Filter => cost.saturating_add(price),
+                let each = match reference.times {
+                    Times::Filter => picture.filtered(reference.at, target, cost),
                     _ => cost.saturating_mul(picture.times(reference)?),
                 };
                 sum = sum.saturating_add(each.saturating_mul(reference.count));
@@ -178,12 +238,56 @@ impl Count<'_> {
     }
 }
 
+/// The ways from reference to reference that lead to a filter.
+struct Ways<'a> {
+    picture: &'a Picture,
+    /// How many elements before each one have a filter.
+    filters: &'a [usize],
+    /// What is around the filters in an element, by its place; `None` where there is none.
+    known: HashMap<usize, Option<Around>>,
+    steps: u64,
+}
+
+impl Ways<'_> {
+    /// The most that is around a filter by the references in `from..to`, `Some(None)` when none leads
+    /// to one, and `None` for too much.
+    fn within(&mut self, from: usize, to: usize, depth: usize) -> Option<Option<Around>> {
+        if depth > DEEPEST {
+            return None;
+        }
+        let picture = self.picture;
+        let first = picture.references.partition_point(|r| r.at < from);
+        let has_own = self.filters[to] > self.filters[from];
+        let mut most = has_own.then_some(Around::NOTHING);
+        for reference in picture.references[first..].iter().take_while(|r| r.at < to) {
+            for &target in &picture.targets[reference.target] {
+                self.steps += 1;
+                if self.steps > MOST_STEPS {
+                    return None;
+                }
+                let inner = match self.known.get(&target) {
+                    Some(inner) => *inner,
+                    None => {
+                        let inner = self.within(target, picture.ends[target], depth + 1)?;
+                        self.known.insert(target, inner);
+                        inner
+                    }
+                };
+                if let Some(inner) = inner {
+                    let way = picture.around[reference.at].with(inner);
+                    most = Some(most.map_or(way, |most| most.most(way)));
+                }
+            }
+        }
+        Some(most)
+    }
+}
+
 impl Picture {
     fn times(&self, reference: &Reference) -> Option<u64> {
         let (from, to) = (reference.at, self.ends[reference.at]);
         match reference.times {
-            Times::Once => return Some(1),
-            Times::Filter => return Some(FILTERED),
+            Times::Once | Times::Filter => return Some(1),
             _ => {}
         }
         // (What a `<use>` shows takes it over as well.)
@@ -195,6 +299,49 @@ impl Picture {
             Times::Points => shapes + self.points[to] - self.points[from],
             _ => shapes,
         })
+    }
+
+    /// Puts what is around the references to an element around that too: the most of all ways to one.
+    fn look_around(&mut self, has_filter: &[bool]) -> Option<()> {
+        let mut filters = vec![0usize];
+        for has in has_filter {
+            filters.push(filters[filters.len() - 1] + usize::from(*has));
+        }
+        let mut ways = Ways {
+            picture: self,
+            filters: &filters,
+            known: HashMap::new(),
+            steps: 0,
+        };
+        // (At least nothing: they are drawn in their own place as well.)
+        let most = ways
+            .within(0, has_filter.len(), 0)?
+            .unwrap_or(Around::NOTHING);
+        let mut is_named = vec![false; self.targets.len()];
+        for reference in &self.references {
+            is_named[reference.target] = true;
+        }
+        let named = self.targets.iter().zip(is_named).filter(|(_, is)| *is);
+        let mut places: Vec<usize> = named.flat_map(|(those, _)| those.iter().copied()).collect();
+        places.sort_unstable();
+        let mut until = 0;
+        for from in places {
+            let end = self.ends[from];
+            for around in self.around.iter_mut().take(end).skip(from.max(until)) {
+                *around = most.with(*around);
+            }
+            until = until.max(end);
+        }
+        Some(())
+    }
+
+    /// The work of the filter `target`, whose parts come to `cost`, for the element `at`.
+    fn filtered(&self, at: usize, target: usize, cost: u64) -> u64 {
+        let Around { filters, scale } = self.around[at];
+        match self.shadows.get(&target) {
+            Some(filter) => cost.saturating_add(filter.price(filters.saturating_sub(1), scale)),
+            None => cost.saturating_mul(FILTERED).saturating_mul(filters),
+        }
     }
 }
 
@@ -212,10 +359,17 @@ struct Reading {
     has_text_length: bool,
     /// The letters since the last [`LETTERS`] that were counted.
     letters: u64,
-    shadows: HashMap<usize, u64>,
+    shadows: HashMap<usize, Filter>,
     named: Vec<(usize, Named)>,
-    shadowed: Vec<(usize, Shadows)>,
+    /// What the attributes of an element do.
+    effects: Vec<(usize, Effect)>,
     classes: Vec<(usize, String)>,
+    /// How many times larger the picture is shown than it is written.
+    scale: f64,
+    /// The heads of arrows whose size goes by their lines.
+    heads: Vec<usize>,
+    /// The elements of each name.
+    names: HashMap<String, Vec<usize>>,
     sheet: Sheet,
 }
 
@@ -223,18 +377,15 @@ struct Reading {
 #[derive(Default)]
 struct Sheet {
     by_class: HashMap<String, Vec<Rc<Vec<Named>>>>,
-    /// The most shadows of a rule for each class, and of one for whatever elements else.
-    shadows_by_class: HashMap<String, Shadows>,
-    other_shadows: Shadows,
+    /// What the rules do to the elements of a class (`.class`), of a name, with an id (`#id`), and to
+    /// whatever elements else.
+    effects: HashMap<String, Effect>,
+    others_effect: Effect,
     /// One of them draws in dashes: whom it is for is not looked at.
     has_dashes: bool,
     /// Of rules for whatever elements else.
     others: HashSet<String>,
     variables: Variables,
-    /// Something in the picture is scaled, and a blur with it.
-    is_scaled: bool,
-    /// The same without the heads of arrows, which are hardly larger than they are drawn.
-    is_grown: bool,
 }
 
 /// The filters that a style has without a `<filter>`.
@@ -242,25 +393,69 @@ struct Sheet {
 struct Shadows {
     functions: u64,
     variables: u64,
+    blur: Blur,
 }
 
-impl Shadows {
+/// How far the widest of some shadows goes: in pixels, and in letters (`em`).
+#[derive(Clone, Copy, Default)]
+struct Blur {
+    pixels: f64,
+    letters: f64,
+}
+
+impl Blur {
     fn most(self, other: Self) -> Self {
         Self {
-            functions: self.functions.max(other.functions),
-            variables: self.variables.max(other.variables),
+            pixels: self.pixels.max(other.pixels),
+            letters: self.letters.max(other.letters),
         }
     }
+}
 
+/// What a style does to its element.
+#[derive(Clone, Copy)]
+struct Effect {
+    shadows: Shadows,
+    /// How many times larger it is drawn.
+    scale: f64,
+}
+
+impl Default for Effect {
+    fn default() -> Self {
+        Self {
+            shadows: Shadows::default(),
+            scale: 1.0,
+        }
+    }
+}
+
+impl Effect {
+    fn is_any(self) -> bool {
+        self.shadows.functions + self.shadows.variables > 0 || self.scale != 1.0
+    }
+
+    /// Both of them.
     fn with(self, other: Self) -> Self {
         Self {
-            functions: self.functions + other.functions,
-            variables: self.variables + other.variables,
+            shadows: Shadows {
+                functions: self.shadows.functions + other.shadows.functions,
+                variables: self.shadows.variables + other.shadows.variables,
+                blur: self.shadows.blur.most(other.shadows.blur),
+            },
+            scale: self.scale * other.scale,
         }
     }
 
-    fn is_any(self) -> bool {
-        self.functions + self.variables > 0
+    /// One of them, whichever it is.
+    fn or(self, other: Self) -> Self {
+        Self {
+            shadows: Shadows {
+                functions: self.shadows.functions.max(other.shadows.functions),
+                variables: self.shadows.variables.max(other.shadows.variables),
+                blur: self.shadows.blur.most(other.shadows.blur),
+            },
+            scale: self.scale.max(other.scale),
+        }
     }
 }
 
@@ -271,18 +466,28 @@ impl Shadows {
 struct Variables {
     in_filters: bool,
     are_not_plain: bool,
-    /// The most shadows in one of them.
+    /// The most shadows in one of them, and how far they go.
     functions: u64,
+    blur: Blur,
+    /// The largest letters that anything in the picture asks for, in pixels.
+    letter: f64,
+    /// The same of the widest line.
+    stroke: f64,
 }
 
 impl Variables {
-    /// The shadows of `declaration`, if it is of a filter; `None` when they are not plain.
-    fn look(&mut self, declaration: &str) -> Option<Shadows> {
+    /// What `declaration` does; `None` when its shadows are not plain.
+    fn look(&mut self, declaration: &str) -> Option<Effect> {
         let small = declaration.to_ascii_lowercase();
         let Some((property, value)) = small.split_once(':') else {
-            return Some(Shadows::default());
+            return Some(Effect::default());
         };
         let property = property.trim();
+        match property {
+            "font" | "font-size" => self.letter = self.letter.max(largest_in(value)),
+            "stroke-width" => self.stroke = self.stroke.max(largest_in(value)),
+            _ => {}
+        }
         let has_layers = property.ends_with("shadow")
             || ["--", "background", "mask", "border-image", "-webkit-mask"]
                 .iter()
@@ -292,13 +497,21 @@ impl Variables {
         }
         let is_variable = property.starts_with("--") || property == "initial-value";
         if !is_variable && !is_filter(property) {
-            return Some(Shadows::default());
+            // (Another style may take its place: what makes it smaller is not counted on.)
+            let scale = scale_of(property, value).max(1.0);
+            return Some(Effect {
+                scale,
+                ..Effect::default()
+            });
         }
         // (Of an old Internet Explorer: nothing for any other browser.)
         if value.trim_start().starts_with("progid:") {
-            return Some(Shadows::default());
+            return Some(Effect::default());
         }
-        let mut shadows = Shadows::default();
+        let mut shadows = Shadows {
+            blur: blur_of(value),
+            ..Shadows::default()
+        };
         let mut are_known = true;
         let mut others = 0;
         for name in functions_in(value) {
@@ -310,49 +523,175 @@ impl Variables {
             let word = format!(" {name} ");
             are_known &= name.is_empty() || IN_FILTERS.contains(&word) || IN_VALUES.contains(&word);
         }
-        are_known &= others <= MOST_PLAIN_FUNCTIONS && blur_of(value) <= MOST_FUNCTION_BLUR;
+        are_known &= others <= MOST_PLAIN_FUNCTIONS && shadows.blur.pixels.is_finite();
         if is_variable {
             let is_joined = shadows.variables > 0 && joined(value) > 1;
             self.are_not_plain |= !are_known || is_joined || shadows.functions > MOST_FUNCTIONS;
             self.functions = self.functions.max(shadows.functions);
-            return Some(Shadows::default());
+            self.blur = self.blur.most(shadows.blur);
+            return Some(Effect::default());
         }
         self.in_filters |= shadows.variables > 0;
         let is_plain = are_known && shadows.functions + shadows.variables <= MOST_FUNCTIONS;
-        is_plain.then_some(shadows)
+        is_plain.then_some(Effect {
+            shadows,
+            ..Effect::default()
+        })
+    }
+
+    /// The shadows of an element, and how far they go in pixels.
+    fn drawn(&self, shadows: Shadows) -> (u64, f64) {
+        let functions = shadows.functions + shadows.variables * self.functions;
+        let blur = match shadows.variables {
+            0 => shadows.blur,
+            _ => shadows.blur.most(self.blur),
+        };
+        let letters = match blur.letters {
+            0.0 => 0.0,
+            by => by * self.letter.max(LETTER),
+        };
+        (functions, blur.pixels.max(letters))
     }
 }
 
-/// The largest number in the shadows and blurs of `value`, in pixels, without those of their colours;
-/// one without end for a size in another unit, or that is reckoned.
-fn blur_of(value: &str) -> f64 {
+/// How many pixels one of `unit` is; `None` for one that depends on what is around it.
+fn pixels_of(unit: &str) -> Option<f64> {
+    Some(match unit {
+        "" | "px" => 1.0,
+        "pt" => 4.0 / 3.0,
+        "pc" => 16.0,
+        "in" => 96.0,
+        "cm" => 96.0 / 2.54,
+        "mm" => 9.6 / 2.54,
+        "q" => 2.4 / 2.54,
+        _ => return None,
+    })
+}
+
+/// The number `text`, in small letters, begins with, its unit, and what follows.
+fn number_in(text: &str) -> Option<(f64, &str, &str)> {
+    let bytes = text.as_bytes();
+    let digits = |from: usize| {
+        let more = bytes[from..].iter().take_while(|b| b.is_ascii_digit());
+        from + more.count()
+    };
+    let is_at = |at: usize, of: &[u8]| bytes.get(at).is_some_and(|b| of.contains(b));
+    let mut end = digits(usize::from(is_at(0, b"+-")));
+    if is_at(end, b".") {
+        end = digits(end + 1);
+    }
+    if is_at(end, b"e") {
+        let from = end + 1 + usize::from(is_at(end + 1, b"+-"));
+        end = if digits(from) > from {
+            digits(from)
+        } else {
+            end
+        };
+    }
+    let number = text[..end].parse().ok()?;
+    let rest = text[end..].trim_start_matches(|c: char| c.is_ascii_lowercase() || c == '%');
+    Some((number, &text[end..text.len() - rest.len()], rest))
+}
+
+/// The numbers of a list, also of one without commas (`1-.5.5`); one without end for what is none.
+fn numbers_in(list: &str) -> impl Iterator<Item = f64> {
+    let is_between = |c: char| c == ',' || c.is_ascii_whitespace();
+    let mut rest = list.trim_start_matches(is_between);
+    std::iter::from_fn(move || {
+        if rest.is_empty() {
+            return None;
+        }
+        let Some((number, unit @ ("" | "%"), after)) = number_in(rest) else {
+            rest = "";
+            return Some(f64::INFINITY);
+        };
+        rest = after.trim_start_matches(is_between);
+        Some(if unit == "%" { number / 100.0 } else { number })
+    })
+}
+
+/// The largest number in the shadows and blurs of `value`, in small letters, without those of their
+/// colours; one without end where it cannot be told.
+fn blur_of(value: &str) -> Blur {
+    let without_end = Blur {
+        pixels: f64::INFINITY,
+        ..Blur::default()
+    };
+    let mut most = Blur::default();
+    let mut rest = value;
+    while let Some(at) = rest.find('(') {
+        let name = &rest[..at];
+        rest = &rest[at + 1..];
+        if !name.ends_with("blur") && !name.ends_with("drop-shadow") {
+            continue;
+        }
+        let mut sizes = 0;
+        loop {
+            rest = rest.trim_start_matches(|c: char| c == ',' || c.is_ascii_whitespace());
+            let is_in_name = |c: char| c.is_alphanumeric() || matches!(c, '-' | '_');
+            if rest.is_empty() {
+                break;
+            } else if let Some(after) = rest.strip_prefix(')') {
+                rest = after;
+                break;
+            } else if let Some(colour) = rest.strip_prefix('#') {
+                rest = colour.trim_start_matches(is_in_name);
+            } else if let Some((number, unit, after)) = number_in(rest) {
+                let own = match (unit, pixels_of(unit)) {
+                    (_, Some(pixels)) => Blur {
+                        pixels: number.abs() * pixels,
+                        ..Blur::default()
+                    },
+                    ("em" | "rem", _) => Blur {
+                        letters: number.abs(),
+                        ..Blur::default()
+                    },
+                    _ => return without_end,
+                };
+                most = most.most(own);
+                sizes += 1;
+                rest = after;
+            } else {
+                let after = rest.trim_start_matches(is_in_name);
+                let name = &rest[..rest.len() - after.len()];
+                let Some(inside) = after.strip_prefix('(') else {
+                    // (The name of a colour.)
+                    if name.is_empty() || name.starts_with('-') {
+                        return without_end;
+                    }
+                    rest = after;
+                    continue;
+                };
+                // (With three sizes there is nothing left for a variable to be but the colour.)
+                if !COLOURS.contains(&format!(" {name} ")) && !(name == "var" && sizes == 3) {
+                    return without_end;
+                }
+                let mut depth = 1;
+                let end = inside.bytes().position(|b| {
+                    depth += i32::from(b == b'(') - i32::from(b == b')');
+                    depth == 0
+                });
+                rest = end.map_or("", |end| &inside[end + 1..]);
+            }
+        }
+    }
+    most
+}
+
+/// The largest size that the `value` of `font-size`, `font` or `stroke-width` may ask for, in pixels.
+fn largest_in(value: &str) -> f64 {
     let mut most = 0.0f64;
-    let starts = value
-        .match_indices("blur(")
-        .chain(value.match_indices("drop-shadow("));
-    for (at, name) in starts {
-        let mut depth = 0;
-        let mut own = String::new();
-        for c in value[at + name.len()..].chars() {
-            match c {
-                '(' => depth += 1,
-                ')' if depth == 0 => break,
-                ')' => depth -= 1,
-                _ if depth == 0 => own.push(c),
-                _ => {}
-            }
+    for part in value.split(|c: char| c.is_ascii_whitespace() || matches!(c, '/' | ',')) {
+        let is_known = |c: char| c.is_alphabetic() || matches!(c, '-' | '"' | '\'' | '!' | '_');
+        // (As large as what is around it, and more.)
+        if part == "larger" || part.contains('(') {
+            return f64::INFINITY;
         }
-        for part in own.split(|c: char| c == ',' || c.is_ascii_whitespace()) {
-            let is_colour = part.starts_with('#')
-                || part.chars().all(|c| c.is_ascii_alphabetic())
-                    && !IN_SIZES.contains(&format!(" {part} "))
-                || part.starts_with("color-mix")
-                || part.starts_with("light-dark");
-            if !is_colour {
-                let number = part.strip_suffix("px").unwrap_or(part).parse::<f64>();
-                most = most.max(number.map_or(f64::INFINITY, f64::abs));
-            }
-        }
+        most = most.max(match number_in(part) {
+            Some((number, unit, "")) => pixels_of(unit).map_or(f64::INFINITY, |by| number * by),
+            _ if part.chars().all(is_known) => 0.0,
+            _ => f64::INFINITY,
+        });
     }
     most
 }
@@ -394,53 +733,99 @@ fn is_filter(property: &str) -> bool {
     property == "filter" || property.ends_with("-filter")
 }
 
-/// Whether a `<marker>` with this `view_box` is drawn at most twice as large as it is.
-fn is_plain_head(attributes: &[(String, String)], view_box: &[&str]) -> bool {
+/// How many times larger the `value` of `property`, both in small letters, makes an element; without
+/// end where that cannot be told.
+fn scale_of(property: &str, value: &str) -> f64 {
+    let largest = |list: &str| numbers_in(list).map(f64::abs).fold(0.0, f64::max);
+    let value = value.split('!').next().unwrap_or_default().trim();
+    match property {
+        "scale" | "zoom" => match value {
+            "none" | "normal" | "auto" | "" => 1.0,
+            _ => largest(value),
+        },
+        "transform" | "-webkit-transform" | "patterntransform" | "gradienttransform" => {
+            let mut all = 1.0;
+            for function in value.split(')') {
+                let function = function.trim_matches(|c: char| c == ',' || c.is_ascii_whitespace());
+                if matches!(function, "" | "none") {
+                    continue;
+                }
+                let (name, sizes) = function.split_once('(').unwrap_or((function, "?"));
+                all *= match name.trim_end() {
+                    "scale" | "scalex" | "scaley" | "scale3d" => largest(sizes),
+                    "translate" | "translatex" | "translatey" | "rotate" => 1.0,
+                    "matrix" => {
+                        let of: Vec<f64> = numbers_in(sizes).take(4).collect();
+                        // (How long the sides of a square become.)
+                        match of[..] {
+                            [a, b, c, d] => f64::max(a.hypot(b), c.hypot(d)),
+                            _ => f64::INFINITY,
+                        }
+                    }
+                    _ => f64::INFINITY,
+                };
+            }
+            all
+        }
+        _ => 1.0,
+    }
+}
+
+/// How many times larger what is in the element `name` is drawn than it is written: the picture as a
+/// whole, and one in it.
+fn enlarged(name: &str, attributes: &[(String, String)], is_root: bool) -> f64 {
     let of = |name: &str| {
         let found = attributes.iter().find(|(whole, _)| whole == name);
         found.map(|(_, value)| value.trim())
     };
-    let is_small = |size: Option<&str>, view: Option<&&str>| {
-        let [size, view] = [size, view.copied()].map(|by| by?.parse::<f64>().ok());
-        size.zip(view)
-            .is_some_and(|(size, view)| size <= 2.0 * view)
-    };
-    of("markerUnits") == Some("userSpaceOnUse")
-        && is_small(of("markerWidth"), view_box.get(2))
-        && is_small(of("markerHeight"), view_box.get(3))
-}
-
-/// Whether a style, or a `transform`, makes something larger, or may.
-fn scales(style: &str) -> bool {
-    let small = style.to_ascii_lowercase();
-    let is_in_name = |c: char| c.is_alphanumeric() || matches!(c, '-' | '_' | '.' | '#');
-    let words = ["scale", "matrix", "zoom", "perspective"];
-    words.iter().any(|word| {
-        small.match_indices(word).any(|(at, _)| {
-            let after = &small[at + word.len()..];
-            // (`grayscale()`, `.color-scale`.)
-            if small[..at].ends_with(is_in_name) {
-                return false;
-            }
-            let after = after.trim_start_matches(char::is_alphanumeric).trim_start();
-            let Some(numbers) = after.strip_prefix('(') else {
-                let Some(by) = after.strip_prefix(':') else {
-                    return false;
-                };
-                // (`:hover{scale:1.05}`.)
-                let by = by.split([';', '}']).next().unwrap_or_default().trim();
-                return !by.parse::<f64>().is_ok_and(|by| by.abs() <= 1.1);
-            };
-            let numbers = numbers.split(')').next().unwrap_or_default();
-            // (The last two of a matrix are how far it moves.)
-            let count = if *word == "matrix" { 4 } else { usize::MAX };
-            !numbers
-                .split(|c: char| c == ',' || c.is_ascii_whitespace())
-                .filter(|part| !part.is_empty())
-                .take(count)
-                .all(|part| part.parse::<f64>().is_ok_and(|by| by.abs() <= 1.0))
+    // Without end for one that cannot be told.
+    let size = |side: &str, whole: f64| {
+        let text = of(side)?.to_ascii_lowercase();
+        if matches!(text.as_str(), "" | "auto") {
+            return None;
+        }
+        Some(match number_in(&text) {
+            Some((number, "%", "")) => number / 100.0 * whole,
+            Some((number, unit, "")) => pixels_of(unit).map_or(f64::INFINITY, |by| number * by),
+            _ => f64::INFINITY,
         })
-    })
+    };
+    let own = match name {
+        "marker" => [size("markerWidth", SHOWN.0), size("markerHeight", SHOWN.1)],
+        _ => [size("width", SHOWN.0), size("height", SHOWN.1)],
+    };
+    // (A style may make it as large as the picture.)
+    let as_large = |own: Option<f64>, whole: f64| own.map_or(whole, |own| own.max(whole));
+    let (wide, high) = match name {
+        _ if is_root => SHOWN,
+        "marker" => (own[0].unwrap_or(3.0), own[1].unwrap_or(3.0)),
+        _ => (as_large(own[0], SHOWN.0), as_large(own[1], SHOWN.1)),
+    };
+    // (A symbol, or another picture, is as large as this one says.)
+    if matches!(name, "use" | "image") {
+        return f64::max(wide / SHOWN.0, high / SHOWN.1);
+    }
+    let view = match of("viewBox") {
+        // (Mermaid gives one to a path, which has none.)
+        Some(view) if matches!(name, "svg" | "symbol" | "marker" | "pattern" | "view") => {
+            let parts = view.split(|c: char| c.is_ascii_whitespace() || c == ',');
+            let parts = parts.filter(|part| !part.is_empty()).map(str::parse::<f64>);
+            match parts.collect::<Result<Vec<f64>, _>>().as_deref() {
+                Ok(&[_, _, w, h]) if [w, h].iter().all(|by| by.is_finite() && *by > 0.0) => (w, h),
+                _ => return f64::INFINITY,
+            }
+        }
+        _ if is_root => match own {
+            [Some(wide), Some(high)] if wide > 0.0 && high > 0.0 => (wide, high),
+            _ => return 1.0,
+        },
+        _ => return 1.0,
+    };
+    let (across, down) = (wide / view.0, high / view.1);
+    match of("preserveAspectRatio") {
+        None => across.min(down),
+        Some(_) => across.max(down),
+    }
 }
 
 /// `None` for what is no well-formed XML, and for what the count cannot follow.
@@ -457,9 +842,17 @@ fn read(svg: &[u8], inside: usize) -> Option<Picture> {
     let mut open: Vec<(usize, String)> = Vec::new();
     let mut css = String::new();
     let mut filters: Vec<Filter> = Vec::new();
+    let mut given = 0;
     while !xml.at_end() {
         match xml.read_next() {
             TokenType::StartElement => {
+                let sizes = xml.attributes().iter();
+                given += sizes
+                    .map(|a| a.qualified_name.len() + a.value.len())
+                    .sum::<usize>();
+                if given > MOST_GIVEN.0 * svg.len() + MOST_GIVEN.1 {
+                    return None;
+                }
                 let name = local(&String::from_utf16_lossy(xml.qualified_name()));
                 let attributes: Vec<(String, String)> = xml
                     .attributes()
@@ -471,7 +864,8 @@ fn read(svg: &[u8], inside: usize) -> Option<Picture> {
                         )
                     })
                     .collect();
-                r.element(&name, &attributes, inside)?;
+                let around = open.last().map(|(at, _)| *at);
+                r.element(&name, &attributes, around, inside)?;
                 if name == "filter" {
                     filters.push(Filter::new(&attributes));
                 } else if let Some(filter) = filters.last_mut()
@@ -487,8 +881,8 @@ fn read(svg: &[u8], inside: usize) -> Option<Picture> {
                     if name == "style" {
                         r.sheet.read(&std::mem::take(&mut css))?;
                     } else if name == "filter" {
-                        let price = filters.pop().and_then(|filter| filter.price());
-                        r.shadows.extend(price.map(|price| (at, price)));
+                        let filter = filters.pop().filter(|filter| !filter.is_much);
+                        r.shadows.extend(filter.map(|filter| (at, filter)));
                     }
                 }
             }
@@ -533,6 +927,7 @@ impl Reading {
         &mut self,
         name: &str,
         attributes: &[(String, String)],
+        around: Option<usize>,
         inside: usize,
     ) -> Option<()> {
         let at = self.ends.len();
@@ -556,6 +951,13 @@ impl Reading {
             return None;
         }
         let (mut points, mut pictures, mut work) = (0, 0, 0);
+        let mut effect = Effect::default();
+        let scale = enlarged(name, attributes, at == 0);
+        if at == 0 {
+            self.scale = scale;
+        } else {
+            effect.scale = scale;
+        }
         for (whole, value) in attributes {
             let attribute = local(whole);
             match attribute.as_str() {
@@ -569,30 +971,35 @@ impl Reading {
                 // (A link is followed by whoever clicks.)
                 "href" | "src" if name != "a" => match address(value)? {
                     Address::Here(id) => self.named.push((at, (id.to_owned(), Times::Once))),
-                    Address::Svg(data) => pictures += cost_of(data, inside + 1)?,
+                    Address::Svg(data) => {
+                        let cost = cost_of(data, inside + 1)? as f64 * scale;
+                        pictures = u64::saturating_add(pictures, cost as u64);
+                    }
                     Address::Elsewhere => {}
                 },
                 "textlength" => self.has_text_length = true,
-                "transform" | "patterntransform" => self.sheet.is_grown |= scales(value),
-                // (One inside the picture is of a size of its own.)
-                "viewbox" => {
-                    let is_large = |by: &str| by.parse().is_ok_and(|by: f64| by >= LEAST_SHEET);
-                    let parts = value.split(|c: char| c.is_ascii_whitespace() || c == ',');
-                    let parts: Vec<&str> = parts.filter(|part| !part.is_empty()).collect();
-                    let is_as_large =
-                        at == 0 && parts.len() == 4 && parts[2..].iter().copied().all(is_large);
-                    self.sheet.is_scaled |= !is_as_large;
-                    // (A small diagram: one of its sides is so long, and it is shown as it is.)
-                    let is_diagram = at == 0
-                        && parts.len() == 4
-                        && parts[2..].iter().copied().any(is_large)
-                        && attributes
-                            .iter()
-                            .all(|(name, _)| name != "preserveAspectRatio");
-                    let is_head = name == "marker" && is_plain_head(attributes, &parts);
-                    // (Mermaid gives one to a path, which has none.)
-                    let is_its = matches!(name, "svg" | "symbol" | "marker" | "pattern" | "view");
-                    self.sheet.is_grown |= is_its && !is_as_large && !is_diagram && !is_head;
+                // (Sizes in terms of the shape.)
+                "patterncontentunits" | "maskcontentunits" | "clippathunits"
+                    if value.trim() == "objectBoundingBox" =>
+                {
+                    effect.scale *= SHOWN.0;
+                }
+                "from" | "to" | "by" | "values" if name == "animatetransform" => {
+                    let sizes = value.split([';', ',', ' ']);
+                    let is_type = |(name, value): &(String, String)| {
+                        name == "type" && matches!(value.trim(), "rotate" | "translate")
+                    };
+                    if !attributes.iter().any(is_type) {
+                        let sizes = sizes.filter(|size| !size.is_empty());
+                        let by = sizes
+                            .map(|size| scale_of("scale", size))
+                            .fold(1.0, f64::max);
+                        let scale = Effect {
+                            scale: by,
+                            ..Effect::default()
+                        };
+                        self.effects.extend(around.map(|around| (around, scale)));
+                    }
                 }
                 "srcset" | "background" | "poster" => return None,
                 "stroke-dasharray" => work = DASHED,
@@ -601,13 +1008,11 @@ impl Reading {
                     if style.to_ascii_lowercase().contains("dasharray") {
                         work = DASHED;
                     }
-                    self.sheet.is_grown |= scales(&style);
                     if style.contains(['{', '}']) {
                         return None;
                     }
                     for declaration in style.split(';') {
-                        let shadows = self.sheet.variables.look(declaration)?;
-                        self.shadowed.push((at, shadows));
+                        effect = effect.with(self.sheet.variables.look(declaration)?);
                         let found = declared(declaration)?;
                         self.named
                             .extend(found.into_iter().map(|named| (at, named)));
@@ -616,13 +1021,32 @@ impl Reading {
                 "fill" | "stroke" | "clip-path" | "mask" | "filter" | "marker" | "marker-start"
                 | "marker-mid" | "marker-end" => {
                     let value = tokens(value)?;
-                    let shadows = self.sheet.variables.look(&format!("{attribute}:{value}"))?;
-                    self.shadowed.push((at, shadows));
+                    let own = format!("{attribute}:{value}");
+                    effect = effect.with(self.sheet.variables.look(&own)?);
                     let found = named_by(&attribute, &value)?;
                     self.named
                         .extend(found.into_iter().map(|named| (at, named)));
                 }
+                "transform" | "patterntransform" | "font-size" | "stroke-width" => {
+                    let own = format!("{attribute}:{value}");
+                    effect = effect.with(self.sheet.variables.look(&own)?);
+                }
                 _ => {}
+            }
+        }
+        if effect.is_any() {
+            self.effects.push((at, effect));
+        }
+        let is_fixed = |(name, value): &(String, String)| {
+            name == "markerUnits" && value.trim() == "userSpaceOnUse"
+        };
+        if name == "marker" && !attributes.iter().any(is_fixed) {
+            self.heads.push(at);
+        }
+        match self.names.get_mut(name) {
+            Some(those) => those.push(at),
+            None => {
+                self.names.insert(name.to_owned(), vec![at]);
             }
         }
         work += points.saturating_sub(FEW_POINTS) / LETTERS;
@@ -644,19 +1068,35 @@ impl Reading {
             ends,
             sheet,
             mut work,
-            mut shadows,
+            shadows,
+            pictures,
             ..
         } = self;
         if sheet.variables.in_filters && sheet.variables.are_not_plain {
             return None;
         }
-        let (pictures, mut is_filtered) =
-            sheet.with_shadows(&self.pictures, self.shadowed, &self.classes);
-        if sheet.is_grown && sheet.other_shadows.is_any() {
-            return None;
+        let mut own = vec![sheet.others_effect; ends.len()];
+        // (As much larger as its line is wide.)
+        let lines = sheet.variables.stroke.max(1.0);
+        for at in self.heads {
+            own[at].scale *= lines;
         }
-        if sheet.is_scaled || sheet.is_grown {
-            shadows.clear();
+        for (at, effect) in self.effects {
+            own[at] = own[at].with(effect);
+        }
+        for (of, effect) in &sheet.effects {
+            let those = match of.strip_prefix('#') {
+                Some(id) => ids.get(id),
+                None => self.names.get(of),
+            };
+            for &at in those.into_iter().flatten() {
+                own[at] = own[at].with(*effect);
+            }
+        }
+        for (at, class) in &self.classes {
+            if let Some(effect) = sheet.effects.get(&format!(".{class}")) {
+                own[*at] = own[*at].with(*effect);
+            }
         }
         if sheet.has_dashes {
             let each = |(at, work): (usize, u64)| work + at as u64 * DASHED / 10;
@@ -722,21 +1162,34 @@ impl Reading {
             }
         }
         references.sort_by_key(|r| r.at);
-        let filters = references.iter().filter(|r| r.times == Times::Filter);
-        for reference in filters {
-            is_filtered[reference.at] = true;
+        let drawn: Vec<(u64, f64)> = (own.iter())
+            .map(|effect| sheet.variables.drawn(effect.shadows))
+            .collect();
+        let mut around: Vec<Around> = (own.iter().zip(&drawn))
+            .map(|(effect, (filters, _))| Around {
+                filters: *filters,
+                scale: effect.scale,
+            })
+            .collect();
+        for reference in references.iter().filter(|r| r.times == Times::Filter) {
+            around[reference.at].filters += reference.count;
         }
-        let mut inside: Vec<usize> = Vec::new();
-        for (at, _) in is_filtered.iter().enumerate().filter(|(_, is)| **is) {
-            while inside.last().is_some_and(|&end| end <= at) {
-                inside.pop();
+        let has_filter: Vec<bool> = around.iter().map(|own| own.filters > 0).collect();
+        // Those that are open, with their ends, and how many of them have a filter.
+        let mut open: Vec<(usize, Around, usize)> = Vec::new();
+        for at in 0..around.len() {
+            while open.last().is_some_and(|(end, ..)| *end <= at) {
+                open.pop();
             }
-            inside.push(ends[at]);
-            if inside.len() > MOST_NESTED {
+            let (_, outer, count) = open.last().copied().unwrap_or((0, Around::NOTHING, 0));
+            around[at] = outer.with(around[at]);
+            let count = count + usize::from(has_filter[at]);
+            if count > MOST_NESTED {
                 return None;
             }
+            open.push((ends[at], around[at], count));
         }
-        Some(Picture {
+        let mut picture = Picture {
             ends,
             targets,
             references,
@@ -745,7 +1198,32 @@ impl Reading {
             pictures,
             work,
             shadows,
-        })
+            around,
+        };
+        if has_filter.contains(&true) {
+            picture.look_around(&has_filter)?;
+        }
+        // (Of the picture as a whole, and so not of each reference in it.)
+        for around in &mut picture.around {
+            around.scale *= self.scale;
+        }
+        // (The sums begin with nothing before the first element.)
+        let mut sum = 0u64;
+        for (at, (filters, blur)) in drawn.into_iter().enumerate() {
+            if filters > 0 {
+                let Around {
+                    filters: all,
+                    scale,
+                } = picture.around[at];
+                let by = larger(blur, scale);
+                // (Those in one style are inside each other, too.)
+                let others = filters * (all - filters) + filters * (filters - 1) / 2;
+                let time = alone(by) * filters as f64 + inside_another(by) * others as f64;
+                sum = sum.saturating_add(work_of(time));
+            }
+            picture.pictures[at + 1] = picture.pictures[at + 1].saturating_add(sum);
+        }
+        Some(picture)
     }
 }
 
@@ -963,13 +1441,13 @@ fn named_by(property: &str, value: &str) -> Option<Vec<Named>> {
 impl Sheet {
     fn read(&mut self, css: &str) -> Option<()> {
         let css = tokens(css)?;
-        self.is_grown |= scales(&css);
         self.has_dashes |= css.to_ascii_lowercase().contains("dasharray");
         // The blocks that are open, each with its selector and what its declarations name.
         let mut open: Vec<Block> = Vec::new();
         let mut from = 0;
         for (at, mark) in css.match_indices(['{', '}', ';']) {
-            let text = css[from..at].trim();
+            // (Other blanks than those of ASCII are a part of a name.)
+            let text = css[from..at].trim_ascii();
             from = at + 1;
             if mark == "{" {
                 // (The value of a variable may have such marks, too.)
@@ -1001,75 +1479,43 @@ impl Sheet {
             // (`@import` from the net is not asked for.)
             return named_by("", text)?.is_empty().then_some(());
         }
-        let shadows = self.variables.look(text)?;
+        let effect = self.variables.look(text)?;
         let found = declared(text)?;
         match block {
             Some(block) => {
                 block.found.extend(found);
-                block.shadows = block.shadows.with(shadows);
+                block.effect = block.effect.with(effect);
             }
             None => {
                 self.others.extend(found.into_iter().map(|(id, _)| id));
-                self.other_shadows = self.other_shadows.most(shadows);
+                self.others_effect = self.others_effect.or(effect);
             }
         }
         Some(())
-    }
-
-    /// The work of the elements before each one, `pictures`, with that of the filters which styles name
-    /// by their functions; and which elements have one.
-    fn with_shadows(
-        &self,
-        pictures: &[u64],
-        mut shadowed: Vec<(usize, Shadows)>,
-        classes: &[(usize, String)],
-    ) -> (Vec<u64>, Vec<bool>) {
-        let of_class = |(at, class): &(usize, String)| {
-            Some((*at, *self.shadows_by_class.get(class.as_str())?))
-        };
-        shadowed.extend(classes.iter().filter_map(of_class));
-        let count = |shadows: Shadows| {
-            let all = shadows.functions + shadows.variables * self.variables.functions;
-            // (A blur is larger where it is scaled.)
-            if self.is_scaled || self.is_grown {
-                all * 4
-            } else {
-                all
-            }
-        };
-        // (That something is scaled is in the price: nearly every diagram has the heads of arrows.)
-        let of_any = match count(self.other_shadows) {
-            0 => 0,
-            _ if self.other_shadows.functions + self.other_shadows.variables == 1 => {
-                FUNCTION_FOR_ANY
-            }
-            many => many * FUNCTION,
-        };
-        let mut own = vec![of_any; pictures.len()];
-        for (at, shadows) in shadowed {
-            own[at + 1] = own[at + 1].saturating_add(count(shadows) * FUNCTION);
-        }
-        own[0] = 0;
-        let is_filtered = own[1..].iter().map(|own| *own > 0).collect();
-        let mut sum = 0u64;
-        let with = |(before, own): (&u64, u64)| {
-            sum = sum.saturating_add(own);
-            before.saturating_add(sum)
-        };
-        (pictures.iter().zip(own).map(with).collect(), is_filtered)
     }
 
     fn rule(&mut self, block: Block, is_alone: bool) {
         let Block {
             selector,
             found,
-            shadows,
+            effect,
         } = block;
-        if found.is_empty() && !shadows.is_any() {
+        if effect.is_any() {
+            match ends_of(selector) {
+                Some(ends) => {
+                    for end in ends {
+                        let known = self.effects.entry(end).or_default();
+                        *known = known.or(effect);
+                    }
+                }
+                None => self.others_effect = self.others_effect.or(effect),
+            }
+        }
+        if found.is_empty() {
             return;
         }
         let class_of = |part: &str| {
-            let class = part.trim().strip_prefix('.')?;
+            let class = part.trim_ascii().strip_prefix('.')?;
             let is_simple = is_plain_name(class) && !class.contains(['.', ':', '=', '+', '/']);
             is_simple.then(|| class.to_owned())
         };
@@ -1078,25 +1524,72 @@ impl Sheet {
             Some(classes) => {
                 let found = Rc::new(found);
                 for class in classes {
-                    let known = self.shadows_by_class.entry(class.clone()).or_default();
-                    *known = known.most(shadows);
                     self.by_class.entry(class).or_default().push(found.clone());
                 }
             }
-            None => {
-                self.others.extend(found.into_iter().map(|(id, _)| id));
-                self.other_shadows = self.other_shadows.most(shadows);
-            }
+            None => self.others.extend(found.into_iter().map(|(id, _)| id)),
         }
     }
 }
 
-/// A block of a style sheet that is open: what its declarations name.
+/// For each part of a `selector` one of the names its elements have: `.class`, `#id` or that of the
+/// element, by the last of its steps (`#a .b > rect.c`). `None` when one of them is for whatever, or is
+/// no selector (`@media`, and the steps of `@keyframes`).
+fn ends_of(selector: &str) -> Option<HashSet<String>> {
+    if selector.contains('@') {
+        return None;
+    }
+    let mut ends = HashSet::new();
+    let mut end = String::new();
+    // The brackets that are open: what is in them only leaves elements out.
+    let mut open = 0usize;
+    for c in selector.chars().chain([',']) {
+        match c {
+            '(' | '[' => open += 1,
+            ')' | ']' => open = open.checked_sub(1)?,
+            _ if open > 0 => {}
+            ',' => {
+                let end = std::mem::take(&mut end);
+                let end = end.trim_end_matches(' ');
+                // (Every character that is not ASCII may be in one, and no other blank parts two.)
+                let is_in_name =
+                    |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_') || !c.is_ascii();
+                let from = usize::from(end.starts_with(['.', '#']));
+                let rest = end[from..].trim_start_matches(is_in_name);
+                let name = &end[..end.len() - rest.len()];
+                // (`*`, `:hover`, `svg|rect`, `&`, `50%`.)
+                let is_step = matches!(name, "from" | "to") || rest.starts_with('%');
+                if name.len() == from || is_step || rest.contains(['|', '&', '*']) {
+                    return None;
+                }
+                ends.insert(match from {
+                    0 => name.to_ascii_lowercase(),
+                    _ => name.to_owned(),
+                });
+            }
+            '>' | '+' | '~' => end.clear(),
+            _ if c.is_ascii_whitespace() => {
+                if !end.is_empty() && !end.ends_with(' ') {
+                    end.push(' ');
+                }
+            }
+            _ => {
+                if end.ends_with(' ') {
+                    end.clear();
+                }
+                end.push(c);
+            }
+        }
+    }
+    (open == 0).then_some(ends)
+}
+
+/// A block of a style sheet that is open: what its declarations name, and do.
 #[derive(Default)]
 struct Block<'a> {
     selector: &'a str,
     found: Vec<Named>,
-    shadows: Shadows,
+    effect: Effect,
 }
 
 /// The parts of a `<filter>`: each is made anew for every other one that takes it in.
@@ -1107,8 +1600,9 @@ struct Filter {
     last: u64,
     /// Of the `<feMerge>` that is open, whose parts come after it: its own name.
     merge: Option<String>,
-    /// The most that one of its parts comes to.
+    /// The most that one of its parts comes to, and the widest blur.
     most: u64,
+    blur: f64,
     /// A part, or the filter itself, may be much work.
     is_much: bool,
 }
@@ -1125,9 +1619,14 @@ impl Filter {
         }
     }
 
-    /// What it is for each shape, when all its parts are little work: a shadow.
-    fn price(&self) -> Option<u64> {
-        (!self.is_much).then_some(SHADOWED.max(self.most * 10))
+    /// What it is for each shape, when all its parts are little work, inside `others` and drawn so much
+    /// larger.
+    fn price(&self, others: u64, scale: f64) -> u64 {
+        let by = larger(self.blur, scale);
+        let wider = (alone(by) / alone(BLURRED)).max(1.0);
+        let own = SHADOWED.max(self.most * 10) as f64 * wider;
+        let blurs = (self.most as f64 / BLUR as f64).max(1.0);
+        work_of(inside_another(by) * blurs * others as f64).saturating_add(own as u64)
     }
 
     fn part(&mut self, name: &str, attributes: &[(String, String)]) -> Option<()> {
@@ -1148,11 +1647,15 @@ impl Filter {
         let is_little = match name {
             "feoffset" | "femerge" | "femergenode" | "feblend" | "fecolormatrix"
             | "fecomposite" | "feflood" => true,
-            "fegaussianblur" => of("stdDeviation").is_none_or(|by| {
-                by.split([' ', ','])
-                    .filter(|part| !part.is_empty())
-                    .all(|part| part.parse::<f64>().is_ok_and(|by| by <= MOST_BLURRED))
-            }),
+            "fegaussianblur" => {
+                let sizes = of("stdDeviation").unwrap_or_default();
+                let sizes = sizes.split(|c: char| c == ',' || c.is_ascii_whitespace());
+                for size in sizes.filter(|size| !size.is_empty()) {
+                    let by = size.parse::<f64>().map_or(f64::INFINITY, f64::abs);
+                    self.blur = self.blur.max(by);
+                }
+                true
+            }
             _ => false,
         };
         self.is_much |= !is_little;
@@ -1191,6 +1694,12 @@ mod tests {
             "<svg id=\"root\" xmlns=\"http://www.w3.org/2000/svg\" \
              xmlns:x=\"http://www.w3.org/1999/xlink\">{body}</svg>"
         )))
+    }
+
+    const SHADOW: &str = "drop-shadow(1px 1px 9px red)";
+
+    fn rects(of: &str, count: usize) -> String {
+        format!("<rect {of}/>").repeat(count)
     }
 
     /// `levels` groups, each of ten references to the one before.
@@ -1280,7 +1789,7 @@ mod tests {
         for scaled in [
             format!("<g transform=\"scale(50)\">{}</g>", shapes.repeat(150)),
             format!(
-                "<g style=\"transform:matrix(9,0,0,9,0,0)\">{}</g>",
+                "<g style=\"transform:matrix(50,0,0,50,0,0)\">{}</g>",
                 shapes.repeat(150)
             ),
             format!("<style>g{{ZOOM:50}}</style>{}", shapes.repeat(150)),
@@ -1298,8 +1807,8 @@ mod tests {
         for part in [
             "<feTurbulence numOctaves=\"4\"/>",
             "<feMorphology radius=\"200\"/>",
-            "<feGaussianBlur stdDeviation=\"2 40\"/>",
-            "<feGaussianBlur stdDeviation=\"4e1\"/>",
+            "<feGaussianBlur stdDeviation=\"2\t400\"/>",
+            "<feGaussianBlur stdDeviation=\"4e2\"/>",
             "<feImage/>",
             "<feOffset/></filter><filter id=\"f\" xlink:href=\"#g\"><feOffset/>",
             "<feOffset/></filter><filter id=\"f\" primitiveUnits=\"objectBoundingBox\">\
@@ -1427,8 +1936,7 @@ mod tests {
 
     #[test]
     fn a_shadow_without_a_filter_costs_as_much_as_one() {
-        let shadow = "drop-shadow(1px 1px 9px red)";
-        let rects = |of: &str, count: usize| format!("<rect {of}/>").repeat(count);
+        let shadow = SHADOW;
         let variable = format!("--v:{shadow}");
         for (before, of) in [
             (String::new(), format!("style=\"filter:{shadow}\"")),
@@ -1442,58 +1950,76 @@ mod tests {
                 "filter=\"var(--v)\"".to_owned(),
             ),
         ] {
-            assert!(is_shown(&format!("{before}{}", rects(&of, 80))), "{of}");
-            assert!(!is_shown(&format!("{before}{}", rects(&of, 120))), "{of}");
+            assert!(is_shown(&format!("{before}{}", rects(&of, 800))), "{of}");
+            assert!(!is_shown(&format!("{before}{}", rects(&of, 1000))), "{of}");
             let one = format!("<rect {of}/>");
             let uses = nested(3, |to| format!("<use href=\"#a{to}\"/>"));
             let repeated = uses.replace("<path d=\"M0 0h1\"/>", &one);
             assert!(!is_shown(&format!("{before}{repeated}")), "{of}");
         }
-        // Whom it is for is not looked at.
-        let of_any = format!("<style>#b rect{{filter:{shadow}}}</style>");
-        assert!(is_shown(&format!("{of_any}{}", rects("", 500))));
-        assert!(!is_shown(&format!("{of_any}{}", rects("", 800))));
-        let heads = "<marker viewBox=\"0 0 10 10\" markerUnits=\"userSpaceOnUse\" \
-                     markerWidth=\"8\" markerHeight=\"8\"/>";
-        for grown in [
-            heads.replace("\"8\"", "\"300\""),
-            heads.replace("userSpaceOnUse", "strokeWidth"),
-            "<g transform=\"scale(50)\"/>".to_owned(),
-            "<g style=\"zoom:9\"/>".to_owned(),
-            "<style>b{scale:9}</style>".to_owned(),
+        // By the name of its element: the last step says whom a rule is for.
+        for selector in [
+            "rect",
+            "#b .c rect:not(.d, g)",
+            "g>RECT",
+            ".x, b rect[x='a b']",
+            "*",
+            "#b :hover",
+            "@keyframes k{0%, 50%",
+            "@keyframes k{to",
+            ".x{@media all",
+            "@media all{rect",
+            ".x{.d",
+            "#r",
+            "g.c",
         ] {
-            assert!(!is_shown(&format!("{of_any}{grown}")), "{grown}");
+            let of = |count: usize| {
+                let rects = rects("id=\"r\" class=\"c d\"", count).replace("rect", "g");
+                let rects = if selector == "g.c" {
+                    rects
+                } else {
+                    rects.replace("<g", "<rect")
+                };
+                let rule = format!("<style>{selector}{{filter:{shadow}}}</style>");
+                is_shown(&format!("{rule}{rects}"))
+            };
+            // (One for whatever elements is for the picture as well, and each is inside that.)
+            let is_known = ends_of(selector.rsplit('{').next().unwrap_or_default()).is_some();
+            assert!(of(if is_known { 500 } else { 200 }), "{selector}");
+            assert!(!of(1000), "{selector}");
         }
-        assert!(is_shown(&format!("{of_any}{heads}{}", rects("", 500))));
-        let four = of_any.replace(shadow, &shadow.repeat(4));
-        assert!(is_shown(&format!("{four}{}", rects("", 20))));
-        assert!(!is_shown(&format!("{four}{}", rects("", 100))));
-        let hover = "<style>b:hover{scale:1.05}</style><path viewBox=\"0 0 15 15\"/>";
-        assert!(is_shown(&format!("{of_any}{hover}")));
-        for (size, shown) in [
-            ("0 0 404 92\"", true),
-            ("0 0 16 12\"", false),
-            ("0 0 404 9\" preserveAspectRatio=\"none\"", false),
+        // Any character that is not ASCII is one of a name.
+        for class in [
+            "a😀",
+            "a\u{301}",
+            "é—a",
+            "x\u{a0}path",
+            "x\u{2003}path",
+            "a\u{2003}",
+            "Żółw",
         ] {
-            let svg = format!("<svg viewBox=\"{size}>{of_any}</svg>");
-            assert_eq!(is_drawn_in_time(&url(&svg)), shown, "{size}");
+            let rule = format!("<style>.{class}{{filter:{shadow}}}</style>");
+            let of = |count: usize| rects(&format!("class=\"{class}\""), count);
+            assert!(is_shown(&format!("{rule}{}", of(800))), "{class}");
+            assert!(!is_shown(&format!("{rule}{}", of(1000))), "{class}");
         }
+        let of_others = format!("<style>#b path, .c, rect i{{filter:{shadow}}}</style>");
+        assert!(is_shown(&format!(
+            "{of_others}{}",
+            rects("class=\"d\"", 1000)
+        )));
+    }
+
+    #[test]
+    fn how_far_a_shadow_goes_is_in_its_price() {
+        let shadow = SHADOW;
         // An outline, and a glow.
         assert!(is_shown(&rects(
             &format!("style=\"filter:{}\"", shadow.repeat(4)),
             10
         )));
-        // Wide ones, and those whose size cannot be told: eight of 200 px stop a browser.
-        for wide in [
-            "21px",
-            "200px",
-            "1e2",
-            "2em",
-            "5pt",
-            "calc(9px)",
-            "var(--w)",
-            "calc(1px*(2))",
-        ] {
+        // Those whose size cannot be told.
+        for wide in ["calc(9px)", "var(--w)", "calc(1px*(2))", "9%", "9vw", "1ex"] {
             for of in [
                 format!("filter=\"blur({wide})\""),
                 format!("style=\"filter:drop-shadow(1px 1px {wide} red)\""),
@@ -1502,39 +2028,210 @@ mod tests {
                 assert!(!is_shown(&rects(&of, 1)), "{of}");
             }
         }
+        // Wide ones: four of 200 px stop a browser.
+        for wide in [
+            "200px", "2e2px", "200", "150pt", "12.5pc", "2.1in", "5.3cm", "53mm", "212q", "12.5em",
+            "12.5REM", "-200px", "+200px",
+        ] {
+            for four in [
+                format!("drop-shadow(1px 1px {wide} red)").repeat(4),
+                format!("drop-shadow(#f00+1px+1px {wide})").repeat(4),
+                format!("drop-shadow(rgb(0 0 0){wide} 0)").repeat(4),
+            ] {
+                assert!(
+                    !is_shown(&rects(&format!("filter=\"{four}\""), 1)),
+                    "{four}"
+                );
+                assert!(is_shown(&rects(
+                    &format!("filter=\"{}\"", &four[..four.len() / 4]),
+                    1
+                )));
+            }
+        }
+        // By the letters: those of the picture, as large as any of them.
+        let letters = |size: &str| format!("<g {size}/>{}", rects("filter=\"blur(1em)\"", 200));
+        assert!(is_shown(&letters("font-size=\"20px\"")));
+        assert!(is_shown(&letters(
+            "style=\"font:bold 12px/1.5 'Żółw 9000px',serif\""
+        )));
+        for size in [
+            "font-size=\"900\"",
+            "font-size=\"9em\"",
+            "font-size=\"larger\"",
+            "font-size=\"calc(9px*9)\"",
+            "style=\"font:12px/9em serif\"",
+        ] {
+            assert!(!is_shown(&letters(size)), "{size}");
+        }
         for near in [
             "20px",
             "0",
             "-4.5px 2px",
             "1px 1px 9px rgb(200 200 200/.5)",
             "0 0 color-mix(in srgb,red 90%,blue)",
+            // As Tailwind writes them, and others by hand.
+            "0 1px 2px var(--c)",
+            "0 1px 2px var(--c,rgb(0 0 0/.15))",
+            "0 25px 25px rgb(0 0 0/.15)",
+            "0 0 30px gold",
+            ".2rem .2em 1em #000",
         ] {
             let of = format!("filter=\"drop-shadow({near})\"");
             assert!(is_shown(&rects(&of, 60)), "{of}");
         }
+        assert!(is_shown(&rects("filter=\"blur(40px)\"", 60)));
+    }
+
+    #[test]
+    fn a_shadow_that_is_enlarged_goes_as_much_further() {
+        let shadow = SHADOW;
         // Scaled, also when the size cannot be read.
-        // (And one inside the picture, whatever it says.)
-        for size in ["0 0 900 900", "0 0 16\n12", "0 0 16 12", "0 0 1e2 x", "0 0"] {
+        let shapes = rects(&format!("filter=\"{shadow}\""), 100);
+        for size in ["0 0 16\n12", "0 0 16 12", "0 0 1e2 x", "0 0"] {
             let small = format!("<svg viewBox=\"{size}\">");
-            let shapes = rects(&format!("filter=\"{shadow}\""), 60);
             assert!(!is_shown(&format!("{small}{shapes}</svg>")), "{size}");
         }
-        let pattern = "<pattern patternTransform=\"scale(9)\"/>";
-        let shapes = rects(&format!("filter=\"{shadow}\""), 60);
-        assert!(!is_shown(&format!("{pattern}{shapes}")));
-        assert!(!is_shown(&format!("<marker viewBox=\"0 0 1 1\"/>{shapes}")));
-        for still in [
-            "<g transform=\"scale(1) scale(.5,-1)\"/>",
-            "<g transform=\"matrix(1 0 0 1 300 200)\"/>",
-            "<style>.color-scale{--my-scale:9;filter:grayscale(90)}</style>",
+        assert!(is_shown(&format!(
+            "<svg viewBox=\"0 0 900 900\">{shapes}</svg>"
+        )));
+        // (The picture as a whole.)
+        for (size, shown) in [
+            ("viewBox=\"0 0 404 92\"", true),
+            ("viewBox=\"0 0 16 12\"", false),
+            ("width=\"16\" height=\"12px\"", false),
+            ("viewBox=\"0 0 404 9\"", true),
+            ("viewBox=\"0 0 404 9\" preserveAspectRatio=\"none\"", false),
         ] {
-            assert!(is_shown(&format!("{still}{shapes}")), "{still}");
+            let svg = format!("<svg {size}>{shapes}</svg>");
+            assert_eq!(is_drawn_in_time(&url(&svg)), shown, "{size}");
         }
+        for around in [
+            "<pattern patternTransform=\"scale(50)\">",
+            "<pattern patternContentUnits=\"objectBoundingBox\">",
+            "<marker viewBox=\"0 0 1 1\" markerWidth=\"50\" markerHeight=\"50\">",
+            "<marker viewBox=\"0 0 1 1\"><path stroke-width=\"50\"/>",
+            "<symbol viewBox=\"0 0 9 9\">",
+            "<g transform=\"rotate(9) scale(-50, 1)\">",
+            "<g transform=\"matrix(0 50 1 0 300 200)\">",
+            "<g transform=\"skewX(89)\">",
+            "<g style=\"zoom:50\">",
+            "<g style=\"scale:5000%\">",
+            "<g style=\"transform:perspective(9px)\">",
+            "<g><animateTransform type=\"scale\" values=\"1;50\"/>",
+            "<style>g{scale:50}</style><g>",
+            "<style>*{scale:9}</style><g>",
+            // (What would make it smaller may not be for it.)
+            "<style>#x g{scale:.001}</style><g transform=\"scale(50)\">",
+            "<g transform=\"scale(.001)\" style=\"transform:scale(50)\">",
+            "<svg style=\"width:800px\" width=\"9\" height=\"9\" viewBox=\"0 0 9 9\">",
+            "<svg viewBox=\"0 0 inf inf\">",
+            "<svg viewBox=\"0 0 900 900\" width=\"12500%\" height=\"16700%\">",
+            "<svg viewBox=\"0 0 900 900\" width=\"9999em\" height=\"9999em\">",
+        ] {
+            let name = around.rsplit('<').find_map(|tag| {
+                let name = tag.split([' ', '>']).next()?;
+                (!["path", "animateTransform"].contains(&name)).then_some(name)
+            });
+            let body = format!("{around}{shapes}</{}>", name.unwrap_or_default());
+            assert!(!is_shown(&body), "{around}");
+        }
+        // Shown as large as the element says that names it.
+        let symbol = |size: &str| {
+            let symbol = format!("<symbol id=\"s\" viewBox=\"0 0 900 900\">{shapes}</symbol>");
+            is_shown(&format!("{symbol}<use href=\"#s\" {size}/>"))
+        };
+        let inner = |size: &str| {
+            let picture = url(&format!("<svg viewBox=\"0 0 900 900\">{shapes}</svg>"));
+            is_shown(&format!("<image href=\"{picture}\" {size}/>"))
+        };
+        for shown in [&symbol as &dyn Fn(&str) -> bool, &inner] {
+            for size in ["", "width=\"900\"", "width=\"100%\" height=\"auto\""] {
+                assert!(shown(size), "{size}");
+            }
+            for size in ["width=\"99999\"", "height=\"9900%\"", "height=\"99em\""] {
+                assert!(!shown(size), "{size}");
+            }
+        }
+        // (Also where another place that shows it makes it smaller.)
+        let twice = format!(
+            "<g transform=\"scale(50)\"><g id=\"a\">{shapes}</g></g>\
+             <svg viewBox=\"0 0 99999 99999\"><use href=\"#a\"/></svg>"
+        );
+        assert!(!is_shown(&twice));
+        for still in [
+            "<g transform=\"scale(1) scale(.5,-1)\">",
+            "<g transform=\"matrix(1 0 0 1 300 200)\">",
+            "<g transform=\"matrix(-.6-.8.8-.6-9 0)scale(1-1)\">",
+            "<style>.color-scale{--my-scale:9;filter:grayscale(90)}</style><g>",
+            "<style>b:hover{scale:1.05}</style><path viewBox=\"0 0 15 15\"/><g>",
+        ] {
+            assert!(is_shown(&format!("{still}{shapes}</g>")), "{still}");
+        }
+    }
+
+    #[test]
+    fn filters_inside_each_other_are_much_more_work() {
+        let shadow = SHADOW;
         // Each in the one before.
         let inside =
             |count: usize| format!("<g filter=\"{shadow}\">").repeat(count) + &"</g>".repeat(count);
         assert!(is_shown(&inside(7).repeat(5)));
         assert!(!is_shown(&inside(13)));
+        // A few bytes each: a browser takes more than nine seconds for the least of them.
+        let nested_in = |deep: usize, shadows: usize, times: usize| {
+            let shadow = "drop-shadow(1px 1px 20px red)".repeat(shadows);
+            let open = format!("<g style=\"filter:{shadow}\">").repeat(deep);
+            format!("{open}<rect/>{}", "</g>".repeat(deep)).repeat(times)
+        };
+        for bomb in [
+            nested_in(12, 4, 2),
+            nested_in(12, 4, 1),
+            nested_in(12, 2, 1),
+            nested_in(4, 4, 6),
+            format!("<g transform=\"scale(20)\">{}</g>", nested_in(6, 4, 1)),
+        ] {
+            assert!(!is_shown(&bomb), "{}", &bomb[..60]);
+        }
+        assert!(is_shown(&nested_in(4, 1, 4)));
+        assert!(is_shown(&nested_in(1, 4, 9)));
+        // The same by references, each to the one before.
+        let chain = |deep: usize| {
+            let level = |to: usize| {
+                format!(
+                    "<g id=\"a{to}\" filter=\"{shadow}\"><use href=\"#a{}\"/></g>",
+                    to + 1
+                )
+            };
+            let all: String = (0..deep).map(level).collect();
+            format!("<defs>{all}<g id=\"a{deep}\"><rect/></g></defs>")
+        };
+        assert!(is_shown(&chain(4)));
+        assert!(!is_shown(&chain(30)));
+        // (A picture that is shown larger is so once, and not with each reference.)
+        let of_size = |size: usize| {
+            let chain = chain(4).replace("9px", "1px");
+            is_drawn_in_time(&url(&format!(
+                "<svg viewBox=\"0 0 {size} {size}\">{chain}</svg>"
+            )))
+        };
+        assert!(is_shown(&chain(4)) && of_size(60) && !of_size(2));
+        let zoomed = chain(4).replace("<g id", "<g transform=\"scale(4)\" id");
+        assert!(!is_shown(&zoomed));
+        // And of filters that are elements.
+        let part = "<filter id=\"f\"><feGaussianBlur stdDeviation=\"9\"/></filter>";
+        let of = |deep: usize| {
+            let open = "<g filter=\"url(#f)\">".repeat(deep);
+            format!("{part}{}", (open + &"</g>".repeat(deep)).repeat(60 / deep))
+        };
+        assert!(is_shown(&of(1)));
+        assert!(!is_shown(&of(12)));
+        let part = "<filter id=\"f\"><feMorphology radius=\"9\"/></filter>";
+        let inside = |deep: usize| {
+            let open = "<g filter=\"url(#f)\">".repeat(deep);
+            format!("{part}{}", (open + &"</g>".repeat(deep)).repeat(48 / deep))
+        };
+        assert!(is_shown(&inside(1)));
+        assert!(!is_shown(&inside(12)));
         let filter = "<filter id=\"f\"><feOffset/></filter>";
         for name in ["filter", "-webkit-filter"] {
             let open = format!("<g style=\"{name}:url(#f)\">").repeat(30);
@@ -1590,6 +2287,12 @@ mod tests {
         for rule in [&plain as &dyn Fn(usize) -> String, &listed, &quoted] {
             assert!(!is_shown(&by_class(6, rule)), "{}", rule(6));
             assert!(is_shown(&by_class(2, rule)), "{}", rule(2));
+        }
+        // (A name may end in a blank that is none for CSS.)
+        for end in ["", ", .none"] {
+            let rule = |to| format!(".c{to}\u{2003}{end}{{mask:url(#a{to})}}");
+            let bomb = by_class(6, &rule).replace("\"/>", "\u{2003}\"/>");
+            assert!(!is_shown(&bomb), "{}", rule(6));
         }
         // Whom these are for is not looked at.
         for rule in [
@@ -1746,6 +2449,25 @@ mod tests {
         ] {
             assert!(is_shown(body), "{body}");
         }
+    }
+
+    /// Each element has the attributes that a `<!ATTLIST>` gives to those of its name.
+    #[test]
+    fn attributes_that_each_element_is_given_are_not_read_without_end() {
+        let given = |declared: usize, value: &str, elements: usize| {
+            let lists: String = (0..declared)
+                .map(|i| format!("<!ATTLIST g a{i} CDATA \"{value}\">"))
+                .collect();
+            let groups = "<g/>".repeat(elements);
+            is_drawn_in_time(&url(&format!(
+                "<!DOCTYPE svg [{lists}]><svg>{groups}</svg>"
+            )))
+        };
+        assert!(given(3, "żółw", 9_000));
+        let began = std::time::Instant::now();
+        assert!(!given(9_000, "x", 9_000));
+        assert!(!given(1, &"x".repeat(200_000), 9_000));
+        assert!(began.elapsed().as_secs() < 5, "{:?}", began.elapsed());
     }
 
     /// The count is no work without end itself, nor does it take memory without end.
