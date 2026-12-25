@@ -47,7 +47,7 @@ A canvas is a `.canvas` file in the open **JSON Canvas** format — the same one
 - **Advanced Canvas portals** from Obsidian (`portal`, `interdimensionalEdges`) render as read-only miniature previews of the target canvas with click-through to open it, guard against missing or cyclic targets, and round-trip all plugin fields losslessly on save.
 
 ## Saving, sync and export
-- A canvas saves itself a moment after each change. When another device or Obsidian changes it while you have it open, both versions are merged card by card.
+- A canvas saves itself a moment after each change. When another device or Obsidian changes it while you have it open, both versions are merged card by card. If its file is damaged or only partly synced, it is left as it is: Brulion says so, keeps your changes, and saves them once the file can be read again.
 - When the same canvas changed on two devices, the sync merges it card by card (a card moved on one and edited on the other keeps both changes). When that's not possible, the **Sync center** shows both versions as pictures and the **Merge canvases** button.
 - **More** → **Export as PNG picture** or **Export as SVG picture** saves a picture of the whole canvas next to it. An HTML export of the notebook shows canvases as pictures.
 

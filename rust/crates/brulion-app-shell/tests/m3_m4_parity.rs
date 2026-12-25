@@ -15,12 +15,12 @@ use std::sync::Arc;
 
 use brulion_app_shell::{
     AppShell, AttachmentKind, AttachmentsListResult, CanvasDocument, CanvasEdge, CanvasNode,
-    ConflictsListResult, ConflictsResolveResult, DestinationKind, EditorStateResult,
-    FlashcardReviewResult, FlashcardsDueResult, HabitsSummaryResult, HabitsToggleResult,
-    LockLockResult, LockStatus, LockUnlockResult, NavigateTarget, NotificationKind,
-    NotificationsListResult, NotificationsMarkAllReadResult, PageDetail, PlatformKind, RPC_METHODS,
-    ReplaceApplyResult, ReplacePreviewResult, SearchQueryResult, ShellConfig, ShellEvent,
-    SyncStateKind, SyncStatus, UiLanguage, VaultChangeReason,
+    CanvasSaveResult, ConflictsListResult, ConflictsResolveResult, DestinationKind,
+    EditorStateResult, FlashcardReviewResult, FlashcardsDueResult, HabitsSummaryResult,
+    HabitsToggleResult, LockLockResult, LockStatus, LockUnlockResult, NavigateTarget,
+    NotificationKind, NotificationsListResult, NotificationsMarkAllReadResult, PageDetail,
+    PlatformKind, RPC_METHODS, ReplaceApplyResult, ReplacePreviewResult, SearchQueryResult,
+    ShellConfig, ShellEvent, SyncStateKind, SyncStatus, UiLanguage, VaultChangeReason,
 };
 use brulion_host::testing::FixedClock;
 use brulion_vault::MemFs;
@@ -468,7 +468,7 @@ fn canvas_save_and_read_round_trip_real_json_canvas_file_in_vault_fs() {
     };
 
     let _ = shell.drain_events();
-    let saved: CanvasDocument = serde_json::from_value(
+    let CanvasSaveResult { canvas: saved, .. } = serde_json::from_value(
         shell
             .handle_rpc("canvas.save", json!({ "canvas": doc }))
             .unwrap(),
