@@ -1618,7 +1618,7 @@ export interface EditorStateResult {
   /**
    * After a `pasteMarkdown` and after a command that makes a block (`appendBlock`,
    * `insertBlockAfter`, `insertBlockBefore`): the block and caret (UTF-16 code units of its
-   * text) to edit next.
+   * text) to edit next. After a `splitBlock` only when it put a line break into the block's code.
    */
   focus?: EditorFocus;
   /**

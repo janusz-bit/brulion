@@ -1679,7 +1679,7 @@ pub struct EditorStateResult {
     pub draft_kept_as: Option<String>,
     /// After a `pasteMarkdown` and after a command that makes a block (`appendBlock`,
     /// `insertBlockAfter`, `insertBlockBefore`): the block and caret (UTF-16 code units of its
-    /// text) to edit next.
+    /// text) to edit next. After a `splitBlock` only when it put a line break into the block's code.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub focus: Option<EditorFocus>,
     /// The note is encrypted and locked, so `blocks` and `source` are empty. After an

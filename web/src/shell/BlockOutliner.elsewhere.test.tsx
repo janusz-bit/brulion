@@ -897,3 +897,18 @@ it('a composition whose field goes with the join before it is in the joined bloc
   await leave(shell);
   expect(await shell.note()).toEqual(['ala', '  ma1kota2YZ', 'psa']);
 });
+
+it('Enter in code is a line break in it, with what is typed right after', async () => {
+  const { shell } = await openOutliner(['x', 'dalej']);
+  openBlock(0);
+  press('Backspace');
+  type('```js');
+  press('Enter');
+  type('let ż;');
+  press('Enter');
+  type('b');
+  await shell.settle();
+  expect(shown()).toBe('```js\nlet ż;\nb|\n```');
+  await leave(shell);
+  expect(await shell.note()).toEqual(['```js\nlet ż;\nb\n```', 'dalej']);
+});

@@ -175,3 +175,25 @@ test('what another program writes under the typing is there, and so is what was 
   assert.equal(lines.filter((line) => line.includes('żółw')).length, 1);
   await app.assertNoJsErrors();
 });
+
+test('Enter in a block of code is a line break in it, however fast one types', async () => {
+  const app = await session.app();
+  await openNote(app, 'Kod', ['x', '', 'Dalszy akapit'], 'x');
+  await app.key('Backspace');
+  await app.type('```js');
+  await app.key('Return, l, e, t, Space, a, Return, l, e, t, Space, b');
+  await app.key('Escape');
+  const lines = ['```js', 'let a', 'let b', '```', '', 'Dalszy akapit'];
+  await fileBecomes(app, 'Kod', lines, 'each line of the code is there');
+  await app.assertNoJsErrors();
+});
+
+test('what is typed after Enter below a heading that repeats the title is in the new block', async () => {
+  const app = await session.app();
+  await openNote(app, 'Tytuł', ['# Tytuł', '', 'xyz', '', 'Dalszy akapit'], 'xyz');
+  await app.key('Return, d, a, l, e, j');
+  await app.key('Escape');
+  const lines = ['# Tytuł', '', 'xyz', '', 'dalej', '', 'Dalszy akapit'];
+  await fileBecomes(app, 'Tytuł', lines, 'the new paragraph has its text');
+  await app.assertNoJsErrors();
+});

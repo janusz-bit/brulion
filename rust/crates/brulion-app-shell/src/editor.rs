@@ -366,9 +366,23 @@ impl PageEditorSession {
                     let byte_offset = utf16_to_byte_offset(display_text, *offset);
                     prefix_len.saturating_add(byte_offset)
                 };
-                self.doc.split(idx, doc_cursor, is_collapsed);
+                let mut focus = None;
+                if let Some((body, caret)) =
+                    code_with_line_break(&self.doc.at(idx).body, doc_cursor)
+                {
+                    self.doc.set_body(idx, &body);
+                    let shown_from = body.len() - split_task_marker(&body).1.len();
+                    focus = Some(EditorFocus {
+                        block_id: format!("blk-{uid}"),
+                        offset: byte_to_utf16_offset(&body[shown_from..], caret - shown_from),
+                    });
+                } else {
+                    self.doc.split(idx, doc_cursor, is_collapsed);
+                }
                 let changed = self.record_delta(&before);
-                Ok(self.finish_outcome(changed))
+                let mut outcome = self.finish_outcome(changed);
+                outcome.focus = focus;
+                Ok(outcome)
             }
             EditorCommand::MergeWithPrevious { block_id } => {
                 let idx = self
@@ -596,7 +610,10 @@ impl PageEditorSession {
                             "deferred" => TaskStatus::Deferred,
                             _ => TaskStatus::Todo,
                         };
-                        if match_task_marker(&existing, 0).is_none() {
+                        // (The core makes a task of any other block itself, with a mark of its own.)
+                        if self.doc.at(idx).kind == BlockKind::ListItem
+                            && match_task_marker(&existing, 0).is_none()
+                        {
                             self.doc.set_body(idx, &format!("[ ] {existing}"));
                         }
                         self.doc.set_task_status(idx, target, today, 0);
@@ -1719,6 +1736,33 @@ fn inside_own_fence(body: &str, from: usize, to: usize) -> bool {
             || !missing_closing_fence(&body[to..]).is_empty())
 }
 
+/// `body` with a line break at `at`, when Enter there is one of code written in it, and the place
+/// after it: between its fence lines, or behind a lone opening line, which gets its closing one.
+/// `None`: Enter is what it is in any text.
+fn code_with_line_break(body: &str, at: usize) -> Option<(String, usize)> {
+    let at = snap_to_character(body, at.min(body.len()));
+    let (before, after) = body.split_at(at);
+    let closing = missing_closing_fence(before);
+    if closing.is_empty() {
+        return None;
+    }
+    if !body.contains('\n') {
+        // (In the middle of the line it is cut as a text.)
+        return after
+            .trim()
+            .is_empty()
+            .then(|| (format!("{before}\n\n{closing}"), at + 1));
+    }
+    let broken = format!("{before}\n{after}");
+    let is_closed = missing_closing_fence(body).is_empty();
+    let whole = if is_closed {
+        with_closed_fence(&broken)
+    } else {
+        broken
+    };
+    Some((whole, at + 1))
+}
+
 fn format_new_block_body(text: &str, is_task: bool) -> String {
     if is_task && match_task_marker(text, 0).is_none() {
         format!("[ ] {text}")
@@ -2804,6 +2848,106 @@ mod tests {
         );
         assert!(outcome.source.starts_with("3. gęś\n"), "{}", outcome.source);
         assert!(outcome.draft_kept_as.is_some());
+    }
+
+    /// The guide: "Enter … between these lines work as in a code block".
+    #[test]
+    fn enter_in_code_is_a_line_break_in_it() {
+        let today = Date::new(2026, 12, 25).expect("valid date");
+        for (note, text, at, source, caret) in [
+            // (`at`: the text before the caret.)
+            (
+                "```js\nlet ż;\n```\n\nDalej\n",
+                "```js\nlet ż;\n```",
+                "```js\nlet ż;",
+                "```js\nlet ż;\n\n```\n\nDalej\n",
+                "```js\nlet ż;\n",
+            ),
+            (
+                "```js\n🍎b\n```\n",
+                "```js\n🍎b\n```",
+                "```js\n🍎",
+                "```js\n🍎\nb\n```\n",
+                "```js\n🍎\n",
+            ),
+            (
+                "~~~\r\na\r\n~~~\r\n",
+                "~~~\na\n~~~",
+                "~~~",
+                "~~~\r\n\r\na\r\n~~~\r\n",
+                "~~~\n",
+            ),
+            ("```js\n", "```js", "```js", "```js\n\n```\n", "```js\n"),
+            (
+                "- punkt\n  ```\n  a\n  ```\n- dalej\n",
+                "punkt\n```\na\n```",
+                "punkt\n```\na",
+                "- punkt\n  ```\n  a\n  \n  ```\n- dalej\n",
+                "punkt\n```\na\n",
+            ),
+        ] {
+            let mut session = PageEditorSession::from_source(note);
+            let blocks = session.to_editor_blocks(None, today, UiLanguage::Pl);
+            assert_eq!(blocks[0].text.replace("\r\n", "\n"), text);
+            let split = EditorCommand::SplitBlock {
+                block_id: blocks[0].id.clone(),
+                offset: at.encode_utf16().count(),
+            };
+            let mode = NoteMode::Document;
+            let outcome = session.apply_command(&split, mode, today).unwrap();
+            assert_eq!(
+                outcome.source.replace("  \n", "\n"),
+                source.replace("  \n", "\n")
+            );
+            let focus = outcome.focus.expect("the caret after the break");
+            assert_eq!(focus.block_id, blocks[0].id);
+            assert_eq!(focus.offset, caret.encode_utf16().count(), "{note:?}");
+            let undone = run(&mut session, mode, &[EditorCommand::Undo]);
+            assert_eq!(undone.source, note, "one step of the undo");
+        }
+        // Behind the closing line, and in a text that only names a fence, it is no line break.
+        for (note, offset) in [("- a ``` b\n", 5), ("tekst\n", 3)] {
+            let mut session = PageEditorSession::from_source(note);
+            let blocks = session.to_editor_blocks(None, today, UiLanguage::Pl);
+            let split = EditorCommand::SplitBlock {
+                block_id: blocks[0].id.clone(),
+                offset,
+            };
+            let outcome = session.apply_command(&split, NoteMode::Document, today);
+            assert_eq!(outcome.unwrap().focus, None);
+            assert_eq!(
+                session.to_editor_blocks(None, today, UiLanguage::Pl).len(),
+                2
+            );
+        }
+    }
+
+    #[test]
+    fn a_status_set_on_a_paragraph_is_one_mark() {
+        for (note, status, expected) in [
+            ("x\n\nB\n", "todo", "- [ ] x\n\nB\n"),
+            ("x\n\nB\n", "done", "- [x] x ✅ 2026-12-25\n\nB\n"),
+            ("- x\n- B\n", "todo", "- [ ] x\n- B\n"),
+            ("- [ ] x\n- B\n", "doing", "- [/] x\n- B\n"),
+        ] {
+            let mut session = PageEditorSession::from_source(note);
+            let set = EditorCommand::SetTaskStatus {
+                block_id: id_of(&session, "x"),
+                status: status.to_owned(),
+            };
+            let today = Date::new(2026, 12, 25).expect("valid date");
+            let outcome = session.apply_command(&set, NoteMode::Document, today);
+            assert_eq!(outcome.unwrap().source, expected, "{note:?} {status}");
+        }
+        // Code is no task, and takes in nothing of the note after it.
+        let note = "```\nkod\n```\n\nB\n";
+        let mut session = PageEditorSession::from_source(note);
+        let set = EditorCommand::SetTaskStatus {
+            block_id: id_of(&session, "```\nkod\n```"),
+            status: "todo".to_owned(),
+        };
+        let outcome = run(&mut session, NoteMode::Document, &[set]);
+        assert_eq!(outcome.source, note);
     }
 
     /// Nothing is joined to a table or a block of code, nor one of these to a text.

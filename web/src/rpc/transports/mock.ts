@@ -5730,6 +5730,16 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
                 const clamped = Math.max(0, Math.min(current.text.length, cmd.offset));
                 const before = current.text.slice(0, clamped);
                 const after = current.text.slice(clamped);
+                // (Mock only: code is what follows an odd number of fence lines.)
+                const isLone = !current.text.includes('\n');
+                const isOpen = (before.match(/^```/gm) ?? []).length % 2 === 1;
+                if (isOpen && (!isLone || after.trim() === '')) {
+                  const text = isLone ? `${before}\n\n\`\`\`` : `${before}\n${after}`;
+                  blocks[idx] = { ...current, text };
+                  pasteFocus = { blockId: current.id, offset: clamped + 1 };
+                  mutated = true;
+                  break;
+                }
                 // (As the shell: at the start of a text the new block is an empty one above it.)
                 const isAtStart = clamped === 0 && after !== '';
                 if (!isAtStart) blocks[idx] = { ...current, text: before };

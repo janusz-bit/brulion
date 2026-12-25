@@ -28,6 +28,7 @@ import {
   RpcCallError,
   type BlockChange,
   type EditorBlock,
+  type EditorFocus,
   type EditorBlockRefDto,
   type EditorCommand,
   type EditorHeadingRefDto,
@@ -2066,6 +2067,7 @@ export function BlockOutliner({
       }
       setJustMovedIds(new Set([targetBlock.id]));
       window.setTimeout(() => {
+        if (!isMountedRef.current) return;
         setJustMovedIds((prev) => {
           if (!prev.has(targetBlock.id)) return prev;
           const next = new Set(prev);
@@ -2260,7 +2262,7 @@ export function BlockOutliner({
     /** `after` is given what the command changed, and the blocks as they were known before it. */
     const send = (
       command: EditorCommand,
-      after: (changes: BlockChange[], before: EditorBlock[]) => AfterStep,
+      after: (changes: BlockChange[], before: EditorBlock[], focus?: EditorFocus) => AfterStep,
     ) => {
       let isAnswered = false;
       const before = texts.page.blocks;
@@ -2271,7 +2273,7 @@ export function BlockOutliner({
         isAnswered = true;
         if (res?.locked) return step.land('gone');
         if (!res) return step.land('stays');
-        const next = after(res.changes ?? [], before);
+        const next = after(res.changes ?? [], before, res.focus);
         if (step.isAway() && typeof next === 'object') noteJoined(texts, before, here, next.blockId);
         return step.land(next);
       };
@@ -2326,7 +2328,10 @@ export function BlockOutliner({
         if (reads === null) return true;
         // (Counted as the shell counts it: in the text the block reads, not in the one typed.)
         const offset = placeInReading(text, begun.start, reads);
-        await send({ type: 'splitBlock', blockId, offset }, (changes) => {
+        await send({ type: 'splitBlock', blockId, offset }, (changes, _before, focus) => {
+          // In code Enter is a line break, and the caret goes behind it.
+          const code = focus && texts.page.blocks.find((b) => b.id === focus.blockId);
+          if (code) return spotIn(code, focus.offset);
           const created = changes.find((c) => c.from === undefined);
           if (created?.to === undefined) return inBlock();
           // At the start of a text the new block is an empty one above, and the caret stays before it.

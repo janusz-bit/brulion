@@ -2285,9 +2285,12 @@ export function BlockItem({
       const prevChar = draft[start - 1] ?? '';
       // `12"` (inches) or `don"t`: a quote right after a letter or digit closes nothing.
       const quoteAfterWord = event.key === '"' && start === end && /[\p{L}\p{N}]/u.test(prevChar);
+      // The third one in a row makes a fence line, which has no closing one behind it.
+      const isFence = event.key === '`' && start === end && draft.slice(0, start).endsWith('``');
       if (
         !isInsideInlineCodeOrMath(draft, start) &&
         !quoteAfterWord &&
+        !isFence &&
         (start < end || !/[A-Za-z0-9]/.test(nextChar))
       ) {
         event.preventDefault();
