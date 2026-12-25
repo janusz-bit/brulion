@@ -2290,6 +2290,10 @@ fn handle_client_events<R: Runtime>(
                     timestamp_ms: current_utc_ms(),
                 };
                 emit_and_buffer_event(&ctx.app, &ctx.snapshot, event);
+                // (The turn is over, as after any failure: the next message is taken, by an agent
+                // that may be signed in by then.)
+                client.cancel(&ctx.session_id);
+                tracker.reset();
             }
             ClientEvent::SessionChanged { key } => {
                 let dto = session_info_to_dto(&client.session(&key));
@@ -2923,7 +2927,7 @@ fn ask_for_turn<R: Runtime>(
             }
             Ok(_) if is_there => return Some(LostTurn::Unheard),
             // (Started again, it has forgotten what it did.)
-            Ok(_) if why == End::Gone && link.is_doubtful() => return Some(LostTurn::Unknown),
+            Ok(_) if why == End::Gone && link.may_have_arrived() => return Some(LostTurn::Unknown),
             Ok(_) => return None,
             Err(()) => {
                 let since = *failing_since.get_or_insert_with(Instant::now);
@@ -3569,6 +3573,8 @@ struct AcpShareHostState {
     child: Option<Child>,
     /// The notebook it serves, whose `config.json` has the offer, whichever is open since.
     vault_root: Option<String>,
+    /// The app quits: nothing is shared any more, also by a start that is under way.
+    is_over: bool,
     /// The running share host's stderr, drained from its start.
     child_stderr: Option<ShareHostStderr>,
     share_grant_token: Option<String>,
@@ -3589,6 +3595,7 @@ impl Default for AcpShareHostState {
             trust_tailnet: true,
             child: None,
             vault_root: None,
+            is_over: false,
             child_stderr: None,
             share_grant_token: None,
             own_token: None,
@@ -3861,6 +3868,7 @@ impl AcpAgentsRuntime {
     /// (The offer stays in the notebook: this computer is still paired.)
     pub(crate) fn end_sharing_on_exit(&self) {
         let mut host = self.share_host.lock().unwrap_or_else(|e| e.into_inner());
+        host.is_over = true;
         host.end_child();
         host.running = false;
         let _ = fs::remove_file(self.share_agents_path());
@@ -3881,6 +3889,10 @@ impl AcpAgentsRuntime {
         let bytes = serde_json::to_vec_pretty(&agents)
             .map_err(|e| format!("Cannot serialize the shared agents: {e}"))?;
         let path = self.share_agents_path();
+        let host = self.share_host.lock().unwrap_or_else(|e| e.into_inner());
+        if host.is_over {
+            return Err("Brulion is closing".to_owned());
+        }
         let changed = anew || fs::read(&path).map_or(true, |old| old != bytes);
         if changed {
             write_private_file_atomic(&path, &bytes)?;
@@ -7902,12 +7914,12 @@ pub async fn acp_share_start<R: Runtime>(
         };
 
         let prev_status = {
-            let running_now = runtime
-                .share_host
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .running;
-            if running_now {
+            // (Of one that ended by itself the offer is still in its notebook.)
+            let is_offered = {
+                let host = runtime.share_host.lock().unwrap_or_else(|e| e.into_inner());
+                host.running || host.vault_root.is_some()
+            };
+            if is_offered {
                 Some(build_share_status(&app_for_work))
             } else {
                 None
@@ -7942,6 +7954,8 @@ pub async fn acp_share_start<R: Runtime>(
                 use_tailscale: host.use_tailscale,
                 trust_tailnet: host.trust_tailnet,
             };
+            let agents_error = agents_error
+                .or_else(|| host.is_over.then(|| "Brulion is closing".to_owned()));
             host.error = None;
             host.running = false;
             host.own_token = None;
@@ -10657,6 +10671,13 @@ mod tests {
         tauri::async_runtime::block_on(acp_share_stop(app.handle().clone())).expect("stop");
         assert!(!file.exists());
         assert!(!is_offered("trzeci") && !is_offered("pierwszy"));
+        assert_eq!(fs::read(&other_config).unwrap(), others);
+
+        // The app quits while sharing is being turned on: nothing is written after that.
+        runtime.end_sharing_on_exit();
+        let start = acp_share_start(app.handle().clone(), None, Some(false), Some(false));
+        let status = tauri::async_runtime::block_on(start).expect("start");
+        assert!(!status.running && !file.exists());
         assert_eq!(fs::read(&other_config).unwrap(), others);
     }
 

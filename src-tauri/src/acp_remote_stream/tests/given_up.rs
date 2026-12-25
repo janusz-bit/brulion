@@ -158,6 +158,41 @@ fn a_deleted_thread_is_owed_nothing() {
     assert_eq!(threads["threads"], json!([]));
 }
 
+/// A copy of the notebook has the same thread: it does not wait for what the first one is owed.
+#[test]
+fn a_copy_of_the_notebook_is_owed_nothing_of_the_other() {
+    let computer = Computer::start();
+    let phone = Phone::paired_with(&computer, 700);
+    phone.open_notebook("notatnik");
+    let thread = with_an_answer(&phone);
+    let texts = ["pierwsza", "Odpowiedź: pierwsza", "w drodze"];
+    let folder = |name: &str| phone.dir.path().join(name).join(".brulion/chats");
+    std::fs::create_dir_all(folder("kopia")).unwrap();
+    for file in std::fs::read_dir(folder("notatnik")).unwrap() {
+        let file = file.unwrap();
+        std::fs::copy(file.path(), folder("kopia").join(file.file_name())).unwrap();
+    }
+    computer.set_away(true);
+    let sent = phone.write(Some(&thread), "w drodze", "").unwrap();
+    phone.wait_for_thread(&thread, &texts);
+    phone.open_notebook("kopia");
+    assert!(!phone.asks_back(&sent, &UNREACHED), "its thread holds it");
+    computer.set_away(false);
+    let sent = phone.write(Some(&thread), "w kopii", "").unwrap();
+    phone.assert_taken(&sent);
+    phone.wait_for_thread(
+        &thread,
+        &[
+            "pierwsza",
+            "Odpowiedź: pierwsza",
+            "w kopii",
+            "Odpowiedź: w kopii",
+        ],
+    );
+    phone.open_notebook("notatnik");
+    phone.waits_for_reason(&thread, &texts, &UNREACHED);
+}
+
 /// A turn failed and the line is held. Asking which agents there are (each opening of the Agents view
 /// does) takes nothing from the session: its line goes on, and it can be stopped.
 #[test]
@@ -220,6 +255,69 @@ fn a_message_stopped_while_its_confirmation_is_slow_stays() {
     until("the agent was told to stop", || {
         computer.heard("session/cancel").len() == 1
     });
+}
+
+/// The computer took the message and lost its power, while its word of it was on the way: it does not
+/// remember the message, and gets it once.
+#[test]
+fn a_send_that_hangs_while_the_computer_starts_again_is_not_sent_twice() {
+    let computer = Computer::start();
+    let phone = Phone::paired_with(&computer, PATIENCE.as_millis() as u64);
+    let thread = with_an_answer(&phone);
+    let knobs = &computer.knobs;
+    for knob in [
+        &knobs.hold_send_answers,
+        &knobs.deaf_to_polls,
+        &knobs.leak_sends,
+    ] {
+        knob.store(true, Ordering::SeqCst);
+    }
+    let sent = phone.write(Some(&thread), "zrób raz", "").unwrap();
+    until("the agent has it", || computer.prompts().len() == 2);
+    computer.restart();
+    knobs.hold_send_answers.store(false, Ordering::SeqCst);
+    knobs.deaf_to_polls.store(false, Ordering::SeqCst);
+    phone.assert_taken(&sent);
+    let texts = ["pierwsza", "Odpowiedź: pierwsza", "zrób raz"];
+    phone.waits_for_reason(&thread, &texts, &LinkFailure::Doubtful);
+    assert_eq!(computer.prompts(), ["pierwsza", "zrób raz"]);
+}
+
+/// The session is given up while a message may be on its way: that one stays, with the doubt; what
+/// waited behind it goes back, or stays with a reason of its own.
+#[test]
+fn only_the_message_on_its_way_is_in_doubt_when_its_session_ends() {
+    let computer = Computer::start();
+    let phone = Phone::paired_with(&computer, 1000);
+    let thread = with_an_answer(&phone);
+    let knobs = &computer.knobs;
+    knobs.hold_send_answers.store(true, Ordering::SeqCst);
+    knobs.deaf_to_polls.store(true, Ordering::SeqCst);
+    let sent = phone.write(Some(&thread), "w drodze", "").unwrap();
+    until("the agent has it", || computer.prompts().len() == 2);
+    let waiting = phone.write(Some(&thread), "w kolejce", "queue").unwrap();
+    phone
+        .runtime()
+        .session_send_with_mode(
+            sent.session_id.as_ref().unwrap(),
+            "z terminala".to_owned(),
+            "queue",
+        )
+        .unwrap();
+    phone.assert_taken(&sent);
+    phone.assert_given_back(&waiting, &LinkFailure::connection_lost());
+    until("the thread says both reasons", || {
+        phone.thread(&thread).len() == 6
+    });
+    let texts = phone.thread(&thread);
+    assert_eq!(texts[2..4], ["w drodze", "z terminala"]);
+    for (text, why) in [
+        (&texts[4], LinkFailure::Doubtful),
+        (&texts[5], LinkFailure::connection_lost()),
+    ] {
+        let is_told = |why: &String| text.ends_with(&format!(": {why}"));
+        assert!(in_every_language(&why).iter().any(is_told), "{text}");
+    }
 }
 
 /// The agent there ended while the phone was away: the next message starts it again.

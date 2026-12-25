@@ -1088,7 +1088,7 @@ fn mirror_acp_session<R: Runtime>(app: &AppHandle<R>, session_id: &str) -> AcpMi
         };
         // (What the thread is owed was said before this.)
         write_owed(app, &links);
-        if links.owes(&link.thread_id) {
+        if links.owes(&link) {
             return AcpMirror::Pending;
         }
         if needs_acp_sid_sync
@@ -1222,9 +1222,11 @@ fn mirror_or_owe<R: Runtime>(app: &AppHandle<R>, session_id: &str) {
 }
 
 impl AcpThreadLinks {
-    fn owes(&self, thread_id: &str) -> bool {
+    /// (A copy of a notebook has threads of the same ids.)
+    fn owes(&self, link: &AcpThreadLink) -> bool {
         let owed = self.owed.lock().unwrap_or_else(|e| e.into_inner());
-        owed.iter().any(|turn| turn.thread_id == thread_id)
+        owed.iter()
+            .any(|turn| turn.thread_id == link.thread_id && turn.vault == link.vault)
     }
 }
 
@@ -1425,7 +1427,7 @@ pub(crate) fn tell_why_unsent<R: Runtime>(app: &AppHandle<R>, offer: &Offer) {
     let params = json!({ "threadId": link.thread_id, "assistantMessage": reason });
     if mirrored != AcpMirror::Pending
         && link.vault == read_active_vault_path_from_backend(app)
-        && !links.owes(&link.thread_id)
+        && !links.owes(&link)
         && let Some(threads) = read_saved_threads(app)
     {
         let Some(thread) = threads.iter().find(|t| t.id == link.thread_id) else {
@@ -1448,7 +1450,8 @@ pub(crate) fn tell_why_unsent<R: Runtime>(app: &AppHandle<R>, offer: &Offer) {
     owe_the_rest(app, &links, &offer.session_id);
     {
         let mut owed = links.owed.lock().unwrap_or_else(|e| e.into_inner());
-        let last = owed.iter().rev().find(|t| t.thread_id == link.thread_id);
+        let is_its = |t: &&OwedTurn| t.thread_id == link.thread_id && t.vault == link.vault;
+        let last = owed.iter().rev().find(is_its);
         if last.is_none_or(|turn| turn.params != params) {
             owed.push(OwedTurn {
                 vault: link.vault,
@@ -3773,6 +3776,8 @@ fn send_chat<R: Runtime>(app: &AppHandle<R>, params: &Value) -> Result<Value, (S
         let eff_mode = if mode == "now" { "" } else { mode };
         // (Kept only now: a message that is refused leaves no picture behind.)
         let (text, pictures) = message_with_pictures(&text, keep_chat_pictures(app, pictures)?);
+        // (The next turn wipes the reason why the one before failed.)
+        mirror_or_owe(app, &sid);
         reset_acp_link_failure(app, &sid);
         if wake
             && let Some(tid) = linked_thread_id(app, &sid)
@@ -7494,6 +7499,7 @@ fn acp_thread_send_blocking<R: Runtime>(
                         Some(effective_notes_access),
                     );
                 } else {
+                    mirror_or_owe(app, &session.session_id);
                     reset_acp_link_failure(app, &session.session_id);
                 }
                 if let Some(parent_to_wake) = wake_parent {
@@ -15424,6 +15430,9 @@ for line in sys.stdin:
     if method == "initialize":
         send({"id": req_id, "result": {"protocolVersion": 1,
             "agentInfo": {"name": "Pół", "version": "1.0"}, "agentCapabilities": {}}})
+    elif method == "session/new" and os.path.exists(os.path.join(folder, "signed-out")):
+        time.sleep(4.5)
+        send({"id": req_id, "error": {"code": -32000, "message": "Authentication required"}})
     elif method == "session/new":
         send({"id": req_id, "result": {"sessionId": "pol-1"}})
     elif method == "session/cancel":
@@ -15725,6 +15734,59 @@ for line in sys.stdin:
             "Połowa",
             "Czekam — jaźń",
             "Błąd dostawcy AI: ACP agent closed its standard output",
+        ]);
+    }
+
+    /// An agent that starts slowly and then asks for a sign-in: once the user has signed in, it is
+    /// written to again in the same thread.
+    #[test]
+    fn an_agent_that_wanted_a_sign_in_takes_the_next_message() {
+        let stage = HalfAnswerStage::new();
+        stage.tell_agent("signed-out");
+        let started = host_chat_start(
+            &stage.handle,
+            &json!({ "text": "Dzień dobry", "partner": "acp:drugi", "project": "Sklep" }),
+        )
+        .expect("host_chat_start");
+        let session_id = started["sessionId"].as_str().unwrap().to_owned();
+        wait_for("the wish for a sign-in", || {
+            let session = stage.acp().session_live_by_id(&session_id)?;
+            (session.status == "error").then_some(())
+        });
+        std::fs::remove_file(stage.dir.path().join("signed-out")).unwrap();
+        host_chat_send(
+            &stage.handle,
+            &json!({ "path": started["path"], "text": "Już — żółw" }),
+        )
+        .expect("the next message is taken");
+        wait_for("its answer", || {
+            let session = stage.acp().session_live_by_id(&session_id)?;
+            (session.messages.last()?.text == "Odpowiedź: Już — żółw").then_some(())
+        });
+    }
+
+    #[test]
+    fn a_message_after_a_turn_that_failed_unseen_keeps_the_reason() {
+        let stage = HalfAnswerStage::new();
+        let path = saved_thread_path(&stage.thread_id);
+        stage.open("inny");
+        stage.tell_agent("fail");
+        wait_for("the turn's end", || {
+            let session = stage.acp().session_live_by_id(&stage.session_id)?;
+            (session.status == "error").then_some(())
+        });
+        host_chat_send(&stage.handle, &json!({ "path": path, "text": "Dalej" })).unwrap();
+        wait_for("its answer", || {
+            let session = stage.acp().session_live_by_id(&stage.session_id)?;
+            (session.messages.last()?.text == "Odpowiedź: Dalej").then_some(())
+        });
+        stage.open("notatnik");
+        stage.thread_becomes(&[
+            "DŁUGO żółw",
+            "Połowa",
+            "Błąd dostawcy AI: Limit",
+            "Dalej",
+            "Odpowiedź: Dalej",
         ]);
     }
 

@@ -62,6 +62,8 @@ struct Knobs {
     heard: Mutex<Vec<Value>>,
     /// The answers to `streams/<id>/send` are held back for so long.
     hold_send_answers: AtomicBool,
+    /// It loses its power: a restart tells those who wait for such an answer nothing.
+    leak_sends: AtomicBool,
     /// The program of the last stream's agent ends.
     agent_exits: AtomicBool,
     /// The streams that were opened, and how many the computer has now.
@@ -306,6 +308,11 @@ fn serve(folder: &Path, port: u16, listener: &mut Option<TcpListener>, knobs: &A
             }
         }
         thread::sleep(Duration::from_millis(2));
+    }
+    if knobs.leak_sends.load(Ordering::SeqCst) {
+        for (stream, _) in connections.into_values().filter(|(_, is_send)| *is_send) {
+            std::mem::forget(stream);
+        }
     }
     *listener = None;
 }

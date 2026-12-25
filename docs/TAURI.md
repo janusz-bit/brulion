@@ -599,7 +599,8 @@ would be in plain text. Whoever ends that memory asks first (`unsavedDrafts`):
   thread shows it, the line moves to the thread's field (`moveOutgoingLine`), and what is written next
   waits behind it. What cannot be sent comes back there with the reason in a toast; so does a message
   that waited for the agent's turn, and a task handed on in the dialog, into the field of the thread made
-  for it (`giveBackPrompt`). A message written in the chat pane comes back to the pane.
+  for it (`giveBackPrompt`). A message written in the chat pane comes back to the pane while that
+  conversation is shown there, else into the field of its thread.
 * **A new task** (the Tasks view's quick add field) keeps its text, with its day and reminder, until
   it is added; it is added once, however often Enter is pressed. With nothing typed, a day or a
   reminder chosen goes with the view.

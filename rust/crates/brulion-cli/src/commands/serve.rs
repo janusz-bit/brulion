@@ -1091,6 +1091,28 @@ fn build_tailnet_pair_trust(
     (checker, allowed)
 }
 
+/// Watches the standard input for its end. Answers the flag that is set then, and one to set once
+/// the server looks at the first: until that the process ends by itself, nothing being served yet.
+fn watch_for_eof() -> (Arc<AtomicBool>, Arc<AtomicBool>) {
+    let stop = Arc::new(AtomicBool::new(false));
+    let is_serving = Arc::new(AtomicBool::new(false));
+    let flags = (Arc::clone(&stop), Arc::clone(&is_serving));
+    thread::spawn(move || {
+        let mut stdin = std::io::stdin();
+        let mut sink = [0u8; 256];
+        while let Ok(n) = stdin.read(&mut sink) {
+            if n == 0 {
+                break;
+            }
+        }
+        stop.store(true, Ordering::SeqCst);
+        if !is_serving.load(Ordering::SeqCst) {
+            std::process::exit(0);
+        }
+    });
+    flags
+}
+
 /// Starts `brulion-cli acp serve`: validates options and agents, opens the notebook, binds TCP,
 /// starts [`AcpHost`], prints the startup JSON line, and runs the non-blocking HTTP loop until
 /// stopped.
@@ -1101,6 +1123,9 @@ pub(crate) fn serve_acp_host(
     streams: &mut Streams<'_>,
 ) -> i32 {
     ctx.serving = true;
+    // (From the start: reading a large notebook takes a while, and whoever started it may be gone.)
+    let eof_stop =
+        (ctx.stop_signal().is_none() && args.value("stopOnEof").to_bool()).then(watch_for_eof);
     let mut options = AcpHostOptions {
         app_version: env!("CARGO_PKG_VERSION").to_owned(),
         ..AcpHostOptions::default()
@@ -1651,22 +1676,10 @@ pub(crate) fn serve_acp_host(
 
     let stop = match ctx.stop_signal() {
         Some(flag) => Some(flag),
-        None if args.value("stopOnEof").to_bool() => {
-            let eof_stop = Arc::new(AtomicBool::new(false));
-            let watcher = Arc::clone(&eof_stop);
-            thread::spawn(move || {
-                let mut stdin = std::io::stdin();
-                let mut sink = [0u8; 256];
-                while let Ok(n) = stdin.read(&mut sink) {
-                    if n == 0 {
-                        break;
-                    }
-                }
-                watcher.store(true, Ordering::Relaxed);
-            });
-            Some(eof_stop)
-        }
-        None => None,
+        None => eof_stop.map(|(stop, is_serving)| {
+            is_serving.store(true, Ordering::SeqCst);
+            stop
+        }),
     };
 
     run_acp_tcp_loop(

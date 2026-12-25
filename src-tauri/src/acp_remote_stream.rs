@@ -439,18 +439,13 @@ impl RemoteLink {
         self.stream.taken() > line
     }
 
-    /// The computer may have the message without having said so.
-    pub(crate) fn is_doubtful(&self) -> bool {
-        self.prompt_line()
-            .is_some_and(|line| self.is_line_doubtful(line))
-    }
-
-    /// As [`Self::is_doubtful`], for this line.
+    /// What was said of this line, if anything, got lost.
     fn is_line_doubtful(&self, line: i64) -> bool {
         line < self.doubtful_before.get() && !self.has_taken(line)
     }
 
-    /// As [`Self::is_doubtful`], or the message is on its way in this moment.
+    /// The computer may have the message without having said so: its word of it was lost, or the
+    /// message is on its way in this moment.
     pub(crate) fn may_have_arrived(&self) -> bool {
         self.prompt_line()
             .is_some_and(|line| self.may_have_line(line))
