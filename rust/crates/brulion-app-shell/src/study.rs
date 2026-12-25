@@ -4718,6 +4718,7 @@ pub fn create_habit(
     let schedule_text = format_habit_schedule_md(&new_habit, language);
     let def = defined.iter().find(|def| def.key == key);
     let is_new_page = def.is_some_and(|def| def.new_to_view);
+    let is_held_back = def.is_some_and(|def| store.is_held_back(def));
     let follower = store.follower(&defined_id, &key);
     let habit_idx = store.habits.len();
     store.keep_days_of_name(name);
@@ -4745,10 +4746,8 @@ pub fn create_habit(
         // A deleted habit's: it stays hidden from this one until it says what was chosen here. A
         // page that is held back is nobody's, and nobody deleted it: it is not changed.
         (Some(def), None) => {
-            let was_deleted = store.deleted_ids.contains(&defined_id)
-                || store.deleted_ids.contains(&hidden_name(&key));
-            if !was_deleted {
-                store.hide_definitions(&key);
+            if is_held_back {
+                store.hold_back(&key);
             }
             if params.write_to_markdown {
                 let habit = &store.habits[habit_idx];
@@ -4758,8 +4757,10 @@ pub fn create_habit(
                         store.note_page(habit_idx, def);
                     }
                     change => {
-                        store.hide_definitions(&key);
-                        to_write = change.filter(|_| was_deleted).map(DefinitionWrite::InLine);
+                        if !is_held_back {
+                            store.hide_definitions(&key);
+                            to_write = change.map(DefinitionWrite::InLine);
+                        }
                     }
                 }
             }
@@ -4832,10 +4833,7 @@ fn name_of_definition_shown_as<'a>(
     {
         return typed;
     }
-    let others = names_older_versions_read(defined);
-    let is_shown = defined.iter().filter(|def| {
-        !is_held_back(&[], &others, def) || store.follower(&def.habit.id, &def.key).is_some()
-    });
+    let is_shown = defined.iter().filter(|def| !store.is_held_back(def));
     if is_shown.clone().any(|def| def.key == key) {
         return typed;
     }
@@ -5089,7 +5087,7 @@ pub fn update_habit(
         {
             habit.cleared_dates.insert(first);
         }
-        store.hide_held_back(&defined, &former);
+        store.hold_pages_back(&defined, &former);
         store.keep_followers(&defined, &followers);
         if HabitChecks::new(&store).owner(&former) != Some(habit_idx) {
             let former = format!("{FORMER_NAME_PREFIX}{}", fold_key(&former));
@@ -5269,7 +5267,7 @@ pub fn delete_habit(
             }
         }
         for habit in &gone {
-            store.hide_held_back(&defined, &habit.name);
+            store.hold_pages_back(&defined, &habit.name);
         }
         store.keep_followers(&defined, &followers);
         save_habits_store(fs, vault.root_path(), &store, language)?;
@@ -5908,9 +5906,10 @@ impl HabitsStoreFile {
     /// The habit that takes its schedule and start from the notes' definition of the name `key`,
     /// whose habit has the id `definition`: the one that was given it ([`Self::follow`]), else the
     /// first one with that id, also under another name, or with that name. No habit does while the
-    /// name is hidden, nor by itself when that id is a deleted habit's.
+    /// name is hidden or its page is held back, nor by itself when that id is a deleted habit's.
     fn follower(&self, definition: &str, key: &str) -> Option<usize> {
-        if self.deleted_ids.contains(&hidden_name(key)) {
+        let set_aside = [hidden_name(key), held_back_page(key)];
+        if set_aside.iter().any(|e| self.deleted_ids.contains(e)) {
             return None;
         }
         let mut habits = self.habits.iter();
@@ -5939,6 +5938,7 @@ impl HabitsStoreFile {
     /// on, also when that is the one of a deleted habit.
     fn follow(&mut self, idx: usize, definition: &str, key: &str) {
         self.deleted_ids.remove(&hidden_name(key));
+        self.deleted_ids.remove(&held_back_page(key));
         let given = format!(":{definition}");
         self.deleted_ids
             .retain(|entry| !(entry.starts_with(FOLLOWS_PREFIX) && entry.ends_with(&given)));
@@ -5961,22 +5961,45 @@ impl HabitsStoreFile {
         self.deleted_ids.insert(hidden_name(key));
     }
 
-    /// After the habit `former` was renamed or deleted: a page that was held back beside it
-    /// ([`is_held_back`]) brings no habit in its place, also where no other definition goes on
-    /// holding it back.
-    fn hide_held_back(&mut self, defined: &[NoteHabit], former: &str) {
+    /// Whether `def`, read with these habits, is a page that brings no habit because another one is
+    /// called so but for a tag or a link, or was when it was deleted or renamed. The view has never
+    /// shown it. (A page that is neither followed nor hidden is one [`merged_with_notes`] held back.)
+    fn is_held_back(&self, def: &NoteHabit) -> bool {
+        def.new_to_view
+            && (self.deleted_ids.contains(&held_back_page(&def.key))
+                || (self.follower(&def.habit.id, &def.key).is_none() && self.was_never_shown(def)))
+    }
+
+    /// Whether `def` is a page older versions did not read, whose habit was not deleted either.
+    fn was_never_shown(&self, def: &NoteHabit) -> bool {
+        def.new_to_view
+            && !self.deleted_ids.contains(&def.habit.id)
+            && !self.deleted_ids.contains(&hidden_name(&def.key))
+    }
+
+    /// The page of the name `key` stays held back whatever other habits there are.
+    fn hold_back(&mut self, key: &str) {
+        self.deleted_ids.insert(held_back_page(key));
+    }
+
+    /// After the habit `former` was renamed or deleted: a page that was held back beside it takes
+    /// no place of it.
+    fn hold_pages_back(&mut self, defined: &[NoteHabit], former: &str) {
         let name = habit_check_key(former);
-        if is_held_back_name(&self.habits, &names_older_versions_read(defined), &name) {
+        if self.has_check_name(&name) {
             return;
         }
         for def in defined {
-            if def.new_to_view
-                && habit_check_key(&def.key) == name
-                && self.follower(&def.habit.id, &def.key).is_none()
-            {
-                self.hide_definitions(&def.key);
+            if habit_check_key(&def.key) == name && self.is_held_back(def) {
+                self.hold_back(&def.key);
             }
         }
+    }
+
+    /// Whether a habit is called `name`, as checks have it.
+    fn has_check_name(&self, name: &str) -> bool {
+        let mut habits = self.habits.iter();
+        habits.any(|h| habit_check_key(&h.name) == name)
     }
 
     /// After a habit was renamed or deleted: each of `defined` is followed by the habit that did so
@@ -6008,6 +6031,8 @@ impl HabitsStoreFile {
                 self.note_page(next, def);
                 self.habits[next].schedule_edited = false;
                 remember_schedule(&mut self.deleted_ids, &self.habits[next]);
+            } else if before.is_none() && self.was_never_shown(def) {
+                self.hold_back(&def.key);
             } else {
                 self.hide_definitions(&def.key);
             }
@@ -6037,6 +6062,13 @@ fn follows_entry(habit_id: &str, definition: &str) -> String {
 /// a page's frontmatter. Brulion 0.54.0 and older did not read one, and carry the entry along.
 fn page_entry(habit_id: &str) -> String {
     format!("page:{habit_id}")
+}
+
+/// The entry of [`HabitsStoreFile::deleted_ids`] that says that the page of the name `key` is held
+/// back ([`HabitsStoreFile::is_held_back`]). Not [`hidden_name`]: no habit was deleted here, so the
+/// page is not to be changed for a new one. Older versions, which read no such page, carry it along.
+fn held_back_page(key: &str) -> String {
+    format!("held:{key}")
 }
 
 /// Whether two habits have the same schedule and the same `start::`.
@@ -6496,26 +6528,19 @@ fn load_merged_habits(
     Ok(merged_with_notes(store, vault, index, None))
 }
 
-/// Whether the page `page`, whose frontmatter older versions did not read, brings no habit: one of
-/// `habits`, or one another definition gives (`others`: the names of those older versions read, as
-/// checks have them), is called so but for a tag or a link. That one was there first.
-fn is_held_back(
-    habits: &[Stored<StoredHabit>],
-    others: &HashSet<String>,
-    page: &NoteHabit,
-) -> bool {
-    page.new_to_view && is_held_back_name(habits, others, &habit_check_key(&page.key))
-}
-
-/// Whether one of `habits` or of `others` is called `name`, as checks have it.
-fn is_held_back_name(habits: &[Stored<StoredHabit>], others: &HashSet<String>, name: &str) -> bool {
-    others.contains(name) || habits.iter().any(|h| habit_check_key(&h.name) == name)
-}
-
-/// The names, as checks have them, of the definitions of `defined` that Brulion 0.54.0 and older read.
-fn names_older_versions_read(defined: &[NoteHabit]) -> HashSet<String> {
-    let read = defined.iter().filter(|def| !def.new_to_view);
-    read.map(|def| habit_check_key(&def.key)).collect()
+/// The names, as checks have them, of the habits there are without the pages whose frontmatter older
+/// versions did not read: those of `store`, and those a definition of `defined` is about to bring.
+fn names_beside_pages(store: &HabitsStoreFile, defined: &[NoteHabit]) -> HashSet<String> {
+    let new = defined.iter().filter(|def| {
+        !def.new_to_view
+            && def.is_proper
+            && !store.deleted_ids.contains(&def.habit.id)
+            && !store.deleted_ids.contains(&hidden_name(&def.key))
+            && store.follower(&def.habit.id, &def.key).is_none()
+    });
+    let new = new.map(|def| habit_check_key(&def.key));
+    let stored = store.habits.iter().map(|h| habit_check_key(&h.name));
+    stored.chain(new).collect()
 }
 
 /// The name each habit of `store` is shown with: that of its definition's block without tags, as
@@ -6606,7 +6631,7 @@ fn merged_with_notes(
     let mut passed_over = Vec::new();
     let initial_len = store.habits.len();
     let mut matched = vec![false; initial_len];
-    let others = names_older_versions_read(&defined);
+    let beside_pages = names_beside_pages(&store, &defined);
 
     for def in &mut defined {
         // A habit that was there before the view read a page's frontmatter goes on with the
@@ -6626,6 +6651,18 @@ fn merged_with_notes(
                 passed_over.push(std::mem::replace(def, *before));
             }
         }
+        // A page called like another habit but for a tag or a link brings no second one. That it
+        // overrules a block of its very name is then void as well. (One that was deleted stays the
+        // definition to change when it is added again.)
+        if store.was_never_shown(def)
+            && store.follower(&def.habit.id, &def.key).is_none()
+            && beside_pages.contains(&habit_check_key(&def.key))
+        {
+            match def.before.take() {
+                Some(before) => *def = *before,
+                None => continue,
+            }
+        }
         let candidate = &def.habit;
         if let Some(idx) = store.follower(&candidate.id, &def.key) {
             if idx < matched.len() {
@@ -6637,7 +6674,7 @@ fn merged_with_notes(
             store.note_page(idx, def);
         } else if !store.deleted_ids.contains(&candidate.id)
             && !store.deleted_ids.contains(&hidden_name(&def.key))
-            && !is_held_back(&store.habits[..initial_len], &others, def)
+            && !store.deleted_ids.contains(&held_back_page(&def.key))
         {
             remember_schedule(&mut store.deleted_ids, candidate);
             store.habits.push(candidate.clone().into());

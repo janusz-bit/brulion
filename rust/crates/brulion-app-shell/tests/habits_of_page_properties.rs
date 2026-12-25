@@ -541,6 +541,119 @@ fn a_page_that_was_held_back_takes_no_place_of_a_deleted_or_renamed_habit() {
 }
 
 #[test]
+fn a_page_held_back_once_stays_so_when_the_block_goes_too() {
+    let (mut shell, fs, id) = beside_a_held_back_page("Joga #zdrowie");
+    delete(&mut shell, &id);
+    put(&fs, "Nawyki.md", "- inne\n");
+    reopen(&mut shell);
+    assert_eq!(shown(&mut shell), Vec::<String>::new());
+
+    let (mut shell, fs, id) = beside_a_held_back_page("Joga #zdrowie");
+    let renamed = json!({ "habitId": id, "name": "Rozciąganie" });
+    rpc(&mut shell, "habits.update", renamed);
+    put(&fs, "Nawyki.md", "- inne\n");
+    reopen(&mut shell);
+    assert_eq!(only_habit(&mut shell).name, "Rozciąganie");
+}
+
+#[test]
+fn a_page_is_held_back_by_a_habit_alone() {
+    let page = ("Joga.md", "---\nhabit: wt\n---\n");
+    // Not by text that only looks like a definition.
+    for text in [
+        "- [[Joga]] habit:: tak się to zapisuje\n",
+        "- Joga #zdrowie habit:: pn\n",
+        "# Joga #zdrowie\nhabit:: pn\n",
+    ] {
+        let (mut shell, _) = notebook(&[page, ("Notatki.md", text)]);
+        let all = shown(&mut shell);
+        let has_page = all.iter().any(|shown| shown.contains(": on [2],"));
+        assert!(has_page, "{text:?}: {all:?}");
+    }
+    // Nor by the block of a habit that was deleted before the page was one.
+    let (mut shell, fs) = notebook(&[("Nawyki.md", "- Joga #zdrowie\n  habit:: pn\n")]);
+    let id = only_habit(&mut shell).id;
+    delete(&mut shell, &id);
+    put(&fs, page.0, page.1);
+    reopen(&mut shell);
+    assert_eq!(brief(&shown(&mut shell)[0]), "Joga: on [2]");
+}
+
+#[test]
+fn a_page_held_back_leaves_a_block_of_its_very_name() {
+    let (mut shell, _) = notebook(&[
+        ("Joga.md", "---\nhabit: wt\n---\n"),
+        (
+            "Nawyki.md",
+            "- Joga #zdrowie\n  habit:: pn\n- Joga\n  habit:: pt\n",
+        ),
+    ]);
+    let all: Vec<String> = shown(&mut shell).iter().map(|s| brief(s)).collect();
+    assert_eq!(all, ["Joga: on [5]", "Joga #zdrowie: on [1]"]);
+}
+
+#[test]
+fn a_page_deleted_beside_a_tagged_habit_is_added_again_in_its_frontmatter() {
+    // Of the two properties the frontmatter's `habit` is the page's.
+    let page = |value: &str| format!("---\nhabit: {value}\n---\nnawyk:: wt\n");
+    let (mut shell, fs) = notebook(&[("Bieg.md", &page("wt"))]);
+    add(&mut shell, "Bieg #rano", &[6], true);
+    let id = id_of(&mut shell, "Bieg");
+    delete(&mut shell, &id);
+    add(&mut shell, "Bieg", &[1, 3, 5], true);
+    assert_eq!(note(&fs, "Bieg.md"), page("pn, śr, pt"));
+    let all: Vec<String> = shown(&mut shell).iter().map(|s| brief(s)).collect();
+    assert_eq!(all, ["Bieg #rano: on [6]", "Bieg: on [1, 3, 5]"]);
+}
+
+#[test]
+fn a_page_that_was_never_shown_is_not_changed_however_often_its_name_is_added() {
+    let page = "---\nhabit: wt\n---\n";
+    let beside_a_habit_without_a_definition = || {
+        let (mut shell, fs) = notebook(&[]);
+        let id = add(&mut shell, "Joga #zdrowie", &[1], false).id;
+        put(&fs, "Joga.md", page);
+        reopen(&mut shell);
+        assert_eq!(shown(&mut shell).len(), 1);
+        (shell, fs, id)
+    };
+    let (mut shell, fs, _) = beside_a_habit_without_a_definition();
+    add(&mut shell, "Joga", &[4], true);
+    add(&mut shell, "Joga", &[5], true);
+    assert_eq!(note(&fs, "Joga.md"), page, "twice");
+
+    let (mut shell, fs, _) = beside_a_habit_without_a_definition();
+    let id = add(&mut shell, "Joga", &[4], true).id;
+    delete(&mut shell, &id);
+    add(&mut shell, "Joga", &[5], true);
+    assert_eq!(note(&fs, "Joga.md"), page, "deleted between");
+
+    let (mut shell, fs, id) = beside_a_habit_without_a_definition();
+    delete(&mut shell, &id);
+    assert_eq!(shown(&mut shell), Vec::<String>::new());
+    add(&mut shell, "Joga", &[4], true);
+    assert_eq!(note(&fs, "Joga.md"), page, "the other deleted");
+    assert_eq!(brief(&shown_of(&mut shell, "Joga")), "Joga: on [4]");
+
+    // Renamed to the page's very name, it goes on with what it has.
+    let (mut shell, fs, id) = beside_a_habit_without_a_definition();
+    let params = json!({ "habitId": id, "name": "Joga" });
+    rpc(&mut shell, "habits.update", params);
+    assert_eq!(brief(&shown_of(&mut shell, "Joga")), "Joga: on [1]");
+    delete(&mut shell, &id);
+    add(&mut shell, "Joga", &[4], true);
+    assert_eq!(note(&fs, "Joga.md"), page, "renamed");
+
+    // Added with the page's own schedule, the habit is the page's.
+    let (mut shell, fs, id) = beside_a_habit_without_a_definition();
+    delete(&mut shell, &id);
+    add(&mut shell, "Joga", &[2], true);
+    put(&fs, "Joga.md", "---\nhabit: sob\n---\n");
+    reopen(&mut shell);
+    assert_eq!(brief(&shown_of(&mut shell, "Joga")), "Joga: on [6]");
+}
+
+#[test]
 fn a_habit_beside_a_held_back_page_is_added_again_with_its_days() {
     for name in ["Joga #zdrowie", "[[Joga]]"] {
         let (mut shell, fs, id) = beside_a_held_back_page(name);

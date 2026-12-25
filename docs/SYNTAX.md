@@ -1430,9 +1430,10 @@ real definition goes before it.
 * Brulion 0.54.0 and older did not show a habit of a YAML frontmatter. A habit that
   `.brulion/habits.json` holds under that name by then (a tick or a change in the view writes all of
   them there) keeps its schedule and days, and there is no second one beside it, also where its name
-  has a tag or a link: such a page brings no habit as long as another habit, or a block's definition,
-  is called so but for a tag or a link, and none when that habit is deleted or renamed. The page is
-  not changed by a new habit of its name either. Where another note defines the name too (the one "Add habit" wrote, say), it goes on following that definition until it and the page say the same,
+  has a tag or a link: a page brings no habit while another one, also one a block defines, is called
+  so but for a tag or a link, and takes no place of that one when it is deleted or renamed. Such a
+  page is not changed by a habit added under its name; one added with the page's own schedule is the
+  page's. Where another note defines the name too (the one "Add habit" wrote, say), it goes on following that definition until it and the page say the same,
   schedule and start: from the next tick or change on it then follows the page. That is reached by
   editing either note, or by choosing the page's schedule in the form where the two starts are the
   same; or remove the other definition. `brulion-cli habit list` takes the first by path meanwhile.
