@@ -13,7 +13,7 @@ mod habit_harness;
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use brulion_app_shell::{AppShell, UiLanguage};
+use brulion_app_shell::{AppShell, HabitEntry, UiLanguage};
 use brulion_extensions::VariantExt;
 use brulion_text::fnv1a64_hex;
 use brulion_vault::MemFs;
@@ -590,6 +590,190 @@ fn a_page_held_back_leaves_a_block_of_its_very_name() {
     ]);
     let all: Vec<String> = shown(&mut shell).iter().map(|s| brief(s)).collect();
     assert_eq!(all, ["Joga: on [5]", "Joga #zdrowie: on [1]"]);
+}
+
+#[test]
+fn a_block_of_a_held_back_pages_name_defines_a_habit() {
+    let (mut shell, fs, id) = beside_a_held_back_page("Joga #zdrowie");
+    delete(&mut shell, &id);
+    put(&fs, "Zdrowie.md", "- Joga\n  habit:: pt\n");
+    reopen(&mut shell);
+    assert_eq!(brief(&shown(&mut shell)[0]), "Joga: on [5]");
+    log(&mut shell, "Joga", "2026-12-18", "done");
+    put(&fs, "Zdrowie.md", "- Joga\n  habit:: sob\n");
+    reopen(&mut shell);
+    assert_eq!(brief(&shown_of(&mut shell, "Joga")), "Joga: on [6]");
+    assert_eq!(shown(&mut shell).len(), 1);
+}
+
+#[test]
+fn a_page_stays_apart_from_a_deleted_block_also_after_another_tick() {
+    let page = "---\nhabit: co 9 dni\n---\n";
+    let notes = |value: &str| format!("- Joga\n  habit:: {value}\n- Bieg\n  habit:: pn\n");
+    let (mut shell, fs) = notebook(&[("Nawyki.md", &notes("pn"))]);
+    log(&mut shell, "Joga", "2026-12-21", "done");
+    put(&fs, "Joga.md", page);
+    reopen(&mut shell);
+    let id = id_of(&mut shell, "Joga");
+    delete(&mut shell, &id);
+    log(&mut shell, "Bieg", "2026-12-21", "done");
+    reopen(&mut shell);
+    add(&mut shell, "Joga", &[4], true);
+    assert_eq!(note(&fs, "Joga.md"), page);
+    assert_eq!(note(&fs, "Nawyki.md"), notes("czw"));
+}
+
+#[test]
+fn a_habit_renamed_to_the_name_of_a_page_goes_on_following_its_own_definition() {
+    for page in [
+        "---\nhabit: codziennie\n---\n",
+        "---\nhabit: pn\nstart: 2026-12-20\n---\n",
+    ] {
+        for block in ["Nawyki.md", "Zdrowie.md"] {
+            let (mut shell, fs) = notebook(&[
+                (block, "- Marsz\n  habit:: pn\n"),
+                ("journals/2026-12-14.md", "- [x] Marsz #nawyk\n"),
+                ("journals/2026-12-21.md", "- [x] Marsz #nawyk\n"),
+            ]);
+            let id = id_of(&mut shell, "Marsz");
+            let rename = |shell: &mut AppShell, name: &str| {
+                rpc(
+                    shell,
+                    "habits.update",
+                    json!({ "habitId": id, "name": name }),
+                );
+            };
+            rename(&mut shell, "Rower");
+            let before = shown(&mut shell);
+            put(&fs, "Rower.md", page);
+            reopen(&mut shell);
+            assert_eq!(shown(&mut shell), before, "{block} {page}");
+            log(&mut shell, "Rower", "2026-12-22", "done");
+            put(&fs, block, "- Marsz\n  habit:: wt\n");
+            reopen(&mut shell);
+            assert_eq!(brief(&shown_of(&mut shell, "Rower")), "Rower: on [2]");
+            rename(&mut shell, "Spacer");
+            put(&fs, block, "- Marsz\n  habit:: pt\n");
+            reopen(&mut shell);
+            assert_eq!(brief(&shown_of(&mut shell, "Spacer")), "Spacer: on [5]");
+        }
+    }
+}
+
+fn rename_page(shell: &mut AppShell, path: &str, title: &str) {
+    let params = json!({ "pageId": path, "title": title });
+    rpc(shell, "page.rename", params);
+    reopen(shell);
+}
+
+#[test]
+fn a_page_renamed_takes_its_habit_and_all_its_days_along() {
+    // A habit made in the form (`form`) or by the page, by its frontmatter or a leading line.
+    for (id, page) in [
+        ("form", "---\nhabit: codziennie\n---\n"),
+        ("", "---\nhabit: codziennie\n---\n"),
+        ("", "habit:: codziennie\n"),
+    ] {
+        let label = format!("{id:?} {page:?}");
+        let days = |days: &[u32]| -> Vec<String> {
+            days.iter().map(|day| format!("2026-12-{day}")).collect()
+        };
+        let made = json!({ "habits": [{ "id": id, "name": "Bieg", "scheduleKind": "daily" }] });
+        let made = made.to_string();
+        let mut files = vec![
+            ("Bieg.md", page),
+            // Written by hand, one of them never seen by a tick in the view.
+            ("journals/2026-12-17.md", "- [ ] Bieg #nawyk\n"),
+            ("journals/2026-12-19.md", "- [x] Bieg #nawyk\n"),
+            ("journals/2026-12-20.md", "- [x] [[Bieg]] #nawyk\n"),
+        ];
+        if !id.is_empty() {
+            files.push((STORE, &made));
+        }
+        let (mut shell, fs) = notebook(&files);
+        log(&mut shell, "Bieg", "2026-12-21", "done");
+        put(&fs, "journals/2026-12-18.md", "- [x] Bieg #nawyk\n");
+        reopen(&mut shell);
+        let before = only_habit(&mut shell);
+        assert_eq!(before.completed_dates, days(&[18, 19, 20, 21]), "{label}");
+
+        rename_page(&mut shell, "Bieg.md", "Trucht żółwia");
+        shown(&mut shell);
+        let after = only_habit(&mut shell);
+        assert_eq!(after.name, "Trucht żółwia", "{label}");
+        let but_for_the_name = |habit: &HabitEntry| shows(habit)[habit.name.len()..].to_string();
+        assert_eq!(
+            but_for_the_name(&after),
+            but_for_the_name(&before),
+            "{label}"
+        );
+
+        // It follows its page, and a new page of the old name is another habit.
+        put(&fs, "Trucht żółwia.md", "---\nhabit: sob\n---\n");
+        put(&fs, "Bieg.md", "---\nhabit: pt\n---\n");
+        reopen(&mut shell);
+        let mut all: Vec<String> = shown(&mut shell).iter().map(|s| brief(s)).collect();
+        all.sort();
+        assert_eq!(all, ["Bieg: on [5]", "Trucht żółwia: on [6]"], "{label}");
+        assert_eq!(
+            find_habit(&summary(&mut shell), "Trucht żółwia").completed_dates,
+            days(&[18, 19, 20, 21]),
+            "{label}"
+        );
+    }
+}
+
+#[test]
+fn a_page_renamed_leaves_a_name_typed_in_the_view_and_another_habit() {
+    let page = "---\nhabit: pn\n---\n";
+    let (mut shell, fs) = notebook(&[("Bieg.md", page)]);
+    let id = only_habit(&mut shell).id;
+    let params = json!({ "habitId": id, "name": "Rozruch" });
+    rpc(&mut shell, "habits.update", params);
+    rename_page(&mut shell, "Bieg.md", "Trucht");
+    assert_eq!(only_habit(&mut shell).name, "Rozruch");
+    put(&fs, "Trucht.md", "---\nhabit: sob\n---\n");
+    reopen(&mut shell);
+    assert_eq!(brief(&shown_of(&mut shell, "Rozruch")), "Rozruch: on [6]");
+    assert_eq!(shown(&mut shell).len(), 1);
+
+    // The new name is another habit's already: both keep their days.
+    let (mut shell, _) = notebook(&[("Bieg.md", page), ("Nawyki.md", "- Trucht\n  habit:: pt\n")]);
+    log(&mut shell, "Bieg", "2026-12-14", "done");
+    log(&mut shell, "Trucht", "2026-12-18", "done");
+    let (mut other, fs) = notebook(&[("Bieg.md", page)]);
+    rename_page(&mut other, "Bieg.md", "Trucht");
+    assert!(
+        fs.file(&format!("/vault/{STORE}")).is_none(),
+        "a habit that was never saved is not saved for a page's new name"
+    );
+    assert_eq!(brief(&shown_of(&mut other, "Trucht")), "Trucht: on [1]");
+    rename_page(&mut shell, "Bieg.md", "Trucht");
+    let all = summary(&mut shell).habits;
+    let done: Vec<&String> = all.iter().flat_map(|h| &h.completed_dates).collect();
+    assert!(done.iter().any(|day| *day == "2026-12-18"), "{all:?}");
+}
+
+#[test]
+fn the_name_that_is_shown_is_no_new_one() {
+    let (mut shell, fs) = notebook(&[("Nawyki.md", "- Medytacja #rano\n  habit:: pn\n")]);
+    let id = only_habit(&mut shell).id;
+    let params = json!({
+        "habitId": id, "name": "Medytacja", "scheduleKind": "weekdays", "weekdays": [2],
+    });
+    rpc(&mut shell, "habits.update", params);
+    assert_eq!(store(&fs)["habits"][0]["name"], "Medytacja #rano");
+}
+
+#[test]
+fn nothing_is_kept_of_the_page_of_a_deleted_habit() {
+    let (mut shell, fs) = notebook(&[("Bieg.md", "---\nhabit: pn\n---\n")]);
+    log(&mut shell, "Bieg", "2026-12-21", "done");
+    let entries = |fs: &MemFs| store(fs)["deletedIds"].to_string();
+    assert!(entries(&fs).contains("page:hab-"), "{}", entries(&fs));
+    let id = only_habit(&mut shell).id;
+    delete(&mut shell, &id);
+    assert!(!entries(&fs).contains("page:hab-"), "{}", entries(&fs));
 }
 
 #[test]

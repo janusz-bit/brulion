@@ -1425,7 +1425,10 @@ real definition goes before it.
   note, does: an open check goes with it.
 * A habit's definition in a note is the source of truth for its schedule and `start::`, unless
   another schedule was chosen in the habit form: that one counts until both are the same again.
-  A habit renamed in the view goes on following its definition under the old name. The choice is
+  A habit renamed in the view goes on following its definition under the old name, also when a page
+  is called as it is now. A page renamed in Brulion takes its habit along, with its days, unless
+  that one had been given another name in the view or another habit has the new one; a page renamed
+  by another program brings a new habit, and the old one keeps its days. The choice is
   kept in `.brulion/habits.json`, also when a synced device with Brulion 0.53.0
   writes that file. 0.53.0 did not say there where a schedule came from, so one that is not what
   it read in the note counts as chosen. The schedule the definition writes, chosen again in the
@@ -1440,12 +1443,13 @@ real definition goes before it.
   has a tag or a link: a page brings no habit while another one, also one a block defines, is called
   so but for a tag or a link, and takes no place of that one when it is deleted or renamed. Such a
   page is not changed by a habit added under its name; one added with the page's own schedule is the
-  page's. Where another note defines the name too (the one "Add habit" wrote, say), it goes on following that definition until it and the page say the same,
-  schedule and start: from the next tick or change on it then follows the page. That is reached by
-  editing either note, or by choosing the page's schedule in the form where the two starts are the
-  same; or remove the other definition. `brulion-cli habit list` takes the first by path meanwhile.
-  Without another definition its schedule counts as chosen in the form, and it takes the page's
-  `start:`.
+  page's. The page stays held back until then, but a block of its very name defines a habit as ever.
+  Where another note defines the name too (the one "Add habit" wrote, say), it goes on following
+  that definition until it and the page say the same, schedule and start: from the next tick or
+  change on it then follows the page. That is reached by editing either note, or by choosing the
+  page's schedule in the form where the two starts are the same; or remove the other definition.
+  `brulion-cli habit list` takes the first by path meanwhile. Without another definition its
+  schedule counts as chosen in the form, and it takes the page's `start:`.
 * Deleting a habit in the view leaves its definition in the note and hides it there. Added again, the
   habit follows the note from the moment its definition was brought in line with what was chosen;
   where that is not done (the note could not be written, had just been changed or is not UTF-8, the

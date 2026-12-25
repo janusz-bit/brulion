@@ -309,12 +309,15 @@ fn a_page_is_found_by_its_path() {
         &[
             ("Bieg.md", "a\n"),
             ("C# i ja/Bieg.md", "---\nrok: 2026\n---\nb\n"),
+            (" X/Bieg.md", "c\n"),
         ],
         options_at(nov_14(), false),
     );
     let host = nb.host.borrow();
     assert_eq!(host.path_of("C# i ja/Bieg.md"), "C# i ja/Bieg.md");
     assert_eq!(host.path_of("Bieg.md"), "Bieg.md");
+    assert_eq!(host.path_of(" X/Bieg.md"), " X/Bieg.md");
+    assert_eq!(host.path_of(" Bieg.md "), "Bieg.md");
     assert_eq!(host.path_of("Bieg"), "Bieg.md");
     // A link with a heading stays a link.
     assert_eq!(host.path_of("Bieg#Plan"), "Bieg.md");

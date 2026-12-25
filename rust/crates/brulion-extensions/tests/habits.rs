@@ -917,13 +917,16 @@ fn a_page_habit_beside_another_page_of_its_title() {
     let h = open(&[
         ("Bieg.md", "Notatka o bieganiu.\n"),
         ("C# i ja/Bieg.md", "---\nhabit: pn\n---\n"),
+        (" X/Joga.md", "---\nhabit: pn\n---\n"),
     ]);
     let habits = h.list7("2026-11-03").get("habits").to_list();
     let found: Vec<(String, String)> = habits
         .iter()
         .map(|x| (text(x, "name"), text(x, "ref")))
         .collect();
-    assert_eq!(found, [("Bieg".into(), "C# i ja/Bieg.md".into())]);
+    let expected = [("Joga", " X/Joga.md"), ("Bieg", "C# i ja/Bieg.md")];
+    let expected = expected.map(|(name, path)| (name.to_string(), path.to_string()));
+    assert_eq!(found, expected);
 }
 
 #[test]
