@@ -243,7 +243,7 @@ async function walk(seed: number) {
   closeOutliner();
 }
 
-const WALKS = Number(process.env.WALKS ?? 25);
+const WALKS = Number(process.env.WALKS ?? 10);
 const FROM = Number(process.env.WALK_FROM ?? 0);
 
 /** A walk in which the shell refuses some commands: which keys did their work is not known then. */

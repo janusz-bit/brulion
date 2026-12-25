@@ -131,6 +131,14 @@ describe('splitKeystrokeBuffer pure helpers', () => {
       ['a|🚀b', { type: 'move', direction: 'right' }, 'a🚀|b'],
       ['a[la] ma', { type: 'move', direction: 'left' }, 'a|la ma'],
       ['a[la] ma', { type: 'move', direction: 'right' }, 'ala| ma'],
+      ['ala|\nma', { type: 'selectAll' }, '[ala\nma]'],
+      ['żół|ć gęś', { type: 'caret', to: 'wordLeft', selects: false }, '|żółć gęś'],
+      ['żół|ć gęś', { type: 'caret', to: 'wordRight', selects: true }, 'żół[ć] gęś'],
+      ['a\nżół|ć', { type: 'caret', to: 'home', selects: true }, 'a\n[żół]ć'],
+      ['a\nżół|ć\nb', { type: 'caret', to: 'end', selects: true }, 'a\nżół[ć]\nb'],
+      ['a\nżół|ć', { type: 'caret', to: 'first', selects: false }, '|a\nżółć'],
+      ['a|\nżółć', { type: 'caret', to: 'last', selects: false }, 'a\nżółć|'],
+      ['a🚀|b', { type: 'caret', to: 'left', selects: true }, 'a[🚀]b'],
     ];
     for (const [before, op, after] of cases) {
       expect(drawn(applyTextOp(spotOf(before), op)), `${before} ${JSON.stringify(op)}`).toBe(after);
@@ -240,5 +248,25 @@ describe('mergedOver', () => {
     const long = 'ab'.repeat(3000);
     expect(shown(mergedOver(long, at(`${long}y|`), `z${long}`)!)).toBe(`z${long}y|`);
     expect(mergedOver(long, at(`x${long}y|`), `${long.slice(0, 3000)}z${long.slice(3000)}`)).toBeNull();
+  });
+
+  it('stretches what is selected at the end that a key with Shift moves', () => {
+    const to = (key: string) => classifySplitKey(keyEvent(key, { shiftKey: true })) as TextOp;
+    const spots = ['ArrowLeft', 'ArrowLeft', 'ArrowRight', 'ArrowRight', 'ArrowRight'].reduce<TextSpot[]>(
+      (all, key) => [...all, applyTextOp(all.at(-1)!, to(key))],
+      [{ text: 'gęś', start: 2, end: 2 }],
+    );
+    expect(spots.map(({ start, end }) => [start, end])).toEqual([[2, 2], [1, 2], [0, 2], [1, 2], [2, 2], [2, 3]]);
+  });
+
+  it('knows the keys that move the caret by words or select, and leaves the app its own', () => {
+    const op = (key: string, mods: Partial<SplitKeyLike>) => classifySplitKey(keyEvent(key, mods));
+    expect(op('a', { ctrlKey: true })).toEqual({ type: 'selectAll' });
+    expect(op('a', { metaKey: true })).toEqual({ type: 'selectAll' });
+    expect(op('ArrowLeft', { ctrlKey: true })).toEqual({ type: 'caret', to: 'wordLeft', selects: false });
+    expect(op('End', { ctrlKey: true, shiftKey: true })).toEqual({ type: 'caret', to: 'last', selects: true });
+    expect(op('ArrowLeft', { altKey: true })).toBeNull();
+    expect(op('ArrowUp', { shiftKey: true })).toBeNull();
+    expect(op('b', { ctrlKey: true })).toBeNull();
   });
 });

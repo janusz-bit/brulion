@@ -142,6 +142,23 @@ describe('while keys wait for a step on its way', () => {
     expect(await tasks(shell)).toEqual(['raz', 'kup', ' mleko']);
   });
 
+  it('the Markdown of a rich text that comes once the block is edited again is there once', async () => {
+    const { shell } = await openOutliner(['raz', 'dwa', 'trzy']);
+    shell.readsMarks = true;
+    openBlock(1);
+    press('ArrowDown', { altKey: true });
+    type('!');
+    paste('ż');
+    press('Enter', { ctrlKey: true });
+    openBlock(1);
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 5)));
+    expect(shown()).toBe('dwa!**ż**|');
+    type('ó');
+    await shell.settle();
+    await leave(shell);
+    expect(await tasks(shell)).toEqual(['raz', 'trzy', '[ ] dwa!**ż**ó ✅ 2026-12-24']);
+  });
+
   it('the Markdown of a rich text put in behind the caret leaves the caret where it is', async () => {
     const { shell } = await openOutliner(['raz', 'dwa', 'trzy']);
     openBlock(1);

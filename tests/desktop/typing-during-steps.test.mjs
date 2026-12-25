@@ -216,3 +216,16 @@ test('the task of the slash menu takes the text without the command, and what is
   await fileBecomes(app, 'Polecenia', ['- raz', '- [ ] x', '- [ ] kup mleko ż', '- koniec'], 'no command is left');
   await app.assertNoJsErrors();
 });
+
+test('a paste over a selection made right after Enter leaves the text above alone', async () => {
+  const app = await session.app();
+  // (So long that the answer to Enter comes after the paste.)
+  const rest = [1, 2].flatMap(() => LONG);
+  await openNote(app, 'Wklejone', ['- kota', ...rest], 'kota');
+  await app.key('Return, Shift+Home');
+  await app.control.call('paste', { text: 'SCHOWEK' });
+  await caretIn(app, 'SCHOWEK');
+  await app.key('Escape');
+  await fileBecomes(app, 'Wklejone', ['- kota', '- SCHOWEK', ...rest], 'the paste is in the new block');
+  await app.assertNoJsErrors();
+});

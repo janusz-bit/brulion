@@ -1704,7 +1704,11 @@ export function BlockItem({
         }
         return;
       }
-      if (stepKeys.holdChange(block.id, shown, val)) {
+      const { start = 0, end = 0 } = selectionRange ?? {};
+      const [before, after] = [shown.slice(0, start), shown.slice(end)];
+      const isInPlace = end > start && val.startsWith(before) && val.slice(start).endsWith(after);
+      const put = isInPlace ? val.slice(start, val.length - after.length) : undefined;
+      if (stepKeys.holdChange(block.id, shown, val, put)) {
         draftRef.current = val;
         setDraft(val);
       }

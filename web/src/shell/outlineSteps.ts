@@ -41,6 +41,9 @@ import {
   type TextSpot,
 } from './splitKeystrokeBuffer';
 
+/** `data-block-input` of the add-a-block row's editor. */
+export const APPEND_BLOCK_INPUT = '__append__';
+
 export type StepKind =
   | 'split'
   | 'join'
@@ -215,9 +218,10 @@ export interface BlockStepKeys {
   holdKey: (blockId: string, event: SplitKeyLike, isCommand?: boolean) => boolean;
   /**
    * Keeps a change of the field's text that came without a key (a paste, an input method). `true`:
-   * it is one of the text the field shows still, which shows it so from now on.
+   * it is one of the text the field shows still, which shows it so from now on. `put`: what came in
+   * the place of a selection.
    */
-  holdChange: (blockId: string, from: string, to: string) => boolean;
+  holdChange: (blockId: string, from: string, to: string, put?: string) => boolean;
   /** Keeps a text that is typed at the caret. */
   holdText: (blockId: string, text: string) => void;
   /** The caret was put elsewhere in the field with a click while the keys wait: it is one of them. */
@@ -242,6 +246,8 @@ interface StepRun extends StepContext {
   /** What the field held when the keys began to wait, or when it was left. */
   frozen: Spot | null;
   keys: HeldKey[];
+  /** The caret of the field as the keys that wait know it (`noteCaret`); `null`: as it is next. */
+  seen: { start: number; end: number } | null;
   isComposing: boolean;
   /** What the field showed when the composition began. */
   composedIn: string;
@@ -262,13 +268,13 @@ interface StepRun extends StepContext {
   done: Promise<unknown>;
 }
 
-/** The keys that waited leave the caret in the text it was in. */
-const staysInText = ({ key, op }: HeldKey) =>
-  !key || key.key === 'Tab' || (op !== undefined && !key.key?.startsWith('Arrow'));
-
 /** An arrow key that may take the caret into the block above or below. */
 const isArrowAway = ({ key }: HeldKey) =>
   !key?.altKey && (key?.key === 'ArrowUp' || key?.key === 'ArrowDown');
+
+/** The keys that waited leave the caret in the text it was in. */
+const staysInText = (held: HeldKey) =>
+  !held.key || held.key.key === 'Tab' || (held.op !== undefined && !isArrowAway(held));
 
 /** Nothing was typed while the keys wait: no key, and no word of the text corrected. */
 const isUntouched = ({ keys, frozen }: StepRun) => keys.length === 0 && frozen?.text === frozen?.base;
@@ -376,7 +382,7 @@ function write(field: HTMLTextAreaElement, next: TextSpot) {
     const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
     setValue?.call(field, next.text);
   }
-  field.setSelectionRange(next.start, next.end);
+  field.setSelectionRange(next.start, next.end, next.isBackward ? 'backward' : 'forward');
   if (isTyped) field.dispatchEvent(new InputEvent('input', { bubbles: true }));
 }
 
@@ -427,6 +433,7 @@ export class OutlineSteps implements BlockStepKeys {
       sent: spot.text,
       frozen: null,
       keys: [...(key ? heldKey(key) : []), ...this.waiting],
+      seen: null,
       isComposing: false,
       composedIn: '',
       corrections: [],
@@ -444,13 +451,14 @@ export class OutlineSteps implements BlockStepKeys {
         if (run.frozen) return run.madeFrom ? { ...run.frozen, base: run.madeFrom() } : run.frozen;
         if (!run.field) return spot;
         const { value: text, selectionStart: start, selectionEnd: end } = run.field;
-        return { ...spot, text, start, end };
+        return { ...spot, text, start, end, isBackward: run.field.selectionDirection === 'backward' };
       },
       isAway: () => this.run !== run,
       holdTyping: () => {
         if (run.frozen) return;
         const base = kind === 'back' ? undefined : run.host.baseOf(spot.blockId);
         run.frozen = { ...run.now(), base: base ?? spot.base };
+        run.seen = { start: run.frozen.start, end: run.frozen.end };
       },
       land: (after) => this.land(run, after),
     };
@@ -521,28 +529,38 @@ export class OutlineSteps implements BlockStepKeys {
     return this.isMoving(blockId) || (this.runOf(blockId) !== null && !isRetired());
   }
 
-  waitsFor(blockId: string, { key, shiftKey, ctrlKey }: SplitKeyLike, field: TextFieldLike): boolean {
+  waitsFor(blockId: string, event: SplitKeyLike, field: TextFieldLike): boolean {
+    const { key, shiftKey, ctrlKey, metaKey, altKey } = event;
     const run = this.runOf(blockId);
     if (!run) return false;
     // The blocks above and below may be others then.
     // (Ctrl+[ is Vim's Escape.)
     if (run.frozen || key === 'Escape' || (ctrlKey && key === '[')) return true;
     if (key === 'ArrowUp' || key === 'ArrowDown') return true;
-    if (shiftKey) return false;
     const { value, selectionStart: start, selectionEnd: end } = field;
-    const isAt = (place: number) => start === place && end === place;
+    // (With Shift what is selected already grows.)
+    const isAt = (place: number) =>
+      shiftKey ? start === place || end === place : start === place && end === place;
+    /** The key goes by words, and finds none before `place`. */
+    const goesTo = (place: number, to: 'wordLeft' | 'wordRight') => {
+      const spot = { text: value, start: to === 'wordLeft' ? start : end, end };
+      const isWord = ctrlKey || altKey;
+      return isWord && applyTextOp({ ...spot, end: spot.start }, { type: 'caret', to, selects: false }).start === place;
+    };
     const mark = markLength(value);
     if (mark > 0 && (key === 'Home' || key === 'ArrowLeft' || key === 'Backspace')) {
       return key === 'Home' || start <= mark;
     }
     if (run.kind === 'join') {
+      if ((ctrlKey || metaKey) && key.toLowerCase() === 'a') return true;
       // Out of this text, into the one above.
       if (key === 'Home') return !value.slice(0, start).includes('\n');
-      return key === 'ArrowLeft' && isAt(0);
+      return key === 'ArrowLeft' && (isAt(0) || goesTo(0, 'wordLeft'));
     }
     if (run.kind === 'toggleTask') {
       // Past the end, where a date may come.
       if (key === 'End') return !value.slice(end).includes('\n');
+      if (key === 'ArrowRight' && goesTo(value.length, 'wordRight')) return true;
       return (key === 'ArrowRight' || key === 'Delete') && isAt(value.length);
     }
     return false;
@@ -579,12 +597,29 @@ export class OutlineSteps implements BlockStepKeys {
     }
     if (!run.keys.every(staysInText)) return;
     const { selectionStart: start, selectionEnd: end } = field;
+    run.seen = { start, end };
+    run.keys.push({ op: { type: 'place', of: run.frozen.text, start, end } });
+  }
+
+  /**
+   * The browser itself moves the caret and selects for some keys (Ctrl+A, Shift+Home, Ctrl+Left),
+   * and tells nobody: where that left the caret is one of the keys that wait.
+   */
+  private noteCaret(run: StepRun) {
+    const field = run.host.focusedField();
+    if (!run.frozen || !field || field.value !== run.frozen.text || run.isComposing) return;
+    if (field.getAttribute('data-block-input') !== run.fieldOf || !TYPED_ON.has(run.kind)) return;
+    const { selectionStart: start, selectionEnd: end } = field;
+    const { seen } = run;
+    run.seen = { start, end };
+    if (!seen || (start === seen.start && end === seen.end) || !run.keys.every(staysInText)) return;
     run.keys.push({ op: { type: 'place', of: run.frozen.text, start, end } });
   }
 
   private hold(run: StepRun, key: HeldKey) {
     run.holdTyping();
     this.lookAgain(run);
+    this.noteCaret(run);
     run.keys.push(key);
   }
 
@@ -601,16 +636,25 @@ export class OutlineSteps implements BlockStepKeys {
     if (run) this.hold(run, { op: { type: 'insert', text } });
   }
 
-  holdChange(blockId: string, from: string, to: string): boolean {
+  holdChange(blockId: string, from: string, to: string, put?: string): boolean {
     const run = this.runOf(blockId);
     if (!run || from === to) return false;
     run.holdTyping();
     this.lookAgain(run, from);
-    return this.takeChange(run, from, to);
+    return this.takeChange(run, from, to, put);
   }
 
   /** `holdChange` of a run whose keys wait. */
-  private takeChange(run: StepRun, from: string, to: string): boolean {
+  private takeChange(run: StepRun, from: string, to: string, put?: string): boolean {
+    // (The field is drawn again without the change, which may put its caret anywhere.)
+    run.seen = null;
+    const isLeft = run.after || (!TYPED_ON.has(run.kind) && !isKeyless(run.kind));
+    if (put !== undefined && (isLeft || run.keys.length > 0)) {
+      // (Selected in the text the caret leaves, which the person did not mean: that one stays. Else it
+      // comes behind the keys that wait, one of which may have taken the selection away.)
+      if (put) run.keys.push({ op: { type: 'insert', text: put } });
+      return false;
+    }
     const spot = { ...run.frozen!, text: from };
     const field = run.field ?? run.host.focusedField();
     const ops = opsAtCaret(spot, to, field?.selectionEnd ?? spot.end);
@@ -618,7 +662,7 @@ export class OutlineSteps implements BlockStepKeys {
       for (const op of ops) run.keys.push({ op });
       return false;
     }
-    if (run.after || (!TYPED_ON.has(run.kind) && !isKeyless(run.kind))) {
+    if (isLeft) {
       // The text stays in its block while the caret goes on: into the one that Enter makes, say.
       // (The same word corrected again is as it was corrected last.)
       const others = run.corrections.filter((known) => isApart(from, known.to, to));
@@ -773,6 +817,8 @@ export class OutlineSteps implements BlockStepKeys {
     }
     if (isHere) this.run = null;
     else if (!this.left.has(run)) return;
+    // (What the field of a block edited again holds is made from this, whatever it was left with.)
+    if (isHere && run.kind === 'back' && run.frozen) run.host.goesOnFrom(run.blockId, run.frozen.base);
     if (after === 'gone') {
       // Nothing more is sent into a note that is closing. (What a field shows it hands over itself.)
       this.left.delete(run);
@@ -829,16 +875,19 @@ export class OutlineSteps implements BlockStepKeys {
 
   private pressAgain(keys: HeldKey[], host: StepHost) {
     let isEnded = false;
+    let isRowClosed = false;
     for (let at = 0; at < keys.length; at += 1) {
       const rest = keys.slice(at + 1);
       this.waiting = rest;
       isEnded ||= keys[at]!.key?.key === 'Escape';
       // (An Enter in the empty row closed it, unseen: what is typed after that opens it again.)
-      if (!isEnded && keys[at]!.op?.type === 'insert' && !host.focusedField()) {
+      if (!isEnded && isRowClosed && keys[at]!.op?.type === 'insert' && !host.focusedField()) {
         atOnce(() => host.show('row', ''));
       }
+      const isInRow = host.focusedField()?.getAttribute('data-block-input') === APPEND_BLOCK_INPUT;
       // Each at once: the next one is pressed in the field as this one leaves it.
       atOnce(() => this.press(keys[at]!, host));
+      if (isInRow && !host.focusedField()) isRowClosed = true;
       this.pressing = 'later';
       // (They wait for the step this key began, or were pressed after it.)
       if (this.waiting !== rest) return;
@@ -855,7 +904,8 @@ export class OutlineSteps implements BlockStepKeys {
     const field = host.focusedField();
     if (!op || !field) return;
     const { value: text, selectionStart: start, selectionEnd: end } = field;
-    write(field, applyTextOp({ text, start, end }, op));
+    const isBackward = field.selectionDirection === 'backward';
+    write(field, applyTextOp({ text, start, end, isBackward }, op));
   }
 
   /**

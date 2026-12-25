@@ -99,6 +99,7 @@ import { SlashMenu } from './SlashMenu';
 import { resolvePageByWikilink } from './fuzzy';
 import { findMatchesInText, type FindMatchOptions } from './sourceHighlight';
 import {
+  APPEND_BLOCK_INPUT,
   OutlineSteps,
   type AfterStep,
   type NextSpot,
@@ -705,8 +706,6 @@ export interface BlockOutlinerProps {
   onImageHandleChange?: (handle: BlockOutlinerImageHandle | null) => void;
 }
 
-/** `data-block-input` of the add-a-block row's editor. */
-const APPEND_BLOCK_INPUT = '__append__';
 
 /** The block a row still open was saved as (`saveOpenFields`), and what of the row is in it. */
 interface AppendRowBlock extends AppendRowText {

@@ -826,6 +826,143 @@ it('leaves the caret in the block of the Enter that is done again', async () => 
   expect(await shell.note()).toEqual(['ala', 'ma!', 'koniec']);
 });
 
+it.each(['Enter', 'undo'])('a text put in the place of a selection leaves the old text alone (%s)', async (step) => {
+  const { shell } = await openOutliner(['ala', 'kota', 'psy']);
+  const field = openBlock(1);
+  if (step === 'undo') type('!');
+  if (step === 'undo') await act(async () => void flushActiveEdits());
+  press(step === 'undo' ? 'z' : 'Enter', { ctrlKey: step === 'undo' });
+  type('raz');
+  field.setSelectionRange(0, field.value.length);
+  fireEvent.select(field);
+  // (A paste, or a letter without a key of its own.)
+  fireEvent.change(field, { target: { value: 'ż', selectionStart: 1, selectionEnd: 1 } });
+  await leave(shell);
+  const expected = step === 'undo' ? ['ala', 'kotarazż', 'psy'] : ['ala', 'kota', 'razż', 'psy'];
+  expect(await shell.note()).toEqual(expected);
+});
+
+it.each([
+  ['ArrowDown', ['ala', 'kota', 'psyPQ']],
+  ['ArrowUp', ['alaPQ', 'kota', 'psy']],
+])('a paste after %s from a selected text leaves the one it comes to', async (key, note) => {
+  const { shell } = await openOutliner(['ala', 'kota', 'psy']);
+  const field = openBlock(1);
+  field.setSelectionRange(0, 4);
+  fireEvent.select(field);
+  press(key);
+  fireEvent.change(field, { target: { value: 'PQ', selectionStart: 2, selectionEnd: 2 } });
+  await leave(shell);
+  expect(await shell.note()).toEqual(note);
+});
+
+it('a letter after Ctrl+A in an empty block goes nowhere, as when one waits', async () => {
+  const { shell } = await openOutliner(['ala', 'kota', 'psy']);
+  openBlock(1);
+  press('Enter');
+  press('a', { ctrlKey: true });
+  type('x');
+  await shell.settle();
+  await leave(shell);
+  expect((await shell.note()).join('')).not.toContain('x');
+});
+
+it.each([
+  ['Shift+ArrowLeft', { shiftKey: true }, 'ala mżkota'],
+  ['Ctrl+ArrowLeft', { ctrlKey: true }, 'ala żmakota'],
+])('%s right after a join goes into the text above', async (_name, mods, text) => {
+  const { shell } = await openOutliner(['ala ma', 'kota', 'psy']);
+  openBlock(1, 0);
+  press('Backspace');
+  press('ArrowLeft', mods);
+  type('ż');
+  await leave(shell);
+  expect(await shell.note()).toEqual([text, 'psy']);
+});
+
+describe('a click of the person while two steps are on their way', () => {
+  it.each([
+    ['ArrowLeft', 4, 'kotażó'],
+    ['ArrowRight', 1, 'kżóota'],
+    ['Home', 2, 'kożóta'],
+  ])('puts the caret there, also after %s', async (key, at, text) => {
+    const { shell } = await openOutliner(['ala', 'kota', 'psy']);
+    const field = openBlock(1);
+    press('Tab');
+    press('Tab', { shiftKey: true });
+    press(key);
+    field.setSelectionRange(at, at);
+    fireEvent.click(field);
+    type('żó');
+    await leave(shell);
+    expect(await shell.note()).toEqual(['ala', text, 'psy']);
+  });
+});
+
+it.each([
+  ['a letter', ['z'], 'z'],
+  ['Backspace and a letter', ['Backspace', 'z'], 'z'],
+])('what the browser selects while two steps are on their way gives way to %s', async (_name, keys, text) => {
+  const { shell } = await openOutliner(['ala', 'kota', 'psy']);
+  const field = openBlock(1);
+  press('Tab');
+  press('Tab', { shiftKey: true });
+  // (Ctrl+A: the browser selects, and no key of the editor's is pressed.)
+  field.setSelectionRange(0, field.value.length);
+  fireEvent.select(field);
+  for (const key of keys) press(key);
+  await leave(shell);
+  expect(await shell.note()).toEqual(['ala', text, 'psy']);
+});
+
+describe('a key that selects or moves by words while keys wait', () => {
+  it.each([
+    ['Enter', 'ż', 'a', { ctrlKey: true }, ['ala', 'kota', 'x', 'psy']],
+    ['Enter', 'że ó', 'ArrowLeft', { ctrlKey: true }, ['ala', 'kota', 'że xó', 'psy']],
+    ['Enter', 'żó', 'ArrowLeft', { shiftKey: true }, ['ala', 'kota', 'żx', 'psy']],
+    ['Enter', 'żó', 'Home', { shiftKey: true }, ['ala', 'kota', 'x', 'psy']],
+    ['Tab', ' ż', 'ArrowLeft', { ctrlKey: true }, ['ala', '  kota xż', 'psy']],
+  ])('does so in the text that is there by then (%s, "%s", %s %j)', async (step, typed, key, mods, note) => {
+    const { shell } = await openOutliner(['ala', 'kota', 'psy']);
+    openBlock(1);
+    press(step);
+    if (step === 'Tab') press(step);
+    type(typed);
+    press(key, mods);
+    type('x');
+    await leave(shell);
+    expect(await shell.note()).toEqual(note);
+  });
+});
+
+it('letters without a key stay in their order when the field is drawn again behind them', async () => {
+  const { shell } = await openOutliner(['ala', 'kota', 'psy']);
+  const field = openBlock(1, 0);
+  press('Backspace');
+  press('Tab');
+  for (const letter of 'żó') {
+    fireEvent.change(field, { target: { value: `${letter}kota`, selectionStart: 1, selectionEnd: 1 } });
+    // (Chromium puts the caret at the end of a text it draws again.)
+    field.setSelectionRange(4, 4);
+    press('z');
+  }
+  await leave(shell);
+  expect(await shell.note()).toEqual(['  alażzózkota', 'psy'].map((line) => line.trimStart()));
+});
+
+it('a letter without a key comes after the Backspace that took the selection away', async () => {
+  const { shell } = await openOutliner(['ala', 'kota', 'psy']);
+  const field = openBlock(1);
+  press('Tab');
+  press('Tab', { shiftKey: true });
+  field.setSelectionRange(3, 4);
+  fireEvent.select(field);
+  press('Backspace');
+  fireEvent.change(field, { target: { value: 'kotż', selectionStart: 4, selectionEnd: 4 } });
+  await leave(shell);
+  expect(await shell.note()).toEqual(['ala', 'kotż', 'psy']);
+});
+
 describe('a click back into the block an arrow key leaves', () => {
   it.each([
     ['ArrowDown', 1, ''],

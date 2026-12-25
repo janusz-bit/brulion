@@ -34,11 +34,16 @@ export const splitKeyOf = (event: {
   getModifierState: (name) => event.nativeEvent.getModifierState(name),
 });
 
+/** Where a key with Shift, Ctrl or Cmd takes the caret. */
+type CaretTarget = 'left' | 'right' | 'home' | 'end' | 'wordLeft' | 'wordRight' | 'first' | 'last';
+
 export type SplitBufferOp =
   | { type: 'insert'; text: string }
   | { type: 'backspace'; word?: boolean }
   | { type: 'delete'; word?: boolean }
   | { type: 'move'; direction: 'left' | 'right' | 'home' | 'end' | 'up' | 'down' }
+  | { type: 'caret'; to: CaretTarget; selects: boolean }
+  | { type: 'selectAll' }
   | { type: 'split' };
 
 /**
@@ -54,6 +59,8 @@ export interface TextSpot {
   text: string;
   start: number;
   end: number;
+  /** The caret is at `start` of what is selected: a key with Shift moves that end. */
+  isBackward?: boolean;
 }
 
 function isHighSurrogate(code: number): boolean {
@@ -163,7 +170,56 @@ export function classifySplitKey(event: SplitKeyLike): SplitBufferOp | null {
     if (event.key === 'End') return { type: 'move', direction: 'end' };
   }
 
+  const isMod = event.ctrlKey || event.metaKey;
+  if (isMod && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'a') {
+    return { type: 'selectAll' };
+  }
+  const to = caretTarget(event);
+  return to ? { type: 'caret', to, selects: event.shiftKey } : null;
+}
+
+const isMac = (): boolean => /Mac/.test(navigator.userAgent);
+
+/** Where the browser takes the caret with an arrow, Home or End and its modifiers. */
+function caretTarget({ key, ctrlKey, metaKey, altKey }: SplitKeyLike): CaretTarget | null {
+  // (Alt with an arrow goes back in the app elsewhere.)
+  if (altKey && !isMac()) return null;
+  const isWord = ctrlKey || altKey;
+  switch (key) {
+    case 'ArrowLeft':
+      return metaKey ? 'home' : isWord ? 'wordLeft' : 'left';
+    case 'ArrowRight':
+      return metaKey ? 'end' : isWord ? 'wordRight' : 'right';
+    case 'Home':
+      return ctrlKey ? 'first' : 'home';
+    case 'End':
+      return ctrlKey ? 'last' : 'end';
+  }
   return null;
+}
+
+/** The place `to` in `text`, seen from `at`. */
+function placeOf(text: string, at: number, to: CaretTarget): number {
+  switch (to) {
+    case 'left':
+      return previousCodePointOffset(text, at);
+    case 'right':
+      return nextCodePointOffset(text, at);
+    case 'wordLeft':
+      return previousWordOffset(text, at);
+    case 'wordRight':
+      return nextWordOffset(text, at);
+    case 'home':
+      return at === 0 ? 0 : text.lastIndexOf('\n', at - 1) + 1;
+    case 'end': {
+      const lineEnd = text.indexOf('\n', at);
+      return lineEnd < 0 ? text.length : lineEnd;
+    }
+    case 'first':
+      return 0;
+    case 'last':
+      return text.length;
+  }
 }
 
 /**
@@ -218,7 +274,7 @@ export function extractSplitChangeOps(prev: string, next: string): TextOp[] {
 }
 
 /** The text and the caret after `op`, as a text field makes them. */
-export function applyTextOp({ text, start, end }: TextSpot, op: TextOp): TextSpot {
+export function applyTextOp({ text, start, end, isBackward }: TextSpot, op: TextOp): TextSpot {
   const spliced = (from: number, to: number, inserted = ''): TextSpot => ({
     text: `${text.slice(0, from)}${inserted}${text.slice(to)}`,
     start: from + inserted.length,
@@ -231,7 +287,15 @@ export function applyTextOp({ text, start, end }: TextSpot, op: TextOp): TextSpo
     case 'place': {
       const isEnd = (place: number) => place === op.of.length;
       const at = (place: number) => (isEnd(place) ? text.length : placeInReading(op.of, place, text));
-      return { text, start: at(op.start), end: at(op.end) };
+      return { text, start: at(op.start), end: at(op.end), isBackward: undefined };
+    }
+    case 'selectAll':
+      return { text, start: 0, end: text.length, isBackward: undefined };
+    case 'caret': {
+      const [fixed, moving] = isBackward ? [end, start] : [start, end];
+      const at = placeOf(text, moving, op.to);
+      if (!op.selects) return caret(at);
+      return { text, start: Math.min(fixed, at), end: Math.max(fixed, at), isBackward: at < fixed };
     }
     case 'backspace':
       if (start !== end) return spliced(start, end);
@@ -241,11 +305,8 @@ export function applyTextOp({ text, start, end }: TextSpot, op: TextOp): TextSpo
       return spliced(start, (op.word ? nextWordOffset : nextCodePointOffset)(text, end));
     case 'move': {
       const { direction } = op;
-      if (direction === 'home') return caret(start === 0 ? 0 : text.lastIndexOf('\n', start - 1) + 1);
-      if (direction === 'end') {
-        const lineEnd = text.indexOf('\n', end);
-        return caret(lineEnd < 0 ? text.length : lineEnd);
-      }
+      if (direction === 'home') return caret(placeOf(text, start, 'home'));
+      if (direction === 'end') return caret(placeOf(text, end, 'end'));
       if (direction === 'up' || direction === 'down') {
         const lineOf = (at: number) => (at === 0 ? 0 : text.lastIndexOf('\n', at - 1) + 1);
         const line = lineOf(start);
