@@ -602,9 +602,9 @@ export function CanvasView() {
     };
   }, [boardKey, fitDocumentToView]);
 
-  /** The boards last listed, of this notebook. One that is open and not among them may be new. */
   /** The notebook whose first board was opened, or had not to be. */
   const firstOpenedRef = useRef<string | null>(null);
+  /** The boards last listed, of this notebook. One that is open and not among them may be new. */
   const listedRef = useRef<{
     vaultPath: string;
     keys: Set<string>;
