@@ -327,6 +327,9 @@ type SavedText =
  * be left with that, and opened again (`pageNow`).
  */
 interface PageNow {
+  vaultPath: string | null;
+  /** The page's id now: what waits for its turn goes to the page under its new name. */
+  id: string;
   /** A view shows it: another view of the page (a split pane) has its own. */
   isShown: boolean;
   /** What is on its way to the shell for the page. */
@@ -343,37 +346,52 @@ interface PageNow {
   moved: Map<string, Array<{ from: string; to: string }>>;
   /** The block `holder` that has the `text` of one that the steps of a block that was left took away. */
   joined: Map<string, { holder: string; text: string }>;
+  /**
+   * How many saves of a block's text are on their way, those of a view that was closed too: they are
+   * made over `moved`.
+   */
+  saving: Map<string, number>;
   /** The new blocks that were left empty and go away: a text typed into one then makes it anew. */
   emptied: Map<string, { below: string; indent: number; isTask: boolean }>;
   /** The blocks that the outliner's own commands took away: what was typed there went with them. */
   gone: Set<string>;
 }
 
-/** The pages by their notebook and id, each as it was shown last. */
-const pages = new Map<string, PageNow>();
+/** The pages that a view shows, or that something is on its way for. */
+const pages = new Set<PageNow>();
+
+useAppStore.subscribe(({ lastPageRename: renamed, vaultPath }, before) => {
+  if (!renamed || renamed === before.lastPageRename) return;
+  for (const page of pages) {
+    if (page.id === renamed.from && page.vaultPath === vaultPath) page.id = renamed.to;
+  }
+});
 
 /**
- * The page at `key` for the view that opens it: as the last view left it, when something it asked for
- * is still on its way.
+ * The page for the view that opens it: as the last view left it, when something it asked for is still
+ * on its way.
  */
-function pageNow(key: string): PageNow {
-  const known = pages.get(key);
-  if (known && !known.isShown && !known.line.isIdle) return known;
-  for (const [other, { isShown, line }] of pages) {
-    if (!isShown && line.isIdle) pages.delete(other);
+function pageNow(vaultPath: string | null, id: string): PageNow {
+  for (const page of pages) {
+    if (page.isShown) continue;
+    if (page.line.isIdle) pages.delete(page);
+    else if (page.id === id && page.vaultPath === vaultPath) return page;
   }
-  const page = newPage();
-  pages.set(key, page);
+  const page = newPage(vaultPath, id);
+  pages.add(page);
   return page;
 }
 
-const newPage = (): PageNow => ({
+const newPage = (vaultPath: string | null, id: string): PageNow => ({
+  vaultPath,
+  id,
   isShown: false,
   line: new PageLine(),
   shown: [],
   blocks: [],
   moved: new Map(),
   joined: new Map(),
+  saving: new Map(),
   emptied: new Map(),
   gone: new Set(),
 });
@@ -525,6 +543,14 @@ function noteLanded(
 function saveBefore(texts: BlockTexts, blockId: string): BlockSave | undefined {
   const save = texts.saves.get(blockId);
   return save?.how === 'left' ? undefined : save;
+}
+
+/** `save` is one of `PageNow.saving` until it has settled. */
+function noteSaving({ saving }: PageNow, blockId: string, save: Promise<unknown>) {
+  const count = (by: number) => saving.set(blockId, (saving.get(blockId) ?? 0) + by);
+  count(1);
+  const isOver = () => void count(-1);
+  save.then(isOver, isOver);
 }
 
 /** `blocks` are the page's now. */
@@ -751,12 +777,13 @@ export function BlockOutliner({
     visitRef.current = {
       pageId,
       id: isSame ? id : id + 1,
-      texts: isSame ? texts : noTexts(pageNow(`${vaultPath}\n${pageId}`)),
+      texts: isSame ? texts : noTexts(pageNow(vaultPath, pageId)),
     };
   }
   const { id: visit, texts } = visitRef.current;
   useLayoutEffect(() => {
     const { page } = texts;
+    pages.add(page);
     page.isShown = true;
     return () => {
       page.isShown = false;
@@ -791,9 +818,7 @@ export function BlockOutliner({
           throw new RpcCallError(tRef.current('notebookNotOpen'), 'other_vault');
         }
         const given = typeof command === 'function' ? command() : command;
-        // (The page may have got a new name while this waited for its turn.)
-        const shown = givenPageIdRef.current;
-        const onPage = wasRenamed(commandPageId, shown) ? shown : commandPageId;
+        const onPage = commandPageId === pageId ? texts.page.id : commandPageId;
         let isAnswered = false;
         const onAnswer = (res: EditorStateResult) => {
           isAnswered = true;
@@ -812,7 +837,7 @@ export function BlockOutliner({
           resolve(res);
         }, reject);
       }),
-    [pageTitle, runInOpenNotebook, texts, vaultPath],
+    [pageId, pageTitle, runInOpenNotebook, texts, vaultPath],
   );
   const inTurn = useCallback(<T,>(job: () => Promise<T>) => texts.page.line.ask(job), [texts]);
   const runEditorCommand = useCallback<typeof askShell>(
@@ -1331,7 +1356,7 @@ export function BlockOutliner({
   // (`BlockTexts`).
   const handleDraftBase = useCallback(
     (blockId: string, base: string | null) => {
-      const isSaving = texts.saves.has(blockId);
+      const isSaving = Boolean(texts.page.saving.get(blockId));
       texts.saves.delete(blockId);
       // (An editor that shows the block's text begins anew: the same text typed again is a change.)
       texts.flushed.delete(blockId);
@@ -1420,8 +1445,8 @@ export function BlockOutliner({
       }
       // The editor shows what the note reads, unless it is typed into again by then.
       const showAsSaved = () => {
-        // (Nor when a step has what is typed: it shows that itself.)
-        if (steps.ownsText(blockId) || (texts.live.get(blockId) ?? text) !== text) return;
+        // (Nor when a step or a newer save has what is typed.)
+        if (steps.ownsText(blockId) || save.isReplaced || (texts.live.get(blockId) ?? text) !== text) return;
         syncBlock(blockId);
       };
       // The block will read `text` once this lands: what is typed next is made from it. (Not what is
@@ -1552,6 +1577,7 @@ export function BlockOutliner({
       // (An editor that stays open with it names it itself, and so does a step.)
       const isNamed = () => save.isReplaced || (save.keepOpen && texts.live.has(blockId));
       if (!isInTurn) textOnItsWay(done, () => (isNamed() ? null : text));
+      noteSaving(texts.page, blockId, done);
       follow(sendBlockText(blockId, before, base, save, previous, how));
       return done;
     },
@@ -1663,6 +1689,7 @@ export function BlockOutliner({
       const saving = runEditorCommand(pageId, command, landed).then((res) => {
         if (res?.draftKeptAs) sayDraftKeptBeside();
       });
+      noteSaving(texts.page, blockId, saving);
       textOnItsWay(saving, () => text);
       saving.catch((err: unknown) => sayTextNotSaved(err, text));
     },
@@ -1824,6 +1851,9 @@ export function BlockOutliner({
             ? { type: 'insertBlockAfter', afterBlockId, text, indent, isTask, insteadOf }
             : { type: 'appendBlock', text, indent, isTask, insteadOf },
         );
+        // (Somebody else wrote into the block it was, which stays.)
+        const old = holder?.blockId;
+        if (res?.blocks.some((b) => b.id === old)) sayDraftKeptBeside();
         return asBlock(res, res?.focus?.blockId);
       };
 
@@ -2437,6 +2467,11 @@ export function BlockOutliner({
       return () => last?.leaves ?? madeFrom;
     },
     correct: (blockId, base, text) => saveApart(blockId, text, base),
+    isInNote: (blockId, text) => {
+      const reads = texts.page.blocks.find((b) => b.id === holderOf(texts, blockId))?.text;
+      const landed = texts.landed.get(blockId);
+      return reads === text || (landed?.text === text && landed.reads === reads);
+    },
     baseOf: (blockId) => texts.bases.get(blockId),
     followed: (spot) => {
       const holder = holderOf(texts, spot.blockId);
@@ -2587,9 +2622,7 @@ export function BlockOutliner({
       const { detail } = event as CustomEvent<FlushActiveEditDetail | null>;
       const askAgain = () =>
         Promise.allSettled(detail?.keepOpen ? saveOpenFields() : flushActiveEdits());
-      const left = isRetired() ? steps.takeRetired() : null;
-      if (left) {
-        const { spot, typed } = left;
+      for (const { spot, typed } of isRetired() ? steps.takeRetired() : []) {
         if (spot.text !== spot.base) saveApart(spot.blockId, spot.text, spot.base);
         const below: EditorCommand = { type: 'insertBlockAfter', afterBlockId: spot.blockId, text: typed };
         if (typed) runSafely(runEditorCommand(pageId, below));

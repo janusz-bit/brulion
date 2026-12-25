@@ -41,8 +41,13 @@ export type SplitBufferOp =
   | { type: 'move'; direction: 'left' | 'right' | 'home' | 'end' | 'up' | 'down' }
   | { type: 'split' };
 
-/** A key that changes the text or moves the caret in it, and leaves the block whole. */
-export type TextOp = Exclude<SplitBufferOp, { type: 'split' }>;
+/**
+ * What changes the text or moves the caret in it, and leaves the block whole. `place`: the caret was
+ * put (by a click) into `of`, the text the field showed by then.
+ */
+export type TextOp =
+  | Exclude<SplitBufferOp, { type: 'split' }>
+  | { type: 'place'; of: string; start: number; end: number };
 
 /** A text with the caret in it; `start` and `end` part where it is selected. */
 export interface TextSpot {
@@ -223,6 +228,10 @@ export function applyTextOp({ text, start, end }: TextSpot, op: TextOp): TextSpo
   switch (op.type) {
     case 'insert':
       return spliced(start, end, op.text);
+    case 'place': {
+      const at = (place: number) => placeInReading(op.of, place, text);
+      return { text, start: at(op.start), end: at(op.end) };
+    }
     case 'backspace':
       if (start !== end) return spliced(start, end);
       return spliced((op.word ? previousWordOffset : previousCodePointOffset)(text, start), end);
