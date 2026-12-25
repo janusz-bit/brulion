@@ -34,7 +34,7 @@ Tablica to plik `.canvas` w otwartym formacie **JSON Canvas** — tym samym, kt�
 - Kliknij dwukrotnie kartę tekstową albo grupę, żeby zmienić jej tekst; `Esc` albo kliknięcie obok kończy edycję.
 - Gdy zaznaczona jest jedna karta, na pasku narzędzi są **Połącz**, kolory i **Usuń kartę**. Gdy zaznaczona jest linia, są pole etykiety, kolory i **Usuń**.
 - Gdy zaznaczonych jest kilka kart, pasek na tablicy wyrównuje je, rozmieszcza równo, koloruje, duplikuje albo usuwa.
-- **Cofnij** i **Ponów** (`Ctrl+Z`, `Ctrl+Shift+Z`) działają dla każdej zmiany oprócz etykiety i koloru linii. `Ctrl+D` duplikuje zaznaczone karty, a `Del` je usuwa.
+- **Cofnij** i **Ponów** (`Ctrl+Z`, `Ctrl+Shift+Z`) działają dla każdej zmiany. `Ctrl+D` duplikuje zaznaczone karty, a `Del` je usuwa.
 - Strzałki przesuwają zaznaczone karty o jeden punkt, z `Shift` o dziesięć, a przy włączonej siatce o jej krok; `Esc` czyści zaznaczenie.
 
 ## Linki, wyszukiwanie i zmiana nazw

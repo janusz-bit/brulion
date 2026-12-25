@@ -34,7 +34,7 @@ Ein Canvas ist eine `.canvas`-Datei im offenen Format **JSON Canvas** — demsel
 - Doppelklicke auf eine Textkarte oder eine Gruppe, um ihren Text zu bearbeiten; `Esc` oder ein Klick daneben beendet die Bearbeitung.
 - Ist eine Karte ausgewählt, hat die Werkzeugleiste **Verbinden**, Farben und **Karte löschen**. Ist eine Linie ausgewählt, hat sie ein Feld für die Beschriftung, Farben und **Löschen**.
 - Sind mehrere Karten ausgewählt, kannst du sie mit einer Leiste auf dem Canvas ausrichten, gleichmäßig verteilen, färben, duplizieren oder löschen.
-- **Rückgängig** und **Wiederholen** (`Ctrl+Z`, `Ctrl+Shift+Z`) gelten für jede Änderung außer der Beschriftung und der Farbe einer Linie. `Ctrl+D` dupliziert die ausgewählten Karten, `Del` löscht sie.
+- **Rückgängig** und **Wiederholen** (`Ctrl+Z`, `Ctrl+Shift+Z`) gelten für jede Änderung. `Ctrl+D` dupliziert die ausgewählten Karten, `Del` löscht sie.
 - Die Pfeiltasten verschieben die ausgewählten Karten um einen Punkt, mit `Shift` um zehn und bei eingeschaltetem Raster um einen Rasterschritt; `Esc` hebt die Auswahl auf.
 
 ## Links, Suche und Umbenennen

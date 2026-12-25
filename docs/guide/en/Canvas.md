@@ -34,7 +34,7 @@ A canvas is a `.canvas` file in the open **JSON Canvas** format — the same one
 - Double-click a text card or a group to edit its text; `Esc` or a click outside ends editing.
 - With one card selected, the toolbar has **Connect**, colours and **Delete card**. With a line selected, it has a field for its label, colours and **Delete**.
 - With several cards selected, a bar on the canvas aligns them, distributes them evenly, colours, duplicates or deletes them.
-- **Undo** and **Redo** (`Ctrl+Z`, `Ctrl+Shift+Z`) work for every change but the label and the colour of a line. `Ctrl+D` duplicates the selected cards and `Del` deletes them.
+- **Undo** and **Redo** (`Ctrl+Z`, `Ctrl+Shift+Z`) work for every change. `Ctrl+D` duplicates the selected cards and `Del` deletes them.
 - The arrow keys move the selected cards by one point, with `Shift` by ten, and with the grid on by a step of it; `Esc` clears the selection.
 
 ## Links, search and renaming

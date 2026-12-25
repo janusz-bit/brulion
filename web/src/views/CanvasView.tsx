@@ -1161,12 +1161,10 @@ export function CanvasView() {
     }));
   };
 
-  const handleUpdateEdge = (edgeId: string, patch: Partial<CanvasEdge>) => {
-    replaceCurrentDraft((prev) => ({
-      ...prev,
-      edges: prev.edges.map((e) => (e.id === edgeId ? { ...e, ...patch } : e)),
-    }));
-  };
+  const withEdge = (edgeId: string, patch: Partial<CanvasEdge>) => (prev: CanvasDocument) => ({
+    ...prev,
+    edges: prev.edges.map((e) => (e.id === edgeId ? { ...e, ...patch } : e)),
+  });
 
   const handleNewCanvas = async () => {
     if (!client) return;
@@ -1845,7 +1843,12 @@ export function CanvasView() {
                   className="bases-input"
                   placeholder={t('canvasEdgeLabelPlaceholder')}
                   value={selectedEdge.label ?? ''}
-                  onChange={(e) => handleUpdateEdge(selectedEdge.id, { label: e.target.value })}
+                  // (What is typed until the field is left is one step to undo.)
+                  onFocus={() => change(beginStep)}
+                  onBlur={() => change(endStep)}
+                  onChange={(e) =>
+                    replaceCurrentDraft(withEdge(selectedEdge.id, { label: e.target.value }))
+                  }
                 />
                 <div className="drawing-swatches" role="group" aria-label={t('canvasCardColorAria')}>
                   {NODE_COLORS.map((swatch) => {
@@ -1860,9 +1863,11 @@ export function CanvasView() {
                         aria-label={swatch.label}
                         aria-pressed={active}
                         onClick={() =>
-                          handleUpdateEdge(selectedEdge.id, {
-                            color: swatch.code === 'default' ? undefined : swatch.code,
-                          })
+                          pushDraft(
+                            withEdge(selectedEdge.id, {
+                              color: swatch.code === 'default' ? undefined : swatch.code,
+                            }),
+                          )
                         }
                       />
                     );

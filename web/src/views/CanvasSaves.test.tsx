@@ -401,6 +401,31 @@ describe('a board saves itself', () => {
     await waitFor(() => expect(files.texts()).toHaveLength(3));
   });
 
+  it('undo takes back the label and the colour of a line, each as one step', async () => {
+    const edge = { id: 'linia', fromNode: 'Remont-1', toNode: 'Remont-2', label: 'potem' };
+    await files.write({ ...board(REMONT, 'Remont', 'Kafelki', 'Fuga'), edges: [edge] });
+    await show(REMONT);
+    const pill = await screen.findByTestId('canvas-edge-label-linia');
+    fireEvent.click(pill);
+    const field = screen.getByDisplayValue('potem');
+    act(() => field.focus());
+    for (const value of ['potem ż', 'potem żó', 'potem żółw']) fireEvent.change(field, { target: { value } });
+    act(() => field.blur());
+    const isColoured = () =>
+      document.querySelectorAll('.canvas-color-dot--active')[0] !== colours()[0];
+    const colours = () => document.querySelectorAll('.canvas-color-dot');
+    fireEvent.click(colours()[2]!);
+    expect(isColoured()).toBe(true);
+
+    const undo = screen.getByTestId('canvas-undo-btn');
+    fireEvent.click(undo);
+    expect(isColoured()).toBe(false);
+    expect(pill).toHaveTextContent('potem żółw');
+    fireEvent.click(undo);
+    expect(pill).toHaveTextContent(/^potem$/);
+    expect(undo).toBeDisabled();
+  });
+
   it('once for a card that is dragged, when it is let go of', async () => {
     pointer('pointerdown', node('Ogród-1'));
     const surface = screen.getByTestId('canvas-board');
