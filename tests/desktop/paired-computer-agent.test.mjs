@@ -149,8 +149,10 @@ test('an agent that is not installed there, and a pairing taken back, are said i
   await app.waitFor({ text: 'Agent na „Laptop Żanety” zakończył działanie' }, 30_000);
   await until(async () => (await composerText(app)) === 'jesteś tam?', 'the message is back');
 
-  computer.acp('revoke', '--all');
+  // (Chosen first: within seconds the app hears that this computer takes it no more, and offers its
+  // agents no longer.)
   await chooseAgent(app, 'Próbny');
+  computer.acp('revoke', '--all');
   const before = computer.prompts().length;
   await app.click({ objectName: 'chat-composer-input' });
   await app.key('Return');

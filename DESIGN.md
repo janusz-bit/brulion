@@ -978,7 +978,8 @@ where it applies selected, error (Crimson text + icon under the field), empty.
   whose toasts stay for half a minute and whose buttons are on the right. The drawing board and the
   scanner fill the window and have their buttons in that corner: there the toasts stand in the lower
   right corner of the canvas (`ToastSlot`), what is drawn goes on under them, and the keyboard, which
-  stays inside the dialog, reaches them.
+  stays inside the dialog, reaches them. On a phone the drawing board scrolls, and "Close" and "Save"
+  (or the question before a drawing is thrown away) stay at the dialog's lower edge over it.
 - **Empty states:** one line of what is missing, one action; no paragraphs, no illustration tiles.
 
 ### Motion
