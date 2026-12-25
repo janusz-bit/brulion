@@ -10,8 +10,8 @@ brulion: document
 Tablica to plik `.canvas` w otwartym formacie **JSON Canvas** — tym samym, którego używa Obsidian Canvas. Tablica zrobiona w Obsidianie otwiera się i daje edytować w Brulionie, i odwrotnie; Brulion zmienia tylko to, co zmienisz, a resztę pliku zostawia bajt w bajt (także ustawienia wtyczek Obsidiana, których nie zna).
 
 ## Nowa tablica
-- Paleta poleceń (`Ctrl+K`) → **Nowa tablica**, albo menu stron na pasku bocznym (**…** obok stron) → **Nowa tablica**, albo menu folderu → **Nowa tablica tutaj**. Brulion tworzy `Tablica bez tytułu.canvas` i ją otwiera; nazwę zmienisz na pasku bocznym jak każdego pliku.
-- Tablica otwiera się z paska bocznego, z linku `[[Plan.canvas]]`, z wyszukiwania i z szybkiego przełącznika (`Ctrl+O`).
+- W widoku **Tablica** przycisk **Nowa tablica** tworzy pustą tablicę w głównym folderze notatnika i ją otwiera. Jej plik dostaje nazwę z numerem (`canvas-….canvas`). Tablic nie ma na liście stron na pasku bocznym: żeby zmienić nazwę, zmień nazwę pliku w folderze notatnika albo w Obsidianie.
+- Tablica otwiera się z listy u góry widoku **Tablica**, z linku `[[Plan.canvas]]`, z wyszukiwania i z szybkiego przełącznika (`Ctrl+O`). Ta, którą doda inny program albo synchronizacja, sama pojawia się na tej liście.
 
 ## Dodawanie kart
 - **Kliknij dwukrotnie** (stuknij dwa razy) puste miejsce — pojawi się tam karta tekstowa i od razu możesz pisać. Tekst to Markdown: nagłówki, listy, `**pogrubienie**`, `[[linki]]`, `#tagi`, zadania.
@@ -52,4 +52,4 @@ Tablica to plik `.canvas` w otwartym formacie **JSON Canvas** — tym samym, kt�
 - **Więcej** → **Eksportuj jako obraz PNG** albo **Eksportuj jako obraz SVG** zapisuje obraz całej tablicy obok niej. Eksport notatnika do HTML pokazuje tablice jako obrazy.
 
 > [!example] Spróbuj
-> Przykładowy brulion (*Ustawienia → O aplikacji → Przykładowy brulion*) ma tablicę *Plan remontu.canvas* — otwórz ją z paska bocznego i poprzesuwaj karty.
+> Przykładowy brulion (*Ustawienia → O aplikacji → Przykładowy brulion*) ma tablicę *Plan remontu.canvas* — otwórz ją z listy w widoku **Tablica** i poprzesuwaj karty.

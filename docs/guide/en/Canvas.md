@@ -10,8 +10,8 @@ A **canvas** is a whiteboard: cards laid out freely on an endless surface and co
 A canvas is a `.canvas` file in the open **JSON Canvas** format — the same one Obsidian Canvas uses. A canvas made in Obsidian opens and can be edited in Brulion, and the other way round; Brulion changes only what you change and keeps everything else in the file byte for byte (also settings of Obsidian plugins it doesn't know).
 
 ## A new canvas
-- The command palette (`Ctrl+K`) → **New canvas**, or the sidebar's pages menu (**…** next to the pages) → **New canvas**, or a folder's menu → **New canvas here**. Brulion makes `Untitled canvas.canvas` and opens it; rename it in the sidebar like any file.
-- A canvas opens from the sidebar, from a link `[[Plan.canvas]]`, from search and from the quick switcher (`Ctrl+O`).
+- In the **Canvas** view, **New board** makes an empty canvas in the notebook's main folder and opens it. Its file gets a name with a number (`canvas-….canvas`). Canvases aren't in the sidebar's list of pages: to rename one, rename its file in the folder of the notebook, or in Obsidian.
+- A canvas opens from the list at the top of the **Canvas** view, from a link `[[Plan.canvas]]`, from search and from the quick switcher (`Ctrl+O`). One that another program or a sync adds shows up in that list by itself.
 
 ## Adding cards
 - **Double-click** (double tap) an empty spot — a text card appears there and you can type right away. Text is Markdown: headings, lists, `**bold**`, `[[links]]`, `#tags`, tasks.
@@ -52,4 +52,4 @@ A canvas is a `.canvas` file in the open **JSON Canvas** format — the same one
 - **More** → **Export as PNG picture** or **Export as SVG picture** saves a picture of the whole canvas next to it. An HTML export of the notebook shows canvases as pictures.
 
 > [!example] Try it
-> The sample notebook (*Settings → About → Sample notebook*) has a canvas, *Home renovation plan.canvas* — open it from the sidebar and move things around.
+> The sample notebook (*Settings → About → Sample notebook*) has a canvas, *Home renovation plan.canvas* — open it from the list in the **Canvas** view and move things around.

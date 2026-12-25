@@ -90,6 +90,11 @@ function notebook() {
   };
   const unlisted = new Set<string>();
   let isLocked = false;
+  /** The notebooks that open locked. */
+  const withPin = new Set<string>();
+  const refuseLocked = () => {
+    if (isLocked && withPin.has(opened)) throw new RpcCallError('Application is locked.', 'locked');
+  };
   let heldLists: Array<() => void> | null = null;
   /** The boards whose `canvas.read` waits, with what lets each go. */
   const heldReads = new Map<string, Array<() => void>>();
@@ -113,6 +118,10 @@ function notebook() {
       const status = await base.call('vault.open', params);
       opened = params.path;
       files = opened === DRUGI ? second : own;
+      if (withPin.has(opened)) {
+        isLocked = true;
+        send({ type: 'lock.changed', locked: true });
+      }
       tell('opened', opened);
       const waiting = opening;
       if (waiting) await new Promise<void>((resolve) => waiting.push(resolve));
@@ -121,6 +130,7 @@ function notebook() {
     },
     'lock.status': async () => ({ ...(await base.call('lock.status', {})), locked: isLocked }),
     'canvas.list': async () => {
+      refuseLocked();
       const waiting = heldLists;
       if (waiting) await new Promise<void>((resolve) => waiting.push(resolve));
       return {
@@ -135,6 +145,7 @@ function notebook() {
       };
     },
     'canvas.read': async ({ canvasId }: RpcParams<'canvas.read'>) => {
+      refuseLocked();
       note('canvas.read');
       // The shell reads a file it would not write over as little as it writes over it.
       const refused = files === own && pathOf(canvasId) === OGROD ? refusal : null;
@@ -199,6 +210,7 @@ function notebook() {
     unlisted,
     /** The boards of the second notebook. */
     second,
+    withPin,
     /** The shell has the notebook open, and nobody was told. */
     isOpen: async (path: string) => {
       await base.call('vault.open', { path });
@@ -984,6 +996,34 @@ describe('another notebook that is opened', () => {
 describe('the board on the screen', () => {
   const open = (path: string) => act(() => store().openVault(path));
 
+  it('shows its first board once its PIN is given', async () => {
+    files.withPin.add(DRUGI);
+    await open(DRUGI);
+    await aMoment();
+    expect(store().lockStatus.locked).toBe(true);
+    await files.lock(false);
+    expect(await screen.findByText('Z drugiego notatnika')).toBeInTheDocument();
+    expect(store().activeCanvas?.id).toBe(OGROD);
+  });
+
+  it('keeps on the screen a card put there before all of it was read', async () => {
+    files.second.clear();
+    const call = files.client.call.bind(files.client);
+    vi.spyOn(files.client, 'call').mockImplementation(async (method, params) => {
+      const answer = await call(method, params);
+      if (method === 'templates.list') await new Promise((r) => setTimeout(r, 900));
+      return answer;
+    });
+    act(() => void store().openVault(DRUGI));
+    await waitFor(() => expect(store().vaultPath).toBe(DRUGI));
+    await act(() => new Promise((r) => setTimeout(r, 100)));
+    addCard();
+    await waitFor(() => expect(files.saves).toHaveLength(1));
+    await aMoment();
+    await aMoment();
+    expect(screen.getByText('Nowa karta')).toBeInTheDocument();
+  });
+
   it('is there again after a notebook that has none', async () => {
     files.second.clear();
     await open(DRUGI);
@@ -1128,5 +1168,45 @@ describe('a card in which something is composed', () => {
     expect(screen.queryByText('Z telefonu')).not.toBeInTheDocument();
     fireEvent.blur(field);
     expect(await screen.findByText('Z telefonu')).toBeInTheDocument();
+  });
+});
+
+describe('a board on the screen', () => {
+  it('gives way to one that is there when its file goes while it is open', async () => {
+    await show(REMONT);
+    files.files.delete(REMONT);
+    files.files.set('Remont 2.canvas', board('Remont 2.canvas', 'Remont 2', 'Kafelki'));
+    await act(async () => files.tell());
+    expect(await screen.findByText('Żółw')).toBeInTheDocument();
+    const names = within(screen.getByLabelText('Wybierz tablicę Canvas')).getAllByRole('option');
+    expect(names.map((o) => o.textContent)).toEqual(['Ogród', 'Remont 2']);
+  });
+
+  it('stays when another program takes all of its cards away', async () => {
+    await show(REMONT);
+    await files.write(board(REMONT, 'Remont'));
+    await aMoment();
+    expect(store().activeCanvas?.id).toBe(REMONT);
+  });
+
+  it('opens also when it is asked for twice', async () => {
+    await act(() => store().navigate({ destination: 'journal' }));
+    act(() => useAppStore.setState({ activeCanvas: null }));
+    const letGo = files.holdReadsOf(OGROD);
+    await act(() => store().navigate({ destination: 'canvas' }));
+    await waitFor(() => expect(store().canvasRequestedId).toBe(OGROD));
+    await act(() => store().navigate({ destination: 'canvas' }));
+    await letGo();
+    expect(await screen.findByText('Żółw')).toBeInTheDocument();
+  });
+
+  it('has beside it in the list a board another program makes', async () => {
+    const names = () =>
+      within(screen.getByLabelText('Wybierz tablicę Canvas')).getAllByRole('option').map((o) => o.textContent);
+    await waitFor(() => expect(names()).toEqual(['Ogród', 'Remont']));
+    files.files.set('Łąka.canvas', board('Łąka.canvas', 'Łąka', 'Ćma'));
+    await act(async () => files.tell());
+    await waitFor(() => expect(names()).toEqual(['Ogród', 'Remont', 'Łąka']));
+    expect(screen.getByText('Żółw')).toBeInTheDocument();
   });
 });
