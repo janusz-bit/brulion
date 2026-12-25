@@ -1217,6 +1217,10 @@ describe('AgentsView ACP-first T3Code & Notes integration', () => {
     modal = await screen.findByTestId('acp-delegate-modal');
     expect(within(modal).getByTestId('acp-delegate-prompt-input')).toHaveValue('Sprawdź żółć');
     expect(harness.calls.some((c) => c.cmd === 'acp_thread_send')).toBe(false);
+    // The composer is empty by now: Escape asks before the only copy of the task goes.
+    fireEvent.keyDown(within(modal).getByTestId('acp-delegate-prompt-input'), { key: 'Escape' });
+    fireEvent.click(within(modal).getByTestId('acp-delegate-discard-keep'));
+    expect(within(modal).getByTestId('acp-delegate-prompt-input')).toHaveValue('Sprawdź żółć');
 
     // 3. Pick Codex, choose worktree, toggle Notes access ON, and submit
     // Verify composer, header, and delegate modal each expose a unique notes-access testid
