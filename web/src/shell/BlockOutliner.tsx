@@ -1723,6 +1723,31 @@ export function BlockOutliner({
     [goOnIn, pageId, runEditorCommand, sayDraftKeptBeside, sayTextNotSaved, texts],
   );
 
+  const editedBlockRef = useRef(focusedBlockId);
+  /**
+   * A block left while it is only an opening line of code ("```js", no Enter) gets the closing one:
+   * the note read again would take the blocks below into the code. (Code of a list item ends with it.)
+   */
+  const closeLoneFence = useCallback(
+    (blockId: string, typed?: string) => {
+      // (Nothing is asked for a block that cannot be one: the keys after that would wait for it.)
+      const shown = texts.page.blocks.find((b) => b.id === blockId)?.text;
+      const known = [typed, shown, texts.flushed.get(blockId), texts.live.get(blockId)];
+      if (!steps.goesOnIn(pageId, blockId) && !known.some((text) => text && loneFence(text))) return;
+      const closed = inTurn(async () => {
+        const block = texts.page.blocks.find((b) => b.id === blockId);
+        if (!block || block.isTask || block.listMarker) return;
+        const fence = loneFence(block.text);
+        // (It may be edited again, or have a text on its way.)
+        if (!fence || editedBlockRef.current === blockId || texts.saves.has(blockId)) return;
+        const { text } = block;
+        await askShell(pageId, { type: 'updateBlock', blockId, text: `${text}\n${fence}`, baseText: text });
+      });
+      runSafely(closed);
+    },
+    [askShell, inTurn, pageId, runSafely, steps, texts],
+  );
+
   /**
    * A block's editor went away holding text that was never handed over (`BlockItem`'s
    * `onDraftOrphaned`): there was no blur.
@@ -1756,6 +1781,7 @@ export function BlockOutliner({
       if (isTaken && text.trim() === '' && base.trim() === '') return;
       if (!leftThePage || isTaken) {
         saveApart(blockId, text, base, isTaken);
+        if (!isTaken) closeLoneFence(blockId, text);
         return;
       }
       if (texts.page.gone.has(blockId) || text.trim().length === 0) return;
@@ -1791,7 +1817,7 @@ export function BlockOutliner({
         // (The block before it may have gone too while this ran.)
         .catch((err: unknown) => sayTextNotSaved(err, text));
     },
-    [blocks, pageId, pushToast, runEditorCommand, saveApart, sayTextNotSaved, steps, t, texts, visit],
+    [blocks, closeLoneFence, pageId, pushToast, runEditorCommand, saveApart, sayTextNotSaved, steps, t, texts, visit],
   );
 
   // The "add a block" row's text as last shown, saved when the view goes away under it or shows
@@ -2698,35 +2724,14 @@ export function BlockOutliner({
     [visibleEntries],
   );
 
-  /**
-   * A block left while it is only an opening line of code ("```js", no Enter) gets the closing one:
-   * the note read again would take the blocks below into the code. (Code of a list item ends with it.)
-   */
-  const closeLoneFence = (blockId: string) => {
-    const closed = inTurn(async () => {
-      const at = texts.page.blocks.findIndex((b) => b.id === blockId);
-      const block = texts.page.blocks[at];
-      if (!block || block.isTask || block.listMarker || at === texts.page.blocks.length - 1) return;
-      const fence = loneFence(block.text);
-      // (It may be edited again, or have a text on its way.)
-      if (!fence || editedBlockRef.current === blockId || texts.saves.has(blockId)) return;
-      const { text } = block;
-      await askShell(pageId, { type: 'updateBlock', blockId, text: `${text}\n${fence}`, baseText: text });
-    });
-    runSafely(closed);
-  };
-  const closeLoneFenceRef = useRef(closeLoneFence);
-  closeLoneFenceRef.current = closeLoneFence;
-  const editedBlockRef = useRef(focusedBlockId);
   useEffect(() => {
     editedBlockRef.current = focusedBlockId;
     if (focusedBlockId === null) return undefined;
-    const close = closeLoneFenceRef.current;
     return () => {
       editedBlockRef.current = null;
-      close(focusedBlockId);
+      closeLoneFence(focusedBlockId);
     };
-  }, [focusedBlockId, pageId, visit]);
+  }, [closeLoneFence, focusedBlockId]);
 
   const handleBlurBlock = useCallback(
     (blockId: string) => {

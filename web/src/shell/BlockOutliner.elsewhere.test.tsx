@@ -578,11 +578,14 @@ describe('a block left with an opening line of code alone', () => {
     ['~~~~ ż', 'an arrow', '~~~~ ż\n~~~~'],
     ['```', 'another page', '```\n```'],
     ['```js', 'Home before the click', '```js\n```'],
+    ['```js', 'a click while a step is on its way', '```js\n```'],
     ['a ```js', 'a click', 'a ```js'],
   ])('gets the closing one ("%s", left by %s)', async (typed, how, text) => {
     const { shell } = await openParagraphs();
     openBlock(1);
     press('Backspace');
+    if (how.endsWith('on its way')) press('ArrowUp', { altKey: true });
+    if (how.endsWith('on its way')) press('ArrowDown', { altKey: true });
     type(typed);
     if (how.startsWith('Home')) act(() => void saveOpenFields());
     if (how === 'an arrow') press('ArrowDown');
@@ -591,6 +594,29 @@ describe('a block left with an opening line of code alone', () => {
     await shell.settle();
     expect(await shell.note()).toEqual(['ala', text, 'kota']);
     expect(isKeptBeside()).toBe(false);
+    // One undo takes the closing line out again.
+    if (text === typed) return;
+    await showPage(PAGE);
+    act(() => void useAppStore.getState().runEditorCommand(PAGE, { type: 'undo' }));
+    await shell.settle();
+    expect(await shell.note()).toEqual(['ala', typed, 'kota']);
+  });
+
+  it('gets none from a change that no person made here, nor a second one', async () => {
+    const { shell } = await openParagraphs();
+    openBlock(0);
+    await writes(shell, 'x', '```py');
+    const { id: blockId } = useAppStore.getState().activePage!.blocks[0]!;
+    act(() => void useAppStore.getState().runEditorCommand(PAGE, { type: 'toggleBlockFold', blockId }));
+    await shell.settle();
+    openBlock(2);
+    await shell.settle();
+    expect(await shell.note()).toEqual(['ala', '```py', 'kota']);
+    openBlock(1);
+    await writes(shell, '```py', '```py\n```');
+    openBlock(2);
+    await shell.settle();
+    expect(await shell.note()).toEqual(['ala', '```py\n```', 'kota']);
   });
 
   it('gets none in a list, whose item ends it', async () => {
@@ -603,7 +629,7 @@ describe('a block left with an opening line of code alone', () => {
     expect(await shell.note()).toEqual(['ala', '```js', 'kota']);
   });
 
-  it('gets none while it is edited, nor when it is the last one', async () => {
+  it('gets none while it is edited, and one as the last block too', async () => {
     const { shell } = await openParagraphs();
     openBlock(1);
     press('Backspace');
@@ -621,7 +647,7 @@ describe('a block left with an opening line of code alone', () => {
     for (let i = 0; i < 4; i += 1) press('Backspace');
     type('```');
     await leave(shell);
-    expect(await shell.note()).toEqual(['ala', '```jsx\n```', '```']);
+    expect(await shell.note()).toEqual(['ala', '```jsx\n```', '```\n```']);
   });
 });
 
