@@ -1249,7 +1249,15 @@ pub(crate) fn serve_acp_host(
     });
     let agents = match loaded {
         Ok((inline, all)) => {
-            options.agents = inline;
+            // A pipe (`--agents <(...)`) gives its list once: those agents stay as they are.
+            if options.agents_file.is_empty()
+                || std::path::Path::new(&options.agents_file).is_file()
+            {
+                options.agents = inline;
+            } else {
+                options.agents = all.clone();
+                options.agents_file.clear();
+            }
             all
         }
         Err(msg) => {

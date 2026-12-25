@@ -337,6 +337,8 @@ impl SyncHook for FakeSyncHook {
 #[derive(Default)]
 struct FakeGitState {
     worktrees: Vec<Worktree>,
+    /// Local branches that are there without a worktree.
+    left_branches: Vec<String>,
     branches: Vec<Branch>,
     changes: Vec<GitFileChange>,
     commits: Vec<GitCommitRequest>,
@@ -359,6 +361,14 @@ impl FakeGitBackend {
 }
 
 impl GitBackend for FakeGitBackend {
+    fn has_branch(&self, _folder: &str, branch: &str) -> bool {
+        self.state
+            .borrow()
+            .left_branches
+            .iter()
+            .any(|b| b == branch)
+    }
+
     fn worktrees(&mut self, _folder: &str) -> GitOp<GitWorktreeList> {
         GitOp::Ready(GitWorktreeList {
             ok: true,
@@ -914,8 +924,25 @@ fn agents_file_takes_every_field_as_it_is() {
     );
 
     // The same id twice, and entries that are none; no error tells what a command holds.
-    let twice = parse_host_agents("moj=/usr/bin/c").expect("inline");
-    assert!(load_host_agents(AGENTS_FILE, &twice, &mem).is_err());
+    let twice = parse_host_agents("claude=/usr/bin/c").expect("inline");
+    let err = load_host_agents(AGENTS_FILE, &twice, &mem).unwrap_err();
+    assert!(
+        err.contains(AGENTS_FILE) && err.contains("entry 2"),
+        "{err}"
+    );
+    mem.insert_file(
+        AGENTS_FILE,
+        agents_json(&[
+            ("moj", "", "/bin/a"),
+            ("inny", "", "/bin/a"),
+            ("moj", "", "/bin/b"),
+        ]),
+    );
+    let err = load_host_agents(AGENTS_FILE, &[], &mem).unwrap_err();
+    assert!(
+        err.contains(AGENTS_FILE) && err.contains("entry 3"),
+        "{err}"
+    );
     let too_long = "a".repeat(65);
     for (id, command) in [
         ("bad id", "/usr/bin/a --key s3cret"),
@@ -2512,11 +2539,27 @@ fn a_worktree_asked_for_again_under_its_id_is_made_once() {
     assert_ne!(ask(&mut h, &token, "", ""), first);
     assert_eq!(made(), 4);
 
-    // One whose folder is not there any more is made again.
+    // One whose folder is not there any more is made again, on a branch of its own: git keeps
+    // that of the removed one.
     const REMOVED: &str = r#","id":"start-0002""#;
-    ask(&mut h, &token, REMOVED, "");
-    ask(&mut h, &token, REMOVED, "");
+    let removed = ask(&mut h, &token, REMOVED, "");
+    let name = removed.rsplit('/').next().unwrap();
+    git.borrow_mut()
+        .left_branches
+        .push(format!("brulion/{name}"));
+    let again = ask(&mut h, &token, REMOVED, "");
+    assert_ne!(again, removed);
     assert_eq!(made(), 6);
+
+    // One removed with its branch, whose folder another device got since, is not that device's.
+    git.borrow_mut().left_branches.clear();
+    const LOST: &str = r#","id":"start-0003""#;
+    let lost = ask(&mut h, &token, LOST, "");
+    assert_eq!(ask(&mut h, &other, LOST, ""), lost);
+    h.mem.borrow_mut().insert_dir(&lost);
+    assert_eq!(ask(&mut h, &other, LOST, ""), lost);
+    assert_ne!(ask(&mut h, &token, LOST, ""), lost);
+    assert_eq!(made(), 9);
 
     let bad = json_object(r#"{"title":"Rabat","id":"zły id"}"#);
     let resp = h.json_req("POST", WORKTREES, Some(&token), Some(&bad));
@@ -2524,7 +2567,7 @@ fn a_worktree_asked_for_again_under_its_id_is_made_once() {
         (resp.status, resp.error_code().as_str()),
         (400, "bad_request")
     );
-    assert_eq!(made(), 6);
+    assert_eq!(made(), 9);
 }
 
 #[test]

@@ -1033,7 +1033,8 @@ written, its plan and steps, the diffs of files, its questions, its model and mo
   for `info` or a stream): an agent added, changed or removed there is so for the devices at once,
   while running streams keep the agent they started with; the agents of `--agent` stay. A server
   refuses to start with a file that is missing or broken; one that runs keeps the last good list
-  and says so once in its log, naming the file and the entry, not what is in it. A server with a
+  and says so once in its log, naming the file and the entry, not what is in it. (A list from a
+  pipe, `--agents <(…)`, is read once and stays.) A server with a
   link to the app ("The app's own conversations" below) may start with an empty list.
 * **A command stays on this computer**: it may have a key among its arguments, so the log names the
   agent, and the line printed at the start and `info` give of its command only the program's file

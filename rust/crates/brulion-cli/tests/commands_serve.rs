@@ -1248,6 +1248,58 @@ fn acp_serve_reads_its_agents_file_again_while_it_runs() {
     }
 }
 
+/// The list may come from a pipe (`--agents <(...)`), which gives it once.
+#[cfg(unix)]
+#[test]
+fn acp_serve_takes_its_agents_from_a_pipe() {
+    let tmp = TempDir::new("acp-serve-pipe");
+    let vault = tmp.join_str("Notatki");
+    let state_file = tmp.join_str("state/acp-remote.json");
+    let pipe = tmp.join_str("state/agenci");
+    fs::create_dir_all(&vault).expect("mkdir vault");
+    fs::create_dir_all(tmp.join("state")).expect("mkdir state");
+    assert!(
+        std::process::Command::new("mkfifo")
+            .arg(&pipe)
+            .status()
+            .expect("mkfifo")
+            .success()
+    );
+    let writer = pipe.clone();
+    thread::spawn(move || {
+        let _ = fs::write(
+            writer,
+            r#"[{"id":"moj","name":"Mój","command":"/bin/cat"}]"#,
+        );
+    });
+    let (done_tx, done) = std::sync::mpsc::channel();
+    thread::spawn(move || {
+        let stop = Arc::new(AtomicBool::new(false));
+        let at_once = Arc::clone(&stop);
+        let ctx = empty_context()
+            .with_stop_signal(stop)
+            .with_on_listening(Box::new(move |_| at_once.store(true, Ordering::Relaxed)));
+        let args = [
+            "acp",
+            "serve",
+            "--vault",
+            &vault,
+            "--state-file",
+            &state_file,
+            "--agents",
+            &pipe,
+            "--port",
+            "0",
+        ];
+        let _ = done_tx.send(cli_with(ctx, &args, ""));
+    });
+    let (code, out, err) = done
+        .recv_timeout(Duration::from_secs(20))
+        .expect("the server started and stopped");
+    assert_eq!(code, 0, "stdout={out} stderr={err}");
+    assert!(out.contains("\"moj\""), "{out}");
+}
+
 // ---- 7. `acp agent` over piped stdin/stdout ----------------------------------------------------
 
 #[test]

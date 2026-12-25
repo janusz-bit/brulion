@@ -498,16 +498,24 @@ fn read_agents_file(file: &str, fs: &dyn StateFs) -> Result<Vec<u8>, String> {
         .map_err(|e| format!("cannot read {file}: {e}"))
 }
 
-/// The agents of the file, then the `inline` ones of `--agent`. An id given twice is an error.
+/// The agents of the `file`, then the `inline` ones of `--agent`. An id given twice is an error,
+/// which names the file's entry if it is one of those.
 fn with_inline_agents(
+    file: &str,
     mut agents: Vec<HostAgent>,
     inline: &[HostAgent],
 ) -> Result<Vec<HostAgent>, String> {
-    agents.extend_from_slice(inline);
     let mut ids = BTreeSet::new();
-    if let Some(twice) = agents.iter().find(|a| !ids.insert(a.id.as_str())) {
+    if let Some(twice) = inline.iter().find(|a| !ids.insert(a.id.as_str())) {
         return Err(format!("the agent {} is given twice", twice.id));
     }
+    if let Some(at) = agents.iter().position(|a| !ids.insert(a.id.as_str())) {
+        return Err(format!(
+            "{file}: entry {} has the id of another agent",
+            at + 1
+        ));
+    }
+    agents.extend_from_slice(inline);
     Ok(agents)
 }
 
@@ -522,7 +530,7 @@ pub fn load_host_agents(
     } else {
         parse_agents_file(file, &read_agents_file(file, fs)?)?
     };
-    with_inline_agents(listed, inline)
+    with_inline_agents(file, listed, inline)
 }
 
 /// The agents a running server offers: those of `--agent` and those of the `--agents` file, which
@@ -597,7 +605,7 @@ impl HostAgentsStore {
         };
         self.seen = stamp;
         let loaded = parse_agents_file(&self.path, &raw)
-            .and_then(|listed| with_inline_agents(listed, &self.inline));
+            .and_then(|listed| with_inline_agents(&self.path, listed, &self.inline));
         match loaded {
             Ok(agents) => {
                 self.problem.clear();
@@ -1492,6 +1500,11 @@ pub trait GitBackend {
 
     fn checkpoint_ref(&self, id: &str) -> String {
         format!("refs/brulion/checkpoints/{id}")
+    }
+
+    /// Whether the repository has this local branch: a worktree removed leaves its own behind.
+    fn has_branch(&self, _folder: &str, _branch: &str) -> bool {
+        false
     }
 
     fn worktrees(&mut self, folder: &str) -> GitOp<GitWorktreeList>;
@@ -7105,7 +7118,11 @@ impl AcpHost {
             }
         }
         let fs_ref = self.fs.clone();
-        let taken = |path: &str| fs_ref.borrow().exists(path);
+        let git = &self.git;
+        let taken = |path: &str| {
+            let name = path.rsplit('/').next().unwrap_or(path);
+            fs_ref.borrow().exists(path) || git.has_branch(&folder, &format!("brulion/{name}"))
+        };
         let place = worktree_place(&p.worktrees_root, &p.id, &title, Some(&taken));
         let parent = parent_dir(&place.folder);
         if self.fs.borrow_mut().mkdir_all(&parent).is_err() {

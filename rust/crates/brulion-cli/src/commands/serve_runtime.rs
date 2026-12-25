@@ -1365,6 +1365,11 @@ fn run_git(folder: &str, args: &[&str]) -> Result<(bool, Vec<u8>, String), Strin
 pub(crate) struct StdGitBackend;
 
 impl GitBackend for StdGitBackend {
+    fn has_branch(&self, folder: &str, branch: &str) -> bool {
+        let name = format!("refs/heads/{branch}");
+        run_git(folder, &["show-ref", "--verify", "--quiet", &name]).is_ok_and(|(ok, ..)| ok)
+    }
+
     fn worktrees(&mut self, folder: &str) -> GitOp<GitWorktreeList> {
         match run_git(folder, &["worktree", "list", "--porcelain"]) {
             Ok((true, out, _)) => GitOp::Ready(GitWorktreeList {
