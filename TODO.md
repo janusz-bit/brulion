@@ -75,7 +75,7 @@ next round runs on the new `origin/main` until one finds 0 bugs.
 
 - [ ] **P1: encrypted notes — a new page with the name of an encrypted one is made beside it in plain text**
   - **Scope:** `planned_page` and `create_page` in `rust/crates/brulion-notebook/src/pages.rs` and their callers: `page.create` and `page.followLink` (`shell.rs`), `create_page_from_template` (`lifecycle.rs`), `notebookhost.rs` (`brulion.write`, `append_to_page`), `plan.rs` of the automations (`brulion://new`), `brulion-cli` (`page create`, `template apply`, `clip save`, `extensions.rs`). After #1064.
-  - **Problem:** reproduced by two models over `MemFs` and with `brulion-cli` (#1064): with `Dom.mdenc` in place, following `[[Dom]]` makes an empty `Dom.md`, and later links lead there; `page.create` with the title `2026-12-24` in the journal's folder makes the day's plain page. What is written there next stands in plain text.
+  - **Problem:** reproduced by two models over `MemFs` and with `brulion-cli` (#1064): with `Dom.mdenc` in place, following `[[Dom]]` makes an empty `Dom.md`, and later links lead there; `page.create` with the title `2026-12-24` in the journal's folder makes the day's plain page. What is written there next stands in plain text. So do (seen over `MemFs`, #1064) renaming a page to the date (`page.rename`), moving one of that name into the journal's folder (`page.move`) and extracting with the date as title (`page.extract`), and, read in the code, the browser edition's text import (`web/src/rpc/browserParity.ts`) where new pages go into the journal's folder.
   - **Acceptance criteria:** the encrypted page is the page of that name: links open it, creating it answers that it exists, nothing plain is written beside it.
   - **Test plan:** Rust over `MemFs`: each caller with an encrypted page of the name, in another case of the letters, in NFD and with the older ending `.encrypted`; `tests/desktop`: a link to an encrypted page clicked, the folder read from the disk.
 
@@ -126,12 +126,6 @@ next round runs on the new `origin/main` until one finds 0 bugs.
   - **Problem:** shown in review with a simulated shell, not as a race in the app; older than #1068. A new drawing that is saved while another notebook is being opened is written there. `page.write` and `canvas.save` refuse that with `other_vault`.
   - **Acceptance criteria:** a save names the notebook its drawing was begun in, and is refused in another one; the drawing stays unsaved and says so.
   - **Test plan:** Rust: `drawing.save` with another notebook's path; Vitest: a save on its way while the notebook changes.
-
-- [ ] **P2: a day whose journal page is encrypted gets a second, plain page**
-  - **Scope:** `ensure_journal` and `journal_file_for` in `rust/crates/brulion-notebook/src/journals.rs` and their callers (`planning.rs:1114`, `gym.rs:272`, `shell.rs:1759`, `notebookhost.rs:988`, quick capture). After #1040.
-  - **Problem:** found in review of #1045, seen in the desktop app: with `journals/2026-12-23.mdenc` in place, a set logged from the sidebar makes `journals/2026-12-23.md` beside it and says that all went well. `ensure_journal` looks for the plain file only, so every writer of the journal does the same, and what the user adds to a day they encrypted stands in plain text.
-  - **Acceptance criteria:** a day that is encrypted takes what is added when it is unlocked, and the answer names the lock when it is not; no plain page appears beside it; nothing typed is lost.
-  - **Test plan:** Rust over `MemFs`: each writer with an encrypted day, locked and unlocked; `tests/desktop`: quick capture into such a day, the folder read from the disk.
 
 - [ ] **P3: small faults found in the independent reviews of 2026-12-23**
   - **Scope:** one line each; every point stands by itself and can be its own pull request.
