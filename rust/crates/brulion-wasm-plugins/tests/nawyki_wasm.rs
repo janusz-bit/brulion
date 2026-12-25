@@ -423,6 +423,48 @@ fn check_sched(s: &Variant, expected: &Sched, what: &str) {
 
 // ---- Manifest metadata & localization ---------------------------------------------------------
 
+/// Ten habits checked every day for two years fit the budget any plugin has: of the checks only
+/// what is counted is read, and a command that needs no history reads none.
+#[test]
+fn two_years_of_checks_fit_the_default_budget() {
+    let names: Vec<String> = (0..10).map(|n| format!("Ćwiczenie żółwia {n}")).collect();
+    let mut files = vec![(
+        "Nawyki.md".to_string(),
+        names
+            .iter()
+            .map(|name| format!("- {name}\n  habit:: codziennie\n"))
+            .collect::<String>(),
+    )];
+    let today = nov_3().date();
+    for ago in 0..730 {
+        let day = plus_days(today, -ago);
+        let checks = names
+            .iter()
+            .map(|name| format!("- [x] {name} #nawyk ✅ {day}\n"));
+        files.push((format!("journals/{day}.md"), checks.collect()));
+    }
+    let files: Vec<(&str, &str)> = files.iter().map(|(p, t)| (&**p, &**t)).collect();
+    let h = open(&files);
+    assert_eq!(WasmLimits::default().fuel, 500_000_000);
+    let view = h.render(VariantMap::new());
+    assert_eq!(cards(&view).len(), 10);
+    let habits = h.list7("2026-11-03").get("habits").to_list();
+    assert_eq!(habits.len(), 10);
+    for habit in &habits {
+        assert_eq!(habit.get("streak").get("current").to_i64(), 730);
+    }
+
+    // A hundredth of the budget is enough to tick a day.
+    let h = open(&files);
+    h.engine.set_limits(WasmLimits {
+        fuel: 5_000_000,
+        ..WasmLimits::default()
+    });
+    let set = h.set("ćwiczenie ŻÓŁWIA 3", "skipped", "2025-01-02");
+    assert_eq!(set.get("before").to_qstring(), "done");
+    assert!(set.get("changed").to_bool());
+}
+
 #[test]
 fn manifest_metadata_and_localization() {
     // Polish manifest

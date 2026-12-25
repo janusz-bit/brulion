@@ -1,6 +1,7 @@
 //! Commands: `list`, `set`, `schedule` (palette: false), plus `tick` and `add` (interactive).
 
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 use brulion_plugin_sdk::brulion::{self, ApiResult};
 use brulion_plugin_sdk::{Map, Value, json};
@@ -8,7 +9,7 @@ use brulion_plugin_sdk::{Map, Value, json};
 use crate::dates::{date_of, day_of};
 use crate::i18n::{fmt_str, simplify, ui as ui_strings, ui_language, written};
 use crate::model::{Habit, MAX_GRID_DAYS, Mark, days_of, stats_of};
-use crate::notebook::{LowerCache, NotebookCache, set_check};
+use crate::notebook::{Habits, LowerCache, NotebookCache, set_check};
 use crate::schedule::{ScheduleKind, format_schedule_in, parse_schedule, schedule_json};
 use crate::views::check_message;
 
@@ -165,7 +166,7 @@ pub fn cmd_list(nb: &NotebookCache, ctx: &Value) -> ApiResult<Value> {
 }
 
 /// `brulion-cli habit set`: `{ name, state, date? }` -> what was written, or `{ error, message, … }`.
-pub fn cmd_set(lower: &mut LowerCache, nb: &NotebookCache, ctx: &Value) -> ApiResult<Value> {
+pub fn cmd_set(lower: &mut LowerCache, nb: &Habits, ctx: &Value) -> ApiResult<Value> {
     let t = ui_strings();
     let args = args_of(ctx);
     let state_val = args.get("state");
@@ -293,7 +294,7 @@ pub fn cmd_tick(lower: &mut LowerCache, nb: &NotebookCache) -> ApiResult<Value> 
 
 pub fn cmd_add(
     lower: &mut LowerCache,
-    mut refresh_notebook: impl FnMut(&mut LowerCache) -> ApiResult<NotebookCache>,
+    mut refresh_notebook: impl FnMut(&mut LowerCache) -> ApiResult<Rc<Habits>>,
 ) -> ApiResult<Value> {
     let t = ui_strings();
     let w = written();
