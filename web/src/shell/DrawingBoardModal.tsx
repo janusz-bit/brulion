@@ -1290,6 +1290,10 @@ export function DrawingBoardModal() {
     }
   };
 
+  // (A press that gave way may begin its gesture long after.)
+  const elementsNow = useRef(elements);
+  elementsNow.current = elements;
+
   /** Takes back what the pointer is at. */
   const abandonGesture = () => {
     const transform = transformRef.current;
@@ -1309,7 +1313,7 @@ export function DrawingBoardModal() {
    * moved when a pen takes its place; `null` while another pointer is at it.
    */
   const beginGesture = (e: ReactPointerEvent, again: () => void): DrawingElementDto[] | null => {
-    const onBoard = transformRef.current?.snapshot ?? elements;
+    const onBoard = transformRef.current?.snapshot ?? elementsNow.current;
     if (!gesturePointer.begin(e, abandonGesture, again)) return null;
     captureGesture(e.pointerId);
     return onBoard;
@@ -1348,6 +1352,8 @@ export function DrawingBoardModal() {
         pt.y <= selected.y + selected.height &&
         !e.shiftKey
       ) {
+        // (A palm beside the finger may have let go of them since.)
+        setSelectedIds(selectedIds);
         transformRef.current = { kind: 'move', ids: selectedIds, start: pt, snapshot: onBoard };
         setIsTransforming(true);
         return;

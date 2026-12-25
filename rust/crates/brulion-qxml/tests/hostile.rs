@@ -394,6 +394,34 @@ fn quadratic_blowup_is_limited_per_reference() {
 }
 
 #[test]
+fn entities_are_limited_in_all_too() {
+    // 300 KB that would be 400 million characters, in the text and in attributes. (Qt reads them.)
+    let entity = format!("<!DOCTYPE a [<!ENTITY a \"{}\">]>", "x".repeat(4000));
+    for body in [
+        format!("<a>{}</a>", "&a;".repeat(100_000)),
+        format!("<a>{}</a>", "<b c=\"&a;\"/>".repeat(100_000)),
+    ] {
+        let mut r = Reader::from_bytes(format!("{entity}{body}").as_bytes());
+        let mut expanded = 0;
+        while !r.at_end() {
+            match r.read_next() {
+                TokenType::Characters => expanded += r.text().len(),
+                TokenType::StartElement => {
+                    expanded += r.attributes().iter().map(|a| a.value.len()).sum::<usize>();
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(r.error(), ErrorKind::NotWellFormed);
+        assert!(expanded <= 16_000_000, "{expanded}");
+    }
+    // The entities of XML itself are no such, however many.
+    let back = read(format!("<a>{}</a>", "&amp;&#10;".repeat(200_000)).as_bytes());
+    assert_eq!(back.error, None);
+    assert_eq!(back.characters.len(), 400_000);
+}
+
+#[test]
 fn recursive_entities_are_errors() {
     for xml in [
         "<!DOCTYPE a [<!ENTITY e \"&e;\">]><a>&e;</a>",

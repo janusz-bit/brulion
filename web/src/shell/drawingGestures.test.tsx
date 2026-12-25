@@ -69,16 +69,20 @@ interface Pointer {
   id?: number;
   type?: 'mouse' | 'pen' | 'touch';
   button?: number;
+  /** When it is, in ms. */
+  at?: number;
 }
 function pointer(
   event: string,
   [clientX, clientY]: [number, number],
-  { id = 1, type = 'mouse', button = 0 }: Pointer = {},
+  { id = 1, type = 'mouse', button = 0, at = 0 }: Pointer = {},
   on: EventTarget = canvas(),
 ) {
   const made = new MouseEvent(event, { bubbles: true, clientX, clientY, button });
   Object.defineProperty(made, 'pointerId', { value: id });
   Object.defineProperty(made, 'pointerType', { value: type });
+  // (React takes the clock's time for a 0.)
+  Object.defineProperty(made, 'timeStamp', { value: 1000 + at });
   fireEvent(on as Element, made);
 }
 function drag(from: [number, number], to: [number, number], who: Pointer = {}) {
@@ -91,6 +95,8 @@ const PEN: Pointer = { id: 9, type: 'pen' };
 
 const tool = (name: string) => fireEvent.click(screen.getByTestId(`drawing-tool-${name}`));
 const drawn = () => [...canvas().querySelectorAll('[data-element-id], [data-stroke-id]')];
+/** The numbers of the first stroke, without its id, which has some of its own. */
+const whereDrawn = () => ['d', 'cx', 'cy'].map((name) => drawn()[0]!.getAttribute(name)).join(' ');
 const undo = () =>
   board === 'sketch'
     ? screen.getByText<HTMLElement>('Undo').closest('button')!
@@ -216,6 +222,88 @@ describe.each(BOARDS)('A gesture on the %s', (which) => {
     const before = place();
     beside(() => drag([10, 10], [30, 10], finger));
     expect(place()).not.toBe(before);
+  });
+
+  const FINGER: Pointer = { id: 6, type: 'touch' };
+
+  it('goes on after the palm of the same hand tapped, which leaves nothing', async () => {
+    await open(which);
+    tool('rect');
+    pointer('pointerdown', [10, 10], FINGER);
+    pointer('pointermove', [13, 10], FINGER);
+    pointer('pointerdown', [400, 400], PALM);
+    pointer('pointerup', [400, 400], PALM);
+    pointer('pointermove', [60, 40], FINGER);
+    pointer('pointerup', [60, 40], FINGER);
+    expect(drawn().map((el) => [el.getAttribute('x'), el.getAttribute('width')])).toEqual([['10', '50']]);
+    fireEvent.click(undo());
+    expect(undo()).toBeDisabled();
+  });
+
+  it.each(['pointerup', 'pointercancel', 'first', 'first, cancelled'])(
+    'of a finger that lifts a dot leaves it, whatever the palm of that hand does (%s)',
+    async (palm) => {
+      await open(which);
+      tool('freedraw');
+      pointer('pointerdown', [10, 10], FINGER);
+      pointer('pointermove', [13, 10], FINGER);
+      pointer('pointerdown', [400, 400], PALM);
+      if (palm.startsWith('first')) pointer(palm === 'first' ? 'pointerup' : 'pointercancel', [400, 400], PALM);
+      pointer('pointerup', [13, 10], FINGER);
+      // The palm slides, too, once the finger is up.
+      pointer('pointermove', [440, 440], PALM);
+      if (!palm.startsWith('first')) pointer(palm, [440, 440], PALM);
+      expect(drawn()).toHaveLength(1);
+      expect(whereDrawn()).not.toMatch(/4[04]0/);
+    },
+  );
+
+  it('goes on after the palm tapped, though a thumb holds the phone, too', async () => {
+    await open(which);
+    tool('rect');
+    pointer('pointerdown', [700, 400], { id: 7, type: 'touch' });
+    pointer('pointerdown', [10, 10], { ...FINGER, at: 1000 });
+    pointer('pointerdown', [400, 400], { ...PALM, at: 1100 });
+    pointer('pointerup', [400, 400], PALM);
+    pointer('pointermove', [60, 40], FINGER);
+    pointer('pointerup', [60, 40], FINGER);
+    expect(drawn().map((el) => [el.getAttribute('x'), el.getAttribute('width')])).toEqual([['10', '50']]);
+  });
+
+  it('of a finger beside a thumb that has long been there leaves its dot, and the thumb nothing', async () => {
+    await open(which);
+    tool('freedraw');
+    pointer('pointerdown', [400, 400], PALM);
+    pointer('pointerdown', [10, 10], { ...FINGER, at: 300 });
+    pointer('pointerup', [10, 10], FINGER);
+    pointer('pointermove', [440, 440], PALM);
+    pointer('pointerup', [440, 440], PALM);
+    expect(drawn()).toHaveLength(1);
+    expect(whereDrawn()).not.toMatch(/4[04]0/);
+    // The thumb that lets go first takes nothing from the finger either.
+    pointer('pointerdown', [400, 400], PALM);
+    pointer('pointerdown', [10, 90], { ...FINGER, at: 300 });
+    pointer('pointerup', [400, 400], PALM);
+    pointer('pointermove', [60, 120], FINGER);
+    pointer('pointerup', [60, 120], FINGER);
+    expect(drawn()).toHaveLength(2);
+    expect(drawn()[1]).toHaveAttribute('d', 'M 10.0 90.0 L 60.0 120.0');
+  });
+
+  it('that begins late moves what is on the board by then', async () => {
+    await open(which);
+    tool('rect');
+    drag([100, 100], [180, 140]);
+    drag([300, 100], [380, 140]);
+    tool('select');
+    pointer('pointerdown', [310, 110], FINGER);
+    pointer('pointerdown', [500, 400], PALM);
+    pointer('pointercancel', [500, 400], PALM);
+    fireEvent.click(undo());
+    fireEvent.click(undo());
+    pointer('pointermove', [340, 110], FINGER);
+    pointer('pointerup', [340, 110], FINGER);
+    expect(drawn()).toHaveLength(0);
   });
 
   it('is of the first finger once that one has drawn', async () => {
@@ -624,6 +712,19 @@ describe('A gesture on the drawing board', () => {
     pointer('pointerup', [204, 144], finger);
     expect(drawn()[0]).toHaveAttribute('width', '100');
     expect(screen.getByTestId('drawing-selection-bar')).toBeInTheDocument();
+  });
+
+  it('moves all that is selected, though a palm came down beside it', async () => {
+    await open('drawing board', [rect('a', 100), rect('b', 300)]);
+    tool('select');
+    drag([50, 50], [600, 300]);
+    const finger: Pointer = { id: 6, type: 'touch' };
+    pointer('pointerdown', [110, 110], finger);
+    pointer('pointerdown', [700, 400], PALM);
+    pointer('pointermove', [130, 110], finger);
+    pointer('pointerup', [130, 110], finger);
+    expect(drawn().map((el) => el.getAttribute('x'))).toEqual(['120', '320']);
+    expect(screen.getByTestId('drawing-selection-count')).toHaveTextContent('2');
   });
 
   it('of the pen at a handle begins without what the palm moved', async () => {

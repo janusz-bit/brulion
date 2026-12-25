@@ -53,6 +53,7 @@ import {
   dropFirstStep,
   shownSketch,
   sketchOfStep,
+  sketchBaseGone,
   sketchWasSaved,
   startSketches,
   turnToSketch,
@@ -445,6 +446,10 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
     setSelectedIds((prev) => prev.filter((s) => s !== id));
   };
 
+  // (A press that gave way may begin its gesture long after.)
+  const elementsNow = useRef(elements);
+  elementsNow.current = elements;
+
   /** Takes back what the pointer is at. */
   const abandonGesture = () => {
     const move = moveRef.current;
@@ -467,7 +472,7 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
     const isHand = tool === 'hand' || event.button === 1;
     if (tool === 'eraser' && !isHand) return;
     // (Without what a palm moved, when a pen takes its place.)
-    const onBoard = moveRef.current?.snapshot ?? elements;
+    const onBoard = moveRef.current?.snapshot ?? elementsNow.current;
     if (!gesturePointer.begin(event, abandonGesture, () => handlePointerDown(event))) return;
 
     if (isHand) {
@@ -771,8 +776,11 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
       sketchWasSaved(sketch, {
         savedFile: { path: saved.diskPath, hash: saved.diskHash },
         baseline: saved.baseline,
-        target: targetAfterSave(saved.target, saved),
+        // (Its name may be another one since the save began.)
+        targetFor: (now) => targetAfterSave(now, saved),
       });
+    } else if (end && 'error' in end && end.baseGone && !isShown) {
+      sketchBaseGone(sketch);
     }
     endDrawingSave(draftId, isShown ? end : null);
   };

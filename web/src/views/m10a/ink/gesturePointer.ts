@@ -9,13 +9,19 @@ interface Pointer {
 interface PointerAt extends Pointer {
   clientX: number;
   clientY: number;
+  timeStamp: number;
 }
 
 interface Press {
   at: PointerAt;
   /** Begins the gesture of this press anew. */
   again: () => void;
+  /** It had only just begun when it gave way: the finger's own, and what came after it a palm. */
+  isFirst?: boolean;
 }
+
+/** Within this many milliseconds a finger and the palm of its hand are put down. */
+const SAME_HAND_MS = 300;
 
 /** A touch that has gone less than this many pixels rests, though it trembles. */
 const TOUCH_SLOP = 8;
@@ -52,7 +58,10 @@ export class GesturePointer {
     if (isAnother && !givesWay) return false;
     if (this.isOn) abandon();
     if (!isAnother || at.pointerType !== 'touch') this.resting = [];
-    else if (this.current) this.resting.push(this.current);
+    else if (this.current) {
+      const isFirst = at.timeStamp - this.current.at.timeStamp < SAME_HAND_MS;
+      this.resting.push({ ...this.current, isFirst });
+    }
     this.current = { at, again };
     this.isAtRest = true;
     return true;
@@ -74,6 +83,26 @@ export class GesturePointer {
 
   isOther({ pointerId }: Pointer): boolean {
     return this.current !== null && this.current.at.pointerId !== pointerId;
+  }
+
+  /**
+   * `pointer` is up. Answers what that ends: the gesture, as its own pointer; or a `palm`, which rested
+   * beside the finger that was put down right before it, and that one may still go somewhere. When it
+   * is that finger, which gave way and went nowhere, its press has the gesture again, and ends it.
+   */
+  lift(pointer: Pointer): 'gesture' | 'palm' | null {
+    const isIts = this.isOn && !this.isOther(pointer);
+    const first = this.resting.find((press) => press.isFirst);
+    if (first && (!this.isOn || this.isAtRest)) {
+      if (isIts) return 'palm';
+      if (first.at.pointerId === pointer.pointerId) {
+        first.again();
+        if (this.isOn && !this.isOther(pointer)) return 'gesture';
+      }
+    }
+    if (isIts) return 'gesture';
+    this.forget(pointer);
+    return null;
   }
 
   /** A pointer that is not the gesture's is up, or was taken back. */
@@ -136,7 +165,11 @@ export function useGesture(
       return isIts;
     };
     return {
-      lifted: (gone: Pointer) => void (isIts(gone) && end('lifted')),
+      lifted: (gone: Pointer) => {
+        const what = pointer.lift(gone);
+        if (what === 'gesture') end('lifted');
+        else if (what === 'palm' && pointer.drop(true)) abandonNow.current();
+      },
       lost: (gone: Pointer) => void (isIts(gone) && end()),
       cancelled: (gone: Pointer) => {
         if (!isIts(gone)) return;

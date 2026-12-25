@@ -76,11 +76,22 @@ export function turnToSketch(draftId: string, sketch: number, file: SketchFile):
   return its;
 }
 
-/** A save of a sketch that is not on the board has ended. */
+/** A save of a sketch that is not on the board has ended. `targetFor`: where it goes from now on. */
 export function sketchWasSaved(
   sketch: number,
-  saved: Pick<SketchFile, 'savedFile' | 'baseline' | 'target'>,
+  {
+    targetFor,
+    ...saved
+  }: Pick<SketchFile, 'savedFile' | 'baseline'> & {
+    targetFor: (now: SketchFile['target']) => SketchFile['target'];
+  },
 ): void {
   const file = files.get(sketch);
-  if (file) files.set(sketch, { ...file, ...saved });
+  if (file) files.set(sketch, { ...file, ...saved, target: targetFor(file.target) });
+}
+
+/** The file of a sketch that is not on the board is not known any more: its next save makes one. */
+export function sketchBaseGone(sketch: number): void {
+  const file = files.get(sketch);
+  if (file) files.set(sketch, { ...file, savedFile: null });
 }

@@ -69,7 +69,11 @@ beforeEach(() => {
   vi.spyOn(client, 'call').mockImplementation((async (method: string, params: unknown) => {
     if (method === 'drawing.save') {
       sent.push(params as Record<string, unknown>);
-      if (failure) throw failure;
+      if (failure) {
+        const why = failure;
+        await heldSave;
+        throw why;
+      }
       const answer = await call(method, params);
       await heldSave;
       return answer;
@@ -395,6 +399,54 @@ describe('a sketch after "Clear"', () => {
     expect(count()).toBe('1 stroke');
     await save();
     isNew(sent[1], sent[0]!.path);
+  });
+
+  it('is another one when the view is left under the stroke that makes the history too long', async () => {
+    render(<DrawingBoard />);
+    drag('rect', [80, 10], [140, 60]);
+    await save();
+    clear();
+    for (let i = 0; i < 99; i += 1) drag('line', [10, 10 + i], [140, 10 + i]);
+    const canvas = screen.getByTestId('drawing-svg');
+    for (const [type, clientX] of [['pointerdown', 10], ['pointermove', 90]] as const) {
+      fireEvent(canvas, new MouseEvent(type, { bubbles: true, clientX, clientY: 300 }));
+    }
+    leave();
+    render(<DrawingBoard />);
+    expect(count()).toBe('100 strokes');
+    await save();
+    isNew(sent[1], sent[0]!.path);
+  });
+
+  it('leaves the one before the name it was given while its save was on its way', async () => {
+    render(<DrawingBoard />);
+    drag('rect', [80, 10], [140, 60]);
+    const answer = hold();
+    await save();
+    fireEvent.change(screen.getByTestId('drawing-sketch-path-input'), {
+      target: { value: 'assets/Łąka.svg' },
+    });
+    clear();
+    await answer();
+    fireEvent.click(screen.getByText('Undo'));
+    expect(name()).toBe('assets/Łąka.svg');
+  });
+
+  it('lets the one before make a file when its own is not known any more', async () => {
+    render(<DrawingBoard />);
+    drag('rect', [80, 10], [140, 60]);
+    await save();
+    drag('line', [10, 20], [140, 50]);
+    const answer = hold();
+    failure = new RpcCallError('gone', 'drawing_base_unknown');
+    await save();
+    clear();
+    await answer();
+    failure = null;
+    fireEvent.click(screen.getByText('Undo'));
+    await save();
+    expect(sent[2]).toMatchObject({ onlyNew: true });
+    expect(sent[2]).not.toHaveProperty('expectedHash');
   });
 
   it('has its own file though the save of the one before failed', async () => {

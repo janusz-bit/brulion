@@ -6,6 +6,7 @@ import {
   putDrawingDraft,
   type DrawingDraft,
 } from './sessionDrafts';
+import { dropFirstStep } from './sketches';
 
 /** What a board holds, as its draft has it. */
 export type BoardWork = Omit<DrawingDraft, 'changedAtMs'>;
@@ -30,6 +31,7 @@ export function keepGestureInDraft(
     return;
   }
   if (isDrawingWorkDirty({ ...work, elements: steps.at(-1)! }, work.baseline)) {
+    if (history[0] && steps[0] !== history[0]) dropFirstStep(work.draftId, history[0]);
     putDrawingDraft({ ...work, history: steps, historyIndex: steps.length - 1 });
   } else {
     deleteDrawingDraft(work.draftId);
