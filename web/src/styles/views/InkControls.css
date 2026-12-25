@@ -251,7 +251,8 @@
     padding-block: var(--brulion-space-2);
     background: var(--brulion-bg-elevated);
   }
-  /* A field or a button that the focus goes to is not left under them. */
+  /* A field or a button that the focus goes to is not left under them. (Not every engine keeps this
+     room: for the keyboard's focus DrawingBoardModal.tsx measures, too.) */
   .m10a-modal--stage :is(.ink-zoom, .drawing-board__library, .drawing-board__save-inputs) :is(button, input) {
     scroll-margin-bottom: calc(var(--brulion-touch-target) + 2 * var(--brulion-space-2));
   }
