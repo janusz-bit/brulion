@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { createRef } from 'react';
+import { createRef, type ComponentType, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DrawingElementDto } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
@@ -16,7 +16,10 @@ const bar = () => {
   return visibility === 'hidden' ? null : [Number.parseFloat(left), Number.parseFloat(top)];
 };
 
-function show(onStage = <i className="ink-zoom" data-area="zoom" />) {
+function show(
+  onStage = <i className="ink-zoom" data-area="zoom" />,
+  wrapper?: ComponentType<{ children: ReactNode }>,
+) {
   const canvas = createRef<SVGSVGElement>();
   const nothing = () => {};
   render(
@@ -43,6 +46,7 @@ function show(onStage = <i className="ink-zoom" data-area="zoom" />) {
         <i className="ink-zoom" data-area="other zoom" />
       </div>
     </>,
+    { wrapper },
   );
 }
 
@@ -92,6 +96,28 @@ describe('the bar of a selection', () => {
     place('navigation', 150, 400, 500, 50);
     render(<div className="mobile-pill" data-area="navigation" />);
     show();
+    expect(bar()).toBeNull();
+  });
+
+  it('stays clear of "Save" at the lower edge of a phone\'s dialog, over the canvas that scrolls', () => {
+    const inDialog = () =>
+      show(undefined, ({ children }) => (
+        <div className="b-modal">
+          {children}
+          <div className="drawing-board__footer-actions" data-area="actions" />
+        </div>
+      ));
+    // The phone's navigation lies under a dialog.
+    place('navigation', 100, 360, 600, 140);
+    render(<div className="mobile-pill" data-area="navigation" />);
+    place('zoom', 112, 100, 576, 260);
+    place('actions', 100, 420, 600, 60);
+    inDialog();
+    expect(bar()).toEqual([150, 268]);
+    // There it has 60 px between the zoom and the buttons, and here too little.
+    cleanup();
+    place('actions', 100, 400, 600, 60);
+    inDialog();
     expect(bar()).toBeNull();
   });
 

@@ -27,6 +27,9 @@ const PANELS = '.ink-panel';
 /** The navigation at the bottom of a phone, over the views and under a dialog. */
 const NAVIGATION = '.mobile-pill';
 
+/** "Close" and "Save" at the lower edge of the dialog, on a phone over what scrolls there. */
+const ACTIONS = '.drawing-board__footer-actions';
+
 const isApart = (a: Box, b: Box, gap = GAP) =>
   a.x >= b.x + b.width + gap ||
   b.x >= a.x + a.width + gap ||
@@ -187,7 +190,8 @@ export function useSelectionBarPlace(
         zoom: boxesOf(stage.querySelectorAll(ZOOM)),
         controls: boxesOf([
           ...messages.filter((message) => !stage.contains(message)),
-          ...(stage.closest('.b-modal') ? [] : document.querySelectorAll(NAVIGATION)),
+          ...(stage.closest('.b-modal')?.querySelectorAll(ACTIONS) ??
+            document.querySelectorAll(NAVIGATION)),
         ]),
         panels: boxesOf(stage.parentElement?.querySelectorAll(PANELS) ?? []),
         messages: boxesOf(messages.filter((message) => stage.contains(message))),
