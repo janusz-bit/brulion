@@ -1364,17 +1364,27 @@ note, and a tick in the journal itself counts.
 **Definition** — a block (list item or paragraph) with the property `habit::` (or `nawyk::`); its
 text is the habit's name. Of several in one block the last counts, `habit::` before `nawyk::`. A page
 whose page properties (YAML frontmatter or leading `key:: value` lines) have `habit` is a habit named
-by its title. Anywhere in the notebook; Brulion's "Add habit" appends `- Name` and
+by its title. A page's own definition is read as §4 reads page properties (the YAML and the
+leading lines together): `habit`, else `nawyk`, is the schedule, `start`, else `od`, the start, and
+the name is the page's title (its file name, not `title:`). A `habit:` with nothing behind it in
+YAML is no property; `habit: ""` is one. Of one page its own definition goes before those of its
+blocks. Anywhere in the notebook; Brulion's "Add habit" appends `- Name` and
 `  habit:: schedule` (`codziennie` / `every day` when none was given) to the page holding the first
 habit a block defines, else to `Nawyki.md` (`Habits.md` in English), made where new pages go — or to
 `Lista nawyków.md` (`Habit list.md`) when that name is the habits' own code as an extension page
 ("Edit the code", §13). When a deleted habit is added again and its definition
-still stands in a note, the Habits view changes that one instead of adding a second: the value of
+still stands in a note, or one of its very name has been written since (a page counts too), the
+Habits view changes that one instead of adding a second: the value of
 `habit::` / `nawyk::` becomes the schedule chosen, and the block's own `start::` / `od::` line goes
-(a block id at its end moves to the block's last line). Every other byte stays. Text that only looks
-like a definition is never changed: a cell of a table, a sentence with `habit::` in it, code, a
-formula, `habit::` right below a heading, or a line that has a comment or stands in one. The view
-shows such text as a habit where nothing else defines the name; a real definition goes before it.
+(a block id at its end moves to the block's last line). Every other byte stays. Of a YAML
+frontmatter only the value changes, where it stands on the line of its key, plain or in quotes
+(which stay): a list, a value over several lines, a key written twice, an anchor, an alias or a tag
+(`&a`, `*a`, `!!str`), a line with a comment, or a
+`start:` that would have to go leave the page as it is. Text that only looks like a definition is
+never changed: a cell of a table, a sentence with `habit::` in it, code, a formula, `habit::` right
+below a heading, or a line that has a comment or stands in one. The view shows such text as a habit
+where nothing else defines the name, except for `habit::` between backticks, which is no habit; a
+real definition goes before it.
 
 ```markdown
 - Medytacja
@@ -1389,7 +1399,12 @@ shows such text as a habit where nothing else defines the name; a real definitio
 * **Name**: the block's first line with tags dropped and `[[links]]` as their labels (alias, else
   the target's last part); compared case-insensitively (NFC, case folded, spaces collapsed — not
   diacritic-insensitive). A name defined twice: the first definition (by path, then document
-  order) counts, the other is shown as a problem. A block without a name defines nothing.
+  order) counts, the other is shown as a problem. A block without a name defines nothing. The
+  Habits view shows a block's name the same way, unless only the tags tell a habit apart from
+  another one (see below); such a habit, and the file and the checks, keep the whole name. A habit
+  added under a shown name, where one definition alone is shown so and no habit follows it, is that
+  definition's: it takes its whole name, and the days checked under it count again (not where a
+  habit of the typed name itself was deleted or renamed: that one is added again).
 * **Schedule** (the property's value; Polish, English or German, diacritics optional; the recurrence parser
   of §7 where it fits):
 
@@ -1411,12 +1426,34 @@ shows such text as a habit where nothing else defines the name; a real definitio
   note, does: an open check goes with it.
 * A habit's definition in a note is the source of truth for its schedule and `start::`, unless
   another schedule was chosen in the habit form: that one counts until both are the same again.
-  A habit renamed in the view goes on following its definition under the old name. The choice is
+  A habit renamed in the view goes on following its definition under the old name, also when a page
+  is called as it is now. A page renamed in the app takes its habit along, with its days, unless
+  another habit has the new name: that one then has the checks that link to the page. A habit that
+  was given another name in the view keeps that name, and its days. One that was never saved (no
+  tick or change in the view) is new under the new name: of its checks those that link to the page
+  count. A page renamed by `brulion-cli rename` or another program brings a new habit, and the old
+  one keeps the other days. The choice is
   kept in `.brulion/habits.json`, also when a synced device with Brulion 0.53.0
   writes that file. 0.53.0 did not say there where a schedule came from, so one that is not what
-  it read in the note counts as chosen. The file is written at a tick or a change in the Habits
-  view, not by looking at it: a note edited between two of them is compared with what the last one
-  left.
+  it read in the note counts as chosen. The schedule the definition writes, chosen again in the
+  form, is no other one. The file is written at a tick or a change in the Habits view, not by
+  looking at it: a note edited between two of them is compared with what the last one left. So one
+  order cannot be told from a choice that still holds: the note edited to say what was chosen in the
+  form and then edited again, with no tick or change in the view between — the chosen schedule goes
+  on counting until the note says it again or the note's own is chosen there.
+* Brulion 0.54.0 and older did not show a habit of a YAML frontmatter. A habit that
+  `.brulion/habits.json` holds under that name by then (a tick or a change in the view writes all of
+  them there) keeps its schedule and days, and there is no second one beside it, also where its name
+  has a tag or a link: a page brings no habit while another one, also one a block defines, is called
+  so but for a tag or a link, and takes no place of that one when it is deleted or renamed. Such a
+  page is not changed by a habit added under its name; one added with the page's own schedule is the
+  page's. The page stays held back until then, but a block of its very name defines a habit as ever.
+  Where another note defines the name too (the one "Add habit" wrote, say), it goes on following
+  that definition until it and the page say the same, schedule and start: from the next tick or
+  change on it then follows the page. That is reached by editing either note, or by choosing the
+  page's schedule in the form where the two starts are the same; or remove the other definition.
+  `brulion-cli habit list` takes the first by path meanwhile. Without another definition its
+  schedule counts as chosen in the form, and it takes the page's `start:`.
 * Deleting a habit in the view leaves its definition in the note and hides it there. Added again, the
   habit follows the note from the moment its definition was brought in line with what was chosen;
   where that is not done (the note could not be written, had just been changed or is not UTF-8, the
@@ -1497,7 +1534,8 @@ The Habits view does four things more, which `brulion-cli habit set` does not do
 * A day with no place for its check goes to `.brulion/habits.json`, and no note is changed or made:
   a day whose note is encrypted gets no plain line or note beside it (a check in a plain note of
   that day is still set); a line at the end of an unclosed code block or comment, or of a name that
-  is not read back (`Leki ⏫` is a task "Leki" of high priority), would be no check.
+  is not read back (`Leki ⏫` is a task "Leki" of high priority), would be no check — as would the
+  link to a page whose title a link cannot say (`Bieg #sport`, `C# nauka`, `A|B`).
 
 **Counting** (local calendar days — no times, no time zones, so DST and year boundaries change
 nothing; at most the last 3660 days):

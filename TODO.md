@@ -109,17 +109,17 @@ next round runs on the new `origin/main` until one finds 0 bugs.
   - **Acceptance criteria:** a sketch looks after saving and opening again as it was drawn, the highlighter too; the selection bar is whole inside the window at desktop and phone width; a diamond is drawn, a picture is drawn or has a frame that says what it is; the guide says what the app does.
   - **Test plan:** Vitest: what the sketch sends for a pen, a shape and a highlighter; the bar's place at the edges; an element of each kind. `tests/desktop`: a sketch in a Canvas, the file's opacity read, opened again; `layoutHealth` with a selection.
 
+- [ ] **P1: habits — `brulion-cli habit list` fails with `extension_error` for a long history** *(proposed by PR #1072, 2026-12-25)*
+  - **Scope:** `rust/crates/brulion-cli/src/commands/habits.rs:52` (`WasmLimits::default()`), `plugins/nawyki`, the built-in `.wasm` built anew.
+  - **Problem:** found in the independent review of #1072, the same on `main` before it: ten daily habits checked for two years (7,300 checks, 740 files) use up the plugin's instruction budget, and the command answers with an error instead of the habits.
+  - **Acceptance criteria:** `habit list`, `tick` and `set` answer for ten daily habits over ten years; a plugin of a notebook keeps its limits.
+  - **Test plan:** a CLI test over such a generated notebook that fails with today's limits.
+
 - [ ] **P2: a day whose journal page is encrypted gets a second, plain page**
   - **Scope:** `ensure_journal` and `journal_file_for` in `rust/crates/brulion-notebook/src/journals.rs` and their callers (`planning.rs:1114`, `gym.rs:272`, `shell.rs:1759`, `notebookhost.rs:988`, quick capture). After #1040.
   - **Problem:** found in review of #1045, seen in the desktop app: with `journals/2026-12-23.mdenc` in place, a set logged from the sidebar makes `journals/2026-12-23.md` beside it and says that all went well. `ensure_journal` looks for the plain file only, so every writer of the journal does the same, and what the user adds to a day they encrypted stands in plain text.
   - **Acceptance criteria:** a day that is encrypted takes what is added when it is unlocked, and the answer names the lock when it is not; no plain page appears beside it; nothing typed is lost.
   - **Test plan:** Rust over `MemFs`: each writer with an encrypted day, locked and unlocked; `tests/desktop`: quick capture into such a day, the folder read from the disk.
-
-- [ ] **P2: habits — a habit of a page's properties is not in the view, and a later edit of the note is not always followed**
-  - **Scope:** the habits part of `rust/crates/brulion-app-shell/src/study.rs` (`discover_markdown_habits`, `load_merged_habits`, `schedule_chosen_in_form`), `docs/SYNTAX.md` "Habits". After #1049 and #1062.
-  - **Problem:** found in the independent review of #1027, read again in the code of #1049. (1) A habit of the frontmatter (`habit:`) is not found by the view (`discover_markdown_habits` begins after `skip_frontmatter`); `brulion-cli habit list` has it. (2) Where a schedule comes from is worked out at every look and written at a tick or a change in the view only. A note edited twice between two of them can look like a choice made in the form, and is then not followed until the same schedule is chosen there.
-  - **Acceptance criteria:** the view and `brulion-cli habit list` give the same names, checks and rates for the notes of `docs/SYNTAX.md` and the guide in three languages, page habits among them; an edit of `habit::` in the note is followed whenever no other schedule was chosen in the form since.
-  - **Test plan:** Rust: the examples of the reference and the guide answered by both; two edits of the note without a tick between them, after an update and after a choice in the form.
 
 - [ ] **P3: small faults found in the independent reviews of 2026-12-23**
   - **Scope:** one line each; every point stands by itself and can be its own pull request.

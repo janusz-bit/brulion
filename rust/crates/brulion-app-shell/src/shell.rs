@@ -177,10 +177,10 @@ use crate::settings_parity_m7::{
 };
 use crate::store_file::with_newest;
 use crate::study::{
-    build_flashcards_due, build_flashcards_stats, build_habits_summary, create_habit, delete_habit,
-    fit_flashcards_fsrs, get_flashcards_settings, keep_habit_days_of, log_habit,
-    note_with_occlusion_masks, own_habit_days_of, review_flashcard, save_flashcards_settings,
-    toggle_habit, update_habit, utc_offset_ms,
+    HabitOfPage, build_flashcards_due, build_flashcards_stats, build_habits_summary, create_habit,
+    delete_habit, fit_flashcards_fsrs, get_flashcards_settings, habit_of_page, keep_habit_days_of,
+    log_habit, note_with_occlusion_masks, own_habit_days_of, rename_habit_of_page,
+    review_flashcard, save_flashcards_settings, toggle_habit, update_habit, utc_offset_ms,
 };
 use crate::theme::{
     build_theme_response, compute_css_variables_full, normalize_dark_surface,
@@ -5604,6 +5604,8 @@ impl AppShell {
                 && !new_title.is_empty()
                 && new_title != paths::page_title(&norm)
             {
+                let fs = self.fs.as_ref();
+                let habit = habit_of_page(fs, &mut open.vault, &open.index, &norm);
                 let reloc = rename_page(
                     &mut open.vault,
                     Some(&open.index),
@@ -5626,6 +5628,8 @@ impl AppShell {
                         &norm,
                         &reloc.rewritten,
                     );
+                    let title = paths::page_title(&norm);
+                    rename_habit_with_page(fs, open, habit, title, self.settings.language);
                     retarget = Some((old_path, norm.clone(), new_title.to_string()));
                 }
             }
@@ -5918,9 +5922,11 @@ impl AppShell {
         if new_title.is_empty() {
             return Err(RpcError::invalid_params("New page title cannot be empty"));
         }
-        let reloc = {
+        let fs = Arc::clone(&self.fs);
+        let (habit, reloc) = {
             let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-            rename_page(
+            let habit = habit_of_page(fs.as_ref(), &mut open.vault, &open.index, &old_path);
+            let reloc = rename_page(
                 &mut open.vault,
                 Some(&open.index),
                 &old_path,
@@ -5928,9 +5934,15 @@ impl AppShell {
                 false,
                 ChangeSource::User,
                 None,
-            )
+            );
+            (habit, reloc)
         };
-        self.finish_page_relocation(&old_path, reloc, "rename")
+        let detail = self.finish_page_relocation(&old_path, reloc, "rename")?;
+        if let Some(open) = &mut self.open {
+            let language = self.settings.language;
+            rename_habit_with_page(fs.as_ref(), open, habit, &detail.title, language);
+        }
+        Ok(detail)
     }
 
     fn page_move(&mut self, params: &PageMoveParams) -> Result<PageDetail, RpcError> {
@@ -10811,6 +10823,27 @@ impl AppShell {
                 return candidate;
             }
         }
+    }
+}
+
+/// After a page was renamed to `title`: its habit goes along. The page is renamed all the same when
+/// that fails; the habit then stays under its old name.
+fn rename_habit_with_page(
+    fs: &dyn VaultFs,
+    open: &mut OpenVault,
+    habit: Option<HabitOfPage>,
+    title: &str,
+    language: UiLanguage,
+) {
+    let Some(habit) = habit else {
+        return;
+    };
+    let renamed = rename_habit_of_page(fs, &mut open.vault, &open.index, habit, title, language);
+    if let Err(e) = renamed {
+        log::warn!(
+            "the habit of a renamed page keeps its old name: {}",
+            e.message
+        );
     }
 }
 
