@@ -152,11 +152,23 @@ pub fn parse_note_with(
     tags: Option<&mut Vec<NoteTag>>,
 ) -> ParsedNote {
     let st = parse_structure(content, options.structure);
+    parse_note_of(path, content, &st, config, &options.time_zone, tags)
+}
+
+/// [`parse_note_with`], given the structure `st` of `content`.
+pub(crate) fn parse_note_of(
+    path: &str,
+    content: &Arc<str>,
+    st: &Structure<'_>,
+    config: &VaultConfig,
+    time_zone: &TimeZone,
+    tags: Option<&mut Vec<NoteTag>>,
+) -> ParsedNote {
     let mut ctx = Ctx {
-        st: &st,
+        st,
         buf: content,
         default_time: config.default_reminder_time,
-        zone: &options.time_zone,
+        zone: time_zone,
         links: Vec::new(),
         tags,
     };
@@ -176,7 +188,7 @@ pub fn parse_note_with(
 
     let mut block_of_node: Vec<usize> = vec![usize::MAX; st.nodes.len()];
     let mut all_tags: Vec<String> = Vec::new();
-    let order = pre_order(&st);
+    let order = pre_order(st);
     note.blocks.reserve_exact(order.len());
     for (n, parent_node) in order {
         let node = &st.nodes[n];

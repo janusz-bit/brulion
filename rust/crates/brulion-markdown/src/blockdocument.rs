@@ -17,13 +17,16 @@
 //! rewrite only the blocks they touch; everything else keeps its exact bytes. The only edits to
 //! neighbours are the ones Markdown needs to keep the structure: a blank line between blocks that
 //! would otherwise merge (e.g. a paragraph inserted after a list item), renumbering of an affected
-//! ordered list, the final line break when the last block changes, removing the indentation of a
-//! non-list block that follows a list item (it would continue the item), the indentation of a list
-//! that would come under the item now before it (a block that Tab or `convert_to_list` made an
-//! item; one moved there, when the list stands four columns in or more), a blank line before a
-//! `---` rule that becomes the first line (it would open YAML frontmatter), and a blank line after
-//! a block with a `$$` line that opens a display formula it does not close, when a later line that
-//! is only `$$` would close it.
+//! ordered list (an item whose number gets a digit more or less takes its other lines along, and
+//! its children when other Markdown readers would no longer see them as such), the final line break
+//! when the last block changes, removing the indentation of a non-list block that follows a list
+//! item (it would continue the item), the indentation of a list that would come under the item now
+//! before it (a block that Tab or `convert_to_list` made an item; one moved there, when the list
+//! stands four columns in or more), a blank line before a `---` rule that becomes the first line
+//! (it would open YAML frontmatter), a line that closes the fenced code a list item leaves open,
+//! when the code would go on into the blocks after it, and a blank line after a block with a `$$`
+//! line that opens a display formula it does not close, when a later line that is only `$$` would
+//! close it.
 //!
 //! Every operation returns an [`EditResult`]: ordered row changes (for a list model's begin/end
 //! calls) plus a suggested focus block and caret position. Folding is device-local and not part of
@@ -56,6 +59,13 @@
 //! * An indent, an outdent, a move, a block made a list item and a list item made a paragraph write
 //!   the C++'s indentation only where it reads back as the outline shown; else the lines go by
 //!   their columns (`keep_outline`).
+//! * The first child of an item stands where every Markdown reader sees a child (`child_indent`;
+//!   the C++: one step of the note further in), and it stays one when the number above it gets a
+//!   digit more or less.
+//! * Code that a list item leaves open never takes in the blocks after it: the text has a line that
+//!   closes it (`close_fences`). The line is none of the block's own: its body and
+//!   [`BlockDocument::block_source`] stay as they were written, so an editor in which the code is
+//!   still being typed shows what was typed.
 //! * `adopt_uids` does not assert that uids stay unique (the C++ does in debug builds).
 
 use std::borrow::Cow;
@@ -72,12 +82,13 @@ use jiff::tz::TimeZone;
 use crate::edit;
 use crate::frontmatter::find_frontmatter;
 use crate::lines::{
-    chars_for_columns, columns_of, doc_comment_ranges, indent_of, is_blank, is_space_or_tab,
-    mask_ranges,
+    OpenForComments, chars_for_columns, columns_of, comment_ranges_behind, doc_comment_ranges,
+    indent_of, is_blank, is_space_or_tab, mask_ranges,
 };
-use crate::parse::{ParseOptions, parse_note_with};
+use crate::parse::parse_note_of;
 use crate::structure::{
-    ListMarker, Structure, StructureOptions, match_list_marker, parse_structure, pre_order,
+    LineRole, ListMarker, OwnLine, Structure, StructureOptions, UnclosedFence, match_list_marker,
+    parse_part, parse_structure, pre_order, text_columns,
 };
 use crate::tasks::{TaskMarkerKind, keyword_for, match_task_marker};
 use crate::types::{BlockKind, ParsedNote, TaskStatus, VaultConfig};
@@ -239,6 +250,7 @@ struct BlockEdges {
 struct BlockSource {
     uid: u64,
     own: Arc<str>,
+    closing: Arc<str>,
     eol: Eol,
     trailing: Arc<str>,
 }
@@ -251,12 +263,14 @@ struct BlockVersionData {
 
 /// A block in both versions of a delta. Index v of each array is a version (0 older, 1 newer):
 /// its own text differs in `[from, from + text[v].len())` (empty texts when only the block's
-/// place, terminator or blank lines changed); `size` is the size of the whole own text.
+/// place, closing line, terminator or blank lines changed); `size` is the size of the whole own
+/// text.
 #[derive(Debug, Clone)]
 struct BlockOwnEdit {
     from: usize,
     text: [String; 2],
     size: [usize; 2],
+    closing: [Arc<str>; 2],
     eol: [Eol; 2],
     trailing: [Arc<str>; 2],
 }
@@ -296,10 +310,10 @@ impl Version {
 }
 
 /// What an edit changed: the smallest run of blocks that differs between two versions (uid or
-/// text: own lines, line terminator, blank lines after), the document's edges in both (BOM,
-/// leading blank lines, line terminator, final newline) and the block counts. A block in both
-/// versions keeps only the changed range of its text, a block in one of them its whole text — what
-/// an undo step keeps instead of the page.
+/// text: own lines, closing line, line terminator, blank lines after), the document's edges in
+/// both (BOM, leading blank lines, line terminator, final newline) and the block counts. A block in
+/// both versions keeps only the changed range of its text, a block in one of them its whole text —
+/// what an undo step keeps instead of the page.
 #[derive(Debug, Clone, Default)]
 pub struct Delta {
     d: Option<Arc<BlockDeltaData>>,
@@ -325,11 +339,14 @@ impl Delta {
         let mut n = 0;
         for side in &d.side {
             for b in side.only.values() {
-                n += b.own.len() + b.eol.as_str().len() + b.trailing.len();
+                n += b.own.len() + b.closing.len() + b.eol.as_str().len() + b.trailing.len();
             }
         }
         for e in d.both.values() {
             n += e.text[0].len() + e.text[1].len();
+            if !same_text(&e.closing[0], &e.closing[1]) {
+                n += e.closing[0].len() + e.closing[1].len();
+            }
             if e.eol[0] != e.eol[1] {
                 n += e.eol[0].as_str().len() + e.eol[1].as_str().len();
             }
@@ -367,6 +384,7 @@ fn same_text(a: &Arc<str>, b: &Arc<str>) -> bool {
 fn same_source(a: &BlockSource, b: &BlockSource) -> bool {
     a.uid == b.uid
         && same_text(&a.own, &b.own)
+        && same_text(&a.closing, &b.closing)
         && a.eol == b.eol
         && same_text(&a.trailing, &b.trailing)
 }
@@ -440,6 +458,7 @@ fn diff_runs(
             from: 0,
             text: [String::new(), String::new()],
             size: [o.own.len(), n.own.len()],
+            closing: [o.closing.clone(), n.closing.clone()],
             eol: [o.eol, n.eol],
             trailing: [o.trailing.clone(), n.trailing.clone()],
         };
@@ -494,6 +513,7 @@ fn convert_run(
         let text = &e.text[from];
         if b.own.len() != e.size[from]
             || b.own.get(e.from..e.from + text.len()) != Some(text.as_str())
+            || b.closing != e.closing[from]
             || b.eol != e.eol[from]
             || b.trailing != e.trailing[from]
         {
@@ -513,6 +533,7 @@ fn convert_run(
         let mut t = BlockSource {
             uid: *uid,
             own: b.own.clone(),
+            closing: e.closing[to].clone(),
             eol: e.eol[to],
             trailing: e.trailing[to].clone(),
         };
@@ -640,6 +661,78 @@ fn marker_of_prefix(prefix: &str) -> Option<ListMarker> {
     match_list_marker(&probe)
 }
 
+/// The marker ("10.") of a list item with these lines.
+fn marker_of(own: &str) -> Option<&str> {
+    match_list_marker(first_line(own)).map(|lm| &own[lm.marker_from..lm.marker_end])
+}
+
+/// A list item's lines with another marker.
+fn with_marker(own: &str, marker: &str) -> String {
+    match match_list_marker(first_line(own)) {
+        Some(lm) => format!(
+            "{}{marker}{}",
+            &own[..lm.marker_from],
+            &own[lm.marker_end..]
+        ),
+        None => own.to_string(),
+    }
+}
+
+/// The column other Markdown readers take a list item's text to begin at: where it stands, but
+/// right behind the marker when it is five columns or more away from it (it is code then).
+fn text_column(lm: &ListMarker) -> usize {
+    let marker_end = lm.indent.col + (lm.marker_end - lm.marker_from);
+    if lm.content_col > marker_end + CODE_COLUMN {
+        marker_end + 1
+    } else {
+        lm.content_col
+    }
+}
+
+/// Where a list item stands: the column of its marker, and the one its text begins at
+/// ([`text_column`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Place {
+    marker: usize,
+    text: usize,
+}
+
+impl Place {
+    /// Of the list item with this first line.
+    fn of(first: &str) -> Option<Place> {
+        match_list_marker(first).map(|lm| Place {
+            marker: lm.indent.col,
+            text: text_column(&lm),
+        })
+    }
+
+    /// How many columns a line of the item's text at column `col` goes (or fenced `code` that
+    /// opens there) when the item goes `to` another place: as many as the text does. What stands
+    /// before the text goes with the marker, at most up to the text; code there goes further in
+    /// with the text all the same, or its lines would lose indentation to it.
+    fn goes_by(self, to: Place, col: usize, code: bool) -> isize {
+        let by_text = to.text as isize - self.text as isize;
+        if col >= self.text {
+            return by_text;
+        }
+        let by_marker = to.marker as isize - self.marker as isize;
+        let by = if code {
+            by_marker.max(by_text)
+        } else {
+            by_marker
+        };
+        let col = col as isize;
+        (col + by).clamp(to.marker as isize + 1, to.text as isize) - col
+    }
+}
+
+/// Is an item at column `col` a child to every Markdown reader when its parent's text begins at
+/// `text_col`? (Brulion asks only that it is deeper than the parent's marker. To others it is no
+/// child before the text, and code from the fourth column behind it on.)
+fn is_child_column(col: usize, text_col: usize) -> bool {
+    (text_col..text_col + CODE_COLUMN).contains(&col)
+}
+
 /// Indentation for continuation lines derived from a list prefix: "\t- " -> "\t  ".
 fn default_cont_indent(prefix: &str) -> String {
     let mut out = String::new();
@@ -723,6 +816,125 @@ fn reindent(own: &str, from: &str, to: &str) -> String {
     out
 }
 
+/// A line without its first `columns` columns of indentation, as Markdown takes the indentation of
+/// the line that opens fenced code off the others: what a tab across them is worth behind them
+/// stays, as spaces.
+fn behind(line: &str, columns: usize) -> String {
+    let ws = &line[..chars_for_columns(line, columns)];
+    let rest = columns_of(ws).saturating_sub(columns);
+    format!("{}{}", " ".repeat(rest), &line[ws.len()..])
+}
+
+/// The lines of a block without the indentation of its first one.
+fn unindent(own: &str) -> String {
+    let columns = indent_of(own).col;
+    let mut out = String::with_capacity(own.len());
+    for l in split_lines(own) {
+        if is_blank(l.text) {
+            out.push_str(l.text);
+        } else {
+            out.push_str(&behind(l.text, columns));
+        }
+        out.push_str(l.eol.as_str());
+    }
+    out
+}
+
+/// Lines written anew, with the line breaks of the block `own` whose lines they are (more of them
+/// can follow).
+fn with_line_breaks(lines: &[String], own: &str) -> String {
+    let mut out = String::with_capacity(own.len() + 8);
+    for (line, l) in lines.iter().zip(split_lines(own)) {
+        out.push_str(line);
+        out.push_str(l.eol.as_str());
+    }
+    out
+}
+
+/// The indentation that puts another line where the text of `line` is, behind its list marker.
+fn text_indent(line: &str) -> String {
+    match match_list_marker(line) {
+        Some(lm) => default_cont_indent(&line[..lm.content_start]),
+        None => leading_blanks(line).to_string(),
+    }
+}
+
+/// Gives the fenced code in `now`, the last lines of `read` at other places, the indentation it
+/// had: to every Markdown reader that begins at the column of the line that opens the code. (A tab
+/// is worth another number of columns there, and lines before an item's text and behind it can have
+/// gone different ways.) Where code that an item left open goes on over an ancestor's text now, that
+/// text stays in the item, too. `open`: the list items that are open where `now` begins, by the
+/// columns of their markers, outermost first.
+fn keep_code(read: &Structure<'_>, now: &mut [String], mut open: Vec<usize>) {
+    if !read.content.contains("```") && !read.content.contains("~~~") {
+        return;
+    }
+    let mut lines: Vec<(usize, LineRole, usize)> = Vec::with_capacity(read.lines.len());
+    for (n, node) in read.nodes.iter().enumerate() {
+        lines.extend(node.own.iter().map(|own| (own.view.line, own.role, n)));
+    }
+    lines.sort_unstable_by_key(|&(line, ..)| line);
+    let before = read.lines.len() - now.len();
+    let mut code: Option<(usize, usize, String)> = None; // whose it is, and where it began
+    let mut goes_on: Option<String> = None; // where code began that goes on over other text now
+    for (line, role, n) in lines.into_iter().filter(|&(line, ..)| line >= before) {
+        let (was, goes) = (read.lines[line].text, &mut now[line - before]);
+        let first = read.nodes[n].kind == BlockKind::ListItem && read.nodes[n].line == line;
+        if first {
+            (code, goes_on) = (None, None);
+        } else if !is_blank(was) {
+            let marker = open.last().copied();
+            let is_behind = |line: &str| marker.is_none_or(|marker| indent_of(line).col > marker);
+            let left_open = code.as_ref().filter(|(owner, ..)| *owner != n);
+            if let Some((_, _, to)) = left_open.filter(|_| is_behind(goes)) {
+                goes_on = Some(to.clone());
+            }
+            // (A lazy line or one that closed the ancestor's code ends that code there.)
+            if let Some(to) = goes_on.as_ref().filter(|_| !is_behind(goes)) {
+                *goes = format!("{to}{}", trim_start_blanks(goes));
+            }
+        }
+        let col = indent_of(goes).col;
+        let of_code = code.as_ref().filter(|(owner, ..)| *owner == n);
+        match (role, of_code) {
+            (LineRole::Fence, Some(_)) => code = None,
+            _ if is_blank(was) => {}
+            (LineRole::Code, Some((_, from, to))) => {
+                let text = behind(was, *from);
+                // (A line that is not behind the item's marker ends the item's code.)
+                let marker = open.last().copied();
+                if marker.is_some_and(|marker| col <= marker)
+                    || behind(goes, columns_of(to)) != text
+                {
+                    // As far before the line that opens the code as it was.
+                    let before = from.saturating_sub(indent_of(was).col);
+                    let least = marker.map_or(0, |marker| marker + 1);
+                    let col = columns_of(to).saturating_sub(before).max(least);
+                    let to = &to[..chars_for_columns(to, col)];
+                    *goes = if columns_of(to) == col {
+                        format!("{to}{text}")
+                    } else {
+                        format!("{}{text}", " ".repeat(col))
+                    };
+                }
+            }
+            _ => {
+                // The items it does not stand behind end here. (Text before all of them is lazy.)
+                let stands_behind = open.partition_point(|&marker| marker < col);
+                if first || stands_behind > 0 || role == LineRole::Fence {
+                    open.truncate(stands_behind);
+                }
+                if first {
+                    open.push(col);
+                }
+                if role == LineRole::Fence {
+                    code = Some((n, columns_of(&text_indent(was)), text_indent(goes)));
+                }
+            }
+        }
+    }
+}
+
 /// Whitespace up to column `want` for a line whose own is `ws`, when the item it belongs to goes
 /// from indentation `from` to `to`: the line's own where that gives the column, else `to` filled
 /// up with spaces. (A tab covers the columns left to its tab stop: behind other spaces, or
@@ -741,6 +953,26 @@ fn indent_to(want: usize, ws: &str, from: &str, to: &str) -> String {
     format!("{base}{}", " ".repeat(want - columns_of(base)))
 }
 
+/// The first line of a list item behind indentation `ws`, its text as far behind the marker as it
+/// was: a tab between them can be worth another number of columns there.
+fn item_line_at(first: &str, ws: &str) -> String {
+    let now = format!("{ws}{}", trim_start_blanks(first));
+    let markers = match_list_marker(first).zip(match_list_marker(&now));
+    let Some((was, is)) = markers else {
+        return now;
+    };
+    let width = was.content_col - was.indent.col;
+    if is.content_col - is.indent.col == width {
+        return now;
+    }
+    let blanks = " ".repeat(width - (was.marker_end - was.marker_from));
+    format!(
+        "{}{blanks}{}",
+        &now[..is.marker_end],
+        &now[is.content_start..]
+    )
+}
+
 /// The first of a list item's own lines that is an ancestor's text, shown as this block's last
 /// lines: on its own the block ends before it.
 fn ancestors_text(own: &str) -> Option<usize> {
@@ -755,25 +987,25 @@ fn ancestors_text(own: &str) -> Option<usize> {
 }
 
 /// A list item's own lines with its marker behind indentation `to`. The lines after the first go
-/// by their columns: text at the item's text column stays there, and what stands behind that
-/// column is the text's (a tab of code). A line before it goes deeper with the item and otherwise
-/// stays, but never behind that column. The lines of an ancestor's text keep their places to each
-/// other and stay in the list (deeper than `root`, the column of its outermost item); with no
-/// `root` they go like the item's own.
-fn place_item(own: &str, to: &str, root: Option<usize>) -> String {
+/// by their columns: text at the item's text column stays there, and what stands behind that column
+/// is the text's (a tab of code). A line before it goes deeper with the item and otherwise stays,
+/// but never behind that column. The lines of an ancestor's text keep their places to each other
+/// and stay in the list (deeper than `root`, the column of its outermost item; it was `root_was`).
+fn place_item(own: &str, to: &str, root: usize, root_was: Option<usize>) -> String {
+    let first = format!("{to}{}", trim_start_blanks(first_line(own)));
+    let first = first.as_str();
     let lines = split_lines(own);
-    let Some(old) = match_list_marker(first_line(own)) else {
+    let Some(old) = match_list_marker(lines[0].text) else {
         return own.to_string();
     };
-    let from = &own[..old.indent.chars];
-    let first = format!("{to}{}", &lines[0].text[old.indent.chars..]);
-    let text_col = match_list_marker(&first).map_or(old.content_col, |lm| lm.content_col);
+    let (from, to) = (leading_blanks(own), leading_blanks(first));
+    let text_col = match_list_marker(first).map_or(old.content_col, |lm| lm.content_col);
     let deeper = columns_of(to).saturating_sub(old.indent.col);
-    let ancestors = root.and_then(|_| ancestors_text(own));
+    let ancestors = ancestors_text(own);
     // Where the text begins, before and after.
     let (mut was, mut is) = (old.content_col, text_col);
     let mut out = String::with_capacity(own.len() + 8);
-    out.push_str(&first);
+    out.push_str(first);
     out.push_str(lines[0].eol.as_str());
     for (k, l) in lines.iter().enumerate().skip(1) {
         if is_blank(l.text) {
@@ -786,12 +1018,18 @@ fn place_item(own: &str, to: &str, root: Option<usize>) -> String {
             // (Still the ancestor's, or else at the item's text: before it, a tab that ends behind
             // it would be taken for indentation the next time.)
             is = Some(was + deeper)
-                .filter(|&col| Some(col) > root && col <= columns_of(to))
+                .filter(|&col| col > root && col <= columns_of(to))
                 .unwrap_or(text_col);
         }
         let ws = &l.text[..chars_for_columns(l.text, was)];
         let col = columns_of(ws);
-        let want = if col >= was {
+        // (A line that is not even behind the marker is the item's text only as long as it is
+        // behind no marker further out: deeper in, it would be the parent's text.)
+        let to_text = col >= was || (deeper > 0 && col <= old.indent.col);
+        let leaves_list = ancestors.is_some_and(|first| k > first)
+            && col + deeper <= root
+            && root_was.is_some_and(|root| col > root);
+        let want = if to_text || leaves_list {
             is
         } else {
             (col + deeper).min(is)
@@ -818,6 +1056,59 @@ fn wrapped_texts(own: &str, ancestors: Option<usize>) -> Vec<&str> {
     out
 }
 
+/// The lines of a list item after its first one, now `own`, read back as they did in `shown`, its
+/// text before an edit under the items `above` ([`ShownRow::above`]): the same texts, all of them
+/// this block's (`root`: the column of the outermost item of its list, its own for a top-level
+/// one), and none before the item's text that was not.
+fn wrapped_lines_read_as(own: &str, shown: &str, above: &[usize], root: usize) -> bool {
+    if !own.contains(['\n', '\r']) {
+        return true;
+    }
+    if ancestors_text(own).is_some() {
+        // (Read below the outermost item: any item between them takes the same lines.)
+        let mut text = " ".repeat(root);
+        text.push_str("- x\n");
+        text.push_str(own);
+        let read = block_starts(&parse_structure(&text, StructureOptions::default()));
+        if root >= indent_of(own).col || read != [0, 1] {
+            return false;
+        }
+    }
+    let ancestors = ancestors_text(shown);
+    let marker_col = indent_of(own).col;
+    let text_at = |own: &str| match_list_marker(first_line(own)).map_or(0, |lm| lm.content_col);
+    let (text_col, text_was) = (text_at(own), text_at(shown));
+    let lines = split_lines(own);
+    if let Some(k) = ancestors {
+        // Neither the ancestor's any more nor at the item's text: see place_item().
+        let col = indent_of(lines[k].text).col;
+        if col > marker_col && col < text_col {
+            return false;
+        }
+    }
+    // (Behind the marker of an item further out, but not behind its own, a line of the item
+    // would become that other one's text, unless it was already.)
+    let further_out = |l: &Line<'_>, root: usize, marker_col: usize| {
+        !is_blank(l.text) && (root + 1..=marker_col).contains(&indent_of(l.text).col)
+    };
+    let was_at = indent_of(shown).col;
+    if lines
+        .iter()
+        .zip(split_lines(shown))
+        .take(ancestors.unwrap_or(lines.len()))
+        .skip(1)
+        .any(|(l, was)| {
+            let was_already = |&root: &usize| further_out(&was, root, was_at);
+            let before_text = |l: &Line<'_>, text: usize| indent_of(l.text).col < text;
+            (further_out(l, root, marker_col) && !above.first().is_some_and(was_already))
+                || (!is_blank(l.text) && before_text(l, text_col) && !before_text(&was, text_was))
+        })
+    {
+        return false;
+    }
+    wrapped_texts(own, ancestors) == wrapped_texts(shown, ancestors)
+}
+
 /// Does a block of kind `b` directly after a block of kind `a` need a blank line between them to
 /// stay a separate block? (A paragraph after a list item would be a lazy continuation, …)
 pub(crate) fn needs_blank_line(a: BlockKind, b: BlockKind) -> bool {
@@ -832,6 +1123,232 @@ pub(crate) fn needs_blank_line(a: BlockKind, b: BlockKind) -> bool {
     }
 }
 
+/// Those of the columns `open` of list items (outermost first) that count for the lines `own`, with
+/// the `comments` there, read behind them: the outermost one, and each that one of the lines stands
+/// behind.
+fn columns_above(open: &[usize], own: &str, comments: &[(usize, usize)]) -> Vec<usize> {
+    let mut columns: BTreeSet<usize> = open.first().copied().into_iter().collect();
+    for col in text_columns(own, comments) {
+        columns.extend(open[..open.partition_point(|&c| c < col)].last());
+    }
+    columns.into_iter().collect()
+}
+
+/// Lines with a list item at each of the `columns`.
+fn markers_at(columns: &[usize]) -> String {
+    let marker = |&col: &usize| format!("{}- x\n", " ".repeat(col));
+    columns.iter().map(marker).collect()
+}
+
+/// Can a line of `text` open or close fenced code?
+fn may_fence(text: &str) -> bool {
+    text.contains("```") || text.contains("~~~")
+}
+
+/// The comments of `text` on its own.
+fn comments_in(text: &str) -> Vec<(usize, usize)> {
+    if !text.contains("%%") {
+        return Vec::new();
+    }
+    doc_comment_ranges(text, &split_lines(text))
+}
+
+/// What a note has open for comments where block `block` begins, read on from block to block.
+#[derive(Debug, Default)]
+struct CommentsRead {
+    block: usize,
+    open: OpenForComments,
+}
+
+/// Reads what is `open` for comments on over a block and the blank lines behind it.
+fn read_comments_on(open: &mut OpenForComments, own: &str, trailing: &str) {
+    comment_ranges_behind(open, &split_lines(own));
+    if !trailing.is_empty() {
+        comment_ranges_behind(open, &split_lines(trailing));
+    }
+}
+
+/// Reads the `lines` of a note behind list items at those of the columns `above` that count for
+/// them. `open`: what the note has open for comments where they begin. `take` gets what was read,
+/// and the line of it that they begin on.
+fn read_below<R>(
+    above: &[usize],
+    lines: &str,
+    open: &OpenForComments,
+    take: impl FnOnce(&Structure<'_>, usize) -> R,
+) -> R {
+    let mut comments = Vec::new();
+    if lines.contains("%%") {
+        comments = comment_ranges_behind(&mut open.clone(), &split_lines(lines));
+    }
+    let markers = markers_at(&columns_above(above, lines, &comments));
+    for (from, to) in &mut comments {
+        *from += markers.len();
+        *to += markers.len();
+    }
+    let first = count_line_breaks(&markers);
+    let text = markers + lines;
+    take(&parse_part(&text, comments), first)
+}
+
+/// A list item whose marker an edit puts elsewhere or gives another number, with its other lines
+/// still where they were.
+#[derive(Debug, Clone)]
+struct MovedItem {
+    /// The place its lines stand for.
+    was: Place,
+    /// Its first line now; `None` when the item goes and leaves its children.
+    first: Option<String>,
+}
+
+/// Such items, by the row or the line they begin on.
+type MovedItems = BTreeMap<usize, MovedItem>;
+
+/// A line of a list item's text when the item goes from one of the `places` to the other and the
+/// line `by` columns with it: its indentation up to column `cut` is written anew, everything
+/// behind that stays. `blanks`: the indentation of the item's first line, before and after.
+fn moved_line(
+    line: &str,
+    cut: usize,
+    by: isize,
+    (was, is): (Place, Place),
+    [from, to]: [&str; 2],
+) -> String {
+    let ws = &line[..chars_for_columns(line, cut)];
+    // (A tab that goes past the cut ends the indentation all the same.)
+    let width = columns_of(ws);
+    let goes = (width.min(cut) as isize + by).max(0) as usize;
+    let want = if is_blank(line) && width < cut {
+        width.min(is.text)
+    } else if is_blank(line) || width > was.marker {
+        goes.max(is.marker + 1)
+    } else if width > is.text {
+        goes
+    } else {
+        width // (a closing fence stands anywhere)
+    };
+    if want == width {
+        return line.to_string();
+    }
+    // (Behind another indentation the tab can go as far past the cut again.)
+    let past = want + width.saturating_sub(cut);
+    let ws_now = Some(indent_to(past, ws, from, to))
+        .filter(|ws| chars_for_columns(ws, want) == ws.len())
+        .unwrap_or_else(|| indent_to(want, ws, from, to));
+    format!("{ws_now}{}", &line[ws.len()..])
+}
+
+/// The lines of `text` when the list items that begin on the lines of `moved` have the first lines
+/// given there. The other lines of such an item's text go along ([`Place::goes_by`]), after its
+/// children too, and fenced code goes as a whole: what stands behind the indentation that Markdown
+/// takes off a line stays as it is. The text after a child of an item that goes is that child's
+/// then. The text of every other item stays where it is, but for what comes after a child that goes
+/// further out: it goes with it, or it would be the child's.
+fn lines_along(text: &str, moved: &MovedItems) -> Vec<String> {
+    let read = parse_structure(text, StructureOptions::default());
+    let line_of = |own: &OwnLine| read.lines[own.view.line].text;
+    let first_of = |line: usize| match moved.get(&line) {
+        Some(item) => item.first.as_deref(),
+        None => Some(read.lines[line].text),
+    };
+    let mut out: Vec<String> = read.lines.iter().map(|l| l.text.to_string()).collect();
+    for node in &read.nodes {
+        let first = first_of(node.line);
+        let place = match moved.get(&node.line) {
+            Some(item) => Some(item.was),
+            None => first.and_then(Place::of),
+        };
+        let Some(place) = place else {
+            continue;
+        };
+        if let Some(first) = first {
+            out[node.line] = first.to_string();
+        }
+        // The text after a child: the column its first line stands at, and how many children came
+        // before it.
+        let mut behind_child = (0, 0);
+        let mut own = node.own.as_slice();
+        while let Some(opening) = own.first() {
+            let code = opening.role == LineRole::Fence;
+            let closing = own[1..].iter().position(|l| l.role == LineRole::Fence);
+            let (mut piece, rest) = own.split_at(match closing {
+                _ if !code => 1,
+                Some(n) => n + 2,
+                None => own.len(),
+            });
+            own = rest;
+            let col = if opening.view.line == node.line {
+                piece = &piece[1..]; // (the first line is written)
+                node.content_col
+            } else {
+                indent_of(line_of(opening)).col
+            };
+            if col <= place.marker {
+                continue; // (a lazy line: it stands before every marker)
+            }
+            let children = &node.children;
+            let after = children.partition_point(|&c| read.nodes[c].line < opening.view.line);
+            let child = after.checked_sub(1).and_then(|n| {
+                let first = first_of(read.nodes[children[n]].line)?;
+                Some((first, Place::of(first)?))
+            });
+            let ends_child = behind_child.1 != after && opening.role != LineRole::Blank;
+            if ends_child {
+                behind_child = (col, after);
+            }
+            let (first, was, is) = match (first, child) {
+                (Some(first), _) => match Place::of(first) {
+                    Some(is) => (first, place, is),
+                    None => continue,
+                },
+                // The child's text from here on: it goes to where that begins, or to the marker of
+                // the child's last child, behind which it would be that one's.
+                (None, Some((first, mut is))) => {
+                    let text = behind_child.0.max(place.marker + 1);
+                    let last = read.nodes[children[after - 1]].children.last();
+                    let last = last.and_then(|&c| first_of(read.nodes[c].line));
+                    if let Some(last) = last.and_then(Place::of) {
+                        is.text = is.text.min(last.marker).max(is.marker + 1);
+                    }
+                    (first, Place { text, ..place }, is)
+                }
+                (None, None) => continue,
+            };
+            let mut by = was.goes_by(is, col, code);
+            let mut cut = was.text;
+            let mut blanks = [read.lines[node.line].text, first].map(leading_blanks);
+            if let Some((first, child)) = child.filter(|&(_, child)| ends_child && child != is)
+                && by > child.marker as isize - col as isize
+            {
+                // (Further in than the child's marker it would be the child's.)
+                by = child.marker as isize - col as isize;
+                cut = col;
+                let line = read.nodes[children[after - 1]].line;
+                blanks = [read.lines[line].text, first].map(leading_blanks);
+            }
+            if was == is && by == 0 {
+                continue;
+            }
+            // The indentation can end in a tab that goes past the text before and after. (Where an
+            // item goes out it goes as well, and so does the text behind a child, or it would be
+            // the child's.)
+            let at_text = |line: &str| {
+                let ends = |place: Place| chars_for_columns(line, place.text);
+                indent_of(line).col >= was.text.max(is.text) && ends(was) == ends(is)
+            };
+            let can_stay = by >= 0 || (after == 0 && was.marker == is.marker);
+            if can_stay && piece.iter().map(line_of).all(|l| is_blank(l) || at_text(l)) {
+                continue;
+            }
+            for own in piece {
+                out[own.view.line] = moved_line(line_of(own), cut, by, (was, is), blanks);
+            }
+        }
+    }
+    keep_code(&read, &mut out, Vec::new());
+    out
+}
+
 fn empty_text() -> Arc<str> {
     static EMPTY: LazyLock<Arc<str>> = LazyLock::new(|| Arc::from(""));
     EMPTY.clone()
@@ -844,7 +1361,9 @@ struct Item {
     entry: BlockEntry,
     /// Exact source of the block's own lines, without the final terminator.
     own: Arc<str>,
-    /// Terminator after the last own line ([`Eol::None`] at the end of the document).
+    /// The line close_fences() wrote behind them, with the line break before it; mostly empty.
+    closing: Arc<str>,
+    /// Terminator after the last of these lines ([`Eol::None`] at the end of the document).
     eol: Eol,
     /// Indentation written before continuation lines (list items).
     cont_indent: String,
@@ -863,6 +1382,46 @@ struct Item {
     /// A `$$` line of the block's text opens a display formula its text does not close:
     /// separate_display_math() keeps it from later blocks.
     display_math_open: bool,
+    /// Fenced code of the block's text that its text does not close: close_fences() keeps it from
+    /// later blocks.
+    open_fence: Option<UnclosedFence>,
+    /// The block's text has what may be a fence, and `%%`. Which of these begin a comment, and
+    /// which fences count with it, depends on the blocks before it too.
+    may_fence: bool,
+    may_comment: bool,
+}
+
+impl Item {
+    /// Its lines in the document's text up to the blank ones, with the last one's terminator.
+    fn lines(&self) -> [&str; 3] {
+        [&self.own, &self.closing, self.eol.as_str()]
+    }
+
+    /// The line breaks in [`lines`](Self::lines).
+    fn line_breaks(&self) -> usize {
+        self.lines().into_iter().map(count_line_breaks).sum()
+    }
+
+    /// The line that closes its open `fence`: indented as the text of the line that opened it.
+    fn closing_line(&self, fence: UnclosedFence) -> String {
+        let mut line = if fence.line == 0 {
+            self.cont_indent.clone()
+        } else {
+            text_indent(split_lines(&self.own)[fence.line].text)
+        };
+        line.extend(std::iter::repeat_n(char::from(fence.ch), fence.length));
+        line
+    }
+
+    fn has_text(&self) -> bool {
+        self.own.split(['\n', '\r']).any(|line| !is_blank(line))
+    }
+
+    /// The block can be a comment and nothing else. A reader takes that for a blank line: code left
+    /// open before it goes on behind it, too.
+    fn begins_with_comment(&self) -> bool {
+        trim_start_blanks(&self.own).starts_with("%%")
+    }
 }
 
 /// A row as the outline shows it, for an edit that moves rows to other indentations.
@@ -872,6 +1431,9 @@ struct ShownRow {
     own: Arc<str>,
     /// How deep the edit puts it.
     depth: usize,
+    /// The items it was under before the edit, by the columns of their markers, outermost first,
+    /// where a line of it does not stand behind its own ([`columns_above`]).
+    above: Vec<usize>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -911,6 +1473,9 @@ pub struct BlockDocument {
     epoch: u64,
     typing: Typing,
     typing_shortcut: bool,
+    /// The list items whose numbers an edit has changed so far, by uid: the marker each one had
+    /// before, which its other lines still stand for (follow_numbers()).
+    renumbered: BTreeMap<u64, String>,
 }
 
 impl Default for BlockDocument {
@@ -924,6 +1489,7 @@ impl Default for BlockDocument {
             epoch: 0,
             typing: Typing::default(),
             typing_shortcut: true,
+            renumbered: BTreeMap::new(),
         }
     }
 }
@@ -936,8 +1502,9 @@ impl fmt::Display for BlockDocument {
         }
         f.write_str(&self.leading)?;
         for it in &self.items {
-            f.write_str(&it.own)?;
-            f.write_str(it.eol.as_str())?;
+            for part in it.lines() {
+                f.write_str(part)?;
+            }
             f.write_str(&it.entry.trailing)?;
         }
         Ok(())
@@ -969,7 +1536,10 @@ impl BlockDocument {
     /// Replace the whole document (all uids are new). A block of `reuse` with the same text and
     /// the same position-dependent parse options lends its parse instead of parsing the text
     /// again: undo / redo re-read a long page that is mostly unchanged. The result is the same as
-    /// without `reuse`.
+    /// without `reuse`, but that the line which closes a block's open code stays the document's
+    /// ([`BlockDocument::closed_source`]) while the blocks after it need it: the code may be being
+    /// typed when the note changes elsewhere. (In a block with another text now, the line is text
+    /// of the block as any other: somebody may have written it.)
     pub fn set_content_reusing(&mut self, content: &str, reuse: &BlockDocument) {
         self.set_content_from(content, &reuse.items);
     }
@@ -981,10 +1551,15 @@ impl BlockDocument {
     }
 
     fn set_content_from(&mut self, content: &str, previous: &[Item]) {
-        // The parsed blocks of `previous` by text and options.
+        // The parsed blocks of `previous` by text and options, and those with a line that closes
+        // their code by the text they have with it.
         let mut parsed: BTreeMap<(&str, bool, bool), usize> = BTreeMap::new();
+        let mut closed: BTreeMap<String, usize> = BTreeMap::new();
         for (k, it) in previous.iter().enumerate() {
             parsed.insert((&it.own, it.frontmatter_allowed, it.properties_allowed), k);
+            if !it.closing.is_empty() {
+                closed.insert(format!("{}{}", it.own, it.closing), k);
+            }
         }
 
         self.items.clear();
@@ -1029,13 +1604,25 @@ impl BlockDocument {
         }
         for i in 0..self.items.len() {
             let options = self.positional_options(i);
-            let known = parsed
-                .get(&(&*self.items[i].own, options.frontmatter, options.properties))
-                .copied();
+            let known = |own: &str| {
+                let key = (own, options.frontmatter, options.properties);
+                parsed.get(&key).copied()
+            };
+            let own = self.items[i].own.clone();
+            if known(&own).is_none()
+                && let Some(&k) = closed.get(&*own)
+            {
+                self.items[i].own = previous[k].own.clone();
+                self.items[i].closing = previous[k].closing.clone();
+            }
+            let known = known(&self.items[i].own);
             match known {
                 Some(k) => Self::take_derived(&mut self.items[i], &previous[k]),
                 None => self.derive(i),
             }
+        }
+        if !closed.is_empty() {
+            self.keep_needed_closings();
         }
         self.recompute();
     }
@@ -1045,7 +1632,7 @@ impl BlockDocument {
     pub fn text(&self) -> String {
         let mut size = self.leading.len() + if self.bom { 3 } else { 0 };
         for it in &self.items {
-            size += it.own.len() + it.eol.as_str().len() + it.entry.trailing.len();
+            size += it.lines().map(str::len).iter().sum::<usize>() + it.entry.trailing.len();
         }
         let mut out = String::with_capacity(size);
         if self.bom {
@@ -1053,8 +1640,7 @@ impl BlockDocument {
         }
         out.push_str(&self.leading);
         for it in &self.items {
-            out.push_str(&it.own);
-            out.push_str(it.eol.as_str());
+            out.extend(it.lines());
             out.push_str(&it.entry.trailing);
         }
         out
@@ -1078,6 +1664,17 @@ impl BlockDocument {
         &self.items[i].own
     }
 
+    /// [`block_source`](Self::block_source) as the document's text has it: with the line that
+    /// closes code the block leaves open, where the code would take in the blocks after it.
+    pub fn closed_source(&self, i: usize) -> Cow<'_, str> {
+        let it = &self.items[i];
+        if it.closing.is_empty() {
+            Cow::Borrowed(&it.own)
+        } else {
+            Cow::Owned(format!("{}{}", it.own, it.closing))
+        }
+    }
+
     /// Index of the block with `uid`.
     pub fn index_of_uid(&self, uid: u64) -> Option<usize> {
         self.items.iter().position(|it| it.entry.uid == uid)
@@ -1092,10 +1689,7 @@ impl BlockDocument {
             .checked_sub(1)?;
         if found == self.count() - 1 {
             let it = &self.items[found];
-            let end = it.entry.line
-                + count_line_breaks(&it.own)
-                + count_line_breaks(it.eol.as_str())
-                + count_line_breaks(&it.entry.trailing);
+            let end = it.entry.line + it.line_breaks() + count_line_breaks(&it.entry.trailing);
             if line > end {
                 return None;
             }
@@ -1163,10 +1757,7 @@ impl BlockDocument {
             }
             let start = match pos.checked_sub(1) {
                 None => 0,
-                Some(k) => {
-                    let it = &self.items[k];
-                    it.entry.line + count_line_breaks(&it.own) + count_line_breaks(it.eol.as_str())
-                }
+                Some(k) => self.items[k].entry.line + self.items[k].line_breaks(),
             };
             if b.line < start {
                 continue; // a line of the block's own text
@@ -1229,6 +1820,7 @@ impl BlockDocument {
             .map(|it| BlockSource {
                 uid: it.entry.uid,
                 own: it.own.clone(),
+                closing: it.closing.clone(),
                 eol: it.eol,
                 trailing: it.entry.trailing.clone(),
             })
@@ -1274,6 +1866,7 @@ impl BlockDocument {
             let it = &self.items[n];
             b.uid == it.entry.uid
                 && same_text(&b.own, &it.own)
+                && same_text(&b.closing, &it.closing)
                 && b.eol == it.eol
                 && same_text(&b.trailing, &it.entry.trailing)
         };
@@ -1346,12 +1939,17 @@ impl BlockDocument {
             if let Some(&at) = current.get(&b.uid) {
                 it = self.items[at].clone();
                 own_changed = !same_text(&it.own, &b.own);
-                if own_changed || it.eol != b.eol || !same_text(&it.entry.trailing, &b.trailing) {
+                if own_changed
+                    || !same_text(&it.closing, &b.closing)
+                    || it.eol != b.eol
+                    || !same_text(&it.entry.trailing, &b.trailing)
+                {
                     it.version += 1;
                 }
             }
             it.entry.uid = b.uid;
             it.own = b.own;
+            it.closing = b.closing;
             it.eol = b.eol;
             it.entry.trailing = b.trailing;
             run.push(it);
@@ -1513,12 +2111,13 @@ impl BlockDocument {
         };
         it.frontmatter_allowed = options.frontmatter;
         it.properties_allowed = options.page_properties;
-        let parse_options = ParseOptions {
-            structure: options,
-            // (No clock of a block is read here: any zone.)
-            time_zone: TimeZone::UTC,
-        };
-        let note = parse_note_with("", &it.own, &DERIVE_CONFIG, &parse_options, None);
+        let own = it.own.clone();
+        let read = parse_structure(&own, options);
+        it.display_math_open = read.display_math_open_at_end;
+        it.open_fence = read.fence_open_at_end;
+        (it.may_fence, it.may_comment) = (may_fence(&own), own.contains("%%"));
+        // (No clock of a block is read here: any zone.)
+        let note = parse_note_of("", &own, &read, &DERIVE_CONFIG, &TimeZone::UTC, None);
         let e = &mut it.entry;
         match note.blocks.first() {
             Some(b) => {
@@ -1536,8 +2135,6 @@ impl BlockDocument {
                 e.block_id.clear();
             }
         }
-        it.display_math_open =
-            it.own.contains("$$") && parse_structure(&it.own, options).display_math_open_at_end;
 
         let lm = if e.kind == BlockKind::ListItem {
             match_list_marker(first_line(&it.own))
@@ -1596,6 +2193,9 @@ impl BlockDocument {
         to.frontmatter_allowed = from.frontmatter_allowed;
         to.properties_allowed = from.properties_allowed;
         to.display_math_open = from.display_math_open;
+        to.open_fence = from.open_fence;
+        to.may_fence = from.may_fence;
+        to.may_comment = from.may_comment;
     }
 
     fn set_own(&mut self, i: usize, own: &str) {
@@ -1729,9 +2329,7 @@ impl BlockDocument {
             let it = &mut self.items[i];
             it.parent_uid = parent_uid;
             it.entry.line = line;
-            line += count_line_breaks(&it.own)
-                + count_line_breaks(it.eol.as_str())
-                + count_line_breaks(&it.entry.trailing);
+            line += it.line_breaks() + count_line_breaks(&it.entry.trailing);
         }
         for i in 0..self.count() {
             let kids = self.has_children(i);
@@ -1773,6 +2371,275 @@ impl BlockDocument {
         }
     }
 
+    /// Lines after the first of list item `i` do not stand behind its marker: they are an
+    /// ancestor's text, or wrapped with no indentation at all.
+    fn shows_ancestors_text(&self, i: usize) -> bool {
+        let it = &self.items[i];
+        let further_out =
+            |line: &str| !is_blank(line) && Some(indent_of(line).col) <= it.marker_col;
+        it.own.split(['\n', '\r']).skip(1).any(further_out)
+    }
+
+    /// The list items that are open behind row `k`, by the columns of their markers, outermost
+    /// first; `open` were open before it. (A line of an ancestor's text ends the items it does not
+    /// stand behind, and a comment can make one of a line that begins in it.) `comments` as in
+    /// read_item().
+    fn read_on(&self, k: usize, open: &mut Vec<usize>, comments: &mut CommentsRead) {
+        let it = &self.items[k];
+        let Some(col) = it.marker_col else {
+            if it.has_text() {
+                open.clear();
+            }
+            return;
+        };
+        open.truncate(open.partition_point(|&c| c < col));
+        let read = (it.may_comment || self.shows_ancestors_text(k)).then(|| {
+            self.read_item(k, &it.own, open, comments, |read, _| {
+                read.items_open_at_end.clone()
+            })
+        });
+        open.push(col);
+        if let Some(read) = read {
+            let innermost = read.last().copied();
+            open.truncate(open.partition_point(|&c| Some(c) <= innermost));
+        }
+    }
+
+    /// The list items that are open where list item `i` begins and take it as a child, by the
+    /// columns of their markers, outermost first. `comments` as in read_item().
+    fn open_above(&self, i: usize, comments: &mut CommentsRead) -> Vec<usize> {
+        self.open_above_next(i, &mut None, comments)
+    }
+
+    /// open_above() of one row after another: `read` is the row up to which the list has been read
+    /// for the ones before, and what is open there.
+    fn open_above_next(
+        &self,
+        i: usize,
+        read: &mut Option<(usize, Vec<usize>)>,
+        comments: &mut CommentsRead,
+    ) -> Vec<usize> {
+        let col = self.items[i].marker_col.unwrap_or(0);
+        let (from, mut open) = read.take().unwrap_or_else(|| {
+            // The outermost of them.
+            let (mut first, mut outermost) = (i, col);
+            for (k, it) in self.items[..i].iter().enumerate().rev() {
+                match it.marker_col {
+                    _ if outermost == 0 => break,
+                    Some(col) if col < outermost => (first, outermost) = (k, col),
+                    None if it.has_text() => break,
+                    _ => {}
+                }
+            }
+            (first, Vec::new())
+        });
+        for k in from..i {
+            self.read_on(k, &mut open, comments);
+        }
+        let above = open[..open.partition_point(|&c| c < col)].to_vec();
+        *read = Some((i, open));
+        above
+    }
+
+    /// [`read_below`] of `lines` that begin with those of list item `i`. `above`:
+    /// [`open_above`](Self::open_above) of the item; `comments`: read up to a block before it.
+    fn read_item<R>(
+        &self,
+        i: usize,
+        lines: &str,
+        above: &[usize],
+        comments: &mut CommentsRead,
+        take: impl FnOnce(&Structure<'_>, usize) -> R,
+    ) -> R {
+        if lines.contains("%%") {
+            self.read_comments(i, comments);
+        }
+        read_below(above, lines, &comments.open, take)
+    }
+
+    /// Reads `comments` on up to block `i`.
+    fn read_comments(&self, i: usize, comments: &mut CommentsRead) {
+        // (For comments, code that a list item leaves open goes on behind the item, up to a line
+        // that closes it.)
+        for k in comments.block..i {
+            let trailing = &self.items[k].entry.trailing;
+            read_comments_on(&mut comments.open, &self.closed_source(k), trailing);
+        }
+        comments.block = i;
+    }
+
+    /// The fenced code that the text of list item `i` leaves open; the rest as in read_item().
+    fn open_code(
+        &self,
+        i: usize,
+        above: &[usize],
+        comments: &mut CommentsRead,
+    ) -> Option<UnclosedFence> {
+        let it = &self.items[i];
+        // (On its own the item can take a line of the ancestor's text for its own, and `%%` that
+        // is in code for a comment.)
+        if !it.may_fence || !(it.may_comment || self.shows_ancestors_text(i)) {
+            return it.open_fence;
+        }
+        self.read_item(i, &it.own, above, comments, |read, first| {
+            let mut fence = read.fence_open_at_end?;
+            fence.line -= first;
+            Some(fence)
+        })
+    }
+
+    /// Would the code that list item `i` leaves open go on into the blocks after it when the note
+    /// is read again?
+    fn code_runs_on(
+        &self,
+        i: usize,
+        fence: UnclosedFence,
+        above: &[usize],
+        comments: &mut CommentsRead,
+    ) -> bool {
+        let it = &self.items[i];
+        let Some(next) = self.items[i + 1..].iter().find(|it| it.has_text()) else {
+            return false;
+        };
+        // (A line at or before every marker ends the list's code, unless it closes it.)
+        let line = first_line(&next.own);
+        let outermost = above.first().copied().or(it.marker_col);
+        if Some(indent_of(line).col) <= outermost && !line.contains(['%', char::from(fence.ch)]) {
+            return false;
+        }
+        // (A comment that begins behind the item can go on over other blocks.)
+        let mut open = next.begins_with_comment().then(|| {
+            self.read_comments(i, comments);
+            comments.open.clone()
+        });
+        let (mut lines, mut behind) = (String::new(), 0);
+        for (k, it) in self.items[i..].iter().enumerate() {
+            lines.push_str(&it.own);
+            let is_in_comment = open.as_ref().is_some_and(OpenForComments::has_comment);
+            if k > 0 && it.has_text() && !it.begins_with_comment() && !is_in_comment {
+                break;
+            }
+            if let Some(open) = &mut open {
+                read_comments_on(open, &it.own, &it.entry.trailing);
+            }
+            lines.push('\n');
+            lines.push_str(&it.entry.trailing);
+            if !ends_with_eol(&lines) {
+                lines.push('\n');
+            }
+            if k == 0 {
+                behind = count_line_breaks(&lines);
+            }
+        }
+        self.read_item(i, &lines, above, comments, |read, first| {
+            let mut nodes = read.nodes.iter().map(|node| &node.own);
+            // (A comment from above can end in what is after the item: the fence was in it.)
+            let is_fence =
+                |own: &OwnLine| own.view.line == first + fence.line && own.role == LineRole::Fence;
+            let code = nodes.find(|own| own.iter().any(is_fence));
+            code.is_some_and(|own| own.iter().any(|own| own.view.line >= first + behind))
+        })
+    }
+
+    /// What has to stand behind the lines of list item `i` to close its fenced code: a line with
+    /// the line break before it, or nothing. The rest as in read_item().
+    fn needed_closing(&self, i: usize, above: &[usize], comments: &mut CommentsRead) -> String {
+        let it = &self.items[i];
+        match self.open_code(i, above, comments) {
+            Some(fence) if self.code_runs_on(i, fence, above, comments) => {
+                let eol = lines_eol(&it.own, it.eol, self.eol).as_str();
+                format!("{eol}{}", it.closing_line(fence))
+            }
+            _ => String::new(),
+        }
+    }
+
+    /// Fenced code that a list item leaves open is closed where it would take in the blocks after
+    /// it (SYNTAX §4): read again, they are the blocks the outline shows. The line is the
+    /// document's, as the blank lines between blocks are: none of the block's text, and gone when
+    /// nothing needs it any more.
+    ///
+    /// Outside lists code left open goes on to the end of the note, as Markdown has it: there the
+    /// blocks typed after its first line are its next lines.
+    fn close_fences(&mut self) {
+        let mut open: Vec<usize> = Vec::new();
+        let mut comments = CommentsRead::default();
+        for i in 0..self.count() {
+            let closing = match self.items[i].marker_col {
+                Some(col) => {
+                    let above = &open[..open.partition_point(|&c| c < col)];
+                    self.needed_closing(i, above, &mut comments)
+                }
+                None => String::new(),
+            };
+            if *closing != *self.items[i].closing {
+                self.items[i].closing = Arc::from(closing);
+                self.touch(i);
+            }
+            self.read_on(i, &mut open, &mut comments);
+        }
+    }
+
+    /// A line that closes the code of a block, and that the blocks after it do not need (any more),
+    /// is the block's own text: something else than close_fences() wrote it.
+    fn keep_needed_closings(&mut self) {
+        let mut open: Vec<usize> = Vec::new();
+        let mut comments = CommentsRead::default();
+        for i in 0..self.count() {
+            let it = &self.items[i];
+            if !it.closing.is_empty() {
+                let col = it.marker_col.unwrap_or(0);
+                let above = &open[..open.partition_point(|&c| c < col)];
+                if *self.needed_closing(i, above, &mut comments) != *it.closing {
+                    self.items[i].own = Arc::from(self.closed_source(i));
+                    self.items[i].closing = empty_text();
+                    self.derive(i);
+                }
+            }
+            self.read_on(i, &mut open, &mut comments);
+        }
+    }
+
+    /// close_fences() has nothing to do, whatever block `i` was changed to: the lines that close
+    /// its code, and that of the block with text before it, stay as they are.
+    fn closings_stand(&self, i: usize) -> bool {
+        let stands = |k: usize| {
+            let it = &self.items[k];
+            if !self.is_list_item(k) || !it.may_fence {
+                return it.closing.is_empty();
+            }
+            let mut comments = CommentsRead::default();
+            let above = self.open_above(k, &mut comments);
+            *self.needed_closing(k, &above, &mut comments) == *it.closing
+        };
+        let before = (0..i).rev().find(|&k| self.items[k].has_text());
+        stands(i) && before.is_none_or(|k| stands(k) && !self.may_hide_more_after_code(k))
+    }
+
+    /// Block `i` has what may be the end of a comment, and there may be code left open before it.
+    /// The code goes on behind the comment, too, whatever blocks that hides.
+    fn may_hide_more_after_code(&self, i: usize) -> bool {
+        self.items[i].may_comment && self.items[..i].iter().any(|it| it.may_fence)
+    }
+
+    /// The text of block `i` can decide what is a comment, and with it whether the code that
+    /// another block leaves open goes on.
+    fn decides_on_open_code(&self, i: usize) -> bool {
+        if self.may_hide_more_after_code(i) {
+            return true;
+        }
+        if !(self.items[i].may_comment || self.items[i].may_fence) {
+            return false;
+        }
+        let mut after_fence = false;
+        let mut later = self.items[i + 1..].iter().filter(|it| it.has_text());
+        later.any(|it| {
+            let is_by_code = after_fence || it.may_fence;
+            after_fence = it.may_fence;
+            it.may_comment && is_by_code
+        })
+    }
+
     /// A block whose `$$` line opens a display formula it does not close: read again, the formula
     /// would go on over the lines after the block up to a blank line, and a line that is only `$$`
     /// there would close it — every block in between would be formula text. A blank line after the
@@ -1783,7 +2650,7 @@ impl BlockDocument {
             if !line.contains("%%") {
                 return line.trim() == "$$";
             }
-            mask_ranges(line, &doc_comment_ranges(line, &split_lines(line))).trim() == "$$"
+            mask_ranges(line, &comments_in(line)).trim() == "$$"
         }
         // A search that found nothing stopped at the block with a blank line: no block before it
         // closes a formula, so a block before it needs no search (linear on an outline of `- $$`
@@ -1839,10 +2706,20 @@ impl BlockDocument {
         focus: Option<usize>,
         cursor: Option<usize>,
     ) -> EditResult {
+        if !self.renumbered.is_empty() {
+            self.close_fences(); // (the rows below are read as what the outline shows)
+            self.follow_numbers();
+        }
+        self.normalise();
+        self.row_changes(before, focus, cursor)
+    }
+
+    /// What the blocks around an edit need to stay the blocks the outline shows.
+    fn normalise(&mut self) {
         self.protect_leading_rule();
+        self.close_fences();
         self.separate_display_math();
         self.recompute();
-        self.row_changes(before, focus, cursor)
     }
 
     /// The row changes since `before`: removed, moved, inserted rows, then rows whose version
@@ -2059,17 +2936,22 @@ impl BlockDocument {
         "\t".to_string()
     }
 
-    fn child_indent(&self, parent: usize) -> String {
-        let mut unit = self.indent_unit();
-        if !unit.contains('\t') {
-            // With spaces a child must reach the parent's content column (CommonMark).
-            let width = marker_of_prefix(&self.items[parent].entry.prefix)
-                .map_or(2, |lm| lm.content_col - lm.indent.col);
-            if unit.len() < width {
-                unit = " ".repeat(width);
+    /// The indentation of the first child of list item `parent`, whose text begins at `text_col`:
+    /// the note's own step further in where every Markdown reader sees a child there
+    /// ([`is_child_column`]), else up to the parent's text — with tabs in a list that is indented
+    /// with them.
+    fn child_indent(&self, parent: usize, text_col: usize) -> String {
+        let ws = self.leading_whitespace(parent);
+        let unit = self.indent_unit();
+        let mut indent = format!("{ws}{unit}");
+        if !is_child_column(columns_of(&indent), text_col) {
+            let tabs = unit.contains('\t') && !ws.ends_with(' ');
+            indent.truncate(ws.len());
+            while columns_of(&indent) < text_col {
+                indent.push(if tabs { '\t' } else { ' ' });
             }
         }
-        format!("{}{unit}", self.leading_whitespace(parent))
+        indent
     }
 
     fn sibling_prefix(&self, reference: usize, increment: bool) -> String {
@@ -2111,7 +2993,8 @@ impl BlockDocument {
             Some(lm) => (lm.bullet as char).to_string(),
             None => "-".to_string(),
         };
-        format!("{}{marker} ", self.child_indent(parent))
+        let indent = self.child_indent(parent, self.text_column_of(parent));
+        format!("{indent}{marker} ")
     }
 
     fn shift_indent(&mut self, first: usize, end: usize, from: &str, to: &str) {
@@ -2124,26 +3007,74 @@ impl BlockDocument {
         }
     }
 
-    /// Lift the list item `first` and its subtree (up to `end`) to indentation `to`, every line by
-    /// its columns.
-    fn lift_subtree(&mut self, first: usize, end: usize, to: &str) {
-        let from = self.leading_whitespace(first).to_string();
-        let cut = columns_of(&from).saturating_sub(columns_of(to));
-        for i in first..end {
-            let want = self.items[i].marker_col.unwrap_or(0).saturating_sub(cut);
-            let ws = indent_to(want, self.leading_whitespace(i), &from, to);
-            let placed = place_item(&self.items[i].own, &ws, None);
-            self.set_own(i, &placed);
+    /// All that is under list item `i`, with its children at indentation `to`.
+    fn children_at(&self, i: usize, to: &str) -> MovedItems {
+        let mut out = MovedItems::new();
+        let mut from = "";
+        for k in i + 1..self.subtree_end(i) {
+            if self.items[k].entry.parent == Some(i) {
+                // (Each child by its own indentation: siblings need not be indented alike.)
+                from = self.leading_whitespace(k);
+            }
+            let first = first_line(&self.items[k].own);
+            let Some(was) = Place::of(first) else {
+                continue;
+            };
+            let want = (was.marker + columns_of(to)).saturating_sub(columns_of(from));
+            let ws = indent_to(want, leading_blanks(first), from, to);
+            let first = Some(item_line_at(first, &ws));
+            out.insert(k, MovedItem { was, first });
+        }
+        out
+    }
+
+    /// List item `i` and rows under it, `moved`, get other first lines, and their text goes along
+    /// wherever it is shown ([`lines_along`]). `above`: [`open_above`](Self::open_above) of the item.
+    fn move_items(&mut self, i: usize, moved: MovedItems, above: &[usize]) {
+        let rows = i..self.subtree_end(i);
+        let mut text = String::new();
+        let mut starts = Vec::with_capacity(rows.len()); // the line each row begins on
+        let mut line = 0;
+        for it in &self.items[rows.clone()] {
+            starts.push(line);
+            let from = text.len();
+            text.extend(it.lines());
+            text.push_str(&it.entry.trailing);
+            if !ends_with_eol(&text) {
+                text.push('\n');
+            }
+            line += count_line_breaks(&text[from..]);
+        }
+        let above = markers_at(&columns_above(above, &text, &comments_in(&text)));
+        let first = count_line_breaks(&above);
+        let moved = moved
+            .into_iter()
+            .map(|(k, item)| (first + starts[k - i], item))
+            .collect();
+        let lines = lines_along(&(above + &text), &moved);
+        for (k, start) in rows.zip(starts) {
+            let own = with_line_breaks(&lines[first + start..], &self.items[k].own);
+            self.set_own(k, &own);
         }
     }
 
     /// The rows as the outline shows them, for keep_outline().
     fn shown_rows(&self) -> Vec<ShownRow> {
-        let row = |it: &Item| ShownRow {
-            own: it.own.clone(),
-            depth: it.entry.depth,
+        let (mut open, mut comments) = (Vec::new(), CommentsRead::default());
+        let row = |(i, it): (usize, &Item)| {
+            let mut above = Vec::new();
+            if let Some(col) = it.marker_col.filter(|_| self.shows_ancestors_text(i)) {
+                let further_out = &open[..open.partition_point(|&c| c < col)];
+                above = columns_above(further_out, &it.own, &comments_in(&it.own));
+            }
+            self.read_on(i, &mut open, &mut comments);
+            ShownRow {
+                own: it.own.clone(),
+                depth: it.entry.depth,
+                above,
+            }
         };
-        self.items.iter().map(row).collect()
+        self.items.iter().enumerate().map(row).collect()
     }
 
     /// An edit has written the rows `moved` at their new indentations; `shown` is every row in its
@@ -2167,6 +3098,7 @@ impl BlockDocument {
         let mut path: Vec<usize> = Vec::new(); // the last row at each depth, to the row before
         let mut anew = vec![false; self.count()]; // the rows given another indentation here
         let mut joined = false;
+        let (mut open, mut comments) = (None, CommentsRead::default()); // see open_above_next()
         for i in 0..self.count() {
             let in_moved = moved.contains(&i);
             let Some(mut col) = self.items[i].marker_col else {
@@ -2236,45 +3168,42 @@ impl BlockDocument {
                     joined |= !in_moved;
                     anew[i] = true;
                 }
-                if want != col
-                    || ((in_moved || joined) && !self.wrapped_lines_read_as(i, &shown[i].own, root))
-                {
-                    self.set_own(i, &place_item(&shown[i].own, &ws, Some(root)));
+                let own = &shown[i].own;
+                // (The lines of an item that got another number still stand for the one it had.)
+                let had = self.renumbered.get(&self.items[i].entry.uid).cloned();
+                let as_it_stands = |own: &Arc<str>| match &had {
+                    Some(marker) => Arc::from(with_marker(own, marker)),
+                    None => own.clone(),
+                };
+                let stood = as_it_stands(own);
+                let reads_as_before = || {
+                    let stands = as_it_stands(&self.items[i].own);
+                    wrapped_lines_read_as(&stands, &stood, &shown[i].above, root)
+                };
+                if want != col || ((in_moved || joined) && !reads_as_before()) {
+                    let root_was = shown[i].above.first().copied();
+                    let placed = place_item(&stood, &ws, root, root_was);
+                    self.set_own(i, &placed);
+                    if let Some(marker) = marker_of(own).filter(|_| had.is_some()) {
+                        self.set_own(i, &with_marker(&placed, marker));
+                    }
+                }
+                // (An ancestor's code can be another item's now, before whose marker it would end.)
+                let ancestors = !shown[i].above.is_empty();
+                if (anew[i] || in_moved || ancestors) && may_fence(own) {
+                    let text = markers_at(&shown[i].above) + own;
+                    let read = parse_structure(&text, StructureOptions::default());
+                    let now = split_lines(&self.items[i].own);
+                    let mut lines: Vec<String> = now.iter().map(|l| l.text.to_string()).collect();
+                    let above = self.open_above_next(i, &mut open, &mut comments);
+                    keep_code(&read, &mut lines, above);
+                    let with_code = with_line_breaks(&lines, &self.items[i].own);
+                    self.set_own(i, &with_code);
                 }
             }
             path.truncate(depth);
             path.push(i);
         }
-    }
-
-    /// The lines of list item `i` after its first one read back as they did in `shown`, its text
-    /// before an edit: the same texts, and all of them this block's (`root`: the column of the
-    /// outermost item of its list, its own for a top-level one).
-    fn wrapped_lines_read_as(&self, i: usize, shown: &str, root: usize) -> bool {
-        let own = &*self.items[i].own;
-        if !own.contains(['\n', '\r']) {
-            return true;
-        }
-        if ancestors_text(own).is_some() {
-            // (Read below the outermost item: any item between them takes the same lines.)
-            let mut text = " ".repeat(root);
-            text.push_str("- x\n");
-            text.push_str(own);
-            let read = block_starts(&parse_structure(&text, StructureOptions::default()));
-            if root >= indent_of(own).col || read != [0, 1] {
-                return false;
-            }
-        }
-        let ancestors = ancestors_text(shown);
-        if let Some(k) = ancestors {
-            // Neither the ancestor's any more nor at the item's text: see place_item().
-            let col = indent_of(split_lines(own)[k].text).col;
-            let text_col = match_list_marker(first_line(own)).map_or(0, |lm| lm.content_col);
-            if col > indent_of(own).col && col < text_col {
-                return false;
-            }
-        }
-        wrapped_texts(own, ancestors) == wrapped_texts(shown, ancestors)
     }
 
     /// What renumber_children() writes: (block, number) for every ordered item among the children
@@ -2352,16 +3281,69 @@ impl BlockDocument {
         for (i, want) in self.renumbering(parent, restart_uid) {
             let own = self.items[i].own.clone();
             // The first line's marker ("2." may end that line, its text on the next ones).
-            let Some(mlm) = match_list_marker(first_line(&own)) else {
+            let Some(marker) = marker_of(&own) else {
                 continue;
             };
-            let renumbered = format!(
-                "{}{want}{}",
-                &own[..mlm.marker_from],
-                &own[mlm.marker_end - 1..]
-            );
-            self.set_own(i, &renumbered);
+            let uid = self.items[i].entry.uid;
+            let was = self.renumbered.entry(uid);
+            was.or_insert_with(|| marker.to_string());
+            let delimiter = &marker[marker.len() - 1..];
+            self.set_own(i, &with_marker(&own, &format!("{want}{delimiter}")));
         }
+    }
+
+    /// An item whose number has a digit more or less after the edit (however often it was counted
+    /// anew on the way) takes the other lines of its text along, and its children when other
+    /// Markdown readers would no longer see one of them as such.
+    fn follow_numbers(&mut self) {
+        let renumbered = std::mem::take(&mut self.renumbered);
+        let (mut open, mut comments) = (Vec::new(), CommentsRead::default());
+        let mut changed = Vec::new(); // the item, its place before and after, open_above() it
+        for i in 0..self.count() {
+            let it = &self.items[i];
+            if let Some(marker) = renumbered.get(&it.entry.uid)
+                && let first = first_line(&it.own)
+                && let Some(was) = Place::of(&with_marker(first, marker))
+                && let Some(is) = Place::of(first).filter(|&is| is != was)
+            {
+                let above = open.partition_point(|&col| col < is.marker);
+                changed.push((i, was, is, open[..above].to_vec()));
+            }
+            self.read_on(i, &mut open, &mut comments);
+        }
+        // (The last ones first: where a child goes with its parent, its lines stand for its own
+        // number already.)
+        for (i, was, is, above) in changed.into_iter().rev() {
+            self.follow_number(i, (was, is), &above);
+        }
+    }
+
+    /// follow_numbers() of list item `i`; `above` as in move_items().
+    fn follow_number(&mut self, i: usize, (was, is): (Place, Place), above: &[usize]) {
+        let first = Some(first_line(&self.items[i].own).to_string());
+        let lost = (i + 1..self.subtree_end(i)).any(|k| {
+            let it = &self.items[k];
+            let col = it.marker_col.unwrap_or(0);
+            it.entry.parent == Some(i)
+                && is_child_column(col, was.text)
+                && !is_child_column(col, is.text)
+        });
+        // (All of them to one column: one that stays could be the parent of the next.)
+        let mut moved = if lost {
+            self.children_at(i, &self.child_indent(i, is.text))
+        } else {
+            MovedItems::new()
+        };
+        moved.insert(i, MovedItem { was, first });
+        self.move_items(i, moved, above);
+    }
+
+    /// The column at which other Markdown readers see the text of list item `i` begin.
+    fn text_column_of(&self, i: usize) -> usize {
+        marker_of_prefix(&self.items[i].entry.prefix)
+            .map_or(columns_of(self.leading_whitespace(i)) + 2, |lm| {
+                text_column(&lm)
+            })
     }
 
     /// renumber_around() of block `i` would change nothing: the ordered lists among its siblings
@@ -2413,9 +3395,8 @@ impl BlockDocument {
         }
         // An indented non-list block after a list item would continue that item: unindent it.
         if self.continues_list_item(i) {
-            let next = self.items[i + 1].own.clone();
-            let indent = &next[..indent_of(&next).chars];
-            self.shift_indent(i + 1, i + 2, indent, "");
+            let unindented = unindent(&self.items[i + 1].own);
+            self.set_own(i + 1, &unindented);
         }
         let next_kind = self.at(i + 1).kind;
         let doc_eol = self.eol;
@@ -2585,9 +3566,9 @@ impl BlockDocument {
             return self.normalised_body(&before, i);
         }
         // As long as the new text leaves alone everything the rest of the document reads of this
-        // block — its kind, its list marker and its column, an open `$$` — and the blocks next to
-        // it need no blank line or unindenting for it, the long way would change this block and
-        // the line numbers after it, nothing else.
+        // block — its kind, its list marker and its column, an open `$$` or code fence — and the
+        // blocks next to it need no blank line or unindenting for it, the long way would change
+        // this block and the line numbers after it, nothing else.
         let kind = self.items[i].entry.kind;
         let marker_col = self.items[i].marker_col;
         let prefix = self.items[i].entry.prefix.clone();
@@ -2598,6 +3579,8 @@ impl BlockDocument {
             && now.marker_col == marker_col
             && now.entry.prefix == prefix
             && !now.display_math_open
+            && !self.decides_on_open_code(i)
+            && self.closings_stand(i)
             && self.leading_rule_safe()
             && self.separated(i.checked_sub(1))
             && self.separated(Some(i))
@@ -2670,11 +3653,12 @@ impl BlockDocument {
     }
 
     /// What the short way of set_body() skips has nothing to do, whatever is typed into block `i`
-    /// next: the document's ends, formulas left open by any block, the numbering of the lists the
-    /// block is in. The rest is looked at with the new text.
+    /// next: the document's ends, formulas left open by any block, the comments of the note, the
+    /// numbering of the lists the block is in. The rest is looked at with the new text.
     fn typing_settled(&self, i: usize) -> bool {
         self.ends_fixed()
             && !self.items.iter().any(|it| it.display_math_open)
+            && !self.decides_on_open_code(i)
             && self.numbering_settled(i)
     }
 
@@ -2948,15 +3932,11 @@ impl BlockDocument {
         }
         let before = self.snapshot();
         if lift_children && !with_children && self.is_list_item(i) && self.has_children(i) {
-            let end = self.subtree_end(i);
-            let to = self.leading_whitespace(i).to_string();
-            // Each child by its own indentation: siblings need not be indented alike.
-            let mut child = i + 1;
-            while child < end {
-                let next = self.subtree_end(child);
-                self.lift_subtree(child, next, &to);
-                child = next;
+            let mut moved = self.children_at(i, self.leading_whitespace(i));
+            if let Some(was) = Place::of(first_line(&self.items[i].own)) {
+                moved.insert(i, MovedItem { was, first: None });
             }
+            self.move_items(i, moved, &self.open_above(i, &mut CommentsRead::default()));
         }
         let parent_uid = self.at(i).parent.map_or(0, |p| self.at(p).uid);
         let end = if with_children {
@@ -3076,14 +4056,22 @@ impl BlockDocument {
     /// Tab: make list item `i` (with its subtree) the last child of its previous sibling. A
     /// paragraph or other non-list block is first converted to a list item (`convert_to_list`).
     pub fn indent(&mut self, i: usize) -> EditResult {
-        if i >= self.count() {
-            return EditResult::default();
-        }
         let before = self.snapshot();
+        match self.indent_one(i) {
+            Some(row) => self.finish(&before, Some(row), None),
+            None => EditResult::default(),
+        }
+    }
+
+    /// indent() up to finish(): the block's row, `None` when it cannot be indented.
+    fn indent_one(&mut self, i: usize) -> Option<usize> {
+        if i >= self.count() {
+            return None;
+        }
         let uid = self.at(i).uid;
         if !self.is_list_item(i) {
             if matches!(self.at(i).kind, BlockKind::Frontmatter | BlockKind::Rule) {
-                return EditResult::default();
+                return None;
             }
             self.become_list_item(i);
             self.recompute();
@@ -3098,7 +4086,7 @@ impl BlockDocument {
             let last_child = (s + 1..i).rfind(|&j| self.at(j).parent == Some(s));
             let new_ws = match last_child {
                 Some(c) => self.leading_whitespace(c).to_string(),
-                None => self.child_indent(s),
+                None => self.child_indent(s, self.text_column_of(s)),
             };
             let old_ws = self.leading_whitespace(i).to_string();
             let end = self.subtree_end(i);
@@ -3119,20 +4107,25 @@ impl BlockDocument {
             self.renumber_children(sibling, uid);
         }
         self.fix_ends();
-        let focus = self.index_of_uid(uid);
-        self.finish(&before, focus, None)
+        self.index_of_uid(uid)
     }
 
     /// Shift+Tab: move list item `i` (with its subtree) one level up, in place; its following
     /// siblings become its children (Logseq's default, non-"logical" outdenting).
     pub fn outdent(&mut self, i: usize) -> EditResult {
-        if i >= self.count() || !self.is_list_item(i) {
-            return EditResult::default();
-        }
-        let Some(p) = self.at(i).parent else {
-            return EditResult::default();
-        };
         let before = self.snapshot();
+        match self.outdent_one(i) {
+            Some(row) => self.finish(&before, Some(row), None),
+            None => EditResult::default(),
+        }
+    }
+
+    /// outdent() up to finish(): the item's row, `None` when it has no parent.
+    fn outdent_one(&mut self, i: usize) -> Option<usize> {
+        if i >= self.count() || !self.is_list_item(i) {
+            return None;
+        }
+        let p = self.at(i).parent?;
         let uid = self.at(i).uid;
         let parent_uid = self.at(p).uid;
         let first_child_before = if self.has_children(i) {
@@ -3168,8 +4161,7 @@ impl BlockDocument {
             self.renumber_children(Some(ni), restart);
         }
         self.fix_ends();
-        let focus = self.index_of_uid(uid);
-        self.finish(&before, focus, None)
+        self.index_of_uid(uid)
     }
 
     /// Alt+Up: swap the subtree of `i` with the previous sibling subtree (top-level blocks of any
@@ -3370,7 +4362,8 @@ impl BlockDocument {
                 continue;
             };
             let depth = self.at(i).depth;
-            self.indent(i);
+            self.indent_one(i);
+            self.normalise();
             let deeper = self
                 .index_of_uid(uid)
                 .is_some_and(|ni| self.is_list_item(ni) && self.at(ni).depth == depth + 1);
@@ -3378,6 +4371,7 @@ impl BlockDocument {
                 // All or nothing: one block that cannot go deeper keeps the whole range as it was.
                 self.items = saved_items;
                 self.leading = saved_leading;
+                self.renumbered.clear();
                 return EditResult::default();
             }
         }
@@ -3400,8 +4394,11 @@ impl BlockDocument {
         let before = self.snapshot();
         let mut any = false;
         for &uid in tops.iter().rev() {
-            if let Some(i) = self.index_of_uid(uid) {
-                any = self.outdent(i).changed() || any;
+            if let Some(i) = self.index_of_uid(uid)
+                && self.outdent_one(i).is_some()
+            {
+                self.normalise();
+                any = true;
             }
         }
         if !any {
