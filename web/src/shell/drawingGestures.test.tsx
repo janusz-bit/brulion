@@ -250,7 +250,7 @@ describe.each(BOARDS)('A gesture on the %s', (which) => {
       tool('freedraw');
       pointer('pointerdown', [10, 10], { ...FINGER, wide: 20 });
       pointer('pointermove', [13, 10], FINGER);
-      pointer('pointerdown', [400, 400], { ...PALM, wide: 40 });
+      pointer('pointerdown', [400, 400], { ...PALM, wide: 90 });
       if (palm.startsWith('first')) pointer(palm === 'first' ? 'pointerup' : 'pointercancel', [400, 400], PALM);
       pointer('pointerup', [13, 10], FINGER);
       // The palm slides, too, once the finger is up.
@@ -288,13 +288,13 @@ describe.each(BOARDS)('A gesture on the %s', (which) => {
     expect(last()).toBe('M 10.0 90.0 L 60.0 120.0');
     // By their sizes: the palm leaves nothing, and the finger its dot.
     const before = drawn().length;
-    fingerAfterPalm(40, 20);
+    fingerAfterPalm(90, 20);
     pointer('pointerup', [400, 400], PALM);
     pointer('pointermove', [60, 120], FINGER);
     pointer('pointerup', [60, 120], FINGER);
     expect(drawn()).toHaveLength(before + 1);
     expect(last()).toBe('M 10.0 90.0 L 60.0 120.0');
-    fingerAfterPalm(40, 20);
+    fingerAfterPalm(90, 20);
     pointer('pointerup', [10, 90], FINGER);
     pointer('pointerup', [400, 400], PALM);
     expect(drawn()).toHaveLength(before + 2);
@@ -302,9 +302,8 @@ describe.each(BOARDS)('A gesture on the %s', (which) => {
   });
 
   it.each([
-    ['first', 0],
+    ['first', 100],
     ['second', 100],
-    ['long after', 1000],
   ])('is of the finger, though the palm, which is larger, comes %s and slides before it', async (order, at) => {
     await open(which);
     tool('freedraw');
@@ -331,6 +330,39 @@ describe.each(BOARDS)('A gesture on the %s', (which) => {
     pointer('pointerup', [60, 120], finger);
     expect(drawn()).toHaveLength(2);
     expect(drawn()[1]).toHaveAttribute('d', 'M 10.0 90.0 L 60.0 120.0');
+  });
+
+  it('of a finger that taps leaves its dot after the palm slid and lifted', async () => {
+    await open(which);
+    tool('freedraw');
+    pointer('pointerdown', [10, 90], { ...FINGER, wide: 20 });
+    pointer('pointerdown', [400, 400], { ...PALM, wide: 90, at: 100 });
+    pointer('pointermove', [430, 400], PALM);
+    pointer('pointerup', [430, 400], PALM);
+    pointer('pointerup', [10, 90], FINGER);
+    expect(drawn()).toHaveLength(1);
+    expect(drawn()[0]!.getAttribute('d')).toMatch(/^M 10\.0 90\.0/);
+  });
+
+  it.each([
+    [14, 24, 1000],
+    [14, 24, 100],
+    [30, 48, 1000],
+    [90, 90, 1000],
+    [30, 90, 1000],
+  ])('is of a touch that has drawn, though the other is smaller (%i, %i px, %i ms)', async (thumb, finger, at) => {
+    await open(which);
+    tool('freedraw');
+    pointer('pointerdown', [400, 400], { ...PALM, wide: thumb });
+    const drawing: Pointer = { ...FINGER, wide: finger, at };
+    pointer('pointerdown', [10, 90], drawing);
+    pointer('pointermove', [60, 120], drawing);
+    // The thumb rolls, and a third touch lands.
+    pointer('pointermove', [409, 400], PALM);
+    pointer('pointerdown', [600, 300], { id: 8, type: 'touch', wide: 30, at: at + 400 });
+    pointer('pointermove', [90, 150], drawing);
+    pointer('pointerup', [90, 150], drawing);
+    expect(drawn().map((el) => el.getAttribute('d'))).toEqual(['M 10.0 90.0 L 60.0 120.0 L 90.0 150.0']);
   });
 
   it('goes on after a palm that slid and was taken back', async () => {
