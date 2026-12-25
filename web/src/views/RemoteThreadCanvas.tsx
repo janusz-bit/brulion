@@ -456,6 +456,7 @@ interface RemoteTerminalDockProps {
   worktree: string;
   compact: boolean;
   onCloseDock: () => void;
+  onNotify: RemoteThreadCanvasProps['onNotify'];
 }
 
 function formatRemoteTerminalError(
@@ -493,6 +494,7 @@ function RemoteTerminalDock({
   worktree,
   compact,
   onCloseDock,
+  onNotify,
 }: RemoteTerminalDockProps) {
   const { t } = useI18n();
   const [termState, setTermState] = useState<DockTerminalState>('starting');
@@ -503,10 +505,13 @@ function RemoteTerminalDock({
   const [errorCode, setErrorCode] = useState<string | undefined>(undefined);
   const [maximized, setMaximized] = useState(false);
   // What is typed on the command line waits for the terminal of the same folder.
-  const { text: commandDraft, setText: setCommandDraft } = usePromptDraft(
-    { of: 'remoteTerminal', deviceId: host.deviceId, project, worktree: worktree ?? '' },
-    host.name,
-  );
+  const commandPlace: PromptPlace = {
+    of: 'remoteTerminal',
+    deviceId: host.deviceId,
+    project,
+    worktree: worktree ?? '',
+  };
+  const { text: commandDraft, setText: setCommandDraft } = usePromptDraft(commandPlace, host.name);
 
   const sessionIdRef = useRef<string | null>(null);
   const sessionOpenings = useLatestWins();
@@ -745,7 +750,15 @@ function RemoteTerminalDock({
     try {
       await sendRemoteInput(sid, { data: `${cmd}\r` });
     } catch {
-      setCommandDraft(cmd);
+      if (getPromptDraft(commandPlace).text === '') {
+        setCommandDraft(cmd);
+        return;
+      }
+      // (The next command is being typed there: this one is told of instead.)
+      onNotify(
+        t('agentsRemoteTerminalCommandNotSent', { command: cmd, device: host.name }),
+        'danger',
+      );
     }
   };
 
@@ -1356,10 +1369,12 @@ export function RemoteThreadCanvas({
     attachQueueRef.current = attachQueueRef.current
       .then(async () => {
         if (!isCurrent(ticket)) return;
-        const added = await addComposerPictures(getPromptDraft(promptPlace).pictures, files);
+        const before = getPromptDraft(promptPlace).pictures;
+        const added = await addComposerPictures(before, files);
         // (Pictures read for a thread no longer open are not attached to another.)
         if (!isCurrent(ticket)) return;
-        setPictures(() => added.pictures);
+        // (Those sent or taken away while these were read are gone.)
+        setPictures((now) => [...now, ...added.pictures.slice(before.length)]);
         const refusal = added.refusals[0];
         setPictureError(refusal ? pictureRefusalText(refusal, t, tp) : null);
       })
@@ -2481,6 +2496,7 @@ export function RemoteThreadCanvas({
               worktree={worktree}
               compact={compact}
               onCloseDock={() => setTerminalOpen(false)}
+              onNotify={onNotify}
             />
           ) : null}
         </div>
@@ -2752,10 +2768,7 @@ export function RemoteNewThreadComposer({
     text: prompt,
     isOnItsWay: starting,
     setText: setPrompt,
-  } = usePromptDraft(
-    startPlace,
-    initialProject ? `${host.name} · ${initialProject}` : host.name,
-  );
+  } = usePromptDraft(startPlace, host.name);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {

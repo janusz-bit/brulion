@@ -866,7 +866,7 @@ export function TasksView() {
           : trimmedReminder
       : undefined;
     setNewTaskOnItsWay(newTaskVaultPath, true);
-    const settle = holdQuitFor();
+    const settle = holdQuitFor({ inNotebook: true });
     try {
       await addTask(newTaskText, newTaskDue, reminderArg);
       newTaskAdded(newTaskText);

@@ -551,7 +551,7 @@ describe('AgentsView unified composer draft preservation', () => {
       const threads = emptyThread ? [emptyThread] : [];
       await bootstrap(threads, emptyThread?.id ?? null);
       const pending = deferred<void>();
-      const send = vi.fn(() => pending.promise);
+      const send = vi.fn((_params: { onThread?: (threadId: string) => void }) => pending.promise);
       useAppStore.setState({ sendAgentMessage: send } as never);
       render(<AgentsView />);
       await screen.findByTestId(start);
@@ -568,7 +568,10 @@ describe('AgentsView unified composer draft preservation', () => {
         messages: [{ id: 'm1', role: 'user', text: 'Pierwsza — zażółć', timestamp: '10:00' }],
       });
       threads.splice(0, threads.length, thread);
-      act(() => useAppStore.setState({ agentThreads: [thread], activeThreadId: thread.id }));
+      act(() => {
+        useAppStore.setState({ agentThreads: [thread], activeThreadId: thread.id });
+        send.mock.calls[0]![0].onThread?.(thread.id);
+      });
       expect(await screen.findByRole('log')).toHaveTextContent('Pierwsza — zażółć');
       expect(screen.queryByTestId(start)).toBeNull();
 

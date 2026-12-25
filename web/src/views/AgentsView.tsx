@@ -32,6 +32,7 @@ import {
   useEffect,
   useRef,
   useState,
+  useSyncExternalStore,
   type CSSProperties,
   type FormEvent,
   type ReactNode,
@@ -86,22 +87,19 @@ import { enterSends } from '@/shell/composerEnter';
 import { hasBlockingOverlay, useOverlay } from '@/shell/overlayStack';
 import { useSaveMadeFrom } from '@/shell/PropertiesModal';
 import {
-  endOutgoingLine,
-  getOutgoingLine,
-  moveOutgoingLine,
-  passOutgoing,
-  queueOutgoing,
-  startOutgoingLine,
-  takeOutgoing,
+  forgetPromptDraft,
+  getPromptDraft,
+  isPromptInUse,
+  movePromptDraft,
   updatePromptDraft,
-  withdrawOutgoing,
+  watchFieldDrafts,
   type PromptPlace,
 } from '@/shell/sessionDrafts';
 import {
-  holdQuitFor,
-  isThreadGone,
+  sendPrompt,
   takeStartFieldAlong,
   usePromptDraft,
+  type PromptToSend,
 } from '@/shell/useTypedDrafts';
 import { useFileMentions } from '@/views/m10a/code/useFileMentions';
 import { useAppStore } from '@/store/appStore';
@@ -557,6 +555,19 @@ function ThreadCanvas({
   );
 }
 
+/** Each dialog has a task of its own: one may still be handed over when the next is opened. */
+let delegateDialogs = 0;
+
+/** The task that was being handed over goes into the composer of its thread, below what is there. */
+function giveTaskBack(place: Extract<PromptPlace, { of: 'delegate' }> | null): void {
+  if (!place) return;
+  if (getPromptDraft(place).text.trim() === '') return forgetPromptDraft(place);
+  const { vaultPath, threadId } = place;
+  const { agentThreads } = useAppStore.getState();
+  const title = agentThreads.find((th) => th.id === threadId)?.title;
+  movePromptDraft(place, { of: 'thread', vaultPath, threadId }, title ?? getPromptDraft(place).name);
+}
+
 export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsViewProps) {
   const { t, tp, language } = useI18n();
   const platform = useAppStore((s) => s.platform);
@@ -779,6 +790,9 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     deviceId: string;
     project?: string;
   } | null>(null);
+  /** The start field shown now, for a start that answers when it may be another or none. */
+  const newRemoteDraftRef = useRef(newRemoteDraft);
+  newRemoteDraftRef.current = newRemoteDraft;
 
   // Variant A — Unified T3 Code + Normative Nocny 2 state
   const [scope, setScope] = useState<AgentsScope>(initialScope);
@@ -807,11 +821,37 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
   const [notesAccessBusy, setNotesAccessBusy] = useState(false);
   const [envMode, setEnvMode] = useState<'local' | 'worktree' | 'scratch'>('local');
   const [baseBranch, setBaseBranch] = useState('');
+  /** The open dialog that hands a task over, from the thread it was opened on, whatever is open now. */
   const [delegateModal, setDelegateModal] = useState<{
-    open: boolean;
+    vaultPath: string;
+    parent: AgentThread;
     fromMessageId?: string;
     initialPrompt?: string;
-  }>({ open: false });
+  } | null>(null);
+  /** Where the task of that dialog stands meanwhile: a quit asks about it as about a message. */
+  const delegatePlaceRef = useRef<Extract<PromptPlace, { of: 'delegate' }> | null>(null);
+  const isHandingOverRef = useRef(false);
+  const openDelegate = (parent: AgentThread, task = '', fromMessageId?: string) => {
+    delegateDialogs += 1;
+    const place = { of: 'delegate', vaultPath, threadId: parent.id, dialog: delegateDialogs } as const;
+    delegatePlaceRef.current = place;
+    updatePromptDraft(place, () => ({ text: task, name: parent.title }));
+    setDelegateModal({ vaultPath, parent, initialPrompt: task, fromMessageId });
+  };
+  const closeDelegate = () => {
+    if (delegatePlaceRef.current) forgetPromptDraft(delegatePlaceRef.current);
+    delegatePlaceRef.current = null;
+    setDelegateModal(null);
+  };
+  // A dialog that goes with the view gives the task back to the composer of its thread.
+  const isLeftRef = useRef(false);
+  useEffect(() => {
+    isLeftRef.current = false;
+    return () => {
+      isLeftRef.current = true;
+      if (!isHandingOverRef.current) giveTaskBack(delegatePlaceRef.current);
+    };
+  }, []);
   const [headerRenaming, setHeaderRenaming] = useState(false);
   const [headerRenameDraft, setHeaderRenameDraft] = useState('');
   const [showScrollToBottom, setShowScrollToBottom] = useState(false);
@@ -1302,14 +1342,36 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     ? threads.filter((th) => th.project === activeProjectFilter)
     : threads;
 
+  // With no thread chosen in this list the first one is shown, and stays while others come up. It does
+  // not come over a start field that is written in or whose message is on its way: the shell lists
+  // the new thread a moment before it says that it is that one's.
+  const startPlace: PromptToSend['place'] = { of: 'start', vaultPath, project: activeProjectFilter ?? '' };
+  const isStartInUse = useSyncExternalStore(watchFieldDrafts, () => isPromptInUse(startPlace));
+  const shownThreadIdRef = useRef<string | null>(null);
+  const threadOf = (id: string | null) => filteredThreads.find((th) => th.id === id);
   const activeThread =
-    filteredThreads.find((th) => th.id === activeThreadId) ?? filteredThreads[0] ?? null;
+    threadOf(activeThreadId) ??
+    threadOf(shownThreadIdRef.current) ??
+    (isStartInUse ? null : (filteredThreads[0] ?? null));
+  shownThreadIdRef.current = activeThread?.id ?? null;
 
   // The composer's text is the open thread's own, and the start field's where there is none.
-  const composerPlace: PromptPlace = activeThread
+  const composerPlace: PromptToSend['place'] = activeThread
     ? { of: 'thread', vaultPath, threadId: activeThread.id }
-    : { of: 'start', vaultPath, project: activeProjectFilter ?? '' };
-  const { text: draft, setText: setDraft } = usePromptDraft(composerPlace, activeThread?.title);
+    : startPlace;
+  const { text: draft, setText } = usePromptDraft(composerPlace, activeThread?.title);
+  // (A thread that is only shown, for want of a chosen one, is the open one once it is written to:
+  // no other opens over it.)
+  const shownThreadId = activeThread?.id ?? null;
+  const setDraft = useCallback(
+    (next: Parameters<typeof setText>[0]) => {
+      if (shownThreadId !== null && useAppStore.getState().activeThreadId !== shownThreadId) {
+        useAppStore.setState({ activeThreadId: shownThreadId });
+      }
+      setText(next);
+    },
+    [setText, shownThreadId],
+  );
 
   // A question handed over by a note goes below what was being written.
   useEffect(() => {
@@ -1328,6 +1390,8 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     const onInsert = (ev: Event) => {
       const detail = (ev as CustomEvent<{ text?: string; target?: string }>).detail;
       if (!detail?.text || detail.target !== 'chat') return;
+      // (Into one field: the chat beside the view may show the same text.)
+      if (useAppStore.getState().chatSidePaneOpen) return;
       setDraft((prev) => (prev ? `${prev} ${detail.text}` : detail.text ?? ''));
     };
     window.addEventListener('brulion:dictation-insert', onInsert);
@@ -1788,9 +1852,12 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
   };
 
   const handleDelegateSubmit = async (payload: AcpDelegateSubmitPayload) => {
-    if (!activeThread) return;
-    const res = await delegateAgentThread({
-      parentThreadId: activeThread.id,
+    if (!delegateModal) return;
+    // (The task stays in the dialog, which says so.)
+    if (delegateModal.vaultPath !== vaultPath) throw new Error(t('notebookNotOpen'));
+    isHandingOverRef.current = true;
+    const handOver = delegateAgentThread({
+      parentThreadId: delegateModal.parent.id,
       ...(delegateModal.fromMessageId ? { fromMessageId: delegateModal.fromMessageId } : {}),
       targetAgentId: payload.targetAgentId,
       prompt: payload.prompt,
@@ -1799,6 +1866,21 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
       ...(payload.baseBranch ? { baseBranch: payload.baseBranch } : {}),
       ...(targetDeviceId ? { targetDeviceId } : {}),
     });
+    let res: Awaited<typeof handOver>;
+    try {
+      res = await handOver;
+    } catch (err) {
+      if (!isLeftRef.current) throw err; // (The dialog says so, with the task still in it.)
+      giveTaskBack(delegatePlaceRef.current);
+      pushToast({
+        id: `agents-send-err-${Date.now()}`,
+        message: err instanceof Error ? err.message : String(err),
+        tone: 'danger',
+      });
+      return;
+    } finally {
+      isHandingOverRef.current = false;
+    }
     const targetName =
       res?.agentName ||
       acpAgents.find((a) => a.id === payload.targetAgentId)?.name ||
@@ -1808,10 +1890,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
       message: t('agentsDelegatedToast', { agent: targetName }),
       tone: 'success',
     });
-    if (res?.threadId) {
-      selectAgentThread(res.threadId);
-      setActiveTab('chat');
-    }
+    setActiveTab('chat');
   };
 
   const handleStopManagerSession = async (sessionId: string) => {
@@ -1848,7 +1927,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     if (trimmed.startsWith('/delegate') && activeThread) {
       const task = trimmed.slice('/delegate'.length).trim();
       setDraft('');
-      setDelegateModal({ open: true, initialPrompt: task });
+      openDelegate(activeThread, task);
       return;
     }
     if (isActiveThreadBusy && !linkedThreadAcpSessionId) {
@@ -1861,13 +1940,6 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
           : 'queue'
         : deliveryMode;
     const submittedText = draft;
-    // The messages of one conversation go one after another, as they were written: one sent while
-    // the agent still starts for the one before it would be refused.
-    const messagesAhead = getOutgoingLine(composerPlace);
-    if (messagesAhead && !activeThread) {
-      return; // (Its thread is only being made: the text waits in the composer.)
-    }
-    setDraft('');
     const resolvedMode: AgentThread['mode'] = activeComposerMode === 'notes' ? 'notes' : 'build';
     const resolvedEnvMode: 'local' | 'worktree' | 'scratch' | 'notes' =
       activeComposerMode === 'notes' ? 'notes' : envMode;
@@ -1887,12 +1959,10 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     const finalNotesAccess = finalMode === 'notes' ? true : effectiveNotesAccess;
     const finalEnvMode: 'local' | 'worktree' | 'scratch' | 'notes' =
       finalMode === 'notes' ? 'notes' : resolvedEnvMode;
-    const deliver = async (
-      delivery: 'send' | 'queue' | 'steer',
-      onThread: (threadId: string, isTaken: boolean) => void,
-    ) => {
+    const deliver: PromptToSend['deliver'] = async (sent, isBehind) => {
+      const delivery = isBehind && effectiveDelivery !== 'steer' ? 'queue' : effectiveDelivery;
       await sendAgentMessage({
-        onThread,
+        ...sent,
         threadId: activeThread?.id,
         message: submittedText,
         project: finalProject,
@@ -1925,87 +1995,13 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
         });
       }
     };
-    if (messagesAhead) {
-      queueOutgoing(messagesAhead, {
-        text: submittedText,
-        deliver: (onThread) =>
-          deliver(effectiveDelivery === 'steer' ? 'steer' : 'queue', onThread),
-      });
-      return;
-    }
-    const line = startOutgoingLine(composerPlace, activeThread?.title ?? '', {
+    await sendPrompt({
+      place: composerPlace,
       text: submittedText,
-      deliver: (onThread) => deliver(effectiveDelivery, onThread),
+      name: activeThread?.title ?? '',
+      project: finalProject,
+      deliver,
     });
-    const notebook = useAppStore.getState().vaultPath;
-    const threadId = activeThread?.id;
-    const startField = threadId
-      ? null
-      : takeStartFieldAlong(notebook, finalProject, submittedText);
-    // A quit waits until the agent has the message, and asks about it if that takes longer.
-    const settle = holdQuitFor();
-    let ownThreadId = threadId;
-    const onThread = (id: string, isTaken: boolean) => {
-      startField?.onThread(id);
-      if (!isTaken) {
-        // (On its way to a paired computer, for a minute maybe: the user goes on in the thread.)
-        ownThreadId = id;
-        const { title } = useAppStore.getState().agentThreads.find((th) => th.id === id) ?? {};
-        moveOutgoingLine(line, { of: 'thread', vaultPath: notebook, threadId: id }, title ?? '');
-        return;
-      }
-      takeOutgoing(line);
-      if (line.messages.length === 1) settle();
-    };
-    // Those that did not go come back into the composer, before what was typed since; not into
-    // that of a thread deleted meanwhile.
-    const putBack = async () => {
-      // (In the line until the threads are read, for a quit to ask about them. What is sent
-      // meanwhile stands behind them and goes on, unless its notebook is not open any more.)
-      const failed = line.messages.length;
-      const isGone = ownThreadId !== undefined && (await isThreadGone(notebook, ownThreadId));
-      const isLeft = useAppStore.getState().vaultPath !== notebook;
-      const back = withdrawOutgoing(line, isLeft ? line.messages.length : failed).map(
-        (message) => message.text,
-      );
-      if (isGone || line.isDropped) return;
-      updatePromptDraft(line.place, (now) => ({
-        text: [...back, now.text].filter((text) => text.trim()).join('\n\n'),
-        // (The thread may have been renamed since the message was written.)
-        name: line.name,
-      }));
-    };
-    try {
-      // (Nothing more goes to a thread that was deleted: it would be made anew.)
-      for (
-        let next = line.messages[0];
-        next && !line.isDropped;
-        next = line.messages[0]
-      ) {
-        try {
-          await next.deliver(onThread);
-          passOutgoing(line);
-          const { activeAiStream: answering, vaultPath } = useAppStore.getState();
-          // (The built-in AI has no line: it takes the next message once it is done.)
-          const builtInAiAnswers =
-            answering?.threadId === (threadId ?? '') && !answering.acpSessionId;
-          if (line.messages.length > 0 && (builtInAiAnswers || vaultPath !== notebook)) {
-            await putBack();
-          }
-        } catch (err) {
-          await putBack();
-          pushToast({
-            id: `agents-send-err-${Date.now()}`,
-            message: err instanceof Error ? err.message : String(err),
-            tone: 'danger',
-          });
-        }
-      }
-    } finally {
-      startField?.stop();
-      endOutgoingLine(line);
-      settle();
-    }
   };
 
   const handleSend = async (event: FormEvent) => {
@@ -2015,12 +2011,10 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
 
   /** A new thread with nothing said in it, which takes what stands in the start field. */
   const startThread = async (params: Parameters<typeof sendAgentMessage>[0]) => {
-    const startField = takeStartFieldAlong(vaultPath, params.project ?? '', params.message ?? '');
-    try {
-      await sendAgentMessage({ ...params, onThread: startField.onThread });
-    } finally {
-      startField.stop();
-    }
+    await sendAgentMessage({
+      ...params,
+      onThread: takeStartFieldAlong(vaultPath, params.project ?? '', activeProjectFilter ?? ''),
+    });
   };
 
   const startNewThread = async () => {
@@ -3809,7 +3803,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                 type="button"
                 className="t3-starter-chip"
                 onClick={() => {
-                  setDraft(prompt);
+                  setDraft((now) => (now.trim() ? `${now}\n\n${prompt}` : prompt));
                   composerTextareaRef.current?.focus();
                 }}
               >
@@ -3932,7 +3926,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     isActiveThreadBusy,
     blocked:
       acpManagerOpen ||
-      delegateModal.open ||
+      delegateModal !== null ||
       mobileThreadsOpen ||
       branchPopoverOpen ||
       headerRenaming ||
@@ -4677,7 +4671,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                 data-testid="agents-delegate-btn"
                 aria-label={t('agentsDelegateTitle')}
                 title={t('agentsDelegateTitle')}
-                onClick={() => setDelegateModal({ open: true })}
+                onClick={() => openDelegate(activeThread)}
               >
                 <GitFork size={14} aria-hidden="true" />
                 <span>{t('agentsDelegateBtn')}</span>
@@ -4791,10 +4785,13 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
             onOpenMobileThreads={compact ? () => openMobileThreads() : undefined}
             onCancel={() => setNewRemoteDraft(null)}
             onStarted={(deviceId, path) => {
+              void refreshRemoteOverview();
+              // (Another thread opened meanwhile stays: it may be written to.)
+              const shown = newRemoteDraftRef.current;
+              if (shown?.deviceId !== deviceId || shown.project !== newRemoteDraft.project) return;
               setNewRemoteDraft(null);
               setOpenedRemoteSummary(null);
               setActiveRemoteThread({ deviceId, path });
-              void refreshRemoteOverview();
             }}
             onNotify={(message, tone) =>
               pushToast({
@@ -5040,12 +5037,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                             aria-label={t('agentsDelegateBtn')}
                             title={t('agentsDelegateTitle')}
                             data-testid={`msg-delegate-${msg.id}`}
-                            onClick={() =>
-                              setDelegateModal({
-                                open: true,
-                                fromMessageId: msg.id,
-                              })
-                            }
+                            onClick={() => openDelegate(activeThread, '', msg.id)}
                           >
                             <GitFork size={14} />
                           </button>
@@ -6299,17 +6291,23 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
         nativeTauri={nativeTauri}
       />
 
-      {activeThread ? (
+      {delegateModal ? (
         <AcpDelegateModal
-          open={delegateModal.open}
-          onClose={() => setDelegateModal({ open: false })}
-          parentThread={activeThread}
+          open
+          onClose={closeDelegate}
+          onPrompt={(text) => {
+            const { title: name } = delegateModal.parent;
+            if (delegatePlaceRef.current) {
+              updatePromptDraft(delegatePlaceRef.current, () => ({ text, name }));
+            }
+          }}
+          parentThread={delegateModal.parent}
           fromMessageId={delegateModal.fromMessageId}
           initialPrompt={delegateModal.initialPrompt}
           agents={acpAgents}
           defaultAgentId={undefined}
           branches={(codeWs.gitStatus.branches ?? []).map((b) => b.name)}
-          isCodeProject={!isNotesThread(activeThread) && !isScratchThread(activeThread)}
+          isCodeProject={!isNotesThread(delegateModal.parent) && !isScratchThread(delegateModal.parent)}
           onSubmit={handleDelegateSubmit}
         />
       ) : null}

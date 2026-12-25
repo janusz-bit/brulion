@@ -2,7 +2,7 @@
 // (`acp_message_delivery`), and what cannot be sent is in its field again with the reason, once,
 // and in its thread no more.
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadLanguage } from '@/i18n';
 import {
   BrulionClient,
@@ -14,11 +14,13 @@ import {
   type RpcTransport,
 } from '@/rpc';
 import { ChatSidePane } from '@/shell/ChatSidePane';
+import { draftSavesOnTheirWay, sendsOnTheirWay } from '@/shell/draftFlush';
 import {
   clearAllSessionDrafts,
   getPromptDraft,
   giveBackPrompt,
   unsavedDrafts,
+  updatePromptDraft,
 } from '@/shell/sessionDrafts';
 import { useAppStore } from '@/store/appStore';
 import { AgentsView } from './AgentsView';
@@ -374,4 +376,143 @@ it('keeps the pane on its conversation when another thread is opened in Agents m
   await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
   expect(send.mock.calls[1]![0]).toMatchObject({ threadId: thread.id });
   await act(async () => arrive());
+});
+
+describe('a message on its way to a paired computer while another thread is written to', () => {
+  const garden = { ...thread, title: 'Ogród' };
+  const house = { ...thread, id: 'thread-2', title: 'Dom' };
+  const HALF = 'Nie ruszaj notatek z ogro';
+  const select = (id: string) => act(() => useAppStore.getState().selectAgentThread(id));
+  const refuse = (shell: ReturnType<typeof installShell>, order = 1) =>
+    act(async () => shell.deliveries[order - 1]!({ givenBack: true, reason: REASON, order }));
+
+  it('leaves that thread open and its field alone, and comes back into its own', async () => {
+    const shell = installShell([garden, house]);
+    await open(shell, garden.id);
+    render(<AgentsView />);
+    await screen.findByTestId('chat-composer-input');
+    write('Przytnij żywopłot');
+    select(house.id);
+    fireEvent.change(field(), { target: { value: HALF } });
+    await waitFor(() => expect(shell.deliveries).toHaveLength(1));
+    await act(async () => {});
+    expect(useAppStore.getState().activeThreadId).toBe(house.id);
+    await refuse(shell);
+    await waitFor(() => expect(toasts()).toContain(REASON));
+    expect(useAppStore.getState().activeThreadId).toBe(house.id);
+    expect(field()).toHaveValue(HALF);
+    select(garden.id);
+    expect(field()).toHaveValue('Przytnij żywopłot');
+  });
+
+  it('comes back in the chat pane to the thread it was written in', async () => {
+    const shell = installShell([garden, house]);
+    await open(shell, garden.id);
+    act(() => useAppStore.setState({ chatSidePaneOpen: true }));
+    render(<ChatSidePane />);
+    const input = await screen.findByTestId<HTMLTextAreaElement>('chat-pane-input');
+    fireEvent.change(input, { target: { value: 'Przytnij żywopłot' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(shell.deliveries).toHaveLength(1));
+    // (The pane stays with its conversation, whatever Agents shows.)
+    select(house.id);
+    expect(screen.getByTestId('chat-pane')).toHaveTextContent('Ogród');
+    fireEvent.change(input, { target: { value: HALF } });
+    await refuse(shell);
+    await waitFor(() => expect(toasts()).toContain(REASON));
+    expect(input).toHaveValue(`Przytnij żywopłot\n\n${HALF}`);
+    expect(unsavedDrafts()).toMatchObject([{ kind: 'prompt', threadId: garden.id }]);
+  });
+
+  it('as the first one of a new chat in the pane, comes back with what was typed on', async () => {
+    const shell = installShell([]);
+    await open(shell, null);
+    act(() => useAppStore.setState({ chatSidePaneOpen: true }));
+    render(<ChatSidePane />);
+    const input = await screen.findByTestId<HTMLTextAreaElement>('chat-pane-input');
+    fireEvent.click(screen.getByTestId('chat-pane-new'));
+    fireEvent.change(input, { target: { value: 'Pierwsza — zażółć' } });
+    shell.threads.push(garden);
+    fireEvent.keyDown(input, { key: 'Enter' });
+    fireEvent.change(input, { target: { value: HALF } });
+    await waitFor(() => expect(shell.deliveries).toHaveLength(1));
+    await waitFor(() => expect(useAppStore.getState().chatPaneThreadId).toBe(garden.id));
+    expect(input).toHaveValue(HALF);
+    await refuse(shell);
+    await waitFor(() => expect(input).toHaveValue(`Pierwsza — zażółć\n\n${HALF}`));
+    expect(unsavedDrafts()).toMatchObject([{ kind: 'prompt', threadId: garden.id }]);
+  });
+
+  it('takes along only what stood in the start field when its thread was made', async () => {
+    const shell = installShell([]);
+    await open(shell, null);
+    render(<AgentsView />);
+    await screen.findByTestId('chat-composer-input');
+    shell.threads.push(garden);
+    write('Pierwsza');
+    await waitFor(() => expect(useAppStore.getState().activeThreadId).toBe(garden.id));
+    write('Druga');
+    const { vaultPath } = useAppStore.getState();
+    const start = { of: 'start', vaultPath, project: '' } as const;
+    updatePromptDraft(start, () => ({ text: HALF }));
+    await waitFor(() => expect(shell.deliveries).toHaveLength(1));
+    await act(async () => shell.deliveries[0]!({ givenBack: false, order: 0 }));
+    await waitFor(() => expect(shell.deliveries).toHaveLength(2));
+    await act(async () => shell.deliveries[1]!({ givenBack: false, order: 1 }));
+    expect(getPromptDraft(start).text).toBe(HALF);
+    expect(field()).toHaveValue('');
+  });
+
+  it('as the first one of a thread that is deleted by then, comes back nowhere', async () => {
+    const shell = installShell([]);
+    await open(shell, null);
+    render(<AgentsView />);
+    await screen.findByTestId('chat-composer-input');
+    shell.threads.push(garden);
+    write('Pierwsza — zażółć');
+    await waitFor(() => expect(shell.deliveries).toHaveLength(1));
+    await waitFor(() =>
+      expect(unsavedDrafts()).toMatchObject([{ kind: 'prompt', threadId: garden.id }]),
+    );
+    await act(async () => {});
+    shell.threads.length = 0;
+    act(() => useAppStore.setState({ agentThreads: [], activeThreadId: null }));
+    await refuse(shell);
+    await waitFor(() => expect(toasts()).toContain(REASON));
+    expect(unsavedDrafts()).toEqual([]);
+    expect(field()).toHaveValue('');
+  });
+
+  it('comes back in its order with those that waited there, into its own field', async () => {
+    const shell = installShell([garden, house]);
+    await open(shell, garden.id);
+    render(<AgentsView />);
+    await screen.findByTestId('chat-composer-input');
+    shell.queued = true;
+    for (const [i, text] of ['jeden', 'dwa', 'trzy'].entries()) {
+      write(text);
+      await waitFor(() => expect(shell.deliveries).toHaveLength(i + 1));
+    }
+    select(house.id);
+    fireEvent.change(field(), { target: { value: HALF } });
+    for (const order of [3, 1, 2]) await refuse(shell, order);
+    expect(field()).toHaveValue(HALF);
+    select(garden.id);
+    await waitFor(() => expect(field()).toHaveValue('jeden\n\ndwa\n\ntrzy'));
+  });
+
+  it('is waited for by a quit alone', async () => {
+    const shell = installShell([garden]);
+    await open(shell, garden.id);
+    render(<AgentsView />);
+    await screen.findByTestId('chat-composer-input');
+    write('Przytnij żywopłot');
+    await waitFor(() => expect(shell.deliveries).toHaveLength(1));
+    await waitFor(() => expect(sendsOnTheirWay()).toHaveLength(1));
+    expect(draftSavesOnTheirWay()).toEqual([]);
+    expect(unsavedDrafts()).toMatchObject([{ kind: 'prompt', name: 'Ogród' }]);
+    await act(async () => shell.deliveries[0]!({ givenBack: false, order: 1 }));
+    await waitFor(() => expect(sendsOnTheirWay()).toEqual([]));
+    expect(unsavedDrafts()).toEqual([]);
+  });
 });
