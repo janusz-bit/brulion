@@ -2682,6 +2682,15 @@ function followNotebook(get: () => AppState, vaultPath: string): void {
   followBoard(get);
 }
 
+/** A start that finds another notebook open than this window had: its board is no board of that one. */
+function boardOfNotebook(
+  vaultPath: string,
+): Partial<Pick<AppState, 'activeCanvas' | 'canvasRequestedId'>> {
+  if (useAppStore.getState().vaultPath === vaultPath) return {};
+  canvasLoadGuard.invalidate();
+  return { activeCanvas: null, canvasRequestedId: null };
+}
+
 /** The board on the screen is read again, as the rest of the notebook. */
 function followBoard(get: () => AppState): void {
   if (get().activeDestination === 'canvas') void get().followCanvas();
@@ -3770,7 +3779,7 @@ function createVaultScopedResetState(nextVaultPath: string) {
   // The shell forgets every key when another notebook opens or this one closes, not when the same
   // one is opened again (`same_vault_refresh`). What held a secret goes with the keys, and an
   // answer about the lock asked for before is about the notebook that is left.
-  const { vaultPath, lockStatus, toasts } = useAppStore.getState();
+  const { vaultPath, lockStatus, toasts, activeCanvas } = useAppStore.getState();
   const keysGone = nextVaultPath !== vaultPath;
   if (keysGone) {
     forgetSecretSessionDrafts();
@@ -3865,7 +3874,8 @@ function createVaultScopedResetState(nextVaultPath: string) {
     macroDialog: null as AppState['macroDialog'],
     gymSummary: null as GymSummaryResult | null,
     gymUnit: 'kg' as GymUnit,
-    activeCanvas: null as CanvasDocument | null,
+    // (The same notebook opened again keeps its board: it is read again, `followBoard`.)
+    activeCanvas: keysGone ? null : activeCanvas,
     canvasRequestedId: null as string | null,
     activeBasePath: null as string | null,
     conflicts: [] as ConflictEntry[],
@@ -3959,10 +3969,8 @@ async function hydrateBootstrapData(args: {
     if (current()) apply(value);
   };
 
-  // This read of `canvas-main` supersedes board reads still on their way from before this start; a
-  // board read started after it wins over it.
-  const canvasTicket = canvasLoadGuard.begin();
-  set({ canvasRequestedId: null });
+  // A board that was open before this start is read again.
+  followBoard(get);
   const tasksTicket = tasksLoadGuard.watch();
   const attachmentsTicket = attachmentsLoadGuard.watch();
   const calendarTicket = calendarLoadGuard.watch();
@@ -4096,7 +4104,9 @@ async function hydrateBootstrapData(args: {
       if (conflictsTicket.isCurrent()) set({ conflicts: res.conflicts });
     }),
     settle(readCanvas(client, 'canvas-main'), (res) => {
-      if (canvasTicket.isCurrent()) set({ activeCanvas: res });
+      // (A board may be open by now, or be asked for: by the restored tab, or by `CanvasView`.)
+      const { activeCanvas, canvasRequestedId } = get();
+      if (!activeCanvas && canvasRequestedId === null) set({ activeCanvas: res });
     }),
     settle(client.call('backups.list', {}), (res) => set({ backupsInfo: res })),
     settle(client.call('io.formats', {}), (res) => set({ ioFormats: res })),
@@ -4222,11 +4232,13 @@ async function reloadVaultSecondaryData(
 /**
  * `AppShell` loads the macros and the extensions' interface items when the notebook's folder
  * changes. The same folder opened again empties both lists and changes nothing it looks at.
+ * The board stays open there, and may have been written meanwhile.
  */
 function reloadListsOfReopenedVault(prevVaultPath: string, get: () => AppState): void {
   if (get().vaultPath !== prevVaultPath) return;
   void get().loadUserMacros();
   void get().loadExtensionContributions();
+  followBoard(get);
 }
 
 async function refreshLocalizedData(
@@ -5213,6 +5225,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         reduceMotion: boot.reduceMotion,
         themeCssVars: boot.themeCssVars,
         vaultPath: boot.vaultPath,
+        ...boardOfNotebook(boot.vaultPath),
         vaultName: boot.vaultName,
         recentVaults: boot.recentVaults,
         isDocsVault: Boolean(boot.isDocsVault),

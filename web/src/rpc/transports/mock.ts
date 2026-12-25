@@ -7321,6 +7321,12 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
 
       case 'canvas.save': {
         const p = params as RpcParams<'canvas.save'>;
+        if (p.vaultPath !== undefined && p.vaultPath !== vaultPath) {
+          throw new RpcCallError(
+            'The notebook this board is in is not open: nothing was written',
+            'other_vault',
+          );
+        }
         const saved = cloneCanvas(p.canvas);
         const change = canvases.has(saved.id) ? 'changed' : 'created';
         canvases.set(saved.id, saved);

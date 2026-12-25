@@ -440,6 +440,11 @@ describe('BrulionClient & RPC transports', () => {
     const { canvas: saved } = await client.call('canvas.save', { canvas: updated });
     expect(saved.nodes.some((n) => n.id === 'cn-extra')).toBe(true);
 
+    const { vaultPath } = await client.call('app.bootstrap', {});
+    await client.call('canvas.save', { canvas: saved, vaultPath });
+    await expect(
+      client.call('canvas.save', { canvas: { ...saved, nodes: [] }, vaultPath: '/inny' }),
+    ).rejects.toMatchObject({ code: 'other_vault' });
     const reread = await client.call('canvas.read', { canvasId: 'canvas-main' });
     expect(reread.nodes.find((n) => n.id === 'cn-extra')?.text).toBe('Nowa karta z testu RPC');
   });

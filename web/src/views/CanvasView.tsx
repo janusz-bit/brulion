@@ -662,7 +662,6 @@ export function CanvasView() {
     [loadCanvas, pushToast, t],
   );
 
-  const autoLoadedFirstCanvasRef = useRef<string | null>(null);
   /** The boards last listed, of this notebook. One that is open and not among them may be new. */
   const listedRef = useRef<{ vaultPath: string; keys: Set<string>; asked: number } | null>(null);
   /** "Save board" reads the list again; a board that saves itself does not. */
@@ -703,11 +702,7 @@ export function CanvasView() {
             current.edges.length === 0 &&
             !getCanvasDraft(canvasDraftKey(vaultPath, current.id)));
         const firstTarget = res.canvases[0]!.path || res.canvases[0]!.id;
-        const firstKey = canvasDraftKey(vaultPath, firstTarget);
-        if (isEmptySynthetic && firstTarget && autoLoadedFirstCanvasRef.current !== firstKey) {
-          autoLoadedFirstCanvasRef.current = firstKey;
-          void switchCanvas(firstTarget);
-        }
+        if (isEmptySynthetic && firstTarget) void switchCanvas(firstTarget);
       })
       .catch(() => {
         // Ignore transient list fetch errors

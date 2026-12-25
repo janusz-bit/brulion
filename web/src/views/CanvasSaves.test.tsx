@@ -83,7 +83,13 @@ function notebook() {
   let opened = VAULT;
   /** `null` while the shell answers `vault.open` at once: else what lets it answer. */
   let opening: Array<() => void> | null = null;
+  /** What was asked for of a board while the window still had another notebook than the shell. */
+  const early: string[] = [];
+  const note = (method: string) => {
+    if (useAppStore.getState().vaultPath !== opened) early.push(method);
+  };
   let isLocked = false;
+  let heldLists: Array<() => void> | null = null;
   /** The boards whose `canvas.read` waits, with what lets each go. */
   const heldReads = new Map<string, Array<() => void>>();
   const saves: RpcParams<'canvas.save'>[] = [];
@@ -113,17 +119,22 @@ function notebook() {
       return status;
     },
     'lock.status': async () => ({ ...(await base.call('lock.status', {})), locked: isLocked }),
-    'canvas.list': () => ({
-      canvases: [...files.values()].map((doc) => ({
-        id: doc.id,
-        path: doc.id,
-        title: doc.title,
-        nodeCount: doc.nodes.length,
-        edgeCount: 0,
-        updatedAt: 'teraz',
-      })),
-    }),
+    'canvas.list': async () => {
+      const waiting = heldLists;
+      if (waiting) await new Promise<void>((resolve) => waiting.push(resolve));
+      return {
+        canvases: [...files.values()].map((doc) => ({
+          id: doc.id,
+          path: doc.id,
+          title: doc.title,
+          nodeCount: doc.nodes.length,
+          edgeCount: 0,
+          updatedAt: 'teraz',
+        })),
+      };
+    },
     'canvas.read': async ({ canvasId }: RpcParams<'canvas.read'>) => {
+      note('canvas.read');
       // The shell reads a file it would not write over as little as it writes over it.
       const refused = files === own && pathOf(canvasId) === OGROD ? refusal : null;
       const read = { ...(files.get(pathOf(canvasId)) ?? board(canvasId, canvasId)), id: canvasId };
@@ -135,6 +146,7 @@ function notebook() {
     'canvas.save': async (params: RpcParams<'canvas.save'>) => {
       const sent = structuredClone(params);
       saves.push(sent);
+      note('canvas.save');
       const id = pathOf(sent.canvas.id);
       if (sent.vaultPath !== undefined && sent.vaultPath !== opened) {
         throw new RpcCallError('Another notebook is open.', 'other_vault');
@@ -182,8 +194,26 @@ function notebook() {
       lateBy = ms;
     },
     tell,
+    early,
     /** The boards of the second notebook. */
     second,
+    /** The shell has the notebook open, and nobody was told. */
+    isOpen: async (path: string) => {
+      await base.call('vault.open', { path });
+      opened = path;
+      files = path === DRUGI ? second : own;
+    },
+    /** `canvas.list` is answered when this is let go. */
+    holdLists: () => {
+      heldLists = [];
+      return () =>
+        act(async () => {
+          const waiting = heldLists ?? [];
+          heldLists = null;
+          for (const go of waiting) go();
+          await new Promise((r) => setTimeout(r, 0));
+        });
+    },
     /** `vault.open` is answered only when this is let go: its event is told long before. */
     holdOpening: () => {
       opening = [];
@@ -881,16 +911,16 @@ describe('another notebook that is opened', () => {
     addCard();
     await waitFor(() => expect(toastTexts()).toHaveLength(1));
     const answer = files.holdOpening();
+    // (The start of each test has the notebook of the mock.)
+    files.early.length = 0;
     let isOpen!: Promise<boolean>;
     act(() => {
       isOpen = store().openVault(DRUGI);
     });
     // The shell has told of the new notebook: nothing of the old one is tried there, or read.
     await waitFor(() => expect(files.callsOf('vault.open')).toBe(1));
-    const [saves, reads] = [files.saves.length, files.callsOf('canvas.read')];
     await aMoment();
-    expect(files.saves).toHaveLength(saves);
-    expect(files.callsOf('canvas.read')).toBe(reads);
+    expect(files.early).toEqual([]);
     await answer();
     await act(() => isOpen);
   });
@@ -909,8 +939,13 @@ describe('another notebook that is opened', () => {
     await aMoment();
     expect(secondTexts()).toEqual(['Z drugiego notatnika']);
     expect(unsavedDrafts()).toMatchObject(draftOfOgrod);
+    // (It is said, as of any board that is not saved.)
+    expect(toastTexts()).toEqual([
+      'Tablica „Ogród” nie jest zapisana: jej notatnik nie jest otwarty. Zmiany zostają, zapis się powtórzy.',
+    ]);
     await open(VAULT);
     await waitFor(() => expect(files.texts()).toEqual(['Żółw', 'Sałata', 'Nowa karta']));
+    await waitFor(() => expect(toastTexts()).toEqual([]));
   });
 
   it('does not show a board of the one that is left, read too late', async () => {
@@ -941,6 +976,61 @@ describe('another notebook that is opened', () => {
     expect(await screen.findByText('Z drugiego notatnika')).toBeInTheDocument();
     await aMoment();
     expect(store().activeCanvas?.id).toBe(OGROD);
+  });
+});
+
+describe('the board on the screen', () => {
+  const open = (path: string) => act(() => store().openVault(path));
+
+  it('is there again after a notebook that has none', async () => {
+    files.second.clear();
+    await open(DRUGI);
+    await aMoment();
+    await open(VAULT);
+    expect(await screen.findByText('Żółw')).toBeInTheDocument();
+    await open(DRUGI);
+    await aMoment();
+    await open(VAULT);
+    expect(await screen.findByText('Żółw')).toBeInTheDocument();
+  });
+
+  it('stays when its notebook is opened again, as its file is now', async () => {
+    await show(REMONT);
+    files.tellNothing();
+    await files.write(board(REMONT, 'Remont', 'Kafelki', 'Fuga'));
+    await open(VAULT);
+    expect(await screen.findByText('Fuga')).toBeInTheDocument();
+    await aMoment();
+    expect(store().activeCanvas?.id).toBe(REMONT);
+  });
+
+  it('stays when the window starts again', async () => {
+    await show(REMONT);
+    await files.isOpen(VAULT);
+    await act(() => store().bootstrap());
+    await aMoment();
+    expect(store().activeCanvas?.id).toBe(REMONT);
+    expect(screen.getByText('Kafelki')).toBeInTheDocument();
+  });
+
+  it('is not taken for one of the notebook a start finds open', async () => {
+    const letMain = files.holdReadsOf('canvas-main');
+    const letOgrod = files.holdReadsOf(OGROD);
+    const lists = files.holdLists();
+    await files.isOpen(DRUGI);
+    let started!: Promise<unknown>;
+    act(() => {
+      started = store().bootstrap();
+    });
+    await waitFor(() => expect(store().vaultPath).toBe(DRUGI));
+    await aMoment();
+    expect(screen.queryByText('Żółw')).not.toBeInTheDocument();
+    await lists();
+    await letMain();
+    await letOgrod();
+    await act(() => started);
+    expect(await screen.findByText('Z drugiego notatnika')).toBeInTheDocument();
+    expect(files.saves).toEqual([]);
   });
 });
 
