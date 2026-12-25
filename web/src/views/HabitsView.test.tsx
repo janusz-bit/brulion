@@ -886,6 +886,21 @@ describe('HabitsView — invalid and monthly schedules', () => {
     },
   );
 
+  it('a form that changes the schedule alone sends no name', async () => {
+    // Meanwhile a second habit may have given this one its tags back: the name in the form is then
+    // neither the one stored nor the one shown, and would rename the habit.
+    renderView({ language: 'pl', habits: [habit({ id: 'h-m', name: 'Medytacja' })] });
+    fireEvent.click(screen.getByTestId('habit-edit-h-m'));
+    fireEvent.click(screen.getByTestId('habit-form-schedule-days'));
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('habit-form-save'));
+    });
+    expect(actions.updateHabit).toHaveBeenCalledTimes(1);
+    const sent = actions.updateHabit.mock.calls[0]?.[0] as Record<string, unknown>;
+    expect(sent.scheduleKind).toBe('weekdays');
+    expect(sent).not.toHaveProperty('name');
+  });
+
   it.each([
     ['en', '3 months', 'Completion: 100%'],
     ['pl', '3 miesiące', 'Realizacja: 100%'],
