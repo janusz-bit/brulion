@@ -339,7 +339,7 @@ line stays byte for byte, the index, the views and a sync follow.
 
 | Function | Does |
 |---|---|
-| `brulion.write(name, content)` | replaces the page's whole text, or creates the page where new pages go (`"Meetings/Budget"` makes the folder). Returns `true`. Read first what you do not want to lose. When somebody else — the user, a sync — wrote the page after the extension's call began, nothing is written: an error with `stale:` in it; read the page again |
+| `brulion.write(name, content)` | replaces the page's whole text, or creates the page where new pages go (`"Meetings/Budget"` makes the folder). Returns `true`. Read first what you do not want to lose. When somebody else — the user, a sync — wrote the page after the call began, also while it waited for an answer, nothing is written: an error with `stale:` in it; read the page again |
 | `brulion.appendToJournal(date, markdown)` | adds `markdown` as written — start an item with `- ` — at the end of that day's note. A missing note is created from the journal template; a template's empty last bullet is filled instead of left above |
 | `brulion.appendToPage(name, markdown)` | the same at the end of any page — `markdown` its last block, an empty last bullet filled —, without reading and writing the whole page; a page that does not exist is made where new pages go |
 | `brulion.replaceBlock(ref, text, task?)` | gives the block's first line the new `text` (one line): its indentation and list marker stay, and so do the Obsidian Tasks dates (`✅ ❌ ➕ 📅 ⏳ 🛫`, a date's time too) wherever they stand — before a tag as well, not in code — and the block id at its end, unless `text` brings its own: they go after the new text, in their order. `task` — one character, as a block's `task` — sets the checkbox as the editor does (`"x"` adds `✅` with today's date; a plain line becomes a task). Returns the block's new `ref` |
@@ -1076,34 +1076,38 @@ it did, stays yours: every hook hears of it, the writer's too.
 **When none runs.** Not while the app is locked: what happened meanwhile is told once it is
 unlocked. Not in **Restricted mode** (the Extensions page; on in a new installation), and what
 happened in it — the end of a timer too — is not told later; when it is switched on, the hook that
-runs right then still comes to its end, and no other starts. Not for an extension that is off, or whose code changed since it
-was approved on this device (code loaded with `brulion-cli app load`, "Live code", is approved by
-whoever loads it). A hook that waits for the model
-(`brulion.ai`) when one of these comes ends there. Encrypted notes (`.mdenc`) are no change, no task and no save; `"route"` names one by its
-file, never by anything in it. `"route"` follows the main window; a note in a window of its own is
-none.
+runs right then still comes to its end, and no other starts. Not for an extension that is off, or
+whose code changed since it was approved on this device (code loaded with `brulion-cli app load`,
+"Live code", is approved by whoever loads it). A hook that waits for the model (`brulion.ai`) when
+one of these comes ends there. Encrypted notes (`.mdenc`) are no change, no task and no save;
+`"route"` names one by its file, never by anything in it. `"route"` follows the main window; a note
+in a window of its own is none.
 
-**Nobody waits for a hook.** Hooks run on the extensions' own thread, after the change is saved and on
-screen, one after another within the engine's limits of time and memory ("Limits"). One that waits
-for the model (`brulion.ai`) lets the others go on; the next calls of the same extension wait their
-turn. A notebook in which nothing calls `brulion.on` keeps no record of what changed and starts no thread for it.
+**Nobody waits for a hook.** Hooks run on the extensions' own thread, after the change is saved and
+on screen, one after another within the engine's limits of time and memory ("Limits"). One that
+waits for the model (`brulion.ai`) lets the others go on; the next calls of the same extension wait
+their turn. A notebook in which nothing calls `brulion.on` keeps no record of what changed and
+starts no thread for it.
 
 **Where they run.** In the desktop and the Android app, for Luau and for WASM plugins (the
 manifest's `hooks`, docs/WASM-PLUGINS.md), while the app runs. **The browser edition runs no
 hooks**, not those of WASM plugins either. `brulion-cli extension run --hook` runs one by hand.
 
 **What a reaction may write.** The hooks of one extension make at most 5 000 writes and add at most
-4 MB to the notebook in an hour; the write after that is an error (`too much: …`), which counts as
-a failure of the hook. What a day's template brings counts too. They ask the model (`brulion.ai`) at most 200 times and show at most 10 messages (`brulion.notify` and `brulion.app.toast` together) in an hour; a message says which extension it is from. A command and an action, which the user starts, have only the limit of notifications. A hook
-runs for at most 5 s, a WASM plugin's for 500 million instructions ("Sandbox and limits"), and while it runs the other calls of extensions wait
-for it: do little in each.
+4 MB to the notebook in an hour; the write after that is an error (`too much: …`), which counts as a
+failure of the hook. What a day's template brings counts too. They ask the model (`brulion.ai`) at
+most 200 times and show at most 10 messages (`brulion.notify` and `brulion.app.toast` together; a
+toast more is not shown) in an hour; a message says which extension it is from. A command and an
+action, which the user starts, have only the limit of notifications. A hook runs for at most 5 s, a
+WASM plugin's for 500 million instructions ("Sandbox and limits"), and while it runs the other calls
+of extensions wait for it: do little in each.
 
 **Another notebook, a switch, a lock.** A hook that runs when the app is locked, Restricted mode is
 switched on, an extension is switched off or another notebook is opened finishes its call, in the
 notebook it was called for, and no other hook starts before the app was asked again what may run:
-after a lock the rest runs once it is unlocked, after a switch those of the extensions still on, after
-Restricted mode or in another notebook none of them. Another interface language loads
-every extension anew: the calls that waited are gone, the changes nobody was told of yet are not.
+after a lock the rest runs once it is unlocked, after a switch those of the extensions still on,
+after Restricted mode or in another notebook none of them. Another interface language loads every
+extension anew: the calls that waited are gone, the changes nobody was told of yet are not.
 
 **Twice in a synced notebook.** A sync brings what another device's extensions wrote, and its
 hooks ran there: `"change"`, `"task"` and `"journal"` say `source = "sync"` then (`sources`

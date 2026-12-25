@@ -395,7 +395,12 @@ fn a_page_changed_since_it_was_read_is_not_written_over() {
     let users = ("x".to_owned(), "app".to_owned(), String::new());
     assert_eq!(heard_task(&app, "pisarz"), users);
 
-    // The page is known as it is by then: written now, it is the extension's change.
+    // Trying again is refused too, until the page is read: then it is the extension's change.
+    let again = app.nb.command("pisarz", "zapisz", &VariantMap::new());
+    assert!(again.error.contains("stale:"), "{}", again.error);
+    app.nb
+        .engine
+        .evaluate("pisarz", "brulion.read('Lista')", "test");
     app.command("pisarz", "zapisz");
     app.run();
     assert_eq!(app.nb.on_disk("Lista.md"), "- [ ] kupić żółwia\n");

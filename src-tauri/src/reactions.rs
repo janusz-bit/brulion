@@ -134,8 +134,8 @@ pub(crate) struct News {
     pub named: BTreeMap<String, Origin>,
     /// … and all the others the VM finds, in the whole notebook.
     pub rest: Option<Origin>,
-    /// Changed notes that are told of once the burst is over: the reactions read them as they are
-    /// now, and hear nothing of them yet …
+    /// The notes that changed since the last round: the reactions read them as they are now, also
+    /// those they hear nothing of (yet) …
     pub pending: Vec<String>,
     /// … or all the notes are read again: many changed, or the notebook's settings did.
     pub read_all: bool,
@@ -170,6 +170,9 @@ struct FeedState {
     allowed: Option<bool>,
     named: BTreeMap<String, Origin>,
     rest: Option<Origin>,
+    /// Notes that changed since the last round, whatever the reactions hear of: they read them …
+    to_read: BTreeSet<String>,
+    /// … or all.
     read_all: bool,
     /// The first and the last change of the burst.
     burst: Option<(Instant, Instant)>,
@@ -224,6 +227,7 @@ impl FeedState {
             views_asked: self.views_asked,
             locked: self.locked,
             switches: self.switches,
+            read_all: same,
             // (Of the same notebook the VM still knows what happened in Restricted Mode.)
             drop_waiting: self.drop_waiting || self.allowed == Some(false),
             ..Self::default()
@@ -250,7 +254,7 @@ impl FeedState {
     }
 
     fn changed<'a>(&mut self, paths: impl Iterator<Item = &'a str>, origin: Origin, at: Moment) {
-        if !self.records() || !self.report.follows_notes() {
+        if !self.records() {
             return;
         }
         for path in paths {
@@ -259,9 +263,20 @@ impl FeedState {
             if path == VAULT_CONFIG_PATH {
                 // (Which notes are daily notes, and more, is read again with the notebook.)
                 self.read_all = true;
-            } else if path.is_empty() || vault_paths::is_ignored(&path) {
                 continue;
-            } else if let Some(known) = self.named.get_mut(&path) {
+            }
+            if path.is_empty() || vault_paths::is_ignored(&path) {
+                continue;
+            }
+            if self.to_read.len() < MAX_NAMED {
+                self.to_read.insert(path.clone());
+            } else {
+                self.read_all = true;
+            }
+            if !self.report.follows_notes() {
+                continue;
+            }
+            if let Some(known) = self.named.get_mut(&path) {
                 *known = stronger(*known, origin);
             } else if self.named.len() < MAX_NAMED {
                 self.named.insert(path, origin);
@@ -273,7 +288,11 @@ impl FeedState {
     }
 
     fn changed_somewhere(&mut self, origin: Origin, at: Moment) {
-        if self.records() && self.report.follows_notes() {
+        if !self.records() {
+            return;
+        }
+        self.read_all = true;
+        if self.report.follows_notes() {
             self.add_rest(origin);
             self.mark(at);
         }
@@ -325,6 +344,7 @@ impl FeedState {
             self.drop_waiting = true;
             self.named.clear();
             self.rest = None;
+            self.to_read.clear();
             self.read_all = false;
             self.burst = None;
             self.untold_since = None;
@@ -441,7 +461,8 @@ impl FeedState {
             opened: self.opening && self.report.loaded,
             opened_ms: self.opened_ms,
             drop_waiting: self.drop_waiting,
-            read_all: std::mem::take(&mut self.read_all) || self.rest.is_some(),
+            pending: std::mem::take(&mut self.to_read).into_iter().collect(),
+            read_all: std::mem::take(&mut self.read_all),
             ..News::default()
         };
         if self.allowed == Some(true) {
@@ -459,8 +480,6 @@ impl FeedState {
                 news.named.retain(|_, origin| *origin != Origin::Other);
             }
             self.burst = None;
-        } else {
-            news.pending = self.named.keys().cloned().collect();
         }
         if untold {
             self.untold_since = None;
@@ -1163,9 +1182,11 @@ mod tests {
         );
         assert_eq!(feed.due(), None);
         feed.changed(&[VAULT_CONFIG_PATH], Origin::App);
+        assert_eq!(feed.due(), None, "no note changed");
+        feed.changed(&["Żółw.md"], Origin::Other);
         feed.wait(600);
         let news = feed.round();
-        assert!(news.named.is_empty());
+        assert_eq!(named(&news), [("Żółw.md", Origin::Other)]);
         assert!(news.read_all);
         assert_eq!(
             news.rest, None,
@@ -1456,6 +1477,21 @@ mod tests {
         assert!(!feed.may_use_answer(&here, switches));
         assert!(feed.may_use_answer(&here, feed.switches()));
         assert!(feed.take_for(&here).is_some());
+    }
+
+    #[test]
+    fn what_changed_is_read_also_when_nobody_hears_of_changes() {
+        let mut feed = Feed::listens(&["day"]);
+        feed.changed(&["Żółw.md"], Origin::App);
+        assert_ne!(feed.due(), Some(0), "it makes no round");
+        feed.at.today = date(2026, 12, 24);
+        let news = feed.round();
+        assert_eq!(news.pending, ["Żółw.md"]);
+        assert!(news.named.is_empty() && !news.read_all);
+        feed.state.changed_somewhere(Origin::Sync, feed.at);
+        feed.at.today = date(2026, 12, 25);
+        let news = feed.round();
+        assert!(news.read_all && news.rest.is_none() && news.pending.is_empty());
     }
 
     #[test]

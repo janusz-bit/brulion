@@ -64,7 +64,7 @@ use brulion_extensions::{
     CallResult, Engine, Extension, Host, Limits, Status, TimerSpec, Variant, VariantExt,
     VariantMap, ViewInfo, vtext,
 };
-use brulion_index::{Links, VaultIndex, reads_text};
+use brulion_index::{Links, SharedPath, VaultIndex, reads_text};
 use brulion_notebook::{dialect_config, index_file};
 use brulion_text::fold_key;
 use brulion_util::paths as vault_paths;
@@ -2113,6 +2113,15 @@ impl ReactionWrites {
     }
 }
 
+/// What a call that waits for an answer knew of the notebook.
+struct Parked {
+    extension: String,
+    /// The notes as they were.
+    texts: HashMap<SharedPath, Arc<str>>,
+    /// What it had to read again already.
+    read_again: HashSet<String>,
+}
+
 /// The timers extensions started, each with its extension (`None`: stopped).
 type TimerCalls = Rc<RefCell<Vec<(String, Option<TimerSpec>)>>>;
 
@@ -2156,6 +2165,11 @@ struct VmSession {
     /// of.
     steps: Rc<RefCell<Vec<Step>>>,
     reaction_writes: Rc<RefCell<ReactionWrites>>,
+    shown: Rc<RefCell<Shown>>,
+    /// The calls that wait for an answer, by their number and engine.
+    parked: RefCell<HashMap<(i64, bool), Parked>>,
+    /// [`NotebookHost::read_again`].
+    read_again: Rc<RefCell<HashSet<String>>>,
     /// Of the calls since the last [`Self::settle`].
     timer_calls: TimerCalls,
     timers: ReactionTimers,
@@ -2702,8 +2716,12 @@ impl VmSession {
                             .unwrap_or_default();
                         if !msg.trim().is_empty() {
                             // (Nobody waits for a reaction's message: it counts as a notification.)
-                            if writes.borrow().counting {
-                                shown.borrow_mut().one_more(ext)?;
+                            // One too many is not shown, and is no failure of the reaction.
+                            if writes.borrow().counting
+                                && let Err(why) = shown.borrow_mut().one_more(ext)
+                            {
+                                log::debug!("extension {ext}: a message is not shown: {why}");
+                                return Ok(Variant::Null);
                             }
                             cap.borrow_mut().notices.push(msg.trim().to_owned());
                         }
@@ -2737,6 +2755,7 @@ impl VmSession {
             }));
         }
 
+        let read_again = Rc::clone(&host_raw.read_again);
         let host: Rc<RefCell<dyn Host>> = Rc::new(RefCell::new(host_raw));
         let engine = Engine::new();
         engine.start(Rc::clone(&host), DEFAULT_VM_LIMITS)?;
@@ -2768,6 +2787,9 @@ impl VmSession {
             reactions: Reactions::default(),
             steps,
             reaction_writes,
+            shown,
+            parked: RefCell::default(),
+            read_again,
             timer_calls,
             timers,
             feed,
@@ -3392,6 +3414,7 @@ impl VmSession {
         self.last_view_params.retain(|(ext, _), _| ext != id);
         self.last_rendered_views.retain(|(ext, _), _| ext != id);
         self.suspended_meta.retain(|_, (ext, _)| ext != id);
+        self.parked.borrow_mut().retain(|_, p| p.extension != id);
         self.ai_calls
             .retain(|_, waiting| waiting.call.extension != id);
     }
@@ -4079,7 +4102,38 @@ impl VmSession {
         }
     }
 
+    /// The call `call` waits for an answer from here on, maybe for minutes.
+    fn park(&self, extension: &str, is_wasm: bool, call: i64) {
+        let index = self.index.borrow();
+        let paths = index.paths();
+        let texts = paths.iter();
+        let texts = texts.filter_map(|path| Some((path.clone(), index.content(path)?)));
+        let parked = Parked {
+            extension: extension.to_owned(),
+            texts: texts.collect(),
+            read_again: self.read_again.take(),
+        };
+        self.parked.borrow_mut().insert((call, is_wasm), parked);
+    }
+
+    /// … and goes on: what others changed meanwhile it has to read again before it writes over it.
+    fn unpark(&self, is_wasm: bool, call: i64) {
+        let Some(parked) = self.parked.borrow_mut().remove(&(call, is_wasm)) else {
+            return;
+        };
+        let index = self.index.borrow();
+        let mut read_again = parked.read_again;
+        for path in index.paths().iter() {
+            let now = index.content(path);
+            if now.as_deref() != parked.texts.get(path).map(|text| &**text) {
+                read_again.insert(path.to_string());
+            }
+        }
+        *self.read_again.borrow_mut() = read_again;
+    }
+
     fn cancel_engine_call(&self, is_wasm: bool, call: i64) {
+        self.parked.borrow_mut().remove(&(call, is_wasm));
         if is_wasm {
             self.wasm_engine.cancel_call(call);
         } else {
@@ -4088,6 +4142,7 @@ impl VmSession {
     }
 
     fn resume_engine_call(&self, is_wasm: bool, call: i64, answer: &Variant) -> CallResult {
+        self.unpark(is_wasm, call);
         if is_wasm {
             self.wasm_engine.resume_call(call, answer)
         } else {
@@ -4156,6 +4211,7 @@ impl VmSession {
             match self.model_request(&result, &call) {
                 Ok(request) => {
                     call.done.absorb(&self.capture.borrow());
+                    self.park(&call.extension, call.is_wasm, result.call);
                     let id = AI_CALL_SEQ.fetch_add(1, Ordering::Relaxed);
                     let (alive, call_gone) = oneshot::channel();
                     let ticket = Box::new(AiTicket {
@@ -4188,6 +4244,10 @@ impl VmSession {
             }
         }
         call.done.absorb(&self.capture.borrow());
+        if result.status == Status::Suspended {
+            self.park(&call.extension, call.is_wasm, result.call);
+        }
+        self.read_again.borrow_mut().clear();
         CallStep::Done(match call.origin.clone() {
             CallOrigin::Action { view_id } => {
                 CallDone::Action(Box::new(self.finish_action(&result, call, view_id)))
@@ -4710,6 +4770,7 @@ impl VmSession {
     fn eval_console(&mut self, code: &str, extension_id: Option<&str>) -> ExtConsoleResultDto {
         let started = Instant::now();
         self.capture.borrow_mut().reset_call();
+        self.read_again.borrow_mut().clear();
 
         // The console's own environment needs no extension; one named by the caller must be
         // switched on, approved and written in Luau.
@@ -5770,9 +5831,12 @@ fn ensure_session<'a>(
         };
         let switches_known = enabled_map.is_some()
             || (same_vault && slot.as_ref().is_some_and(|s| s.switches_known));
-        let earlier = slot.take().filter(|_| same_vault).map(|s| {
-            let written = std::mem::take(&mut *s.reaction_writes.borrow_mut());
-            (s.reactions, written)
+        let earlier = slot.take().filter(|_| same_vault).map(|mut s| {
+            // (The new session begins with the notes as they are now: what changed is found here.)
+            s.sync_from_disk();
+            s.settle(1);
+            let (written, shown) = (s.reaction_writes.take(), s.shown.take());
+            (s.reactions, written, shown)
         });
         let mut opened = VmSession::open_with_shared(
             &VmNotebook {
@@ -5785,9 +5849,10 @@ fn ensure_session<'a>(
             carried_live,
         )?;
         opened.switches_known = switches_known;
-        if let Some((reactions, written)) = earlier {
+        if let Some((reactions, written, shown)) = earlier {
             opened.reactions.carry_on(reactions);
-            *opened.reaction_writes.borrow_mut() = written;
+            opened.reaction_writes.replace(written);
+            opened.shown.replace(shown);
         }
         *slot = Some(opened);
     }
@@ -9416,6 +9481,47 @@ brulion.command("start", function() brulion.timer(1, { label = "Sesja żółwia"
     }
 
     #[test]
+    fn a_page_the_user_wrote_while_a_command_asked_is_not_written_over() {
+        let mut notebook = Notebook::new(&[(
+            "Pisarz",
+            "write",
+            "brulion.command('dopisz', function()\n\
+                 local text = brulion.read('Lista')\n\
+                 local answer = brulion.ask('Co dopisać?')\n\
+                 brulion.write('Inna', '- ' .. answer)\n\
+                 local ok, why = pcall(brulion.write, 'Lista', text .. '- ' .. answer .. '\\n')\n\
+                 if not ok then brulion.write('Lista', brulion.read('Lista') .. '- ' .. answer .. '\\n') end\n\
+                 return tostring(why)\n\
+             end)",
+        )]);
+        notebook.write("Lista.md", "- jeden\n");
+        notebook.write("Inna.md", "- bez zmian\n");
+        notebook.changed(&["Lista.md", "Inna.md"], Origin::App);
+        let id = "page:Pisarz.md";
+        let asked = notebook.session.run_command(id, "dopisz", None);
+        let question = asked.question.expect("a question").serial;
+        notebook.write("Lista.md", "- jeden\n- użytkownik pisze dalej\n");
+        notebook.session.sync_from_disk();
+        let done = notebook.session.answer_suspended_question(
+            question,
+            false,
+            false,
+            Some(&json!("żółw")),
+        );
+        assert!(done.output.contains("stale:"), "{}", done.output);
+        assert_eq!(
+            notebook.text("Inna.md"),
+            "- żółw",
+            "nobody changed this one"
+        );
+        assert_eq!(
+            notebook.text("Lista.md"),
+            "- jeden\n- użytkownik pisze dalej\n- żółw\n"
+        );
+        assert!(notebook.session.parked.borrow().is_empty());
+    }
+
+    #[test]
     fn a_day_the_app_makes_comes_as_the_apps() {
         let mut notebook = Notebook::new(&[("Słuchacz", "", LISTENER)]);
         notebook.write("journals/2026-12-24.md", "- Wigilia u żółwi\n");
@@ -9473,7 +9579,8 @@ brulion.command("start", function() brulion.timer(1, { label = "Sesja żółwia"
             "Gaduła",
             "app",
             "brulion.on('save', function(e)\n\
-                 for i = 1, 30 do pcall(brulion.app.toast, 'Sesja wygasła ' .. i) end\n\
+                 for i = 1, 30 do brulion.app.toast('Sesja wygasła ' .. i) end\n\
+                 return 'do końca'\n\
              end)",
         )]);
         let round = notebook.react(News {
@@ -9482,15 +9589,15 @@ brulion.command("start", function() brulion.timer(1, { label = "Sesja żółwia"
         });
         assert_eq!(round.notices.len(), MAX_NOTIFICATIONS);
         assert_eq!(round.notices[0], "Gaduła: Sesja wygasła 1");
+        // One too many is no failure, which would take the reaction off.
+        assert_eq!(notebook.heard(), ["do końca"]);
     }
 
     #[test]
     fn another_language_forgets_neither_what_changed_nor_what_was_written() {
-        let mut notebook = Notebook::new(&[("Słuchacz", "", LISTENER)]);
+        let notebook = Notebook::new(&[("Słuchacz", "", LISTENER)]);
+        // (Not even the session before has read it.)
         notebook.write("Żółw.md", "- tekst\n");
-        notebook.session.sync_from_disk();
-        notebook.session.settle(1);
-        assert!(notebook.session.report().untold);
         {
             let mut writes = notebook.session.reaction_writes.borrow_mut();
             writes.counting = true;

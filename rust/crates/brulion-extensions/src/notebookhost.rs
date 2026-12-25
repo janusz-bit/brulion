@@ -20,6 +20,7 @@
 //! `Rc<RefCell<…>>`, borrowed only inside a call.
 
 use std::cell::RefCell;
+use std::collections::HashSet;
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 
@@ -178,6 +179,9 @@ pub struct NotebookHost {
     pub on_notify: Option<NotifyFn>,
     pub on_log: Option<TextFn>,
     pub on_status: Option<TextFn>,
+    /// Pages somebody changed while the call that runs waited for an answer: what it read of them
+    /// before is old, though the index is not. `write` refuses them until they are read again.
+    pub read_again: Rc<RefCell<HashSet<String>>>,
     /// Asked before every write (never in a dry run); its error is the script's, and nothing is
     /// written.
     pub on_may_write: Option<MayWriteFn>,
@@ -309,6 +313,7 @@ impl NotebookHost {
             on_written: None,
             on_outside_change: None,
             on_may_write: None,
+            read_again: Rc::default(),
             on_setting_changed: None,
             on_app: None,
             on_app_changed: None,
@@ -461,6 +466,10 @@ impl NotebookHost {
         path: &str,
         content: &str,
     ) -> Result<(), HostError> {
+        let stale = || format!("stale: the page changed since it was read ({path})");
+        if self.read_again.borrow().contains(path) {
+            return Err(stale());
+        }
         let held = if self.options.update_index && !self.options.dry_run {
             self.index.borrow().content(path)
         } else {
@@ -483,9 +492,9 @@ impl NotebookHost {
                 None => index.remove(path),
             }
         }
-        Err(format!(
-            "stale: the page changed since it was read ({path})"
-        ))
+        // (Trying again with the old text is no better.)
+        self.read_again.borrow_mut().insert(path.to_owned());
+        Err(stale())
     }
 
     fn tells_outside_changes(&self) -> bool {
@@ -662,6 +671,7 @@ impl Host for NotebookHost {
         if let Some(at) = self.dry_write_index(&path) {
             return Some(self.dry_writes[at].after.clone());
         }
+        self.read_again.borrow_mut().remove(&path);
         Some(
             self.index
                 .borrow()

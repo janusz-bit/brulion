@@ -1270,6 +1270,64 @@ end)"#;
     }
 
     #[test]
+    fn what_the_user_typed_while_the_model_answered_is_not_written_over() {
+        let server = ModelServer::start(Reply::Later(completion("Zażółć")));
+        let stage = Stage::new(
+            &[(
+                "Dopisuje",
+                "ai, write",
+                "brulion.on('save', function(e)\n\
+                     local text = brulion.read('Lista')\n\
+                     local answer = brulion.ai('Co dalej?')\n\
+                     brulion.write('Lista', text .. '- ' .. answer .. '\\n')\n\
+                 end)",
+            )],
+            Some(&server),
+        );
+        with_reactions(&stage, &["Lista", "Żółw"], false);
+        save(&stage, "Lista", "- jeden\n");
+        wait_until("the model is asked", || server.asked() == 1);
+        let typed = "- jeden\n- użytkownik pisze dalej\n";
+        save(&stage, "Lista", typed);
+        server.release();
+        let console = || {
+            let vm = stage.app.state::<ExtensionsVmRuntime>();
+            let lines = vm.console_lines(Some(0), 100).lines;
+            lines.into_iter().any(|l| l.text.contains("stale:"))
+        };
+        wait_until("the write is refused", console);
+        // (The second save is answered with the text as it is then.)
+        let list = || fs::read_to_string(stage.root.join("Lista.md")).unwrap_or_default();
+        wait_until("the next call", || list() == format!("{typed}- Zażółć\n"));
+    }
+
+    #[test]
+    fn a_view_shown_reads_what_was_saved_though_nobody_listens_to_changes() {
+        let stage = Stage::new(
+            &[(
+                "Kopista",
+                "write",
+                "brulion.on('route', function(e) brulion.write('Kopia', brulion.read('Lista')) end)",
+            )],
+            None,
+        );
+        let feed = with_reactions(&stage, &["Lista"], false);
+        let shows = |view: &str| {
+            let route = crate::reactions::WindowRoute {
+                view: view.to_owned(),
+                ..crate::reactions::WindowRoute::default()
+            };
+            feed.window(false, Some(route));
+        };
+        shows("journals");
+        save(&stage, "Lista", "- nowy tekst: gęś\n");
+        shows("calendar");
+        let copy = || fs::read_to_string(stage.root.join("Kopia.md")).unwrap_or_default();
+        wait_until("the copy is made", || !copy().is_empty());
+        assert!(copy().contains("- nowy tekst: gęś"), "{}", copy());
+    }
+
+    #[test]
     fn an_answer_right_after_restricted_mode_is_switched_on_is_not_used() {
         let server = ModelServer::start(Reply::Later(completion("Zażółć gęślą jaźń")));
         let stage = Stage::new(
