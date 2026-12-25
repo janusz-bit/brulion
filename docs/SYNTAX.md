@@ -967,6 +967,12 @@ frontmatter's `tags:`.
   OPML and Logseq exports and the clipboard's HTML nest lists up to 100 levels, and an item deeper
   down is listed on the 100th level after its ancestor there, in document order (nothing is left
   out; a hostile note's thousands of levels cannot exhaust a thread's stack).
+* Other Markdown readers see a **child** only where its parent's text begins or up to 3 columns
+  further in (under `10. ` that is 4 to 7 columns in). The first child that Tab, a move or a new
+  item puts under an item stands there. (Items that come to be its children because the one between
+  them was deleted or joined to it, or because Shift+Tab took it out from among them, keep their
+  column.) An item whose number gets a digit more or less when its list is counted anew takes its
+  lines along, and its children where they would no longer stand there.
 * Outside lists, each paragraph, heading, fenced code, table, blockquote/callout, `---`
   rule is a top-level block (depth 0). A display formula between two lines that are only `$$`
   stays in one block whatever its lines start with (§11).
@@ -976,7 +982,11 @@ frontmatter's `tags:`.
   no-break space makes it a code line). Without one it runs to the end of its container: the
   page, a quote, or a list item up to the next line indented no deeper than its marker. A longer
   outer fence (````` ```` `````) holds ```` ``` ```` lines as code. A code block's id is a standalone
-  `^id` line after its closing fence (in a list item also `id::`).
+  `^id` line after its closing fence (in a list item also `id::`). In a list item the editor
+  writes a missing closing fence when the blocks after the item would become its code: while the
+  note stays open the line is not part of the item's text, and it goes when an edit leaves nothing
+  that needs it. In the file it is a closing fence like any other, also to Brulion when it opens
+  the note again. Outside lists the editor writes none.
 * **Tables** (GFM): a line with `|` and a delimiter row of as many cells (`|---|:-:|`), then the
   rows up to a blank line or a line without `|`. Every row is as wide as the header: a short one
   reads as if its missing cells were empty, a longer one is cut. So that a few short `|` lines

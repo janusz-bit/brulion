@@ -4,8 +4,8 @@
 //! every step's dump — the page's and the file's bytes, the caret and the selection, the model's
 //! events, every row's roles — must be the same byte for byte. The C++ prints positions in UTF-16
 //! units; the Rust converts its byte offsets with `brulion-text-offsets` before comparing, so the
-//! mapping between the two is checked at every step. [`WRONG_OUTLINES`] lists where the C++ was
-//! wrong.
+//! mapping between the two is checked at every step. [`WRONG_OUTLINES`] and [`WRONG_PLACES`] list
+//! where the C++ was wrong.
 
 mod oracle_common;
 
@@ -18,7 +18,7 @@ use brulion_app_editor::host::{EditorHost, HostEvent};
 use brulion_app_editor::model::{BlockListModel, ModelEvent};
 use brulion_markdown::Value;
 use brulion_text_offsets::utf16_offset;
-use oracle_common::{WrongOutline, assert_all_met, is_wrong_outline};
+use oracle_common::{LEFT_OPEN, WrongAnswers, assert_all_met, is_listed};
 
 const PATH: &str = "Notatki/Strona.md";
 const F: char = '\u{1f}';
@@ -529,8 +529,8 @@ fn page_text(step: &str) -> &str {
     step.split([F, R]).next().unwrap_or("")
 }
 
-const WRONG_OUTLINES: &[WrongOutline] = &[
-    WrongOutline {
+const WRONG_OUTLINES: &[WrongAnswers] = &[
+    WrongAnswers {
         why: "a list item moved over a block outside the list took the deeper indented list there \
               as its children",
         at: &[
@@ -545,15 +545,39 @@ const WRONG_OUTLINES: &[WrongOutline] = &[
             (2384, 4),
         ],
     },
-    WrongOutline {
+    WrongAnswers {
         why: "a list item moved over a block outside the list became the child of the item it \
               then came after",
         at: &[(710, 10), (915, 12), (990, 2), (1565, 10), (2362, 20)],
     },
-    WrongOutline {
+    WrongAnswers {
         why: "a block that Tab made a list item took the deeper indented list after it as its \
               children",
         at: &[(185, 3), (1229, 13), (1774, 15), (1925, 1), (2084, 11)],
+    },
+    WrongAnswers {
+        why: LEFT_OPEN,
+        at: &[(962, 22)],
+    },
+];
+
+const WRONG_PLACES: &[WrongAnswers] = &[
+    WrongAnswers {
+        why: "the first child of an item stood so far behind its text that it is code to others",
+        at: &[(140, 13), (254, 23), (442, 4), (1831, 9), (1967, 5)],
+    },
+    WrongAnswers {
+        why: "an item's lines without indentation became the text of the item it was put under",
+        at: &[
+            (265, 5),
+            (485, 9),
+            (1023, 4),
+            (1433, 10),
+            (1636, 22),
+            (1892, 13),
+            (2168, 3),
+            (2235, 20),
+        ],
     },
 ];
 
@@ -584,7 +608,7 @@ fn edit_scripts_match_the_cpp() {
             let ec = canonicalize_step(e);
             if gc != ec {
                 let (cpp, rust) = (page_text(e), page_text(g));
-                if is_wrong_outline(WRONG_OUTLINES, scripts, k, cpp, rust) {
+                if is_listed(WRONG_OUTLINES, WRONG_PLACES, (scripts, k), cpp, rust) {
                     wrong.push((scripts, k));
                     break;
                 }
@@ -612,4 +636,5 @@ fn edit_scripts_match_the_cpp() {
         );
     }
     assert_all_met(WRONG_OUTLINES, &wrong);
+    assert_all_met(WRONG_PLACES, &wrong);
 }

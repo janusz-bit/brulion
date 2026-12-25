@@ -2990,6 +2990,29 @@ fn calc_results_follow_edits() {
     assert_view_current(&f);
 }
 
+/// Code that the note's file leaves open in an item is closed there by a line of the note, not of
+/// the row, once the item has a child: a copy of the rows has that line, and what comes in place
+/// of the row comes in place of it too.
+#[test]
+fn the_line_that_closes_an_items_code_goes_with_its_row() {
+    let mut f = Fixture::new("- ```js\n  let ż = 1;\n- Ryba\n- Pies\n");
+    f.page.indent(1);
+    let rows = "- ```js\n  let ż = 1;\n  ```\n\t- Ryba";
+    assert_eq!(f.text(), format!("{rows}\n- Pies\n"));
+    assert_eq!(
+        f.model().document().block_source(0),
+        "- ```js\n  let ż = 1;"
+    );
+    assert_eq!(f.page.vim_rows_markdown(0, 1), rows);
+    assert_view_current(&f);
+
+    f.page.set_edit_text(0, "", 0);
+    assert_eq!(f.text(), "- ```js\n\n  ```\n\t- Ryba\n- Pies\n");
+    assert_eq!(f.page.insert_markdown(0, "- nowy ą"), 0);
+    assert_eq!(f.text(), "- nowy ą\n\t- Ryba\n- Pies\n");
+    assert_view_current(&f);
+}
+
 #[test]
 fn raw_html_is_never_rendered() {
     // Notes come from anywhere: markup in a note is shown as text, never interpreted by Text.

@@ -21,7 +21,9 @@ use brulion_markdown::BlockDocument;
 use brulion_text_offsets::utf16_offset;
 use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
-use oracle_common::outline;
+use oracle_common::{
+    LEFT_OPEN, WrongAnswers, has_same_lines, is_listed, misread_items, outline, unindented,
+};
 
 const F: char = '\u{1f}';
 
@@ -158,6 +160,8 @@ enum Wrong {
     /// The right outline, after a step that did nothing: the one before it, a move at the same
     /// level, had put the block under the item above already.
     IdleStep,
+    /// The right outline, with an item where only the outline shows it so ([`misread_items`]).
+    Place,
 }
 
 /// The moves (lines of the file) the C++ answered wrongly, each with what happened.
@@ -195,6 +199,24 @@ const WRONG_MOVES: &[(Wrong, &str, &[usize])] = &[
         "a step on the way did one of these",
         &[3898, 4272, 4417, 5459, 6078, 8238],
     ),
+    (
+        Wrong::Place,
+        "the first child of an item stood so far behind its text that it is code to others",
+        &[
+            3231, 3414, 4404, 4444, 4592, 4917, 5903, 6443, 6602, 6786, 6789, 7183, 7311, 7489,
+            7879, 8837,
+        ],
+    ),
+    (
+        Wrong::Place,
+        "the first child of an item stood before its text, where it is a sibling to others",
+        &[3003, 5763, 6876, 7380, 7383, 8767],
+    ),
+    (
+        Wrong::Place,
+        "an item's lines without indentation became the text of the item it was put under",
+        &[4865, 5260, 6171, 6996, 7593],
+    ),
 ];
 
 /// Whether a move's answer differs from the C++'s as [`WRONG_MOVES`] says of line `n`. (Where the
@@ -207,9 +229,16 @@ fn is_wrong_move(n: usize, cpp: &str, rust: &str) -> bool {
     };
     let other_outline = outline(cpp[1]) != outline(rust[1]);
     let as_listed = match wrong {
-        Wrong::Outline => cpp[0] != "-" && other_outline,
+        Wrong::Outline => cpp[0] != "-" && other_outline && has_same_lines(cpp[1], rust[1]),
         Wrong::Refused => cpp[0] == "-",
         Wrong::IdleStep => cpp[0].contains('!') && !other_outline,
+        Wrong::Place => {
+            let (cpp_note, rust_note) = (cpp[1], rust[1]);
+            cpp[0] == rust[0]
+                && !other_outline
+                && unindented(cpp_note) == unindented(rust_note)
+                && misread_items(rust_note) < misread_items(cpp_note)
+        }
     };
     as_listed && rust[0] != "-" && !rust[0].contains('!') && cpp[2..] == rust[2..]
 }
@@ -259,5 +288,37 @@ fn the_cpp_helpers_answer_the_same() {
         for n in *at {
             assert!(wrong.contains(n), "#{n} no longer differs ({why})");
         }
+    }
+}
+
+/// A listed difference is only that one: a note that lost or changed more is a fault.
+#[test]
+fn a_listed_difference_hides_no_other() {
+    let outlines = [(1, "another outline"), (2, LEFT_OPEN)].map(|(script, why)| {
+        let at: &[(usize, usize)] = if script == 1 { &[(1, 0)] } else { &[(2, 0)] };
+        WrongAnswers { why, at }
+    });
+    let places = [WrongAnswers {
+        why: "a place",
+        at: &[(3, 0)],
+    }];
+    let (cpp, open) = (
+        "- TODO żółw\n\t\t- Ryba\n\n1. Pies\n",
+        "- ```\n\t- Ryba\n- Kot\n",
+    );
+    for (script, cpp, rust, expected) in [
+        (1, cpp, "- TODO żółw\n- Ryba\n\n2. Pies\n", true),
+        (1, cpp, "", false),
+        (1, cpp, "- TODO\n- Ryba\n\n1. Pies\n", false),
+        (2, open, "- ```\n  ```\n\t- Ryba\n- Kot\n", true),
+        (2, open, "- ```\n\t- Ryba\n  ```\n- Kot\n", false),
+        (2, open, "```\n- ```\n\t- Ryba\n- Kot\n", false),
+        (3, cpp, "- TODO żółw\n\t- Ryba\n\n1. Pies\n", true),
+        (3, cpp, "7. TODO żółw\n\t- Ryba\n\n1. Pies\n", false),
+        (3, cpp, "- TODO żółw\n\t- Ryba\n1. Pies\n", false),
+        (3, cpp, "- TODO żółw\n\t- Ryba\n\n1. Pies", false),
+    ] {
+        let listed = is_listed(&outlines, &places, (script, 0), cpp, rust);
+        assert_eq!(listed, expected, "{script}: {rust:?}");
     }
 }

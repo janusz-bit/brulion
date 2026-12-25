@@ -612,10 +612,14 @@ Ported before the bridge (2026-12-04/05), the C++ still the source of truth: `ru
   `FakeEditorHost` (`tests/oracle/*.cpp`, answers committed): 2500 edit scripts (44 022 steps:
   every step's page and file bytes, caret, selection, model events and every row's roles), 2000
   selection and clipboard scripts, 3000 Vim key scripts (the page and source mode), 4100 blocktext
-  and 9600 helper inputs — no difference but those the tests list. In 19 edit, 5 selection and 2 Vim
-  scripts (`WRONG_OUTLINES`) and 64 block moves (`WRONG_MOVES`) the C++ gave a note that reads back
-  as another outline than the one shown, refused a move that is possible or planned a step that
-  does nothing: tabs and spaces mixed, or lists indented unalike on the two sides of a heading. In
+  and 9600 helper inputs — no difference but those the tests list. In 20 edit, 5 selection and 2
+  Vim scripts (`WRONG_OUTLINES`) and 64 block moves (`WRONG_MOVES`) the C++ gave a note that reads
+  back as another outline than the one shown, refused a move that is possible or planned a step
+  that does nothing: tabs and spaces mixed, lists indented unalike on the two sides of a heading,
+  or an item's code left open that took in the items after it. In 13 edit, 7 selection and 4 Vim
+  scripts (`WRONG_PLACES`) and 27 more moves only the outline still showed the note as it was: a
+  first child stood before its parent's text, or so far behind it that it is code to other Markdown
+  readers, or an item's lines without indentation became the text of the item it was put under. In
   12 Vim scripts `O` `Esc` left its unused indentation behind. (The recorded scripts predate the
   C++'s `hiddenCount` role of a collapsed block: the two script oracles leave its name out of the
   events' roles until they are written again by a build of the C++.)
