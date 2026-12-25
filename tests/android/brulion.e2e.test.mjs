@@ -1737,11 +1737,18 @@ e2e('Settings shows live Android battery optimisation status and refreshes on fo
 });
 
 e2e('a scan of large photos is saved straightened, in its look and in order', async (t) => {
+  // (Whatever happens, the next test does not find the scanner open.)
+  t.after(() => app.forceStop().catch(() => {}));
   await app.launch();
   await app.waitForSelector(tid('journal-day-today'), { timeoutMs: 60_000 });
   await navigateMobileDestination(app, { id: 'attachments', reach: 'drawer', testid: 'attachments-view' }, { adb });
   await app.tap(tid('attachments-scan-camera-btn'));
   await app.waitForSelector(tid('scan-dropzone'));
+
+  // The title first: while the keyboard comes up, or goes, the buttons move from under a tap.
+  await app.tap(tid('scan-title-input'));
+  await app.insertText('Umowa żółć');
+  await app.evaluate(() => document.activeElement.blur());
 
   // Two photos of 12 megapixels of a yellow sheet lying askew on a dark desk, a red mark at its top
   // left; the second one taken upside down. (The system's picker is not the app's: its answer, the
@@ -1782,13 +1789,18 @@ e2e('a scan of large photos is saved straightened, in its look and in order', as
       message: `the corners of page ${page + 1} to be found`,
     });
     await app.tap(tid('scan-look-bw'));
+    await app.waitFor((look) => document.querySelector(look)?.getAttribute('aria-selected') === 'true', {
+      args: [tid('scan-look-bw')],
+      message: `page ${page + 1} to be black and white`,
+    });
   }
   await app.screenshot('scan-pages');
-  await app.tap(tid('scan-title-input'));
-  await app.insertText('Umowa żółć');
   const started = Date.now();
   await app.tap(tid('scan-save-btn'));
-  await app.waitForGone(tid('scan-view'), { timeoutMs: 120_000, message: 'the scan to be saved' });
+  await app.waitForGone(tid('scan-view'), { timeoutMs: 120_000, message: 'the scan to be saved' }).catch(async (err) => {
+    const said = await app.evaluate((view) => document.querySelector(view)?.innerText, tid('scan-view'));
+    throw new Error(`${err.message}; the scanner says ${JSON.stringify(said)}`, { cause: err });
+  });
   t.diagnostic(`two pages of 12 megapixels were saved in ${Date.now() - started} ms`);
 
   const file = `${(await app.rpc('vault.status')).path}/assets/Umowa żółć.pdf`;
@@ -1813,7 +1825,6 @@ e2e('a scan of large photos is saved straightened, in its look and in order', as
   } finally {
     await files.run(`rm ${shellQuote(file)}`).catch(() => {});
     await files.cleanup();
-    await app.forceStop().catch(() => {});
   }
 });
 
