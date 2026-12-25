@@ -45,8 +45,8 @@ import {
   sketchDraftId,
   targetAfterSave,
   type DrawingBaselineSnapshot,
-  type DrawingDraft,
 } from '@/shell/sessionDrafts';
+import { keepGestureInDraft, type BoardWork } from '@/shell/gestureDraft';
 import { useAppStore } from '@/store/appStore';
 import { resolveTokenColorForSvg } from '@/styles/theme';
 import {
@@ -228,7 +228,7 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
       { elements, textDraft: '', paper, paperSpacing, backdrop, darkBacking: dark },
       baseline,
     );
-  const workRef = useRef<Omit<DrawingDraft, 'changedAtMs'> | null>(null);
+  const workRef = useRef<BoardWork | null>(null);
   // Before paint, so a quit right after a stroke sees it.
   useLayoutEffect(() => {
     const work = {
@@ -286,17 +286,8 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
       const drawn = draftNow.current;
       const move = moveRef.current;
       if (!gesturePointer.drop() || !work) return;
-      const { history: steps, historyIndex: index } = work;
-      let next: DrawingElementDto[][];
-      if (move?.hasMoved) {
-        next = stepsAfter(move, steps, index);
-      } else if (drawn && !isPressAlone(drawn, LEAST_SHAPE)) {
-        const step = [...(steps[index] ?? NO_ELEMENTS), finishedStroke(drawn)];
-        next = [...steps.slice(0, index + 1), step].slice(-100);
-      } else {
-        return;
-      }
-      putDrawingDraft({ ...work, history: next, historyIndex: next.length - 1 });
+      const isDrawn = drawn && !isPressAlone(drawn, LEAST_SHAPE);
+      keepGestureInDraft(work, isDrawn ? finishedStroke(drawn) : null, move);
     },
     [draftNow, gesturePointer],
   );

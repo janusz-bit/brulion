@@ -20,12 +20,12 @@ export class GesturePointer {
   /**
    * `pointer` begins a gesture. Answers false, and changes nothing, while another one is at it. A pen
    * takes the place of a touch, the palm that was down before it: `abandon` undoes what that one did.
+   * (So does a pointer whose end was not heard: it is down again.)
    */
   begin({ pointerId, pointerType }: Pointer, abandon: () => void): boolean {
-    if (this.isOther({ pointerId })) {
-      if (pointerType !== 'pen' || this.current?.pointerType !== 'touch') return false;
-      abandon();
-    }
+    const isPenAfterPalm = pointerType === 'pen' && this.current?.pointerType === 'touch';
+    if (this.isOther({ pointerId }) && !isPenAfterPalm) return false;
+    if (this.isOn) abandon();
     this.current = { pointerId, pointerType };
     return true;
   }
@@ -52,7 +52,8 @@ export type GestureEnd = 'lifted' | 'lost';
 /**
  * The gesture of a canvas, which `finish` ends as it stands. It ends with its own pointer, and when
  * that one is lost without a word: the window loses the focus, or the app is locked. (A pointer that
- * comes back is another one, and would be kept out for good.)
+ * comes back is another one, and would be kept out for good.) One that the canvas could not capture,
+ * as that of the remote control, is lifted wherever that is in the window.
  */
 export function useGesture(
   pointer: GesturePointer,
@@ -82,7 +83,13 @@ export function useGesture(
   useEffect(() => {
     if (isLocked) ends.end();
     window.addEventListener('blur', ends.end);
-    return () => window.removeEventListener('blur', ends.end);
+    window.addEventListener('pointerup', ends.lifted);
+    window.addEventListener('pointercancel', ends.lost);
+    return () => {
+      window.removeEventListener('blur', ends.end);
+      window.removeEventListener('pointerup', ends.lifted);
+      window.removeEventListener('pointercancel', ends.lost);
+    };
   }, [ends, isLocked]);
 
   return ends;

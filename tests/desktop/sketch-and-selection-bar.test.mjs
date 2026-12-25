@@ -179,8 +179,8 @@ const BOARDS = {
 
 /**
  * How much of the canvas the tools lie over at its top while one selects, when they take the most
- * rows. (Four at 360 px on Windows, whose scrollbar has a width: more than half of a low canvas. A
- * drag that ends on them never ends for the canvas: a pointer made by script cannot be captured.)
+ * rows. (Four at 360 px on Windows, whose scrollbar has a width: more than half of a low canvas. The
+ * canvas hears nothing of a drag over them: a pointer made by script cannot be captured.)
  */
 async function takenByTheTools(app, canvas) {
   await app.click({ objectName: 'drawing-tool-select' });

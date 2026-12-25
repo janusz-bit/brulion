@@ -35,7 +35,7 @@ import {
   type DrawingSceneDto,
 } from '@/rpc';
 import { diagLogEvent } from '@/rpc/nativeBridge';
-import { moveDrawingBoard, noteIsSecret, useAppStore } from '@/store/appStore';
+import { moveDrawingBoard, noteIsSecret, secretIsOpen, useAppStore } from '@/store/appStore';
 import { resolveTokenColorForSvg } from '@/styles/theme';
 import { findVaultAttachment, joinVaultPath, resolveNoteAssetUrl } from './assetUrls';
 import { draftSave } from './draftFlush';
@@ -76,6 +76,7 @@ import {
   type DrawingBaselineSnapshot,
   type DrawingDraft,
 } from './sessionDrafts';
+import { keepGestureInDraft, type BoardWork } from './gestureDraft';
 import { ToastSlot } from './toastSlot';
 import { DiscardConfirm, useDiscardConfirm } from './useDiscardConfirm';
 import { useViewport } from './useViewport';
@@ -706,7 +707,7 @@ export function DrawingBoardModal() {
   const stageRef = useRef<HTMLDivElement>(null);
   const darkToggledByHandRef = useRef(false);
   // What the board holds as its draft would: for the effects below.
-  const boardWorkRef = useRef<Omit<DrawingDraft, 'changedAtMs'> | null>(null);
+  const boardWorkRef = useRef<BoardWork | null>(null);
   const gesturePointer = useGesturePointer();
   const endGestureRef = useRef<(() => boolean) | null>(null);
   const boardIdRef = useRef(boardId);
@@ -748,10 +749,9 @@ export function DrawingBoardModal() {
   }, [gesturePointer]);
 
   const discardAndClose = useCallback(() => {
-    gesturePointer.drop();
     deleteDrawingDraft(boardIdRef.current);
     closeDrawingBoard();
-  }, [closeDrawingBoard, gesturePointer]);
+  }, [closeDrawingBoard]);
 
   const discard = useDiscardConfirm({
     dirty,
@@ -799,20 +799,14 @@ export function DrawingBoardModal() {
     const drawn = draftNow.current;
     const transform = transformRef.current;
     if (!gesturePointer.drop() || !work || work.draftId !== boardIdRef.current) return;
-    // A lock took the draft away with its secret: it must not come back.
-    if ((work.secret || dirtyRef.current) && !hasDrawingDraft(work.draftId)) return;
-    const { history: steps, historyIndex: index } = work;
-    let next: DrawingElementDto[][];
-    if (transform?.hasMoved) {
-      next = stepsAfter(transform, steps, index);
-    } else if (drawn && !isPressAlone(drawn, LEAST_SHAPE)) {
-      const onBoard = steps[index] ?? EMPTY_DRAWING_ELEMENTS;
-      const step = [...onBoard, finishedElement(drawn, work.width)];
-      next = [...steps.slice(0, index + 1), step].slice(-100);
-    } else {
-      return;
-    }
-    putDrawingDraft({ ...work, history: next, historyIndex: next.length - 1 });
+    // "Discard" or a lock took the draft away, or a lock the secret of a drawing that had none yet: it
+    // must not come back.
+    const state = useAppStore.getState();
+    const isLocked =
+      work.secret && !(work.insertTargetPageId && secretIsOpen(state, work.insertTargetPageId));
+    if ((isLocked || dirtyRef.current) && !hasDrawingDraft(work.draftId)) return;
+    const isDrawn = drawn && !isPressAlone(drawn, LEAST_SHAPE);
+    keepGestureInDraft(work, isDrawn ? finishedElement(drawn, work.width) : null, transform);
   }, [draftNow, gesturePointer]);
   useLayoutEffect(() => keepGesture, [keepGesture]);
 
@@ -989,17 +983,18 @@ export function DrawingBoardModal() {
       if (!shown) return;
       boardFileRef.current.reading = false;
       if (!scene) return;
-      // The file goes under what is on the board, and is shown at a place of its own.
-      endGestureRef.current?.();
+      // The file goes under what is on the board. What is moved there ends as it stands: its steps are
+      // without the file. (A stroke goes on, and is on top of it in the end.)
+      if (transformRef.current) endGestureRef.current?.();
       const { baseline: loaded, backdrop: loadedBackdrop } = sceneOnDisk(scene);
       setWidth(loaded.width);
       setHeight(loaded.height);
       setDarkBacking(scene.darkBacking);
       setPaper(loaded.paper);
       setPaperSpacing(loaded.paperSpacing);
-      // (Unless the user has zoomed or moved it by now.)
+      // (Unless the user has zoomed or moved it by now, or is at it.)
       const now = boardWorkRef.current;
-      if (now?.zoom === 1 && now.pan.x === 0 && now.pan.y === 0) {
+      if (now?.zoom === 1 && now.pan.x === 0 && now.pan.y === 0 && !gesturePointer.isOn) {
         const first = firstView(loaded);
         setZoom(first.zoom);
         setPan(first.pan);
@@ -1024,6 +1019,7 @@ export function DrawingBoardModal() {
     readDrawing,
     resetDiscard,
     keepGesture,
+    gesturePointer,
     setDraftElement,
     setMarquee,
     setLassoPoints,
@@ -1285,6 +1281,19 @@ export function DrawingBoardModal() {
     setLassoPoints(null);
   };
 
+  /**
+   * `e` begins a gesture. Answers the elements it finds on the board, which are without what a palm
+   * moved when a pen takes its place; `null` while another pointer is at it.
+   */
+  const beginGesture = (e: ReactPointerEvent): DrawingElementDto[] | null => {
+    const onBoard = transformRef.current?.snapshot ?? elements;
+    if (!gesturePointer.begin(e, abandonGesture)) return null;
+    captureGesture(e.pointerId);
+    return onBoard;
+  };
+  const selectedBoundsIn = (onBoard: DrawingElementDto[]) =>
+    combinedBounds(onBoard.filter((el) => selectedIds.includes(el.id)));
+
   const handlePointerDown = (e: ReactPointerEvent<SVGSVGElement>) => {
     discard.noteWorkFocus(stageRef.current);
     if (stylus.stylusOnly && e.pointerType === 'touch') {
@@ -1294,10 +1303,8 @@ export function DrawingBoardModal() {
     const isHand = tool === 'hand' || spaceHeld || e.button === 1;
     // The eraser takes the click on an element, which a captured pointer would take away from it.
     if (tool === 'eraser' && !isHand) return;
-    // (Without what a palm moved, when a pen takes its place.)
-    const onBoard = transformRef.current?.snapshot ?? elements;
-    if (!gesturePointer.begin(e, abandonGesture)) return;
-    captureGesture(e.pointerId);
+    const onBoard = beginGesture(e);
+    if (!onBoard) return;
 
     if (isHand) {
       setIsPanning(true);
@@ -1309,12 +1316,13 @@ export function DrawingBoardModal() {
 
     if (tool === 'select') {
       // Check if clicking inside an existing selected bounding box -> move
+      const selected = selectedBoundsIn(onBoard);
       if (
-        selectionBounds &&
-        pt.x >= selectionBounds.x &&
-        pt.x <= selectionBounds.x + selectionBounds.width &&
-        pt.y >= selectionBounds.y &&
-        pt.y <= selectionBounds.y + selectionBounds.height &&
+        selected &&
+        pt.x >= selected.x &&
+        pt.x <= selected.x + selected.width &&
+        pt.y >= selected.y &&
+        pt.y <= selected.y + selected.height &&
         !e.shiftKey
       ) {
         transformRef.current = { kind: 'move', ids: selectedIds, start: pt, snapshot: onBoard };
@@ -1714,7 +1722,7 @@ export function DrawingBoardModal() {
   };
 
   const handleClear = () => {
-    if (elements.length > 0) {
+    if (elements.length > 0 && !gesturePointer.isOn) {
       pushElements([]);
       setSelectedIds([]);
     }
@@ -1840,28 +1848,30 @@ export function DrawingBoardModal() {
 
   const startScaleHandle = (dir: HandleDir, e: ReactPointerEvent<SVGRectElement>) => {
     e.stopPropagation();
-    if (!selectionBounds || !svgRef.current || !gesturePointer.begin(e, abandonGesture)) return;
-    captureGesture(e.pointerId);
+    const onBoard = beginGesture(e);
+    const selected = onBoard && selectedBoundsIn(onBoard);
+    if (!selected) return;
     const pt = toCanvasPoint(e);
     transformRef.current = {
       kind: 'scale',
       ids: selectedIds,
       dir,
       start: pt,
-      origBox: selectionBounds,
-      snapshot: elements,
+      origBox: selected,
+      snapshot: onBoard,
     };
     setIsTransforming(true);
   };
 
   const startRotateHandle = (e: ReactPointerEvent<SVGCircleElement>) => {
     e.stopPropagation();
-    if (!selectionBounds || !svgRef.current || !gesturePointer.begin(e, abandonGesture)) return;
-    captureGesture(e.pointerId);
+    const onBoard = beginGesture(e);
+    const selected = onBoard && selectedBoundsIn(onBoard);
+    if (!selected) return;
     const pt = toCanvasPoint(e);
     const center = {
-      x: selectionBounds.x + selectionBounds.width / 2,
-      y: selectionBounds.y + selectionBounds.height / 2,
+      x: selected.x + selected.width / 2,
+      y: selected.y + selected.height / 2,
     };
     transformRef.current = {
       kind: 'rotate',
@@ -1869,7 +1879,7 @@ export function DrawingBoardModal() {
       center,
       start: pt,
       startAngle: Math.atan2(pt.y - center.y, pt.x - center.x),
-      snapshot: elements,
+      snapshot: onBoard,
     };
     setIsTransforming(true);
   };

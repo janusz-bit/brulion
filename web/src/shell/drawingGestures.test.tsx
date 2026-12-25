@@ -8,7 +8,6 @@ import { DrawingBoardModal } from './DrawingBoardModal';
 import { resetOverlayStackForTests } from './overlayStack';
 import {
   clearAllSessionDrafts,
-  deleteDrawingDraft,
   listDrawingDrafts,
   unsavedDrafts,
 } from './sessionDrafts';
@@ -74,11 +73,12 @@ function pointer(
   event: string,
   [clientX, clientY]: [number, number],
   { id = 1, type = 'mouse', button = 0 }: Pointer = {},
+  on: EventTarget = canvas(),
 ) {
   const made = new MouseEvent(event, { bubbles: true, clientX, clientY, button });
   Object.defineProperty(made, 'pointerId', { value: id });
   Object.defineProperty(made, 'pointerType', { value: type });
-  fireEvent(canvas(), made);
+  fireEvent(on as Element, made);
 }
 function drag(from: [number, number], to: [number, number], who: Pointer = {}) {
   pointer('pointerdown', from, who);
@@ -228,10 +228,12 @@ describe.each(BOARDS)('A gesture on the %s', (which) => {
     pointer('pointerdown', [110, 110]);
     pointer('pointermove', [120, 110]);
     fireEvent.click(undo());
+    fireEvent.click(screen.getByText('Clear'));
     fireEvent.keyDown(canvas(), { key: 'z', ctrlKey: true });
     pointer('pointermove', [130, 110]);
     pointer('pointerup', [130, 110]);
     expect(drawn().map((el) => el.getAttribute('x'))).toEqual(['120', '300']);
+    expect(screen.getByTestId('drawing-selection-bar')).toBeInTheDocument();
     for (const left of [2, 1, 0]) {
       fireEvent.click(undo());
       expect(drawn()).toHaveLength(left);
@@ -260,6 +262,49 @@ describe.each(BOARDS)('A gesture on the %s', (which) => {
     fireEvent.click(undo());
     tool('freedraw');
     pointer('pointerdown', [10, 10]);
+    cleanup();
+    expect(unsavedDrafts()).toHaveLength(0);
+  });
+});
+
+describe.each(BOARDS)('A pointer at the %s that the canvas could not capture', (which) => {
+  it('is lifted wherever that is', async () => {
+    await open(which);
+    tool('rect');
+    pointer('pointerdown', [100, 100]);
+    pointer('pointermove', [180, 140]);
+    pointer('pointerup', [180, 0], {}, document.body);
+    fireEvent.click(undo());
+    expect(drawn()).toHaveLength(0);
+  });
+
+  it('begins anew when nobody heard that it was lifted', async () => {
+    await open(which);
+    tool('rect');
+    drag([100, 100], [180, 140]);
+    tool('select');
+    pointer('pointerdown', [110, 110]);
+    pointer('pointermove', [150, 110]);
+    tool('rect');
+    drag([300, 300], [350, 350]);
+    const places = drawn().map((el) => [el.getAttribute('x'), el.getAttribute('width')]);
+    expect(places).toEqual([['100', '80'], ['300', '50']]);
+  });
+});
+
+describe.each(BOARDS)('A shape on the %s that is where it was', (which) => {
+  it('is nothing unsaved when the board goes away under the pointer', async () => {
+    await open(which, [rect('a', 100)]);
+    if (which === 'sketch') {
+      tool('rect');
+      drag([100, 100], [180, 140]);
+      fireEvent.click(screen.getByTestId('drawing-sketch-save-btn'));
+      await settle();
+    }
+    tool('select');
+    pointer('pointerdown', [110, 110]);
+    pointer('pointermove', [150, 110]);
+    pointer('pointermove', [110, 110]);
     cleanup();
     expect(unsavedDrafts()).toHaveLength(0);
   });
@@ -299,16 +344,64 @@ describe('A gesture on the drawing board', () => {
     expect(screen.getByTestId('drawing-discard-btn')).toBeInTheDocument();
   });
 
-  it('is not kept once its drawing is discarded, or a lock took it away', async () => {
+  it('is not kept once its drawing is discarded', async () => {
     await open('drawing board', [rect('a', 100)]);
     drag([10, 10], [60, 40]);
+    const close = () => fireEvent.click(screen.getByTestId('drawing-close-btn'));
+    close();
+    // (A finger on the canvas, beside the question.)
     pointer('pointerdown', [10, 60]);
     pointer('pointermove', [60, 90]);
-    // (As the lock of a note whose drawing it is does, before the board goes.)
-    deleteDrawingDraft(useAppStore.getState().drawingDraftId);
-    act(() => useAppStore.setState({ drawingBoardOpen: false }));
+    fireEvent.click(screen.getByTestId('drawing-discard-btn'));
+    await settle();
+    expect(useAppStore.getState().drawingBoardOpen).toBe(false);
     expect(unsavedDrafts()).toHaveLength(0);
   });
+
+  it('of the pen at a handle begins without what the palm moved', async () => {
+    await open('drawing board', [rect('a', 100)]);
+    tool('select');
+    drag([110, 110], [110, 110]);
+    pointer('pointerdown', [110, 110], PALM);
+    pointer('pointermove', [160, 110], PALM);
+    pointer('pointerdown', [234, 144], PEN, screen.getByTestId('drawing-handle-se'));
+    pointer('pointermove', [244, 154], PEN);
+    pointer('pointerup', [244, 154], PEN);
+    expect(drawn()[0]).toHaveAttribute('x', '100');
+    expect(drawn()[0]).toHaveAttribute('width', '90');
+    fireEvent.click(undo());
+    expect(drawn()[0]).toHaveAttribute('width', '80');
+    expect(undo()).toBeDisabled();
+    // Nor is the selection any more where the palm had it.
+    drag([110, 110], [110, 110]);
+    pointer('pointerdown', [110, 110], PALM);
+    pointer('pointermove', [410, 110], PALM);
+    drag([450, 110], [460, 110], PEN);
+    expect(drawn()[0]).toHaveAttribute('x', '100');
+  });
+
+  it.each([
+    ['right after the press', []],
+    ['in the middle of it', [[60, 40]]],
+  ] as Array<[string, Array<[number, number]>]>)(
+    'goes on when the file it waited for is there %s',
+    async (_when, before) => {
+      let answer = () => {};
+      reading = new Promise((resolve) => {
+        answer = resolve;
+      });
+      await open('drawing board', [rect('a', -500)]);
+      pointer('pointerdown', [10, 10]);
+      for (const at of before) pointer('pointermove', at);
+      answer();
+      await settle();
+      pointer('pointermove', [90, 90]);
+      pointer('pointerup', [90, 90]);
+      expect(drawn()).toHaveLength(2);
+      const way = [[10, 10], ...before, [90, 90]].map(([x, y]) => `${x}.0 ${y}.0`);
+      expect(drawn()[1]).toHaveAttribute('d', `M ${way.join(' L ')}`);
+    },
+  );
 
   it('that moves a shape is a step in the draft when another drawing is opened', async () => {
     await open('drawing board', [rect('a', 100)]);
