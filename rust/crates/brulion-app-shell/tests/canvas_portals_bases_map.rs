@@ -5,7 +5,8 @@
 use std::sync::Arc;
 
 use brulion_app_shell::protocol::{
-    BasesEvaluateResult, CanvasDocument, CanvasPortalStatus, CanvasSaveParams, PageRichBlocksResult,
+    BasesEvaluateResult, CanvasDocument, CanvasPortalStatus, CanvasSaveParams, CanvasSaveResult,
+    PageRichBlocksResult,
 };
 use brulion_app_shell::{AppShell, PlatformKind, ShellConfig, UiLanguage};
 use brulion_host::Clock;
@@ -158,11 +159,17 @@ fn canvas_read_resolves_portal_preview_interdimensional_edges_and_guards() {
         .find(|n| n.id == "p-ok")
         .unwrap()
         .x = 120.0;
-    let saved: CanvasDocument = serde_json::from_value(
+    let CanvasSaveResult { canvas: saved, .. } = serde_json::from_value(
         shell
             .handle_rpc(
                 "canvas.save",
-                serde_json::to_value(CanvasSaveParams { canvas: moved_doc }).unwrap(),
+                serde_json::to_value(CanvasSaveParams {
+                    canvas: moved_doc,
+                    base: None,
+                    from_view: false,
+                    vault_path: None,
+                })
+                .unwrap(),
             )
             .expect("canvas.save"),
     )
@@ -319,7 +326,13 @@ fn canvas_alternate_portal_schema_and_inline_base_map_block_work() {
     shell
         .handle_rpc(
             "canvas.save",
-            serde_json::to_value(CanvasSaveParams { canvas: moved }).unwrap(),
+            serde_json::to_value(CanvasSaveParams {
+                canvas: moved,
+                base: None,
+                from_view: false,
+                vault_path: None,
+            })
+            .unwrap(),
         )
         .expect("canvas.save Alt");
     let disk = String::from_utf8(fs.file("/vault/Alt.canvas").unwrap()).unwrap();

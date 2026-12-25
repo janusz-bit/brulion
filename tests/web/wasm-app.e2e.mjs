@@ -1756,6 +1756,53 @@ test('a click on a [[wiki-link]] to a page that does not exist opens a new empty
   errors.assertClean();
 });
 
+test('a board saves itself: a card is there again after the journal, a card written into the file is merged in, and both survive a reload', async ({
+  page,
+}, testInfo) => {
+  const isMobile = testInfo.project.name === 'mobile';
+  const errors = attachErrorCollectors(page);
+  const canvasDest = CORE_DESTINATIONS.find((d) => d.id === 'canvas');
+  const journalDest = CORE_DESTINATIONS.find((d) => d.id === 'journal');
+  const card = (id, text, x) => ({ id, kind: 'text', x, y: 20, width: 220, height: 100, text });
+
+  await page.goto(`${baseUrl}/`, { waitUntil: 'domcontentloaded' });
+  await waitForWasmAppBoot(page);
+  const canvas = { id: 'Ogród.canvas', title: 'Ogród', nodes: [card('zolw', 'Żółw', 20)], edges: [] };
+  await wasmRpc(page, 'canvas.save', { canvas });
+  await navigateViaChrome(page, isMobile, canvasDest);
+  const board = page.getByTestId('canvas-board');
+  await expect(board).toContainText('Żółw');
+
+  await page.getByRole('button', { name: 'Dodaj kartę' }).click();
+  await expect(board).toContainText('Nowa karta');
+  await navigateViaChrome(page, isMobile, journalDest);
+  await navigateViaChrome(page, isMobile, canvasDest);
+  await expect(board).toContainText('Nowa karta');
+
+  // Somebody else writes the file (made from the board without the new card) while it is open.
+  const other = { ...canvas, nodes: [...canvas.nodes, card('telefon', 'Z telefonu: ćma', 300)] };
+  await wasmRpc(page, 'canvas.save', { canvas: other, base: canvas });
+  await page.getByRole('button', { name: 'Dodaj kartę' }).click();
+  await expect(board).toContainText('Z telefonu: ćma');
+  const saved = async () => {
+    const { nodes } = await wasmRpc(page, 'canvas.read', { canvasId: canvas.id });
+    return nodes.map((n) => n.text).sort();
+  };
+  const expected = ['Nowa karta', 'Nowa karta', 'Z telefonu: ćma', 'Żółw'];
+  await expect.poll(saved).toEqual(expected);
+  const isStored = async () => {
+    const file = Buffer.from(await vaultFileBytes(page, canvas.id)).toString('utf8');
+    const stored = await persistedSnapshotFile(page, canvas.id);
+    return stored !== null && stored.includes(JSON.stringify(file).slice(1, -1));
+  };
+  await expect.poll(isStored).toBe(true);
+
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await waitForWasmAppBoot(page);
+  expect(await saved()).toEqual(expected);
+  errors.assertClean();
+});
+
 test('the first press on a cell of a table opens it: what comes up above the table does not move it away before the click', async ({
   page,
 }, testInfo) => {
