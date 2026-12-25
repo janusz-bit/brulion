@@ -523,10 +523,11 @@ cannot be written, the disk is full, the note was locked meanwhile) leaves the t
 
 **Work that is in no file yet.** A drawing before "Save drawing", the sketch of the Canvas view before
 "Save to vault" (each notebook has one, `sketchDraftId`), a comment or an answer before it is sent, a
-table before it is inserted and a note being written on a PDF are drafts in the memory of their
-window (`web/src/shell/sessionDrafts.ts`), one map of each kind over all notebooks. They wait there
-when their view goes away, and nothing of them is written to the disk, where a draft of an encrypted
-note would be in plain text. Whoever ends that memory asks first (`unsavedDrafts`):
+table before it is inserted, a note being written on a PDF, a message to an agent and a new task are
+drafts in the memory of their window (`web/src/shell/sessionDrafts.ts`), one map of each kind over all
+notebooks. They wait there when their view goes away, and nothing of them is written to the disk,
+where a draft of an encrypted note would be in plain text. Whoever ends that memory asks first
+(`unsavedDrafts`):
 
 * **Quitting and closing a note's window** ask about every draft with something in it, on the screen or
   not, in the same question as the texts that could not be saved: one question names all of it, and
@@ -542,13 +543,38 @@ note would be in plain text. Whoever ends that memory asks first (`unsavedDrafts
 * **Only the user's own answer** leaves once drafts were asked about. A draft that is gone from the
   question was saved, or a lock took it, and nothing tells the two apart: when none is left the
   question closes, and the app, the window or the notebook stays.
+* **A message to an agent** belongs to its thread, or to the start of a new one, and a thread of
+  another computer is not the one of this computer at the same path: each field shows its own text,
+  also after its view, its thread or its notebook was left (`usePromptDraft`,
+  `web/src/shell/useTypedDrafts.ts`), and so do the start field of another computer and the command
+  line of its terminal. A start field is one per project (the list's project filter; on another
+  computer, the project it was opened for). Pictures attached to a message stay with it (one still
+  being read when the thread is left is not attached), and "@" paths are part of the text. A new
+  thread takes what stands in the start field of its project, and in that of all projects where no
+  filter is on, together with what was typed while it was being made; one that comes from elsewhere
+  meanwhile, or is started for another project, takes none of it (`takeStartFieldAlong`). A thread
+  deleted in this window takes its text along; one deleted elsewhere (another device, the command
+  line) leaves what stood in its field in memory, where the question still names it. The question
+  names a thread by its title and a device by its name.
+* **A message on its way** (sent, not answered) is not gone: what waits for the agent is kept
+  beside the drafts (`OutgoingLine`), so a view opened again knows of it and starts no second thread,
+  and a quit waits for the answer as for a save on its way (`holdQuitFor`) and names what takes
+  longer. A refused send puts the text back into its own field, under the title the thread has by
+  then, never into that of a thread deleted meanwhile; what is sent after the refusal goes as any
+  message. Nothing more is sent to a thread once it is deleted here, or its notebook removed: it
+  would be made anew. Once the agent has the message it is no draft, also while the answer is still
+  coming (`sendAgentMessage`'s `onThread`).
+* **A new task** (the Tasks view's quick add field) keeps its text, with its day and reminder, until
+  it is added; it is added once, however often Enter is pressed. With nothing typed, a day or a
+  reminder chosen goes with the view.
 * **Opening another notebook** in the main window keeps the drafts, which are there when their notebook
   is open again. Only the drafts of encrypted notes go, with the keys, so it asks about those. A note's
   own window drops none and asks nothing then: it stays ("Each window has its notebook").
 * **Deleting a note** takes its comments and its table with it once it is deleted. A drawing for it stays,
   as a new drawing for no note (`forgetPageDrafts`).
 * **Behind a lock** nothing is named. The app's lock drops the drafts of encrypted notes, as ever, and
-  its lock screen holds the quit for the others. A draft hidden because its note's time was over still
+  its lock screen holds the quit for the others. The fields of messages and of the new task are empty
+  while the app is locked and have their text again after the unlock. A draft hidden because its note's time was over still
   counts, as "a locked note".
 * **Without a question:** a browser's tab asks with the browser's own (`beforeunload`). Android ends an
   app in the background without a word, and the drafts are lost with it. Deleting a notebook, or taking
