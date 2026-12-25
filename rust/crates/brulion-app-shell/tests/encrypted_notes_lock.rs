@@ -294,6 +294,22 @@ fn what_was_typed_before_is_saved_after_the_lock_for_a_few_seconds() {
     assert_eq!(app.page().content, whole);
 }
 
+/// The changes hold text too: they are told of an open note, and not once it is locked.
+#[test]
+fn an_answer_names_the_changes_of_an_open_note_and_none_of_a_locked_one() {
+    let mut app = App::with_open_note();
+    let block = app.first_block();
+    let answer = app.save_block(&block, "Żółw").unwrap();
+    let changes = json!([{ "blockId": block, "from": SECRET, "to": "Żółw" }]);
+    assert_eq!(answer["changes"], changes);
+
+    app.clock.advance(5 * MINUTE);
+    app.tick(None);
+    let answer = app.save_block(&block, "Dopisane").unwrap();
+    assert_eq!(answer["locked"], true);
+    assert_eq!(answer.get("changes"), None);
+}
+
 /// A window shows an empty page once the note is locked. A text for the whole note made of that one
 /// (a dictation, a template) would replace all the note holds.
 #[test]

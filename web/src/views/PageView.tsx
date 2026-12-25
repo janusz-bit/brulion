@@ -100,7 +100,6 @@ import {
 import { tellSourceMerged, tellSourceNotSaved } from '@/shell/sourceToasts';
 import { useComposition } from '@/shell/useComposition';
 import { focusIfAllowed } from '@/shell/focusGuard';
-import { foldText } from '@/shell/fuzzy';
 import { InlineMarkdown } from '@/shell/InlineMarkdown';
 import {
   VAULT_IMAGE_ACCEPT,
@@ -167,6 +166,7 @@ import {
 import { SlidesModal } from '@/shell/SlidesModal';
 import { useEncryptedTextOnScreen } from '@/shell/encryptedTextOnScreen';
 import { useSayNotSaved, useTypedField, type Typed } from '@/shell/typedField';
+import { withoutTitleHeading } from '@/shell/titleHeading';
 import { countFullDocumentWords } from '@/shell/StatusBar';
 import { TableEditorModal } from '@/shell/TableEditorModal';
 import { getTableDraft } from '@/shell/sessionDrafts';
@@ -282,17 +282,7 @@ function resolveCoverBackground(coverValue: string | undefined): string | null {
 }
 
 type PageEditorView = 'outline' | 'source' | 'reading';
-/**
- * The blocks under the page's title field: a leading `# Heading` that only repeats the title is
- * not shown twice (the title field above already is that heading, as in the pre-Rust app). The
- * heading stays in the file; the first shown block cannot merge into it (it has no previous one).
- */
-export function withoutTitleHeading<T extends { text: string }>(blocks: T[], title: string): T[] {
-  const first = blocks[0];
-  const match = first ? /^#\s+(.+?)\s*#*\s*$/.exec(first.text) : null;
-  if (!match || blocks.length < 2) return blocks;
-  return foldText(match[1]!) === foldText(title.trim()) ? blocks.slice(1) : blocks;
-}
+export { withoutTitleHeading };
 
 /** The mode switch: the two note modes (stored in the note) and the two views. */
 type PageModeChoice = 'document' | 'outline' | 'source' | 'reading';

@@ -27,6 +27,7 @@ import type {
   DiffLineDto,
   DrawingSceneDto,
   DrawingSummaryDto,
+  BlockChange,
   BlockPaste,
   EditorBlock,
   ExtensionSummary,
@@ -419,6 +420,18 @@ function extractInlineLinks(text: string): string[] {
   return Array.from(text.matchAll(/\[\[([^\]|]+)(?:\|[^\]]+)?\]\]/g), (m) => (m[1] ?? '').trim()).filter(
     Boolean,
   );
+}
+
+/** What a command did to the blocks: made, taken away, or with another text. */
+export function blockChanges(before: EditorBlock[], after: EditorBlock[]): BlockChange[] {
+  const was = new Map(before.map((b) => [b.id, b.text]));
+  const is = new Set(after.map((b) => b.id));
+  return [
+    ...after
+      .filter((b) => was.get(b.id) !== b.text)
+      .map((b) => ({ blockId: b.id, ...(was.has(b.id) ? { from: was.get(b.id)! } : {}), to: b.text })),
+    ...before.filter((b) => !is.has(b.id)).map((b) => ({ blockId: b.id, from: b.text })),
+  ];
 }
 
 function recomputeBlockMeta(blocks: EditorBlock[], preserveSeeded = false): EditorBlock[] {
@@ -5724,12 +5737,24 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
                 const clamped = Math.max(0, Math.min(current.text.length, cmd.offset));
                 const before = current.text.slice(0, clamped);
                 const after = current.text.slice(clamped);
-                blocks[idx] = { ...current, text: before };
-                const insertAt = current.collapsed ? findSubtreeEnd(blocks, idx) + 1 : idx + 1;
-                blocks.splice(insertAt, 0, {
+                // (Mock only: code is what follows an odd number of fence lines.)
+                const isLone = !current.text.includes('\n');
+                const isOpen = (before.match(/^```/gm) ?? []).length % 2 === 1;
+                if (isOpen && (!isLone || after.trim() === '')) {
+                  const text = isLone ? `${before}\n\n\`\`\`` : `${before}\n${after}`;
+                  blocks[idx] = { ...current, text };
+                  pasteFocus = { blockId: current.id, offset: clamped + 1 };
+                  mutated = true;
+                  break;
+                }
+                // (As the shell: at the start of a text the new block is an empty one above it.)
+                const isAtStart = clamped === 0 && after !== '';
+                if (!isAtStart) blocks[idx] = { ...current, text: before };
+                const below = current.collapsed ? findSubtreeEnd(blocks, idx) + 1 : idx + 1;
+                blocks.splice(isAtStart ? idx : below, 0, {
                   id: nextId('blk'),
                   indent: current.indent,
-                  text: after,
+                  text: isAtStart ? '' : after,
                   isTask: Boolean(current.isTask),
                   done: false,
                 });
@@ -6101,6 +6126,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           source: content,
           ...(draftKeptAs ? { draftKeptAs } : {}),
           ...(pasteFocus ? { focus: pasteFocus } : {}),
+          changes: blockChanges(page.blocks, blocks),
         });
       }
 
