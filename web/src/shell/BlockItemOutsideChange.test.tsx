@@ -254,6 +254,9 @@ describe('a composition while the block is being split', () => {
       holdKey: vi.fn(() => true),
       holdChange: vi.fn(() => false),
       holdText: vi.fn(),
+      copy: vi.fn(),
+      noteCopyKey: vi.fn(),
+      isPasteOutdated: () => false,
       placeCaret: vi.fn(),
       setComposing: vi.fn(),
       leave: () => {

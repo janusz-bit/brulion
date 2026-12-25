@@ -963,6 +963,66 @@ it('a letter without a key comes after the Backspace that took the selection awa
   expect(await shell.note()).toEqual(['ala', 'kotż', 'psy']);
 });
 
+describe('a cut while keys wait', () => {
+  it.each([
+    ['two steps', ['Tab', 'Shift+Tab'], ['ala', 'kota', 'psy'], 'kota'],
+    ['an Enter', ['Enter', 'r', 'a', 'z'], ['ala', 'kota', 'raz', 'psy'], 'raz'],
+  ])('takes what Ctrl+A selects then, so that a paste puts it back (%s)', async (_name, keys, note, text) => {
+    const { shell } = await openOutliner(['ala', 'kota', 'psy']);
+    const field = openBlock(1);
+    for (const key of keys) press(key.replace('Shift+', ''), { shiftKey: key.startsWith('Shift') });
+    const isBrowsers = fireEvent.keyDown(field, { key: 'a', ctrlKey: true });
+    if (isBrowsers) field.setSelectionRange(0, field.value.length);
+    fireEvent.select(field);
+    let clipboard = 'schowek';
+    const setData = (_kind: string, data: string) => void (clipboard = data);
+    fireEvent.cut(field, { clipboardData: { setData } });
+    expect(clipboard).toBe(text);
+    const { value, selectionStart: start, selectionEnd: end } = field;
+    const to = value.slice(0, start) + clipboard + value.slice(end);
+    const caret = start + clipboard.length;
+    fireEvent.change(field, { target: { value: to, selectionStart: caret, selectionEnd: caret } });
+    await leave(shell);
+    expect(await shell.note()).toEqual(note);
+  });
+});
+
+it.each([
+  ['a join', 'Backspace', false, ['alakota', 'psy']],
+  ['an undo', 'z', true, ['ala', 'kota', 'psy']],
+])('a paste right after a cut that is not known yet puts no older text in its place (%s)', async (_name, key, ctrlKey, note) => {
+  const { shell } = await openOutliner(['ala', 'kota', 'psy']);
+  const field = openBlock(1, 0);
+  if (ctrlKey) type('!');
+  if (ctrlKey) await act(async () => void flushActiveEdits());
+  press(key, { ctrlKey });
+  fireEvent.keyDown(field, { key: 'a', ctrlKey: true });
+  const as = { getData: () => 'schowek', setData: () => {}, types: ['text/plain'], items: [], files: [] };
+  fireEvent.cut(field, { clipboardData: as });
+  // (`false`: the browser pastes nothing.)
+  expect(fireEvent.paste(field, { clipboardData: as })).toBe(false);
+  await leave(shell);
+  expect(await shell.note()).toEqual(note);
+});
+
+it.each(['cut', 'none'])('a paste after a cut in the row for a new block puts no older text there (event: %s)', async (sent) => {
+  const { shell } = await openOutliner(['ala']);
+  fireEvent.click(document.querySelector('[data-testid="outliner-append-trigger"]')!);
+  type('dwa');
+  press('Enter');
+  type('trzy');
+  press('Tab');
+  const field = activeField()!;
+  fireEvent.keyDown(field, { key: 'a', ctrlKey: true });
+  fireEvent.keyDown(field, { key: 'x', ctrlKey: true });
+  const as = { getData: () => 'schowek', setData: () => {}, types: ['text/plain'], items: [], files: [] };
+  // (A browser may tell of no cut in a field with nothing selected.)
+  if (sent === 'cut') fireEvent.cut(field, { clipboardData: as });
+  expect(fireEvent.paste(field, { clipboardData: as })).toBe(false);
+  await leave(shell);
+  expect(await shell.note()).toEqual(['ala', 'dwa', '  trzy']);
+});
+
 describe('a click back into the block an arrow key leaves', () => {
   it.each([
     ['ArrowDown', 1, ''],

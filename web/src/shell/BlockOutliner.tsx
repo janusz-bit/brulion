@@ -4366,6 +4366,7 @@ export function BlockOutliner({
   };
 
   const handleAppendKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    steps.noteCopyKey(APPEND_BLOCK_INPUT, event);
     // The row's paste is on its way: no key acts on the text the answer takes away.
     if (appendPastingRef.current !== null) {
       event.preventDefault();
@@ -5331,7 +5332,7 @@ export function BlockOutliner({
   };
 
   const handleAppendPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
-    if (appendPastingRef.current !== null) {
+    if (appendPastingRef.current !== null || steps.isPasteOutdated(APPEND_BLOCK_INPUT)) {
       event.preventDefault();
       return;
     }
@@ -5807,6 +5808,8 @@ export function BlockOutliner({
                         setAppendCaret(e.target.selectionStart ?? e.target.value.length);
                       }}
                       onPaste={handleAppendPaste}
+                      onCopy={(e) => steps.copy(APPEND_BLOCK_INPUT, e)}
+                      onCut={(e) => steps.copy(APPEND_BLOCK_INPUT, e)}
                       onCompositionStart={() => {
                         if (!steps.isHolding(APPEND_BLOCK_INPUT)) return;
                         appendComposedInRef.current = appendDraft;

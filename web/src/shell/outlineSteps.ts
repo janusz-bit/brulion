@@ -204,6 +204,16 @@ export interface StepHost {
 
 type TextFieldLike = Pick<HTMLTextAreaElement, 'value' | 'selectionStart' | 'selectionEnd'>;
 
+/** What of a `copy` or `cut` event is used. */
+interface CopyEventLike {
+  type: string;
+  currentTarget: TextFieldLike;
+  clipboardData: Pick<DataTransfer, 'setData'>;
+  preventDefault: () => void;
+}
+
+type CopyKeyLike = Pick<SplitKeyLike, 'key' | 'ctrlKey' | 'metaKey'> & { currentTarget: TextFieldLike };
+
 /** What `BlockItem` asks. */
 export interface BlockStepKeys {
   /** The keys wait: the field takes none, and shows the text the step began with. */
@@ -224,6 +234,15 @@ export interface BlockStepKeys {
   holdChange: (blockId: string, from: string, to: string, put?: string) => boolean;
   /** Keeps a text that is typed at the caret. */
   holdText: (blockId: string, text: string) => void;
+  /**
+   * A copy or a cut in the field: while the keys wait that shows neither the text nor the selection
+   * they make, so what they will select is taken; a cut waits as one of them.
+   */
+  copy: (blockId: string, event: CopyEventLike) => void;
+  /** Every key pressed in the field, before anything is done for it: one may be of a copy or a cut. */
+  noteCopyKey: (blockId: string, event: CopyKeyLike) => void;
+  /** The clipboard has not got yet what was copied or cut last: a paste would bring an older text. */
+  isPasteOutdated: (blockId: string) => boolean;
   /** The caret was put elsewhere in the field with a click while the keys wait: it is one of them. */
   placeCaret: (blockId: string) => void;
   setComposing: (blockId: string, composing: boolean) => void;
@@ -278,6 +297,20 @@ const staysInText = (held: HeldKey) =>
 
 /** Nothing was typed while the keys wait: no key, and no word of the text corrected. */
 const isUntouched = ({ keys, frozen }: StepRun) => keys.length === 0 && frozen?.text === frozen?.base;
+
+/** The text and the caret after the keys that wait, where that is known without the shell. */
+function spotAfter({ kind, frozen, keys }: StepRun): TextSpot | null {
+  if (!frozen || (!TYPED_ON.has(kind) && kind !== 'split' && kind !== 'back') || kind === 'join') return null;
+  const cut = ({ text, end }: TextSpot): TextSpot => ({ text: text.slice(end), start: 0, end: 0 });
+  let spot: TextSpot = kind === 'split' ? cut(frozen) : frozen;
+  for (const held of keys) {
+    const asked = stepOf(held, spot);
+    if (asked === 'split') spot = cut(spot);
+    else if (asked === null) spot = held.op ? applyTextOp(spot, held.op) : spot;
+    else if (asked === 'end' || !TYPED_ON.has(asked) || TAKES_TEXT.has(asked)) return null;
+  }
+  return spot;
+}
 
 const EDITOR_KEYS = new Set(['Enter', 'Tab', 'Escape', 'ArrowUp', 'ArrowDown']);
 const EDITOR_SHORTCUTS = new Set(['z', 'y', '.', 'enter']);
@@ -404,6 +437,8 @@ export class OutlineSteps implements BlockStepKeys {
    * a key less, whatever is asked for meanwhile.
    */
   private pressing: 'first' | 'later' | null = null;
+
+  private isClipboardOutdated = false;
 
   constructor(private readonly host: () => StepHost) {}
 
@@ -642,6 +677,33 @@ export class OutlineSteps implements BlockStepKeys {
     run.holdTyping();
     this.lookAgain(run, from);
     return this.takeChange(run, from, to, put);
+  }
+
+  copy(blockId: string, event: CopyEventLike) {
+    const { selectionStart, selectionEnd } = event.currentTarget;
+    const run = this.runOf(blockId);
+    // (What was selected before the keys began to wait the browser takes itself.)
+    if (!run?.frozen || selectionStart !== selectionEnd) return;
+    this.lookAgain(run);
+    this.noteCaret(run);
+    const spot = spotAfter(run);
+    event.preventDefault();
+    this.isClipboardOutdated = spot === null;
+    if (!spot || spot.start === spot.end) return;
+    event.clipboardData.setData('text/plain', spot.text.slice(spot.start, spot.end));
+    if (event.type === 'cut') run.keys.push({ op: { type: 'delete' } });
+  }
+
+  noteCopyKey(blockId: string, { key, ctrlKey, metaKey, currentTarget: field }: CopyKeyLike) {
+    if (!this.isHolding(blockId)) this.isClipboardOutdated = false;
+    // (Until its event comes: a browser may send none for a field with nothing selected.)
+    else if ((ctrlKey || metaKey) && /^[xc]$/i.test(key)) {
+      this.isClipboardOutdated = field.selectionStart === field.selectionEnd;
+    }
+  }
+
+  isPasteOutdated(blockId: string): boolean {
+    return this.isClipboardOutdated && this.isHolding(blockId);
   }
 
   /** `holdChange` of a run whose keys wait. */

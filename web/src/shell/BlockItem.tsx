@@ -2061,6 +2061,7 @@ export function BlockItem({
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    stepKeys?.noteCopyKey(block.id, event);
     // A block paste is on its way: no key acts on the text the answer is about to replace.
     if (pastingRef.current) {
       event.preventDefault();
@@ -2999,7 +3000,7 @@ export function BlockItem({
                 onChange={(e) => handleDraftChange(e.target.value, e.target)}
                 onPaste={(e: ClipboardEvent<HTMLTextAreaElement>) => {
                   if (!editable) return;
-                  if (pastingRef.current) {
+                  if (pastingRef.current || stepKeys?.isPasteOutdated(block.id)) {
                     e.preventDefault();
                     return;
                   }
@@ -3019,6 +3020,8 @@ export function BlockItem({
                   if (pastePlainBlocks(e, plain)) return;
                   if (!plain) pasteRichText(e);
                 }}
+                onCopy={(e) => stepKeys?.copy(block.id, e)}
+                onCut={(e) => stepKeys?.copy(block.id, e)}
                 onCompositionStart={handleCompositionStart}
                 onCompositionEnd={handleCompositionEnd}
                 onSelect={(e) => syncTextareaSelection(e.currentTarget)}
