@@ -159,11 +159,14 @@ class Drafts<D extends object> extends Map<string, D> {
 /**
  * Where a message to an agent is typed: a thread's composer, the start field before there is a
  * thread (one for each project the threads are filtered by, `project` empty: all of them), another
- * computer's thread or start field, or the command line of its terminal.
+ * computer's thread or start field, the command line of its terminal, a new chat of the pane beside
+ * the page (`newPaneChat`), or the task being written to hand over from a thread.
  */
 export type PromptPlace =
   | { of: 'thread'; vaultPath: string; threadId: string }
   | { of: 'start'; vaultPath: string; project: string }
+  | { of: 'paneChat'; vaultPath: string; chat: string }
+  | { of: 'delegate'; vaultPath: string; threadId: string; dialog: number }
   | { of: 'remoteThread'; deviceId: string; path: string }
   | { of: 'remoteStart'; deviceId: string; project: string }
   | { of: 'remoteTerminal'; deviceId: string; project: string; worktree: string };
@@ -247,7 +250,7 @@ export interface OutgoingLine {
   isDropped: boolean;
 }
 
-const outgoingLines = new Drafts<OutgoingLine>();
+const outgoingLines = new FieldDrafts<OutgoingLine>();
 const commentDrafts = new Drafts<PageCommentDraft>();
 /** Those written while a note was open that is locked now, until it is unlocked. */
 const hiddenCommentDrafts = new Drafts<PageCommentDraft>();
@@ -367,6 +370,10 @@ export function promptKey(place: PromptPlace): string {
   switch (place.of) {
     case 'thread':
       return scopedKey(place.vaultPath, id(place.threadId));
+    case 'delegate':
+      return scopedKey(place.vaultPath, id(place.threadId, String(place.dialog)));
+    case 'paneChat':
+      return scopedKey(place.vaultPath, id(place.chat));
     case 'start':
       return scopedKey(place.vaultPath, id(place.project));
     case 'remoteThread':
@@ -426,10 +433,22 @@ export function setPromptOnItsWay(place: PromptPlace, isOnItsWay: boolean): void
 export function forgetThreadPrompts(vaultPath: string, threadId: string): void {
   const place: PromptPlace = { of: 'thread', vaultPath, threadId };
   forgetPromptDraft(place);
+  for (const { place: task } of promptDrafts.values()) {
+    if (task.of === 'delegate' && task.vaultPath === vaultPath && task.threadId === threadId) {
+      forgetPromptDraft(task);
+    }
+  }
   const line = getOutgoingLine(place);
   if (!line) return;
   line.isDropped = true;
   outgoingLines.delete(promptKey(place));
+}
+
+/** The computer was removed: what is typed for it has no field any more, and nowhere to go. */
+export function forgetDevicePrompts(deviceId: string): void {
+  for (const { place } of promptDrafts.values()) {
+    if ('deviceId' in place && place.deviceId === deviceId) forgetPromptDraft(place);
+  }
 }
 
 /** The thread has another title: what is written to it is named by that one. */
@@ -442,6 +461,48 @@ export function renameThreadPrompts(vaultPath: string, threadId: string, name: s
 
 export function getOutgoingLine(place: PromptPlace): OutgoingLine | undefined {
   return outgoingLines.get(promptKey(place));
+}
+
+/** Something is written there, or on its way from there. */
+export function isPromptInUse(place: PromptPlace): boolean {
+  return getPromptDraft(place).text.trim() !== '' || getOutgoingLine(place) !== undefined;
+}
+
+const PANE_CHAT = 'new-chat-';
+let paneChatSeq = 0;
+
+/** Whether what is chosen in the pane beside the page is a new chat, and no thread's id. */
+export function isPaneChat(id: string | null): id is string {
+  return id !== null && id.startsWith(PANE_CHAT);
+}
+
+/** The new chats of the pane that are written and not sent. */
+function writtenPaneChats(vaultPath: string): string[] {
+  return [...promptDrafts.values()].flatMap(({ place, text }) =>
+    place.of === 'paneChat' &&
+    place.vaultPath === vaultPath &&
+    text.trim() !== '' &&
+    getOutgoingLine(place) === undefined
+      ? [place.chat]
+      : [],
+  );
+}
+
+/** The one of them the pane shows first. */
+export function writtenPaneChat(vaultPath: string): string | null {
+  return writtenPaneChats(vaultPath)[0] ?? null;
+}
+
+/**
+ * A new chat for the pane: the one that is written and not sent, or an empty one. Where there are
+ * more (one was refused while the next was being written), the one after `shown`.
+ */
+export function newPaneChat(vaultPath: string, shown: string | null = null): string {
+  const written = writtenPaneChats(vaultPath);
+  const chat = written[written.findIndex((one) => one === shown) + 1] ?? written[0];
+  if (chat !== undefined) return chat;
+  paneChatSeq += 1;
+  return `${PANE_CHAT}${paneChatSeq}`;
 }
 
 /** Tells those who ask about unsent messages that the line is another now. */
@@ -1113,7 +1174,7 @@ export interface UnsavedDraft {
   name?: string;
   /** Of a prompt for a thread of this computer, to name it by the title it has now. */
   threadId?: string;
-  /** Of the start of a new thread of this computer: the project it is for ('': none chosen). */
+  /** Of the start of a new thread: the project it is for ('': none chosen). */
   project?: string;
   /** The drawing's own file (`null`: it has none yet), the PDF the note is on, or the board. */
   file: string | null;
@@ -1200,14 +1261,15 @@ export function unsavedDrafts(): UnsavedDraft[] {
     const kind =
       place.of === 'remoteTerminal'
         ? 'terminalCommand'
-        : place.of === 'start' || place.of === 'remoteStart'
+        : place.of === 'start' || place.of === 'remoteStart' || place.of === 'paneChat'
           ? 'newPrompt'
           : 'prompt';
     add(kind, key, work, {
       pageId: null,
       name,
-      threadId: place.of === 'thread' ? place.threadId : undefined,
-      project: place.of === 'start' ? place.project : undefined,
+      threadId: 'threadId' in place ? place.threadId : undefined,
+      project:
+        place.of === 'start' || place.of === 'remoteStart' ? place.project : undefined,
       work,
     });
   }

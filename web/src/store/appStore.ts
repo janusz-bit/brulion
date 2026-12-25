@@ -16,9 +16,11 @@ import {
   flushActiveEdits,
   holdsNotSavedText,
   saveOpenFields,
+  sendsOnTheirWay,
   settleWithin,
   unsavedTexts,
 } from '@/shell/draftFlush';
+import { isThreadGone } from '@/shell/useTypedDrafts';
 import {
   allocateDrawingDraftId,
   canvasDraftKey,
@@ -36,6 +38,9 @@ import {
   letGoOfDrafts,
   showSecretSessionDrafts,
   getDrawingDraft,
+  getPromptDraft,
+  updatePromptDraft,
+  writtenPaneChat,
   renameDrawingDraftTarget,
   renamePageDrafts,
   unsavedDrafts,
@@ -531,6 +536,9 @@ interface StartAcpTurnStreamParams {
   knownMessageIds: ReadonlySet<string>;
   /** The notebook the thread is in: the one open at the send. */
   notebook: string;
+  /** What was open when the message was written (`openedThread`). */
+  openedAtSend: OpenConversation | null;
+  onThread?: (threadId: string) => void;
   fallbackThreadId?: string;
   effectiveProject?: string;
   effectiveMode?: AgentMode;
@@ -544,12 +552,63 @@ interface StartAcpTurnStreamParams {
   bindSubscription: (targetSessionId: string, onEvent: (ev: AcpEventDto) => void) => void;
 }
 
+/** What of the agents was open: the thread, or the start field of a project, of a notebook. */
+export type OpenConversation = Pick<
+  AppState,
+  'vaultPath' | 'activeThreadId' | 'activeProjectFilter'
+> & {
+  /** What stands in the field of the open thread. */
+  typed: string;
+};
+
+/** What is open now. (Asked for a message once that has left its field.) */
+export function openConversation(): OpenConversation {
+  const { vaultPath, activeThreadId, activeProjectFilter } = useAppStore.getState();
+  const typed =
+    activeThreadId === null
+      ? ''
+      : getPromptDraft({ of: 'thread', vaultPath, threadId: activeThreadId }).text;
+  return { vaultPath, activeThreadId, activeProjectFilter, typed };
+}
+
+/** Whether nothing else was opened since `then`, nor anything written to the thread that was open. */
+export function isStillOpen(then: OpenConversation): boolean {
+  const now = openConversation();
+  return (
+    now.vaultPath === then.vaultPath &&
+    now.activeThreadId === then.activeThreadId &&
+    now.typed === then.typed &&
+    now.activeProjectFilter === then.activeProjectFilter
+  );
+}
+
+/**
+ * Opens the thread of a message, or one just made, unless something else was opened since the message
+ * was written, or the open thread was written to: the rest of that text would go elsewhere. `null`:
+ * the message is of a chat beside the view, and opens nothing.
+ */
+function openedThread(
+  atSend: OpenConversation | null,
+  threadId: string,
+): Partial<Pick<AppState, 'activeThreadId'>> {
+  return atSend !== null && isStillOpen(atSend) ? { activeThreadId: threadId } : {};
+}
+
+/** The threads the built-in AI answers: a new one is only here until its answer is written. */
+const answeredThreadIds = new Set<string>();
+
+/** The list just read, with those of them that it does not know yet. */
+function withAnsweredThreads(shown: AgentThread[], listed: AgentThread[]): AgentThread[] {
+  const isListed = (id: string) => listed.some((th) => th.id === id);
+  return [...shown.filter(({ id }) => answeredThreadIds.has(id) && !isListed(id)), ...listed];
+}
+
 function workingThreadsCount(threads: readonly AgentThread[]): number {
   return threads.filter((th) => th.state === 'working').length;
 }
 
-/** Answers the thread of the turn; `null` where another notebook was opened meanwhile. */
-async function startAcpTurnStream(params: StartAcpTurnStreamParams): Promise<string | null> {
+/** Shows the turn in its thread; nothing where another notebook was opened meanwhile. */
+async function startAcpTurnStream(params: StartAcpTurnStreamParams): Promise<void> {
   const {
     get,
     set,
@@ -594,7 +653,7 @@ async function startAcpTurnStream(params: StartAcpTurnStreamParams): Promise<str
   if (get().vaultPath !== notebook) {
     // (Another one was opened meanwhile: the shell keeps the thread of its own.)
     unsubAcp();
-    return null;
+    return;
   }
   const listAfterSend = listRead && listTicket.take() ? listRead : null;
   const baseThreads = listAfterSend ? listAfterSend.threads : get().agentThreads;
@@ -681,7 +740,7 @@ async function startAcpTurnStream(params: StartAcpTurnStreamParams): Promise<str
   }
 
   set({
-    activeThreadId: targetThreadId,
+    ...openedThread(params.openedAtSend, targetThreadId),
     agentThreads: nextThreads,
     acpSetupNotice: null,
     ...(listAfterSend
@@ -709,6 +768,8 @@ async function startAcpTurnStream(params: StartAcpTurnStreamParams): Promise<str
       startedAtMs,
     },
   });
+  // (At once: what was typed on meanwhile is in the thread's field before that is drawn.)
+  params.onThread?.(targetThreadId);
 
   let settled = false;
   let sawTurnActivity = false;
@@ -1028,7 +1089,6 @@ async function startAcpTurnStream(params: StartAcpTurnStreamParams): Promise<str
       });
     }, 1500);
   }
-  return targetThreadId;
 }
 
 export interface AiReportTarget {
@@ -1539,6 +1599,11 @@ export interface AppState {
     deliveryMode?: 'send' | 'queue' | 'steer';
     sessionOptions?: Record<string, string>;
     /**
+     * What was open when the message was written, for one that had to wait in line. The message's own
+     * thread is opened only while that still is (`openedThread`).
+     */
+    openedAtSend?: OpenConversation | null;
+    /**
      * Called once the thread that has the message, or was just made, is in the list: maybe long
      * before the call answers, while the reply is still coming.
      */
@@ -1590,6 +1655,9 @@ export interface AppState {
   ) => Promise<void>;
   chatSidePaneOpen: boolean;
   setChatSidePaneOpen: (open: boolean) => void;
+  /** The thread or the new chat (`newPaneChat`) of that pane; `null`: the thread open in Agents. */
+  chatPaneThreadId: string | null;
+  setChatPaneThreadId: (id: string | null) => void;
   toggleChatSidePane: () => void;
   aiReportTarget: AiReportTarget | null;
   openAiReportDialog: (target: AiReportTarget) => void;
@@ -2768,7 +2836,8 @@ function navigationLeaves(editor: SourceEditor, target: NavigateTarget): boolean
 /** What is typed goes to the shell before the window does. (One whose notebook is not open keeps it.) */
 async function flushBeforeLeaving(ms: number): Promise<void> {
   const { notebookIsAway } = useAppStore.getState();
-  await settleWithin(notebookIsAway ? draftSavesOnTheirWay() : flushActiveEdits(), ms);
+  const saves = notebookIsAway ? draftSavesOnTheirWay() : flushActiveEdits();
+  await settleWithin([...saves, ...sendsOnTheirWay()], ms);
 }
 
 const flushActiveEditorBeforeQuit = (): Promise<void> => flushBeforeLeaving(500);
@@ -2857,6 +2926,9 @@ async function flushActiveEditsBeforeLock(): Promise<void> {
 
 /** When the shell last heard that the user is here: its idle lock counts from then. */
 let lastLockActivityAt = 0;
+
+/** The app was left, until the shell has heard of it: that waits for the saves (`lock.activity`). */
+let leavingTold: Promise<void> = Promise.resolve();
 
 /**
  * Text typed and not saved yet goes into its note first: a replace, its preview and its undo work
@@ -3825,6 +3897,8 @@ function createVaultScopedResetState(nextVaultPath: string) {
     splitPage: null as PageDetail | null,
     stackedPages: [] as StackedSidebarPage[],
     activeThreadId: null as string | null,
+    // (A chat written there before is in the pane again, not the notebook's latest thread.)
+    chatPaneThreadId: writtenPaneChat(nextVaultPath),
     activeProjectFilter: null as string | null,
     activeTag: null as string | null,
     navigationOrigin: null as { title: string; target: NavigateTarget } | null,
@@ -4741,6 +4815,7 @@ const INITIAL_DATA_STATE = {
   acpSetupNotice: null as string | null,
   aiChangeConflicts: {} as Record<string, string>,
   chatSidePaneOpen: false,
+  chatPaneThreadId: null as string | null,
   aiReportTarget: null as AiReportTarget | null,
   mediaPlayer: null as GlobalMediaTrack | null,
   dictationOpen: false,
@@ -4968,7 +5043,7 @@ export const useAppStore = create<AppState>((set, get) => ({
               .then((list) => {
                 if (!ticket.take()) return;
                 set({
-                  agentThreads: list.threads,
+                  agentThreads: withAnsweredThreads(get().agentThreads, list.threads),
                   agentDevices: list.devices,
                   waitingAgentsCount: list.waitingCount,
                   runningAgentsCount: list.runningCount,
@@ -5658,7 +5733,7 @@ export const useAppStore = create<AppState>((set, get) => ({
                   ]
                 : agentsRes.threads;
               return {
-                agentThreads: nextThreads,
+                agentThreads: withAnsweredThreads(state.agentThreads, nextThreads),
                 agentDevices: agentsRes.devices,
                 waitingAgentsCount: agentsRes.waitingCount,
                 runningAgentsCount: Math.max(
@@ -7663,8 +7738,13 @@ export const useAppStore = create<AppState>((set, get) => ({
   clearAcpSetupNotice: () => set({ acpSetupNotice: null }),
 
   sendAgentMessage: async (params) => {
+    const { openedAtSend = openConversation() } = params;
     const { client, language, vaultPath: notebook } = get();
     if (!client) return;
+    // (What is written to a file from here on goes into the notebook that is open by then.)
+    const stayInNotebook = () => {
+      if (get().vaultPath !== notebook) throw new Error(translate(get().language, 'notebookNotOpen'));
+    };
 
     const trimmedMessage = params.message?.trim() ?? '';
     if (trimmedMessage.length > 0 && !params.approvalDecision) {
@@ -7747,13 +7827,15 @@ export const useAppStore = create<AppState>((set, get) => ({
         }
 
         if (acpRouted.routed && acpRouted.sessionId) {
-          const streamedThreadId = await startAcpTurnStream({
+          await startAcpTurnStream({
             get,
             set,
             acpRouted: { ...acpRouted, sessionId: acpRouted.sessionId },
             trimmedMessage,
             knownMessageIds: new Set(existingThread?.messages.map((msg) => msg.id)),
             notebook,
+            openedAtSend,
+            onThread: params.onThread,
             fallbackThreadId: params.threadId,
             effectiveProject,
             effectiveMode,
@@ -7769,7 +7851,6 @@ export const useAppStore = create<AppState>((set, get) => ({
               onAcpEvent = handler;
             },
           });
-          if (streamedThreadId) params.onThread?.(streamedThreadId);
           return;
         }
 
@@ -7790,6 +7871,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       const aiCfg = await getAiConfig();
       aiConfigLoadGuard.invalidate();
       set({ aiConfig: aiCfg, aiConfigLoading: false, aiConfigHydrated: true });
+      stayInNotebook();
       if (aiCfg.provider !== 'none') {
         const now = new Date();
         const timestamp = `${pad2(now.getHours())}:${pad2(now.getMinutes())}`;
@@ -7863,8 +7945,9 @@ export const useAppStore = create<AppState>((set, get) => ({
           workingThreads = [createdThread, ...existingThreads];
         }
 
+        answeredThreadIds.add(targetThreadId);
         set({
-          activeThreadId: targetThreadId,
+          ...openedThread(openedAtSend, targetThreadId),
           agentThreads: workingThreads,
           runningAgentsCount: workingThreads.filter((th) => th.state === 'working').length,
         });
@@ -8027,6 +8110,12 @@ export const useAppStore = create<AppState>((set, get) => ({
         const streamSnapshot = activeStream?.streamId === streamId ? activeStream : null;
         const wasStopped = streamSnapshot?.status === 'stopped';
         if (streamSnapshot) set({ activeAiStream: null });
+        try {
+          stayInNotebook();
+        } catch (err) {
+          answeredThreadIds.delete(targetThreadId);
+          throw err;
+        }
 
         const answered = res.ok || (wasStopped && Boolean(res.text || streamSnapshot?.text));
         const errMsg = res.error || streamSnapshot?.error || 'Unknown AI provider error';
@@ -8181,7 +8270,9 @@ export const useAppStore = create<AppState>((set, get) => ({
                   )
               : [mergedThread, ...state.agentThreads];
             return {
-              activeThreadId: mergedThread.id,
+              ...(state.activeThreadId === targetThreadId
+                ? { activeThreadId: mergedThread.id }
+                : {}),
               agentThreads: replaced,
             };
           });
@@ -8194,7 +8285,19 @@ export const useAppStore = create<AppState>((set, get) => ({
               .catch(() => {});
           }
         } catch {
+          if (get().lockStatus.locked) {
+            // (The threads are read anew after the unlock: a turn kept here alone would be gone.)
+            const before = existingThreads.filter((th) => th.id === targetThreadId);
+            set((state) => ({
+              agentThreads: state.agentThreads.flatMap((th) =>
+                th.id === targetThreadId ? before : [th],
+              ),
+            }));
+            throw new Error(translate(get().language, 'agentsLockedBeforeSaved'));
+          }
           // Keep in-memory thread if vault isn't writable
+        } finally {
+          answeredThreadIds.delete(targetThreadId);
         }
         return;
       }
@@ -8218,15 +8321,15 @@ export const useAppStore = create<AppState>((set, get) => ({
     const list = await client.call('agents.list', {}).catch(() => null);
     if (list && ticket.take()) {
       set({
-        activeThreadId: res.thread.id,
-        agentThreads: list.threads,
+        ...openedThread(openedAtSend, res.thread.id),
+        agentThreads: withAnsweredThreads(get().agentThreads, list.threads),
         agentDevices: list.devices,
         waitingAgentsCount: list.waitingCount,
         runningAgentsCount: list.runningCount,
       });
     } else {
       set((state) => ({
-        activeThreadId: res.thread.id,
+        ...openedThread(openedAtSend, res.thread.id),
         agentThreads: state.agentThreads.some((th) => th.id === res.thread.id)
           ? state.agentThreads.map((th) => (th.id === res.thread.id ? res.thread : th))
           : [res.thread, ...state.agentThreads],
@@ -8299,7 +8402,8 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   delegateAgentThread: async (args) => {
     if (!isTauriRuntime()) return null;
-    const notebook = get().vaultPath;
+    const openedAtSend = openConversation();
+    const { vaultPath: notebook } = openedAtSend;
     const trimmedPrompt = args.prompt.trim();
     if (!args.parentThreadId.trim() || !trimmedPrompt) return null;
 
@@ -8345,6 +8449,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         trimmedMessage: trimmedPrompt,
         knownMessageIds: new Set(),
         notebook,
+        openedAtSend,
         fallbackThreadId: acpRouted.threadId,
         effectiveProject: parentThread?.project,
         effectiveMode: parentThread?.mode ?? 'build',
@@ -8402,7 +8507,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         activeThreadId: res.thread.id,
         ...(ticket.take()
           ? {
-              agentThreads: list.threads,
+              agentThreads: withAnsweredThreads(get().agentThreads, list.threads),
               agentDevices: list.devices,
               waitingAgentsCount: list.waitingCount,
               runningAgentsCount: list.runningCount,
@@ -8449,9 +8554,14 @@ export const useAppStore = create<AppState>((set, get) => ({
         const list = await client.call('agents.list', {});
         const isNewest = ticket.take();
         set((state) => ({
+          // (A newer list may have come first, with the thread that the built-in AI still answers.)
+          agentThreads: state.agentThreads.filter((th) => th.id !== threadId),
           ...(isNewest
             ? {
-                agentThreads: list.threads,
+                agentThreads: withAnsweredThreads(
+                  state.agentThreads.filter((th) => th.id !== threadId),
+                  list.threads,
+                ),
                 agentDevices: list.devices,
                 waitingAgentsCount: list.waitingCount,
                 runningAgentsCount: list.runningCount,
@@ -8639,7 +8749,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   answerAiQuestion: async (threadId, messageId, answer) => {
-    const { client } = get();
+    const { client, vaultPath: notebook, agentThreads } = get();
+    const name = agentThreads.find((th) => th.id === threadId)?.title ?? '';
     set((state) => ({
       agentThreads: state.agentThreads.map((th) =>
         th.id !== threadId
@@ -8673,10 +8784,27 @@ export const useAppStore = create<AppState>((set, get) => ({
         })
         .catch(() => {});
     }
-    await get().sendAgentMessage({
-      threadId,
-      message: answer.displayLabel,
-    });
+    try {
+      await get().sendAgentMessage({
+        threadId,
+        message: answer.displayLabel,
+        openedAtSend: null,
+      });
+    } catch (err) {
+      // (The question takes one answer: what did not go waits in the composer of its thread, and
+      // nowhere once that is deleted.)
+      if (!(await isThreadGone(notebook, threadId))) {
+        updatePromptDraft({ of: 'thread', vaultPath: notebook, threadId }, (now) => ({
+          text: [now.text, answer.displayLabel].filter((text) => text.trim()).join('\n\n'),
+          name: now.name || name,
+        }));
+      }
+      get().pushToast({
+        id: `agents-send-err-${Date.now()}`,
+        message: err instanceof Error ? err.message : String(err),
+        tone: 'danger',
+      });
+    }
   },
 
   setChatSidePaneOpen: (open) =>
@@ -8684,6 +8812,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       chatSidePaneOpen: open,
       inspectorOpen: open ? false : s.inspectorOpen,
     })),
+
+  setChatPaneThreadId: (threadId) => set({ chatPaneThreadId: threadId }),
 
   toggleChatSidePane: () =>
     set((s) => {
@@ -10286,6 +10416,11 @@ export const useAppStore = create<AppState>((set, get) => ({
   reportLockActivity: async (event) => {
     const { client } = get();
     if (!client) return;
+    let toldNow = () => {};
+    if (event === 'background') leavingTold = new Promise((resolve) => (toldNow = resolve));
+    // (A return the shell hears of first locks nothing, and the leaving told after it leaves the
+    // app in the background for good: no idle lock.)
+    if (event === 'foreground') await settleWithin([leavingTold], 1500);
     try {
       const { locked: prevLocked, idleTimeoutMinutes, lockOnBackground } = get().lockStatus;
       if (event === 'activity' || event === 'foreground') lastLockActivityAt = Date.now();
@@ -10305,6 +10440,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       set((state) => shownLockStatus(state, asked, status));
     } catch {
       // Best-effort idle/background activity reporting; never interrupt user input.
+    } finally {
+      toldNow();
     }
   },
 

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { GitBranch, GitFork, Terminal, X } from 'lucide-react';
 import { Badge, Button } from '@/components';
@@ -6,6 +6,7 @@ import { useI18n } from '@/i18n/useI18n';
 import type { AcpAgentInfoDto, AgentThread } from '@/rpc';
 import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
 import { useOverlay } from '@/shell/overlayStack';
+import { DiscardConfirm, useDiscardConfirm } from '@/shell/useDiscardConfirm';
 import { AgentsNotesAccessToggle, threadHasVaultAccess } from './agentsUnified';
 
 export interface AcpDelegateSubmitPayload {
@@ -27,6 +28,8 @@ export interface AcpDelegateModalProps {
   branches?: string[];
   isCodeProject: boolean;
   onSubmit: (payload: AcpDelegateSubmitPayload) => Promise<void>;
+  /** Hears each change of the task. */
+  onPrompt?: (prompt: string) => void;
 }
 
 function pickDefaultTargetAgentId(
@@ -57,6 +60,7 @@ export function AcpDelegateModal({
   branches = [],
   isCodeProject,
   onSubmit,
+  onPrompt,
 }: AcpDelegateModalProps) {
   const { t } = useI18n();
   const titleId = useId();
@@ -143,15 +147,23 @@ export function AcpDelegateModal({
     });
   }, [open, selectableAgents]);
 
-  const handleClose = useCallback(() => {
-    if (submitting) return;
-    onCloseRef.current();
-  }, [submitting]);
+  // (Also a task that came with `/delegate`: the composer it was typed in is empty by now.)
+  const discard = useDiscardConfirm({
+    dirty: prompt.trim() !== '',
+    open,
+    busy: submitting,
+    scopeRef: dialogRef,
+    fallbackFocusRef: textareaRef,
+    onDiscard: onClose,
+  });
+  const handleEscape = () => {
+    if (!discard.handleEscape()) onClose();
+  };
 
-  useAndroidBackHandler(open, BACK_PRIORITY.MODAL, handleClose);
+  useAndroidBackHandler(open, BACK_PRIORITY.MODAL, handleEscape);
   useOverlay(open, {
     blocking: true,
-    onEscape: handleClose,
+    onEscape: handleEscape,
   });
 
   useEffect(() => {
@@ -175,6 +187,7 @@ export function AcpDelegateModal({
     const trimmedPrompt = prompt.trim();
     if (!targetAgentId || !trimmedPrompt || submitting) return;
     setError(null);
+    discard.reset();
     setSubmitting(true);
     try {
       await onSubmit({
@@ -203,7 +216,9 @@ export function AcpDelegateModal({
       role="presentation"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) {
-          handleClose();
+          // (The press would take the focus from the answer to the question.)
+          event.preventDefault();
+          handleEscape();
         }
       }}
     >
@@ -235,7 +250,7 @@ export function AcpDelegateModal({
             aria-label={t('close')}
             disabled={submitting}
             icon={<X size={16} aria-hidden="true" />}
-            onClick={handleClose}
+            onClick={discard.requestClose}
           />
         </header>
 
@@ -289,7 +304,10 @@ export function AcpDelegateModal({
               rows={4}
               disabled={submitting}
               required
-              onChange={(e) => setPrompt(e.target.value)}
+              onChange={(e) => {
+                setPrompt(e.target.value);
+                onPrompt?.(e.target.value);
+              }}
               onKeyDown={(e) => {
                 if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
                   e.preventDefault();
@@ -359,27 +377,38 @@ export function AcpDelegateModal({
           </div>
 
           <footer className="b-modal__footer acp-delegate-modal__footer">
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              data-testid="acp-delegate-cancel"
-              disabled={submitting}
-              onClick={handleClose}
-            >
-              {t('cancel')}
-            </Button>
-            <Button
-              type="submit"
-              variant="primary"
-              size="sm"
-              loading={submitting}
-              disabled={!targetAgentId || !prompt.trim() || submitting}
-              data-testid="acp-delegate-submit-btn"
-              icon={<GitFork size={13} aria-hidden="true" />}
-            >
-              {t('agentsDelegateStartBtn')}
-            </Button>
+            {discard.confirming ? (
+              <DiscardConfirm
+                discard={discard}
+                testId="acp-delegate-discard"
+                confirmTestId="acp-delegate-discard-confirm"
+                keepTestId="acp-delegate-discard-keep"
+              />
+            ) : (
+              <>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  data-testid="acp-delegate-cancel"
+                  disabled={submitting}
+                  onClick={discard.requestClose}
+                >
+                  {t('cancel')}
+                </Button>
+                <Button
+                  type="submit"
+                  variant="primary"
+                  size="sm"
+                  loading={submitting}
+                  disabled={!targetAgentId || !prompt.trim() || submitting}
+                  data-testid="acp-delegate-submit-btn"
+                  icon={<GitFork size={13} aria-hidden="true" />}
+                >
+                  {t('agentsDelegateStartBtn')}
+                </Button>
+              </>
+            )}
           </footer>
         </form>
       </div>

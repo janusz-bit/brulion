@@ -85,18 +85,6 @@ next round runs on the new `origin/main` until one finds 0 bugs.
   - **Acceptance criteria:** the PDF's page is perspective-corrected and in the chosen look, brightness, and contrast on desktop and Android; the browser edition does the same or states honestly what it cannot.
   - **Test plan:** a desktop test (`tests/desktop/scanner-photo.test.mjs`) that saves a skewed, coloured sheet in **Black and white** and checks the saved PDF's JPEG: paper at all four corners and grey pixels only.
 
-- [ ] **P1: agents — a message being written in the chat side pane is lost when the pane is closed**
-  - **Scope:** `draft` in `web/src/shell/ChatSidePane.tsx`, `renderLazyModal` for it in `web/src/shell/AppShell.tsx`. After #1065, which has the place for such texts (`useTypedDrafts.ts`).
-  - **Problem:** read in the code by two models (#1065): the pane is there only while it is open and its text is its own state, so closing it drops what was typed without a question; one field serves all the threads of the pane.
-  - **Acceptance criteria:** each thread's unsent text stays over closing and opening the pane, is the same text as in Agents, and a quit names it once.
-  - **Test plan:** Vitest: type, close, open; two threads; the question before a quit. `tests/desktop`: a Polish message, Esc, opened again.
-
-- [ ] **P1: agents — the dialog that hands a task to another agent throws the typed task away without asking**
-  - **Scope:** `handleClose` in `web/src/views/AcpDelegateModal.tsx`, `/delegate` in `web/src/views/AgentsView.tsx`. After #1065.
-  - **Problem:** read in the code by two models (#1065): Esc, Android's Back, "Close" and "Cancel" drop the typed task at once; `/delegate …` has emptied the composer by then, so a long task written there is gone with the dialog.
-  - **Acceptance criteria:** the dialog asks before it lets go of a typed task (`useDiscardConfirm`), or the task goes back to its composer; an empty one closes at once.
-  - **Test plan:** Vitest: Escape and Back with a typed task, with an empty one, and after `/delegate`; `tests/desktop`: `/delegate` with a Polish task, Esc.
-
 - [ ] **P1: drawings — on the drawing board a stroke lands elsewhere than the pointer, and is saved squashed**
   - **Scope:** `toCanvasPoint`, the pan in `handlePointerMove`, `startScaleHandle` and `startRotateHandle` in `web/src/shell/DrawingBoardModal.tsx`; `toLocalPoint` in `web/src/views/DrawingBoard.tsx` once it is zoomed or panned. After #1068.
   - **Problem:** found in the running app while #1068 was made; older than it. The pointer is counted as if the drawing were stretched over the whole canvas, but its `viewBox` is fitted into it and centred. Measured twice: what is drawn goes into the file with 85 % of its height at 1200×800, 82 % at 1028×749 and 43 % at 412×915, and lies up to 25 and 89 px off the pointer, and the handles of a selection cannot be taken where they are drawn.
