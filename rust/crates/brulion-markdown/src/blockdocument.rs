@@ -1218,7 +1218,16 @@ struct CommentsRead {
     inside: Option<Range<usize>>,
     /// A comment went on over the end of a block read so far.
     went_over_an_end: bool,
+    /// The block from which closes_code() reads the note, with what is open for comments there.
+    closes_from: Option<(usize, OpenForComments)>,
+    /// How many bytes closes_code() has read.
+    closes_read: usize,
 }
+
+/// How many bytes of a note are read, for all its rows together, to know whether the lines that close
+/// their code do so. (Where hundreds of rows leave code open behind a comment, each letter would take
+/// longer and longer; the rows after that get their line without a look at the note.)
+const MOST_READ_TO_CLOSE: usize = 4 * 1024 * 1024;
 
 /// Reads what is `open` for comments on over a block and the blank lines behind it.
 fn read_comments_on(open: &mut OpenForComments, own: &str, trailing: &str) {
@@ -2723,17 +2732,31 @@ impl BlockDocument {
         if behind_comment == 0 || i < behind_comment {
             return true;
         }
-        let first = self.outermost_above(behind_comment - 1);
+        if comments.closes_read > MOST_READ_TO_CLOSE {
+            return true;
+        }
+        let from = || {
+            let mut first = self.outermost_above(behind_comment - 1);
+            // (A text right before a list item goes on in it when a comment leaves the item empty.)
+            let is_right_before =
+                |it: &Item| it.marker_col.is_none() && it.entry.trailing.is_empty();
+            if first > 0 && is_right_before(&self.items[first - 1]) {
+                first -= 1;
+            }
+            let mut before = CommentsRead::default();
+            self.read_comments(first, &mut before);
+            (first, before.open)
+        };
+        let (first, open) = comments.closes_from.get_or_insert_with(from);
         let mut lines = String::new();
-        for it in &self.items[first..i] {
+        for it in &self.items[*first..i] {
             lines.extend(it.lines());
             lines.push_str(&it.entry.trailing);
         }
         lines.push_str(&self.items[i].own);
         lines.push_str(closing);
-        let mut before = CommentsRead::default();
-        self.read_comments(first, &mut before);
-        read_below(&[], &lines, (&before.open, false), |read, _| {
+        comments.closes_read += lines.len();
+        read_below(&[], &lines, (open, false), |read, _| {
             let mut own = read.nodes.iter().flat_map(|node| &node.own);
             let closing = |own: &OwnLine| {
                 own.view.line + 1 == read.lines.len() && own.role == LineRole::Fence

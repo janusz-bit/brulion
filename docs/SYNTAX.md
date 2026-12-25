@@ -964,10 +964,10 @@ frontmatter's `tags:`.
   out; a hostile note's thousands of levels cannot exhaust a thread's stack).
 * Other Markdown readers see a **child** only where its parent's text begins or up to 3 columns
   further in (under `10. ` that is 4 to 7 columns in). The first child that Tab, a move or a new
-  item puts under an item stands there. (Items that come to be its children because the one between
-  them was deleted or joined to it, or because Shift+Tab took it out from among them, keep their
-  column.) An item whose number gets a digit more or less when its list is counted anew takes its
-  lines along, and its children where they would no longer stand there.
+  item puts under an item stands there. (The children of a deleted item take its place; those of one
+  joined to the item above it, and the items after one that Shift+Tab took out from among them, keep
+  their column.) An item whose number gets a digit more or less when its list is counted anew takes
+  its lines along, and its children where they would no longer stand there.
 * Outside lists, each paragraph, heading, fenced code, table, blockquote/callout, `---`
   rule is a top-level block (depth 0). A display formula between two lines that are only `$$`
   stays in one block whatever its lines start with (§11).
@@ -979,7 +979,8 @@ frontmatter's `tags:`.
   outer fence (````` ```` `````) holds ```` ``` ```` lines as code. A code block's id is a standalone
   `^id` line after its closing fence (in a list item also `id::`). The indentation of its lines
   counts from the line that opens it: the editor shows a list item's code so, wherever that line
-  stands, and an edit of the item keeps it. In a list item the editor writes a missing closing
+  stands, and an edit of the item keeps it (where tabs and spaces are mixed in the indentation of
+  the code, as far as the tabs' width allows). In a list item the editor writes a missing closing
   fence when the blocks after the item would become its code: while the note stays open the line
   is not part of the item's text, and it goes when an edit leaves nothing that needs it. In the
   file it is a closing fence like any other, also to Brulion when it opens the note again. Outside

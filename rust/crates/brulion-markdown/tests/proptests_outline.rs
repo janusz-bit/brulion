@@ -1510,6 +1510,14 @@ fn notes_of_long_runs() {
         "- Kot\n  - ```\n- Żółw\n  ```\n%% ```\n      - Żółw\n%% ```\nŻółw\n- Żółw\n";
     let steps = [Step::Edit(Edit::MoveDown, 2, 2)];
     check_steps_with_comments(ends_no_list, &steps).unwrap();
+    // The text before an item that a comment leaves empty goes on in it.
+    let goes_on_in_item = "- Kot\n%% ```\nąę %%\n  ```\n  - %% ```\nŻółw\n\t- %% ąę\n- %% ąę %%\n";
+    let steps = [
+        Step::Edit(Edit::NewSibling, 3, 3),
+        Step::Edit(Edit::MoveRangeUp, 11, 2),
+        Step::Type(2, "\n%% ąę %%"),
+    ];
+    check_steps_with_comments(goes_on_in_item, &steps).unwrap();
     // The first text behind such a comment ends the items it does not stand in, and no others.
     let ends_one_list = "- Kot\n  ```\n%% ```\n      - Żółw\n  Żółw\n\t\t```\n  - Żółw\n";
     check_steps_with_comments(ends_one_list, &[Step::Type(3, "ą")]).unwrap();
