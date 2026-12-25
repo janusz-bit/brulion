@@ -4973,8 +4973,11 @@ export const useAppStore = create<AppState>((set, get) => ({
             break;
           }
           case 'vault.changed': {
-            if (event.reason === 'deleted' || event.reason === 'created') {
+            const isMadeElsewhere =
+              event.reason === 'created' && event.vaultPath !== get().vaultPath;
+            if (event.reason === 'deleted' || isMadeElsewhere) {
               // A notebook deleted, or made anew at a path, starts without the drafts kept there.
+              // (`createVault` drops them itself: told late, this would take what is new.)
               forgetNotebookSessionDrafts(event.vaultPath);
             }
             if (event.reason !== 'closed' && get().vaultPath) {
@@ -9958,6 +9961,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!client || !(await leaveNotebook())) return false;
     const needsFullHydration = get().settings === null;
     const status = await client.call('vault.create', { name, path });
+    forgetNotebookSessionDrafts(status.path);
     const dayTicket = calendarPickGuard.begin();
     set({
       ...createVaultScopedResetState(status.path),

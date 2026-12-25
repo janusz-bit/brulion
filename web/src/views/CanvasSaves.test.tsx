@@ -128,6 +128,14 @@ function notebook() {
       else await new Promise((resolve) => setTimeout(resolve, 20));
       return status;
     },
+    // (Its event may come after the answer, as Tauri may send it.)
+    'vault.create': async (params: RpcParams<'vault.create'>) => {
+      const status = await base.call('vault.create', params);
+      opened = params.path;
+      files = opened === DRUGI ? second : own;
+      setTimeout(() => send({ type: 'vault.changed', vaultPath: opened, reason: 'created' }), 200);
+      return status;
+    },
     'lock.status': async () => ({ ...(await base.call('lock.status', {})), locked: isLocked }),
     'canvas.list': async () => {
       refuseLocked();
@@ -1047,6 +1055,20 @@ describe('the board on the screen', () => {
     await aMoment();
     await aMoment();
     expect(screen.getByText('Nowa karta')).toBeInTheDocument();
+  });
+
+  it('keeps a card put there before a new notebook was told of', async () => {
+    files.second.clear();
+    const letGo = files.holdReadsOf('canvas-main');
+    act(() => void store().createVault('Drugi', DRUGI));
+    await waitFor(() => expect(screen.queryByText('Żółw')).not.toBeInTheDocument());
+    expect(store().vaultPath).toBe(DRUGI);
+    addCard();
+    await act(() => new Promise((r) => setTimeout(r, 300)));
+    await letGo();
+    await waitFor(() =>
+      expect(files.second.get('canvas-main.canvas')?.nodes.map((n) => n.text)).toEqual(['Nowa karta']),
+    );
   });
 
   it('is there again after a notebook that has none', async () => {
