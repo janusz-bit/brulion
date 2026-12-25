@@ -6,7 +6,9 @@
  * element with the same specificity.
  */
 /* From views-parity-m10a.css */
-.scan-view { display: grid; grid-template-rows: auto minmax(0, 1fr) auto auto; gap: var(--brulion-space-3); height: 100%; min-height: 0; }
+/* In a window lower than its parts (a phone held sideways) the view scrolls: nothing lies over
+   anything else. The margin and padding keep a focus ring at its edge from being cut off. */
+.scan-view { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(min-content, 1fr) min-content min-content; gap: var(--brulion-space-3); height: calc(100% + 2 * var(--brulion-space-1)); min-height: 0; margin: calc(-1 * var(--brulion-space-1)); padding: var(--brulion-space-1); overflow-y: auto; }
 .scan-view__head { display: flex; align-items: center; gap: var(--brulion-space-3); }
 .scan-view__title-input {
   flex: 1;
@@ -22,9 +24,9 @@
   outline: none;
 }
 .scan-view__title-input:focus-visible { border-bottom: 2px solid var(--brulion-focus-ring); }
-.scan-view__body { display: grid; grid-template-columns: minmax(0, 1fr) 272px; gap: var(--brulion-space-3); min-height: 0; }
+.scan-view__body { display: grid; grid-template-columns: minmax(0, 1fr) 272px; gap: var(--brulion-space-3); }
 .scan-view__body[data-mode='capture'] { grid-template-columns: minmax(0, 1fr); }
-.scan-view__main { display: flex; flex-direction: column; gap: var(--brulion-space-3); min-width: 0; min-height: 0; }
+.scan-view__main { display: flex; flex-direction: column; gap: var(--brulion-space-3); min-width: 0; }
 .scan-stage {
   position: relative;
   flex: 1;
@@ -34,15 +36,40 @@
   overflow: hidden;
   border-radius: var(--brulion-radius-lg);
   background: var(--brulion-bg-sunken);
-  touch-action: none;
+  /* A finger on the stage may scroll the view; the corner handles take their own drags. */
+  touch-action: pan-y;
   user-select: none;
 }
+/* While a page is edited the frame takes its size from the stage (cqw, cqh below). */
+.scan-stage[data-mode='edit'] { container-type: size; }
 /* Close to the edge: in a low window the buttons of the drop zone are right above. */
 .scan-stage > .b-toast-slot { bottom: var(--brulion-space-2); }
-.scan-stage__video,
-.scan-stage__photo { display: block; max-width: 100%; max-height: 100%; object-fit: contain; }
+/* The whole camera picture, never larger than it is. */
+.scan-stage__video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: scale-down; }
 .scan-stage__video[data-facing='user'] { transform: scaleX(-1); }
-.scan-stage__frame { position: relative; display: inline-block; max-width: 100%; max-height: 100%; line-height: 0; }
+.scan-stage__frame { position: relative; max-width: 100%; line-height: 0; }
+.scan-stage__photo { display: block; max-width: 100%; }
+/* The frame is the photo as it is drawn, to the pixel: the outline and the handles are placed by
+   shares of it. Around it stays room for a handle on the photo's own corner. */
+.scan-stage__frame[data-sized='true'] {
+  width: min(var(--scan-photo-width), 100cqw - 2 * var(--brulion-space-6), (100cqh - 2 * var(--brulion-space-6)) * var(--scan-photo-ratio));
+  aspect-ratio: var(--scan-photo-ratio);
+}
+.scan-stage__frame[data-sized='true'] > .scan-stage__photo {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  transform: translate(-50%, -50%) rotate(var(--scan-photo-turn));
+}
+/* Turned on its side, the picture's own width runs down the frame. */
+.scan-stage__frame[data-sized='true']:is([data-turn='90'], [data-turn='270']) > .scan-stage__photo {
+  width: calc(100% / var(--scan-photo-ratio));
+  height: calc(100% * var(--scan-photo-ratio));
+}
+.scan-stage__frame:not([data-sized='true']) > :is(.scan-stage__overlay, .scan-handle) { visibility: hidden; }
 .scan-stage__overlay { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
 .scan-stage__quad {
   fill: var(--brulion-accent-bg);
@@ -85,6 +112,10 @@
   box-shadow: var(--brulion-shadow-float);
   pointer-events: none;
 }
+.scan-loupe[data-x='left'] { left: var(--brulion-space-2); }
+.scan-loupe[data-x='right'] { right: var(--brulion-space-2); }
+.scan-loupe[data-y='top'] { top: var(--brulion-space-2); }
+.scan-loupe[data-y='bottom'] { bottom: var(--brulion-space-2); }
 .scan-loupe::before,
 .scan-loupe::after { content: ''; position: absolute; background: var(--brulion-accent); }
 .scan-loupe::before { left: 50%; top: 36%; width: 1px; height: 28%; }
@@ -129,6 +160,8 @@
   min-height: 0;
   padding: var(--brulion-space-3);
   overflow-y: auto;
+  /* Beside the stage it scrolls within the stage's height instead of making the view taller. */
+  contain: size;
   border-radius: var(--brulion-radius-lg);
   background: var(--brulion-bg-sunken);
 }
@@ -281,8 +314,8 @@
 }
 .scan-view__foot-actions { display: inline-flex; align-items: center; gap: var(--brulion-space-2); margin-left: auto; }
 @media (max-width: 899px) {
-  .scan-view__body { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
-  .scan-side { flex-direction: row; align-items: center; gap: var(--brulion-space-3); padding: var(--brulion-space-2); overflow-x: auto; overflow-y: hidden; }
+  .scan-view__body { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(min-content, 1fr) min-content; }
+  .scan-side { flex-direction: row; align-items: center; gap: var(--brulion-space-3); padding: var(--brulion-space-2); overflow-x: auto; overflow-y: hidden; contain: none; }
   .scan-side > .m10a-group,
   .scan-side > .scan-side__group { flex-direction: row; align-items: center; flex-shrink: 0; }
   .scan-side__adjust { display: none; }

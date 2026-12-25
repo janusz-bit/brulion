@@ -41,6 +41,26 @@ of a build (SKILL.md "Scenes").
    `nix shell nixpkgs#xorg-server nixpkgs#dbus nixpkgs#nodejs_22`). The instance keeps driving with
    the `brulion-cli` of the same build.
 
+## The desktop tests with a build of CI
+
+`scripts/desktop-test.sh` takes any build of the app, so a file of `tests/desktop/` runs here within
+minutes and nothing is compiled. `scripts/ci-build.sh fetch` prints the folder of the build:
+
+```bash
+B=$(scripts/ci-build.sh fetch --pr 942)/bin       # or --commit <sha>, --branch main
+scripts/desktop-test.sh --app "$B/brulion" --cli "$B/brulion-cli-rs" --artifacts /tmp/desktop-tests \
+  -- drawing-changed-elsewhere.test.mjs           # more files, --test-name-pattern '…' before them
+```
+
+- A bare NixOS host needs `Xvfb` and `dbus-run-session` on `PATH`, as in step 4 above.
+- **The proof of a new test:** run it with the build of `main` first (`--branch main`): it has to fail
+  there, with the message of its own assertion. The tests are of your checkout, the app is of the
+  build, so this needs neither a change of the branch nor a second worktree.
+- With the change it runs only once CI has built the pull request: push first, then fetch `--pr N`.
+- A failed test leaves the window's picture, the app's state and its output in the `--artifacts`
+  folder: look at the picture before you call a test slow.
+- One heavy thing at a time on a host of 4 GB: not beside Vitest, `tsc` or a second app.
+
 ## Measured
 
 - 2026-12-13 (Raspberry Pi 4, Brulion `0.47.0`) and 2026-12-20 (`0.53.0`): a hand-made wrapper of
