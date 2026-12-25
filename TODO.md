@@ -91,11 +91,11 @@ next round runs on the new `origin/main` until one finds 0 bugs.
   - **Acceptance criteria:** the encrypted page is the page of that name: links open it, creating it answers that it exists, nothing plain is written beside it.
   - **Test plan:** Rust over `MemFs`: each caller with an encrypted page of the name, in another case of the letters, in NFD and with the older ending `.encrypted`; `tests/desktop`: a link to an encrypted page clicked, the folder read from the disk.
 
-- [ ] **P1: scanner — the lower half of a photo lies outside its frame, and its lower corners cannot be dragged**
-  - **Scope:** `.scan-stage__frame` and `.scan-stage__photo` in `web/src/styles/views/ScanView.css`, `web/src/views/m10a/scan/ScanView.tsx`.
-  - **Problem:** measured in Chromium with the frontend of `main`: a photo of 3000×4000 in a window of 1200×800 is drawn 836×1115 px in a frame of 836×444 that cuts it off; the two lower corner handles are 600 px below its edge. The same in 1920×1080, with a photo lying on its side, and on a phone of 360×800. `max-height: 100%` counts from `.scan-stage__frame`, which has no height of its own. The guide says "Drag a corner where it is wrong". On a phone held sideways (844×390) the work surface keeps its 240 px and lies over the strip of pages and the tools.
-  - **Acceptance criteria:** the whole photo is in the frame at every window size, upright and lying, also after a turn by 90°; all four handles are inside it and can be dragged; the corners that are sent stay the same shares of the photo.
-  - **Test plan:** `tests/web` (Playwright, Chromium): a picture of each shape imported at 1200×800, 1024×656, 412×915, 360×800 and 844×390, the four handles inside the frame, one dragged; before and after pictures at both widths.
+- [ ] **P1: scanner — the saved PDF is neither straightened nor in the chosen look** *(proposed by PR #1071, 2026-12-24)*
+  - **Scope:** `handleSavePdf` and `renderPageClientCanvas` in `web/src/views/m10a/scan/ScanView.tsx`.
+  - **Problem:** `handleSavePdf` (`web/src/views/m10a/scan/ScanView.tsx:711`) saves `renderPageClientCanvas(pg, true)` (line `718`), which crops only to the axis-aligned bounding box of `quad` (lines `198-203`) and applies `ctx.filter = lookFilter(page)` (line `222`) instead of calling `docscanProcessPage` (line `257`, used only for thumbnails). Verified in the real desktop app during #1071: a skewed sheet saved in **Black and white** produced a colour JPEG with desk corners visible.
+  - **Acceptance criteria:** the PDF's page is perspective-corrected and in the chosen look, brightness, and contrast on desktop and Android; the browser edition does the same or states honestly what it cannot.
+  - **Test plan:** a desktop test (`tests/desktop/scanner-photo.test.mjs`) that saves a skewed, coloured sheet in **Black and white** and checks the saved PDF's JPEG: paper at all four corners and grey pixels only.
 
 - [ ] **P1: agents — a message being written in the chat side pane is lost when the pane is closed**
   - **Scope:** `draft` in `web/src/shell/ChatSidePane.tsx`, `renderLazyModal` for it in `web/src/shell/AppShell.tsx`. After #1065, which has the place for such texts (`useTypedDrafts.ts`).
@@ -436,3 +436,26 @@ docs, and grandfathered UI ratchet items — now creates measurable CI, rebase, 
   - **Problem:** Even once built-in screens run the compiled WASM plugins, `brulion-extensions/src/builtin.rs` still embeds compressed `.luau` copies of all four built-ins in the binary and UI copy in `en`, `pl`, and `de` (`web/src/i18n/en.ts:2280-2291`) still points users to `silownia.luau` (while the `*Web` variants already say "built-in Gym plugin").
   - **Acceptance criteria:** built-in extension metadata and execution come solely from `brulion-wasm-plugins` while keeping user-authored Luau notebook extensions and `.brulion/extensions/` override support working; duplicate `builtin/{nawyki,fiszki,silownia,asystent}.luau` sources are removed (preserving exercise catalog JSON in one canonical place); `en.ts`, `pl.ts`, and `de.ts` drop stale `silownia.luau` wording per `docs/UI-COPY.md`.
   - **Test plan:** `cargo test --workspace` (`rust/`, `src-tauri/`, `src-wasm/`, `plugins/`), `npm --prefix web run check` (`i18n.test.ts`), and `tests/desktop/{extension-settings,notebook-extensions,flashcards-gym-settings}.test.mjs`.
+
+### Obsidian Help parity checklist
+
+Requested by the owner on 2026-12-25: copy the complete `https://obsidian.md/help/` documentation
+(upstream source: `https://github.com/obsidianmd/obsidian-help`, canonical `en/` vault — 186
+Markdown pages across 17 topic folders plus `Home.md` and `Help and support.md` as of `3b46c809`)
+to build an exhaustive, page-by-page checklist of what still needs to be implemented in Brulion.
+
+* **Licensing boundary.** `obsidianmd/obsidian-help` has no open-source license (all rights
+  reserved), whereas Brulion is MIT-licensed (`docs/DECISIONS.md`, 2026-12-16). Keep the copied
+  upstream documentation strictly in a gitignored local mirror (`.cache/obsidian-help/`, already
+  ignored by `/.cache/` in `.gitignore`) fetched by a reproducible script pinned to an upstream
+  commit SHA, and commit **only** Brulion's own original clean-room parity checklist, page index,
+  and verification checks — never verbatim upstream prose.
+* **Gating.** Mirroring and compiling the checklist touches only docs, scripts, and script tests;
+  any new feature implementation items discovered from the audit wait until **Post-UI Independent
+  Live QA** converges and respect `docs/DECISIONS.md`.
+
+- [ ] **P3: Obsidian parity — copy `https://obsidian.md/help/` locally and build a complete page-by-page feature checklist**
+  - **Scope:** `docs/OBSIDIAN-PARITY.md`, new `docs/OBSIDIAN-CHECKLIST.md` (and/or machine-readable page index), a reproducible fetch/mirror script under `scripts/` (syncing `obsidianmd/obsidian-help`'s `en/` into gitignored `.cache/obsidian-help/`), and a script test under `tests/scripts/` wired into `.github/workflows/script-tests.yml`.
+  - **Problem:** `docs/OBSIDIAN-PARITY.md` is a 37-line summary from PR #201 (still citing 133 JSON-RPC methods instead of 229) and does not systematically track every feature, setting, shortcut, syntax rule, core plugin, Bases layout/formula/function, Canvas behavior, importer, Web Clipper capability, mobile flow, CLI/URI hook, or sync/publish workflow documented at `https://obsidian.md/help/` (`obsidianmd/obsidian-help`, 186 `en/*.md` pages across 17 topic folders + 2 root pages). Without a full copy and page-by-page audit against the real codebase, parity gaps remain easy to miss.
+  - **Acceptance criteria:** (1) A reproducible script fetches/updates a complete local copy of `https://obsidian.md/help/` (`obsidianmd/obsidian-help` `en/`, recording the pinned upstream commit SHA and page inventory) into gitignored `.cache/obsidian-help/` without committing copyrighted upstream prose to git. (2) Every single one of the 186 `en/` pages across all 17 topic folders (`Bases`, `Editing and formatting`, `Extending Obsidian`, `Files and folders`, `Getting started`, `Import notes`, `Linking notes and files`, `Mobile`, `Obsidian`, `Obsidian Publish`, `Obsidian Sync`, `Obsidian Web Clipper`, `Plugins`, `User interface`, plus `Contributing to Obsidian`, `Licenses and payment`, `Teams`, and root `Home.md` / `Help and support.md`) is audited against Brulion's actual Rust/Tauri/WASM/React/CLI/Clipper code (never guessed from stale docs) and recorded in `docs/OBSIDIAN-CHECKLIST.md` (linked from a refreshed `docs/OBSIDIAN-PARITY.md`), classifying each documented capability as `implemented` (with code/test proof), `partial` (exact missing behavior), `missing` (what still needs to be implemented, with priority and rough scope), or `n/a` (proprietary paid/account/team features or deliberate non-goals per `docs/DECISIONS.md` and `PRODUCT.md`, while still capturing transferable offline UX such as selective sync, version history, or static publishing options). (3) Concrete, verified missing features are summarized as ready-to-triage follow-up candidates without conflicting with `docs/DECISIONS.md` or breaking the active live-QA feature freeze.
+  - **Test plan:** Add a `tests/scripts/tst_*.py` check wired into `.github/workflows/script-tests.yml` (verified by `python3 tests/scripts/tst_ci_coverage.py`) that checks 1:1 coverage of every recorded `en/` page in `docs/OBSIDIAN-CHECKLIST.md` with valid statuses and evidence/rationale, fails when a page is missing or unclassified, and verifies `.cache/obsidian-help/` is untracked/ignored; run the fetch script against a fixture repo in tests and once live against `obsidianmd/obsidian-help`.
