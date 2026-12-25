@@ -21,7 +21,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type WheelEvent as ReactWheelEvent,
 } from 'react';
-import { Badge, Button, Chip, Modal, SegmentedControl } from '@/components';
+import { Badge, Button, Chip, isKeyboardFocus, Modal, SegmentedControl } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import {
   isTauriRuntime,
@@ -2599,6 +2599,13 @@ export function DrawingBoardModal() {
               onChange={(e) => {
                 const typed = e.target.value;
                 setTarget((prev) => ({ ...prev, filePath: typed }));
+              }}
+              onFocus={(e) => {
+                // On a phone "Close" and "Save" lie over the board's lower edge. WebKit brings the
+                // text of a field into view, not the field with the room its styles ask for.
+                if (isKeyboardFocus(e.currentTarget)) {
+                  e.currentTarget.scrollIntoView?.({ block: 'nearest' });
+                }
               }}
             />
             <SegmentedControl<DrawingFormat>

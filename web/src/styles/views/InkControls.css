@@ -252,7 +252,7 @@
     background: var(--brulion-bg-elevated);
   }
   /* A field or a button that the focus goes to is not left under them. */
-  .m10a-modal--stage :is(.drawing-board__library, .drawing-board__save-inputs) :is(button, input) {
+  .m10a-modal--stage :is(.ink-zoom, .drawing-board__library, .drawing-board__save-inputs) :is(button, input) {
     scroll-margin-bottom: calc(var(--brulion-touch-target) + 2 * var(--brulion-space-2));
   }
   .ink-dock { left: var(--brulion-space-2); right: var(--brulion-space-2); transform: none; top: var(--brulion-space-2); }

@@ -328,3 +328,37 @@ describe('DrawingBoardModal — a gesture let go outside the canvas', () => {
     expect(elementCount()).toBe(0);
   });
 });
+
+describe('DrawingBoardModal — the file name on a low phone', () => {
+  const brought = vi.fn();
+  const { scrollIntoView } = Element.prototype;
+
+  beforeEach(async () => {
+    brought.mockClear();
+    Element.prototype.scrollIntoView = brought;
+    attachmentItems = [];
+    installStore(() => Promise.resolve(null));
+    render(<DrawingBoardModal />);
+    await act(async () => useAppStore.setState({ drawingBoardOpen: true }));
+  });
+
+  afterEach(() => {
+    cleanup();
+    Element.prototype.scrollIntoView = scrollIntoView;
+    delete document.documentElement.dataset.inputModality;
+  });
+
+  it('is brought out from under “Close” and “Save” when the keyboard comes to it', () => {
+    document.documentElement.dataset.inputModality = 'keyboard';
+    const name = screen.getByTestId('drawing-filename-input');
+    act(() => name.focus());
+    expect(brought.mock.contexts).toEqual([name]);
+    expect(brought).toHaveBeenCalledWith({ block: 'nearest' });
+  });
+
+  it('stays where it is under a pointer that presses it', () => {
+    document.documentElement.dataset.inputModality = 'pointer';
+    act(() => screen.getByTestId('drawing-filename-input').focus());
+    expect(brought).not.toHaveBeenCalled();
+  });
+});

@@ -76,7 +76,10 @@ async function assertZeroTargetFindings(app, contextLabel) {
   return st;
 }
 
-/** An item of the drawing board that is whole, in sight and under nothing. */
+/** The buttons at the drawing board's lower edge, and those of the question that takes their place. */
+const BOARD_ACTIONS = ['drawing-close-btn', 'drawing-save-btn', 'drawing-discard-keep', 'drawing-discard-btn'];
+
+/** An item of the drawing board that is whole and in sight, and does not reach under its buttons. */
 async function assertInSightOnBoard(app, objectName, label) {
   const [board] = await app.find({ objectName: 'drawing-board-modal' });
   const [item] = await app.find({ objectName });
@@ -84,6 +87,14 @@ async function assertInSightOnBoard(app, objectName, label) {
     item?.onScreen && !item.obscured && boxInside(item.geometry, board.geometry, 2),
     `${label} ${objectName} clipped or obscured in DrawingBoardModal: item=${JSON.stringify(item)} board=${JSON.stringify(board.geometry)}`,
   );
+  if (!BOARD_ACTIONS.includes(objectName)) {
+    // (`obscured` asks for the item's middle alone.)
+    const [close] = await app.find({ objectName: 'drawing-close-btn' });
+    const [keep] = close ? [] : await app.find({ objectName: 'drawing-discard-keep' });
+    const row = (close ?? keep).geometry;
+    const lowerEdge = item.geometry.y + item.geometry.height;
+    assert.ok(lowerEdge <= row.y, `${label} ${objectName} ends at ${lowerEdge}, the buttons begin at ${row.y}`);
+  }
   return item;
 }
 
@@ -530,6 +541,17 @@ test('phone width 360×640: “Save” and “Close” stay at the lower edge of
   await scrollBoard(app, -2000);
   await assertInSightOnBoard(app, 'drawing-tool-freedraw', 'at its top:');
   assert.deepEqual(await buttons('at its top:'), places);
+
+  // With Tab from the canvas down to the file's name, one stop at a time.
+  await app.click({ objectName: 'drawing-zoom-in' });
+  const stops = [];
+  while (stops.at(-1) !== 'drawing-filename-input') {
+    assert.ok(stops.length < 12, `Tab does not come to the file's name: ${stops.join(', ')}`);
+    stops.push((await app.key('Tab')).focusedItem?.objectName);
+    if (stops.at(-1)) await assertInSightOnBoard(app, stops.at(-1), 'reached with Tab:');
+  }
+  assert.ok(stops.includes('drawing-load-svg-2'), `the saved drawings come before it: ${stops.join(', ')}`);
+  await scrollBoard(app, -2000);
 
   // The question before a drawing is thrown away stands there as well, and does not move the board.
   await drawStroke(app, '360×640');
