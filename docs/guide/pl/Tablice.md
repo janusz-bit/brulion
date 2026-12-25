@@ -47,7 +47,7 @@ Tablica to plik `.canvas` w otwartym formacie **JSON Canvas** — tym samym, kt�
 - **Portale Advanced Canvas** z Obsidiana (`portal`, `interdimensionalEdges`) pokazują miniaturowy podgląd docelowej tablicy (tylko do odczytu) z otwieraniem kliknięciem, chronią przed brakującymi albo cyklicznymi odwołaniami i zachowują bezstratnie wszystkie pola wtyczki przy zapisie.
 
 ## Zapis, synchronizacja i eksport
-- Tablica zapisuje się sama chwilę po każdej zmianie. Gdy inne urządzenie albo Obsidian zmieni ją, kiedy jest otwarta, obie wersje łączą się karta po karcie.
+- Tablica zapisuje się sama chwilę po każdej zmianie. Gdy inne urządzenie albo Obsidian zmieni ją, kiedy jest otwarta, obie wersje łączą się karta po karcie. Jeśli jej plik jest uszkodzony albo zsynchronizowany tylko w części, zostaje taki, jaki jest: Brulion mówi o tym, zatrzymuje Twoje zmiany i zapisuje je, gdy plik da się znowu odczytać.
 - Gdy ta sama tablica zmieniła się na dwóch urządzeniach, synchronizacja scala ją karta po karcie (karta przesunięta na jednym i poprawiona na drugim zachowuje obie zmiany). Gdy to niemożliwe, **centrum synchronizacji** pokazuje obie wersje jako obrazy i przycisk **Scal tablice**.
 - **Więcej** → **Eksportuj jako obraz PNG** albo **Eksportuj jako obraz SVG** zapisuje obraz całej tablicy obok niej. Eksport notatnika do HTML pokazuje tablice jako obrazy.
 
