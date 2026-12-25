@@ -76,7 +76,7 @@ test('a damaged file of habits is told in the view, and read again on request', 
   await readAgain(app, 'habits-file-retry-btn');
   await app.waitFor({ objectName: 'habits-file-problem', gone: true });
   await app.waitFor({ objectName: 'habits-kpi-strip' });
-  // (The focus was on the button, which goes with the message, whoever had the file read.)
+  // (The watcher may have read the file before the button's own answer, which moves the focus.)
   await until(async () => (await app.state()).focusedItem?.text === 'Nawyki', 'the focus is on the heading');
 });
 
