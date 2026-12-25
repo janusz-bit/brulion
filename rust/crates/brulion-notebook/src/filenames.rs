@@ -457,6 +457,28 @@ mod tests {
         );
     }
 
+    /// Each word of a text is compared with the names filed under it: names that begin alike must
+    /// not all be under the word they share, or a large text takes minutes.
+    #[test]
+    fn names_that_begin_alike_are_filed_apart() {
+        let mut names = FileNames::default();
+        for i in 0..500 {
+            names.add_attachment(i, &format!("Wklejony obraz {}.png", 20_251_210_100_000 + i));
+        }
+        for table in [&names.folded, &names.shapes] {
+            assert_eq!(table.by_word.len(), 500);
+            assert!(table.wordless.is_empty());
+        }
+        let mut out = Vec::new();
+        names.find(
+            "![[Wklejony obraz 20251210100007.png]]",
+            Written::Plainly,
+            PageNames::InLinks,
+            &mut |i| out.push(i),
+        );
+        assert_eq!(out, [7]);
+    }
+
     #[test]
     fn names_in_a_text_of_an_unknown_encoding() {
         // "[[Żółw]] ![[tło.png]] Plan" in Windows-1250.
