@@ -204,7 +204,7 @@ German; English when none of them is asked).
 | 1 | internal or I/O error |
 | 2 | usage: unknown command or option, missing or invalid argument, a path outside the notebook or in `.brulion/` / `.trash/` |
 | 3 | not found: page, block, line, heading, history version |
-| 4 | conflict: stale ref, hash mismatch, ambiguous page name (with candidates), target exists, a file that keeps changing, not UTF-8 |
+| 4 | conflict: stale ref, hash mismatch, ambiguous page name (with candidates), target exists, a file that keeps changing, not UTF-8, an encrypted page (`note_encrypted`; in the running app also `note_locked`) |
 | 5 | unavailable: no notebook, not a folder, lock timeout, no running app, the app's remote control off, a grant's token the app refused (`unauthorized`), no notebook open in the app |
 | 6 | not understood: a date phrase, a week or month phrase, a recurrence, a query, a calculation; an extension that does not load or fails (`extension_error`) |
 | 7 | refused by policy: `--read-only`, a destructive command without `--allow-destructive` |
@@ -259,7 +259,7 @@ Never compute a hash yourself.
 | `config get [<key>]` | | read notebook settings from `.brulion/config.json` (all settings or a single key, including dotted `flashcards.<key>` and `enabledExtensions` / `disabledExtensions`) | |
 | `config set <key> <value>` | | validate and update a notebook setting in `.brulion/config.json` (preserving unknown keys and formatting, updating the settings note when present); honors `--dry-run` | yes |
 | `journal read [<date>]` | `[--blocks]`; also `journal [<date>]` | a daily note (today by default) | |
-| `journal path [<date>]` | | where a daily note is (also under another accepted name) | |
+| `journal path [<date>]` | | where a daily note is (also under another accepted name; `encrypted: true` for an encrypted page) | |
 | `journal append <text>` | `[--date D] [--stdin]` | a block in a daily note, created from the journal template | yes |
 | `week read [<when>]` | also `week [<when>]` | a weekly note (ISO week; this week by default): `{period, start, end, week, weekYear, path, exists, hash, content}` | |
 | `week path [<when>]` | | where a weekly note is, else where it will be created | |
@@ -383,7 +383,7 @@ Never compute a hash yourself.
 | `app paste` | `[--html H \| --stdin] [--text T] [--plain]` | paste into the focused item as from the clipboard: `text/html` (a note's editor converts it to Markdown, `editor.pasteHtml`) and `text/plain`; `--plain` carries the text alone, as Ctrl+Shift+V does. Answers `{prevented, inserted, focusedItem}`: `prevented` when the page took the paste, `inserted` when the text went in as the browser's own paste | yes |
 | `app key <keys>` | `[--count N]` | press keys: `Ctrl+K`, `Escape`, `"Down, Down, Return"` | yes |
 | `app wait` | `[--route R] [--text T --object-name N --type T --exact \| --handle H] [--gone] [--idle] [--timeout MS]` | until a route shows, an item is shown (or gone), the app is idle; exit 3 `timeout` | |
-| `app quit` | | quit the running app; it stays when a text in it cannot be saved, or a drawing, a comment, a table or a note on a PDF is not saved, or a message to an agent is not sent or a new task not added, and asks the user | yes |
+| `app quit` | | quit the running app; it stays when a text in it cannot be saved, or a drawing, a comment, a table, a note on a PDF or a quick capture for an encrypted day is not saved, or a message to an agent is not sent or a new task not added, and asks the user | yes |
 | `app eval <code>` | `[--extension X] [--stdin]` | evaluate Luau in the running app, as its Luau console: `{ok, value?, printed, error?, line?, traceback?}`; exit 6 `extension_error` when it fails ("Live changes" below) | yes |
 | `app extensions` | | every extension of the app with its state: `{extensions [{id, title, kind (builtin, page, live), state, message, line?, path, permissions, commands, views, hooks, types, typeMessage?}], live [{id, title, who, permissions, state, error?, line?}]}` | |
 | `app load <id>` | `(--file F \| --code C \| --stdin) [--title T] [--permissions write,ai,app]` | load Luau as a live extension for this run (it replaces a page or built-in of that id while loaded): `{ok, id, replaced, commands, views, hooks, contributions, theme?, inputRules?, tagStyles?, replacedViews?, permissions}`; exit 6 when it does not load | yes |
@@ -626,6 +626,13 @@ The command line is meant to run next to the app, Syncthing and Nextcloud:
   rewritten (`unsupported_encoding`, exit 4); a rename or a move, which rewrites the links of
   other notes, is not refused for such a note: it leaves the note as it is, byte for byte, and
   names it in `notUtf8` with the warning `not_utf8`.
+* **Never into an encrypted page.** `brulion-cli` has no key to a page encrypted in the app. A
+  command that reads a day whose page is encrypted (`journals/2026-12-24.mdenc`), or adds to it —
+  `capture`, `journal append`, `task add`, `remind add`, `habit tick`, `gym weigh`, `clip save`,
+  `page append today`, `uri run` … — ends with `note_encrypted` (exit 4, `details.path`), and no
+  plain page is made beside it. `app capture --text` asks the running app instead, which adds to the page while it
+  is unlocked there and answers `note_locked` (exit 4) while it is not. A day that has both files is its plain
+  one, as in the app.
 * **History.** The text a write replaces is kept in the device's version history with the reason
   `cli` — `history restore` brings it back, and the app on the same computer shows it as
   "Replaced from the command line (agent)" and can restore it. An agent on another device (the Pi
@@ -1802,7 +1809,8 @@ brulion-cli app wait --idle                      # nothing moving, nothing loadi
   path (it could replace a picture of the notebook; without one the screenshot goes to the
   runtime folder).
 * Exit codes of the app's errors: `bad_params` 2, `not_found`, `off_screen` and `timeout` 3,
-  `stale_handle`, `ambiguous_ref` and `busy` (a conversation's turn runs) 4, `not_ready` (no
+  `stale_handle`, `ambiguous_ref`, `busy` (a conversation's turn runs), `note_locked` (unlock the page
+  in the app, then try again), `note_encrypted` and `conflict` (the note kept changing) 4, `not_ready` (no
   window yet, a window hidden in the tray for a screenshot) and `unauthorized` (a token that is
   no grant) 5, `refused` (a disabled command, a password field's text) 7, `failed` 1; Luau that
   fails in `app eval` or `app load` 6 (`extension_error`).
@@ -1835,7 +1843,7 @@ mistyped parameters `bad_params` (with `param`) before the app runs anything.
 | `paste` | `html`, `text` (one of them), `plain` (text only, needs `text`) | `{prevented, inserted, focusedItem}` |
 | `key` | `sequence`, `count` (at most 1000 keys in all) | `{keys, handled: [bool…], focusedItem}` |
 | `waitFor` | `route`, `text` / `objectName` / `type` / `exact` or `handle`, `gone`, `idle`, `ms` (5000, at most 120000) | `{waitedMs, route, item?}`; `timeout` with `{route, ready, idle, conflicts?}` |
-| `quit` | | `{quitting: true}`, then the app quits; it stays when a text in a Source editor cannot be saved, or a drawing, a comment, a table or a note on a PDF is not saved, or a message to an agent is not sent or a new task not added, and asks the user about it |
+| `quit` | | `{quitting: true}`, then the app quits; it stays when a text in a Source editor cannot be saved, or a drawing, a comment, a table, a note on a PDF or a quick capture for an encrypted day is not saved, or a message to an agent is not sent or a new task not added, and asks the user about it |
 | `eval` | `code`, `extension` (its environment instead of the console's) | `{ok, value?, printed, error?, line?, traceback?}` (`ok` false: the code failed) |
 | `extensions` | | `{extensions: [{id, title, kind, state, message, line?, path, permissions, commands, views, hooks, types, typeMessage?, description?}], live: [{id, title, who, permissions, state, error?, line?}]}` |
 | `load` | `id`, `source`, `title`, `permissions` (`"write, ai"` or a list) | `{ok, id, replaced, commands, views, hooks, contributions, theme?, inputRules?, tagStyles?, replacedViews?, permissions, error?, line?}` |

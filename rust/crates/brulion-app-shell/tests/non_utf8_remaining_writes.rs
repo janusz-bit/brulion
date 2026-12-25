@@ -190,10 +190,10 @@ fn single_note_calls_still_change_a_utf8_note_with_its_bom_and_crlf() {
 
         let text = text_of(&fs, path);
         match method {
-            // Its text goes after the note's own, trimmed at the end (as before).
+            // Its text goes after the note's own, trimmed at the end, with the note's line endings.
             "qr.receive" => assert_eq!(
                 text,
-                format!("{}\n\n- Zeskanowane źdźbło", UTF8.trim_end()),
+                format!("{}\r\n\r\n- Zeskanowane źdźbło", UTF8.trim_end()),
                 "{name}"
             ),
             "bases.save" => assert_eq!(

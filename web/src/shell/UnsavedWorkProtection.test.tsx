@@ -2191,7 +2191,12 @@ describe('Drawing drafts — one map in the session', () => {
     expect(draftElementIds('/vault-2').has(stroke)).toBe(true);
 
     await act(async () => {
+      // Off the list alone, it keeps them with its files.
       await useAppStore.getState().deleteVault('/vault-2');
+    });
+    expect(draftElementIds('/vault-2').has(stroke)).toBe(true);
+    await act(async () => {
+      await useAppStore.getState().deleteVault('/vault-2', true);
     });
     await act(async () => {
       await useAppStore.getState().createVault('vault-2', '/vault-2');
@@ -3093,7 +3098,7 @@ describe('Drawing drafts — one map in the session', () => {
             break;
           case 'deleteOtherNotebook': {
             const other = here() === '/vault-1' ? '/vault-2' : '/vault-1';
-            await run(() => useAppStore.getState().deleteVault(other));
+            await run(() => useAppStore.getState().deleteVault(other, true));
             drop((s) => s.vault === other);
             break;
           }

@@ -162,6 +162,43 @@ describe('QuickCaptureWindow: capturing to a new page never overwrites a case-tw
     await waitFor(() => expect(useAppStore.getState().activePage?.id).toBe(created?.id));
   });
 
+  it.each(['journal', 'task'])('saves a recording for the %s, and keeps it when it is refused', async (target) => {
+    const onClose = vi.fn();
+    render(<QuickCaptureBody host="modal" onClose={onClose} />);
+    fireEvent.click(screen.getByTestId(`capture-target-${target}`));
+    fireEvent.change(screen.getByTestId('capture-textarea'), { target: { value: 'Gęślą jaźń' } });
+    fireEvent.click(screen.getByTestId('voice-record-btn'));
+    await screen.findByTestId('voice-stop-btn');
+    const { call } = client;
+    const refuse = (method: string) =>
+      vi.spyOn(client, 'call').mockImplementation((async (asked: string, params: never) => {
+        if (asked === method) throw new Error('dysk pełny');
+        return call.call(client, asked as never, params);
+      }) as never);
+    const save = () => fireEvent.click(screen.getByTestId('capture-save-btn'));
+    const saved = () => calls.filter(({ method }) => method === 'page.saveAttachment');
+
+    // Refused itself, and then its text: it is still there, and is saved once.
+    const writer = target === 'journal' ? 'journal.capture' : 'tasks.add';
+    for (const method of ['page.saveAttachment', writer]) {
+      const spy = refuse(method);
+      save();
+      expect(await screen.findByTestId('capture-error')).toHaveTextContent('dysk pełny');
+      expect(screen.getByTestId('voice-filename')).toBeInTheDocument();
+      await waitFor(() => expect(screen.getByTestId('capture-save-btn')).toBeEnabled());
+      spy.mockRestore();
+    }
+    save();
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(saved()).toHaveLength(1);
+    expect(saved()[0]!.params).not.toHaveProperty('pageId');
+    const written = calls.filter(({ method }) => method === writer);
+    expect(written).toHaveLength(1);
+    expect((written[0]!.params as { text: string }).text).toMatch(
+      /^Gęślą jaźń\n\s*!\[\[assets\/recording-.*\.webm\]\]$/,
+    );
+  });
+
   it('creates "Żółć" directly when no case-twin exists', async () => {
     const onClose = vi.fn();
     render(<QuickCaptureBody host="modal" onClose={onClose} />);

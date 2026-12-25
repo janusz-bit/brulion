@@ -8,7 +8,7 @@
 mod common;
 
 use brulion_automation::{
-    Access, KnownNotebook, MAX_PROMPT_LENGTH, NotebookWriter, execute, match_notebook,
+    Access, KnownNotebook, MAX_PROMPT_LENGTH, NotebookWriter, execute, match_notebook, planned,
 };
 use brulion_qtjson::{Object, Value};
 use common::Env;
@@ -671,4 +671,59 @@ fn a_folder_that_differs_only_in_case_matches_on_the_second_try() {
         name: "Praca".into(),
     }];
     assert_eq!(match_notebook("/HOME/ala/praca", &known).index, Some(0));
+}
+
+/// A day whose page is encrypted: an address opens that page, and one that writes into the day
+/// says so. Only the app has the key, so no headless writer carries it out: nothing plain goes
+/// beside the page nor into its file.
+#[test]
+fn an_encrypted_day() {
+    let encrypted = "journals/2026-11-20.mdenc";
+    let mut env = env();
+    env.put(encrypted, b"{}");
+    env.put(
+        ".brulion/config.json",
+        br#"{"journalFileFormat": "yyyy-MM-dd"}"#,
+    );
+    let _ = env.notebook.index();
+    for uri in [
+        "brulion://append?text=tajne",
+        "brulion://append?date=dzisiaj&text=tajne",
+        "brulion://append?page=2026-11-20&text=tajne",
+        "brulion://append?page=journals/2026-11-20&create=yes&text=tajne",
+        "brulion://prepend?page=today&text=tajne",
+        "brulion://task?text=tajne&due=jutro",
+        "brulion://capture?text=tajne+jutro+o+18",
+    ] {
+        let p = env.plan_of(uri);
+        assert!(p.ok(), "{uri}: {} {}", p.error, p.detail);
+        assert!(p.encrypted, "{uri}");
+        assert_eq!(p.path, encrypted, "{uri}");
+        assert!(p.exists, "{uri}");
+        assert_eq!(p.initial_text, "", "{uri}");
+        // (What the app writes while the page is unlocked there.)
+        let text = planned(&p, "- wpis\n", true).expect(uri).text;
+        assert!(text.contains("tajne") && text.contains("- wpis"), "{text}");
+
+        let o = env.run(uri);
+        assert!(!o.ok, "{uri}");
+        assert_eq!(o.error, "note_encrypted", "{uri}");
+        assert_eq!(o.message, encrypted, "{uri}");
+        assert!(!env.exists("journals/2026-11-20.md"), "{uri}");
+        assert_eq!(env.read(encrypted), b"{}", "{uri}");
+    }
+
+    let open = env.run("brulion://open?page=today");
+    assert!(open.ok);
+    assert_eq!(open.path, encrypted);
+
+    // With both files the day is its plain one, as the app shows it.
+    env.put("journals/2026-11-20.md", b"- jawne\n");
+    let o = env.run("brulion://append?text=dopisane");
+    assert!(o.ok, "{}", o.error);
+    assert_eq!(
+        env.read("journals/2026-11-20.md"),
+        "- jawne\n- dopisane\n".as_bytes()
+    );
+    assert_eq!(env.read(encrypted), b"{}");
 }

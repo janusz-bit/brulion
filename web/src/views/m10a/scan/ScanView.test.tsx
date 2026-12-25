@@ -720,6 +720,72 @@ describe('ScanView page previews', () => {
     expect(screen.getByTestId('scan-handle-tl').style.left).toBe('9%');
   });
 
+  it.each([
+    ['Notatki/Żółw.md', false],
+    ['journals/2026-12-24.mdenc', true],
+    ['journals/2026-12-25.md', false],
+  ])('the link of a scan for %s goes in by who can write it', async (pageId, isEncrypted) => {
+    const isUnwritten = pageId.endsWith('25.md');
+    const isOfShell = isEncrypted || isUnwritten;
+    shell.tauri = true;
+    shell.save.mockReset().mockResolvedValue({
+      savedPath: 'assets/Skan.pdf',
+      markdownEmbed: '![[assets/Skan.pdf]]',
+    });
+    let isUnlocked = false;
+    let refused = isUnwritten ? 'page.read' : '';
+    const call = vi.fn(async (method: string) => {
+      if (method === refused) throw new Error('strona tego dnia jest zaszyfrowana');
+      return method === 'encryption.status' ? { isUnlocked } : {};
+    });
+    useAppStore.setState({
+      client: { call } as never,
+      loadAttachments: async () => {},
+      refreshCoreData: async () => {},
+      activePage: { id: pageId, unwritten: isUnwritten } as never,
+    });
+    useAppStore.setState({ language: 'pl', platform: 'android' });
+    useAppStore.getState().openScanView({ insertIntoPageId: pageId });
+    render(<ScanView />);
+    await importOne();
+    const save = () => fireEvent.click(screen.getByTestId('scan-save-btn'));
+    const appended = () => call.mock.calls.filter(([method]) => method === 'page.append');
+    if (isEncrypted) {
+      // Locked: nothing is saved, and the pages stay.
+      save();
+      await waitFor(() =>
+        expect(toasts()).toEqual([
+          'Nie udało się zapisać PDF: Strona „2026-12-24” jest zaszyfrowana i zablokowana. Odblokuj ją, a potem spróbuj ponownie.',
+        ]),
+      );
+      expect(shell.save).not.toHaveBeenCalled();
+      isUnlocked = true;
+    }
+    if (isUnwritten) {
+      save();
+      await waitFor(() => expect(toasts()).toEqual(['Nie udało się zapisać PDF: strona tego dnia jest zaszyfrowana']));
+      expect(shell.save).not.toHaveBeenCalled();
+    }
+    // The page may be locked once the scan is saved: it is said where that is, and not saved twice.
+    refused = isOfShell ? 'page.append' : '';
+    await waitFor(() => expect(screen.getByTestId('scan-save-btn')).toBeEnabled());
+    save();
+    await waitFor(() => expect(useAppStore.getState().scanViewOpen).toBe(false));
+    expect(shell.save).toHaveBeenCalledOnce();
+    expect(toasts().at(-1)).toBe(
+      isOfShell
+        ? 'Zapisano assets/Skan.pdf, ale link nie trafił do żadnej notatki: strona tego dnia jest zaszyfrowana'
+        : 'Zapisano assets/Skan.pdf',
+    );
+    const { insertIntoPageId } = shell.save.mock.calls[0]![0] as { insertIntoPageId?: string };
+    expect(insertIntoPageId).toBe(isOfShell ? undefined : pageId);
+    expect(appended()).toEqual(
+      isOfShell
+        ? [['page.append', { pageId, text: '- ![[assets/Skan.pdf]]', separator: 'line' }]]
+        : [],
+    );
+  });
+
   // ---- What is saved is what was shown, and nothing photographed is lost -------------------------
 
   const count = (n: number) => waitFor(() => expect(screen.getByTestId('scan-page-count')).toHaveTextContent(`Strony: ${n}`));

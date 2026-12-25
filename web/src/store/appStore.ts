@@ -5,6 +5,8 @@ import { normalizePolishCountdown, translate, translatePlural } from '@/i18n';
 import { caldavSyncResultText } from '@/i18n/caldavSyncText';
 import { createNewPage as createNewPageRpc } from '@/rpc/createNewPage';
 import { createAnswerOrder, createLatestWins, type LatestTicket } from '@/utils/latestWins';
+import { releaseCaptureDrafts } from '@/shell/captureDraft';
+import { localTodayIso } from '@/shell/localDay';
 import { findVaultAttachment } from '@/shell/assetUrls';
 import { sentIsSaved } from '@/shell/androidRetire';
 import { canvasRefusal } from '@/shell/canvasErrors';
@@ -1345,6 +1347,8 @@ export interface AppState {
   // Backend snapshots (zero business logic in TS)
   tree: TreeListResult | null;
   journalDays: JournalDay[];
+  /** The local day `journalDays` was read on (its `isToday` is of that one); '' before that. */
+  journalReadOn: string;
   journalDayContext: JournalDayContextResult | null;
   pagesMeta: PageMetaEntry[];
   savedSearches: SavedSearchDto[];
@@ -3027,10 +3031,11 @@ async function saveOpenEditors(): Promise<void> {
 /**
  * Before another notebook is opened: what is typed goes into the one it was typed for, and the user
  * is asked about what cannot be saved, and about the drafts that are lost with it (`isLost`): those
- * of encrypted notes go with their keys, the others wait for their notebook. `false`: they stay.
+ * of encrypted notes go with their keys, the others wait for their notebook, and so does a quick
+ * capture, whatever it is for. `false`: they stay.
  */
 async function leaveNotebook(
-  isLost: (draft: UnsavedDraft) => boolean = ({ secret }) => secret,
+  isLost: (draft: UnsavedDraft) => boolean = ({ kind, secret }) => secret && kind !== 'capture',
 ): Promise<boolean> {
   await saveOpenEditors();
   return leaveSources(undefined, {
@@ -3386,9 +3391,36 @@ export function showsEncryptedText(state: AppState): boolean {
   );
 }
 
+/** A day of the journal after a change; the text of an encrypted one is on its page alone. */
+function dayWithBlocks(day: JournalDay, blocks: JournalDay['blocks']): JournalDay {
+  return day.encrypted ? day : { ...day, blocks };
+}
+
 /** An encrypted note's page with all of its decrypted text taken out. */
 function blankLockedPage(page: PageDetail): PageDetail {
   return { ...page, unlocked: false, content: '', blocks: [], properties: [], tags: [] };
+}
+
+/** What is shown beside a page, without anything of its text. */
+const NOTHING_OF_A_PAGE = {
+  activePageOutline: [],
+  activePageRichBlocks: null,
+  activePageBacklinks: { linked: [], unlinked: [], outgoing: [], outgoingUnlinked: [] },
+  activePageStats: null,
+  activePageComments: null,
+};
+
+/** The encryption of a page whose passages are locked. */
+function lockedEncryption(
+  encryption: EncryptionStatusResult,
+  keyringCount: number,
+): EncryptionStatusResult {
+  return {
+    ...encryption,
+    isUnlocked: false,
+    keyringCount,
+    inlineSpans: encryption.inlineSpans.map((span) => ({ ...span, decryptedText: undefined })),
+  };
 }
 
 /**
@@ -3439,18 +3471,11 @@ function scrubLockedNotes(
     stackedPages: state.stackedPages.map((card) =>
       locks(card.id, !!card.encrypted) ? { ...card, content: '', tags: [] } : card,
     ),
+    journalDays: state.journalDays.map((day) =>
+      day.blocks.length > 0 && locks(day.pageId, !!day.encrypted) ? { ...day, blocks: [] } : day,
+    ),
     ...(encryption && (spansLocked || activeLocked)
-      ? {
-          activePageEncryption: {
-            ...encryption,
-            isUnlocked: false,
-            keyringCount,
-            inlineSpans: encryption.inlineSpans.map((span) => ({
-              ...span,
-              decryptedText: undefined,
-            })),
-          },
-        }
+      ? { activePageEncryption: lockedEncryption(encryption, keyringCount) }
       : {}),
   };
 }
@@ -3539,9 +3564,10 @@ function resumeDrawingBoard(get: () => AppState, until: SuspendedDrawingBoard['u
  * What a lock of encrypted notes makes of the work that holds a secret and is not in a note yet: a
  * comment being written, a drawing, a text that could not be saved. When the time was over it is
  * hidden until the note is unlocked (`hide`): the user did nothing, and was told nothing. A lock by
- * hand, and that of the app, drops it (`drop`).
+ * hand, and that of the app, drops it (`drop`). Only the one by hand drops the draft of a quick
+ * capture as well (`captureDraft.ts`).
  */
-type SecretDrafts = 'hide' | 'drop';
+type SecretDrafts = 'hide' | 'drop' | 'drop by hand';
 
 /**
  * Keys were taken away — all of them, or one note's (`pageId`): the drafts holding such a secret
@@ -3555,7 +3581,10 @@ function lockSecretDrafts(
   before: AppState = state,
 ): Partial<AppState> {
   const note = pageId === undefined ? undefined : { vaultPath: state.vaultPath, pageId };
-  const taken = drafts === 'hide' ? hideSecretSessionDrafts(note) : forgetSecretSessionDrafts(note);
+  const taken =
+    drafts === 'hide'
+      ? hideSecretSessionDrafts(note)
+      : forgetSecretSessionDrafts(note, { byHand: drafts === 'drop by hand' });
   const holdsSecret = (draftId: string | null, target: string | null) =>
     (draftId !== null && taken.has(draftId)) ||
     (target !== null &&
@@ -3564,7 +3593,7 @@ function lockSecretDrafts(
         : target === pageId));
   const suspended = suspendedDrawingBoard;
   if (
-    drafts === 'drop' &&
+    drafts !== 'hide' &&
     suspended &&
     ((suspended.until === 'note' && pageId === undefined) ||
       holdsSecret(suspended.draftId, suspended.drawingInsertTargetPageId))
@@ -3649,6 +3678,42 @@ function unlockedSince(shown: PageDetail | null, read: PageDetail, asked: number
   );
 }
 
+/** Up to which question the answers are from before a lock: of every encrypted note, and of one. */
+const textLocks = { every: 0, notes: new Map<string, number>() };
+
+/** Encrypted notes lock now: all, or the one with `pageId`. */
+function textLocked(pageId?: string): void {
+  if (pageId) textLocks.notes.set(pageId, lockOrder.asked);
+  else textLocks.every = lockOrder.asked;
+}
+
+/** Whether `pageId`, or passages in it, locked after question `asked` was sent. */
+function lockedSince(pageId: string, asked: number): boolean {
+  return Math.max(textLocks.every, textLocks.notes.get(pageId) ?? 0) >= asked;
+}
+
+/**
+ * `read`, asked for with question `asked`, as it may be shown: without its text when the note locked
+ * while the answer was on its way, unless the user opened it again since.
+ */
+function withoutLockedText(state: AppState, read: PageDetail, asked: number): PageDetail {
+  const isOpenAgain = [state.activePage, state.splitPage].some(
+    (shown) => shown?.id === read.id && isOpenEncryptedPage(shown),
+  );
+  const isStale = isOpenEncryptedPage(read) && !isOpenAgain && lockedSince(read.id, asked);
+  return isStale ? blankLockedPage(read) : read;
+}
+
+/** `encryption` of `pageId`, asked for with question `asked`: no passage that locked since is open. */
+function passagesAsShown(
+  encryption: EncryptionStatusResult | null,
+  pageId: string,
+  asked: number,
+): EncryptionStatusResult | null {
+  const isStale = encryption !== null && lockedSince(pageId, asked) && asked >= lockOrder.opened;
+  return isStale ? lockedEncryption(encryption, 0) : encryption;
+}
+
 /** What the user did with question `asked` opened the app, or a note's key: see `lockOrder`. */
 function openedLock(part: 'unlocked' | 'opened', asked: number): void {
   lockOrder[part] = Math.max(lockOrder[part], asked);
@@ -3697,6 +3762,7 @@ function answeredLock(
 /** The answer to question `asked` about the app's lock, and what a lock takes off the screen. */
 function shownLockStatus(state: AppState, asked: number, answer: LockStatus): Partial<AppState> {
   const lockStatus = answeredLock(state, asked, answer);
+  if (lockStatus.locked && !state.lockStatus.locked) textLocked();
   return {
     lockStatus,
     ...(lockStatus.locked && !state.lockStatus.locked
@@ -3737,10 +3803,18 @@ function isAboutThisWindow(get: () => AppState, set: StoreSetter, event: ShellEv
   if (windowTie === 'leads') return true;
   if (event.type !== 'vault.changed') return !notebookIsAway || HEARD_WHILE_AWAY.has(event.type);
   const { reason } = event;
+  if (windowTie === 'follows' && (reason === 'deleted' || reason === 'created')) {
+    // (The quick capture keeps a draft for each notebook, also for one that is not open.)
+    forgetNotebookSessionDrafts(event.vaultPath);
+  }
+  if ((reason === 'deleted' || reason === 'removed') && event.vaultPath === get().previousVaultPath) {
+    // (The user comes back to another one from the documentation.)
+    set({ previousVaultPath: null });
+  }
   const isOwn = event.vaultPath === vaultPath;
   // (One made anew in the folder of a deleted one is another one.)
   const isAnother = reason === 'created' || (reason === 'opened' && !isOwn);
-  if (isAnother || (isOwn && (reason === 'closed' || reason === 'deleted'))) {
+  if (isAnother || (isOwn && ['closed', 'deleted', 'removed'].includes(reason))) {
     if (windowTie === 'stays') set({ notebookIsAway: true });
     else startAgainWith(isAnother ? event.vaultPath : '', get, set);
     return false;
@@ -3808,10 +3882,12 @@ async function readAppLock(get: () => AppState, set: StoreSetter): Promise<void>
 function readNotebookAgain(get: () => AppState, after: string): void {
   get()
     .refreshCoreData()
-    .catch((err: unknown) => {
-      const reason = normalizeRpcError(err).message;
-      void diagLogEvent('app', 'warning', `the notebook was not read after ${after}: ${reason}`);
-    });
+    .catch((err: unknown) => notebookNotRead(after, err));
+}
+
+function notebookNotRead(after: string, err: unknown): void {
+  const reason = normalizeRpcError(err).message;
+  void diagLogEvent('app', 'warning', `the notebook was not read after ${after}: ${reason}`);
 }
 
 /**
@@ -3830,6 +3906,7 @@ function followHabits(get: () => AppState): void {
 function followAppLock(get: () => AppState, set: StoreSetter, locked: boolean): void {
   const asked = askLock();
   if (locked) {
+    textLocked();
     set((state) =>
       shownLockStatus(state, asked, { ...state.lockStatus, locked: true, keyringCount: 0 }),
     );
@@ -3874,6 +3951,7 @@ async function showNotesLocked(
   const activeReadId = lockedId(before.activePage);
   const splitReadId = lockedId(before.splitPage);
   if (!pageId) encryptedTextUsedAt = null;
+  textLocked(pageId);
   set((state) => {
     const lockStatus = answeredLock(state, asked, keys);
     return {
@@ -3899,10 +3977,17 @@ async function showNotesLocked(
   const readsBack = (shown: PageDetail | null, read: PageDetail | null) =>
     read !== null && shown?.id === read.id && !unlockedSince(shown, read, statusAsked);
   const statusCounts = encStatus && statusAsked >= lockOrder.opened;
+  // (Another lock may have come since: what it took off the screen stays off.)
   set((state) => ({
-    ...(page && readsBack(state.activePage, page) ? { activePage: page } : {}),
-    ...(statusCounts && state.activePageId === activeId ? { activePageEncryption: encStatus } : {}),
-    ...(splitPage && readsBack(state.splitPage, splitPage) ? { splitPage } : {}),
+    ...(page && readsBack(state.activePage, page)
+      ? { activePage: withoutLockedText(state, page, statusAsked) }
+      : {}),
+    ...(statusCounts && state.activePageId === activeId
+      ? { activePageEncryption: passagesAsShown(encStatus, activeId ?? '', statusAsked) }
+      : {}),
+    ...(splitPage && readsBack(state.splitPage, splitPage)
+      ? { splitPage: withoutLockedText(state, splitPage, statusAsked) }
+      : {}),
     lockStatus: answeredLock(state, statusAsked, encStatus),
   }));
 }
@@ -3989,6 +4074,7 @@ function createVaultScopedResetState(nextVaultPath: string) {
     activeTabId: '',
     tree: null as TreeListResult | null,
     journalDays: [] as JournalDay[],
+    journalReadOn: '',
     journalDayContext: null as JournalDayContextResult | null,
     pagesMeta: [] as PageMetaEntry[],
     savedSearches: [] as SavedSearchDto[],
@@ -4446,6 +4532,7 @@ async function refreshLocalizedData(
     view: 'month' as CalendarViewMode,
   };
 
+  const journalReadOn = localTodayIso();
   const [
     tabsRes,
     syncRes,
@@ -4523,6 +4610,7 @@ async function refreshLocalizedData(
     ...(journalRes
       ? {
           journalDays: journalRes.days,
+          journalReadOn,
           totalDaysWithNotes: journalRes.totalDaysWithNotes,
           todaySummary: journalRes.todaySummary,
           upcomingReminder: normalizeUpcomingReminderCountdown(journalRes.todaySummary.nextAlarm),
@@ -4572,16 +4660,19 @@ async function refreshLocalizedData(
         client.call('comments.list', { pageId: activePageId }).catch(() => null),
       ]);
     if (get().vaultPath !== expectedVaultPath || get().activePageId !== activePageId) return;
+    const shownPage = page && withoutLockedText(get(), page, lockAsked);
     set((state) => ({
-      ...(page ? { activePage: page } : {}),
+      ...(page ? { activePage: shownPage } : {}),
       ...(backlinks ? { activePageBacklinks: backlinks } : {}),
       ...(outline ? { activePageOutline: outline.items } : {}),
       ...(richBlocks ? { activePageRichBlocks: richBlocks } : {}),
       ...(statsRes ? { activePageStats: statsRes.page ?? null, vaultStats: statsRes.vault } : {}),
-      ...(encStatus ? { activePageEncryption: encStatus } : {}),
+      ...(encStatus
+        ? { activePageEncryption: passagesAsShown(encStatus, activePageId, lockAsked) }
+        : {}),
       lockStatus: answeredLock(state, lockAsked, encStatus),
       ...(commentsRes ? { activePageComments: commentsRes } : {}),
-      ...(state.activePage ? {} : {}),
+      ...(shownPage === page ? {} : NOTHING_OF_A_PAGE),
     }));
   }
 }
@@ -4706,6 +4797,7 @@ const INITIAL_DATA_STATE = {
 
   tree: null as TreeListResult | null,
   journalDays: [] as JournalDay[],
+  journalReadOn: '',
   journalDayContext: null as JournalDayContextResult | null,
   pagesMeta: [] as PageMetaEntry[],
   savedSearches: [] as SavedSearchDto[],
@@ -4959,9 +5051,8 @@ export const useAppStore = create<AppState>((set, get) => ({
           // Another notebook was shown until now (one that is locked was restored from a file).
           ...(pageStarts ? {} : createVaultScopedResetState(boot.vaultPath)),
           unsubscribe,
-          nativeCleanup: isDesktopTauri(boot.platform)
-            ? subscribeQuitRequested(() => Promise.resolve())
-            : null,
+          // (What was typed into a quick capture before the lock was known is only there.)
+          nativeCleanup: isDesktopTauri(boot.platform) ? subscribeQuit() : null,
           ready: false,
           loading: false,
           error: null,
@@ -5096,15 +5187,20 @@ export const useAppStore = create<AppState>((set, get) => ({
           }
           case 'encryption.locked': {
             const asked = askLock();
-            const { pageId, timeOver } = event;
+            const { pageId, timeOver, byHand } = event;
+            const drafts = timeOver ? 'hide' : byHand ? 'drop by hand' : 'drop';
             const keys = pageId ? null : { keyringCount: 0 };
             // (Only then does the shell still take what is typed: after any other lock its keys are
             // gone, and waiting for the refusal would leave the text on the screen.)
             const saved = timeOver ? flushEditsOfLockedNotes(pageId) : Promise.resolve();
             notesLockShown = saved.then(() => {
               if (get().client !== client) return;
-              return showNotesLocked(get, set, asked, keys, timeOver ? 'hide' : 'drop', pageId);
+              return showNotesLocked(get, set, asked, keys, drafts, pageId);
             });
+            break;
+          }
+          case 'encryption.decrypted': {
+            releaseCaptureDrafts({ vaultPath: get().vaultPath, pageId: event.pageId });
             break;
           }
           case 'lock.changed': {
@@ -5337,6 +5433,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       // First phase: only what the first frame — the journal or the tab that was selected, and
       // the shell around it — is drawn from. Every call here waits behind the one before it in
       // the shell, so the rest (the data of the other views) is asked for after `ready`.
+      const journalReadOn = localTodayIso();
       const [tree, journal, tabsRes, settingsRes, layoutRes] = await Promise.all([
         client.call('tree.list', {}),
         client.call('journal.list', {}),
@@ -5403,6 +5500,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         vaultSwitcherOpen: false,
         tree,
         journalDays: journal.days,
+        journalReadOn,
         journalDayContext: null,
         totalDaysWithNotes: journal.totalDaysWithNotes,
         todaySummary: journal.todaySummary,
@@ -5652,6 +5750,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       const coreEditorTicket = editorMutationGuard.watch();
       const coreDerivedTicket = derivedRefreshGuard.watch();
       const agentsTicket = agentsListOrder.begin();
+      const journalReadOn = localTodayIso();
       const [tree, journal, tasksRes, tagsRes, graphRes, tabsRes, notificationsRes, agentsRes] =
         await Promise.all([
           client.call('tree.list', {}),
@@ -5709,6 +5808,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         ...(!editorMutatedDuringCore
           ? {
               journalDays: journal.days,
+              journalReadOn,
               totalDaysWithNotes: journal.totalDaysWithNotes,
             }
           : {}),
@@ -5776,10 +5876,12 @@ export const useAppStore = create<AppState>((set, get) => ({
             ]);
           if (!epoch.isCurrent() || get().vaultPath !== expectedVaultPath) return;
           if (get().activeDestination !== 'page' || get().activePageId !== activePageId) return;
+          const lockedMeanwhile = withoutLockedText(get(), page, lockAsked) !== page;
           const editorMutatedDuringPageRead =
             !pageReadEditorTicket.isCurrent() ||
             inFlightEditorCommands.length > 0 ||
-            unlockedSince(get().activePage, page, lockAsked);
+            unlockedSince(get().activePage, page, lockAsked) ||
+            lockedMeanwhile;
           const derivedStaleDuringPageRead = !pageReadDerivedTicket.isCurrent();
           set((state) => ({
             ...(!editorMutatedDuringPageRead ? { activePage: page } : {}),
@@ -5792,9 +5894,10 @@ export const useAppStore = create<AppState>((set, get) => ({
                   vaultStats: statsRes?.vault ?? state.vaultStats,
                 }
               : {}),
-            activePageEncryption: encStatus,
+            // (A lock asks for it again: these passages were read before it.)
+            ...(lockedSince(activePageId, lockAsked) ? {} : { activePageEncryption: encStatus }),
+            ...(lockedMeanwhile ? {} : { activePageComments: commentsRes }),
             lockStatus: answeredLock(state, lockAsked, encStatus),
-            activePageComments: commentsRes,
           }));
         } catch {
           // Page may have been deleted; keep current state safe.
@@ -5810,7 +5913,8 @@ export const useAppStore = create<AppState>((set, get) => ({
           const editorMutatedDuringSplitRead =
             !splitReadEditorTicket.isCurrent() ||
             inFlightEditorCommands.length > 0 ||
-            unlockedSince(get().splitPage, splitPage, splitLockAsked);
+            unlockedSince(get().splitPage, splitPage, splitLockAsked) ||
+            withoutLockedText(get(), splitPage, splitLockAsked) !== splitPage;
           if (!editorMutatedDuringSplitRead && get().splitPageId === currentSplitId) {
             set({ splitPage });
           }
@@ -5998,7 +6102,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (target.destination === 'page' && target.pageId) {
       const lockAsked = askLock();
       try {
-        const [page, backlinks, outline, richBlocks, statsRes, encStatus, commentsRes] =
+        const [read, backlinks, outline, richBlocks, statsRes, encStatus, commentsRes] =
           await Promise.all([
             client.call('page.read', { pageId: target.pageId }),
             client.call('page.backlinks', { pageId: target.pageId }).catch(() => ({
@@ -6016,6 +6120,8 @@ export const useAppStore = create<AppState>((set, get) => ({
         if (!navTicket.isCurrent()) {
           return;
         }
+        const page = withoutLockedText(get(), read, lockAsked);
+        const status = passagesAsShown(encStatus, target.pageId, lockAsked);
         tabTitle = page.title;
         set({
           activePage: page,
@@ -6024,9 +6130,10 @@ export const useAppStore = create<AppState>((set, get) => ({
           activePageRichBlocks: richBlocks,
           activePageStats: statsRes?.page ?? null,
           vaultStats: statsRes?.vault ?? get().vaultStats,
-          activePageEncryption: encStatus,
+          activePageEncryption: status,
           lockStatus: answeredLock(get(), lockAsked, encStatus),
           activePageComments: commentsRes,
+          ...(page === read ? {} : NOTHING_OF_A_PAGE),
         });
       } catch (err) {
         if (!navTicket.isCurrent()) {
@@ -6599,7 +6706,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!client) return null;
     const created = await createNewPageRpc(client, title, folderId);
     set((state) => nextWidgetRevisionPatch(state));
-    await get().refreshCoreData();
+    // (Made: another try would make a second one.)
+    await get()
+      .refreshCoreData()
+      .catch((err: unknown) => notebookNotRead('a new page', err));
     await get().navigate({ destination: 'page', pageId: created.id });
     return created;
   },
@@ -6786,6 +6896,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         navTicket.isCurrent() && (state.activePageId === pageId || state.activePage?.id === pageId)
       );
     };
+    const writeAsked = askLock();
     const updated = await client.call('page.write', {
       pageId,
       content,
@@ -6795,10 +6906,29 @@ export const useAppStore = create<AppState>((set, get) => ({
     });
     const journalDayAfterWrite = get().journalDays.find((day) => day.pageId === pageId);
     const lockAsked = askLock();
+    // The saved page as it is shown: a lock since then took its text off the screen.
+    const shownNow = (state: AppState) => withoutLockedText(state, updated, writeAsked);
+    const savedCard = (state: AppState, card: AppState['stackedPages'][number]) => {
+      if (card.id !== pageId) return card;
+      const { id, title: name, content: text, tags, encrypted } = shownNow(state);
+      return {
+        ...card,
+        id,
+        title: name,
+        content: text,
+        tags: tags ?? card.tags,
+        encrypted: encrypted ?? card.encrypted,
+      };
+    };
+    // (Written: a caller that hears of a failure saves it again, a new page as a second one.)
+    const notRead = (err: unknown) => {
+      notebookNotRead('a save of a page', err);
+      return null;
+    };
     const followUps = stillMain()
       ? await Promise.all([
-          client.call('page.backlinks', { pageId: updated.id }),
-          client.call('page.outline', { pageId: updated.id }),
+          client.call('page.backlinks', { pageId: updated.id }).catch(notRead),
+          client.call('page.outline', { pageId: updated.id }).catch(notRead),
           client.call('page.richBlocks', { pageId: updated.id }).catch(() => null),
           client.call('stats.summary', { pageId: updated.id }).catch(() => null),
           client.call('encryption.status', { pageId: updated.id }).catch(() => null),
@@ -6808,36 +6938,34 @@ export const useAppStore = create<AppState>((set, get) => ({
       // The save's answer is from the lock, and the user opened the note again while the rest was
       // read: the unlock read what is shown now.
       set(nextWidgetRevisionPatch);
+    } else if (followUps && stillMain() && shownNow(get()) !== updated) {
+      set((state) => ({
+        ...nextWidgetRevisionPatch(state),
+        activePage: shownNow(state),
+        activePageId: updated.id,
+        splitPage: state.splitPage?.id === pageId ? shownNow(state) : state.splitPage,
+        stackedPages: state.stackedPages.map((card) => savedCard(state, card)),
+      }));
     } else if (followUps && stillMain()) {
       const [backlinks, outline, richBlocks, statsRes, encStatus] = followUps;
       set((state) => ({
         ...nextWidgetRevisionPatch(state),
         activePage: updated,
         activePageId: updated.id,
-        activePageBacklinks: backlinks,
-        activePageOutline: outline.items,
+        activePageBacklinks: backlinks ?? state.activePageBacklinks,
+        activePageOutline: outline?.items ?? state.activePageOutline,
         activePageRichBlocks: richBlocks,
         activePageStats: statsRes?.page ?? state.activePageStats,
         vaultStats: statsRes?.vault ?? state.vaultStats,
-        activePageEncryption: encStatus,
+        // (A lock asks for it again: these passages were read before it.)
+        ...(lockedSince(updated.id, writeAsked) ? {} : { activePageEncryption: encStatus }),
         lockStatus: answeredLock(state, lockAsked, encStatus),
         splitPage:
-          state.splitPage && state.splitPage.id === pageId ? updated : state.splitPage,
-        stackedPages: state.stackedPages.map((card) =>
-          card.id === pageId
-            ? {
-                ...card,
-                id: updated.id,
-                title: updated.title,
-                content: updated.content,
-                tags: updated.tags ?? card.tags,
-                encrypted: updated.encrypted ?? card.encrypted,
-              }
-            : card,
-        ),
+          state.splitPage?.id === pageId ? shownNow(state) : state.splitPage,
+        stackedPages: state.stackedPages.map((card) => savedCard(state, card)),
         journalDays: state.journalDays.map((day) =>
           day.pageId === pageId && day === journalDayAfterWrite
-            ? { ...day, blocks: updated.blocks }
+            ? dayWithBlocks(day, updated.blocks)
             : day,
         ),
       }));
@@ -6845,21 +6973,10 @@ export const useAppStore = create<AppState>((set, get) => ({
       set((state) => ({
         ...nextWidgetRevisionPatch(state),
         splitPage:
-          state.splitPage && state.splitPage.id === pageId ? updated : state.splitPage,
-        stackedPages: state.stackedPages.map((card) =>
-          card.id === pageId
-            ? {
-                ...card,
-                id: updated.id,
-                title: updated.title,
-                content: updated.content,
-                tags: updated.tags ?? card.tags,
-                encrypted: updated.encrypted ?? card.encrypted,
-              }
-            : card,
-        ),
+          state.splitPage?.id === pageId ? shownNow(state) : state.splitPage,
+        stackedPages: state.stackedPages.map((card) => savedCard(state, card)),
         journalDays: state.journalDays.map((day) =>
-          day.pageId === pageId ? { ...day, blocks: updated.blocks } : day,
+          day.pageId === pageId ? dayWithBlocks(day, updated.blocks) : day,
         ),
       }));
     }
@@ -6958,7 +7075,7 @@ export const useAppStore = create<AppState>((set, get) => ({
             }
           : state.splitPage,
       journalDays: state.journalDays.map((day) =>
-        day.pageId === pageId ? { ...day, blocks: res.blocks } : day,
+        day.pageId === pageId ? dayWithBlocks(day, res.blocks) : day,
       ),
     }));
     onSaved?.(res);
@@ -7060,7 +7177,10 @@ export const useAppStore = create<AppState>((set, get) => ({
       pageId: today.pageId,
       command: { type: 'appendBlock', text: trimmed },
     });
-    await get().refreshCoreData();
+    // The text is in the note: a caller that hears of a failure keeps it for another try.
+    await get()
+      .refreshCoreData()
+      .catch((err: unknown) => notebookNotRead('a text for today', err));
   },
 
   quickCapture: async (text) => {
@@ -7068,7 +7188,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     const trimmed = text.trim();
     if (!client || trimmed.length === 0) return null;
     const captured = await client.call('journal.capture', { text: trimmed });
-    await get().refreshCoreData();
+    // (Saved: another try would write it twice.)
+    await get()
+      .refreshCoreData()
+      .catch((err: unknown) => notebookNotRead('a quick capture', err));
     return captured;
   },
 
@@ -7172,8 +7295,13 @@ export const useAppStore = create<AppState>((set, get) => ({
       ...(opts?.pageId ? { pageId: opts.pageId } : {}),
     });
     set((state) => nextWidgetRevisionPatch(state));
-    await relistTasks(client, get, set);
-    await get().refreshCoreData();
+    // (Added: another try would write it twice.)
+    try {
+      await relistTasks(client, get, set);
+      await get().refreshCoreData();
+    } catch (err) {
+      notebookNotRead('a new task', err);
+    }
   },
 
   loadCalendar: async (start, end, view = 'month') => {
@@ -10162,12 +10290,14 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   deleteVault: async (path, deleteFiles = false) => {
     const { client } = get();
-    // (Its drafts are deleted with it: that was asked for.)
-    if (!client || (path === get().vaultPath && !(await leaveNotebook(() => false)))) return null;
+    // (With its files its drafts are deleted, which was asked for. Taken off the list alone, it is
+    // left as for another notebook.)
+    const isLost = deleteFiles ? () => false : undefined;
+    if (!client || (path === get().vaultPath && !(await leaveNotebook(isLost)))) return null;
     const needsFullHydration = get().settings === null;
     const prevActive = get().vaultPath;
     const res = await client.call('vault.delete', { path, deleteFiles });
-    forgetNotebookSessionDrafts(res.deletedPath);
+    if (deleteFiles) forgetNotebookSessionDrafts(res.deletedPath);
     const status = res.status;
     if (!status.open || !status.path) {
       set({
@@ -10376,6 +10506,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     await flushActiveEditsBeforeLock();
     const asked = askLock();
     const res = await client.call('lock.lock', {});
+    textLocked();
     set((state) => ({
       ...scrubLockedNotes(state, locksEveryEncryptedNote, true, 0),
       ...(res.locked ? lockDrawingBoard(state) : {}),
@@ -10525,6 +10656,8 @@ export const useAppStore = create<AppState>((set, get) => ({
         client.call('stats.summary', { pageId }).catch(() => null),
         client.call('encryption.status', { pageId }).catch(() => null),
       ]);
+      // (It locked again before all of it was read.)
+      if (withoutLockedText(get(), res.page, act) !== res.page) return res;
       set((state) => ({
         activePage: state.activePageId === pageId ? res.page! : state.activePage,
         splitPage: state.splitPageId === pageId ? res.page! : state.splitPage,
@@ -10549,7 +10682,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     await flushActiveEditsBeforeLock();
     const asked = askLock();
     const res = await client.call('encryption.lockNote', pageId ? { pageId } : {});
-    await showNotesLocked(get, set, asked, res, 'drop', pageId);
+    await showNotesLocked(get, set, asked, res, 'drop by hand', pageId);
   },
 
   encryptNote: async (pageId, password, hint) => {
@@ -10579,7 +10712,9 @@ export const useAppStore = create<AppState>((set, get) => ({
       return { ok: false, pageId, path: pageId, error: 'Client not ready' };
     }
     try {
+      const { vaultPath } = get();
       const res = await client.call('encryption.decryptNotePermanently', { pageId, password });
+      if (res.ok) releaseCaptureDrafts({ vaultPath, pageId });
       await showConvertedNote(client, res, get, set);
       return res;
     } catch (err) {
@@ -11118,10 +11253,11 @@ export const useAppStore = create<AppState>((set, get) => ({
       return;
     }
     try {
+      const asked = askLock();
       const page = await client.call('page.read', { pageId });
       const leave = page.id === get().splitPageId || leaveSources(isInSplitPane);
       if (leave !== true && !(await leave)) return;
-      set({ splitPageId: page.id, splitPage: page });
+      set((state) => ({ splitPageId: page.id, splitPage: withoutLockedText(state, page, asked) }));
     } catch {
       // Ignore if page no longer exists.
     }
@@ -11200,8 +11336,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     });
 
     try {
-      const page = await client.call('page.read', { pageId: resolvedPageId });
+      const asked = askLock();
+      const read = await client.call('page.read', { pageId: resolvedPageId });
       if (get().vaultPath !== expectedVaultPath) return;
+      const page = withoutLockedText(get(), read, asked);
       const loadedCard: StackedSidebarPage = {
         id: page.id,
         title: page.title,

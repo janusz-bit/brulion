@@ -683,6 +683,11 @@ export interface BootstrapResult {
   reduceMotion: boolean;
   themeCssVars: Record<string, string>;
   themeMode: ThemeMode;
+  /**
+   * Today's journal page is encrypted. Also said by a locked app: a window that takes a text for
+   * today before the unlock does not put it on the disk then.
+   */
+  todayEncrypted?: boolean;
   uiFont: string;
   vaultName: string;
   vaultPath: string;
@@ -3057,6 +3062,11 @@ export interface JournalCaptureParams {
 export interface JournalDay {
   blocks: EditorBlock[];
   date: string;
+  /**
+   * The day's page is encrypted: `blocks` is empty, also while the page is unlocked, and the
+   * text is shown and changed on the page `page_id` only.
+   */
+  encrypted?: boolean;
   heading: string;
   isToday: boolean;
   pageId: string;
@@ -3679,6 +3689,11 @@ export interface PageRichBlocksResult {
 export interface PageSaveAttachmentParams {
   base64Data: string;
   filename: string;
+  /**
+   * The page the caller adds the link to itself (`page.append`): when it can take none, the
+   * answer is its refusal and nothing is saved.
+   */
+  forPageId?: string;
   pageId?: string;
 }
 
@@ -4335,8 +4350,13 @@ export type ShellEvent =
     }
   | {
       type: 'encryption.locked';
+      byHand?: boolean;
       pageId?: string;
       timeOver?: boolean;
+    }
+  | {
+      type: 'encryption.decrypted';
+      pageId: string;
     }
   | {
       type: 'lock.changed';
@@ -5066,12 +5086,13 @@ export interface UserMacroEntry {
 
 export type VaultChangeReason =
   | 'opened'
-  | 'created'
   | 'closed'
-  | 'deleted'
   | 'pages'
   | 'tasks'
   | 'journal'
+  | 'created'
+  | 'deleted'
+  | 'removed'
   | 'canvas';
 
 export interface VaultCloseResult {
@@ -5274,6 +5295,11 @@ export interface WidgetsApplyInboxResult {
   failed: number;
   /** Entries that were not applied; they stay queued. */
   failedIds: string[];
+  /**
+   * Which encrypted pages some of the failed entries wait for, and what to do about it. (`message`
+   * says it only when nothing was applied.)
+   */
+  lockedMessage?: string;
   message: string;
   modifiedPaths: string[];
 }

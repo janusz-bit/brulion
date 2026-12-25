@@ -36,7 +36,7 @@ internal object QuickAdd {
     val today = now.date
     val day = snapshot.captureOn(today)
     if (!snapshot.locked && vault != null && day != null) {
-      val result = JournalAppend.appendToFile(File(vault.root), day.path, day.newText, block)
+      val result = JournalAppend.appendToFile(File(vault.root), day.path, day.newText, block, day.date)
       if (result.ok && result.file != null) {
         Log.i(TAG, "quick add wrote ${day.path}:${result.line}")
         if (action.kind == WidgetAction.KIND_TASK) {

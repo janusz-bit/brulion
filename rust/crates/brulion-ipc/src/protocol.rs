@@ -202,6 +202,12 @@ pub mod control_error {
     pub const FAILED: &str = "failed";
     /// A conversation's turn runs: wait for it or stop it first.
     pub const BUSY: &str = "busy";
+    /// The page is encrypted and locked: the user unlocks it in the app, then try again.
+    pub const NOTE_LOCKED: &str = "note_locked";
+    /// The page is encrypted, and whoever would write has no key to it.
+    pub const NOTE_ENCRYPTED: &str = "note_encrypted";
+    /// The note changed while it was written: nothing was written, try again.
+    pub const CONFLICT: &str = "conflict";
     /// The connection is not let in.
     pub const UNAUTHORIZED: &str = "unauthorized";
 }

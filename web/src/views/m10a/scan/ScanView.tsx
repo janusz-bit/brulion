@@ -29,6 +29,7 @@ import {
 } from 'react';
 import { Button, Modal, SegmentedControl, Spinner } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
+import { isEncryptedPageId, refuseLockedPage } from '@/shell/androidShareSave';
 import { ToastSlot } from '@/shell/toastSlot';
 import { useLatestWins, type LatestTicket } from '@/utils/latestWins';
 import {
@@ -617,6 +618,20 @@ export function ScanView() {
     }
     setSavingPage(null);
     const pdf = isTauriRuntime() ? null : await docscanPagesPdf(jpegDataUrls);
+    const { client, activePage } = useAppStore.getState();
+    const target = !pdf && insertLink ? insertTargetPageId : null;
+    // (The shell has the key of an encrypted page and the template of a note that is not written
+    // yet, not the code that writes the PDF.)
+    const isUnwritten = activePage?.id === target && Boolean(activePage?.unwritten);
+    const pageOfShell = target && client && (isEncryptedPageId(target) || isUnwritten) ? target : null;
+    if (client && pageOfShell) {
+      const name = pageOfShell.replace(/^.*\//, '').replace(/\.[^.]+$/, '');
+      await refuseLockedPage(client, pageOfShell, name, {
+        lockedMessage: (locked) => t('androidSharePageLocked', { page: locked }),
+      });
+      // (A sync may have brought the encrypted page of a day that was not written yet.)
+      if (isUnwritten) await client.call('page.read', { pageId: pageOfShell });
+    }
     // Nothing is written behind an open "Discard the pages?".
     while (question.current) await question.current.answered;
     if (!ticket.isCurrent()) return false;
@@ -625,12 +640,20 @@ export function ScanView() {
       const res = await docscanSavePagesPdf({
         jpegDataUrls,
         ...(title.trim() ? { outputName: title.trim() } : {}),
-        ...(insertLink && insertTargetPageId ? { insertIntoPageId: insertTargetPageId } : {}),
+        ...(target && !pageOfShell ? { insertIntoPageId: target } : {}),
       });
+      let unlinked = '';
+      if (client && pageOfShell) {
+        await client
+          .call('page.append', { pageId: pageOfShell, text: `- ${res.markdownEmbed}`, separator: 'line' })
+          .catch((err: unknown) => (unlinked = reason(err)));
+      }
       pushToast({
         id: `scan-saved-${Date.now()}`,
-        message: t('scanSavedToast', { path: res.savedPath }),
-        tone: 'success',
+        message: unlinked
+          ? t('scanSavedNoLink', { path: res.savedPath, reason: unlinked })
+          : t('scanSavedToast', { path: res.savedPath }),
+        tone: unlinked ? 'danger' : 'success',
       });
       // The scan is saved whatever becomes of the lists: another try would save it twice.
       await Promise.all([loadAttachments(), refreshCoreData()]).catch((err: unknown) =>

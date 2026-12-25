@@ -3716,13 +3716,17 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
   const holdsSecrets = () =>
     sessionKeyring.size > 0 || unlockedNotes.size > 0 || revealedFragments.size > 0;
 
-  /** Every encrypted note locks; the windows are told when one was open. */
-  const lockEveryNote = () => {
-    const held = holdsSecrets();
+  /** A lock that was not by hand: a window may keep a quick capture's draft for the note's unlock. */
+  let windowsHideDrafts = false;
+
+  /** Every encrypted note locks; the windows are told when one was open, or they keep such a draft. */
+  const lockEveryNote = (byHand = false) => {
+    const held = holdsSecrets() || (byHand && windowsHideDrafts);
+    windowsHideDrafts = !byHand && (held || windowsHideDrafts);
     unlockedNotes.clear();
     sessionKeyring.clear();
     revealedFragments.clear();
-    if (held) emit({ type: 'encryption.locked' });
+    if (held) emit({ type: 'encryption.locked', ...(byHand ? { byHand } : {}) });
   };
 
   /** The app locks or opens; the windows are told of a change. */
@@ -4869,7 +4873,8 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           syncLabel:
             settings.language === 'en' ? 'Local' : settings.language === 'de' ? 'Lokal' : 'Lokalny',
         });
-        emit({ type: 'vault.changed', vaultPath, reason: 'created' });
+        // (The folder of a known notebook is not made anew.)
+        emit({ type: 'vault.changed', vaultPath, reason: existingIdx >= 0 ? 'opened' : 'created' });
         const result: RpcResult<'vault.create'> = {
           open: vaultOpen,
           path: vaultPath,
@@ -4901,6 +4906,11 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           previousUserVaultPath = recentVaults[0]?.path ?? null;
         }
         const wasActive = !isDocsVault && vaultPath === targetPath;
+        emit({
+          type: 'vault.changed',
+          vaultPath: targetPath,
+          reason: p.deleteFiles ? 'deleted' : 'removed',
+        });
         if (wasActive) {
           const next = recentVaults[0];
           if (next) {
@@ -4913,10 +4923,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             vaultOpen = false;
             vaultPath = '';
             vaultName = '';
-            emit({ type: 'vault.changed', vaultPath: targetPath, reason: 'deleted' });
           }
-        } else {
-          emit({ type: 'vault.changed', vaultPath: targetPath, reason: 'deleted' });
         }
         const status: VaultStatus = {
           open: vaultOpen,
@@ -7792,9 +7799,9 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             }
           }
         } else {
-          lockEveryNote();
+          lockEveryNote(true);
         }
-        if (target) emit({ type: 'encryption.locked', pageId: target });
+        if (target) emit({ type: 'encryption.locked', pageId: target, byHand: true });
         return reply<'encryption.lockNote'>({ ok: true, keyringCount: sessionKeyring.size });
       }
 
@@ -7875,6 +7882,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         sessionKeyring.delete(page.id);
         pages.delete(page.id);
         pages.set(targetId, restored);
+        emit({ type: 'encryption.decrypted', pageId: page.id });
         emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
         return reply<'encryption.decryptNotePermanently'>({
           ok: true,
@@ -9172,6 +9180,18 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
 
       case 'page.saveAttachment': {
         const p = params as RpcParams<'page.saveAttachment'>;
+        // (As the shell: the link goes into that page.)
+        if (p.pageId && !pages.has(p.pageId)) {
+          throw new RpcCallError(`Page not found: ${p.pageId}`, 'not_found');
+        }
+        // (As the shell: that page has to take the link its caller adds.)
+        if (p.forPageId) {
+          const page = pages.get(p.forPageId) ?? unwrittenDay(p.forPageId);
+          if (!page) throw new RpcCallError(`Page not found: ${p.forPageId}`, 'not_found');
+          if (page.encrypted && page.unlocked === false) {
+            throw new RpcCallError(`Page is locked: ${p.forPageId}`, 'note_locked');
+          }
+        }
         const path = `assets/${p.filename}`;
         return reply<'page.saveAttachment'>({
           path,

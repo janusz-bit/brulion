@@ -12,14 +12,15 @@ use brulion_dates::{
 use brulion_index::tasktime::{TimeGroup, summarize_time, task_spent_seconds};
 use brulion_index::{DependencyState, TaskDependencyInfo, TaskRef, VaultIndex};
 use brulion_markdown::{
-    BlockKind, Priority, TaskStatus, TokenKind, format_spent_time,
+    BlockKind, Priority, TaskStatus, TokenKind, VaultConfig, format_spent_time,
+    is_encrypted_note_path,
     lines::mask_inline_code,
     parse::block_at_line,
     set_task_status, start_task_clock, stop_task_clock, toggle_task,
     tokenedit::replace_token_range,
     tokens::{self, find_tokens, format_reminder_token},
 };
-use brulion_notebook::{append_block, ensure_journal, journal_file_for};
+use brulion_notebook::{DayNote, append_block, day_note};
 use brulion_qtjson::{JsonString, Value as QtJsonValue};
 use brulion_reminders::{CalendarKind, calendar_items, local, upcoming_notifications};
 use brulion_text::{fnv1a64_hex, fold_key, split_lines};
@@ -29,6 +30,7 @@ use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
 
 use crate::editor::PageEditorSession;
+use crate::open_notes::OpenNotes;
 use crate::protocol::{
     CalendarItem, CalendarItemKind, CalendarRangeParams, CalendarRangeResult, JournalDay,
     JournalListParams, JournalListResult, RpcError, SavedTaskQuery, TaskClockAction, TaskCounts,
@@ -39,6 +41,7 @@ use crate::protocol::{
     TasksTimeRow, TasksTimeSummaryParams, TasksTimeSummaryResult, TasksToggleParams,
     TasksUpdateParams, TodaySummary, UiLanguage, UpcomingReminder,
 };
+use crate::security::strip_encrypted_extension;
 use crate::unwritten::UnwrittenNotes;
 use crate::unwritten::read_utf8_for_edit;
 use crate::vault_ops::sync_vault_events;
@@ -133,7 +136,9 @@ pub fn build_journal_list(
                 // Always expose today's entry in the unfiltered journal stream even before its first
                 // edit writes the daily note file to disk: the day shows what it starts with (the
                 // journal template, or nothing), and that first edit writes it (`crate::unwritten`).
-                let today_path = journal_file_for(vault, today);
+                let note = day_note(vault, today);
+                let encrypted = matches!(note, DayNote::Encrypted(_));
+                let today_path = note.to_open().to_owned();
                 let now = Now::new(ctx.now_local, ctx.tz.clone());
                 let blocks = match unwritten.start_text(vault, &today_path, &now, locale) {
                     Some(start) => {
@@ -144,6 +149,7 @@ pub fn build_journal_list(
                         session.to_editor_blocks(None, today, ctx.language)
                     }
                     // The note is there and the index has not listed it yet: shown once it has.
+                    // The index never lists an encrypted one: its text is on its page only.
                     None => Vec::new(),
                 };
                 days.push(JournalDay {
@@ -153,6 +159,7 @@ pub fn build_journal_list(
                     short_date: format_date_short(today, locale, Some(i32::from(today.year()))),
                     is_today: true,
                     blocks,
+                    encrypted: encrypted.then_some(true),
                 });
             };
 
@@ -186,6 +193,7 @@ pub fn build_journal_list(
                 short_date: format_date_short(j.date, locale, Some(i32::from(today.year()))),
                 is_today: j.date == today,
                 blocks,
+                encrypted: None,
             });
         }
 
@@ -1080,9 +1088,7 @@ pub fn toggle_task_item(
 /// Append a new task block to the target page (or today's journal), re-index, and return the new
 /// [`TaskItem`] + updated [`TaskCounts`].
 pub fn add_task_item(
-    vault: &mut Vault,
-    index: &mut VaultIndex,
-    sessions: &mut HashMap<String, PageEditorSession>,
+    notes: &mut OpenNotes<'_>,
     params: &TasksAddParams,
     ctx: &PlanningContext,
 ) -> Result<TaskMutationResult, RpcError> {
@@ -1094,35 +1100,6 @@ pub fn add_task_item(
     let today = ctx.now_local.date();
     let now = Now::new(ctx.now_local, ctx.tz.clone());
     let locale = ctx.language.to_dates_locale();
-
-    let target_path = match params.page_id.as_deref().map(str::trim) {
-        Some(raw) if !raw.is_empty() => {
-            let norm = paths::normalize(raw);
-            if !vault.exists(&norm) {
-                return Err(RpcError::not_found(format!("Page not found: {norm}")));
-            }
-            norm
-        }
-        _ => {
-            let target_day = params
-                .journal_date
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .and_then(parse_iso_date)
-                .unwrap_or(today);
-            let ensured = ensure_journal(vault, target_day, &now, locale, ChangeSource::User);
-            if ensured.path.is_empty() {
-                return Err(RpcError::io(if ensured.error.is_empty() {
-                    "Unable to ensure target journal".to_string()
-                } else {
-                    ensured.error
-                }));
-            }
-            sync_vault_events(vault, index);
-            ensured.path
-        }
-    };
 
     let mut line = format!("- [ ] {text}");
     let mut anchor_date: Option<Date> = None;
@@ -1159,38 +1136,108 @@ pub fn add_task_item(
         line.push_str(emoji);
     }
 
-    // The target is there (`page.id` checked, `ensure_journal` made it): a file that cannot be
-    // read is never taken for an empty one the task would replace, nor one that is not UTF-8
-    // written back with U+FFFD in its letters.
-    let existing = read_utf8_for_edit(vault, &target_path)?.ok_or_else(|| {
-        RpcError::io(format!(
-            "Cannot read the note {target_path}: nothing was written"
-        ))
-    })?;
-    let updated = append_block(&existing, &line);
-    let appended_line_num = updated.lines().count().saturating_sub(1);
-    if !vault.write_text(&target_path, &updated, ChangeSource::User) {
-        return Err(RpcError::io(vault.error_string().to_string()));
-    }
-    sync_vault_events(vault, index);
-    if let Some(session) = sessions.get_mut(&target_path) {
-        session.sync_from_source(&updated);
-    }
+    // The new text, and the 0-based line of the task in it.
+    let config = notes.index.config().clone();
+    let append = |path: &str, existing: &str| {
+        let updated = append_block(existing, &line);
+        // (Below a code block that is not closed the line would be code, and a page may say that its
+        // tasks do not count: a task nobody sees.)
+        let tasks = |text: &str| tasks_of_text(&config, path, text, ctx).len();
+        if tasks(&updated) <= tasks(existing) {
+            return Err(RpcError::invalid_params(format!(
+                "The task was not added: at the end of {path} it would not count as one (because of a code block left open there, for example, or of \"tasks: ignore\")"
+            )));
+        }
+        let at = updated.lines().count().saturating_sub(1);
+        Ok((updated, at))
+    };
+    let changed = match params.page_id.as_deref().map(str::trim) {
+        Some(raw) if !raw.is_empty() => {
+            let norm = paths::normalize(raw);
+            if !notes.vault.exists(&norm) {
+                return Err(RpcError::not_found(format!("Page not found: {norm}")));
+            }
+            notes.change_note(&norm, append)?
+        }
+        _ => {
+            let target_day = params
+                .journal_date
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .and_then(parse_iso_date)
+                .unwrap_or(today);
+            notes.change_day(target_day, ctx, append)?
+        }
+    };
 
-    let all_tasks = collect_task_items(index, today, ctx.language, Some((ctx.now_local, &ctx.tz)));
+    let clock = Some((ctx.now_local, &ctx.tz));
+    let all_tasks = collect_task_items(notes.index, today, ctx.language, clock);
     let counts = compute_task_counts(&all_tasks);
-    let expected_id = format!("{target_path}#L{appended_line_num}");
-    let added = all_tasks
-        .iter()
-        .find(|t| t.id == expected_id)
-        .or_else(|| all_tasks.iter().rev().find(|t| t.page_id == target_path))
-        .cloned()
-        .ok_or_else(|| RpcError::internal("Newly added task was not indexed"))?;
-
+    let path = changed.path;
+    let task = if is_encrypted_note_path(&path) {
+        // The index never has a line of an encrypted page: the task is read here, once.
+        encrypted_task_item(
+            notes.index.config(),
+            &path,
+            &changed.text,
+            changed.made,
+            ctx,
+        )
+    } else {
+        let expected_id = format!("{path}#L{}", changed.made);
+        all_tasks
+            .iter()
+            .find(|t| t.id == expected_id)
+            .or_else(|| all_tasks.iter().rev().find(|t| t.page_id == path))
+            .cloned()
+    };
     Ok(TaskMutationResult {
-        task: added,
+        task: task.ok_or_else(|| RpcError::internal("Newly added task was not indexed"))?,
         counts,
     })
+}
+
+/// The task on `line` of the encrypted page `path`, whose decrypted text is `text`.
+fn encrypted_task_item(
+    config: &VaultConfig,
+    path: &str,
+    text: &str,
+    line: usize,
+    ctx: &PlanningContext,
+) -> Option<TaskItem> {
+    let mut tasks = tasks_of_text(config, path, text, ctx);
+    let id = format!("{path}#L{line}");
+    let at = tasks
+        .iter()
+        .position(|t| t.id == id)
+        .or_else(|| tasks.len().checked_sub(1))?;
+    Some(tasks.swap_remove(at))
+}
+
+/// The tasks of the page `path`, encrypted or not, were `text` its text.
+fn tasks_of_text(
+    config: &VaultConfig,
+    path: &str,
+    text: &str,
+    ctx: &PlanningContext,
+) -> Vec<TaskItem> {
+    let mut own = VaultIndex::new(config.clone());
+    own.set_time_zone(ctx.tz.clone());
+    // (The name of a Markdown page: the index reads no other.)
+    let read_as = if is_encrypted_note_path(path) {
+        format!("{}.md", strip_encrypted_extension(path))
+    } else {
+        path.to_owned()
+    };
+    own.update(&read_as, text);
+    let clock = Some((ctx.now_local, &ctx.tz));
+    let mut tasks = collect_task_items(&own, ctx.now_local.date(), ctx.language, clock);
+    for task in &mut tasks {
+        task.id = task.id.replacen(&read_as, path, 1);
+        path.clone_into(&mut task.page_id);
+    }
+    tasks
 }
 
 /// Build the `calendar.range` response from `brulion_reminders::calendar_items`.

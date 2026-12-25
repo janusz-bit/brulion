@@ -42,6 +42,8 @@ function UnsavedDraftLine({ draft }: { draft: UnsavedDraft }) {
         return hidden ? t('unsavedCommentLocked') : t('unsavedComment', { page: page() });
       case 'table':
         return hidden ? t('unsavedTableLocked') : t('unsavedTable', { page: page() });
+      case 'capture':
+        return hidden ? t('unsavedCaptureLocked') : t('unsavedCapture');
       case 'pdfNote':
         return t('unsavedPdfNote', { name: fileNameOf(file ?? '') });
       case 'canvas':

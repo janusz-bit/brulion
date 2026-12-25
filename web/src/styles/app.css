@@ -2086,6 +2086,11 @@ input[type='radio'] {
   margin-bottom: var(--brulion-space-1);
 }
 
+/* The line that stands for a day's text (an encrypted page) begins where the text would. */
+.journal-day__encrypted {
+  padding: var(--brulion-space-2) 0 var(--brulion-space-2) var(--journal-text-inset);
+}
+
 .journal-day__title-row {
   display: flex;
   flex-wrap: wrap;

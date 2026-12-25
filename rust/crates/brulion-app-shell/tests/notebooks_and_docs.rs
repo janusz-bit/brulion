@@ -293,7 +293,7 @@ fn open_docs_vault_seeds_preserves_edits_skips_recent_and_toggles_back() {
     assert_eq!(docs_en.status.path, "/app-data/Brulion Documentation");
     assert_eq!(docs_en.previous_vault_path.as_deref(), Some("/vaults/main"));
 
-    // Deleting non-active vault emits VaultChanged(Deleted) for WASM persistence.
+    // Taking a non-active vault off the list emits VaultChanged(Removed) for WASM persistence.
     let _ = shell.drain_events();
     shell
         .handle_rpc("vault.openDocs", json!({ "toggle": true }))
@@ -316,9 +316,99 @@ fn open_docs_vault_seeds_preserves_edits_skips_recent_and_toggles_back() {
         ev,
         ShellEvent::VaultChanged {
             vault_path,
-            reason: VaultChangeReason::Deleted
+            reason: VaultChangeReason::Removed
         } if vault_path == "/vaults/main"
     )));
+}
+
+/// The windows hear that the open notebook was deleted before the next one is opened: what they keep
+/// for it, a draft among it, is for nobody.
+#[test]
+fn a_deleted_notebook_that_was_open_is_told_before_the_next_one() {
+    let fs = MemFs::new();
+    let mut shell = new_shell(&fs, UiLanguage::Pl);
+    for path in ["/vaults/Żółty", "/vaults/temp"] {
+        let create = json!({ "name": "Notatnik", "path": path });
+        shell.handle_rpc("vault.create", create).unwrap();
+    }
+    let _ = shell.drain_events();
+    for delete_files in [false, true] {
+        let open = shell.active_vault_path().expect("one is open").to_owned();
+        let delete = json!({ "path": open, "deleteFiles": delete_files });
+        shell.handle_rpc("vault.delete", delete).unwrap();
+        let told: Vec<_> = shell
+            .drain_events()
+            .into_iter()
+            .filter_map(|event| match event {
+                ShellEvent::VaultChanged { vault_path, reason } => Some((vault_path, reason)),
+                _ => None,
+            })
+            .collect();
+        let next = shell.active_vault_path().expect("the next one").to_owned();
+        assert_eq!(
+            told,
+            [
+                (open.clone(), VaultChangeReason::Closed),
+                (
+                    open,
+                    if delete_files {
+                        VaultChangeReason::Deleted
+                    } else {
+                        VaultChangeReason::Removed
+                    }
+                ),
+                (next, VaultChangeReason::Opened),
+            ]
+        );
+    }
+}
+
+/// The windows forget what they keep for a notebook that is made anew at its path. One "made" in a
+/// folder that has notes is that notebook, opened.
+#[test]
+fn a_notebook_made_where_notes_are_is_opened() {
+    let fs = MemFs::new();
+    fs.write_file("/vaults/Żółty/Dom.md", "- Zażółć\n".as_bytes(), None);
+    fs.mkdir_p("/vaults/pusty");
+    let mut shell = new_shell(&fs, UiLanguage::Pl);
+    let _ = shell.drain_events();
+    for (path, reason) in [
+        ("/vaults/Żółty", VaultChangeReason::Opened),
+        ("/vaults/pusty", VaultChangeReason::Created),
+        ("/vaults/nowy", VaultChangeReason::Created),
+        ("/vaults/nowy", VaultChangeReason::Opened),
+    ] {
+        let create = json!({ "name": "Notatnik", "path": path });
+        shell.handle_rpc("vault.create", create).unwrap();
+        let told: Vec<_> = shell
+            .drain_events()
+            .into_iter()
+            .filter_map(|event| match event {
+                ShellEvent::VaultChanged { vault_path, reason } if vault_path == path => {
+                    Some(reason)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(told, [reason], "{path}");
+    }
+}
+
+/// "Create" in the folder of a notebook opens it, with the settings it has.
+#[test]
+fn a_notebook_made_where_one_is_keeps_its_settings() {
+    let config = r#"{"journalsFolder": "dziennik", "journalFileFormat": "dd.MM.yyyy"}"#;
+    let fs = MemFs::new();
+    fs.write_file(
+        "/vaults/Żółty/.brulion/config.json",
+        config.as_bytes(),
+        None,
+    );
+    let mut shell = new_shell(&fs, UiLanguage::Pl);
+    let create = json!({ "name": "Żółty", "path": "/vaults/Żółty" });
+    shell.handle_rpc("vault.create", create).unwrap();
+    let kept = fs.file("/vaults/Żółty/.brulion/config.json").unwrap();
+    assert_eq!(String::from_utf8(kept).unwrap(), config);
 }
 
 /// A window saves what is typed before a `vault` method opens another notebook; nothing asks it to

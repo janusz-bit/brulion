@@ -290,15 +290,15 @@ and the `brulion-android` plugin).
 
 * `brulion:event` — typed `brulion_app_shell::ShellEvent` push notifications tagged by `type`
   (`vault.changed`, `theme.changed`, `settings.changed`, `extensions.changed`, `encryption.locked`,
-  `lock.changed`, `sync.status`, `reminder.upcoming`, `agent.status`, `navigate`, `toast`); the frontend's
-  `ShellEvent` type is generated from the Rust enum (see [The RPC contract](#the-rpc-contract)).
+  `encryption.decrypted`, `lock.changed`, `sync.status`, `reminder.upcoming`, `agent.status`,
+  `navigate`, `toast`); the frontend's `ShellEvent` type is generated from the Rust enum (see [The RPC contract](#the-rpc-contract)).
 * `brulion:sync-progress` — live file/byte synchronization progress `{ running, phase, done, total, path, bytesDone, changes, errors, elapsedMs }`.
 * `brulion://fs-events` — debounced (~300 ms) raw filesystem batches `{ root, events, rescan? }`.
 * `brulion://quit-requested` — emitted on desktop quit (no payload): flush pending edits, then call
   `quit_app` (forced exit after 3 s grace period), or `quit_hold` to ask the user first about a text
   that could not be saved or work that is in no file yet, and `quit_request` when they let go of it.
-  The main window and the notes' own windows each answer (one that is gone meanwhile is not waited
-  for); the first `quit_hold` calls the quit off for all of them. A quit asked for while one waits
+  The main window, the notes' own windows and the quick capture each answer (one that is gone
+  meanwhile is not waited for); the first `quit_hold` calls the quit off for all of them. A quit asked for while one waits
   changes nothing: every window still gets to answer. A window whose question is still open answers `quit_hold` again and asks nothing
   new.
 
@@ -344,12 +344,12 @@ RPC boundary and safely clamps out-of-range or mid-surrogate inputs.
 
 | Method | Purpose |
 |---|---|
-| `app.bootstrap` | Platform (`linux`/`macos`/`windows`/`android`/`ios`), language, Nocny 2 `--brulion-*` CSS variables, open vault metadata, persisted recent vaults |
+| `app.bootstrap` | Platform (`linux`/`macos`/`windows`/`android`/`ios`), language, Nocny 2 `--brulion-*` CSS variables, open vault metadata, persisted recent vaults, and `todayEncrypted` when today's journal page is encrypted (said by a locked app, too) |
 | `theme.getCssVariables` / `theme.setAppearance` | Active `--brulion-*` CSS custom properties from `brulion-app-ui`; mutating emits `theme.changed` |
 | `vault.open` / `vault.create` / `vault.close` / `vault.delete` / `vault.openDocs` / `vault.status` | Open/create/close/delete/inspect user vaults (list-only or permanent folder removal) persisted in `<config_dir>/shell-state.json`, and open/toggle the embedded offline Brulion Documentation notebook (`en`/`pl`/`de`) without polluting recent vaults |
 | `tree.list` | Folders, pages, task/overdue counts, favorites, recent pages |
-| `journal.list` | Daily journal notes + today's state strip (overdue count, next alarm/reminder); today is listed before it has a note, as what it starts with |
-| `journal.capture` | `{ text }` → `{ kind, text, date, time, when, line, path }`: quick capture into today's journal, as `brulion-cli capture` and the remote control's `app capture --text` take a line down. The first date phrase of the line ("jutro o 18", "w piątek", "tomorrow at 9"; docs/SYNTAX.md §8, the UI's language) is taken out of the text and makes it a task: with a time a `⏰` reminder (`kind: "reminder"`), without one a `📅` due date (`"due"`); a line without a date is a plain block (`"note"`). Fails with `io_error` without writing if today's journal file exists and cannot be read, and appends via compare-and-swap (see "Writing a whole note"). The quick capture window's journal target calls it; a new page's text and the tray's note are never read for dates |
+| `journal.list` | Daily journal notes + today's state strip (overdue count, next alarm/reminder); today is listed before it has a note, as what it starts with. A today whose page is encrypted is listed with that page's id, `encrypted: true` and no blocks, also while the page is unlocked |
+| `journal.capture` | `{ text }` → `{ kind, text, date, time, when, line, path }`: quick capture into today's journal, as `brulion-cli capture` and the remote control's `app capture --text` take a line down. The first date phrase of the line ("jutro o 18", "w piątek", "tomorrow at 9"; docs/SYNTAX.md §8, the UI's language) is taken out of the text and makes it a task: with a time a `⏰` reminder (`kind: "reminder"`), without one a `📅` due date (`"due"`); a line without a date is a plain block (`"note"`). Fails with `io_error` without writing if today's journal file exists and cannot be read, with `note_locked` if today's page is encrypted and locked (see "A day whose page is encrypted"), and appends via compare-and-swap (see "Writing a whole note"). The quick capture window's journal target calls it; a new page's text and the tray's note are never read for dates |
 | `journal.dayPage` | `{ date }` → `{ date, pageId, exists }`: where a day's note is (also under another name the journal folder accepts) or will be. Never writes — see "Days without a note" below |
 | `page.read` / `page.write` / `page.create` / `page.rename` / `page.delete` | Note CRUD with link-preserving rename (the habit of a renamed page keeps its days and goes by the new name) and trash; `page.read` of a journal day without a note answers with what the day starts with, marked `unwritten`; `page.write` with `baseContent` writes only over that text, otherwise it fails with a `conflict` error carrying the note's current text, and with `vaultPath` only while that notebook is open (`other_vault`; see "Writing a whole note") |
 | `page.append` / `page.unappend` | `{ pageId, text, separator: "blankLine" \| "line" }` → `{ page, created, undo }`: appends to the note as it is in the backend (read and written in one step), in the note's own line ending; a journal day without a note starts from its template and `created` says so; a note that cannot be read is never written. `page.unappend` takes the `undo` back and removes only that text, keeping what was typed since (see "Writing a whole note") |
@@ -417,12 +417,79 @@ For a day:
 * A page that is no journal day and has no file is `not_found`, as before; so is a day's file
   that is there and cannot be read (it is never taken for an empty day: a write would replace
   it).
+* **A day that got an encrypted page meanwhile** (a sync brought it while the empty day was open)
+  is `note_encrypted`: the change is refused, and no plain file is made beside that page.
 
 In the window a day is opened by its date through the store's `openJournalDay` ("Go to day", the
 palette's yesterday and tomorrow, the calendar's "Open journal"); the page of an unwritten day
 has no favourite star, no Delete and a title that cannot be edited — there is no file yet to
 keep, delete or rename. `resolve_open_ref` (the remote control's and the CLI's `open`) leads to
 the journal for today and to the day's page for any other day.
+
+### A day whose page is encrypted
+
+`journals/2026-12-24.mdenc` is that day's page, under every name a daily note may have
+(`brulion_notebook::day_note`, which answers `Plain` or `Encrypted`; a writer gets a path only from
+the first). The day's folder on the disk is asked, not only the list of the notebook's files: a page
+that a sync brought just now counts, and so do another letter case and another Unicode form of its
+name. What is added to such a day is never written in plain text into its page or beside it. Not
+covered yet: a page that is made by its name or gets it — from a link or "New page", a rename, a
+move or an extract. Each makes a plain page of the day, which is the day's from then on. An import
+skips such a day with a warning.
+
+* **What the app adds to a day** — quick capture, `tasks.add`, a set, a plan, its ticks or a weigh-in of the
+  gym, a scanned QR text, `page.append` (sharing on Android), the tray's note, the widgets' queue, a `brulion://`
+  address — goes into the page while it is unlocked: decrypted in memory, changed and encrypted with
+  the note's key, as the editor saves it (`rust/crates/brulion-app-shell/src/open_notes.rs`). The
+  10 s in which a closing note takes its last saves are not for these. While it is locked the answer is `note_locked`, with a message in the app's language that names the page;
+  nothing is written, and the text stays where it was typed (the widgets' entries in their queue).
+* **A version that a sync brings.** Every save of an encrypted note reads the file, changes the text
+  and replaces only the encrypted bytes it read (`Vault::write_text_over`), so a version that comes in
+  between is not written over. What is added to a day, and an `editor.command` for a part of the note,
+  then starts again with that version, three times at most, before it fails with `conflict`. A
+  property, the note's mode, an inline passage and `page.unappend` fail with `conflict` at once. A
+  version that was there before the call is safe with every change of a part, and with `page.write`
+  that has a `baseContent`. `page.write` without it and `replaceSource` are texts for the whole note:
+  they replace what is there when they come. A plain day that is encrypted meanwhile is asked for
+  anew the same way by what goes through `OpenNotes` (what the app adds to a day). A habit's tick
+  and every edit of the plain note itself do not see it when that happens in the
+  milliseconds between their read and their write, and write the plain file again.
+* **Its history** holds the encrypted file as it was before each change, never the text.
+* **The draft of a quick capture for such a day** is in the memory of its window only, not in the
+  WebView's storage, which is a file; so is one typed before the window knows what today's page is.
+  `web/src/shell/captureDraft.ts` keeps it, with its notebook and its page: it is shown in that
+  notebook alone, and neither another target, another day nor a closed dialog lets it onto the disk.
+  A draft for a plain day is stored, one for each notebook. When today turns out to be encrypted, or
+  the text is meant for it after all, the memory takes it over and the stored one is removed, in the
+  window that the user is in: the capture's own window is hidden, never closed, and leaves what the
+  dialog of the main window stored alone. (The one draft for all notebooks of the versions up to 0.54
+  goes to the notebook whose capture is opened first.) What was typed while the page was open, or
+  before it was opened, is hidden when the page's time is
+  over, by the app's lock and by another notebook, and is there again once the page is open or was
+  decrypted for good (`encryption.decrypted`); a lock by hand (`byHand`) drops it, but not a stored
+  text that was only looked at there. What is typed after midnight waits in memory until the new day's
+  page is known. The documentation notebook takes no capture, for whatever target: what is typed there
+  is for the notebook the user comes back to. A notebook's draft goes with its files
+  (`vault.changed` `deleted`, `created`); taken off the list alone (`removed`) or located at another
+  place, it keeps its draft. A dictated text
+  stays in its bar until the page has it.
+* **What waits elsewhere**: an entry of the widgets' queue belongs to the day it was taken down on
+  (`added`) while that day's page is encrypted: it goes there once that page is unlocked, also after
+  midnight, and never into another day's plain page. Every other entry goes to today, whichever day
+  that is when it is taken (one of a plain day that an encrypted, locked today refused, too), also one whose
+  day has no encrypted page any more (decrypted, deleted, renamed) or that names no day. A
+  picture or file shared on Android is copied into the notebook only when the page can take its link.
+* **Who has no key refuses always**: `brulion-cli` and its MCP server (`note_encrypted`, exit 4), an
+  extension's `brulion.appendToJournal`, and automations (schedules, webhooks, rules).
+* **The index never has its text**, so an added task is in the page and not in Tasks, a set is not in
+  the gym's statistics, and a reminder does not ring: a toast says so when one is added.
+* **A habit's tick** of that day stays in `.brulion/habits.json` (docs/SYNTAX.md "Habits").
+* **A day with both files** — versions up to 0.54 made a plain page beside the encrypted one — is
+  its plain page: that is the one the journal, the calendar and links to the date show, so what is
+  added goes there. Neither file is deleted, merged or written over. To have one page again, open
+  both from the page tree, move the text into the one to keep and delete the other.
+
+The weekly and monthly notes do not know their encrypted pages yet.
 
 ### What is typed is never dropped
 
@@ -566,7 +633,9 @@ would be in plain text. Whoever ends that memory asks first (`unsavedDrafts`):
   comment and the rest as they are. "Discard" goes without them, and they stay in memory until the
   window ends: when another window is told to stay, the next quit asks about them anew, and a draft
   that changed since is asked about in any case (`letGoOfDrafts`, `keepDraftsAgain`). Closing the main
-  window to the tray asks nothing: nothing is lost.
+  window to the tray asks nothing: nothing is lost. A quick capture that must not be stored ("A day
+  whose page is encrypted") is such a draft, too: the capture's window hides when it is closed and
+  keeps it, and is shown again to ask before a quit.
 * **A save that is on its way** (the button was pressed, the shell has not answered: `draftSave`) is
   waited for as the saves of typed texts are, before anything is asked. One that is refused, or takes
   longer than the quit waits, is asked about. A lock and the way to another notebook wait for it too,
@@ -606,7 +675,8 @@ would be in plain text. Whoever ends that memory asks first (`unsavedDrafts`):
   it is added; it is added once, however often Enter is pressed. With nothing typed, a day or a
   reminder chosen goes with the view.
 * **Opening another notebook** in the main window keeps the drafts, which are there when their notebook
-  is open again. Only the drafts of encrypted notes go, with the keys, so it asks about those. A note's
+  is open again. Only the drafts of encrypted notes go, with the keys, so it asks about those; not
+  about a quick capture, which is hidden and waits for its page. A note's
   own window drops none and asks nothing then: it stays ("Each window has its notebook").
 * **Deleting a note** takes its comments and its table with it once it is deleted. A drawing for it stays,
   as a new drawing for no note (`forgetPageDrafts`).
@@ -673,7 +743,7 @@ shell knows the notebook of each window (`src-tauri/src/notebook_windows.rs`):
 |---|---|
 | The main one | opens it itself, also for the command line and the remote control: they show the notebook switcher, and `app command open-docs` is the window's own command (`toggleDocs`) |
 | A note's own | closes with its notebook, or stays with a text that could not be saved or a draft |
-| Quick capture, the tray's calendar | start again with it (`app.bootstrap`); what is typed into the capture stays, and is saved there |
+| Quick capture, the tray's calendar | start again with it (`app.bootstrap`); what is typed into the capture waits for the notebook it was typed in, and the capture shows the draft of the one that is open |
 
 * **One guard for every call.** `rpc` refuses a call about the open notebook with `other_vault`,
   before anything is read or written, when the window is of another one, and when another one was
@@ -710,7 +780,7 @@ shell knows the notebook of each window (`src-tauri/src/notebook_windows.rs`):
   open, and goes into no note there. The text of an encrypted note is not: it goes with its key, as
   when the app is locked.
 * **Quick capture** puts all of one entry into one notebook. When another is opened between two of its
-  calls it stops, says so and keeps the text. Several tasks are saved one by one: those saved before
+  calls it stops, says so and keeps the text for the first one. Several tasks are saved one by one: those saved before
   that stay in the first notebook.
 
 ### Encrypted notes lock on time
@@ -734,7 +804,9 @@ whose time is over.
   saves go (below). The event is about the notes alone: App Lock's idle time neither starts nor ends
   with it. Sleep counts: the shell takes the longer of what the wall clock and the monotonic one say.
 * **Then** every window gets `encryption.locked`: with `timeOver` when the time was over; without it
-  after `encryption.lockNote` (with its `pageId`, if it had one), after the app's lock and when the
+  after `encryption.lockNote` (`byHand`, with its `pageId` if it had one; after the app's lock or
+  another notebook once more, though nothing is open, for the draft of a quick capture that these
+  hid), after the app's lock and when the
   notebook was closed, also when the time was over before that: the windows still keep what is below.
   When the time was over, a window that shows such a text saves what is typed first (after any other
   lock the keys are gone, and the text goes at once); every window takes the
@@ -800,8 +872,8 @@ and the desktop passes it on at once (`AppBackend::dispatch`).
   is never dropped"). The Source editor's text waits, unseen, for the note's unlock, as after any lock.
 * **Quick capture** made behind the lock is told so by the shell (`&locked=1` in its address,
   `open_quick_capture_window`) and has no field before its lock screen, so that a PIN typed at once is
-  in no text. What is typed while the notebook loads, after the unlock too, is stored as the draft and
-  is in the field once that is there. An earlier draft stands before it, as before a text given with a
+  in no text. What is typed while the notebook loads, after the unlock too, is in the field once
+  that is there; it is stored as the draft once today's page is known not to be encrypted. An earlier draft stands before it, as before a text given with a
   link; the window says so and offers to clear it.
 * **The idle time** counts a key or a click in any of these windows (`useAppLockActivity.ts`).
 * **The remote control** gives a script `state` without names and texts of notes, and refuses
@@ -833,7 +905,7 @@ writes are guarded like block edits are (`baseText`, above):
   before the text, `"line"` one line break and fills a template's empty last bullet. A journal
   day without a note is started from its template (`created: true`); a note that is there but
   cannot be read fails (`io_error`) and nothing is written — it is never taken for an empty one.
-* **Quick capture (`journal.capture`)** — `append_capture_to_journal` (`rust/crates/brulion-app-shell/src/shell.rs`) reads today's journal and appends the captured block via compare-and-swap (`Vault::write_text_if_unchanged`, up to 3 attempts): if another program changed the journal meanwhile, the block is appended after the newer text instead of overwriting it, and if the file keeps changing it fails with `conflict` (`PageConflict`) without writing. If today's journal file exists and cannot be read, `journal.capture` fails with `io_error` and writes nothing — an unreadable file is never treated as an empty day.
+* **Quick capture (`journal.capture`)**, as everything the app adds to a day by itself — `OpenNotes::change_day` (`rust/crates/brulion-app-shell/src/open_notes.rs`) reads the day's page and appends the block via compare-and-swap (`Vault::write_text_over`, up to 3 attempts): if another program changed the journal meanwhile, the block is appended after the newer text instead of overwriting it, and if the file keeps changing it fails with `conflict` (`PageConflict`) without writing. If today's journal file exists and cannot be read, `journal.capture` fails with `io_error` and writes nothing — an unreadable file is never treated as an empty day.
 * **Undoing an append** — the result's `undo` (`PageAppendUndo`: `appended`, the exact text
   added; `replaced`, what was taken off the note's end for it; `deleteIfRestoredTo`, set for a
   note the append made) goes back to `page.unappend`, which removes the last occurrence of

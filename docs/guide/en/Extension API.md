@@ -81,7 +81,7 @@ To change notes, the extension's page needs `permissions: [write]` in its proper
 
 | Function | What it does |
 |---|---|
-| `brulion.appendToJournal(date, text)` | adds the text at the end of that day's note; a missing note is made from your journal template. The text goes in as written: begin an item with `- ` |
+| `brulion.appendToJournal(date, text)` | adds the text at the end of that day's note; a missing note is made from your journal template. The text goes in as written: begin an item with `- `. If the day's page is encrypted, you get an error and nothing is written |
 | `brulion.appendToPage(name, text)` | the same at the end of any page; a page that does not exist is made |
 | `brulion.write(name, text)` | makes the page, or replaces **all** of its text; `"Meetings/Budget"` makes the folder too |
 | `brulion.replaceBlock(ref, text, task)` | gives a block's first line the new text; with `task` (`"x"`, `" "`, `"/"`, `"-"`) it also sets the checkbox the way a click does (a finished task gets its date). Returns the block's new `ref` |

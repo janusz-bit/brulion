@@ -227,8 +227,14 @@ describe('Milestone 5 — Desktop Platform, Windows, Diagnostics & Onboarding', 
 
       open.mockResolvedValue(true);
       act(() => useAppStore.getState().setStartScreenOpen(true, 'switch'));
+      const draftOf = (path: string) =>
+        window.localStorage.getItem(`brulion.quickCapture.draft.v2:${path}`);
+      window.localStorage.setItem(`brulion.quickCapture.draft.v2:${missing}`, 'Kupić żółty ser');
       await locate();
       expect(remove).toHaveBeenCalledExactlyOnceWith(missing, false);
+      // What was typed for it is where it is now.
+      expect(draftOf(missing)).toBeNull();
+      expect(draftOf(useAppStore.getState().vaultPath)).toBe('Kupić żółty ser');
     } finally {
       useAppStore.setState({ openVault, deleteVault });
     }

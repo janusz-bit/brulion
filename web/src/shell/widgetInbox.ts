@@ -81,7 +81,7 @@ export function widgetInboxSavedCount(result: WidgetsApplyInboxResult): number {
 /**
  * The summary sheet's rows for an applied widget inbox: one row for what was saved and one for
  * what failed. Rust reports failures as a count and the failed entries' ids, shown by their texts
- * in `names`; when nothing was saved its `message` may name the first failed entry.
+ * in `names`, with the locked page they wait for; when nothing was saved its `message` may say why.
  */
 export function widgetInboxSummaryItems(
   result: WidgetsApplyInboxResult,
@@ -107,7 +107,9 @@ export function widgetInboxSummaryItems(
       error:
         result.applied === 0 && result.message
           ? result.message
-          : result.failedIds.map((id) => names?.get(id) || id).join(', '),
+          : [result.failedIds.map((id) => names?.get(id) || id).join(', '), result.lockedMessage]
+              .filter(Boolean)
+              .join(' — '),
     });
   }
   return items;
