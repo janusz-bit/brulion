@@ -10,8 +10,8 @@ Ein **Canvas** ist ein Whiteboard: Karten, frei auf einer endlosen Fläche verte
 Ein Canvas ist eine `.canvas`-Datei im offenen Format **JSON Canvas** — demselben, das Obsidian Canvas verwendet. Ein in Obsidian erstelltes Canvas lässt sich in Brulion öffnen und bearbeiten, und umgekehrt; Brulion ändert nur, was du änderst, und lässt alles andere in der Datei Byte für Byte, wie es ist (auch Einstellungen von Obsidian-Plugins, die es nicht kennt).
 
 ## Ein neues Canvas
-- Die Befehlspalette (`Ctrl+K`) → **Neues Canvas**, oder das Seitenmenü der Seitenleiste (**…** neben den Seiten) → **Neues Canvas**, oder das Menü eines Ordners → **Neues Canvas hier**. Brulion legt `Unbenanntes Canvas.canvas` an und öffnet es; umbenennen kannst du es in der Seitenleiste wie jede andere Datei.
-- Ein Canvas öffnet sich aus der Seitenleiste, über einen Link `[[Plan.canvas]]`, aus der Suche und aus dem Schnellwechsler (`Ctrl+O`).
+- In der Ansicht **Canvas** legt **Neues Board** ein leeres Canvas im Hauptordner des Notizbuchs an und öffnet es. Seine Datei bekommt einen Namen mit einer Nummer (`canvas-….canvas`). In der Seitenliste der Seitenleiste stehen Canvas nicht: Zum Umbenennen benenne die Datei im Ordner des Notizbuchs oder in Obsidian um.
+- Ein Canvas öffnet sich aus der Liste oben in der Ansicht **Canvas**, über einen Link `[[Plan.canvas]]`, aus der Suche und aus dem Schnellwechsler (`Ctrl+O`). Eines, das ein anderes Programm oder die Synchronisierung hinzufügt, erscheint dort von selbst.
 
 ## Karten hinzufügen
 - **Doppelklicke** (tippe doppelt) auf eine leere Stelle — dort erscheint eine Textkarte, und du kannst sofort schreiben. Der Text ist Markdown: Überschriften, Listen, `**fett**`, `[[Links]]`, `#Tags`, Aufgaben.
@@ -52,4 +52,4 @@ Ein Canvas ist eine `.canvas`-Datei im offenen Format **JSON Canvas** — demsel
 - **Mehr** → **Als PNG-Bild exportieren** oder **Als SVG-Bild exportieren** speichert ein Bild des ganzen Canvas daneben. Ein HTML-Export des Notizbuchs zeigt Canvas als Bilder.
 
 > [!example] Ausprobieren
-> Das Beispiel-Notizbuch (*Einstellungen → Über → Beispiel-Notizbuch*) enthält ein Canvas, *Renovierungsplan.canvas* — öffne es aus der Seitenleiste und verschiebe ein paar Karten.
+> Das Beispiel-Notizbuch (*Einstellungen → Über → Beispiel-Notizbuch*) enthält ein Canvas, *Renovierungsplan.canvas* — öffne es aus der Liste in der Ansicht **Canvas** und verschiebe ein paar Karten.

@@ -1,7 +1,7 @@
 // Unit tests for tests/desktop/lib/js-errors.mjs and appAfterEach (starts no app).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { appAfterEach } from './lib/app.mjs';
+import { App, appAfterEach } from './lib/app.mjs';
 import { assertJsErrorsShape, formatJsErrors, freshJsErrors } from './lib/js-errors.mjs';
 
 function makeEntry(overrides = {}) {
@@ -131,4 +131,21 @@ test('appAfterEach rejects a passed test with JS errors, diagnoses an already-fa
   });
   assert.equal(diagnostics.length, 1);
   assert.match(diagnostics[0], /TypeError: zażółć/);
+});
+
+test('the check is skipped only while the page does not answer', async () => {
+  const error = makeSnapshot({ count: 1, entries: [makeEntry()] });
+  const checked = async (state) => {
+    const app = Object.assign(Object.create(App.prototype), {
+      child: { exitCode: null, signalCode: null },
+      control: { call: async () => state },
+      seenJsErrors: null,
+    });
+    await app.assertNoJsErrors();
+  };
+  // The shell alone: its own fields, and nothing of the page's.
+  await checked({ currentRoute: 'journal', vaultPath: '/notatnik' });
+  // The page answers, and has no list of errors: that is no pass.
+  await assert.rejects(checked({ currentRoute: 'journal', openPopups: [] }));
+  await assert.rejects(checked({ currentRoute: 'journal', openPopups: [], jsErrors: error }), /Zażółć/);
 });

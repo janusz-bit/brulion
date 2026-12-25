@@ -576,8 +576,9 @@ export class App {
       // The app is going down or stuck: the test itself reports that.
       return;
     }
-    if (!state || typeof state !== 'object' || !('currentRoute' in state)) {
-      // The page did not answer `uiState` (still loading or process gone).
+    if (!state || typeof state !== 'object' || !('openPopups' in state)) {
+      // The page did not answer (still loading, or gone): what only it knows is missing. (The shell
+      // gives `currentRoute` and the rest of its own in any case.)
       return;
     }
     assertJsErrorsShape(state.jsErrors);

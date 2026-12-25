@@ -602,6 +602,16 @@ export function CanvasView() {
     };
   }, [boardKey, fitDocumentToView]);
 
+  /** The boards last listed, of this notebook. One that is open and not among them may be new. */
+  const listedRef = useRef<{
+    vaultPath: string;
+    keys: Set<string>;
+    asked: number;
+    tree: typeof tree;
+  } | null>(null);
+  /** "Save board" reads the list again; a board that saves itself does not. */
+  const [listAsked, setListAsked] = useState(0);
+
   const [composed, setComposed] = useState(0);
   const { isComposing, onCompositionStart, onCompositionEnd } = useComposition(() =>
     setComposed((count) => count + 1),
@@ -634,6 +644,11 @@ export function CanvasView() {
     setSelectedNodeIds((ids) => ids.filter((id) => there.has(id)));
     setEditingNodeId((id) => (id !== null && there.has(id) ? id : null));
     if (now.history.doc.nodes.length === 0) fitDocumentToView(history.doc, false);
+    // (Its file may be gone, renamed or deleted elsewhere: the boards are listed as for a first one.)
+    else if (history.doc.nodes.length === 0) {
+      listedRef.current = null;
+      setListAsked((count) => count + 1);
+    }
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- the blank board's title is no reason
   }, [activeCanvas, vaultPath, dirty, composed, isComposing, editingNodeId, fitDocumentToView]);
 
@@ -662,17 +677,20 @@ export function CanvasView() {
     [loadCanvas, pushToast, t],
   );
 
-  /** The boards last listed, of this notebook. One that is open and not among them may be new. */
-  const listedRef = useRef<{ vaultPath: string; keys: Set<string>; asked: number } | null>(null);
-  /** "Save board" reads the list again; a board that saves itself does not. */
-  const [listAsked, setListAsked] = useState(0);
+  // A locked app lists no boards. (It opens a notebook with a PIN locked, behind this view.)
+  const isLocked = useAppStore((s) => s.lockStatus.locked);
 
   useEffect(() => {
     if (!client) return;
+    if (isLocked) {
+      listedRef.current = null;
+      return;
+    }
     const listed = listedRef.current?.vaultPath === vaultPath ? listedRef.current : null;
     // (An empty one that was not saved has no file.)
     const isFile = justSaved || openRef.current.history.doc.nodes.length > 0;
-    const isNewest = listed?.asked === listAsked;
+    // (The tree is read again when files changed: another program may have made a board.)
+    const isNewest = listed?.asked === listAsked && listed.tree === tree;
     if (listed && isNewest && (listed.keys.has(boardKey) || !isFile)) return;
     let cancelled = false;
     void client
@@ -684,6 +702,7 @@ export function CanvasView() {
           vaultPath,
           keys: new Set(res.canvases.map((c) => canvasDraftKey(vaultPath, c.id))),
           asked: listAsked,
+          tree,
         };
         // The first one is opened where there is none yet, not in the place of a new one.
         if (listed || res.canvases.length === 0) return;
@@ -717,7 +736,7 @@ export function CanvasView() {
     return () => {
       cancelled = true;
     };
-  }, [client, vaultPath, justSaved, boardKey, listAsked, switchCanvas]);
+  }, [client, isLocked, vaultPath, tree, justSaved, boardKey, listAsked, switchCanvas]);
 
   const allPages = useMemo(() => {
     const list: Array<{ id: string; title: string }> = [];
