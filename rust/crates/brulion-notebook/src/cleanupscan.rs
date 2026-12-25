@@ -367,7 +367,7 @@ fn text_of(bytes: &[u8]) -> FileText<'static> {
     }
 }
 
-/// Is a part of this JSON object missing: does the text not begin with it, or end within it, or
+/// Is a part of this JSON missing: does the text not begin with it, or end within it, or
 /// close more than it opened? A text with conflict marks is whole when one of its sides is.
 fn is_cut_short(json: &str) -> bool {
     match conflict_sides(json) {
@@ -399,7 +399,7 @@ fn is_closed_object(json: &str) -> bool {
             }
         }
     }
-    json.starts_with('{') && !in_string && depth == 0
+    json.starts_with(['{', '[']) && !in_string && depth == 0
 }
 
 /// The two versions of a text with conflict marks; `None` for one without, or whose marks do not
@@ -509,6 +509,14 @@ impl<'a> Reader<'a> {
         }
     }
 
+    /// The items a cut in `text` left a piece of the name of.
+    fn take_cut_names(&mut self, text: &str) {
+        let (names, maybe_named) = (&self.names, &mut self.maybe_named);
+        names.find_at_cuts(text, &mut |i| {
+            maybe_named.insert(i);
+        });
+    }
+
     /// The notebook's settings say which folder holds the templates and which notes are days; and
     /// a folder that cannot be listed may hold any note.
     fn read_settings(&mut self, vault: &mut Vault) {
@@ -596,6 +604,13 @@ impl<'a> Reader<'a> {
                 units(u16::from_be_bytes),
             ] {
                 self.take_names(path, &text, false, written, PageNames::Anywhere);
+                self.take_cut_names(&text);
+            }
+            // (Names the zeros cut: the first pieces are enough, zeros come in runs.)
+            const PIECES: usize = 64;
+            let pieces = file.text.split('\0').filter(|p| p.len() > 1);
+            for piece in pieces.take(PIECES) {
+                self.take_cut_names(piece);
             }
             return;
         }
@@ -700,6 +715,7 @@ impl<'a> Reader<'a> {
                         || end.ends_with("%%");
                     self.not_read_whole(path, file, UnreadReason::Damaged, whole);
                     self.take_file(path, file, Written::Plainly, PageNames::Anywhere);
+                    self.take_file(path, file, Written::InJson, PageNames::Anywhere);
                 }
             }
         } else if !file.is_utf8 {
@@ -756,6 +772,7 @@ impl<'a> Reader<'a> {
     /// nothing.
     fn read_picture(&mut self, path: &str, bytes: &[u8]) {
         if is_cut_svg(bytes) {
+            self.take_picture_text(path, bytes);
             self.not_read(path, UnreadReason::CutShort, true);
             return;
         }
@@ -764,8 +781,19 @@ impl<'a> Reader<'a> {
         }
         match read_drawing_file(bytes) {
             Ok(read) => self.take_scene(path, &read.drawing),
-            Err(_) => self.not_read(path, UnreadReason::Damaged, true),
+            Err(_) => {
+                self.take_picture_text(path, bytes);
+                self.not_read(path, UnreadReason::Damaged, true);
+            }
         }
+    }
+
+    /// What the text around a scene that cannot be read names.
+    fn take_picture_text(&mut self, path: &str, bytes: &[u8]) {
+        let file = text_of(bytes);
+        let (written, pages) = (Written::Plainly, PageNames::Anywhere);
+        self.take_names(path, &file.text, file.is_utf8, written, pages);
+        self.take_cut_names(&file.text);
     }
 
     /// What the elements of a drawing name (without its pictures' data).
@@ -793,10 +821,7 @@ impl<'a> Reader<'a> {
             (true, true) => reason,
         };
         if !whole {
-            let (names, maybe_named) = (&self.names, &mut self.maybe_named);
-            names.find_at_cuts(&file.text, &mut |i| {
-                maybe_named.insert(i);
-            });
+            self.take_cut_names(&file.text);
         }
         self.not_read(path, reason, !whole);
     }

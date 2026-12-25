@@ -1811,7 +1811,11 @@ export interface AppState {
   restorePageHistorySnapshot: (pageId: string, snapshotId: string) => Promise<void>;
   clearActiveHistoryRead: () => void;
   loadCleanupScan: () => Promise<void>;
-  trashCleanupItems: (paths: string[]) => Promise<void>;
+  /**
+   * Moves files of the clean-up to the trash. `false`: nothing was moved, as something that may use
+   * them cannot be read by now, and `evenIfUncertain` was not said.
+   */
+  trashCleanupItems: (paths: string[], evenIfUncertain: boolean) => Promise<boolean>;
   loadPeriodicNotes: (period?: PeriodicKind) => Promise<void>;
   openPeriodicNote: (period: PeriodicKind, date?: string) => Promise<void>;
   loadTemplates: () => Promise<void>;
@@ -10494,12 +10498,12 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ cleanupScan: res });
   },
 
-  trashCleanupItems: async (paths) => {
+  trashCleanupItems: async (paths, evenIfUncertain) => {
     const { client, language } = get();
-    if (!client || paths.length === 0) return;
+    if (!client || paths.length === 0) return true;
     // A link typed a moment ago counts too: the shell looks at what is saved.
     await settleWithin(flushActiveEdits(), 3000);
-    const res = await client.call('cleanup.trash', { paths });
+    const res = await client.call('cleanup.trash', { paths, evenIfUncertain });
     await Promise.all([get().loadCleanupScan(), get().loadTrash(), get().refreshCoreData()]);
     if (res.trashedCount > 0) {
       get().pushToast({
@@ -10522,6 +10526,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         tone: 'warning',
       });
     }
+    return !res.needsConfirmation;
   },
 
   loadPeriodicNotes: async (period) => {

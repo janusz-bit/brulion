@@ -173,6 +173,7 @@ pub(super) fn cleanup_trash(call: &mut Call<'_>) -> CommandResult {
         );
     }
     if scan.items.iter().any(|item| item.file.path == spelled) {
+        warn_unread(call, &scan); // (it may be used where nothing can be read)
         return delete_path(call, &spelled);
     }
     insert_unread(&mut details, &scan);

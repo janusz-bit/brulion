@@ -898,6 +898,11 @@ export interface CleanupScanResult {
 }
 
 export interface CleanupTrashParams {
+  /**
+   * The user was told that the files may be used where Brulion cannot read
+   * (`CleanupScanResult.uncertain`) and wants them moved.
+   */
+  evenIfUncertain?: boolean;
   paths: string[];
 }
 
@@ -909,6 +914,8 @@ export interface CleanupTrashResult {
    * them cannot be read.
    */
   keptPaths: string[];
+  /** Nothing was moved: by now something cannot be read, and `evenIfUncertain` was not said. */
+  needsConfirmation: boolean;
   trashedCount: number;
   trashedPaths: string[];
 }

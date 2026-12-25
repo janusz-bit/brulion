@@ -8215,6 +8215,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           trashedCount: trashedPaths.length,
           trashedPaths,
           failedPaths: [],
+          needsConfirmation: false,
           keptPaths: p.paths.filter((path) => pages.has(path) && !trashedPaths.includes(path)),
         });
       }

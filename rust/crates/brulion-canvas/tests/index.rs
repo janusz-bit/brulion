@@ -583,8 +583,11 @@ const LEAKY: &[&str] = &[
     "\u{feff}",
 ];
 
-/// The links, tags and headings of the card "zolw", its lines counted from its own first one.
-fn of_card(c: &Canvas) -> (Vec<(String, usize)>, Vec<String>, Vec<(String, usize)>) {
+/// The links (with their lines), the tags and the headings of a card.
+type CardLinks = (Vec<(String, usize)>, Vec<String>, Vec<(String, usize)>);
+
+/// Those of the card "zolw", its lines counted from its own first one.
+fn of_card(c: &Canvas) -> CardLinks {
     let t = index_text(c);
     let n = note_of("Plany/Ogród.canvas", &t);
     let s = t.segments.iter().find(|s| s.node_id == "zolw").unwrap();

@@ -4439,8 +4439,8 @@ settles; it waits for a notebook that is still being indexed, when links are not
   drawing (its scene is encoded), a file or folder that does not open, damaged
   `.brulion/config.json` (it says where the templates are), notes with locked encrypted text. The list
   is shown, a line above it says that files on it may be used there, and "Move to trash" asks once
-  more. Otherwise one encrypted note would take the whole view away. Locked notes are counted, never
-  named; what is unlocked, or opens with a password remembered in the session, is read in memory, and
+  more; so it does when something stopped being readable after the scan. Otherwise one encrypted note would take the whole view away. Locked notes are counted, never
+  named; what is unlocked, or opens with one of the last two passwords remembered in the session, is read in memory, and
   what it links to counts as any link (one scan tries 24 passwords, the next goes on from there). A cut
   that leaves a valid file cannot be noticed. An empty canvas is an empty canvas (docs/SYNTAX.md).
 * **Choosing:** nothing is ticked at first. A `BSegmented` shows everything, the notes or the

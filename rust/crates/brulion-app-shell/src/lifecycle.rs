@@ -16,7 +16,7 @@ use brulion_markdown::{TaskStatus, find_frontmatter, is_encrypted_note_path};
 use brulion_notebook::cleanup::is_in_templates_folder;
 use brulion_notebook::periodicnotes::periodic_file_for;
 use brulion_notebook::{
-    CleanupHost, CleanupScan, OpenSecrets, UnreadReason, create_page, scan_cleanup,
+    CleanupHost, CleanupScan, CleanupTrash, OpenSecrets, UnreadReason, create_page, scan_cleanup,
     trash_unreferenced,
 };
 use brulion_periodic::{Period, date_from_path, parse_period_phrase, period_label, period_start};
@@ -466,8 +466,14 @@ pub fn trash_cleanup_paths(
     params: &CleanupTrashParams,
     offered: &CleanupScan,
 ) -> CleanupTrashResult {
-    let moved = trash_unreferenced(vault, &params.paths, offered);
+    let needs_confirmation = offered.is_uncertain() && !params.even_if_uncertain;
+    let moved = if needs_confirmation {
+        CleanupTrash::default()
+    } else {
+        trash_unreferenced(vault, &params.paths, offered)
+    };
     CleanupTrashResult {
+        needs_confirmation,
         trashed_count: moved.trashed.len(),
         trashed_paths: moved.trashed,
         kept_paths: moved.kept,

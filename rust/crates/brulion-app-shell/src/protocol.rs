@@ -5387,6 +5387,10 @@ pub struct CleanupUnreadDto {
 #[serde(rename_all = "camelCase")]
 pub struct CleanupTrashParams {
     pub paths: Vec<String>,
+    /// The user was told that the files may be used where Brulion cannot read
+    /// (`CleanupScanResult.uncertain`) and wants them moved.
+    #[serde(default)]
+    pub even_if_uncertain: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -5400,6 +5404,8 @@ pub struct CleanupTrashResult {
     pub kept_paths: Vec<String>,
     /// Files that could not be moved.
     pub failed_paths: Vec<String>,
+    /// Nothing was moved: by now something cannot be read, and `evenIfUncertain` was not said.
+    pub needs_confirmation: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

@@ -26,7 +26,7 @@ const initial = useAppStore.getState();
 /** The clean-up of a shell that finds `scan` and answers a move with `trashed`. */
 async function show(
   scan: Partial<CleanupScanResult>,
-  trashed: CleanupTrashResult = { trashedCount: 0, trashedPaths: [], keptPaths: [], failedPaths: [] },
+  trashed: CleanupTrashResult = { trashedCount: 0, trashedPaths: [], keptPaths: [], failedPaths: [], needsConfirmation: false },
   language: UiLanguage = 'pl',
   answer?: () => Promise<CleanupScanResult>,
 ) {
@@ -99,7 +99,29 @@ describe('the clean-up says what it could not read', () => {
     await act(async () => {
       fireEvent.click(screen.getByTestId('cleanup-trash-confirm-btn'));
     });
-    expect(call).toHaveBeenCalledWith('cleanup.trash', { paths: [ORPHAN.path] });
+    expect(call).toHaveBeenCalledWith('cleanup.trash', { paths: [ORPHAN.path], evenIfUncertain: true });
+  });
+
+  it('asks when something became unreadable only after the scan', async () => {
+    let scans = 0;
+    const later = { ...NOTHING, items: [ORPHAN], lockedNotes: 1, uncertain: true };
+    await show(
+      {},
+      { trashedCount: 0, trashedPaths: [], keptPaths: [], failedPaths: [], needsConfirmation: true },
+      'pl',
+      async () => (scans++ === 0 ? { ...NOTHING, items: [ORPHAN] } : later),
+    );
+    fireEvent.click(screen.getByRole('checkbox'));
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('cleanup-trash-selected-btn'));
+    });
+    expect(await screen.findByTestId('cleanup-trash-confirm')).toBeInTheDocument();
+    expect(toasts()).toEqual([]);
+    // Another scan is another list: it has to be asked for again.
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('cleanup-scan-btn'));
+    });
+    expect(screen.queryByTestId('cleanup-trash-confirm')).toBeNull();
   });
 
   it('does not claim there is nothing while some is held back', async () => {
@@ -149,13 +171,13 @@ describe('the clean-up says what it could not read', () => {
   it('tells which files stayed when something uses them by now', async () => {
     const call = await show(
       { items: [ORPHAN] },
-      { trashedCount: 0, trashedPaths: [], keptPaths: [ORPHAN.path], failedPaths: ['assets/ćma.png'] },
+      { trashedCount: 0, trashedPaths: [], keptPaths: [ORPHAN.path], failedPaths: ['assets/ćma.png'], needsConfirmation: false },
     );
     fireEvent.click(screen.getByRole('checkbox'));
     await act(async () => {
       fireEvent.click(screen.getByTestId('cleanup-trash-selected-btn'));
     });
-    expect(call).toHaveBeenCalledWith('cleanup.trash', { paths: [ORPHAN.path] });
+    expect(call).toHaveBeenCalledWith('cleanup.trash', { paths: [ORPHAN.path], evenIfUncertain: false });
     await vi.waitFor(() => expect(toasts()).toEqual(['1 pliku nie udało się przenieść do kosza', '1 plik zostaje: coś może go używać']));
   });
 });

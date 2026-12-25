@@ -612,7 +612,7 @@ function CleanupUnread({ scan }: { scan: CleanupScanResult | null }) {
   const inPart = scan?.unread.filter((file) => file.namesUnknown) ?? [];
   const others = scan?.unread.filter((file) => !file.namesUnknown) ?? [];
   return (
-    <div className="lifecycle-unread voice-meta" data-testid="cleanup-unread">
+    <div className="lifecycle-unread" data-testid="cleanup-unread">
       <div role="status">
         {lockedNotes > 0 ? <p>{tp('lifecycleCleanupLocked', lockedNotes)}</p> : null}
         {inPart.length > 0 ? (
@@ -706,6 +706,7 @@ export function BackupsView({ initialTab, embedded = false }: BackupsViewProps) 
   const [scanning, setScanning] = useState(false);
   const runCleanupScan = useCallback(async () => {
     setScanning(true);
+    setConfirmTrash(false);
     try {
       await loadCleanupScan();
     } catch (err) {
@@ -848,13 +849,13 @@ export function BackupsView({ initialTab, embedded = false }: BackupsViewProps) 
     );
   };
 
-  const handleTrashSelected = async () => {
+  const handleTrashSelected = async (evenIfUncertain: boolean) => {
     setConfirmTrash(false);
     if (selectedPaths.length === 0) return;
     setBusy(true);
     try {
-      await trashCleanupItems(selectedPaths);
-      setSelectedPaths([]);
+      if (await trashCleanupItems(selectedPaths, evenIfUncertain)) setSelectedPaths([]);
+      else setConfirmTrash(true);
     } catch (err) {
       pushToast({ id: `cleanup-err-${Date.now()}`, message: String(err), tone: 'danger' });
     } finally {
@@ -1625,7 +1626,7 @@ export function BackupsView({ initialTab, embedded = false }: BackupsViewProps) 
                 icon={<Trash2 size={14} />}
                 data-testid="cleanup-trash-selected-btn"
                 onClick={() =>
-                  cleanupScan?.uncertain ? setConfirmTrash(true) : void handleTrashSelected()
+                  cleanupScan?.uncertain ? setConfirmTrash(true) : void handleTrashSelected(false)
                 }
               >
                 {t('lifecycleCleanupTrashSelected', { count: selectedPaths.length })}
@@ -1635,11 +1636,11 @@ export function BackupsView({ initialTab, embedded = false }: BackupsViewProps) 
 
           <CleanupUnread scan={cleanupScan} />
 
-          {confirmTrash && selectedPaths.length > 0 ? (
+          {confirmTrash && cleanupScan?.uncertain && selectedPaths.length > 0 ? (
             <InlineConfirm
               prompt={tp('lifecycleCleanupConfirm', selectedPaths.length)}
               confirmLabel={t('lifecycleCleanupTrashSelected', { count: selectedPaths.length })}
-              onConfirm={() => void handleTrashSelected()}
+              onConfirm={() => void handleTrashSelected(true)}
               onCancel={() => setConfirmTrash(false)}
               busy={busy}
               testId="cleanup-trash-confirm"

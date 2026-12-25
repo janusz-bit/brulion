@@ -165,6 +165,8 @@ pub struct SecurityState {
     decrypted_fragments: HashMap<(String, String), Plaintext>,
     /// Keys the clean-up found to notes that are not open, by path.
     cleanup_keys: HashMap<String, NoteKey>,
+    /// Passages the clean-up read in notes that are not open, by path and payload.
+    cleanup_passages: HashMap<(String, String), Plaintext>,
     /// Encrypted texts the remembered passwords do not open, by their hash.
     cleanup_refused: HashSet<u64>,
     /// `None`: never by themselves.
@@ -235,6 +237,7 @@ impl SecurityState {
             unlocked_notes: HashMap::new(),
             decrypted_fragments: HashMap::new(),
             cleanup_keys: HashMap::new(),
+            cleanup_passages: HashMap::new(),
             cleanup_refused: HashSet::new(),
             secrets_timeout_ms: Some(DEFAULT_SECRETS_TIMEOUT_MS),
             secrets_used: Moment::default(),
@@ -678,8 +681,7 @@ impl SecurityState {
         self.keyring.clear();
         self.unlocked_notes.clear();
         self.decrypted_fragments.clear();
-        self.cleanup_keys.clear();
-        self.cleanup_refused.clear();
+        self.forget_cleanup();
         self.closing.clear();
         self.kept_in_windows = false;
     }
@@ -688,7 +690,9 @@ impl SecurityState {
     pub fn holds_secrets(&self) -> bool {
         !(self.keyring.is_empty()
             && self.unlocked_notes.is_empty()
-            && self.decrypted_fragments.is_empty())
+            && self.decrypted_fragments.is_empty()
+            && self.cleanup_keys.is_empty()
+            && self.cleanup_passages.is_empty())
     }
 
     /// Whether the windows have something to drop when everything is locked: what is open here, or
@@ -729,8 +733,7 @@ impl SecurityState {
         self.kept_in_windows = true;
         self.keyring.clear();
         self.decrypted_fragments.clear();
-        self.cleanup_keys.clear();
-        self.cleanup_refused.clear();
+        self.forget_cleanup();
         for (path, entry) in self.unlocked_notes.drain() {
             self.closing.insert(path, ClosingNote { entry, since: now });
         }
@@ -831,7 +834,8 @@ impl SecurityState {
         self.keyring.forget(path);
         self.unlocked_notes.remove(path);
         self.closing.remove(path);
-        self.cleanup_keys.remove(path);
+        // (Its password may have opened other notes for the clean-up.)
+        self.forget_cleanup();
         self.decrypted_fragments.retain(|(p, _), _| p != path);
     }
 
@@ -839,6 +843,7 @@ impl SecurityState {
         if old_path == new_path {
             return;
         }
+        self.forget_cleanup();
         self.keyring.renamed(old_path, new_path);
         if let Some(entry) = self.unlocked_notes.remove(old_path) {
             self.unlocked_notes.insert(new_path.to_string(), entry);
@@ -857,6 +862,13 @@ impl SecurityState {
             self.decrypted_fragments
                 .insert((new_path.to_string(), payload), plain);
         }
+    }
+
+    /// Forgets what the clean-up learned of encrypted texts.
+    fn forget_cleanup(&mut self) {
+        self.cleanup_keys.clear();
+        self.cleanup_passages.clear();
+        self.cleanup_refused.clear();
     }
 
     /// What the clean-up may read of the encrypted notes: what is open, and what opens with the
@@ -1073,15 +1085,17 @@ impl OpenSecrets for CleanupSecrets<'_> {
     fn passage(&mut self, path: &str, text: &str, span: &EncryptedSpan) -> Option<Plaintext> {
         let payload = text.get(span.payload_from..span.payload_to)?;
         let place = (path.to_string(), payload.to_string());
-        if let Some(plain) = self.security.decrypted_fragments.get(&place) {
+        let known = [
+            self.security.decrypted_fragments.get(&place),
+            self.security.cleanup_passages.get(&place),
+        ];
+        if let Some(plain) = known.into_iter().flatten().next() {
             return Some(plain.clone());
         }
         let plain = self.with_passwords(path, payload, |password| {
             fragments::decrypt_fragment(text, span, password).ok()
         })?;
-        self.security
-            .decrypted_fragments
-            .insert(place, plain.clone());
+        self.security.cleanup_passages.insert(place, plain.clone());
         Some(plain)
     }
 }

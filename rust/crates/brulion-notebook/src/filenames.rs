@@ -35,7 +35,7 @@ const UNKNOWN: char = '\u{FFFD}';
 #[derive(Debug)]
 struct Name {
     key: String,
-    /// Where the first word of `key` starts.
+    /// Where the longest word of `key`, which it is filed under, starts.
     word_at: usize,
     /// The number of the file.
     file: usize,
@@ -43,7 +43,8 @@ struct Name {
     is_title: bool,
 }
 
-/// Names by their first word, so a text is read once however many names there are.
+/// Names by their longest word (the first of those), so a text is read once however many names there
+/// are, also when they all begin alike ("Pasted image …").
 #[derive(Debug, Default)]
 struct Table {
     by_word: HashMap<String, Vec<Name>>,
@@ -76,14 +77,20 @@ impl Table {
         if key.trim().is_empty() {
             return;
         }
-        let first = words(&key, is_word).next();
+        let filed = words(&key, is_word).reduce(|best, word| {
+            if word.1 - word.0 > best.1 - best.0 {
+                word
+            } else {
+                best
+            }
+        });
         let name = Name {
-            word_at: first.map_or(0, |(start, _)| start),
+            word_at: filed.map_or(0, |(start, _)| start),
             key,
             file,
             is_title,
         };
-        match first {
+        match filed {
             Some((start, end)) => {
                 let word = name.key[start..end].to_owned();
                 self.by_word.entry(word).or_default().push(name);
@@ -106,6 +113,10 @@ impl Table {
                 };
                 let to = from + name.key.len();
                 if text.get(from..to) != Some(name.key.as_str()) {
+                    continue;
+                }
+                let starts_with_word = name.key.chars().next().is_some_and(is_word);
+                if starts_with_word && text[..from].chars().next_back().is_some_and(is_word) {
                     continue;
                 }
                 // A name that ends with a word ends where that word does ("Plan", not "Planer").
@@ -203,6 +214,20 @@ pub(crate) fn json_unescaped(text: &str) -> String {
     out
 }
 
+/// `text` without the backslashes that escape punctuation in Markdown (`foto\_1.png`).
+fn markdown_unescaped(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '\\' || !chars.peek().is_some_and(char::is_ascii_punctuation) {
+            out.push(c);
+        } else if let Some(next) = chars.next() {
+            out.push(next);
+        }
+    }
+    out
+}
+
 /// The names of a set of files.
 #[derive(Debug, Default)]
 pub(crate) struct FileNames {
@@ -272,24 +297,49 @@ impl FileNames {
         });
     }
 
-    /// The files whose names a JSON text that was cut may hold a piece of, at its end or its start.
+    /// The files whose names a text that was cut may hold a piece of, at its end or its start.
     pub(crate) fn find_at_cuts(&self, text: &str, found: &mut dyn FnMut(usize)) {
-        const LEAST: usize = 3; // characters; fewer fit any name
+        // What a cut leaves of a letter, of an escape or of a percent-encoded byte goes first.
+        let end = |c: char| c.is_whitespace() || c == UNKNOWN;
+        let mut text = text.trim_end_matches(end);
+        if let Some(at) = text.rfind('\\').filter(|&at| {
+            let rest = &text[at + 1..];
+            rest.is_empty()
+                || (rest.len() < 5
+                    && rest.starts_with('u')
+                    && rest[1..].bytes().all(|b| b.is_ascii_hexdigit()))
+        }) {
+            text = &text[..at];
+        }
+        if let Some(at) = text.rfind('%').filter(|&at| text.len() - at < 3) {
+            text = &text[..at];
+        }
         let text = json_unescaped(text);
-        let bounds = ['"', '/', '[', ']', '|', '\n'];
-        let piece = |p: Option<&str>| {
-            p.map(fold_key)
-                .filter(|p| p.trim().chars().count() >= LEAST)
-        };
-        let start = piece(text.split(bounds).next());
-        let end = piece(text.rsplit(bounds).next());
-        let names = self.folded.by_word.values().flatten();
-        for name in names.chain(&self.folded.wordless) {
-            if end.as_ref().is_some_and(|p| name.key.starts_with(p))
-                || start.as_ref().is_some_and(|p| name.key.ends_with(p))
-            {
-                found(name.file);
+        self.find_pieces(&text, found);
+        if text.contains('%') {
+            self.find_pieces(percent_decoded(&text).trim_end_matches(end), found);
+        }
+    }
+
+    fn find_pieces(&self, text: &str, found: &mut dyn FnMut(usize)) {
+        const BOUNDS: &[char] = &['"', '/', '[', ']', '|', '\n', '(', '<', '#', '='];
+        const LEAST: usize = 2; // characters; one fits too many names
+        let start = text.split(BOUNDS).next().unwrap_or_default();
+        let end = text.rsplit(BOUNDS).next().unwrap_or_default();
+        let mut look = |table: &Table, spelled: fn(&str) -> String| {
+            let piece = |p| Some(spelled(p)).filter(|p| p.trim().chars().count() >= LEAST);
+            let (start, end) = (piece(start), piece(end));
+            for name in table.by_word.values().flatten().chain(&table.wordless) {
+                if end.as_ref().is_some_and(|p| name.key.starts_with(p))
+                    || start.as_ref().is_some_and(|p| name.key.ends_with(p))
+                {
+                    found(name.file);
+                }
             }
+        };
+        look(&self.folded, fold_key);
+        if text.contains(UNKNOWN) {
+            look(&self.shapes, ascii_shape);
         }
     }
 
@@ -303,6 +353,9 @@ impl FileNames {
             _ => text,
         };
         read(text);
+        if text.contains('\\') {
+            read(&Zeroizing::new(markdown_unescaped(text)));
+        }
         if text.contains('%') {
             read(&Zeroizing::new(percent_decoded(text)));
         }

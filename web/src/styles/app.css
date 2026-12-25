@@ -6539,6 +6539,10 @@ input[type='checkbox'].b-switch:focus-visible {
   margin: 0;
 }
 
+.lifecycle-unread p + p {
+  margin-top: var(--brulion-space-2);
+}
+
 .lifecycle-unread ul {
   padding: 0;
   list-style: none;

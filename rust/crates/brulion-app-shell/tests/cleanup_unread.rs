@@ -257,7 +257,7 @@ fn what_is_left_of_a_file_names_is_not_offered_and_the_rest_is_told() {
         ),
         // A piece out of the middle, zeros in its place, the end lost after a conflict.
         ("Ogród.canvas", hole.as_bytes(), Reason::CutShort, &[PAGE]),
-        ("Ogród.canvas", &zeros, Reason::Damaged, &[PAGE]),
+        ("Ogród.canvas", &zeros, Reason::Damaged, &[PICTURE, PAGE]),
         (
             "Ogród.canvas",
             conflict.as_bytes(),
@@ -490,7 +490,15 @@ fn what_got_a_link_since_the_scan_stays() {
     let half = board();
     let half = &half[..half.find("Łąka").expect("the link") + 6];
     write(&app.fs, "Ogród.canvas", half.as_bytes());
-    let moved = app.trash(&[PAGE]);
+    // (Something cannot be read by now, which the window has not told of: nothing moves.)
+    let moved = app.trash(&[PAGE, ORPHAN_PAGE]);
+    assert!(moved.needs_confirmation);
+    assert!(moved.trashed_paths.is_empty() && moved.kept_paths.is_empty());
+    let moved: CleanupTrashResult = app.rpc(
+        "cleanup.trash",
+        json!({ "paths": [PAGE], "evenIfUncertain": true }),
+    );
+    assert!(!moved.needs_confirmation);
     assert_eq!(moved.trashed_count, 0);
     assert_eq!(moved.kept_paths, [PAGE]);
     // And whole.
@@ -625,4 +633,82 @@ fn names_the_index_cannot_have() {
     let scan = app.scan();
     assert!(!offered(&scan).contains(&"assets/予定.png"));
     assert!(offered(&scan).contains(&ORPHAN_PICTURE));
+}
+
+/// A key or a passage the clean-up found with a note's password goes when that note is locked.
+#[test]
+fn what_the_cleanup_read_goes_with_the_lock() {
+    let mut app = App::new(&[]);
+    for (page, text) in [("Ania.md", "- a\n"), ("Bank.md", "- [[Łąka]]\n")] {
+        write(&app.fs, page, text.as_bytes());
+        app.scan();
+        let _: Value = app.rpc(
+            "encryption.encryptNote",
+            json!({ "pageId": page, "password": PASSWORD }),
+        );
+    }
+    let _: Value = app.rpc("encryption.lockNote", json!({}));
+    let _: Value = app.rpc(
+        "encryption.unlockNote",
+        json!({ "pageId": "Ania.mdenc", "password": PASSWORD }),
+    );
+    assert!(!offered(&app.scan()).contains(&PAGE));
+    let _: Value = app.rpc("encryption.lockNote", json!({ "pageId": "Ania.mdenc" }));
+    let scan = app.scan();
+    assert_eq!(scan.locked_notes, 2);
+    assert!(offered(&scan).contains(&PAGE));
+}
+
+/// Names as a damaged or cut text may have them.
+#[test]
+fn names_in_what_is_left_of_a_text() {
+    let cut = |rest: &str| format!("{{\"nodes\":[{{\"id\":\"a\",{rest}").into_bytes();
+    let mut half_letter = cut("\"file\":\"assets/Zdję");
+    half_letter.pop();
+    let mut windows_1250 = cut("\"file\":\"assets/");
+    windows_1250.extend(b"Zdj\xEAcie \xBF\xF3");
+    let mut zeros = cut("\"file\":\"assets/Zdjęcie ż");
+    zeros.extend([0; 200]);
+    let mut utf16 = in_utf16("{\"nodes\":[{\"text\":\"[[Łąk");
+    utf16.push(0);
+    let svg = format!(
+        "<svg><image href=\"{PICTURE}\"/><text>[[Łąka]]</text><!-- payload-type:application/vnd.excalidraw+json -->\
+         <!-- payload-version:2 --><!-- payload-start -->%%<!-- payload-end --></svg>"
+    );
+    let json_in_note = "---\nexcalidraw-plugin: parsed\n---\n## Drawing\n```json\n{\"a\":\"[[\\u0141\\u0105ka]]\",,}\n```\n%%\n";
+    let plugin = format!(
+        "{{\"nodes\":[{{\"type\":\"text\",\"text\":\"file\"}},{{\"type\":\"galeria\",\"file\":\"{PICTURE}\"}}]}}"
+    );
+    let rows: &[(&str, &[u8], &str)] = &[
+        ("a.canvas", &half_letter, PICTURE),
+        ("a.canvas", &cut("\"file\":\"assets/Zdj\\u01"), PICTURE),
+        ("a.canvas", &cut("\"file\":\"assets/Zdj\\"), PICTURE),
+        ("a.canvas", &cut("\"file\":\"assets/Zdję\n"), PICTURE),
+        ("a.canvas", &cut("\"text\":\"![x](Zdjęcie żół"), PICTURE),
+        (
+            "a.canvas",
+            &cut("\"text\":\"![x](Zdj%C4%99cie%20%C5%BC%C3"),
+            PICTURE,
+        ),
+        ("a.canvas", &cut("\"text\":\"#łąk"), PAGE),
+        ("a.canvas", &cut("\"text\":\"[[Łą"), PAGE),
+        ("a.canvas", &windows_1250, PICTURE),
+        ("a.canvas", &zeros, PICTURE),
+        ("a.canvas", &utf16, PAGE),
+        (
+            "a.canvas",
+            b"{\"nodes\":[,{\"text\":\"![x](foto\\\\_1.png)\"}]}",
+            "foto_1.png",
+        ),
+        ("a.canvas", plugin.as_bytes(), PICTURE),
+        ("a.svg", svg.as_bytes(), PICTURE),
+        ("a.svg", svg.as_bytes(), PAGE),
+        ("a.excalidraw.md", json_in_note.as_bytes(), PAGE),
+    ];
+    for (i, (path, bytes, named)) in rows.iter().enumerate() {
+        let mut app = App::new(&[(path, bytes), ("foto_1.png", b"png")]);
+        let scan = app.scan();
+        assert!(!offered(&scan).contains(named), "{i} {named}");
+        assert!(offered(&scan).contains(&ORPHAN_PICTURE), "{i}");
+    }
 }
