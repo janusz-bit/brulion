@@ -10,24 +10,45 @@ mod notebook;
 mod schedule;
 mod views;
 
+use std::rc::Rc;
+
 use brulion_plugin_sdk::brulion::ApiResult;
 use brulion_plugin_sdk::prelude::*;
 
 use crate::i18n::ui as ui_strings;
-use crate::notebook::{LowerCache, NotebookCache, scan_notebook};
+use crate::notebook::{Habits, LowerCache, NotebookCache, scan_habits, scan_marks};
 
 #[derive(Default)]
 struct NawykiPlugin {
+    habits: Option<Rc<Habits>>,
     cache: Option<NotebookCache>,
     lower: LowerCache,
 }
 
+/// The habits of the notebook as it is now, `cached` while nothing in it changed.
+fn current_habits(
+    cached: &mut Option<Rc<Habits>>,
+    lower: &mut LowerCache,
+) -> ApiResult<Rc<Habits>> {
+    let rev = brulion::revision()?;
+    if let Some(habits) = cached.as_ref().filter(|h| h.revision == rev) {
+        return Ok(Rc::clone(habits));
+    }
+    let habits = Rc::new(scan_habits(lower, rev)?);
+    *cached = Some(Rc::clone(&habits));
+    Ok(habits)
+}
+
 impl NawykiPlugin {
     fn ensure_cache(&mut self) -> ApiResult<()> {
-        let rev = brulion::revision()?;
-        let fresh = self.cache.as_ref().is_some_and(|c| c.revision == rev);
+        let defined = current_habits(&mut self.habits, &mut self.lower)?;
+        let fresh = self
+            .cache
+            .as_ref()
+            .is_some_and(|c| c.revision == defined.revision);
         if !fresh {
-            self.cache = Some(scan_notebook(&mut self.lower, rev)?);
+            let marks = scan_marks(&mut self.lower)?;
+            self.cache = Some(NotebookCache { defined, marks });
         }
         Ok(())
     }
@@ -99,9 +120,8 @@ impl Plugin for NawykiPlugin {
                 commands::cmd_list(nb, &req.params)
             }
             ("command", "set", _) => {
-                self.ensure_cache()?;
-                let nb = self.cache.as_ref().expect("cache populated");
-                commands::cmd_set(&mut self.lower, nb, &req.params)
+                let habits = current_habits(&mut self.habits, &mut self.lower)?;
+                commands::cmd_set(&mut self.lower, &habits, &req.params)
             }
             ("command", "schedule", _) => commands::cmd_schedule(&req.params),
             ("command", "tick", _) => {
@@ -110,16 +130,8 @@ impl Plugin for NawykiPlugin {
                 commands::cmd_tick(&mut self.lower, nb)
             }
             ("command", "add", _) => {
-                let cache = &mut self.cache;
-                let lower = &mut self.lower;
-                commands::cmd_add(lower, |low| {
-                    let rev = brulion::revision()?;
-                    let fresh = cache.as_ref().is_some_and(|c| c.revision == rev);
-                    if !fresh {
-                        *cache = Some(scan_notebook(low, rev)?);
-                    }
-                    Ok(cache.as_ref().expect("cache populated").clone())
-                })
+                let cached = &mut self.habits;
+                commands::cmd_add(&mut self.lower, |lower| current_habits(cached, lower))
             }
             _ => Err(format!(
                 "unknown call: {}/{}/{}",

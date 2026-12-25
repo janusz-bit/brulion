@@ -1,10 +1,14 @@
 //! Scanning habits & daily-note checks from the notebook, revision caching, and writing checks.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Deref;
+use std::rc::Rc;
 
 use brulion_plugin_sdk::brulion::{self, ApiResult};
-use brulion_plugin_sdk::ffi::call_host;
+use brulion_plugin_sdk::ffi::{call_host, call_host_as};
 use brulion_plugin_sdk::{Map, Value, json};
+use serde::Deserialize;
+use serde::de::IgnoredAny;
 
 use crate::dates::day_of;
 use crate::i18n::{simplify, trim_ascii_ws, written};
@@ -78,20 +82,37 @@ impl LowerCache {
     }
 }
 
-/// Cached scan of the notebook's habits and marks, invalidated when `brulion.revision()` changes.
-#[derive(Debug, Clone)]
-pub struct NotebookCache {
+/// The habits the notebook defines, as of `revision` (`brulion.revision()`).
+#[derive(Debug)]
+pub struct Habits {
     pub revision: i64,
     pub habits: Vec<Habit>,
     pub by_key: BTreeMap<String, usize>,
+}
+
+/// The habits with every day checked for them. Reading those takes long after years of checks:
+/// what needs the definitions alone asks for [`Habits`].
+#[derive(Debug)]
+pub struct NotebookCache {
+    pub defined: Rc<Habits>,
     pub marks: BTreeMap<String, Marks>,
+}
+
+impl Deref for NotebookCache {
+    type Target = Habits;
+
+    fn deref(&self) -> &Habits {
+        &self.defined
+    }
 }
 
 impl NotebookCache {
     pub fn marks_of(&self, h: &Habit) -> &Marks {
         self.marks.get(&h.key).unwrap_or(&EMPTY_MARKS)
     }
+}
 
+impl Habits {
     pub fn habit_by_key(&self, key: &str) -> Option<&Habit> {
         self.by_key.get(key).and_then(|&idx| self.habits.get(idx))
     }
@@ -150,11 +171,29 @@ fn make_habit(
     })
 }
 
+/// What a check says of its habit and day: of the many blocks of a long history nothing else is
+/// read.
+#[derive(Deserialize)]
+struct MarkBlock {
+    #[serde(default)]
+    plain: String,
+    date: Option<String>,
+    task: Option<String>,
+    #[serde(default)]
+    props: DefiningProps,
+}
+
+#[derive(Default, Deserialize)]
+struct DefiningProps {
+    habit: Option<IgnoredAny>,
+    nawyk: Option<IgnoredAny>,
+}
+
 /// Every block of daily notes carrying `tag` itself, also past `brulion.blocks`' 20 000 limit
 /// (read again from the last day read, oldest first).
 /// Note: callers that only record marks via `Marks::record` are idempotent, so no `seen` set is
 /// required here.
-fn tagged_blocks(tag: &str, mut visit: impl FnMut(&Value) -> ApiResult<()>) -> ApiResult<()> {
+fn tagged_blocks(tag: &str, mut visit: impl FnMut(&MarkBlock) -> ApiResult<()>) -> ApiResult<()> {
     let mut from: Option<String> = None;
     loop {
         let mut query = Map::new();
@@ -163,7 +202,8 @@ fn tagged_blocks(tag: &str, mut visit: impl FnMut(&Value) -> ApiResult<()>) -> A
         if let Some(ref f) = from {
             query.insert("from".into(), json!(f));
         }
-        let blocks = blocks_owned(Value::Object(query))?;
+        let blocks: Option<Vec<MarkBlock>> = call_host_as("blocks", &Value::Object(query))?;
+        let blocks = blocks.unwrap_or_default();
         let count = blocks.len();
         for block in &blocks {
             visit(block)?;
@@ -171,11 +211,7 @@ fn tagged_blocks(tag: &str, mut visit: impl FnMut(&Value) -> ApiResult<()>) -> A
         if count < MAX_BLOCKS {
             return Ok(());
         }
-        let last = blocks
-            .last()
-            .and_then(|b| b.get("date"))
-            .and_then(Value::as_str)
-            .unwrap_or("");
+        let last = blocks.last().and_then(|b| b.date.as_deref()).unwrap_or("");
         if last.is_empty() {
             return Ok(());
         }
@@ -219,7 +255,7 @@ fn check_of(lower: &mut LowerCache, block: &Value) -> ApiResult<Option<Check>> {
     }))
 }
 
-pub fn scan_notebook(lower: &mut LowerCache, revision: i64) -> ApiResult<NotebookCache> {
+pub fn scan_habits(lower: &mut LowerCache, revision: i64) -> ApiResult<Habits> {
     let mut habits: Vec<Habit> = Vec::new();
     for path in brulion::pages(Some(json!({ "prop": DEFINING_PROPS, "paths": true })))? {
         if let Some(page) = brulion::page(&path)? {
@@ -279,42 +315,53 @@ pub fn scan_notebook(lower: &mut LowerCache, revision: i64) -> ApiResult<Noteboo
         }
     }
 
-    let mut marks: BTreeMap<String, Marks> = BTreeMap::new();
+    Ok(Habits {
+        revision,
+        habits,
+        by_key,
+    })
+}
+
+/// The marks of every habit checked in a daily note, by its key.
+pub fn scan_marks(lower: &mut LowerCache) -> ApiResult<BTreeMap<String, Marks>> {
+    // A habit's checks have the same text for years: its key is made once.
+    let mut of_text: BTreeMap<String, Option<usize>> = BTreeMap::new();
+    let mut of_key: BTreeMap<String, usize> = BTreeMap::new();
+    let mut marks: Vec<Marks> = Vec::new();
     for tag in CHECK_TAGS {
         tagged_blocks(tag, |block| {
-            let Some(task) = block.get("task").and_then(Value::as_str) else {
+            let Some(task) = block.task.as_deref() else {
                 return Ok(());
             };
-            let props = block.get("props").and_then(Value::as_object);
-            if defines_habit(props) {
+            if block.props.habit.is_some() || block.props.nawyk.is_some() {
                 return Ok(());
             }
-            let Some(day) = block.get("date").and_then(Value::as_str).and_then(day_of) else {
+            let Some(day) = block.date.as_deref().and_then(day_of) else {
                 return Ok(());
             };
-            let plain = block.get("plain").and_then(Value::as_str).unwrap_or("");
-            let key = lower.key_of(plain)?;
-            if key.is_empty() {
-                return Ok(());
-            }
-            let mark = Mark::from_task(task);
-            if let Some(m) = marks.get_mut(&key) {
-                m.record(day, mark);
-            } else {
-                let mut m = Marks::default();
-                m.record(day, mark);
-                marks.insert(key, m);
+            let known = of_text.get(&block.plain).copied();
+            let at = match known {
+                Some(at) => at,
+                None => {
+                    let key = lower.key_of(&block.plain)?;
+                    let at = (!key.is_empty()).then(|| {
+                        *of_key.entry(key).or_insert_with(|| {
+                            marks.push(Marks::default());
+                            marks.len() - 1
+                        })
+                    });
+                    of_text.insert(block.plain.clone(), at);
+                    at
+                }
+            };
+            if let Some(at) = at {
+                marks[at].record(day, Mark::from_task(task));
             }
             Ok(())
         })?;
     }
-
-    Ok(NotebookCache {
-        revision,
-        habits,
-        by_key,
-        marks,
-    })
+    let marks_of = |(key, at): (String, usize)| (key, std::mem::take(&mut marks[at]));
+    Ok(of_key.into_iter().map(marks_of).collect())
 }
 
 /// The checks of day `date` (every daily note of it), by path and line.

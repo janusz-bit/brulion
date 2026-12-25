@@ -1,5 +1,6 @@
 //! Low-level WASM ABI v1 bridge (`brulion` host imports and guest exports).
 
+use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 pub const ABI_VERSION: i32 = 1;
@@ -15,6 +16,12 @@ unsafe extern "C" {
 
 /// Calls a Brulion host operation (`op`) with JSON `args`, returning the JSON response or error.
 pub fn call_host(op: &str, args: &Value) -> Result<Value, String> {
+    call_host_as(op, args)
+}
+
+/// [`call_host`] with the response read as a `T`. For a long one: a type with the fields that are
+/// needed costs a fraction of the instructions and the memory of a [`Value`] that has them all.
+pub fn call_host_as<T: DeserializeOwned>(op: &str, args: &Value) -> Result<T, String> {
     #[cfg(target_arch = "wasm32")]
     {
         let args_bytes = serde_json::to_vec(args).map_err(|e| format!("encode args: {e}"))?;
@@ -41,10 +48,8 @@ pub fn call_host(op: &str, args: &Value) -> Result<Value, String> {
             let msg = String::from_utf8_lossy(&buf).into_owned();
             return Err(msg);
         }
-        if buf.is_empty() {
-            return Ok(Value::Null);
-        }
-        serde_json::from_slice(&buf).map_err(|e| format!("decode host response: {e}"))
+        let json: &[u8] = if buf.is_empty() { b"null" } else { &buf };
+        serde_json::from_slice(json).map_err(|e| format!("decode host response: {e}"))
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
