@@ -40,6 +40,18 @@ async function setPin(app) {
   await app.waitFor({ objectName: 'applock-remove-btn' });
 }
 
+/**
+ * Clicks "Try again" while it is there. The watcher may have the file read again first: then the
+ * message goes, and the button with it, before the click or during it.
+ */
+async function readAgain(app, objectName) {
+  const [button] = await app.find({ objectName });
+  if (!button) return;
+  await app.control.call('click', { handle: button.handle }).catch(async (err) => {
+    if (await app.exists({ objectName })) throw err;
+  });
+}
+
 test('a damaged file of habits is told in the view, and read again on request', async () => {
   const app = await session.app();
   const file = path.join(await app.vault(), '.brulion', 'habits.json');
@@ -61,10 +73,11 @@ test('a damaged file of habits is told in the view, and read again on request', 
   assert.equal(fs.readFileSync(file, 'utf8'), DAMAGED);
 
   fs.renameSync(file, `${file}.old`);
-  await app.click({ objectName: 'habits-file-retry-btn' });
+  await readAgain(app, 'habits-file-retry-btn');
   await app.waitFor({ objectName: 'habits-file-problem', gone: true });
   await app.waitFor({ objectName: 'habits-kpi-strip' });
-  assert.equal((await app.state()).focusedItem?.text, 'Nawyki');
+  // (The watcher may have read the file before the button's own answer, which moves the focus.)
+  await until(async () => (await app.state()).focusedItem?.text === 'Nawyki', 'the focus is on the heading');
 });
 
 test('a damaged file of macros is told above both panes of the Macros window', async () => {
@@ -77,7 +90,7 @@ test('a damaged file of macros is told above both panes of the Macros window', a
   assert.ok(await app.exists({ text: 'macros.json' }), 'the message names the file');
 
   fs.renameSync(file, `${file}.old`);
-  await app.click({ objectName: 'macro-file-retry-btn' });
+  await readAgain(app, 'macro-file-retry-btn');
   await app.waitFor({ objectName: 'macro-file-problem', gone: true });
   await app.key('Escape');
   await until(async () => (await app.state()).openPopups.length === 0, 'the Macros window closes');

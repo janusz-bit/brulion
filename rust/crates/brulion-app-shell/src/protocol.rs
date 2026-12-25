@@ -432,6 +432,10 @@ pub struct BootstrapResult {
     pub is_docs_vault: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub previous_vault_path: Option<String>,
+    /// Today's journal page is encrypted. Also said by a locked app: a window that takes a text for
+    /// today before the unlock does not put it on the disk then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub today_encrypted: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -840,6 +844,10 @@ pub struct JournalDay {
     pub short_date: String,
     pub is_today: bool,
     pub blocks: Vec<EditorBlock>,
+    /// The day's page is encrypted: `blocks` is empty, also while the page is unlocked, and the
+    /// text is shown and changed on the page `page_id` only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub encrypted: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -1679,13 +1687,32 @@ pub struct EditorStateResult {
     pub draft_kept_as: Option<String>,
     /// After a `pasteMarkdown` and after a command that makes a block (`appendBlock`,
     /// `insertBlockAfter`, `insertBlockBefore`): the block and caret (UTF-16 code units of its
-    /// text) to edit next.
+    /// text) to edit next. After a `splitBlock` only when it put a line break into the block's code.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub focus: Option<EditorFocus>,
     /// The note is encrypted and locked, so `blocks` and `source` are empty. After an
     /// `editor.command`: its time was over a moment ago, and the change is saved.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub locked: bool,
+    /// After an `editor.command`: the blocks it made, took away or gave another text. A block that
+    /// is otherwise in `blocks` than the window had it, and not here, was changed by somebody else
+    /// (another program, another view of the page).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub changes: Vec<BlockChange>,
+}
+
+/// What a command itself did to a block (`EditorStateResult::changes`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct BlockChange {
+    pub block_id: String,
+    /// The block's `text` when the command came to it; none: the command made the block.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+    /// Its `text` after the command; none: the command took the block away.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
 }
 
 /// Markdown to paste into a block just made (`appendBlock`, `insertBlockAfter`): the rules of
@@ -6467,6 +6494,10 @@ pub struct PageSaveAttachmentParams {
     pub base64_data: String,
     #[serde(default)]
     pub page_id: Option<String>,
+    /// The page the caller adds the link to itself (`page.append`): when it can take none, the
+    /// answer is its refusal and nothing is saved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub for_page_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -7653,9 +7684,13 @@ pub struct EditorPasteHtmlResult {
 #[serde(rename_all = "lowercase")]
 pub enum VaultChangeReason {
     Opened,
+    /// Made in a folder that was not there, or was empty.
     Created,
     Closed,
+    /// Its files are gone: what a window keeps for it goes, too.
     Deleted,
+    /// Taken off the list alone: its files stay, and so does what a window keeps for it.
+    Removed,
     Pages,
     Tasks,
     Journal,
@@ -7717,13 +7752,20 @@ pub enum ShellEvent {
     /// notebook, or as they were not used for the time set (`time_over`). A window shows none of
     /// their text. After the time was over, what was typed is taken for a few seconds more, and
     /// the window keeps what cannot be saved until the note is unlocked; a lock by hand drops it.
+    /// `by_hand`: the user locked these notes themselves, not the app or the notebook.
     #[serde(rename = "encryption.locked", rename_all = "camelCase")]
     EncryptionLocked {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         page_id: Option<String>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         time_over: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        by_hand: bool,
     },
+    /// The encrypted note `page_id` was decrypted for good, with its password, and is gone: what a
+    /// window hid until its unlock is there again.
+    #[serde(rename = "encryption.decrypted", rename_all = "camelCase")]
+    EncryptionDecrypted { page_id: String },
     /// The app was locked or unlocked, in whichever window: each shows the lock, or opens with it.
     #[serde(rename = "lock.changed", rename_all = "camelCase")]
     LockChanged { locked: bool },
@@ -8377,6 +8419,10 @@ pub struct WidgetsApplyInboxResult {
     pub applied_ids: Vec<String>,
     /// Entries that were not applied; they stay queued.
     pub failed_ids: Vec<String>,
+    /// Which encrypted pages some of the failed entries wait for, and what to do about it. (`message`
+    /// says it only when nothing was applied.)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub locked_message: Option<String>,
 }
 
 // ---- Milestone 9B: User Macros & Plugin/Extension UX (Desktop, Android & WASM) ------------------

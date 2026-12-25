@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   BrulionClient,
   createMockTransport,
@@ -36,6 +36,7 @@ const deps = (currentPage: { id: string; title: string } | null = null) => ({
   currentPage,
   formatBody: async () => SHARED,
   fallbackTitle: 'Bez tytułu',
+  lockedMessage: (page: string) => `Zablokowana: ${page}`,
   today: '2026-12-07',
 });
 
@@ -150,6 +151,24 @@ describe('Android share: saving through the backend, never over newer text', () 
     const saved = await saveShareToVault(client, request('newPage'), deps());
     expect(await undoShareSave(client, saved)).toBe('undone');
     await expect(client.call('page.read', { pageId: saved.pageId })).rejects.toThrow();
+  });
+
+  it('copies no file for a current page that is encrypted and locked', async () => {
+    const { client } = recordingClient();
+    const formatBody = vi.fn(async () => SHARED);
+    const page = { id: 'page-secret.mdenc', title: 'Sejf żółty' };
+    await expect(
+      saveShareToVault(client, request('currentPage'), { ...deps(page), formatBody }),
+    ).rejects.toThrow('Zablokowana: Sejf żółty');
+    expect(formatBody).not.toHaveBeenCalled();
+  });
+
+  it('asks for the files with the current page that takes their links', async () => {
+    const { client } = recordingClient();
+    const formatBody = vi.fn(async () => SHARED);
+    const page = { id: 'page-nocny2', title: 'Nocny 2' };
+    await saveShareToVault(client, request('currentPage'), { ...deps(page), formatBody });
+    expect(formatBody).toHaveBeenCalledWith(page.id);
   });
 
   it('refuses an empty share without writing', async () => {

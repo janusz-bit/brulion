@@ -89,6 +89,18 @@ describe('the field that was typed into when the lock came', () => {
     await waitFor(() => expect(left).toHaveBeenCalledTimes(1));
   });
 
+  it('gives the keyboard to the PIN, also when that is told of after the lock', async () => {
+    await typedField();
+    const setStatus = (status: { locked?: boolean; pinConfigured: boolean }) =>
+      act(() => useAppStore.setState((s) => ({ lockStatus: { ...s.lockStatus, ...status } })));
+    setStatus({ locked: true, pinConfigured: false });
+    await act(() => new Promise((r) => setTimeout(r, 50)));
+    expect(screen.getByTestId('lock-screen-overlay')).toHaveFocus();
+    setStatus({ pinConfigured: true });
+    const pin = screen.getByTestId('lock-screen-overlay').querySelector('input');
+    await waitFor(() => expect(pin).toHaveFocus());
+  });
+
   it('is not told so when it has the focus again', async () => {
     const { field, left } = await typedField();
     setLocked(true);

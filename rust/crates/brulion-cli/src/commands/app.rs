@@ -229,6 +229,9 @@ fn exit_for(code: &str) -> i32 {
         control_error::STALE_HANDLE
         | control_error::AMBIGUOUS
         | control_error::BUSY
+        | control_error::NOTE_LOCKED
+        | control_error::NOTE_ENCRYPTED
+        | control_error::CONFLICT
         | "no_question"
         | "not_held" => EXIT_CONFLICT,
         control_error::NOT_READY | control_error::UNAUTHORIZED => EXIT_UNAVAILABLE,
@@ -641,7 +644,7 @@ fn open_by_message(call: &mut Call<'_>, target: &str) -> CommandResult {
     if let Err(err) = call.ctx.resolve_vault() {
         return CommandResult::failure(err);
     }
-    let Some(reference) = call.page(target, false) else {
+    let Some(reference) = call.page_to_open(target, false) else {
         return call.failed();
     };
     let place = call.has("line") || call.has("blockId") || call.has("heading");
@@ -1986,6 +1989,9 @@ mod tests {
         assert_eq!(exit_for(control_error::BUSY), EXIT_CONFLICT);
         assert_eq!(exit_for("no_question"), EXIT_CONFLICT);
         assert_eq!(exit_for("not_held"), EXIT_CONFLICT);
+        assert_eq!(exit_for(control_error::NOTE_LOCKED), EXIT_CONFLICT);
+        assert_eq!(exit_for(control_error::NOTE_ENCRYPTED), EXIT_CONFLICT);
+        assert_eq!(exit_for(control_error::CONFLICT), EXIT_CONFLICT);
         assert_eq!(exit_for(control_error::NOT_READY), EXIT_UNAVAILABLE);
         assert_eq!(exit_for(control_error::UNAUTHORIZED), EXIT_UNAVAILABLE);
         assert_eq!(exit_for(control_error::REFUSED), EXIT_REFUSED);

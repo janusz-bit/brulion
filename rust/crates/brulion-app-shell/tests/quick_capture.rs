@@ -3,15 +3,18 @@
 //! without one a due date — as `brulion-cli capture` and the remote control do
 //! (docs/SYNTAX.md §8, `brulion_notebook::build_capture_line`).
 
-use std::io::Read;
-use std::sync::{Arc, Mutex};
+#[path = "support/sync_after_read.rs"]
+mod sync_after_read;
+
+use std::sync::Arc;
 
 use brulion_app_shell::{
     AppShell, PlatformKind, QuickCaptureResult, RpcError, ShellConfig, ShellEvent, UiLanguage,
 };
 use brulion_host::testing::FixedClock;
-use brulion_vault::{CreateError, FsWriter, MemFs, Meta, Replaced, VaultFs};
+use brulion_vault::MemFs;
 use serde_json::json;
+use sync_after_read::SyncAfterRead;
 
 /// Sunday 2026-12-13, 17:30, in a notebook with one page.
 fn make_shell(language: UiLanguage) -> (AppShell, MemFs) {
@@ -154,93 +157,13 @@ fn a_journal_day_that_cannot_be_read_is_not_written_over() {
     );
 }
 
-/// [`MemFs`] where another program (a sync) writes a file right after the notebook has read it:
-/// between the capture's read of the day and its write.
-struct SyncAfterRead {
-    fs: MemFs,
-    /// The file and the text the other program writes after the next read of it.
-    pending: Mutex<Option<(String, Vec<u8>)>>,
-}
-
-impl VaultFs for SyncAfterRead {
-    fn metadata(&self, path: &str) -> Option<Meta> {
-        self.fs.metadata(path)
-    }
-    fn canonical_path(&self, path: &str) -> Option<String> {
-        self.fs.canonical_path(path)
-    }
-    fn read_dir(&self, path: &str) -> Result<Vec<String>, String> {
-        self.fs.read_dir(path)
-    }
-    fn read(&self, path: &str, limit: u64) -> Result<Option<Vec<u8>>, String> {
-        let read = self.fs.read(path, limit);
-        let mut pending = self.pending.lock().unwrap();
-        if pending.as_ref().is_some_and(|(p, _)| p == path) {
-            let (p, bytes) = pending.take().unwrap();
-            assert!(self.fs.rewrite_in_place(&p, &bytes));
-        }
-        read
-    }
-    fn open_read(&self, path: &str) -> Result<Box<dyn Read + Send>, String> {
-        self.fs.open_read(path)
-    }
-    fn create_new(&self, path: &str) -> Result<Box<dyn FsWriter>, CreateError> {
-        self.fs.create_new(path)
-    }
-    fn create_truncate(&self, path: &str) -> Result<Box<dyn FsWriter>, String> {
-        self.fs.create_truncate(path)
-    }
-    fn sync_file(&self, path: &str) -> Result<(), String> {
-        self.fs.sync_file(path)
-    }
-    fn copy_permissions(&self, from: &str, to: &str) {
-        self.fs.copy_permissions(from, to);
-    }
-    fn rename(&self, from: &str, to: &str) -> bool {
-        self.fs.rename(from, to)
-    }
-    fn replace(&self, from: &str, to: &str) -> Replaced {
-        self.fs.replace(from, to)
-    }
-    fn remove_file(&self, path: &str) -> bool {
-        self.fs.remove_file(path)
-    }
-    fn remove_dir(&self, path: &str) -> bool {
-        self.fs.remove_dir(path)
-    }
-    fn remove_dir_all(&self, path: &str) -> bool {
-        self.fs.remove_dir_all(path)
-    }
-    fn create_dir(&self, path: &str) -> bool {
-        self.fs.create_dir(path)
-    }
-    fn create_dir_all(&self, path: &str) -> bool {
-        self.fs.create_dir_all(path)
-    }
-    fn storage_id(&self, path: &str) -> String {
-        self.fs.storage_id(path)
-    }
-    fn syncs(&self) -> bool {
-        self.fs.syncs()
-    }
-    fn monotonic_ns(&self) -> u64 {
-        self.fs.monotonic_ns()
-    }
-    fn sleep_ms(&self, ms: u64) {
-        self.fs.sleep_ms(ms);
-    }
-}
-
 #[test]
 fn a_day_written_by_another_program_between_read_and_write_keeps_its_text() {
     let fs = MemFs::new();
     fs.mkdir_p("/vault/journals");
     let day = "# 13 grudnia\r\n- jabłka\r\n";
     fs.write_file(TODAY, day.as_bytes(), None);
-    let racing = Arc::new(SyncAfterRead {
-        fs: fs.clone(),
-        pending: Mutex::new(None),
-    });
+    let racing = Arc::new(SyncAfterRead::new(fs.clone()));
     let dt = jiff::civil::date(2026, 12, 13).at(17, 30, 0, 0);
     let mut shell = AppShell::new(
         racing.clone(),
@@ -254,13 +177,13 @@ fn a_day_written_by_another_program_between_read_and_write_keeps_its_text() {
     );
     // The sync brings a line written on the phone right after the capture has read the day.
     let synced = format!("{day}- z telefonu: śliwki\r\n");
-    *racing.pending.lock().unwrap() = Some((TODAY.to_string(), synced.clone().into_bytes()));
+    let bytes = synced.clone().into_bytes();
+    racing.after_reads(TODAY, 1, move |fs| {
+        assert!(fs.rewrite_in_place(TODAY, &bytes));
+    });
 
     let res = capture(&mut shell, "Zażółć gęślą jaźń");
-    assert!(
-        racing.pending.lock().unwrap().is_none(),
-        "the other program wrote"
-    );
+    assert!(racing.is_done(), "the other program wrote");
     assert_eq!(
         today_note(&fs),
         format!("{synced}- Zażółć gęślą jaźń\r\n"),

@@ -1391,6 +1391,11 @@
   gap: var(--brulion-space-2);
 }
 
+/* A message of two lines or more wraps beside "Try again", not under it. */
+.capture__error > .b-btn {
+  flex: none;
+}
+
 .voice-strip {
   display: flex;
   align-items: center;

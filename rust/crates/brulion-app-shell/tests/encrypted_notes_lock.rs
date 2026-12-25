@@ -103,7 +103,8 @@ impl App {
                     e,
                     ShellEvent::EncryptionLocked {
                         page_id: None,
-                        time_over: true
+                        time_over: true,
+                        by_hand: false,
                     }
                 )
             })
@@ -111,8 +112,8 @@ impl App {
     }
 
     /// The locks by hand, with the app or the notebook the window was told of since the last time
-    /// asked, by their page.
-    fn told_by_hand(&mut self) -> Vec<Option<String>> {
+    /// asked, by their page, and whether it was by hand.
+    fn told_of_locks(&mut self) -> Vec<(Option<String>, bool)> {
         self.shell
             .drain_events()
             .into_iter()
@@ -120,7 +121,8 @@ impl App {
                 ShellEvent::EncryptionLocked {
                     page_id,
                     time_over: false,
-                } => Some(page_id),
+                    by_hand,
+                } => Some((page_id, by_hand)),
                 _ => None,
             })
             .collect()
@@ -292,6 +294,22 @@ fn what_was_typed_before_is_saved_after_the_lock_for_a_few_seconds() {
     assert_eq!(app.page().content, whole);
 }
 
+/// The changes hold text too: they are told of an open note, and not once it is locked.
+#[test]
+fn an_answer_names_the_changes_of_an_open_note_and_none_of_a_locked_one() {
+    let mut app = App::with_open_note();
+    let block = app.first_block();
+    let answer = app.save_block(&block, "Żółw").unwrap();
+    let changes = json!([{ "blockId": block, "from": SECRET, "to": "Żółw" }]);
+    assert_eq!(answer["changes"], changes);
+
+    app.clock.advance(5 * MINUTE);
+    app.tick(None);
+    let answer = app.save_block(&block, "Dopisane").unwrap();
+    assert_eq!(answer["locked"], true);
+    assert_eq!(answer.get("changes"), None);
+}
+
 /// A window shows an empty page once the note is locked. A text for the whole note made of that one
 /// (a dictation, a template) would replace all the note holds.
 #[test]
@@ -352,7 +370,6 @@ fn no_answer_holds_the_text_once_the_time_is_over() {
             "type": "setCell", "row": 0, "col": 1, "value": "2",
             "base": { "headers": ["Inna", "Tabela"], "rows": [["x", "y"]] } } }]),
         json!(["page.unappend", { "pageId": NOTE, "appended": "- tego nie ma\n" }]),
-        json!(["page.append", { "pageId": NOTE, "text": "Dopisek" }]),
     ];
     let mut saved = 0;
     for request in requests {
@@ -371,10 +388,15 @@ fn no_answer_holds_the_text_once_the_time_is_over() {
             assert!(!answer.contains(word), "{method} answered {answer}");
         }
     }
-    assert!(saved >= 5, "the saves themselves are taken: {saved}");
+    assert!(saved >= 4, "the saves themselves are taken: {saved}");
+    // What is added to the note from outside is no save of what was typed in it.
+    let append = json!({ "pageId": NOTE, "text": "Dopisek" });
+    let refused = app.shell.handle_rpc("page.append", append).unwrap_err();
+    assert_eq!(refused.code, "note_locked");
     app.unlock();
     let content = app.page().content;
-    for kept in ["nastrój: żwawy", "pora: świt", "Dopisek", "| Ćma | 1 |"] {
+    assert!(!content.contains("Dopisek"), "{content}");
+    for kept in ["nastrój: żwawy", "pora: świt", "| Ćma | 1 |"] {
         assert!(content.contains(kept), "{kept}: {content}");
     }
 }
@@ -462,32 +484,52 @@ fn every_window_hears_of_a_lock_by_hand() {
     let mut app = App::with_open_note();
     assert!(app.tick(None).encrypted_notes_open);
     let _: Value = app.rpc("encryption.lockNote", json!({ "pageId": NOTE }));
-    assert_eq!(app.told_by_hand(), [Some(NOTE.to_string())]);
+    assert_eq!(app.told_of_locks(), [(Some(NOTE.to_string()), true)]);
     assert!(!app.tick(None).encrypted_notes_open);
 
     app.unlock();
     let _: Value = app.rpc("encryption.lockNote", json!({}));
-    assert_eq!(app.told_by_hand(), [None]);
+    assert_eq!(app.told_of_locks(), [(None, true)]);
     let _: Value = app.rpc("encryption.lockNote", json!({}));
-    assert!(app.told_by_hand().is_empty(), "nothing was open");
+    assert!(app.told_of_locks().is_empty(), "nothing was open");
 
     app.unlock();
     let _: Value = app.rpc("vault.open", json!({ "path": "/vault" }));
     assert!(
-        app.told_by_hand().is_empty(),
+        app.told_of_locks().is_empty(),
         "the same notebook, read again"
     );
     let _: Value = app.rpc("vault.close", json!({}));
     assert_eq!(
-        app.told_by_hand(),
-        [None],
+        app.told_of_locks(),
+        [(None, false)],
         "a closed notebook leaves none open"
     );
 
     let _: Value = app.rpc("vault.open", json!({ "path": "/vault" }));
     app.unlock();
     let _: Value = app.rpc("lock.lock", json!({}));
-    assert_eq!(app.told_by_hand(), [None], "with the app");
+    assert_eq!(app.told_of_locks(), [(None, false)], "with the app");
+}
+
+/// Every window has what it hid for the note back once it was decrypted with its password.
+#[test]
+fn every_window_hears_of_a_note_decrypted_for_good() {
+    let mut app = App::with_open_note();
+    app.shell.drain_events();
+    let mut told_after = |password: &str| -> Vec<String> {
+        let params = json!({ "pageId": NOTE, "password": password });
+        let _: Value = app.rpc("encryption.decryptNotePermanently", params);
+        let events = app.shell.drain_events().into_iter();
+        events
+            .filter_map(|e| match e {
+                ShellEvent::EncryptionDecrypted { page_id } => Some(page_id),
+                _ => None,
+            })
+            .collect()
+    };
+    assert!(told_after("nie to").is_empty());
+    assert_eq!(told_after(PASSWORD), [NOTE]);
 }
 
 /// Once the time was over the windows keep, hidden, what could not be saved. The lock that drops it
@@ -512,12 +554,37 @@ fn a_lock_by_hand_after_the_time_was_over_is_told_too() {
         assert_eq!(app.locked_events(), 1);
         app.clock.advance(MINUTE);
         let _: Value = app.rpc("vault.open", json!({ "path": "/vault" }));
-        assert!(app.told_by_hand().is_empty(), "a sync drops nothing");
+        assert!(app.told_of_locks().is_empty(), "a sync drops nothing");
 
         let _: Value = app.rpc(method, params.clone());
-        assert_eq!(app.told_by_hand(), [None], "{method}");
+        let by_hand = method == "encryption.lockNote";
+        assert_eq!(app.told_of_locks(), [(None, by_hand)], "{method}");
         let _: Value = app.rpc("lock.lock", json!({}));
-        assert!(app.told_by_hand().is_empty(), "{method}: once");
+        assert!(app.told_of_locks().is_empty(), "{method}: once");
+    }
+}
+
+/// The app's lock and another notebook hide the draft of a quick capture in its window: a lock by
+/// hand after them still tells it to drop that, once.
+#[test]
+fn a_lock_by_hand_is_told_after_one_that_was_not() {
+    for (method, params) in [
+        ("lock.lock", json!({})),
+        ("vault.close", json!({})),
+        ("vault.open", json!({ "path": "/drugi" })),
+    ] {
+        let mut app = App::with_open_note();
+        app.fs.mkdir_p("/drugi");
+        app.shell.drain_events();
+        let _: Value = app.rpc(method, params);
+        assert_eq!(app.told_of_locks(), [(None, false)], "{method}");
+        if method == "lock.lock" {
+            let _: Value = app.rpc("lock.unlock", json!({ "passphrase": "" }));
+        }
+        let _: Value = app.rpc("encryption.lockNote", json!({}));
+        assert_eq!(app.told_of_locks(), [(None, true)], "{method}");
+        let _: Value = app.rpc("encryption.lockNote", json!({}));
+        assert!(app.told_of_locks().is_empty(), "{method}: once");
     }
 }
 

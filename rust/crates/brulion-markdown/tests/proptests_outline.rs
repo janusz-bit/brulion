@@ -270,21 +270,44 @@ fn shown_lines(row: &Row, theirs: usize) -> Vec<&str> {
 /// before the code.
 fn code_line(row: &Row, open: usize, k: usize) -> String {
     let line = |k: usize| row.source.lines().nth(k).unwrap_or_default();
-    behind(line(k), column(line(open)))
+    let from = if open == 0 {
+        text_column(line(open))
+    } else {
+        column(line(open))
+    };
+    behind(line(k), from)
+}
+
+/// The document shows an item's code as Markdown has it. (How wide a tab is depends on where the
+/// item stands: that counts where the code is further in than the item's text.)
+fn shows_code_as_it_is(row: &Row) -> Result<(), TestCaseError> {
+    let theirs = ancestors_text(&row.source).unwrap_or(usize::MAX);
+    let lines: Vec<&str> = row.body.split('\n').take(theirs).collect();
+    let behind_tab = |line: &str| line[..line.len() - line.trim_start().len()].contains('\t');
+    for (open, close, _) in code_in(&row.body) {
+        if open >= theirs {
+            continue;
+        }
+        let from = if open == 0 { 0 } else { column(lines[open]) };
+        for k in open + 1..close.unwrap_or(lines.len()).min(lines.len()) {
+            if from == 0 || ![open, k].iter().any(|&k| behind_tab(lines[k])) {
+                let as_read = code_line(row, open, k);
+                prop_assert_eq!(behind(lines[k], from), as_read, "line {} of {:?}", k, row);
+            }
+        }
+    }
+    Ok(())
 }
 
 /// How the document shows the indentation of the lines of a row of `note`. It shows an item's lines
-/// from the item's text on, and nothing of a tab across that column, where Markdown counts the
-/// indentation of code from the line that opens it. And an ancestor's text is not shown from where
-/// it begins.
+/// from the item's text on, and its code as far in behind the line that opens it as Markdown has
+/// it. But an ancestor's text is not shown from where it begins.
 fn shown_indented(row: &Row, note: &Texts) -> Vec<Indented> {
     let theirs = ancestors_text(&row.source).unwrap_or(usize::MAX);
-    let lines = shown_lines(row, theirs);
     let codes = code_in(&row.body);
     let text = columns(row.source.lines().next().unwrap_or_default()).1;
-    let ends_in_tab = |line: &str| cut(line, text).1 > 0;
-    let shows_tab = |line: &&str| line[..line.len() - line.trim_start().len()].contains('\t');
-    let tabs = lines.iter().any(shows_tab) || row.source.lines().skip(1).any(ends_in_tab);
+    let behind_tab = |line: &str| line[..line.len() - line.trim_start().len()].contains('\t');
+    let tabs = row.source.lines().any(behind_tab);
     let names = names(row.source.lines());
     let is_code = |name: &String| note.get(name).is_some_and(|(_, code)| code.is_some());
     let of_line = |(k, name): (usize, &String)| {
@@ -308,11 +331,8 @@ fn shown_indented(row: &Row, note: &Texts) -> Vec<Indented> {
             {
                 Indented::Otherwise
             }
-            Some(&(open, ..)) if open >= theirs && code_line(row, open, k) == *code => {
-                Indented::AsCode(open)
-            }
-            Some(&(open, ..)) if behind(lines[k], column(lines[open])) == *code => {
-                if tabs {
+            Some(&(open, ..)) if code_line(row, open, k) == *code => {
+                if tabs || open >= theirs {
                     Indented::AsCode(open)
                 } else {
                     Indented::AsWritten
@@ -353,10 +373,7 @@ fn text_of(row: &Row, expected: &Row) -> Vec<String> {
         match expected.indented.get(k) {
             _ if text.is_empty() => String::new(),
             Some(Indented::Otherwise) => text.to_string(),
-            Some(&Indented::AsCode(open)) if open >= theirs => code_line(row, open, k),
-            Some(&Indented::AsCode(open)) => {
-                " ".repeat(column(line).saturating_sub(column(lines[open]))) + text
-            }
+            Some(&Indented::AsCode(open)) => code_line(row, open, k),
             _ => line.to_string(),
         }
     };
@@ -892,11 +909,6 @@ fn shows_ancestors_text(row: &Row) -> bool {
     wrapped.any(|l| column(l) <= column(&row.source))
 }
 
-/// A line of code without its indentation.
-fn trimmed(code: &Option<String>) -> Option<&str> {
-    code.as_deref().map(str::trim_start)
-}
-
 /// What an edit makes of `text`, that is not worked out here.
 fn is_another_matter(row: &Row, edit: Edit) -> bool {
     match edit {
@@ -931,6 +943,7 @@ fn check(
     let mut before = rows(&doc);
     let texts_before = texts(text);
     for row in before.iter_mut().filter(|r| is_item(r)) {
+        shows_code_as_it_is(row)?;
         row.indented = shown_indented(row, &texts_before);
     }
     if is_another_matter(&before[first], edit) {
@@ -1141,26 +1154,16 @@ fn check(
                 continue;
             };
             let is_moved = |line: &String| shown_in.get(line).is_some_and(|uid| !stays(uid));
-            // (A block outside a list keeps the indentation of its other lines as an item. And an
-            // ancestor's text that a row shows in its own code is that code when it becomes the
+            // (An ancestor's text that a row shows in its own code is that code when it becomes the
             // row's own.)
-            let row = expected
-                .iter()
-                .find(|r| shown_in.get(&line) == Some(&r.uid));
-            let made_item = row.is_some_and(|r| r.made_item);
             let theirs = shown_in.get(owner) != shown_in.get(&line);
             let own_now = theirs && is_moved(&line) && in_anothers_code.contains(&line);
             // (What comes behind an item that Shift+Tab takes out is no more its old parent's; code
             // there can go on further as another item's.)
             let old_parents = out && shown_in.get(owner).is_some_and(|uid| left.contains(uid));
             others_fence |= is_fence && old_parents && owner_now != owner;
-            // (Typing writes a row's code as the document shows it: without a tab across the column
-            // the item's text begins at.)
-            let typed_over = edit == Edit::TypeCode
-                && shown_in.get(&line) == Some(&before[first].uid)
-                && trimmed(code) == trimmed(code_now);
             prop_assert!(
-                code_now == code || made_item || own_now || others_fence || typed_over,
+                code_now == code || own_now || others_fence,
                 "the code {code:?} is {code_now:?}, {}",
                 context
             );
@@ -1372,7 +1375,8 @@ fn is_needed(note: &str, closing: usize) -> bool {
 /// Read again, the note of a document has a line that closes code behind each list item that needs
 /// one, and behind no other. That is as far as the blocks begin on the lines where the document
 /// has them and no comment goes over the end of one: from there on the note has other blocks,
-/// whatever closes the code.
+/// whatever closes the code. A line that stands there opens none, all the same, as long as no block
+/// before it left code open that nothing closes.
 fn check_closing_lines(doc: &BlockDocument, context: &str) -> Result<(), TestCaseError> {
     let note = doc.to_string();
     let (codes, read) = (fenced_code(&note), BlockDocument::new(&note));
@@ -1392,6 +1396,16 @@ fn check_closing_lines(doc: &BlockDocument, context: &str) -> Result<(), TestCas
         comments.any(|&(from, to)| line_of(from) < end(i) && line_of(to) >= end(i))
     };
     let split = (0..doc.count()).find(is_split).unwrap_or(usize::MAX);
+    for i in 0..doc.count() {
+        let of_block = |c: &&Fenced| (doc.at(i).line..end(i)).contains(&c.open);
+        let last = codes.iter().filter(of_block).map(|c| c.last).max();
+        if doc.closed_source(i) != doc.block_source(i) {
+            let opens = codes.iter().any(|c| c.open == end(i));
+            prop_assert!(!opens, "line {} opens code, {context}", end(i));
+        } else if last >= Some(end(i)) {
+            break;
+        }
+    }
     for i in (0..doc.count()).take_while(|i| i + 1 < split) {
         let (first, end, next) = (doc.at(i).line, end(i), line(doc, i + 1));
         if line(&read, i) != first || line(&read, i + 1) < end {
@@ -1426,7 +1440,7 @@ enum Step {
 }
 
 fn step() -> impl Strategy<Value = Step> {
-    let typed = ["ą", "\n```", "\n~~~", "\n%% ąę %%", " %%"];
+    let typed = ["ą", "\n```", "\n~~~", "\n%% ąę %%", " %%", "\n%%", ""];
     prop_oneof![
         (proptest::sample::select(EDITS), 0usize..12, 0usize..12)
             .prop_map(|(edit, first, last)| Step::Edit(edit, first, last)),
@@ -1482,6 +1496,38 @@ fn notes_of_long_runs() {
         "- Kot\n      - %% ąę %% ```\n\t- %% ąę\n\t- ``` %%\n      - ```\n\t%% ąę\n  ```\n";
     let steps = [Step::Type(1, "\n```"), Step::Edit(Edit::Delete, 0, 0)];
     check_steps_with_comments(last_goes_further_out, &steps).unwrap();
+    // The edit makes a comment of what was in code, and "10." the text of a paragraph.
+    let marker_is_text =
+        "- Kot\n  ```\n%% ąę\n- `%%` ąę\n10. %% ąę %% ```\n\t- Żółw\n- %% ```\n- Żółw\n";
+    let steps = [Step::Edit(Edit::Delete, 0, 0)];
+    check_steps_with_comments(marker_is_text, &steps).unwrap();
+    let marker_is_text = "- Kot\n  ```\n- `%%` ąę\n- %% ąę %% ```\n- %% ąę %% ```\n`%%` ąę\n10. ```\n\
+        %% ąę %% ```\n";
+    let steps = [Step::Edit(Edit::NewChild, 0, 0)];
+    check_steps_with_comments(marker_is_text, &steps).unwrap();
+    // A comment at the margin ends no list: the fence behind it is the first item's.
+    let ends_no_list =
+        "- Kot\n  - ```\n- Żółw\n  ```\n%% ```\n      - Żółw\n%% ```\nŻółw\n- Żółw\n";
+    let steps = [Step::Edit(Edit::MoveDown, 2, 2)];
+    check_steps_with_comments(ends_no_list, &steps).unwrap();
+    // The text before an item that a comment leaves empty goes on in it.
+    let goes_on_in_item = "- Kot\n%% ```\nąę %%\n  ```\n  - %% ```\nŻółw\n\t- %% ąę\n- %% ąę %%\n";
+    let steps = [
+        Step::Edit(Edit::NewSibling, 3, 3),
+        Step::Edit(Edit::MoveRangeUp, 11, 2),
+        Step::Type(2, "\n%% ąę %%"),
+    ];
+    check_steps_with_comments(goes_on_in_item, &steps).unwrap();
+    // The first text behind such a comment ends the items it does not stand in, and no others.
+    let ends_one_list = "- Kot\n  ```\n%% ```\n      - Żółw\n  Żółw\n\t\t```\n  - Żółw\n";
+    check_steps_with_comments(ends_one_list, &[Step::Type(3, "ą")]).unwrap();
+    let ends_one_list =
+        "- Kot\n%% ąę\n- %% ąę\n  ```\n%% ąę %%\n  - %% ```\n  Żółw\n\t```\n  - Żółw\n";
+    let steps = [Step::Edit(Edit::NewSibling, 0, 0)];
+    check_steps_with_comments(ends_one_list, &steps).unwrap();
+    // The code that the first item leaves open makes code of the `%%` behind it.
+    let is_no_comment = "- Kot\n- %% ąę %%\n- %% ąę\n  ``` %%\n  - Żółw\n- Żółw\n";
+    check_steps_with_comments(is_no_comment, &[Step::Type(0, "\n```")]).unwrap();
 }
 
 proptest! {

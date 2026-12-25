@@ -241,34 +241,70 @@ fn a_line_another_program_left_in_the_file_is_shown_and_kept() {
     assert_eq!(editor.file(), without_child.replace("Ryba", "Rybka"));
 }
 
-/// Enter in code that is not closed: at its end a new row, in the middle the rest goes there.
+/// Enter in code that is not closed is a line break in it, and the line that closes it for the rows
+/// after it goes below; typing goes on in the new line, and one undo takes the break back.
 #[test]
-fn a_new_row_after_open_code_is_a_row() {
+fn enter_in_open_code_is_a_line_break_in_it() {
+    const CODE: &str = "Żółw\n```js\nlet ą = 1;";
     let cases = [
         (
             "- Żółw\n\t- dziecko\n",
             "let ą = 1;",
-            "- Żółw\n  ```js\n  let ą = 1;\n  ```\n\t- \n\t- dziecko\n",
+            "- Żółw\n  ```js\n  let ą = 1;\n\n  ```\n\t- dziecko\n",
         ),
         (
             "- Żółw\n\t- dziecko\n",
             "let ą",
-            "- Żółw\n  ```js\n  let ą\n  ```\n\t-  = 1;\n\t- dziecko\n",
+            "- Żółw\n  ```js\n  let ą\n   = 1;\n  ```\n\t- dziecko\n",
         ),
+        // (Nothing below needs a line that closes the code.)
         (
             "- Żółw\n- Ryba\n",
             "let ą = 1;",
-            "- Żółw\n  ```js\n  let ą = 1;\n- \n- Ryba\n",
+            "- Żółw\n  ```js\n  let ą = 1;\n\n- Ryba\n",
         ),
     ];
     for (note, before, file) in cases {
+        let what = format!("{note:?} at {before:?}");
         let mut editor = Editor::open(note);
         let id = row(&editor.state(), "Żółw").id.clone();
-        let typed = "Żółw\n```js\nlet ą = 1;";
-        editor.save(&id, typed, "Żółw");
+        let after = editor.save(&id, CODE, "Żółw").blocks[1].clone();
+        let saved = editor.file();
         let offset = "Żółw\n```js\n".chars().count() + before.chars().count();
         let split = json!({ "type": "splitBlock", "blockId": id, "offset": offset });
+        let state = editor.run(split.clone());
+        assert_eq!(editor.file(), file, "{what}");
+
+        // The caret is in the new line, and the row after the code is what it was.
+        let (head, tail) = CODE.split_at("Żółw\n```js\n".len() + before.len());
+        let broken = format!("{head}\n{tail}");
+        let rows = [(0, broken.as_str()), (after.indent, after.text.as_str())];
+        assert_eq!(texts(&state), rows, "{what}");
+        let focus = state.focus.expect("the caret goes on in the code");
+        assert_eq!(
+            (focus.block_id.as_str(), focus.offset),
+            (id.as_str(), offset + 1)
+        );
+
+        // Another reader of the file sees the same rows. (The closing line is code's own there.)
+        let mut reader = Editor::open(&editor.file());
+        let read = reader.state();
+        assert_eq!(read.blocks.len(), 2, "{what}");
+        assert!(read.blocks[0].text.starts_with(broken.trim_end()), "{what}");
+        assert_eq!(texts(&read)[1], rows[1], "{what}");
+
+        editor.run(json!({ "type": "undo" }));
+        assert_eq!(editor.file(), saved, "{what}");
+
+        // A letter typed at the caret is in the code.
         editor.run(split);
-        assert_eq!(editor.file(), file, "{note:?} at {before:?}");
+        let typed = format!("{head}\nż{tail}");
+        let state = editor.save(&id, &typed, &broken);
+        assert_eq!(state.draft_kept_as, None, "{what}");
+        assert_eq!(texts(&state), [(0, typed.as_str()), rows[1]], "{what}");
+        let mut reader = Editor::open(&editor.file());
+        let read = reader.state();
+        assert!(read.blocks[0].text.starts_with(&typed), "{what}");
+        assert_eq!(texts(&read)[1], rows[1], "{what}");
     }
 }

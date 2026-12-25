@@ -1,6 +1,6 @@
 import { AlarmClock, Bell, Check, ImagePlus, X } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { BrulionIcon, Button, Modal } from '@/components';
+import { BrulionIcon, Button, EmptyState, Modal } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { normalizeRpcError, type MarginTick } from '@/rpc';
 import { resolveNoteAssetUrl } from '@/shell/assetUrls';
@@ -9,6 +9,7 @@ import { collectLightboxGallery, ImageLightbox, type LightboxImageItem } from '@
 import { markdownToPreviewText } from '@/shell/plainText';
 import { mayTakeFocus } from '@/shell/focusGuard';
 import { leaveSources, useUnsavedSources } from '@/shell/sourceSaves';
+import type { DictationInsertDetail } from '@/shell/LiveDictationBar';
 import { useAppStore } from '@/store/appStore';
 import { JournalDaySource } from './JournalDaySource';
 import { useJournalRichBlocks } from './journalRichBlocks';
@@ -323,9 +324,7 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
 
   useEffect(() => {
     const onDictationInsert = (ev: Event) => {
-      const detail = (
-        ev as CustomEvent<{ text?: string; target?: string; handled?: boolean }>
-      ).detail;
+      const detail = (ev as CustomEvent<Partial<DictationInsertDetail>>).detail;
       const text = detail?.text?.trim();
       if (!text || detail?.target !== 'editor' || detail.handled || ev.defaultPrevented) {
         return;
@@ -334,17 +333,24 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
       if (!today) return;
       detail.handled = true;
       ev.preventDefault();
-      void captureToToday(text).catch((err) => {
-        pushToast({
-          id: `journal-dictation-err-${Date.now()}`,
-          message: normalizeRpcError(err).message,
-          tone: 'danger',
-        });
-      });
+      // (Today's page can be encrypted and locked: the bar keeps what was dictated then.)
+      detail.saved = captureToToday(text).then(
+        () => true,
+        (err: unknown) => {
+          const { code, message } = normalizeRpcError(err);
+          const isLocked = code === 'note_locked';
+          pushToast({
+            id: isLocked ? 'dictation-page-locked' : `journal-dictation-err-${Date.now()}`,
+            message: isLocked ? t('dictationPageLocked') : message,
+            tone: isLocked ? 'warning' : 'danger',
+          });
+          return false;
+        },
+      );
     };
     window.addEventListener('brulion:dictation-insert', onDictationInsert);
     return () => window.removeEventListener('brulion:dictation-insert', onDictationInsert);
-  }, [days, captureToToday, pushToast]);
+  }, [days, captureToToday, pushToast, t]);
 
   useEffect(() => {
     const onKey = (ev: globalThis.KeyboardEvent) => {
@@ -689,7 +695,7 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
                       {relative}
                     </span>
                   ) : null}
-                  {editorSourceMode ? null : (
+                  {editorSourceMode || day.encrypted ? null : (
                     <Button
                       type="button"
                       variant="icon"
@@ -721,7 +727,10 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
               )}
             </div>
 
-            {editorSourceMode ? (
+            {day.encrypted ? (
+              // Its text is on its page only, behind the password: "Open as page" is above.
+              <EmptyState className="journal-day__encrypted" message={t('encLockedTitle')} />
+            ) : editorSourceMode ? (
               <JournalDaySource
                 pageId={day.pageId}
                 heading={day.heading}

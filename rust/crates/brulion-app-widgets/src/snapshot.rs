@@ -11,7 +11,7 @@ use brulion_app_planning::tasks::TaskListModel;
 use brulion_app_planning::util::{iso_date, shift_days};
 use brulion_dates::{Now, UiLocale, ui_language};
 use brulion_index::{QueryCache, VaultIndex};
-use brulion_notebook::journals::{journal_file_for, new_journal_text};
+use brulion_notebook::journals::{DayNote, day_note, new_journal_text};
 use brulion_qtjson::{JsonFormat, Object, Value, to_json};
 use brulion_reminders::CalendarCache;
 use brulion_vault::Vault;
@@ -451,7 +451,11 @@ pub fn capture_days(
     let mut out = Vec::new();
     for k in 0..days {
         let date = shift_days(today, i64::from(k));
-        let path = journal_file_for(vault, date);
+        // An encrypted page is named, too: a writer that knows plain notes only finds that it is
+        // none and leaves its entry to the app (`JournalAppend.appendToFile`).
+        let note = day_note(vault, date);
+        let encrypted = matches!(note, DayNote::Encrypted(_));
+        let path = note.to_open().to_owned();
         if path.is_empty() {
             continue;
         }
@@ -461,7 +465,11 @@ pub fn capture_days(
                 .metadata(&vault.absolute_path(&path))
                 .is_some_and(|m| m.exists());
         // Also for a note that exists now: it may be deleted before quick add writes.
-        let new_text = new_journal_text(vault, date, now, locale);
+        let new_text = if encrypted {
+            String::new()
+        } else {
+            new_journal_text(vault, date, now, locale)
+        };
         out.push(CaptureDay {
             date,
             path,

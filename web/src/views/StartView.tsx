@@ -36,6 +36,7 @@ import {
 } from '@/rpc';
 import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
 import { useOverlay } from '@/shell/overlayStack';
+import { moveCaptureDrafts } from '@/shell/captureDraft';
 import { useAppStore } from '@/store/appStore';
 import { GitHubOpenDialog } from './GitHubOpenDialog';
 
@@ -213,7 +214,10 @@ export function StartView() {
       const picked = await pickVaultDirectory({ title: t('startRecentsLocate') });
       if (!picked) return;
       setBusyAction(`locate:${missingPath}`);
-      if (await openVault(picked)) await deleteVault(missingPath, false).catch(() => {});
+      if (await openVault(picked)) {
+        moveCaptureDrafts(missingPath, useAppStore.getState().vaultPath);
+        await deleteVault(missingPath, false).catch(() => {});
+      }
       await saveDesktopSettings({ onboardingCompleted: true });
       setStartScreenOpen(false);
     } catch (err) {

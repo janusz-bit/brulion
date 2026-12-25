@@ -28,6 +28,7 @@ import {
   isNotSavedToast,
   saveOpenFields,
   settleWithin,
+  leftTextsAnswered,
   unsavedTexts,
 } from './draftFlush';
 import { ViewErrorBoundary } from './ErrorBoundary';
@@ -151,6 +152,7 @@ function useNotebookOfWindow(): HeldWork | null {
     void (async () => {
       // (A save still on its way is answered first.)
       await Promise.allSettled(saveOpenFields());
+      await leftTextsAnswered();
       if (!isOver) setTexts(unsavedTexts());
     })();
     return () => {

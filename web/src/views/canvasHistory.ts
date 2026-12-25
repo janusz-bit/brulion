@@ -51,7 +51,7 @@ export function pushStep(history: BoardHistory, after: CanvasDocument): BoardHis
   return endStep(growStep(beginStep(history), after));
 }
 
-/** A change within the step going on; without one it cannot be undone (an edge's label). */
+/** A change within the step going on; without one it cannot be undone. */
 export function growStep(history: BoardHistory, doc: CanvasDocument): BoardHistory {
   const last = history.going?.at(-1);
   const going = last

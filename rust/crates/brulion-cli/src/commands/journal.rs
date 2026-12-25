@@ -4,8 +4,8 @@
 use brulion_dates::{clock_time, format_human, iso_date};
 use brulion_markdown::parse_note;
 use brulion_notebook::{
-    CaptureKind, Current, append_block, block_from_text, block_json, build_capture_line,
-    capture_kind_name, dialect_config, journal_file_for, periodic_file_for,
+    CaptureKind, Current, DayNote, append_block, block_from_text, block_json, build_capture_line,
+    capture_kind_name, day_note, dialect_config, periodic_file_for,
 };
 use brulion_periodic::{Period, iso_week, parse_period_phrase, period_end, period_name};
 use brulion_qtjson::{Object, Value};
@@ -18,20 +18,29 @@ use crate::context::Call;
 use crate::notes::{is_file_on_disk, line_ref};
 use crate::types::{CommandResult, EXIT_PARSE, EXIT_USAGE};
 
-/// The daily note of a date phrase: `{date, path, exists}`.
+/// The daily note of a date phrase: `{date, path, exists, encrypted?}`.
 struct Day {
     date: Date,
     path: String,
     exists: bool,
+    /// `path` is the day's encrypted page.
+    encrypted: bool,
 }
 
 fn day(call: &mut Call<'_>, phrase: &str) -> Option<Day> {
     let date = call.date(phrase)?;
     let nb = call.nb()?;
     let vault = nb.vault();
-    let path = journal_file_for(vault, date);
+    let note = day_note(vault, date);
+    let encrypted = matches!(note, DayNote::Encrypted(_));
+    let path = note.to_open().to_owned();
     let exists = is_file_on_disk(vault, &path);
-    Some(Day { date, path, exists })
+    Some(Day {
+        date,
+        path,
+        exists,
+        encrypted,
+    })
 }
 
 fn day_json(d: &Day) -> Object {
@@ -39,6 +48,9 @@ fn day_json(d: &Day) -> Object {
     o.insert("date", iso_date(d.date));
     o.insert("path", d.path.as_str());
     o.insert("exists", d.exists);
+    if d.encrypted {
+        o.insert("encrypted", true);
+    }
     o
 }
 
@@ -74,7 +86,7 @@ fn append_to(call: &mut Call<'_>, path: &str, block: &str) -> Option<Object> {
 
 /// `append_to` the daily note of `date`, plus `{date}`.
 fn append_to_journal(call: &mut Call<'_>, date: Date, block: &str) -> Option<Object> {
-    let path = journal_file_for(call.nb()?.vault(), date);
+    let path = day_note(call.nb()?.vault(), date).to_open().to_owned();
     let mut o = append_to(call, &path, block)?;
     o.insert("date", iso_date(date));
     Some(o)

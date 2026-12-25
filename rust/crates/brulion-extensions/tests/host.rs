@@ -300,6 +300,36 @@ fn refs_name_notes_only() {
     assert_eq!(nb.fs.file("/tmp/Poza.md"), None);
 }
 
+/// A day whose page the user encrypted: an extension has no key, so its addition is refused by
+/// name, in a real run and a dry one, and no plain page appears.
+#[test]
+fn an_encrypted_day_takes_nothing_from_an_extension() {
+    for dry_run in [false, true] {
+        let nb = Nb::open(
+            &[
+                ("journals/2026-11-14.mdenc", "{}"),
+                ("templates/journal.md", "## {{date}}\n"),
+            ],
+            options_at(nov_14(), dry_run),
+        );
+        nb.load_writer("t");
+        let refused = nb.run(r#"brulion.appendToJournal("2026-11-14", "- tajne")"#);
+        assert_ne!(refused.status, Status::Ok, "{dry_run}");
+        assert!(
+            refused.error.contains(
+                "the daily note of 2026-11-14 is encrypted (journals/2026-11-14.mdenc): nothing \
+                 was written"
+            ),
+            "{}",
+            refused.error
+        );
+        assert!(nb.host.borrow().dry_writes().is_empty());
+        let days = nb.fs.files_below(&format!("{}/journals", common::nb::ROOT));
+        assert_eq!(days, ["2026-11-14.mdenc"]);
+        nb.run_ok(r#"brulion.appendToJournal("2026-11-15", "- jawne")"#);
+    }
+}
+
 /// A page is found by its path whatever stands in it (docs/EXTENSIONS.md: every function that takes
 /// a page takes a path, as `brulion.pages({ paths = true })` gives them): a `#` in a folder's name
 /// is no heading of a link there, and another page of the same title is not taken for it.

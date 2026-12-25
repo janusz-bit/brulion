@@ -2,7 +2,11 @@ import { Mic, Square, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Button, Modal } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
-import { useAppStore } from '@/store/appStore';
+import { markEncryptedTextUsed, useAppStore } from '@/store/appStore';
+import { isEncryptedPageId, refuseLockedPage } from './androidShareSave';
+
+/** How often a recording for an encrypted page says that the page is in use: nobody types meanwhile. */
+const TELL_USE_EVERY_MS = 10_000;
 
 export interface AudioRecorderModalProps {
   open: boolean;
@@ -10,6 +14,20 @@ export interface AudioRecorderModalProps {
   onSaved: (embedMarkdown: string) => void;
   onClose: () => void;
 }
+
+interface Recording {
+  filename: string;
+  base64Data: string;
+}
+
+interface Refusal {
+  recorded: Recording;
+  reason: string;
+}
+
+/** By notebook and page: a recording whose save was refused, and why. A closed dialog keeps it, as a
+ * locked page is unlocked behind it, and so does another view that takes the page's place. */
+const refusals = new Map<string, Refusal>();
 
 export function AudioRecorderModal({
   open,
@@ -24,6 +42,16 @@ export function AudioRecorderModal({
   const [saving, setSaving] = useState(false);
   const [seconds, setSeconds] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const vaultPath = useAppStore((s) => s.vaultPath);
+  const [, setRefusedRevision] = useState(0);
+  const refusedKey = `${vaultPath}\u0000${pageId}`;
+  const refused = refusals.get(refusedKey);
+  const setRefused = (refusal?: Refusal) => {
+    if (refusal) refusals.set(refusedKey, refusal);
+    else refusals.delete(refusedKey);
+    setRefusedRevision((revision) => revision + 1);
+  };
+  const problem = error ?? refused?.reason;
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const streamRef = useRef<MediaStream | null>(null);
@@ -49,15 +77,24 @@ export function AudioRecorderModal({
   }, [recording]);
 
   useEffect(() => {
+    if (!recording || !isEncryptedPageId(pageId)) return;
+    const id = window.setInterval(() => {
+      markEncryptedTextUsed();
+      void useAppStore.getState().askEncryptedNotesLock();
+    }, TELL_USE_EVERY_MS);
+    return () => window.clearInterval(id);
+  }, [recording, pageId]);
+
+  // (A save goes on behind a closed dialog, which shows it when it is opened again: a second one, or
+  // another recording, waits for it.)
+  useEffect(() => {
     if (open) {
       setError(null);
       setSeconds(0);
-      setSaving(false);
       return;
     }
     stopMediaResources();
     setRecording(false);
-    setSaving(false);
   }, [open]);
 
   useEffect(() => {
@@ -84,11 +121,34 @@ export function AudioRecorderModal({
       };
       recorder.start();
       recorderRef.current = recorder;
+      // (Not before: without a microphone the refused one is still there.)
+      setRefused();
       setRecording(true);
     } catch (err) {
       streamRef.current?.getTracks().forEach((tr) => tr.stop());
       streamRef.current = null;
       setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const saveRecording = async (recorded: Recording) => {
+    if (!client) return;
+    setSaving(true);
+    setError(null);
+    try {
+      const page = pageId.replace(/^.*\//, '').replace(/\.[^.]+$/, '');
+      await refuseLockedPage(client, pageId, page, {
+        lockedMessage: (locked) => t('androidSharePageLocked', { page: locked }),
+      });
+      // (No page is named: the shell would put the link in as well, and `onSaved` does.)
+      const res = await client.call('page.saveAttachment', recorded);
+      setRefused();
+      onSaved(res.embedMarkdown);
+      onClose();
+    } catch (err) {
+      setRefused({ recorded, reason: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -126,13 +186,7 @@ export function AudioRecorderModal({
       });
 
       const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-      const res = await client.call('page.saveAttachment', {
-        filename: `recording-${stamp}.webm`,
-        base64Data: base64,
-        pageId,
-      });
-      onSaved(res.embedMarkdown);
-      onClose();
+      await saveRecording({ filename: `recording-${stamp}.webm`, base64Data: base64 });
     } catch (err) {
       streamRef.current?.getTracks().forEach((tr) => tr.stop());
       streamRef.current = null;
@@ -166,13 +220,24 @@ export function AudioRecorderModal({
           {String(Math.floor(seconds / 60)).padStart(2, '0')}:
           {String(seconds % 60).padStart(2, '0')}
         </div>
-        {error ? <div className="base-card__problems">{error}</div> : null}
+        {problem ? <div className="base-card__problems">{problem}</div> : null}
         <div className="obsidian-inline-row">
-          {!recording ? (
+          {refused && !recording ? (
             <Button
               variant="primary"
               size="sm"
               loading={saving}
+              disabled={saving}
+              onClick={() => void saveRecording(refused.recorded)}
+            >
+              {t('save')}
+            </Button>
+          ) : null}
+          {!recording ? (
+            <Button
+              variant={refused ? 'ghost' : 'primary'}
+              size="sm"
+              loading={saving && !refused}
               disabled={saving}
               icon={<Mic size={14} />}
               onClick={() => void startRecording()}

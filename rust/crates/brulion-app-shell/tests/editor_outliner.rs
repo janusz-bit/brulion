@@ -1224,3 +1224,50 @@ fn a_command_that_cannot_be_written_leaves_the_blocks_and_the_undo_as_they_were(
     let undone = run_editor_cmd(&mut shell, "Plan.md", json!({ "type": "undo" }));
     assert_eq!(undone.source, note);
 }
+
+/// The answer names what the command did to the blocks, and not what the file had by then.
+#[test]
+fn an_answer_names_the_changes_of_its_own_command_alone() {
+    let (mut shell, fs) = make_shell();
+    let page: PageDetail = serde_json::from_value(
+        shell
+            .handle_rpc("page.read", json!({ "pageId": "Plan.md" }))
+            .unwrap(),
+    )
+    .unwrap();
+    let id = |row: usize| page.blocks[row].id.clone();
+    fs.write_file(
+        "/vault/Plan.md",
+        "- Pierwszy punkt\n- Drugi punkt\n- Cudzy żółw\n".as_bytes(),
+        None,
+    );
+    let split = json!({ "type": "splitBlock", "blockId": id(1), "offset": 5 });
+    let answer = run_editor_cmd(&mut shell, "Plan.md", split);
+    assert_eq!(answer.blocks[3].text, "Cudzy żółw");
+    let named: Vec<_> = answer
+        .changes
+        .iter()
+        .map(|c| (c.block_id.clone(), c.from.as_deref(), c.to.as_deref()))
+        .collect();
+    let made = answer.blocks[2].id.clone();
+    let rest = answer.blocks[2].text.as_str();
+    assert_eq!(
+        named,
+        [
+            (id(1), Some("Drugi punkt"), Some("Drugi")),
+            (made, None, Some(rest)),
+        ]
+    );
+    // A page that is only read has none, and neither does a block that is folded.
+    let fold = json!({ "type": "toggleBlockFold", "blockId": id(0) });
+    assert_eq!(run_editor_cmd(&mut shell, "Plan.md", fold).changes, []);
+    // The first change of a day that has no note.
+    let day = "journals/2026-12-07.md";
+    let append = json!({ "type": "appendBlock", "text": "gęś" });
+    let answer = run_editor_cmd(&mut shell, day, append);
+    let added = answer.changes.last().expect("the block added");
+    assert_eq!(
+        (added.from.as_deref(), added.to.as_deref()),
+        (None, Some("gęś"))
+    );
+}

@@ -179,7 +179,9 @@ describe('a capture the notebook cannot take', () => {
     expect(screen.getByTestId<HTMLTextAreaElement>('capture-textarea').value).toBe(
       'Kupić chleb żytni jutro o 18',
     );
-    expect(window.localStorage.getItem('brulion.quickCapture.draft.v1')).toBe(
+    expect(window.localStorage.getItem(
+        `brulion.quickCapture.draft.v2:${useAppStore.getState().vaultPath}`,
+      )).toBe(
       'Kupić chleb żytni jutro o 18',
     );
     expect(useAppStore.getState().toasts.some((toast) => toast.tone === 'success')).toBe(false);

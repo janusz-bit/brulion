@@ -634,6 +634,15 @@ export interface BasesSaveResult {
   path?: string;
 }
 
+/** What a command itself did to a block (`EditorStateResult::changes`). */
+export interface BlockChange {
+  blockId: string;
+  /** The block's `text` when the command came to it; none: the command made the block. */
+  from?: string;
+  /** Its `text` after the command; none: the command took the block away. */
+  to?: string;
+}
+
 /**
  * Markdown to paste into a block just made (`appendBlock`, `insertBlockAfter`): the rules of
  * `pasteMarkdown`, over the empty point `at` (UTF-16 code units of the block's `text`).
@@ -683,6 +692,11 @@ export interface BootstrapResult {
   reduceMotion: boolean;
   themeCssVars: Record<string, string>;
   themeMode: ThemeMode;
+  /**
+   * Today's journal page is encrypted. Also said by a locked app: a window that takes a text for
+   * today before the unlock does not put it on the disk then.
+   */
+  todayEncrypted?: boolean;
   uiFont: string;
   vaultName: string;
   vaultPath: string;
@@ -1719,6 +1733,12 @@ export interface EditorPasteHtmlResult {
 export interface EditorStateResult {
   blocks: EditorBlock[];
   /**
+   * After an `editor.command`: the blocks it made, took away or gave another text. A block that
+   * is otherwise in `blocks` than the window had it, and not here, was changed by somebody else
+   * (another program, another view of the page).
+   */
+  changes?: BlockChange[];
+  /**
    * After an `updateBlock` whose block had changed under the typing (`baseText`): the id of
    * the new block that holds what was typed, right below the block left as it was.
    */
@@ -1726,7 +1746,7 @@ export interface EditorStateResult {
   /**
    * After a `pasteMarkdown` and after a command that makes a block (`appendBlock`,
    * `insertBlockAfter`, `insertBlockBefore`): the block and caret (UTF-16 code units of its
-   * text) to edit next.
+   * text) to edit next. After a `splitBlock` only when it put a line break into the block's code.
    */
   focus?: EditorFocus;
   /**
@@ -3057,6 +3077,11 @@ export interface JournalCaptureParams {
 export interface JournalDay {
   blocks: EditorBlock[];
   date: string;
+  /**
+   * The day's page is encrypted: `blocks` is empty, also while the page is unlocked, and the
+   * text is shown and changed on the page `page_id` only.
+   */
+  encrypted?: boolean;
   heading: string;
   isToday: boolean;
   pageId: string;
@@ -3679,6 +3704,11 @@ export interface PageRichBlocksResult {
 export interface PageSaveAttachmentParams {
   base64Data: string;
   filename: string;
+  /**
+   * The page the caller adds the link to itself (`page.append`): when it can take none, the
+   * answer is its refusal and nothing is saved.
+   */
+  forPageId?: string;
   pageId?: string;
 }
 
@@ -4335,8 +4365,13 @@ export type ShellEvent =
     }
   | {
       type: 'encryption.locked';
+      byHand?: boolean;
       pageId?: string;
       timeOver?: boolean;
+    }
+  | {
+      type: 'encryption.decrypted';
+      pageId: string;
     }
   | {
       type: 'lock.changed';
@@ -5066,12 +5101,13 @@ export interface UserMacroEntry {
 
 export type VaultChangeReason =
   | 'opened'
-  | 'created'
   | 'closed'
-  | 'deleted'
   | 'pages'
   | 'tasks'
   | 'journal'
+  | 'created'
+  | 'deleted'
+  | 'removed'
   | 'canvas';
 
 export interface VaultCloseResult {
@@ -5274,6 +5310,11 @@ export interface WidgetsApplyInboxResult {
   failed: number;
   /** Entries that were not applied; they stay queued. */
   failedIds: string[];
+  /**
+   * Which encrypted pages some of the failed entries wait for, and what to do about it. (`message`
+   * says it only when nothing was applied.)
+   */
+  lockedMessage?: string;
   message: string;
   modifiedPaths: string[];
 }

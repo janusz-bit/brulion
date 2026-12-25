@@ -98,6 +98,9 @@ const fn locks_on_start() -> bool {
 pub struct UnlockedNoteEntry {
     pub key: NoteKey,
     pub hint: String,
+    /// The bytes of the note's file (encrypted) as they were last read: what the next save may
+    /// write over.
+    pub read: Vec<u8>,
 }
 
 impl fmt::Debug for UnlockedNoteEntry {
@@ -180,6 +183,9 @@ pub struct SecurityState {
     /// The time was over since the last lock of everything: the windows keep, hidden, what could
     /// not be saved into the notes, until such a lock tells them to drop it.
     kept_in_windows: bool,
+    /// The app's lock or another notebook took the keys since the last lock by hand: a window may
+    /// keep the draft of a quick capture, hidden, which only a lock by hand drops.
+    captures_hidden: bool,
 }
 
 impl fmt::Debug for SecurityState {
@@ -245,6 +251,7 @@ impl SecurityState {
             secrets_used: Moment::default(),
             closing: HashMap::new(),
             kept_in_windows: false,
+            captures_hidden: false,
         }
     }
 
@@ -703,6 +710,17 @@ impl SecurityState {
         self.holds_secrets() || self.kept_in_windows
     }
 
+    /// Everything was locked, and the windows had something to drop: whether a lock by hand has
+    /// something left to tell them after it.
+    pub fn windows_told_of_lock(&mut self, by_hand: bool) {
+        self.captures_hidden = !by_hand;
+    }
+
+    /// Whether a lock by hand has something to tell the windows, also after another lock did.
+    pub fn windows_hold_for_a_lock_by_hand(&self) -> bool {
+        self.windows_hold_secrets() || self.captures_hidden
+    }
+
     /// Locks every encrypted note once none was used for the time set, and later forgets the keys
     /// kept for the last saves. Asked before every request, so no answer holds a text whose time is
     /// over.
@@ -812,6 +830,13 @@ impl SecurityState {
         self.unlocked_notes
             .get(path)
             .or_else(|| self.closing.get(path).map(|note| &note.entry))
+    }
+
+    /// The file of a note whose time was over a moment ago was read for a last save.
+    pub fn note_was_read(&mut self, path: &str, bytes: Vec<u8>) {
+        if let Some(note) = self.closing.get_mut(path) {
+            note.entry.read = bytes;
+        }
     }
 
     pub fn unlocked_note_mut(&mut self, path: &str) -> Option<&mut UnlockedNoteEntry> {
@@ -1235,6 +1260,26 @@ pub fn localized_encryption_failure(failure: Failure, language: UiLanguage) -> S
         (other, UiLanguage::En) => meld::failure_message(other),
     }
     .to_string()
+}
+
+/// The answer to a change of an encrypted note that is locked; `title` is its name.
+pub fn note_locked_error(title: &str, language: UiLanguage) -> RpcError {
+    RpcError::new(
+        "note_locked",
+        match language {
+            UiLanguage::Pl => format!(
+                "Strona „{title}” jest zaszyfrowana i zablokowana. Odblokuj ją, a potem spróbuj \
+                 ponownie."
+            ),
+            UiLanguage::En => {
+                format!("The page “{title}” is encrypted and locked. Unlock it, then try again.")
+            }
+            UiLanguage::De => format!(
+                "Die Seite „{title}“ ist verschlüsselt und gesperrt. Entsperre sie und versuche \
+                 es dann erneut."
+            ),
+        },
+    )
 }
 
 pub fn password_required_message(language: UiLanguage) -> String {

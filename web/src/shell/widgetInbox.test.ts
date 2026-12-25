@@ -52,6 +52,16 @@ describe('widget inbox summary', () => {
     expect(items[1]).toMatchObject({ ok: false, error: 'Kupić żółty ser ąę, w-2' });
   });
 
+  it('says which locked page a failed entry waits for, also when others were saved', () => {
+    const lockedMessage = 'Strona „2026-12-24” jest zaszyfrowana i zablokowana.';
+    const items = widgetInboxSummaryItems(
+      result({ applied: 1, failed: 1, failedIds: ['w-1'], message: 'Added 1 item.', lockedMessage }),
+      t,
+      new Map([['w-1', 'Prezent dla Łucji']]),
+    );
+    expect(items[1]).toMatchObject({ ok: false, error: `Prezent dla Łucji — ${lockedMessage}` });
+  });
+
   it("names the failed entry with Rust's message when nothing was saved", () => {
     const items = widgetInboxSummaryItems(
       result({ failed: 1, failedIds: ['w-1'], message: 'Nie zapisano: „Zadzwonić do Łucji”' }),

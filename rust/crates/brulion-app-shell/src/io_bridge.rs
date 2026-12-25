@@ -24,18 +24,21 @@ use brulion_io::files::{FileEntry, InputFile};
 use brulion_io::importer::{ExistsFn, ImportOptions, ImportedFile, append_imported, run_import};
 use brulion_io::importers::builtin_registry;
 use brulion_markdown::parse_note;
-use brulion_notebook::dialect_config;
+use brulion_notebook::{EncryptedDays, dialect_config};
 use brulion_publish::protect::{PROTECT_ITERATIONS, SiteProtection, lock_texts, protect_site};
 use brulion_qr::{
     MAX_BYTES, MAX_CODES, NoteTextOptions, TextFormat, encode as encode_qr, note_text, split_text,
 };
+use brulion_text::detect_eol;
 use brulion_util::paths;
 use brulion_vault::config::VaultConfig;
 use brulion_vault::{ChangeSource, Vault};
 use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
 
+use crate::open_notes::OpenNotes;
 use crate::paper_pdf::{PaperPdfOptions, PaperPdfRenderer};
+use crate::planning::PlanningContext;
 use crate::protocol::{
     CsvColumnInfoDto, CsvFileAnalysisDto, CsvImportOptionsDto, IoAnalyzeCsvParams,
     IoCsvAnalysisResult, IoExportPageParams, IoExportPageResult, IoImportFilesParams,
@@ -189,12 +192,13 @@ fn encode_payload_to_qr(
     })
 }
 
-pub fn receive_qr_into_vault(
-    vault: &mut Vault,
-    index: &mut VaultIndex,
+/// Puts a scanned text into today's note (`target` `journal`), encrypted or not, or into a new page.
+pub(crate) fn receive_qr_into_vault(
+    notes: &mut OpenNotes<'_>,
     params: &QrReceiveParams,
-    now_local: DateTime,
+    ctx: &PlanningContext,
 ) -> Result<QrReceiveResult, RpcError> {
+    let now_local = ctx.now_local;
     let text = params.text.trim();
     if text.is_empty() {
         return Err(RpcError::invalid_params("Scanned QR text is empty"));
@@ -206,45 +210,23 @@ pub fn receive_qr_into_vault(
         .is_some_and(|t| t.eq_ignore_ascii_case("journal"));
 
     if to_journal {
-        let date = now_local.date();
-        let journal_folder = vault.config().journals_folder.clone();
-        let rel = if journal_folder.trim().is_empty() {
-            format!(
-                "{:04}-{:02}-{:02}.md",
-                date.year(),
-                date.month(),
-                date.day()
-            )
-        } else {
-            format!(
-                "{}/{:04}-{:02}-{:02}.md",
-                journal_folder.trim().trim_end_matches('/'),
-                date.year(),
-                date.month(),
-                date.day()
-            )
-        };
-        // Strict: an unreadable day is never taken for an empty one, and a day that is not
-        // UTF-8 would be written back with U+FFFD in place of its letters.
-        let existing = read_utf8_for_edit(vault, &rel)?.unwrap_or_default();
-        let next = if existing.trim().is_empty() {
-            text.to_string()
-        } else {
-            format!("{}\n\n{text}", existing.trim_end())
-        };
-        if !vault.write_text(&rel, &next, ChangeSource::User) {
-            return Err(RpcError::io(format!("Failed writing journal note: {rel}")));
-        }
-        index.update(&rel, &next);
-        let title = path_stem(&rel);
+        let day = notes.change_day(now_local.date(), ctx, |_, existing| {
+            if existing.trim().is_empty() {
+                return Ok((text.to_owned(), ()));
+            }
+            let eol = detect_eol(existing).as_str();
+            Ok((format!("{}{eol}{eol}{text}", existing.trim_end()), ()))
+        })?;
         return Ok(QrReceiveResult {
             ok: true,
-            page_id: rel.clone(),
-            path: rel,
-            title,
+            page_id: day.path.clone(),
+            title: path_stem(&day.path),
+            path: day.path,
         });
     }
 
+    let vault = &mut *notes.vault;
+    let index = &mut *notes.index;
     let raw_title = params
         .title
         .as_deref()
@@ -523,7 +505,7 @@ struct ImportCounts {
     /// Attachments written (planned, in a dry run).
     imported_assets: usize,
     /// Files with no usable path, pages to be appended to a note that cannot be read or is not
-    /// UTF-8, and files whose write failed.
+    /// UTF-8, days whose page is encrypted, and files whose write failed.
     skipped: usize,
     sample_paths: Vec<String>,
 }
@@ -539,6 +521,7 @@ fn write_imported_files(
     warnings: &mut Vec<String>,
 ) -> ImportCounts {
     let mut counts = ImportCounts::default();
+    let mut encrypted_days = EncryptedDays::new(vault);
     for file in files {
         let norm = paths::normalize(&file.path);
         if norm.is_empty() {
@@ -546,6 +529,12 @@ fn write_imported_files(
             continue;
         }
         let is_md = norm.to_ascii_lowercase().ends_with(".md");
+        // Nothing plain goes beside a day's encrypted page, and an importer has no key to that.
+        if let Some(day) = encrypted_days.at(vault, &norm) {
+            warnings.push(format!("Cannot write {norm}: {day}"));
+            counts.skipped += 1;
+            continue;
+        }
 
         // An appended page goes onto the note already there, which is read strictly: one that
         // cannot be read is never taken for an empty note (it would be replaced by the import

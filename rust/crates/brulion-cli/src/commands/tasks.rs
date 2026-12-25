@@ -17,8 +17,8 @@ use brulion_markdown::{
     start_task_clock, stop_task_clock, task_block_line, task_logbook,
 };
 use brulion_notebook::{
-    ItemRef, ResolvedStatus, WriteOptions, WriteStatus, append_block, dialect_config, format_ref,
-    journal_file_for, notification_json, priority_from_name, query_result_json, resolve,
+    ItemRef, ResolvedStatus, WriteOptions, WriteStatus, append_block, day_note, dialect_config,
+    format_ref, notification_json, priority_from_name, query_result_json, resolve,
     task_status_from_name, task_status_name,
 };
 use brulion_qtjson::{Object, Value};
@@ -95,7 +95,7 @@ fn place_for(call: &mut Call<'_>) -> Option<String> {
         let phrase = call.str("date");
         call.date(&phrase)?
     };
-    Some(journal_file_for(call.nb()?.vault(), day))
+    Some(day_note(call.nb()?.vault(), day).to_open().to_owned())
 }
 
 /// Append one line to `path` (a missing daily note is created from its template): the write JSON

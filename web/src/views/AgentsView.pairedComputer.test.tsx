@@ -319,6 +319,34 @@ it('gives nothing back to a thread that was deleted meanwhile', async () => {
   await waitFor(() => expect(getPromptDraft(place).text).toBe(''));
 });
 
+it('puts a message into no field before it is known whether its thread is there', async () => {
+  const shell = installShell([thread]);
+  shell.queued = true;
+  await open(shell, thread.id);
+  const { vaultPath } = useAppStore.getState();
+  await useAppStore.getState().sendAgentMessage({ threadId: thread.id, message: 'żółw w kolejce' });
+  await act(async () => {});
+  shell.threads.length = 0;
+  useAppStore.setState({ agentThreads: [] });
+  const client = useAppStore.getState().client!;
+  const call = client.call.bind(client);
+  let release!: () => void;
+  const isReleased = new Promise<void>((resolve) => (release = resolve));
+  const lists = vi.spyOn(client, 'call').mockImplementation((async (method: never, params: never) => {
+    if (method === 'agents.list') await isReleased;
+    return call(method, params);
+  }) as never);
+  await act(async () => shell.deliveries[0]!({ givenBack: true, reason: REASON, order: 1 }));
+  await waitFor(() => expect(lists).toHaveBeenCalledWith('agents.list', {}));
+  // (A look at the deleted threads in this moment would move it to the start field.)
+  const place = { of: 'thread', vaultPath, threadId: thread.id } as const;
+  expect(getPromptDraft(place).text).toBe('');
+  expect(sendsOnTheirWay()).toHaveLength(1);
+  await act(async () => release());
+  await waitFor(() => expect(sendsOnTheirWay()).toHaveLength(0));
+  expect(unsavedDrafts()).toEqual([]);
+});
+
 it.each([
   { name: 'refused', error: new Error(REASON), text: 'dla laptopa — żółć' },
   { name: 'taken', error: null, text: '' },
