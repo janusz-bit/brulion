@@ -10641,7 +10641,10 @@ mod tests {
         app.state::<Mutex<AppBackend>>()
             .lock()
             .unwrap()
-            .dispatch("vault.open", serde_json::json!({ "path": other.to_string_lossy() }))
+            .dispatch(
+                "vault.open",
+                serde_json::json!({ "path": other.to_string_lossy() }),
+            )
             .expect("open the other notebook");
         let others = fs::read(&other_config).unwrap();
         manage("add", "trzeci");
