@@ -5679,6 +5679,8 @@ export const de: TranslationDict = {
     scanDropHint: 'Fotos oder Scans hier ablegen',
     scanDropActive: 'Loslassen, um Seiten hinzuzufügen',
     scanUnsupportedFile: '{name} ist kein Bild und wurde übersprungen',
+    scanUnreadableFile: '{name} konnte nicht als Bild gelesen werden und wurde übersprungen',
+    scanUnreadablePhoto: 'Das Foto konnte nicht gelesen werden und wurde übersprungen',
     scanShutterAria: 'Seite aufnehmen',
     scanSwitchCamera: 'Kamera wechseln',
     scanCameraRear: 'Rückkamera',

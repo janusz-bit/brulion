@@ -353,6 +353,12 @@ mod properties {
         (c < '\u{20}' && !matches!(c, '\t' | '\n' | '\r')) || c == '\u{7f}'
     }
 
+    /// Nothing but what `QByteArray::trimmed()` takes off. (Rust's `trim_ascii()` leaves the
+    /// vertical tab, which is blank here.)
+    fn is_blank(bytes: &[u8]) -> bool {
+        bytes.iter().all(|b| b" \t\n\x0b\x0c\r".contains(b))
+    }
+
     proptest! {
         #[test]
         fn any_bytes_any_header(body in proptest::collection::vec(any::<u8>(), 0..300),
@@ -364,7 +370,7 @@ mod properties {
                     prop_assert!(!b.cut);
                     // Taken only when it was UTF-8 (a blank body is ASCII white space).
                     prop_assert!(std::str::from_utf8(&body).is_ok());
-                    prop_assert_eq!(b.kind == BodyKind::Empty, body.trim_ascii().is_empty());
+                    prop_assert_eq!(b.kind == BodyKind::Empty, is_blank(&body));
                     if b.kind == BodyKind::Text {
                         prop_assert!(!b.text.chars().any(is_control));
                     }

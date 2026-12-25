@@ -53,6 +53,9 @@ stdenv.mkDerivation {
       # The tray icon backend dlopen()s libayatana-appindicator3.so.1 at run time.
       --prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath [ libayatana-appindicator ]}
       --suffix PATH : ${lib.makeBinPath [ xdg-utils ]}
+      # Cap glibc malloc arenas to reduce RSS fragmentation across Rust/GTK/WebKitGTK threads;
+      # --set-default preserves any user override and propagates to WebKitWebProcess/NetworkProcess.
+      --set-default MALLOC_ARENA_MAX 2
     )
   '';
 

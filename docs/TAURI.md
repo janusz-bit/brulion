@@ -1274,6 +1274,41 @@ of the app, or after a reload — is lost and answered `timeout` when its time i
 the page only briefly and answers without `window` meanwhile: wait for `window` before asking
 the page for anything else.
 
+## Memory management on Linux and NixOS
+
+On Linux, Brulion holds less resident memory (both active and hidden in the system tray) through
+four cooperating mechanisms:
+
+1. **glibc arena cap (`MALLOC_ARENA_MAX=2`).** `src-tauri/src/process_memory.rs` calls
+   `prepare_linux_allocator_env()` at the start of `main()` (before any worker threads, GTK, or
+   WebKitGTK start), setting `MALLOC_ARENA_MAX=2` only when unset or blank so child processes
+   (`WebKitWebProcess`, `WebKitNetworkProcess`, `WebKitGPUProcess`) inherit it while any explicit
+   user override is preserved, and calls `mallopt(M_ARENA_MAX, 2)` on glibc. Both Nix wrappers
+   (`nix/packages/tauri.nix` and `nix/packages/ci-app-wrap.nix`) apply
+   `--set-default MALLOC_ARENA_MAX 2` with the same override semantics.
+2. **Throttled background `malloc_trim(0)`.** `process_memory::schedule_trim(reason)` runs
+   `malloc_trim(0)` on a coalesced background thread (minimum 2 s cooldown, RAII in-flight guard)
+   after startup indexing finishes, on vault switch/close, on `--hidden` startup when a tray is
+   present, and on hide-to-tray. `process_memory::parse_smaps_rollup` /
+   `read_process_memory_kb(pid)` read `Rss` and `Pss` (KiB) from `/proc/<pid>/smaps_rollup` for
+   `log::debug!` diagnostics. On non-glibc targets, `trim_heap()` is a no-op returning `false`.
+3. **WebKitGTK cache policy.** `src-tauri/src/webview_memory.rs` configures Brulion app windows
+   (skipping isolated external `code-preview-*` windows) with `CacheModel::DocumentViewer` and
+   disables the back/forward page cache (`settings.set_enable_page_cache(false)`, overriding `wry`'s
+   default `true`). Hiding to the tray or starting with `--hidden` clears WebKitGTK caches
+   (`WebContext::clear_cache`) without holding the `AppBackend` mutex. Note: WebKitGTK's
+   `MemoryPressureSettings` (2.34+) is construct-only on `WebContext` (created inside `wry` before
+   `setup` runs), so `webview_memory.rs` stays cleanly on `v2_20` APIs without changing
+   `src-tauri/Cargo.toml` or `src-tauri/Cargo.lock`; recommended thresholds (with the kill
+   threshold disabled to avoid premature `ExceededMemoryLimit` terminations) are defined in
+   `MemoryPressurePolicy::RECOMMENDED` for future `wry` builder integration.
+4. **Idle Hunspell dictionary release.** `brulion-app-shell` retains the on-disk `SpellDictionary`
+   metadata inside `DictionarySlot::Loaded { source, dict }`. Disabling spell check, switching
+   languages, or calling `AppShell::release_idle_memory()` reverts disk-backed dictionaries back to
+   `DictionarySlot::OnDisk`, clears cached suggestions, and drops the cached notebook vocabulary
+   list while keeping `has_dictionary(lang)` `true` so the next check transparently reloads them
+   without touching open editor unsaved state.
+
 ## Embedded audio and video on Linux
 
 A note's `![[film.mp4]]` or `![[nagranie.webm]]` is an `<audio>` or `<video>` whose address is
