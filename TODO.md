@@ -79,11 +79,11 @@ next round runs on the new `origin/main` until one finds 0 bugs.
   - **Acceptance criteria:** the encrypted page is the page of that name: links open it, creating it answers that it exists, nothing plain is written beside it.
   - **Test plan:** Rust over `MemFs`: each caller with an encrypted page of the name, in another case of the letters, in NFD and with the older ending `.encrypted`; `tests/desktop`: a link to an encrypted page clicked, the folder read from the disk.
 
-- [ ] **P1: scanner — the saved PDF is neither straightened nor in the chosen look** *(proposed by PR #1071, 2026-12-24)*
-  - **Scope:** `handleSavePdf` and `renderPageClientCanvas` in `web/src/views/m10a/scan/ScanView.tsx`.
-  - **Problem:** `handleSavePdf` (`web/src/views/m10a/scan/ScanView.tsx:711`) saves `renderPageClientCanvas(pg, true)` (line `718`), which crops only to the axis-aligned bounding box of `quad` (lines `198-203`) and applies `ctx.filter = lookFilter(page)` (line `222`) instead of calling `docscanProcessPage` (line `257`, used only for thumbnails). Verified in the real desktop app during #1071: a skewed sheet saved in **Black and white** produced a colour JPEG with desk corners visible.
-  - **Acceptance criteria:** the PDF's page is perspective-corrected and in the chosen look, brightness, and contrast on desktop and Android; the browser edition does the same or states honestly what it cannot.
-  - **Test plan:** a desktop test (`tests/desktop/scanner-photo.test.mjs`) that saves a skewed, coloured sheet in **Black and white** and checks the saved PDF's JPEG: paper at all four corners and grey pixels only.
+- [ ] **P1: scanner — pages not saved yet are lost when Android ends the app** *(proposed by PR #1079, 2026-12-25)*
+  - **Scope:** `work` state in `web/src/views/m10a/scan/ScanView.tsx:118` (and Android camera/process persistence if needed).
+  - **Problem:** confirmed in `web/src/views/m10a/scan/ScanView.tsx:118` (`const [work, showWork] = useState<ScanWork>(NO_WORK);`): all unsaved scan pages live solely in component state. When Android terminates Brulion in the background while the camera app is in front, every page of the in-progress scan is lost.
+  - **Acceptance criteria:** after an Android process restart during scanning, the scanner restores the unsaved pages (or explicitly informs the user if they are gone).
+  - **Test plan:** `tests/android`: capture/import two pages, `am kill` in the background, relaunch and verify the unsaved pages are restored (or reported cleanly).
 
 - [ ] **P1: drawings — on the drawing board a stroke lands elsewhere than the pointer, and is saved squashed**
   - **Scope:** `toCanvasPoint`, the pan in `handlePointerMove`, `startScaleHandle` and `startRotateHandle` in `web/src/shell/DrawingBoardModal.tsx`; `toLocalPoint` in `web/src/views/DrawingBoard.tsx` once it is zoomed or panned. After #1068.
