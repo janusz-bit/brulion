@@ -9,7 +9,7 @@ import { useAppStore } from '@/store/appStore';
 
 /**
  * A habit is shown with its tags only when they tell it apart from another one: a new or renamed
- * habit can change how one that was there is called, so the list is read again after either.
+ * habit, or one that is gone, can change how another is called, so the list is read again.
  */
 
 const PRISTINE = useAppStore.getState();
@@ -19,7 +19,7 @@ afterEach(() => {
   useAppStore.setState(PRISTINE, true);
 });
 
-it('a new or renamed habit reads the others again', async () => {
+it('a new, renamed or deleted habit reads the others again', async () => {
   const base = createMockTransport();
   const first = (await base.call('habits.summary', {})).habits[0]!;
   let shown: HabitEntry[] = [{ ...first, id: 'rano', name: 'Medytacja' }];
@@ -37,6 +37,10 @@ it('a new or renamed habit reads the others again', async () => {
         shown = [{ ...shown[0]!, name: other }, habit];
         return { habit };
       }
+      if (method === 'habits.delete') {
+        shown = [{ ...shown[0]!, name: 'Joga' }];
+        return { deleted: true, habitId: 'nowy' };
+      }
       return base.call(method as never, params);
     }) as RpcTransport['call'],
     subscribe: (listener) => base.subscribe(listener),
@@ -51,4 +55,6 @@ it('a new or renamed habit reads the others again', async () => {
   expect(names()).toEqual(['Medytacja #rano', 'Medytacja #wieczór']);
   await store().updateHabit({ habitId: 'nowy', name: 'Czytanie' });
   expect(names()).toEqual(['Medytacja', 'Czytanie']);
+  await store().deleteHabit('nowy');
+  expect(names()).toEqual(['Joga']);
 });

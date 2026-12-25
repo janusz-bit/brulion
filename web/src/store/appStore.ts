@@ -9160,6 +9160,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     const res = await client.call('habits.delete', { habitId });
     if (res.deleted) {
       set((state) => ({ habits: state.habits.filter((h) => h.id !== habitId) }));
+      // One of the same name but for a link may be shown without it from now on.
+      await get().loadHabits();
     }
     return res.deleted;
   },

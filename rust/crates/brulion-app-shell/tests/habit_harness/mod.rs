@@ -4,6 +4,7 @@
 #![allow(dead_code)]
 
 use std::cell::RefCell;
+use std::collections::BTreeSet;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -12,7 +13,7 @@ use brulion_app_shell::{
     HabitsToggleResult, PlatformKind, ShellConfig, UiLanguage,
 };
 use brulion_extensions::notebookhost::{NotebookHost, Options as HostOptions};
-use brulion_extensions::{Host, Variant, VariantMap, vtext};
+use brulion_extensions::{Host, Variant, VariantExt, VariantMap, vtext};
 use brulion_host::testing::FixedClock;
 use brulion_index::VaultIndex;
 use brulion_notebook::dialect_config;
@@ -23,6 +24,9 @@ use jiff::tz::TimeZone;
 use serde_json::{Value, json};
 
 pub const STORE: &str = ".brulion/habits.json";
+
+/// The day [`notebook`] is open on, a Tuesday.
+pub const TODAY: Date = date(2026, 12, 22);
 
 pub fn make_shell_on(lang: UiLanguage, today: Date) -> (AppShell, MemFs) {
     let fs = MemFs::new();
@@ -44,7 +48,7 @@ pub fn make_shell_on(lang: UiLanguage, today: Date) -> (AppShell, MemFs) {
 
 /// The notebook with these files, open on Tuesday, 22 December 2026.
 pub fn notebook(files: &[(&str, &str)]) -> (AppShell, MemFs) {
-    let (mut shell, fs) = make_shell_on(UiLanguage::Pl, date(2026, 12, 22));
+    let (mut shell, fs) = make_shell_on(UiLanguage::Pl, TODAY);
     for (path, text) in files {
         put(&fs, path, text);
     }
@@ -231,6 +235,89 @@ pub fn run_nawyki_list(files: &[(&str, &str)], today: Date, lang: &str, days: i6
     let res = engine.run_command("nawyki", "list", &ctx);
     assert!(res.ok(), "nawyki list failed: {}", res.error);
     res.value
+}
+
+/// The view and `brulion-cli habit list` over the same files: the same habits by name, each as
+/// understood, with the same streak, rate, ticks and, for a habit due by days, start.
+pub fn agrees(label: &str, shell: &mut AppShell, files: &[(&str, &str)], lang: &str) {
+    let view = summary(shell);
+    let plugin = run_nawyki_list(files, TODAY, lang, 30);
+    let plugin_habits = plugin.get("habits").to_list();
+    let mut names: Vec<String> = view.habits.iter().map(|h| h.name.clone()).collect();
+    let mut plugin_names: Vec<String> = plugin_habits
+        .iter()
+        .filter(|h| h.get("problem").to_qstring() != "duplicate")
+        .map(|h| h.get("name").to_qstring())
+        .collect();
+    names.sort();
+    plugin_names.sort();
+    assert_eq!(names, plugin_names, "{label}: names");
+
+    for ours in &view.habits {
+        let name = &ours.name;
+        let theirs = plugin_habits
+            .iter()
+            .find(|h| {
+                h.get("problem").to_qstring() != "duplicate" && h.get("name").to_qstring() == *name
+            })
+            .unwrap_or_else(|| panic!("{label}: no {name:?}"));
+        // The plugin lists the last 30 days.
+        let days = theirs.get("days").to_list();
+        let window: BTreeSet<String> = days
+            .iter()
+            .map(|day| day.get("date").to_qstring())
+            .collect();
+        let is_understood = ours.schedule_kind != HabitScheduleKind::Invalid;
+        assert_eq!(
+            is_understood,
+            theirs.get("valid").to_bool(),
+            "{label}: {name}: whether the schedule is understood"
+        );
+        let in_state = |state: &str| -> BTreeSet<String> {
+            let days = days.iter().filter(|d| d.get("state").to_qstring() == state);
+            days.map(|d| d.get("date").to_qstring()).collect()
+        };
+        let in_window = |days: &[String]| -> BTreeSet<String> {
+            let days = days.iter().filter(|d| window.contains(*d));
+            days.cloned().collect()
+        };
+        assert_eq!(
+            in_window(&ours.completed_dates),
+            in_state("done"),
+            "{label}: {name}: done"
+        );
+        assert_eq!(
+            in_window(&ours.skipped_dates),
+            in_state("skipped"),
+            "{label}: {name}: skipped"
+        );
+        if !is_understood {
+            continue;
+        }
+        assert_eq!(
+            i64::from(ours.streak),
+            theirs.get("streak").get("current").to_i64(),
+            "{label}: {name}: streak"
+        );
+        let (expected, met) = (theirs.get("expected").to_i64(), theirs.get("met").to_i64());
+        let rate = (expected > 0).then(|| (met as f64 / expected as f64 * 100.0).round() as u32);
+        assert_eq!(ours.completion_rate, rate, "{label}: {name}: rate");
+        if matches!(
+            ours.schedule_kind,
+            HabitScheduleKind::Daily | HabitScheduleKind::EveryNDays
+        ) {
+            let due = ours.scheduled_dates.as_deref().and_then(<[_]>::first);
+            let start = theirs.get("start").to_qstring();
+            let start = start
+                .as_str()
+                .max(window.first().map_or("", String::as_str));
+            assert_eq!(
+                due.map(String::as_str),
+                Some(start),
+                "{label}: {name}: start"
+            );
+        }
+    }
 }
 
 pub fn streak_unit_str(unit: Option<HabitStreakUnit>) -> &'static str {

@@ -11,6 +11,12 @@ const session = useApp({ after, afterEach }, { setup: true });
 
 const read = (file) => fs.readFileSync(file, 'utf8');
 
+/** Saves the habit form. It closes after its answer: until then a click behind it would meet it. */
+async function save(app) {
+  await app.click({ objectName: 'habit-form-save' });
+  await app.waitFor({ objectName: 'habit-form-modal', gone: true }, 20_000);
+}
+
 test('a habit of a page is shown, ticked, added again and followed', async () => {
   const app = await session.app();
   const vault = await app.vault();
@@ -42,7 +48,7 @@ test('a habit of a page is shown, ticked, added again and followed', async () =>
   await app.click({ objectName: 'habit-form-name' });
   await app.type('Bieg żółwia');
   await app.click({ objectName: 'habit-form-schedule-days' });
-  await app.click({ objectName: 'habit-form-save' });
+  await save(app);
   await app.waitFor({ text: 'Bieg żółwia', exact: true }, 20_000);
   await until(() => read(page) === frontmatter('pn, śr, pt'), 'the value alone changed');
   assert.ok(!fs.existsSync(path.join(vault, 'Nawyki.md')), 'no second definition');
@@ -67,7 +73,7 @@ test('the schedule of the note chosen again in the form leaves the note in charg
   const choose = async (schedule) => {
     await app.click({ text: 'Edytuj: Czytanie', exact: true });
     await app.click({ objectName: `habit-form-schedule-${schedule}` });
-    await app.click({ objectName: 'habit-form-save' });
+    await save(app);
   };
   const inFile = () => {
     const kept = JSON.parse(read(path.join(vault, '.brulion/habits.json')));
@@ -99,18 +105,19 @@ test('a tagged habit is added again under its shown name, and a second one bring
   await app.click({ text: 'Edytuj: Medytacja', exact: true });
   await app.click({ objectName: 'habit-form-delete' });
   await app.click({ objectName: 'habit-form-delete-confirm' });
-  await app.waitFor({ objectName: 'habits-empty-state' }, 20_000);
-  await app.click({ objectName: 'habits-empty-add-btn' });
+  // (The habits of the tests above are still there: the view is not empty.)
+  await app.waitFor({ text: 'Edytuj: Medytacja', exact: true, gone: true }, 20_000);
+  await app.click({ objectName: 'habits-add-btn' });
   await app.click({ objectName: 'habit-form-name' });
   await app.type('Medytacja');
-  await app.click({ objectName: 'habit-form-save' });
+  await save(app);
   await app.waitFor({ text: `Medytacja — ${today}: ukończono`, exact: true }, 20_000);
   assert.equal(read(note).match(/habit::/g).length, 1, read(note));
 
   await app.click({ objectName: 'habits-add-btn' });
   await app.click({ objectName: 'habit-form-name' });
   await app.type('Medytacja #wieczór');
-  await app.click({ objectName: 'habit-form-save' });
+  await save(app);
   await app.waitFor({ text: 'Medytacja #wieczór', exact: true }, 20_000);
   await app.waitFor({ text: 'Medytacja #rano', exact: true }, 20_000);
   await app.assertNoJsErrors();

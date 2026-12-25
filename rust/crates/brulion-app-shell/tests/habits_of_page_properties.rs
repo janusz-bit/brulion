@@ -10,102 +10,15 @@
 
 mod habit_harness;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::Path;
 
-use brulion_app_shell::{AppShell, HabitScheduleKind, UiLanguage};
+use brulion_app_shell::{AppShell, UiLanguage};
 use brulion_extensions::VariantExt;
 use brulion_text::fnv1a64_hex;
 use brulion_vault::MemFs;
 use habit_harness::*;
-use jiff::civil::{Date, date};
 use serde_json::{Value, json};
-
-/// The day [`notebook`] is open on, a Tuesday.
-const TODAY: Date = date(2026, 12, 22);
-
-/// The view and `brulion-cli habit list` over the same files: the same habits by name, each as
-/// understood, with the same streak, rate, ticks and, for a habit due by days, start.
-fn agrees(label: &str, shell: &mut AppShell, files: &[(&str, &str)], lang: &str) {
-    let view = summary(shell);
-    let plugin = run_nawyki_list(files, TODAY, lang, 30);
-    let plugin_habits = plugin.get("habits").to_list();
-    let mut names: Vec<String> = view.habits.iter().map(|h| h.name.clone()).collect();
-    let mut plugin_names: Vec<String> = plugin_habits
-        .iter()
-        .filter(|h| h.get("problem").to_qstring() != "duplicate")
-        .map(|h| h.get("name").to_qstring())
-        .collect();
-    names.sort();
-    plugin_names.sort();
-    assert_eq!(names, plugin_names, "{label}: names");
-
-    for ours in &view.habits {
-        let name = &ours.name;
-        let theirs = plugin_habits
-            .iter()
-            .find(|h| {
-                h.get("problem").to_qstring() != "duplicate" && h.get("name").to_qstring() == *name
-            })
-            .unwrap_or_else(|| panic!("{label}: no {name:?}"));
-        // The plugin lists the last 30 days.
-        let days = theirs.get("days").to_list();
-        let window: BTreeSet<String> = days
-            .iter()
-            .map(|day| day.get("date").to_qstring())
-            .collect();
-        let is_understood = ours.schedule_kind != HabitScheduleKind::Invalid;
-        assert_eq!(
-            is_understood,
-            theirs.get("valid").to_bool(),
-            "{label}: {name}: whether the schedule is understood"
-        );
-        let in_state = |state: &str| -> BTreeSet<String> {
-            let days = days.iter().filter(|d| d.get("state").to_qstring() == state);
-            days.map(|d| d.get("date").to_qstring()).collect()
-        };
-        let in_window = |days: &[String]| -> BTreeSet<String> {
-            let days = days.iter().filter(|d| window.contains(*d));
-            days.cloned().collect()
-        };
-        assert_eq!(
-            in_window(&ours.completed_dates),
-            in_state("done"),
-            "{label}: {name}: done"
-        );
-        assert_eq!(
-            in_window(&ours.skipped_dates),
-            in_state("skipped"),
-            "{label}: {name}: skipped"
-        );
-        if !is_understood {
-            continue;
-        }
-        assert_eq!(
-            i64::from(ours.streak),
-            theirs.get("streak").get("current").to_i64(),
-            "{label}: {name}: streak"
-        );
-        let (expected, met) = (theirs.get("expected").to_i64(), theirs.get("met").to_i64());
-        let rate = (expected > 0).then(|| (met as f64 / expected as f64 * 100.0).round() as u32);
-        assert_eq!(ours.completion_rate, rate, "{label}: {name}: rate");
-        if matches!(
-            ours.schedule_kind,
-            HabitScheduleKind::Daily | HabitScheduleKind::EveryNDays
-        ) {
-            let due = ours.scheduled_dates.as_deref().and_then(<[_]>::first);
-            let start = theirs.get("start").to_qstring();
-            let start = start
-                .as_str()
-                .max(window.first().map_or("", String::as_str));
-            assert_eq!(
-                due.map(String::as_str),
-                Some(start),
-                "{label}: {name}: start"
-            );
-        }
-    }
-}
 
 /// What a page is as a habit, for one notebook.
 struct Page {
@@ -407,6 +320,9 @@ fn a_frontmatter_that_cannot_take_the_value_stays_and_is_not_followed() {
         "---\nhabit: pn\nhabit: pt\n---\n",
         "---\n  habit: pn\n---\n",
         "---\nhabit: pn\n---\nhabit:: pt %% nie %%\n",
+        "---\nhabit: &rytm codziennie\nspacer: *rytm\n---\n",
+        "---\nspacer: &rytm codziennie\nhabit: *rytm\n---\n",
+        "---\nhabit: !!str pn\n---\n",
     ] {
         let (mut shell, fs) = page_added_again(page, &[2, 4]);
         assert_eq!(note(&fs, "Bieg.md"), page, "{page:?}");
@@ -584,6 +500,91 @@ fn a_habit_the_view_had_under_a_name_with_a_tag_gets_no_second_one_from_the_page
         put(&fs, "Bieg.md", "---\nhabit: codziennie\n---\n");
         reopen(&mut shell);
         assert_eq!(shown(&mut shell), before, "write {write}");
+    }
+}
+
+/// A habit of a block ticked in the view, and then a page called so but for a tag or a link: the
+/// page is held back. With the id of the habit.
+fn beside_a_held_back_page(name: &str) -> (AppShell, MemFs, String) {
+    let block = format!("- {name}\n  habit:: pn\n");
+    let (mut shell, fs) = notebook(&[("Nawyki.md", &block)]);
+    let id = only_habit(&mut shell).id;
+    log(&mut shell, "Joga", "2026-12-14", "done");
+    put(&fs, "Joga.md", "---\nhabit: wt\n---\n");
+    reopen(&mut shell);
+    assert_eq!(brief(&shown_of(&mut shell, "Joga")), "Joga: on [1]");
+    assert_eq!(only_habit(&mut shell).id, id, "{name}");
+    (shell, fs, id)
+}
+
+#[test]
+fn a_page_that_was_held_back_takes_no_place_of_a_deleted_or_renamed_habit() {
+    for name in ["Joga #zdrowie", "[[Joga]]"] {
+        let (mut shell, _, id) = beside_a_held_back_page(name);
+        delete(&mut shell, &id);
+        assert_eq!(shown(&mut shell), Vec::<String>::new(), "{name} deleted");
+
+        let (mut shell, _, id) = beside_a_held_back_page(name);
+        let renamed = json!({ "habitId": id, "name": "Rozciąganie" });
+        rpc(&mut shell, "habits.update", renamed);
+        shown(&mut shell);
+        let habit = only_habit(&mut shell);
+        assert_eq!(habit.name, "Rozciąganie", "{name} renamed");
+        assert_eq!(habit.completed_dates, ["2026-12-14"], "{name} renamed");
+    }
+    // Also where no block stands that gave the habit.
+    let (mut shell, fs, id) = beside_a_held_back_page("Joga #zdrowie");
+    put(&fs, "Nawyki.md", "");
+    reopen(&mut shell);
+    delete(&mut shell, &id);
+    assert_eq!(shown(&mut shell), Vec::<String>::new());
+}
+
+#[test]
+fn a_habit_beside_a_held_back_page_is_added_again_with_its_days() {
+    for name in ["Joga #zdrowie", "[[Joga]]"] {
+        let (mut shell, fs, id) = beside_a_held_back_page(name);
+        delete(&mut shell, &id);
+        let added = add(&mut shell, "Joga", &[4], true);
+        assert_eq!(added.completed_dates, ["2026-12-14"], "{name}");
+        assert_eq!(note(&fs, "Joga.md"), "---\nhabit: wt\n---\n", "{name}");
+        assert_eq!(
+            note(&fs, "Nawyki.md"),
+            format!("- {name}\n  habit:: czw\n"),
+            "{name}"
+        );
+        shown(&mut shell);
+        assert_eq!(brief(&shows(&only_habit(&mut shell))), "Joga: on [4]");
+    }
+}
+
+#[test]
+fn a_page_that_was_held_back_is_not_changed_by_a_new_habit() {
+    for write in [true, false] {
+        let (mut shell, fs, _) = beside_a_held_back_page("Joga #zdrowie");
+        let added = add(&mut shell, "Joga", &[4], write);
+        assert_eq!(note(&fs, "Joga.md"), "---\nhabit: wt\n---\n");
+        assert_eq!(brief(&shows(&added)), "Joga: on [4]");
+        assert_eq!(brief(&shown_of(&mut shell, "Joga")), "Joga: on [4]");
+    }
+}
+
+#[test]
+fn a_page_and_a_block_called_so_but_for_a_tag_are_one_habit_before_the_first_tick_too() {
+    for name in ["Joga #zdrowie", "[[Joga]]"] {
+        // In both orders of the paths.
+        for path in ["Aaa.md", "Nawyki.md"] {
+            let block = format!("- {name}\n  habit:: pn\n");
+            let (mut shell, _) = notebook(&[
+                (path, &block),
+                ("Joga.md", "---\nhabit: wt\n---\n"),
+                ("journals/2026-12-21.md", "- [x] [[Joga]] #nawyk\n"),
+            ]);
+            shown(&mut shell);
+            let habit = only_habit(&mut shell);
+            assert_eq!(brief(&shows(&habit)), "Joga: on [1]", "{name} {path}");
+            assert_eq!(habit.completed_dates, ["2026-12-21"], "{name} {path}");
+        }
     }
 }
 
