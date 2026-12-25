@@ -64,7 +64,8 @@ test('a damaged file of habits is told in the view, and read again on request', 
   await app.click({ objectName: 'habits-file-retry-btn' });
   await app.waitFor({ objectName: 'habits-file-problem', gone: true });
   await app.waitFor({ objectName: 'habits-kpi-strip' });
-  assert.equal((await app.state()).focusedItem?.text, 'Nawyki');
+  // (The watcher may have read the file before the button's own answer, which moves the focus.)
+  await until(async () => (await app.state()).focusedItem?.text === 'Nawyki', 'the focus is on the heading');
 });
 
 test('a damaged file of macros is told above both panes of the Macros window', async () => {
