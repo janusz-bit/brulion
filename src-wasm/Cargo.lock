@@ -190,6 +190,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-app-scan"
+version = "0.54.0"
+dependencies = [
+ "brulion-dates",
+ "brulion-docscan",
+ "brulion-qt",
+ "brulion-qurl",
+ "brulion-tr",
+ "brulion-util",
+ "image",
+ "jiff",
+]
+
+[[package]]
 name = "brulion-app-shell"
 version = "0.54.0"
 dependencies = [
@@ -442,6 +456,10 @@ dependencies = [
  "regex",
  "unicode-general-category",
 ]
+
+[[package]]
+name = "brulion-docscan"
+version = "0.54.0"
 
 [[package]]
 name = "brulion-drawing"
@@ -849,12 +867,15 @@ dependencies = [
 name = "brulion-wasm"
 version = "0.54.0"
 dependencies = [
+ "brulion-app-scan",
  "brulion-app-shell",
+ "brulion-docscan",
  "brulion-host",
  "brulion-sync",
  "brulion-tr",
  "brulion-vault",
  "getrandom 0.3.4",
+ "image",
  "jiff",
  "js-sys",
  "mlua-sys",
@@ -921,6 +942,18 @@ name = "bumpalo"
 version = "3.20.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "87a0cf66fd1eb2fb7b822cb78370d82303750809bc6ba855f3f58e517d3238db"
+
+[[package]]
+name = "bytemuck"
+version = "1.25.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "95832e849adfb21180ccb6826a99da14e5d266ae5c2e668e1602cf234f153797"
+
+[[package]]
+name = "byteorder-lite"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8f1fe948ff07f4bd06c30984e69f5b4899c516a3ef74f34df92a2df2ab535495"
 
 [[package]]
 name = "cc"
@@ -1170,6 +1203,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "image"
+version = "0.25.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "85ab80394333c02fe689eaf900ab500fbd0c2213da414687ebf995a65d5a6104"
+dependencies = [
+ "bytemuck",
+ "byteorder-lite",
+ "moxcms",
+ "num-traits",
+ "zune-core",
+ "zune-jpeg",
+]
+
+[[package]]
 name = "indexmap"
 version = "2.14.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1358,6 +1405,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "moxcms"
+version = "0.8.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c43bc72de2af4ccf9054523f29f90a5d5358c7fa55b10cbed92de2208ba71191"
+dependencies = [
+ "num-traits",
+ "pxfm",
+]
+
+[[package]]
 name = "num-traits"
 version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1461,6 +1518,12 @@ checksum = "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9"
 dependencies = [
  "unicode-ident",
 ]
+
+[[package]]
+name = "pxfm"
+version = "0.2.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ea015e6c901a4b227b5ac92585b059d1720fe90df351638af4557da4823a5aca"
 
 [[package]]
 name = "qrcodegen"
@@ -1936,3 +1999,18 @@ name = "zmij"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
+
+[[package]]
+name = "zune-core"
+version = "0.5.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7a0c9618cb48dd637f299644aee840956c4e0a4c758e53740bed4f0a780c595a"
+
+[[package]]
+name = "zune-jpeg"
+version = "0.5.19"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e39092388c778273591853da532df6a144145767ed5e4f7ab7c909e1bd59ca15"
+dependencies = [
+ "zune-core",
+]

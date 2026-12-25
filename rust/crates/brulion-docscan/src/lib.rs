@@ -37,7 +37,8 @@ pub use raster::{
 };
 pub use scanpdf::{JpegInfo, PDF_LONG_SIDE, jpeg_info, pdf_page_size, scan_pdf};
 pub use straighten::{
-    Look, MAX_PAGE_SIDE, apply_look, evened_out, look_name, look_named, paper_light, straighten,
+    Look, MAX_PAGE_SIDE, apply_look, evened_out, ink_threshold, look_name, look_named, paper_light,
+    straighten,
 };
 
 /// A point in an image's pixels (`QPointF`): x to the right, y down.

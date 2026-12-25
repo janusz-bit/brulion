@@ -465,6 +465,7 @@ dependencies = [
  "crossbeam-channel",
  "futures-lite",
  "gtk",
+ "image",
  "jiff 1.1.0",
  "libc",
  "libloading",
@@ -728,6 +729,7 @@ dependencies = [
  "brulion-qurl",
  "brulion-tr",
  "brulion-util",
+ "image",
  "jiff 1.1.0",
 ]
 
@@ -3455,6 +3457,8 @@ dependencies = [
  "num-traits",
  "png",
  "tiff",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]

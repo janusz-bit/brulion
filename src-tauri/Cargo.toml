@@ -183,6 +183,8 @@ tauri-plugin-fs = "2.7"
 
 [dev-dependencies]
 tempfile = "3"
+# The scanner's tests write the photo the window would send (brulion-app-scan reads it with this).
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
 # `tests/wry_main_queue.rs` builds the queue of the copy of wry by itself, on any Unix.
 crossbeam-channel = "0.5"
 libc = "0.2"

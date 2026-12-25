@@ -114,6 +114,8 @@ brulion-uilayout = { path = "crates/brulion-uilayout" }
 brulion-vim = { path = "crates/brulion-vim" }
 brulion-webhook = { path = "crates/brulion-webhook" }
 flate2 = "1"
+# A scanned page's JPEG read and written (brulion-app-scan): pure Rust, MIT OR Apache-2.0.
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
 # Nayuki's QR Code generator (brulion-qr): the Rust port of the C++ in 3rdparty/qrcodegen, MIT.
 qrcodegen = "1.8"
 fancy-regex = "0.21"

@@ -126,6 +126,7 @@ and `QCoreApplication::translate` 139 times.
 | `QSettings` (INI) | an own reader and writer of QSettings' INI dialect (`%`-escaped keys, `@Variant(…)`, `@ByteArray(…)`, `[General]`) | needed by the CLI (Phase 6) and the app's logic (Phase 7) |
 | BearSSL, `QCryptographicHash` | RustCrypto: `sha1`, `sha2`, `hmac`, `hkdf`, `pbkdf2`, `aes-gcm`, `aes-siv` | docs/SYNC-ENCRYPTION.md's test vectors |
 | miniz, zstd | `flate2` (miniz_oxide), `zip`, `zstd` | |
+| (the web scanner's JPEGs) | `image` (feature `jpeg` only, over `zune-jpeg`) in `brulion-app-scan` | pure Rust, MIT OR Apache-2.0; already in `src-tauri/Cargo.lock` through `arboard` |
 | qrcodegen | [`qrcodegen`](https://docs.rs/qrcodegen) (the same author's Rust port) | |
 | io's own SQLite reader | ported as it is (read-only, no C) | imports of Apple Notes, Trilium |
 | Luau | [`mlua`](https://docs.rs/mlua) with its `luau` feature | Luau's **Analysis** (type checking against `brulion.d.luau`) has no Rust binding: a small C++ shim behind `cxx` |
