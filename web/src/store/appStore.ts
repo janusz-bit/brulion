@@ -7,6 +7,10 @@ import { createNewPage as createNewPageRpc } from '@/rpc/createNewPage';
 import { createAnswerOrder, createLatestWins, type LatestTicket } from '@/utils/latestWins';
 import { findVaultAttachment } from '@/shell/assetUrls';
 import { sentIsSaved } from '@/shell/androidRetire';
+import { canvasRefusal } from '@/shell/canvasErrors';
+import { boardsFollowStore, retryRefusedBoards } from '@/shell/canvasSaves';
+import { boardNameOf } from '@/shell/draftNames';
+import { isSameBoard } from '@/views/canvasHistory';
 import {
   draftSavesOnTheirWay,
   flushActiveEdits,
@@ -18,9 +22,11 @@ import {
 } from '@/shell/draftFlush';
 import {
   allocateDrawingDraftId,
+  canvasDraftKey,
   clearAllSessionDrafts,
   draftsToAskAbout,
   findDrawingDraftFor,
+  getCanvasDraft,
   forgetNotebookSessionDrafts,
   forgetThreadPrompts,
   renameThreadPrompts,
@@ -100,6 +106,7 @@ import {
   isWasmRuntime,
   mergeAndroidReminders,
   normalizeRpcError,
+  RpcCallError,
   rpcConflictOf,
   runNativeSync,
   scheduleAndroidReminders,
@@ -1715,7 +1722,17 @@ export interface AppState {
   toggleGymExercise: (params: GymToggleExerciseParams) => Promise<GymMutationResult | null>;
   logGymWeight: (params: GymLogWeightParams) => Promise<GymMutationResult | null>;
   loadCanvas: (canvasId?: string) => Promise<void>;
-  saveCanvas: (canvas: CanvasDocument) => Promise<CanvasDocument | null>;
+  /**
+   * Writes the board. With `base` (the one it was made from) the shell merges it into what its file
+   * has by now, and answers both; without it the board there is replaced. With `vaultPath` nothing is
+   * written while another notebook is open (code `other_vault`).
+   */
+  saveCanvas: (
+    canvas: CanvasDocument,
+    options?: { base?: CanvasDocument; vaultPath?: string },
+  ) => Promise<CanvasDocument | null>;
+  /** Reads the board on the screen again: its file, or one it shows, may have changed. */
+  followCanvas: () => Promise<void>;
   setActiveBasePath: (path: string | null) => void;
   loadConflicts: () => Promise<void>;
   resolveConflict: (
@@ -2270,6 +2287,22 @@ const derivedRefreshGuard = createLatestWins();
 const androidReminderSyncGuard = createLatestWins();
 let docsVaultTransitionInFlight = false;
 const canvasLoadGuard = createLatestWins();
+/** Begun with each save of a board and each answer: a board read meanwhile may be the old one. */
+const canvasSaveGuard = createLatestWins();
+const canvasFollowGuard = createLatestWins();
+
+let canvasReading: Promise<void> = Promise.resolve();
+/** Settles when the board that is being opened (`loadCanvas`), if any, is in the store or refused. */
+export const canvasIsRead = (): Promise<void> => canvasReading;
+
+/** The board as its file has it, never as it was before a save that is over by now. */
+async function readCanvas(client: BrulionClient, canvasId: string): Promise<CanvasDocument> {
+  for (;;) {
+    const saves = canvasSaveGuard.watch();
+    const board = await client.call('canvas.read', { canvasId });
+    if (saves.isCurrent()) return board;
+  }
+}
 /**
  * Whether the day selected in the calendar is still the opened notebook's to set: a notebook that
  * loads starts on its today, unless the user picked a day meanwhile (the one on show included) or
@@ -2465,6 +2498,7 @@ function resetCoreRefreshCoordination(): void {
   disabledTabsReconcileInFlight = null;
   inFlightEditorCommands = [];
   pendingOwnEditorEvents = [];
+  isCoreBehindCanvas = false;
   editorMutationGuard.invalidate();
   derivedRefreshGuard.invalidate();
   androidReminderSyncGuard.invalidate();
@@ -2639,6 +2673,41 @@ function consumeOwnEditorVaultEvent(vaultPath: string, reason: string): boolean 
     return true;
   }
   return false;
+}
+
+/**
+ * A board on the screen saves after every pause in the work on it, and the answer has all of the board
+ * already: nothing is read again for that (`vault.changed` with the reason `canvas`). The tree, the
+ * tags and the rest do not know of the last saves then: they are read once the board is left.
+ */
+let isCoreBehindCanvas = false;
+
+/** The files of the notebook at `vaultPath` changed: what is shown of them is read again. */
+function followNotebook(get: () => AppState, vaultPath: string): void {
+  // A locked shell answers nothing of the notebook: `unlockVault` reads it again.
+  if (get().lockStatus.locked) return;
+  isCoreBehindCanvas = false;
+  void get().refreshCoreData();
+  followHabits(get);
+  // (The shell tells of a notebook it opened before it answers the call that opened it: the boards
+  // here are of the one before then. Those of the new one follow the answer: `boardsFollowStore`.)
+  if (vaultPath !== get().vaultPath) return;
+  retryRefusedBoards();
+  followBoard(get);
+}
+
+/** A start that finds another notebook open than this window had: its board is no board of that one. */
+function boardOfNotebook(
+  vaultPath: string,
+): Partial<Pick<AppState, 'activeCanvas' | 'canvasRequestedId'>> {
+  if (useAppStore.getState().vaultPath === vaultPath) return {};
+  canvasLoadGuard.invalidate();
+  return { activeCanvas: null, canvasRequestedId: null };
+}
+
+/** The board on the screen is read again, as the rest of the notebook. */
+function followBoard(get: () => AppState): void {
+  if (get().activeDestination === 'canvas') void get().followCanvas();
 }
 
 /** The editors a navigation of the main view takes off the screen; the split pane stays. */
@@ -3496,6 +3565,20 @@ function shownLockStatus(state: AppState, asked: number, answer: LockStatus): Pa
   };
 }
 
+function sayCanvasNotOpened(get: () => AppState, canvasId: string, err: unknown): void {
+  const { language, pushToast } = get();
+  // (Behind the lock the unlock reads the notebook again.)
+  if (normalizeRpcError(err).code === 'locked') return;
+  pushToast({
+    id: `canvas-not-opened-${canvasId}`,
+    message: translate(language, 'canvasOpenFailedToast', {
+      name: boardNameOf(canvasId),
+      reason: canvasRefusal(language, err),
+    }),
+    tone: 'danger',
+  });
+}
+
 /** What a note's window hears while its notebook is not open: all else is about the open one. */
 const HEARD_WHILE_AWAY: ReadonlySet<ShellEvent['type']> = new Set(['lock.changed', 'theme.changed']);
 
@@ -3573,6 +3656,7 @@ async function readAppLock(get: () => AppState, set: StoreSetter): Promise<void>
   // The page shows the notebook as it was when the app was locked.
   readNotebookAgain(get, 'the unlock');
   followHabits(get);
+  followBoard(get);
   void followConflicts(get);
 }
 
@@ -3713,7 +3797,7 @@ function createVaultScopedResetState(nextVaultPath: string) {
   // The shell forgets every key when another notebook opens or this one closes, not when the same
   // one is opened again (`same_vault_refresh`). What held a secret goes with the keys, and an
   // answer about the lock asked for before is about the notebook that is left.
-  const { vaultPath, lockStatus, toasts } = useAppStore.getState();
+  const { vaultPath, lockStatus, toasts, activeCanvas } = useAppStore.getState();
   const keysGone = nextVaultPath !== vaultPath;
   if (keysGone) {
     forgetSecretSessionDrafts();
@@ -3721,6 +3805,7 @@ function createVaultScopedResetState(nextVaultPath: string) {
     Object.assign(lockOrder, { status: asked, keys: asked, unlocked: asked, opened: asked });
   }
   conflictsGuard.invalidate();
+  canvasLoadGuard.invalidate();
   return {
     ...CLOSED_DRAWING_BOARD,
     lockStatus: keysGone
@@ -3807,7 +3892,8 @@ function createVaultScopedResetState(nextVaultPath: string) {
     macroDialog: null as AppState['macroDialog'],
     gymSummary: null as GymSummaryResult | null,
     gymUnit: 'kg' as GymUnit,
-    activeCanvas: null as CanvasDocument | null,
+    // (The same notebook opened again keeps its board: it is read again, `followBoard`.)
+    activeCanvas: keysGone ? null : activeCanvas,
     canvasRequestedId: null as string | null,
     activeBasePath: null as string | null,
     conflicts: [] as ConflictEntry[],
@@ -3901,10 +3987,8 @@ async function hydrateBootstrapData(args: {
     if (current()) apply(value);
   };
 
-  // This read of `canvas-main` supersedes board reads and saves still on their way from before
-  // this start; a board read or save started after it wins over it.
-  const canvasTicket = canvasLoadGuard.begin();
-  set({ canvasRequestedId: null });
+  // A board that was open before this start is read again.
+  followBoard(get);
   const tasksTicket = tasksLoadGuard.watch();
   const attachmentsTicket = attachmentsLoadGuard.watch();
   const calendarTicket = calendarLoadGuard.watch();
@@ -4037,8 +4121,10 @@ async function hydrateBootstrapData(args: {
     settle(client.call('conflicts.list', {}), (res) => {
       if (conflictsTicket.isCurrent()) set({ conflicts: res.conflicts });
     }),
-    settle(client.call('canvas.read', { canvasId: 'canvas-main' }), (res) => {
-      if (canvasTicket.isCurrent()) set({ activeCanvas: res });
+    settle(readCanvas(client, 'canvas-main'), (res) => {
+      // (A board may be open by now, or be asked for: by the restored tab, or by `CanvasView`.)
+      const { activeCanvas, canvasRequestedId } = get();
+      if (!activeCanvas && canvasRequestedId === null) set({ activeCanvas: res });
     }),
     settle(client.call('backups.list', {}), (res) => set({ backupsInfo: res })),
     settle(client.call('io.formats', {}), (res) => set({ ioFormats: res })),
@@ -4063,13 +4149,9 @@ async function reloadVaultSecondaryData(
   ) => void,
   dayTicket: LatestTicket,
 ): Promise<void> {
-  // Reading `canvas-main` of the notebook just opened supersedes any board read or save still on
-  // its way from the previous notebook; a board read or save started after this one wins.
-  const canvasTicket = canvasLoadGuard.begin();
   const lockAsked = askLock();
   const conflictsTicket = conflictsGuard.begin();
   const agentsTicket = agentsListOrder.begin();
-  set({ canvasRequestedId: null });
   const [
     cmdList,
     habitsRes,
@@ -4095,7 +4177,7 @@ async function reloadVaultSecondaryData(
     client.call('backups.list', {}).catch(() => null),
     client.call('attachments.list', { kind: 'all' }).catch(() => null),
     client.call('lock.status', {}).catch(() => null),
-    client.call('canvas.read', { canvasId: 'canvas-main' }).catch(() => null),
+    readCanvas(client, 'canvas-main').catch(() => null),
     client.call('periodic.list', {}).catch(() => null),
     client.call('templates.list', {}).catch(() => null),
   ]);
@@ -4144,7 +4226,10 @@ async function reloadVaultSecondaryData(
       : {}),
     attachmentsHydrated: true,
     lockStatus: answeredLock(state, lockAsked, lockRes),
-    ...(canvasRes && canvasTicket.isCurrent() ? { activeCanvas: canvasRes } : {}),
+    // (`CanvasView` may have opened a board of this notebook by now, or be reading one.)
+    ...(canvasRes && !state.activeCanvas && state.canvasRequestedId === null
+      ? { activeCanvas: canvasRes }
+      : {}),
     ...(periodicRes ? { periodicNotes: periodicRes } : {}),
     ...(templatesRes ? { templates: templatesRes.templates } : {}),
     ...(dayTicket.isCurrent()
@@ -4165,11 +4250,13 @@ async function reloadVaultSecondaryData(
 /**
  * `AppShell` loads the macros and the extensions' interface items when the notebook's folder
  * changes. The same folder opened again empties both lists and changes nothing it looks at.
+ * The board stays open there, and may have been written meanwhile.
  */
 function reloadListsOfReopenedVault(prevVaultPath: string, get: () => AppState): void {
   if (get().vaultPath !== prevVaultPath) return;
   void get().loadUserMacros();
   void get().loadExtensionContributions();
+  followBoard(get);
 }
 
 async function refreshLocalizedData(
@@ -4841,11 +4928,17 @@ export const useAppStore = create<AppState>((set, get) => ({
               if (consumeOwnEditorVaultEvent(event.vaultPath, event.reason)) {
                 break;
               }
-              // A locked shell answers nothing of the notebook: `unlockVault` reads it again.
-              if (!get().lockStatus.locked) {
-                void get().refreshCoreData();
-                followHabits(get);
+              // (Only the board view of this window asks for that reason: `saveCanvas`.)
+              const { activeDestination, vaultPath } = get();
+              if (
+                event.reason === 'canvas' &&
+                event.vaultPath === vaultPath &&
+                activeDestination === 'canvas'
+              ) {
+                isCoreBehindCanvas = true;
+                break;
               }
+              followNotebook(get, event.vaultPath);
             }
             break;
           }
@@ -5150,6 +5243,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         reduceMotion: boot.reduceMotion,
         themeCssVars: boot.themeCssVars,
         vaultPath: boot.vaultPath,
+        ...boardOfNotebook(boot.vaultPath),
         vaultName: boot.vaultName,
         recentVaults: boot.recentVaults,
         isDocsVault: Boolean(boot.isDocsVault),
@@ -5870,7 +5964,11 @@ export const useAppStore = create<AppState>((set, get) => ({
       if (target.canvasId) {
         tabTitle = target.canvasId.split('/').pop() || target.canvasId;
       }
-      void get().loadCanvas(target.canvasId ?? 'canvas-main');
+      // (The board that was open last is there again, not an empty one in its place.)
+      const canvasId = target.canvasId ?? get().activeCanvas?.id ?? 'canvas-main';
+      get()
+        .loadCanvas(canvasId)
+        .catch((err: unknown) => sayCanvasNotOpened(get, canvasId, err));
     } else if (target.destination === 'attachments') {
       if (target.filePath) {
         set((s) => ({
@@ -9270,36 +9368,95 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   loadCanvas: async (canvasId = 'canvas-main') => {
-    const { client } = get();
+    const { client, vaultPath } = get();
     if (!client) return;
     const ticket = canvasLoadGuard.begin();
+    const follows = canvasFollowGuard.watch();
     // An explicit board is on its way: `CanvasView`'s first-listed-board fallback waits for it.
     // A read of the synthetic `canvas-main` asks for no board in particular and lets it run.
     set({ canvasRequestedId: canvasId === 'canvas-main' ? null : canvasId });
+    let isOver = () => {};
+    canvasReading = new Promise((resolve) => {
+      isOver = resolve;
+    });
     try {
-      const doc = await client.call('canvas.read', { canvasId });
+      const doc = await readCanvas(client, canvasId);
       if (ticket.isCurrent()) {
         set({ activeCanvas: doc, canvasRequestedId: null });
+        // A change was told meanwhile that this answer may not know of.
+        if (!follows.isCurrent()) void get().followCanvas();
       }
     } catch (err) {
+      const draft = getCanvasDraft(canvasDraftKey(vaultPath, canvasId));
       if (ticket.isCurrent()) set({ canvasRequestedId: null });
-      throw err;
+      if (!draft) throw err;
+      // What could not be saved into the file is there all the same (`CanvasView` shows the draft).
+      if (ticket.isCurrent()) set({ activeCanvas: { ...draft.base, id: canvasId } });
+    } finally {
+      isOver();
     }
   },
 
-  saveCanvas: async (canvas) => {
-    const { client } = get();
+  saveCanvas: async (canvas, { base, vaultPath } = {}) => {
+    const { client, language, vaultPath: notebook } = get();
     if (!client) return null;
-    // A save is the newest word on the board: a `canvas.read` that started before it must not
-    // put the pre-save board back, and a board read or save started after it wins over it.
-    const ticket = canvasLoadGuard.begin();
-    // The save supersedes any board read still on its way, so nothing is pending any more.
-    set({ canvasRequestedId: null });
-    const saved = await client.call('canvas.save', { canvas });
-    if (ticket.isCurrent()) {
-      set({ activeCanvas: saved });
+    if (vaultPath !== undefined && vaultPath !== notebook) {
+      throw new RpcCallError(translate(language, 'canvasReasonNotebook'), 'other_vault');
+    }
+    const isShown = () => {
+      const { activeCanvas, vaultPath: openNotebook } = get();
+      const keyOf = (id: string) => canvasDraftKey(notebook, id);
+      return (
+        openNotebook === notebook &&
+        activeCanvas !== null &&
+        keyOf(activeCanvas.id) === keyOf(canvas.id)
+      );
+    };
+    const fromView = get().activeDestination === 'canvas' && isShown();
+    const follows = canvasFollowGuard.watch();
+    canvasSaveGuard.begin();
+    const { canvas: saved } = await client.call('canvas.save', {
+      canvas,
+      vaultPath: notebook,
+      ...(base ? { base } : {}),
+      ...(fromView ? { fromView } : {}),
+    });
+    canvasSaveGuard.begin();
+    // (Another board, or notebook, may be open by now, or this one by its other name.)
+    if (isShown()) {
+      set((state) => ({ activeCanvas: { ...saved, id: state.activeCanvas?.id ?? saved.id } }));
+      // The board was read again meanwhile, after a change that this answer may not know of.
+      if (!follows.isCurrent()) void get().followCanvas();
+    } else if (fromView && get().vaultPath === notebook) {
+      // Another board took its place, and may show it in a portal.
+      followNotebook(get, notebook);
     }
     return saved;
+  },
+
+  followCanvas: async () => {
+    const { client, activeCanvas, vaultPath } = get();
+    // (Also where no board is open: `loadCanvas` may be reading one.)
+    const ticket = canvasFollowGuard.begin();
+    if (!client || !activeCanvas) return;
+    const shown = canvasLoadGuard.watch();
+    let board: CanvasDocument;
+    try {
+      board = await readCanvas(client, activeCanvas.id);
+    } catch (err) {
+      // It stays as it was read last. A save that meets the damaged file says so.
+      void diagLogEvent(
+        'app',
+        'warning',
+        `the open canvas could not be read again: ${normalizeRpcError(err).message}`,
+      );
+      return;
+    }
+    if (!shown.isCurrent() || !ticket.isCurrent() || get().vaultPath !== vaultPath) return;
+    // (Another board, asked for before this one was read again, may have taken its place.)
+    set(({ activeCanvas: open }) =>
+      open?.id === activeCanvas.id && !isSameBoard(open, board) ? { activeCanvas: board } : {},
+    );
   },
 
   setActiveBasePath: (path) => set({ activeBasePath: path }),
@@ -11832,4 +11989,12 @@ useAppStore.subscribe((state, prev) => {
     unreadAppLockToast = '';
     state.dismissToast(told);
   }
+});
+
+useAppStore.subscribe(boardsFollowStore);
+useAppStore.subscribe((now, before) => {
+  if (!isCoreBehindCanvas || now.activeDestination === 'canvas') return;
+  if (before.activeDestination !== 'canvas' || now.lockStatus.locked) return;
+  isCoreBehindCanvas = false;
+  void now.refreshCoreData();
 });

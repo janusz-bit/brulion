@@ -1,4 +1,4 @@
-import type { DrawingElementDto } from '@/rpc';
+import type { CanvasDocument, DrawingElementDto } from '@/rpc';
 import type { InkBackdrop, InkPaper } from '@/views/m10a/ink/InkControls';
 import type { ComposerPicture } from '@/views/remotePictures';
 
@@ -104,6 +104,15 @@ export interface DrawingDraft {
   /** The version of that file the work was made from (`null` until it was read or saved): the one
    * version a save may replace. */
   diskHash: string | null;
+}
+
+/** What was changed on a board since its last save (`canvasSaves.ts`). */
+export interface CanvasDraft {
+  vaultPath: string;
+  /** The board as the user has it. */
+  canvas: CanvasDocument;
+  /** The board it was made from: as it was read, or as it was last sent. */
+  base: CanvasDocument;
 }
 
 const PDF_ANCHOR_TOLERANCE = 0.03;
@@ -248,6 +257,8 @@ const pdfCiteDrafts = new Drafts<{ text: string }>();
 const pdfAttachmentDrafts = new Drafts<PdfAttachmentAnnotationDraft>();
 /** Every drawing board's unsaved work, by draft id. */
 const drawingDrafts = new Drafts<DrawingDraft>();
+/** The boards whose last changes are in no file yet, by `canvasDraftKey`. */
+const canvasDrafts = new Drafts<CanvasDraft>();
 let drawingDraftSeq = 0;
 
 function scopedKey(vaultPath: string | null | undefined, targetId: string): string {
@@ -932,6 +943,29 @@ export function renameDrawingDraftTarget(
   }
 }
 
+// ---- Boards (`CanvasView`) ----------------------------------------------------------------------
+
+/** One board has one draft, whether it was opened with its path or without the `.canvas`. */
+export function canvasDraftKey(vaultPath: string | null | undefined, canvasId: string): string {
+  return scopedKey(vaultPath, canvasId.trim().replace(/\.canvas$/i, ''));
+}
+
+export function getCanvasDraft(key: string): CanvasDraft | null {
+  return canvasDrafts.get(key) ?? null;
+}
+
+export function listCanvasDrafts(): CanvasDraft[] {
+  return [...canvasDrafts.values()];
+}
+
+export function putCanvasDraft(draft: CanvasDraft): void {
+  canvasDrafts.set(canvasDraftKey(draft.vaultPath, draft.canvas.id), draft);
+}
+
+export function deleteCanvasDraft(key: string): void {
+  canvasDrafts.delete(key);
+}
+
 // ---- Locks and notebooks ------------------------------------------------------------------------
 
 /** A note in its notebook. */
@@ -1033,6 +1067,7 @@ export function forgetNotebookSessionDrafts(vaultPath: string): void {
     pdfNoteCardDrafts,
     pdfCiteDrafts,
     pdfAttachmentDrafts,
+    canvasDrafts,
   ]) {
     for (const key of map.keys()) {
       if (splitScopedKey(key).vaultPath === vaultPath) map.delete(key);
@@ -1061,6 +1096,7 @@ export function clearAllSessionDrafts(): void {
   pdfCiteDrafts.clear();
   pdfAttachmentDrafts.clear();
   drawingDrafts.clear();
+  canvasDrafts.clear();
   promptDrafts.clear();
   promptsOnTheirWay.clear();
   outgoingLines.clear();
@@ -1078,6 +1114,7 @@ export interface UnsavedDraft {
     | 'comment'
     | 'table'
     | 'pdfNote'
+    | 'canvas'
     | 'prompt'
     | 'newPrompt'
     | 'terminalCommand'
@@ -1090,7 +1127,7 @@ export interface UnsavedDraft {
   threadId?: string;
   /** Of the start of a new thread: the project it is for ('': none chosen). */
   project?: string;
-  /** The drawing's own file (`null`: it has none yet), or the PDF the note is on. */
+  /** The drawing's own file (`null`: it has none yet), the PDF the note is on, or the board. */
   file: string | null;
   /** The note it is for. */
   pageId: string | null;
@@ -1145,6 +1182,9 @@ export function unsavedDrafts(): UnsavedDraft[] {
   }
   for (const [key, draft] of tableDrafts) {
     add('table', key, draft, { secret: draft.secret, hidden: Boolean(draft.hidden) });
+  }
+  for (const [key, draft] of canvasDrafts) {
+    add('canvas', key, draft, { file: draft.canvas.id, pageId: null });
   }
   // A PDF's card, its cited passage and its form are one note to the user.
   const pdfs = new Map<string, object[]>();
