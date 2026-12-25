@@ -990,7 +990,8 @@ frontmatter's `tags:`.
   fence when the blocks after the item would become its code: while the note stays open the line
   is not part of the item's text, and it goes when an edit leaves nothing that needs it. In the
   file it is a closing fence like any other, also to Brulion when it opens the note again. Outside
-  lists the editor writes none.
+  lists the editor writes one for a block left with nothing but an opening line, for Enter after
+  an opening line, and for pasted code that has none.
 * **Tables** (GFM): a line with `|` and a delimiter row of as many cells (`|---|:-:|`), then the
   rows up to a blank line or a line without `|`. Every row is as wide as the header: a short one
   reads as if its missing cells were empty, a longer one is cut. So that a few short `|` lines

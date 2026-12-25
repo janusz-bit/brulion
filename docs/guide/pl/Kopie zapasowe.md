@@ -21,7 +21,7 @@ Domyślnie w prywatnym folderze aplikacji na tym urządzeniu, osobno dla każdeg
 
 Jeśli dwa notatniki o tej samej nazwie mają kopie w jednym folderze, kopie drugiego są na liście oznaczone „nie z tego notatnika”: Brulion ich nie usuwa sam, a przywrócenie albo usunięcie takiej kopii wymaga osobnego potwierdzenia. Tak samo wyglądają kopie notatnika sprzed przeniesienia go do innego folderu.
 
-Gdy folderu nie ma (odpięty dysk), Brulion pokazuje to w ustawieniach i w rejestrze zdarzeń, a starszych kopii nie rusza. Kopia powstanie przy następnym sprawdzeniu po podłączeniu dysku.
+Gdy folderu nie ma (odpięty dysk), Brulion pokazuje to w ustawieniach i w dzienniku zdarzeń, a starszych kopii nie rusza. Kopia powstanie przy następnym sprawdzeniu po podłączeniu dysku.
 
 ### Android
 W prywatnym folderze aplikacji kopie zobaczysz tylko w Brulionie; przycisk **Udostępnij** przy kopii pozwala wysłać ją dalej. Usunięcie aplikacji usuwa ten folder razem z kopiami. Inny folder wymaga uprawnienia „Dostęp do wszystkich plików”. Dyski w chmurze nie są obsługiwane — Brulion powie to przy wyborze.

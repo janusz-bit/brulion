@@ -4,7 +4,7 @@ brulion: document
 ---
 # Import und Export
 
-Die Ansicht **Import und Export** öffnest du über das Menü **Mehr** → **Notizbuch** oder über die Befehlspalette. Den Import gibt es außerdem auf der Startseite eines leeren Notizbuchs („Notizen importieren“).
+Import und Export stehen unter **Einstellungen → Import & Export**. Den Import gibt es außerdem auf dem Startbildschirm, auf dem du ein Notizbuch wählst („Notizen importieren“).
 
 ## Import
 Unterstützte Quellen: Obsidian, Logseq, Notion, Evernote, Google Keep, OneNote, Apple Notes, Microsoft To Do, Todoist, Joplin, Simplenote, Roam, Trilium, Bear, Airtable, Markdown-, TXT- und HTML-Dateien, Tabellenkalkulationen (CSV) und iCalendar-Kalender. Du kannst Dateien, ein ZIP-Archiv oder einen ganzen Ordner wählen.
@@ -81,7 +81,7 @@ Ordner bleiben Ordner (mehrere Accounts — je ein Ordner), die erste Zeile eine
 Die Erweiterung **Brulion Web Clipper** für Chrome, Chromium, Brave, Edge und Firefox speichert, was du liest: den **Artikel** einer Seite (ihren Text ohne Menüs und Werbung), die **Auswahl**, die **ganze Seite**, einen **Screenshot** des sichtbaren Teils oder nur den **Link** — als Markdown, mit den Bildern in den Anhängen des Notizbuchs und den mathematischen Formeln von Artikeln (KaTeX, MathJax, Wikipedia, MathML) als `$…$` und `$$…$$`.
 
 1. Installiere die Erweiterung aus ihrem Paket unter den Dateien einer Version auf GitHub (`brulion-clipper-…-chrome.zip`, entpackt: in Chromium-Browsern *Erweiterungen → Entwicklermodus → Entpackte Erweiterung laden*; `brulion-clipper-…-firefox.xpi`, noch nicht von Mozilla signiert: in Firefox *about:debugging → Temporäres Add-on laden*).
-2. Verbinde sie einmal mit Brulion: **Einstellungen → App → Browser-Erweiterung (Web Clipper) → Browser verbinden** (die Zeile jedes Browsers zeigt, ob er verbunden ist) oder im Terminal mit `brulion-cli clip install` (`brulion-cli clip status` prüft es; unter NixOS erledigt das das Modul).
+2. Verbinde sie einmal mit Brulion: **Einstellungen → Anwendung → Browser-Erweiterung (Web Clipper) → Browser verbinden** (die Zeile jedes Browsers zeigt, ob er verbunden ist) oder im Terminal mit `brulion-cli clip install` (`brulion-cli clip status` prüft es; unter NixOS erledigt das das Modul).
 3. Klick auf einer Seite auf den Knopf der Erweiterung (**Alt+Shift+B**): Wähle, was gespeichert wird, den Titel, **wohin** — eine neue Seite in einem Ordner (standardmäßig `Clippings`; wahlweise auch mit einem Link im heutigen Journal), das heutige [[Journal, Kalender und Vorlagen|Journal]] oder das Ende des Abschnitts einer Überschrift auf einer Seite („## Zu lesen“) —, die Vorlage, Tags und **Clip**. **Open in Brulion** zeigt das Ergebnis.
 
 Ein Rechtsklick auf eine Seite, eine Auswahl, einen Link oder ein Bild speichert das Angeklickte mit den Voreinstellungen aus den Optionen, und **Alt+Shift+K** speichert die Auswahl oder den Artikel sofort. Vorlagen: die eigene von Brulion (Frontmatter mit Quelle, Autor, Datumsangaben und Tags), im Stil des Web Clippers von Obsidian und von Joplin, ein kurzes „Link und Auswahl“ für das Journal, eine Seite aus deinem Vorlagenordner oder ein eigener Text in den Optionen der Erweiterung — mit den Variablen der [[Journal, Kalender und Vorlagen|Vorlagen]] und `{{url}}`, `{{site}}`, `{{author}}`, `{{published}}`, `{{content}}`, `{{selection}}`, `{{tags}}`.

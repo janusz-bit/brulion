@@ -4,7 +4,7 @@ brulion: document
 ---
 # Import and export
 
-You open the **Import and export** view from the **More** menu → **Notebook** or from the command palette. Import is also on the start page of an empty notebook (“Import notes”).
+Import and export are in **Settings → Import / export**. Import is also on the start screen, where you choose a notebook (“Import notes”).
 
 ## Import
 Supported sources: Obsidian, Logseq, Notion, Evernote, Google Keep, OneNote, Apple Notes, Microsoft To Do, Todoist, Joplin, Simplenote, Roam, Trilium, Bear, Airtable, Markdown, TXT and HTML files, spreadsheets (CSV) and iCalendar calendars. You can pick files, a ZIP archive or a whole folder.
