@@ -588,7 +588,10 @@ test('a tap that selects a shape on a phone presses no button of the bar that co
   const canvas = page.getByTestId('drawing-svg-canvas');
   await expect(canvas).toBeVisible();
   const shapes = canvas.locator('[data-element-id]');
+  // Chromium takes touches that follow one another at once for a double tap, and drops a click.
+  const rest = () => page.waitForTimeout(400);
   const choose = async (tool) => {
+    await rest();
     await page.getByTestId(`drawing-tool-${tool}`).tap();
     await expect(page.getByTestId(`drawing-tool-${tool}`)).toHaveAttribute('aria-pressed', 'true');
   };
@@ -598,6 +601,7 @@ test('a tap that selects a shape on a phone presses no button of the bar that co
   // One tap at each part of a shape that is nearly as large as what is free of the canvas.
   for (const [across, down] of [[0.15, 0.2], [0.35, 0.2], [0.5, 0.5], [0.65, 0.8], [0.85, 0.2], [0.85, 0.8]]) {
     await choose('rect');
+    await rest();
     const from = await canvas.boundingBox();
     const tools = await page.getByTestId('drawing-tool-dock').boundingBox();
     const shape = { x: from.x + 40, y: tools.y + tools.height + 60, width: 220, height: 130 };
@@ -612,7 +616,7 @@ test('a tap that selects a shape on a phone presses no button of the bar that co
     const moved = (await canvas.boundingBox()).y - from.y;
     await page.touchscreen.tap(x + width * across, y + moved + height * down);
     await expect(page.getByTestId('drawing-selection-bar')).toBeVisible();
-    await page.waitForTimeout(400);
+    await rest();
     await expect(shapes, `a tap at ${across}, ${down}`).toHaveCount(1);
     // Its own buttons work.
     await page.getByTestId('drawing-delete-selection-btn').tap();
