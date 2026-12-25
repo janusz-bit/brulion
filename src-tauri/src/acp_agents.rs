@@ -2633,36 +2633,61 @@ fn open_remote_link<R: Runtime>(
 }
 
 /// The messages whose turns were stopped before the computer had them, now that `link` is over: those
-/// that did not leave go back, for `reason`.
-fn settle_stopped<R: Runtime>(ctx: &mut SessionThreadCtx<R>, link: &RemoteLink, reason: &str) {
+/// that did not leave go back, for `reason`. Answers what is left for the thread to say
+/// ([`tell_untold`]).
+fn settle_stopped<R: Runtime>(
+    ctx: &mut SessionThreadCtx<R>,
+    link: &RemoteLink,
+    reason: &str,
+) -> Vec<Offer> {
+    let mut untold = Vec::new();
     for stopped in std::mem::take(&mut ctx.stopped_unsent) {
         if link.has_taken(stopped.line) {
             continue;
         }
-        if link.is_line_doubtful(stopped.line) {
-            let doubt = Offer {
-                session_id: ctx.session_id.clone(),
-                message_id: stopped.message_id,
-                reason: LinkFailure::Doubtful.text(link.target()),
-            };
-            crate::remote_threads::tell_why_unsent(&ctx.app, &doubt);
+        let reason = if link.may_have_line(stopped.line) {
+            LinkFailure::Doubtful.text(link.target())
+        } else if ctx.give_back(stopped.ticket, &stopped.message_id, reason) {
+            continue;
         } else {
-            ctx.give_back(stopped.ticket, &stopped.message_id, reason);
-        }
+            reason.to_owned()
+        };
+        untold.push(Offer {
+            session_id: ctx.session_id.clone(),
+            message_id: stopped.message_id,
+            reason,
+        });
     }
+    untold
 }
 
 /// The prompts that wait in the queue join the conversation, and are offered back to their windows.
-fn give_back_waiting<R: Runtime>(ctx: &mut SessionThreadCtx<R>, reason: &str) {
+/// Answers as [`settle_stopped`].
+fn give_back_waiting<R: Runtime>(ctx: &mut SessionThreadCtx<R>, reason: &str) -> Vec<Offer> {
     let waiting = {
         let mut guard = ctx.snapshot.lock().unwrap_or_else(|e| e.into_inner());
         guard.end_unfinished_answer();
         guard.keep_waiting_prompts();
         std::mem::take(&mut guard.kept_prompts)
     };
-    for (id, prompt) in waiting {
+    let mut untold = Vec::new();
+    for (message_id, prompt) in waiting {
         let ticket = ctx.take_queued_ticket(&prompt);
-        ctx.give_back(ticket, &id, reason);
+        if !ctx.give_back(ticket, &message_id, reason) {
+            untold.push(Offer {
+                session_id: ctx.session_id.clone(),
+                message_id,
+                reason: reason.to_owned(),
+            });
+        }
+    }
+    untold
+}
+
+/// No window waits for these messages: they stay in the thread, which says why they were not sent.
+fn tell_untold<R: Runtime>(ctx: &SessionThreadCtx<R>, untold: &[Offer]) {
+    for offer in untold {
+        crate::remote_threads::tell_why_unsent(&ctx.app, offer);
     }
 }
 
@@ -2676,6 +2701,8 @@ fn end_session<R: Runtime>(
 ) {
     // What did not leave this device does not hear that it may have arrived.
     let mut for_waiting = reason.clone();
+    let mut untold = Vec::new();
+    let is_remote = tracker.link.is_some();
     if let Some(link) = tracker.link.clone() {
         if link.is_doubtful() && ctx.unsent_prompt.take().is_some() {
             // (Sent again it might be done twice: the thread keeps it, and says so.)
@@ -2690,7 +2717,7 @@ fn end_session<R: Runtime>(
         }
         // (What waits in it goes nowhere any more.)
         link.stop();
-        settle_stopped(ctx, &link, &for_waiting);
+        untold = settle_stopped(ctx, &link, &for_waiting);
     }
     if let Some(unsent) = ctx
         .unsent_prompt
@@ -2699,7 +2726,10 @@ fn end_session<R: Runtime>(
         // (No turn of the client's tells of it below.)
         ctx.give_back(unsent.ticket, &unsent.message_id, &for_waiting);
     }
-    give_back_waiting(ctx, &for_waiting);
+    let waiting = give_back_waiting(ctx, &for_waiting);
+    if is_remote {
+        untold.extend(waiting);
+    }
     client.closed(&reason);
     handle_client_events(ctx, client, tracker);
     let mut guard = ctx.snapshot.lock().unwrap_or_else(|e| e.into_inner());
@@ -2710,6 +2740,7 @@ fn end_session<R: Runtime>(
     drop(guard);
     // (The session is forgotten by its thread, before its follower would look again.)
     crate::remote_threads::keep_ended_acp_session(&ctx.app, &ctx.session_id);
+    tell_untold(ctx, &untold);
     if let Some(reply) = ctx.startup_tx.take() {
         let _ = reply.send(Err(reason));
     }
@@ -2743,7 +2774,8 @@ fn reconnect_with_prompt<R: Runtime>(
         }
     };
     if let Some(old) = tracker.link.clone() {
-        settle_stopped(ctx, &old, &LinkFailure::Stopped.text(old.target()));
+        let untold = settle_stopped(ctx, &old, &LinkFailure::Stopped.text(old.target()));
+        tell_untold(ctx, &untold);
     }
     ctx.resume_acp_session_id = Some(acp_session_id);
     ctx.first_prompt_context =
@@ -3412,8 +3444,9 @@ fn run_session_thread<R: Runtime>(mut ctx: SessionThreadCtx<R>) {
                         unsent.line = link.prompt_line().unwrap_or(i64::MAX);
                         ctx.stopped_unsent.push(unsent);
                     }
-                    settle_stopped(&mut ctx, &link, &reason);
-                    give_back_waiting(&mut ctx, &reason);
+                    let mut untold = settle_stopped(&mut ctx, &link, &reason);
+                    untold.extend(give_back_waiting(&mut ctx, &reason));
+                    tell_untold(&ctx, &untold);
                 } else {
                     thread::sleep(Duration::from_millis(40));
                 }
@@ -4255,6 +4288,7 @@ impl AcpAgentsRuntime {
         for session_id in session_ids {
             crate::remote_threads::keep_ended_acp_session(app, &session_id);
         }
+        crate::remote_threads::write_owed_on_exit(app);
     }
 
     /// Applies a session config option (model, mode, effort, boolean flag) and returns the latest
@@ -4779,11 +4813,8 @@ impl AcpAgentsRuntime {
     }
 
     fn active_session_summary(&self) -> Option<AcpActiveSessionSummaryDto> {
-        let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
-        sessions.retain(|_, handle| {
-            let guard = handle.snapshot.lock().unwrap_or_else(|e| e.into_inner());
-            guard.status != "stopped" && guard.status != "error"
-        });
+        // (One whose turn failed is still there, with what waits for it: its own thread ends it.)
+        let sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
         for handle in sessions.values() {
             let guard = handle.snapshot.lock().unwrap_or_else(|e| e.into_inner());
             if guard.status != "stopped" && guard.status != "error" {
@@ -6361,6 +6392,8 @@ pub async fn acp_session_resume_queue<R: Runtime>(
     tauri::async_runtime::spawn_blocking(move || {
         let runtime = app_for_work.state::<AcpAgentsRuntime>();
         let ok = runtime.session_resume_queue_sync(&session_id)?;
+        // (After a turn that failed nobody follows the session any more.)
+        crate::remote_threads::ensure_acp_thread_mirror(&app_for_work, &session_id);
         let snapshot = runtime.session_poll_by_id(&session_id);
         let (queued_prompts, queue_held, status) = snapshot
             .map(|s| (s.queued_prompts, s.queue_held, s.status))
@@ -9711,7 +9744,7 @@ mod tests {
         assert_eq!(act_dto.plan.len(), 1);
         assert_eq!(act_dto.plan[0].content, "Update handler");
 
-        // Error sessions must NOT be counted in active_session_summary and must be pruned.
+        // Error sessions must NOT be counted in active_session_summary, and stay: their agents still run.
         let runtime = AcpAgentsRuntime::with_paths(None, None, None);
         let (tx, _rx) = mpsc::channel();
         let err_snap = Arc::new(Mutex::new(AcpSessionSnapshot {
@@ -9747,7 +9780,7 @@ mod tests {
             }),
         );
         assert!(runtime.active_session_summary().is_none());
-        assert!(runtime.sessions.lock().unwrap().is_empty());
+        assert!(runtime.sessions.lock().unwrap().contains_key("acp_err"));
     }
 
     #[test]

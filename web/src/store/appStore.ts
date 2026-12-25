@@ -19,6 +19,7 @@ import {
   settleWithin,
   unsavedTexts,
 } from '@/shell/draftFlush';
+import { isThreadGone } from '@/shell/useTypedDrafts';
 import {
   allocateDrawingDraftId,
   canvasDraftKey,
@@ -564,12 +565,14 @@ function giveBackToThread(
   text: string,
   delivery: Promise<AcpDeliveryDto>,
 ): void {
-  void delivery.then(({ givenBack, reason, order }) => {
-    const { vaultPath, agentThreads, pushToast } = get();
-    if (reason) pushToast({ id: `agents-not-sent-${threadId}`, message: reason, tone: 'danger' });
-    if (!givenBack) return;
-    const thread = agentThreads.find((th) => th.id === threadId);
-    if (vaultPath === notebook && !thread) return; // (Deleted meanwhile, and its messages with it.)
+  void delivery.then(async ({ givenBack, reason, order }) => {
+    if (reason) {
+      const id = `agents-not-sent-${threadId}`;
+      get().pushToast({ id, message: reason, tone: 'danger' });
+    }
+    // (Of a thread deleted meanwhile the messages went with it.)
+    if (!givenBack || (await isThreadGone(notebook, threadId))) return;
+    const thread = get().agentThreads.find((th) => th.id === threadId);
     giveBackPrompt({ of: 'thread', vaultPath: notebook, threadId }, thread?.title ?? '', {
       order,
       text,

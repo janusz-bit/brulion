@@ -743,6 +743,53 @@ impl HostHarness {
 
 // ---- Tests --------------------------------------------------------------------------------------
 
+/// The agent ended: a message of the user written into its stream is refused, so that the device
+/// sends it through a new one. What the stream had before is confirmed still, and so is the rest.
+#[test]
+fn a_prompt_for_an_agent_that_ended_is_refused() {
+    let mut h = HostHarness::new(AcpHostOptions {
+        agents: vec![parse_host_agent("claude").expect("preset claude")],
+        ..AcpHostOptions::default()
+    });
+    h.start();
+    let (token, _) = h.pair_device("Telefon");
+    let stream = h.open_stream(&token, "claude", &[]);
+    let prompt = |id: i64, method: &str| {
+        let mut message = Object::new();
+        message.insert("jsonrpc", "2.0");
+        message.insert("id", id);
+        message.insert("method", method);
+        message
+    };
+    let first = prompt(1, "session/prompt");
+    let sent = h.send_to_stream(&token, &stream, 0, vec![first.clone()]);
+    assert_eq!(
+        (sent.status, sent.json().value("received").to_int()),
+        (200, 1)
+    );
+
+    h.host.on_agent_exited(&stream, 1, false);
+    h.drain_actions();
+    // (Its confirmation was lost: sent again, alone and with a new one behind it.)
+    let again = h.send_to_stream(&token, &stream, 0, vec![first.clone()]);
+    assert_eq!(
+        (again.status, again.json().value("received").to_int()),
+        (200, 1)
+    );
+    let second = prompt(2, "session/prompt");
+    for (from, batch) in [(0, vec![first, second.clone()]), (1, vec![second])] {
+        let refused = h.send_to_stream(&token, &stream, from, batch);
+        assert_eq!(refused.status, 404);
+        let error = refused.json().value("error").to_object();
+        assert_eq!(error.value("code").to_qstring(), "no_stream");
+    }
+    let cancel = h.send_to_stream(&token, &stream, 1, vec![prompt(3, "session/cancel")]);
+    assert_eq!(
+        (cancel.status, cancel.json().value("received").to_int()),
+        (200, 2)
+    );
+}
+
 #[test]
 fn agents_parsing_rewriting_and_helpers() {
     let claude = parse_host_agent("claude").expect("preset claude");

@@ -427,16 +427,19 @@ never waits for ever. The session's thread in `src-tauri/src/acp_agents.rs` talk
 through `RemoteLink` (`acp_remote_stream.rs`) over `brulion_acp::remote::RemoteStream`, which numbers the
 lines from 0 as the host does, sends a batch again after a lost answer and never delivers one twice.
 
-* The computer **has** a message when it confirmed the line of its `session/prompt`. The thread holds the
-  message from the start; one that is given back leaves it (`agents.recordTurn`'s `withdrawMessageId`)
-  when its window takes it (`acp_message_take_back`), so it is in one place at every moment. A window
-  that was closed or loaded anew takes nothing: after ten seconds the thread says why it was not sent.
+* The computer **has** a message when it confirmed the line of its `session/prompt`. The saved
+  thread holds a message once its turn has begun; one that is given back leaves it
+  (`agents.recordTurn`'s `withdrawMessageId`) when its window takes it (`acp_message_take_back`). A
+  window that was closed or loaded anew takes nothing: after ten seconds the thread says why it was not
+  sent. A message that **waits in the line** for the turn before it is in the app's memory alone: an app
+  that quits writes it into its thread, one that is killed, or crashes, loses it.
 * It is **given back** when nobody answers at the computer's address for a minute; when the computer
   answers and its agent says nothing for four (one started for the first time may be downloaded there);
   and at once when the computer refuses: the pairing was taken back, no such agent, too many of them, the
   agent cannot be started, wants a sign-in or makes no session, another version of the API. The words are
   `LinkFailure::text`'s, in the user's language, with the computer's name and never an address or a
-  token; what the computer says itself is cut to a line of 300 characters.
+  token; what the computer says itself is cut to a line of 300 characters, and left out when it
+  repeats the token or the address.
 * One that **may have arrived** — it left this device, and the connection was lost before the computer
   said that it has it — is not given back: sent again, its work could be done twice. While the computer
   can be asked, it is (`GET sessions/<id>/turn`, by the turn's id): it has the turn, and its answer is
@@ -454,6 +457,16 @@ lines from 0 as the host does, sends a batch again after a lost answer and never
 * A message **no window waits for** (sent from the command line, or from a phone into a thread here) has
   no field: it stays in its thread, with the reason under it. So does one on its way when the app is
   quit all the same, without a reason.
+* **Another notebook** is open, or the app is locked, when a message is given up: one that was not in its
+  thread yet goes back into its field, which keeps it for that notebook; one that was stays there. What
+  the thread is still to be told (the reason, what waited, the rest of an answer) is kept in memory
+  (`AcpThreadLinks::owed`) and written once that notebook is open and unlocked. It is written nowhere
+  else, as that notebook may be encrypted or locked: an app that quits before loses it, and the message
+  then stands in its thread without a reason.
+* A turn that **failed** leaves its session and the line behind it, held, until the user lets it go or
+  stops the session.
+* A computer whose agent **has ended** refuses a batch with a message of the user (404 `no_stream`), so
+  that it goes through a new stream. An older `acp serve` confirms it, and the message is lost there.
 
 ## Mentions with #
 

@@ -14,7 +14,12 @@ import {
   type RpcTransport,
 } from '@/rpc';
 import { ChatSidePane } from '@/shell/ChatSidePane';
-import { clearAllSessionDrafts, giveBackPrompt, unsavedDrafts } from '@/shell/sessionDrafts';
+import {
+  clearAllSessionDrafts,
+  getPromptDraft,
+  giveBackPrompt,
+  unsavedDrafts,
+} from '@/shell/sessionDrafts';
 import { useAppStore } from '@/store/appStore';
 import { AgentsView } from './AgentsView';
 
@@ -275,4 +280,37 @@ it('gives a message of a closed chat pane back to the thread it was for, not to 
   await waitFor(() =>
     expect(unsavedDrafts()).toMatchObject([{ kind: 'prompt', threadId: thread.id }]),
   );
+});
+
+it.each([
+  { name: 'while another notebook is open', state: { vaultPath: '/inny' } },
+  { name: 'while the threads are not read yet', state: { agentThreads: [] } },
+])('keeps a message that waited in line for its own field $name', async ({ state }) => {
+  const shell = installShell([thread]);
+  shell.queued = true;
+  await open(shell, thread.id);
+  const { vaultPath } = useAppStore.getState();
+  await useAppStore.getState().sendAgentMessage({ threadId: thread.id, message: 'żółw w kolejce' });
+  expect(shell.deliveries).toHaveLength(1);
+  useAppStore.setState(state);
+  await act(async () => shell.deliveries[0]!({ givenBack: true, reason: REASON, order: 1 }));
+  await waitFor(() => expect(toasts()).toContain(REASON));
+  const place = { of: 'thread', vaultPath, threadId: thread.id } as const;
+  await waitFor(() => expect(getPromptDraft(place).text).toBe('żółw w kolejce'));
+});
+
+it('gives nothing back to a thread that was deleted meanwhile', async () => {
+  const shell = installShell([thread]);
+  shell.queued = true;
+  await open(shell, thread.id);
+  const { vaultPath } = useAppStore.getState();
+  await useAppStore.getState().sendAgentMessage({ threadId: thread.id, message: 'żółw w kolejce' });
+  // (The list asked for by the send still names it.)
+  await act(async () => {});
+  shell.threads.length = 0;
+  useAppStore.setState({ agentThreads: [] });
+  await act(async () => shell.deliveries[0]!({ givenBack: true, reason: REASON, order: 1 }));
+  await waitFor(() => expect(toasts()).toContain(REASON));
+  const place = { of: 'thread', vaultPath, threadId: thread.id } as const;
+  expect(getPromptDraft(place).text).toBe('');
 });

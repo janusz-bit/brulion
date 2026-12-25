@@ -136,19 +136,28 @@ impl SendFailure {
     }
 }
 
-/// The host's words for a refusal as they are shown: one line, bounded. They are the host's to
-/// choose, so words that repeat one of `private` (the token, the address, the message) are left
-/// out for the status.
+/// The host's words for a refusal as they are shown ([`public_words`]), or the status.
 pub(crate) fn host_words(status: u16, words: &str, private: &[&str]) -> String {
+    public_words(words, private).unwrap_or_else(|| format!("HTTP {status}"))
+}
+
+/// Words of another computer as they are shown and saved: one line, bounded. They are its to choose,
+/// so words that repeat one of `private` (the token, the address, the message) are left out.
+pub(crate) fn public_words(words: &str, private: &[&str]) -> Option<String> {
     let words = simplified(words);
     let is_private = private
         .iter()
         .map(|secret| simplified(secret))
         .any(|secret| secret.chars().count() >= MIN_PRIVATE_CHARS && words.contains(&secret));
     if words.is_empty() || is_private {
-        return format!("HTTP {status}");
+        return None;
     }
-    left(&words, MAX_HOST_WORDS_CHARS).to_owned()
+    let cut = left(&words, MAX_HOST_WORDS_CHARS);
+    Some(if cut.len() < words.len() {
+        format!("{cut}…")
+    } else {
+        cut.to_owned()
+    })
 }
 
 /// The device's pairing is gone from this app, or its own sharing is off (`own`).
@@ -275,6 +284,6 @@ mod tests {
             "HTTP 400"
         );
         let long = host_words(500, &"ż".repeat(1000), &[]);
-        assert_eq!(long.chars().count(), MAX_HOST_WORDS_CHARS);
+        assert_eq!(long, format!("{}…", "ż".repeat(MAX_HOST_WORDS_CHARS)));
     }
 }

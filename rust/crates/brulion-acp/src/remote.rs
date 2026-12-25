@@ -51,6 +51,8 @@ pub const REMOTE_PROTOCOL: i32 = 1;
 pub const REMOTE_API_PREFIX: &str = "acp/v1/";
 /// The longest a receive waits on the host for something to say (seconds).
 pub const REMOTE_WAIT_SECONDS: i32 = 25;
+/// The pause before a host is asked again that answered at once and with nothing.
+const HASTY_PAUSE_MS: u64 = 1000;
 /// The messages sent in one request at most, and their bytes (more than one message only within
 /// it: the host takes 16 MiB at most).
 pub const REMOTE_MAX_BATCH: usize = 64;
@@ -896,18 +898,27 @@ fn flush(core: &Rc<StreamCore>) {
             let taken = (received - st.sent).clamp(0, st.queue.len() as i64);
             st.queue.drain(..taken as usize);
             st.sent += taken;
+            if taken == 0 {
+                // (It answers, and took nothing: the same is not sent at full speed.)
+                st.sending = true;
+                st.timers
+                    .push((core.now() as u64 + HASTY_PAUSE_MS, Timer::Send));
+                return;
+            }
         }
         flush(core);
     });
 }
 
 fn poll(core: &Rc<StreamCore>) {
+    let asked_at;
     let request = {
         let mut st = core.state_mut();
         if st.ended || st.polling || st.id.is_empty() {
             return;
         }
         st.polling = true;
+        asked_at = core.now();
         let endpoint = format!(
             "streams/{}/receive?after={}&wait={}",
             st.id, st.after, st.wait_seconds
@@ -916,7 +927,7 @@ fn poll(core: &Rc<StreamCore>) {
         r.timeout_ms = REQUEST_TIMEOUT_MS + (st.wait_seconds.max(0) as u32) * 1000;
         r
     };
-    core.send(request, |core, result| {
+    core.send(request, move |core, result| {
         let mut o = Object::new();
         let e = remote_error_of(&result, Some(&mut o));
         {
@@ -946,11 +957,20 @@ fn poll(core: &Rc<StreamCore>) {
                     bytes.push(b'\n');
                 }
             }
-            if !bytes.is_empty() {
+            let has_nothing = bytes.is_empty();
+            if !has_nothing {
                 st.events.push(StreamEvent::Received { bytes });
             }
             if o.value("closed").to_bool() {
                 st.end(End::AgentEnded, &string(&o, "why"), "");
+                return;
+            }
+            let waited = core.now() - asked_at;
+            if has_nothing && st.wait_seconds > 0 && waited < HASTY_PAUSE_MS as i64 {
+                // (It did not wait for something to say: it is not asked at full speed.)
+                st.polling = true;
+                st.timers
+                    .push((core.now() as u64 + HASTY_PAUSE_MS, Timer::Poll));
                 return;
             }
         }

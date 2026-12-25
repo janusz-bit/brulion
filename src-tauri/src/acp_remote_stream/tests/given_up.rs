@@ -1,0 +1,309 @@
+//! Messages given up where nobody can take them, or the thread cannot be written to: another notebook
+//! is open, the app is locked, no window waits, the turn before failed, or the agent is gone.
+
+use super::*;
+use crate::acp_agents::{acp_discover_agents, acp_session_resume_queue};
+
+impl Phone {
+    fn rpc(&self, method: &str, params: Value) -> Value {
+        let backend = self.app.state::<Mutex<AppBackend>>();
+        let answer = backend.lock().unwrap().dispatch(method, params);
+        answer.expect(method)
+    }
+
+    fn open_notebook(&self, name: &str) {
+        let path = self.dir.path().join(name);
+        std::fs::create_dir_all(&path).unwrap();
+        self.rpc("vault.open", json!({ "path": path.to_string_lossy() }));
+    }
+
+    /// The window hears that the message is given back, for `why`, and asks for it.
+    fn asks_back(&self, sent: &AcpThreadSendResultDto, why: &LinkFailure) -> bool {
+        let outcome = self.outcome(sent);
+        assert!(outcome.given_back, "{outcome:?}");
+        let reason = outcome.reason.unwrap();
+        assert!(in_every_language(why).contains(&reason), "{reason}");
+        self.take_back(sent)
+    }
+
+    /// The thread has `texts`, and says at the end that `why` is the reason.
+    fn waits_for_reason(&self, thread: &str, texts: &[&str], why: &LinkFailure) {
+        until("the thread says why", || {
+            self.thread(thread).len() > texts.len()
+        });
+        let there = self.thread(thread);
+        assert_eq!(there[..texts.len()], *texts);
+        assert_eq!(there.len(), texts.len() + 1, "{there:?}");
+        let reason = there.last().unwrap();
+        let is_told = |text: &String| reason.ends_with(&format!(": {text}"));
+        assert!(in_every_language(why).iter().any(is_told), "{reason}");
+    }
+}
+
+fn ended() -> LinkFailure {
+    LinkFailure::Ended {
+        why: End::AgentEnded,
+        detail: String::new(),
+        code: String::new(),
+    }
+}
+
+const UNREACHED: LinkFailure = LinkFailure::Unsent { reached: false };
+
+#[test]
+fn what_waited_goes_back_while_another_notebook_is_open() {
+    let computer = Computer::start();
+    let phone = Phone::paired_with(&computer, PATIENCE.as_millis() as u64);
+    phone.open_notebook("notatnik");
+    let thread = with_an_answer(&phone);
+    phone.assert_taken(&phone.write(Some(&thread), "czekaj", "").unwrap());
+    phone.wait_for_thread(&thread, &["pierwsza", "Odpowiedź: pierwsza", "czekaj"]);
+    let waiting = phone.write(Some(&thread), "żółw", "queue").unwrap();
+    phone.open_notebook("inny");
+    computer.restart();
+    assert!(phone.asks_back(&waiting, &ended()), "nothing else has it");
+    phone.open_notebook("notatnik");
+    // What was said before the end is written now, and the message is not.
+    phone.waits_for_reason(
+        &thread,
+        &["pierwsza", "Odpowiedź: pierwsza", "czekaj", "Zaczynam…"],
+        &ended(),
+    );
+}
+
+#[test]
+fn a_message_of_another_notebook_stays_there_with_the_reason() {
+    let computer = Computer::start();
+    let phone = Phone::paired_with(&computer, 700);
+    phone.open_notebook("notatnik");
+    let thread = with_an_answer(&phone);
+    computer.set_away(true);
+    let sent = phone.write(Some(&thread), "w drodze", "").unwrap();
+    phone.wait_for_thread(&thread, &["pierwsza", "Odpowiedź: pierwsza", "w drodze"]);
+    phone.open_notebook("inny");
+    assert!(!phone.asks_back(&sent, &UNREACHED), "its thread holds it");
+    // Nothing of it goes into the notebook that is open.
+    thread::sleep(Duration::from_millis(1500));
+    let threads = phone.rpc("agents.list", json!({}));
+    assert_eq!(threads["threads"], json!([]));
+    phone.open_notebook("notatnik");
+    let texts = ["pierwsza", "Odpowiedź: pierwsza", "w drodze"];
+    phone.waits_for_reason(&thread, &texts, &UNREACHED);
+}
+
+#[test]
+fn a_message_given_up_behind_the_lock_is_told_of_after_it() {
+    let computer = Computer::start();
+    let phone = Phone::paired_with(&computer, 700);
+    phone.open_notebook("notatnik");
+    phone.rpc("lock.configure", json!({ "newPassphrase": "źdźbło" }));
+    let thread = with_an_answer(&phone);
+    computer.set_away(true);
+    let sent = phone.write(Some(&thread), "żółw w drodze", "").unwrap();
+    phone.wait_for_thread(
+        &thread,
+        &["pierwsza", "Odpowiedź: pierwsza", "żółw w drodze"],
+    );
+    phone.rpc("lock.lock", json!({}));
+    assert!(!phone.asks_back(&sent, &UNREACHED), "its thread holds it");
+    phone.rpc("lock.unlock", json!({ "passphrase": "źdźbło" }));
+    let texts = ["pierwsza", "Odpowiedź: pierwsza", "żółw w drodze"];
+    phone.waits_for_reason(&thread, &texts, &UNREACHED);
+    // Once: nobody writes it again.
+    thread::sleep(Duration::from_millis(1500));
+    phone.waits_for_reason(&thread, &texts, &UNREACHED);
+}
+
+/// A thread deleted meanwhile is not made anew by what it was owed.
+#[test]
+fn a_deleted_thread_is_owed_nothing() {
+    let computer = Computer::start();
+    let phone = Phone::paired_with(&computer, 700);
+    phone.open_notebook("notatnik");
+    let thread = with_an_answer(&phone);
+    computer.set_away(true);
+    let sent = phone.write(Some(&thread), "w drodze", "").unwrap();
+    phone.wait_for_thread(&thread, &["pierwsza", "Odpowiedź: pierwsza", "w drodze"]);
+    phone.open_notebook("inny");
+    assert!(!phone.asks_back(&sent, &UNREACHED));
+    let chats = phone.dir.path().join("notatnik/.brulion/chats");
+    std::fs::remove_dir_all(chats).unwrap();
+    phone.open_notebook("notatnik");
+    thread::sleep(Duration::from_millis(2500));
+    let threads = phone.rpc("agents.list", json!({}));
+    assert_eq!(threads["threads"], json!([]));
+}
+
+/// A turn failed and the line is held. Asking which agents there are (each opening of the Agents view
+/// does) takes nothing from the session: its line goes on, and it can be stopped.
+#[test]
+fn a_held_line_outlives_a_look_at_the_agents() {
+    let computer = Computer::start();
+    let phone = Phone::paired_with(&computer, PATIENCE.as_millis() as u64);
+    let thread = with_an_answer(&phone);
+    computer.set_away(true);
+    let failing = phone.write(Some(&thread), "zawiedź", "").unwrap();
+    let waiting = phone.write(Some(&thread), "żółw", "queue").unwrap();
+    computer.set_away(false);
+    phone.assert_taken(&failing);
+    let session = failing.session_id.unwrap();
+    phone.wait_for_status(&session, "error");
+    let agents = block_on(acp_discover_agents(handle(&phone))).unwrap();
+    assert!(agents.active_session.is_none(), "it does not work");
+    let poll = phone.poll(&session).expect("the session is there");
+    assert_eq!(
+        (poll.queued_prompts, poll.queue_held),
+        (vec!["żółw".to_owned()], true)
+    );
+    let before = ["pierwsza", "Odpowiedź: pierwsza", "zawiedź", "Połowa"];
+    until("the thread says that the turn failed", || {
+        let texts = phone.thread(&thread);
+        texts.len() == 5 && texts[..4] == before && texts[4].ends_with(": Limit")
+    });
+
+    block_on(acp_session_resume_queue(handle(&phone), session.clone())).unwrap();
+    phone.assert_taken(&waiting);
+    until("it is answered in the thread", || {
+        phone.thread(&thread)[5..] == ["żółw", "Odpowiedź: żółw"]
+    });
+
+    block_on(acp_session_stop(handle(&phone), session)).unwrap();
+    until("its agent there is gone", || {
+        computer.knobs.stream_count.load(Ordering::SeqCst) == 0
+    });
+}
+
+/// The computer has the message and its word of it is slow: the message does not go back as well.
+#[test]
+fn a_message_stopped_while_its_confirmation_is_slow_stays() {
+    let computer = Computer::start();
+    let phone = Phone::paired_with(&computer, PATIENCE.as_millis() as u64);
+    let thread = with_an_answer(&phone);
+    let knobs = &computer.knobs;
+    knobs.hold_send_answers.store(true, Ordering::SeqCst);
+    knobs.deaf_to_polls.store(true, Ordering::SeqCst);
+    let sent = phone.write(Some(&thread), "czekaj — raz", "").unwrap();
+    until("the agent has it", || computer.prompts().len() == 2);
+    block_on(acp_session_stop(
+        handle(&phone),
+        sent.session_id.clone().unwrap(),
+    ))
+    .unwrap();
+    phone.assert_taken(&sent);
+    let texts = ["pierwsza", "Odpowiedź: pierwsza", "czekaj — raz"];
+    phone.waits_for_reason(&thread, &texts, &LinkFailure::Doubtful);
+}
+
+/// The agent there ended while the phone was away: the next message starts it again.
+#[test]
+fn a_message_for_an_agent_that_ended_meanwhile_arrives() {
+    let computer = Computer::start();
+    let phone = Phone::paired_with(&computer, PATIENCE.as_millis() as u64);
+    let thread = with_an_answer(&phone);
+    computer.set_away(true);
+    computer.knobs.agent_exits.store(true, Ordering::SeqCst);
+    // (Its asking has failed some times: it waits before the next, and sends into the old stream.)
+    thread::sleep(Duration::from_millis(4000));
+    computer.set_away(false);
+    let sent = phone.write(Some(&thread), "druga", "").unwrap();
+    phone.assert_taken(&sent);
+    phone.wait_for_thread(
+        &thread,
+        &[
+            "pierwsza",
+            "Odpowiedź: pierwsza",
+            "druga",
+            "Odpowiedź: druga",
+        ],
+    );
+    assert_eq!(computer.prompts(), ["pierwsza", "druga"]);
+}
+
+/// From the command line no window waits: the thread keeps the message, and says why.
+#[test]
+fn a_message_without_a_window_has_the_reason_under_it() {
+    let begin = |computer: &Computer, limit: u64| {
+        let phone = Phone::paired_with(computer, limit);
+        let first = phone.write(None, "pierwsza", "").unwrap();
+        phone.assert_taken(&first);
+        let (thread, session) = (first.thread_id.unwrap(), first.session_id.unwrap());
+        phone.wait_for_thread(&thread, &["pierwsza", "Odpowiedź: pierwsza"]);
+        (phone, thread, session)
+    };
+    let texts = ["pierwsza", "Odpowiedź: pierwsza", "z terminala"];
+
+    // Its session is stopped before it left.
+    let computer = Computer::start();
+    let (phone, thread, session) = begin(&computer, PATIENCE.as_millis() as u64);
+    computer.set_away(true);
+    phone.send(&session, "z terminala");
+    block_on(acp_session_stop(handle(&phone), session)).unwrap();
+    phone.waits_for_reason(&thread, &texts, &LinkFailure::Stopped);
+
+    // Its turn is stopped, and the computer does not come back.
+    let computer = Computer::start();
+    let (phone, thread, session) = begin(&computer, 700);
+    computer.set_away(true);
+    phone.send(&session, "z terminala");
+    phone.runtime().session_cancel(&session).unwrap();
+    phone.waits_for_reason(&thread, &texts, &UNREACHED);
+}
+
+/// Two that waited in the line are followed by the one reason they share.
+#[test]
+fn waiting_messages_without_a_window_share_the_reason() {
+    let computer = Computer::start();
+    let phone = Phone::paired_with(&computer, PATIENCE.as_millis() as u64);
+    let thread = with_an_answer(&phone);
+    let working = phone.write(Some(&thread), "czekaj", "").unwrap();
+    phone.assert_taken(&working);
+    let session = working.session_id.unwrap();
+    for text in ["raz", "dwa — żółć"] {
+        let text = text.to_owned();
+        phone
+            .runtime()
+            .session_send_with_mode(&session, text, "queue")
+            .unwrap();
+    }
+    phone.runtime().session_cancel(&session).unwrap();
+    until("the agent was told to stop", || {
+        computer.heard("session/cancel").len() == 1
+    });
+    computer.restart();
+    until("the session is over", || phone.poll(&session).is_none());
+    let texts = [
+        "pierwsza",
+        "Odpowiedź: pierwsza",
+        "czekaj",
+        "raz",
+        "dwa — żółć",
+    ];
+    phone.waits_for_reason(&thread, &texts, &ended());
+}
+
+#[test]
+fn the_words_of_a_computer_hold_nothing_private() {
+    for private in [TOKEN, "http://100.64.0.7:8790", "100.64.0.7"] {
+        for why in [End::Refused, End::AgentEnded] {
+            let failure = LinkFailure::Ended {
+                why,
+                detail: format!("Zły nagłówek: {private}"),
+                code: "bad_request".to_owned(),
+            };
+            let target = RemoteAgentTarget {
+                base_url: "http://100.64.0.7:8790/".to_owned(),
+                ..target()
+            };
+            for language in ["en", "pl", "de"] {
+                let _isolated = brulion_tr::isolate_thread();
+                brulion_tr::set_translator(brulion_tr::catalog_translator(language));
+                let text = failure.text(&target);
+                assert!(
+                    !text.contains(private) && !text.contains("nagłówek"),
+                    "{text}"
+                );
+                assert!(text.contains("Laptop") && text.ends_with('.'), "{text}");
+            }
+        }
+    }
+}

@@ -4090,6 +4090,17 @@ impl AcpHost {
             );
         }
         let messages = body.value("messages").to_array();
+        let has_new_prompt = (from..).zip(&messages).any(|(idx, v)| {
+            idx >= received_now && v.get("method").as_str() == Some("session/prompt")
+        });
+        if has_new_prompt && self.streams.get(stream_id).is_none_or(|s| s.closed) {
+            // (Confirmed, a message of the user would be taken for one its agent has.)
+            return api_error(
+                404,
+                "no_stream",
+                "No such stream: the agent's process ended here",
+            );
+        }
         for (i, v) in messages.into_iter().enumerate() {
             let idx = from + i as i64;
             let current_received = self.streams.get(stream_id).map_or(0, |s| s.received);

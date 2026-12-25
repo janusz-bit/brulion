@@ -27,6 +27,8 @@ use brulion_host::{
 use brulion_tr::tr;
 use tauri_plugin_http::reqwest;
 
+use crate::send_failure::public_words;
+
 /// How long a message may wait for the computer to take it, with no word from there, until it is
 /// given back to the user.
 pub(crate) const UNSENT_LIMIT_MS: u64 = 60_000;
@@ -52,6 +54,18 @@ pub(crate) struct RemoteAgentTarget {
     pub device_name: String,
     /// [`UNSENT_LIMIT_MS`] but in tests.
     pub unsent_limit_ms: u64,
+}
+
+impl RemoteAgentTarget {
+    /// The first line of what the computer says, as it is shown and saved: with nothing in it of
+    /// what this device told it alone, its token and the computer's address.
+    fn public_line(&self, detail: &str) -> Option<String> {
+        let line = detail.lines().find(|line| !line.trim().is_empty())?;
+        let base = self.base_url.trim().trim_end_matches('/');
+        let url = reqwest::Url::parse(base).ok();
+        let host = url.as_ref().and_then(|url| url.host_str());
+        public_words(line, &[self.token.trim(), base, host.unwrap_or_default()])
+    }
 }
 
 /// The answer to one of the stream's requests, on its way to the session's thread.
@@ -120,7 +134,7 @@ impl LinkFailure {
                 "The agent on “%1” does not answer. The message was not sent.",
                 device()
             ),
-            LinkFailure::Ended { why, detail, code } => match (why, code.as_str()) {
+            LinkFailure::Ended { why, detail, code } => match (*why, code.as_str()) {
                 (End::Unauthorized, _) => tr!(
                     "brulion::acp_remote_stream",
                     "“%1” no longer accepts this device. Pair it again.",
@@ -152,43 +166,40 @@ impl LinkFailure {
                     "“%1” does not let this device use its agents.",
                     device()
                 ),
-                (End::Refused, _) if !detail.is_empty() => tr!(
-                    "brulion::acp_remote_stream",
-                    "“%1” refused the message: %2",
-                    device(),
-                    short(detail)
-                ),
+                (End::Refused, _) => match target.public_line(detail) {
+                    Some(words) => tr!(
+                        "brulion::acp_remote_stream",
+                        "“%1” refused the message: %2",
+                        device(),
+                        words
+                    ),
+                    None => tr!(
+                        "brulion::acp_remote_stream",
+                        "“%1” refused the message.",
+                        device()
+                    ),
+                },
                 (End::AgentEnded, _) if detail == REPLACED_STREAM => tr!(
                     "brulion::acp_remote_stream",
                     "Another thread started the agent on “%1” again.",
                     device()
                 ),
-                (End::AgentEnded, _) if !detail.is_empty() => tr!(
-                    "brulion::acp_remote_stream",
-                    "The agent on “%1” ended: %2",
-                    device(),
-                    short(detail)
-                ),
-                _ => tr!(
-                    "brulion::acp_remote_stream",
-                    "The agent on “%1” ended.",
-                    device()
-                ),
+                _ => match target.public_line(detail) {
+                    Some(words) if *why == End::AgentEnded => tr!(
+                        "brulion::acp_remote_stream",
+                        "The agent on “%1” ended: %2",
+                        device(),
+                        words
+                    ),
+                    _ => tr!(
+                        "brulion::acp_remote_stream",
+                        "The agent on “%1” ended.",
+                        device()
+                    ),
+                },
             },
         }
     }
-}
-
-/// What a computer says is shown and saved: a line of it, however much it sends.
-fn short(detail: &str) -> String {
-    const MOST_CHARS: usize = 300;
-    let line = detail.lines().find(|l| !l.trim().is_empty());
-    let line = line.unwrap_or_default().trim();
-    let mut out: String = line.chars().take(MOST_CHARS).collect();
-    if out.len() < line.len() {
-        out.push('…');
-    }
-    out
 }
 
 /// Numbers the requests of all links: a late answer of one that is over is no answer of the next.
@@ -426,17 +437,21 @@ impl RemoteLink {
     }
 
     /// As [`Self::is_doubtful`], for this line.
-    pub(crate) fn is_line_doubtful(&self, line: i64) -> bool {
+    fn is_line_doubtful(&self, line: i64) -> bool {
         line < self.doubtful_before.get() && !self.has_taken(line)
     }
 
     /// As [`Self::is_doubtful`], or the message is on its way in this moment.
     pub(crate) fn may_have_arrived(&self) -> bool {
+        self.prompt_line()
+            .is_some_and(|line| self.may_have_line(line))
+    }
+
+    /// As [`Self::may_have_arrived`], for this line.
+    pub(crate) fn may_have_line(&self, line: i64) -> bool {
         let is_sending = !self.http.sends.borrow().is_empty();
-        self.is_doubtful()
-            || self
-                .prompt_line()
-                .is_some_and(|line| is_sending && line < self.stream.posted())
+        let is_posted = is_sending && line < self.stream.posted();
+        self.is_line_doubtful(line) || is_posted && !self.has_taken(line)
     }
 
     /// Asks the computer for the last turn of the agent's session `session`, `wait` seconds for its

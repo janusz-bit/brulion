@@ -4,9 +4,9 @@
 //! computer may take it much later, or never. So each such message has a [`Ticket`], which goes with
 //! it through the session. Whoever holds it when the message cannot be sent offers the message back
 //! ([`Ticket::give_back`]); the window that asked with the ticket's id ([`Deliveries::outcome`])
-//! takes it ([`Deliveries::take_back`]), and only then it leaves its thread for its field. So it is
-//! in one place at every moment: a window that was closed, or reloaded, takes nothing, and the
-//! message stays in its thread. A ticket that is let go of says that the message stays there.
+//! takes it ([`Deliveries::take_back`]), and only then it leaves its thread for its field: a window
+//! that was closed, or reloaded, takes nothing, and the message stays in its thread. (One that waits
+//! for the agent's turn is in the memory of its session alone until then.) A ticket that is let go of says that the message stays there.
 
 #![forbid(unsafe_code)]
 

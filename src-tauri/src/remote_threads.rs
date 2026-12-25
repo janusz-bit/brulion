@@ -343,8 +343,24 @@ struct AcpThreadLink {
 pub(crate) struct AcpThreadLinks {
     links: Mutex<Vec<AcpThreadLink>>,
     /// Serializes [`mirror_acp_session`] so synchronous flushes and the background watcher never
-    /// mirror the same message into a thread twice.
+    /// mirror the same message into a thread twice. Whoever changes `owed` holds it, too.
     mirror_lock: Mutex<()>,
+    owed: Mutex<Vec<OwedTurn>>,
+    /// A [`follow_owed`] thread waits for the notebooks of `owed`.
+    owed_followed: AtomicBool,
+}
+
+/// What a thread is still to be told ([`record_turn`]) about a session that may be gone by then: its
+/// notebook is not open now, or the app is locked. Kept in memory alone, as nothing of such a
+/// notebook may be written elsewhere.
+#[derive(Debug, Clone)]
+struct OwedTurn {
+    vault: Option<String>,
+    thread_id: String,
+    session_id: String,
+    /// The message of the session it is ([`AcpMessageDto::id`]).
+    message_id: Option<String>,
+    params: Value,
 }
 
 /// The app's [`AcpThreadLinks`], made at their first use.
@@ -934,6 +950,28 @@ fn messages_to_mirror<'a>(
         .collect()
 }
 
+/// A whole message of a session as [`record_turn`] writes it; `None`: there is nothing in it.
+fn message_turn(thread_id: &str, message: &AcpMessageDto) -> Option<Value> {
+    if message.text.trim().is_empty() {
+        return None;
+    }
+    Some(if message.role == "user" {
+        json!({ "threadId": thread_id, "userMessage": message.text })
+    } else {
+        json!({
+            "threadId": thread_id,
+            "assistantMessage": message.text,
+            "thinking": message.thoughts,
+        })
+    })
+}
+
+/// The id in its thread of the message of the user that was just `recorded`.
+fn recorded_message_id(recorded: &Value) -> Option<String> {
+    let messages = recorded["thread"]["messages"].as_array()?;
+    messages.last()?["id"].as_str().map(str::to_owned)
+}
+
 /// What a thread says in place of an answer that failed: the words the window writes there too.
 fn failed_ai_reply_text(reason: &str) -> String {
     tr!(
@@ -1002,6 +1040,11 @@ fn mirror_acp_session<R: Runtime>(app: &AppHandle<R>, session_id: &str) -> AcpMi
                 .retain(|l| l.session_id != session_id);
             return AcpMirror::Ended;
         };
+        // (What the thread is owed was said before this.)
+        write_owed(app, &links);
+        if links.owes(&link.thread_id) {
+            return AcpMirror::Pending;
+        }
         if needs_acp_sid_sync
             && let Some(ref real_acp_sid) = live_acp_session_id
             && saved_thread.acp_session_id.as_deref() != Some(real_acp_sid.as_str())
@@ -1024,27 +1067,16 @@ fn mirror_acp_session<R: Runtime>(app: &AppHandle<R>, session_id: &str) -> AcpMi
         }
     }
     for message in pending {
-        if !message.text.trim().is_empty() {
-            let params = if message.role == "user" {
-                json!({ "threadId": link.thread_id, "userMessage": message.text })
-            } else {
-                json!({
-                    "threadId": link.thread_id,
-                    "assistantMessage": message.text,
-                    "thinking": message.thoughts,
-                })
-            };
+        if let Some(params) = message_turn(&link.thread_id, message) {
             let Ok(recorded) = record_turn(app, params) else {
                 return AcpMirror::Pending;
             };
             if message.role == "user"
-                && let Some(id) = recorded["thread"]["messages"]
-                    .as_array()
-                    .and_then(|messages| messages.last()?["id"].as_str())
+                && let Some(id) = recorded_message_id(&recorded)
             {
                 let mut guard = links.links.lock().unwrap_or_else(|e| e.into_inner());
                 if let Some(l) = guard.iter_mut().rev().find(|l| l.session_id == session_id) {
-                    l.user_messages.insert(message.id.clone(), id.to_owned());
+                    l.user_messages.insert(message.id.clone(), id);
                 }
             }
         }
@@ -1122,13 +1154,146 @@ fn mirror_acp_session<R: Runtime>(app: &AppHandle<R>, session_id: &str) -> AcpMi
 }
 
 /// Writes the last words of an ACP session whose agent is gone, or is about to go, into its thread,
-/// with the messages that waited for it: its follower would look for them too late.
+/// with the messages that waited for it: its follower would look for them too late. A thread that
+/// cannot be written to now gets them once it can.
 pub(crate) fn keep_ended_acp_session<R: Runtime>(app: &AppHandle<R>, session_id: &str) {
     if let Some(acp) = app.try_state::<AcpAgentsRuntime>() {
         acp.end_conversation(session_id);
     }
     if mirror_acp_session(app, session_id) == AcpMirror::Pending {
-        log::warn!("The last words of the ACP session {session_id} could not be saved");
+        let links = acp_thread_links(app);
+        let _mirror_guard = links.mirror_lock.lock().unwrap_or_else(|e| e.into_inner());
+        owe_the_rest(app, &links, session_id);
+        follow_owed(app);
+    }
+}
+
+impl AcpThreadLinks {
+    fn owes(&self, thread_id: &str) -> bool {
+        let owed = self.owed.lock().unwrap_or_else(|e| e.into_inner());
+        owed.iter().any(|turn| turn.thread_id == thread_id)
+    }
+}
+
+/// All that the thread of the session `session_id` lacks of it is owed to the thread, and is the
+/// session's to tell no more. (The caller holds `mirror_lock`.)
+fn owe_the_rest<R: Runtime>(app: &AppHandle<R>, links: &AcpThreadLinks, session_id: &str) {
+    let Some((session, acp_session_id)) = app.try_state::<AcpAgentsRuntime>().and_then(|acp| {
+        let session = acp.session_live_by_id(session_id)?;
+        Some((session, acp.session_acp_session_id(session_id)))
+    }) else {
+        return;
+    };
+    let mut guard = links.links.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(link) = guard.iter_mut().rev().find(|l| l.session_id == session_id) else {
+        return;
+    };
+    let owed_turn = |message_id: Option<&str>, params: Value| OwedTurn {
+        vault: link.vault.clone(),
+        thread_id: link.thread_id.clone(),
+        session_id: session_id.to_owned(),
+        message_id: message_id.map(str::to_owned),
+        params,
+    };
+    let mut turns = Vec::new();
+    if acp_session_id.is_some() && link.mirrored_acp_session_id != acp_session_id {
+        let params = json!({ "threadId": link.thread_id, "acpSessionId": acp_session_id });
+        turns.push(owed_turn(None, params));
+    }
+    let rest = messages_to_mirror(&session, &link.mirrored);
+    let rest_ids: Vec<String> = rest.iter().map(|m| m.id.clone()).collect();
+    turns.extend(rest.into_iter().filter_map(|message| {
+        let params = message_turn(&link.thread_id, message)?;
+        Some(owed_turn(Some(&message.id), params))
+    }));
+    let failure = session.error.as_deref().map(str::trim);
+    if let Some(failure) = failure
+        && !failure.is_empty()
+        && session.status == "error"
+        && !link.failure_noted
+    {
+        let params = json!({
+            "threadId": link.thread_id,
+            "assistantMessage": failed_ai_reply_text(failure),
+        });
+        turns.push(owed_turn(None, params));
+        link.failure_noted = true;
+    }
+    link.mirrored_acp_session_id = acp_session_id.or(link.mirrored_acp_session_id.take());
+    link.mirrored.extend(rest_ids);
+    let mut owed = links.owed.lock().unwrap_or_else(|e| e.into_inner());
+    owed.extend(turns);
+}
+
+/// Writes what the threads of the open notebook are owed; true once nothing is owed any more. (The
+/// caller holds `mirror_lock`.)
+fn write_owed<R: Runtime>(app: &AppHandle<R>, links: &AcpThreadLinks) -> bool {
+    let vault = read_active_vault_path_from_backend(app);
+    let first = || {
+        let owed = links.owed.lock().unwrap_or_else(|e| e.into_inner());
+        let at = owed.iter().position(|turn| turn.vault == vault)?;
+        Some((at, owed[at].clone()))
+    };
+    if first().is_some() {
+        // (Locked, or its threads cannot be read.)
+        let Some(threads) = read_saved_threads(app) else {
+            return false;
+        };
+        while let Some((at, turn)) = first() {
+            // (A thread deleted meanwhile stays deleted.)
+            if threads.iter().any(|t| t.id == turn.thread_id) {
+                let is_from_user = turn.params.get("userMessage").is_some();
+                let Ok(recorded) = record_turn(app, turn.params) else {
+                    return false;
+                };
+                if is_from_user
+                    && let Some(message_id) = turn.message_id
+                    && let Some(id) = recorded_message_id(&recorded)
+                {
+                    let mut guard = links.links.lock().unwrap_or_else(|e| e.into_inner());
+                    let of_session = |l: &&mut AcpThreadLink| l.session_id == turn.session_id;
+                    if let Some(link) = guard.iter_mut().rev().find(of_session) {
+                        link.user_messages.insert(message_id, id);
+                    }
+                }
+            }
+            let mut owed = links.owed.lock().unwrap_or_else(|e| e.into_inner());
+            owed.remove(at);
+        }
+    }
+    let owed = links.owed.lock().unwrap_or_else(|e| e.into_inner());
+    owed.is_empty()
+}
+
+/// Waits, on a thread of its own, for the notebooks whose threads are owed something.
+fn follow_owed<R: Runtime>(app: &AppHandle<R>) {
+    if acp_thread_links(app)
+        .owed_followed
+        .swap(true, Ordering::SeqCst)
+    {
+        return;
+    }
+    let app = app.clone();
+    std::thread::spawn(move || {
+        loop {
+            std::thread::sleep(ACP_THREAD_MIRROR_RETRY);
+            let links = acp_thread_links(&app);
+            let _mirror_guard = links.mirror_lock.lock().unwrap_or_else(|e| e.into_inner());
+            if write_owed(&app, &links) {
+                // (Under the lock: what is owed next starts another one.)
+                links.owed_followed.store(false, Ordering::SeqCst);
+                return;
+            }
+        }
+    });
+}
+
+/// The app quits: what can be written of what is owed is written now.
+pub(crate) fn write_owed_on_exit<R: Runtime>(app: &AppHandle<R>) {
+    let links = acp_thread_links(app);
+    let _mirror_guard = links.mirror_lock.lock().unwrap_or_else(|e| e.into_inner());
+    if !write_owed(app, &links) {
+        log::warn!("What agents said last could not be saved: its notebook is not open");
     }
 }
 
@@ -1153,8 +1318,8 @@ pub(crate) fn handoff_before_prompt<R: Runtime>(
     build_handoff_context(&thread)
 }
 
-/// Takes a message that was not sent out of its thread. False: it stays there, as its notebook is not
-/// open now, or the thread is gone.
+/// Takes a message that was not sent out of its thread, which it may not have reached. False: it
+/// stays there, as its notebook is not open now, or the thread is gone.
 pub(crate) fn take_message_out<R: Runtime>(app: &AppHandle<R>, offer: &Offer) -> bool {
     let links = acp_thread_links(app);
     let _mirror_guard = links.mirror_lock.lock().unwrap_or_else(|e| e.into_inner());
@@ -1164,29 +1329,42 @@ pub(crate) fn take_message_out<R: Runtime>(app: &AppHandle<R>, offer: &Offer) ->
             .iter_mut()
             .rev()
             .find(|l| l.session_id == offer.session_id);
-        let Some(link) = link.filter(|l| l.vault == read_active_vault_path_from_backend(app))
-        else {
+        let Some(link) = link else {
             return false;
         };
         // (Not written into the thread yet: it never will be.)
         link.mirrored.insert(offer.message_id.clone());
         link.clone()
     };
-    let is_there = read_saved_threads(app)
-        .is_some_and(|threads| threads.iter().any(|t| t.id == link.thread_id));
-    if !is_there {
-        return false;
+    {
+        let mut owed = links.owed.lock().unwrap_or_else(|e| e.into_inner());
+        owed.retain(|turn| {
+            turn.session_id != offer.session_id
+                || turn.message_id.as_ref() != Some(&offer.message_id)
+        });
     }
-    link.user_messages.get(&offer.message_id).is_none_or(|id| {
-        let params = json!({ "threadId": link.thread_id, "withdrawMessageId": id });
-        record_turn(app, params).is_ok()
-    })
+    let written = link.user_messages.get(&offer.message_id);
+    let threads = (link.vault == read_active_vault_path_from_backend(app))
+        .then(|| read_saved_threads(app))
+        .flatten();
+    let Some(threads) = threads else {
+        return written.is_none();
+    };
+    threads.iter().any(|t| t.id == link.thread_id)
+        && written.is_none_or(|id| {
+            let params = json!({ "threadId": link.thread_id, "withdrawMessageId": id });
+            record_turn(app, params).is_ok()
+        })
 }
 
-/// A message that no window took back stays in its thread, which says why it was not sent.
+/// A message that no window took back stays in its thread, which says why it was not sent: at once,
+/// or when it can be written to again.
 pub(crate) fn tell_why_unsent<R: Runtime>(app: &AppHandle<R>, offer: &Offer) {
+    // (The message goes before the reason.)
+    let mirrored = mirror_acp_session(app, &offer.session_id);
+    let links = acp_thread_links(app);
+    let _mirror_guard = links.mirror_lock.lock().unwrap_or_else(|e| e.into_inner());
     let link = {
-        let links = acp_thread_links(app);
         let guard = links.links.lock().unwrap_or_else(|e| e.into_inner());
         guard
             .iter()
@@ -1195,25 +1373,46 @@ pub(crate) fn tell_why_unsent<R: Runtime>(app: &AppHandle<R>, offer: &Offer) {
             .cloned()
     };
     let Some(link) = link else { return };
-    let threads = (link.vault == read_active_vault_path_from_backend(app))
-        .then(|| read_saved_threads(app))
-        .flatten();
-    if !threads.is_some_and(|threads| threads.iter().any(|t| t.id == link.thread_id)) {
-        return;
+    let reason = failed_ai_reply_text(&offer.reason);
+    let params = json!({ "threadId": link.thread_id, "assistantMessage": reason });
+    if mirrored != AcpMirror::Pending
+        && link.vault == read_active_vault_path_from_backend(app)
+        && !links.owes(&link.thread_id)
+        && let Some(threads) = read_saved_threads(app)
+    {
+        let Some(thread) = threads.iter().find(|t| t.id == link.thread_id) else {
+            return;
+        };
+        // (Several messages went unsent for one reason.)
+        let is_told = thread
+            .messages
+            .last()
+            .is_some_and(|m| m.role == AgentMessageRole::Assistant && m.text == reason);
+        if is_told || record_turn(app, params.clone()).is_ok() {
+            return;
+        }
     }
-    let params = json!({
-        "threadId": link.thread_id,
-        "assistantMessage": failed_ai_reply_text(&offer.reason),
-    });
-    if record_turn(app, params).is_err() {
-        log::warn!("A thread could not be told why its message was not sent");
+    owe_the_rest(app, &links, &offer.session_id);
+    {
+        let mut owed = links.owed.lock().unwrap_or_else(|e| e.into_inner());
+        let last = owed.iter().rev().find(|t| t.thread_id == link.thread_id);
+        if last.is_none_or(|turn| turn.params != params) {
+            owed.push(OwedTurn {
+                vault: link.vault,
+                thread_id: link.thread_id,
+                session_id: offer.session_id.clone(),
+                message_id: None,
+                params,
+            });
+        }
     }
+    follow_owed(app);
 }
 
 /// Follows the ACP session `session_id` on a thread of its own — unless one does already —
 /// writing its messages into its thread of the Agents view ([`mirror_acp_session`]) whenever
 /// the conversations change (`chat_live_revision`), until the session ends.
-fn ensure_acp_thread_mirror<R: Runtime>(app: &AppHandle<R>, session_id: &str) {
+pub(crate) fn ensure_acp_thread_mirror<R: Runtime>(app: &AppHandle<R>, session_id: &str) {
     {
         let links = acp_thread_links(app);
         let mut guard = links.links.lock().unwrap_or_else(|e| e.into_inner());
@@ -15137,6 +15336,9 @@ def half(req_id, sid):
     while not cancelled.is_set():
         if os.path.exists(os.path.join(folder, "die")):
             os._exit(1)
+        if os.path.exists(os.path.join(folder, "fail")):
+            send({"id": req_id, "error": {"code": -32603, "message": "Limit"}})
+            return
         if os.path.exists(os.path.join(folder, "end")):
             say(sid, " i reszta.")
             send({"id": req_id, "result": {"stopReason": "end_turn"}})
@@ -15427,6 +15629,58 @@ for line in sys.stdin:
             stage.thread_texts(),
             ["DŁUGO żółw", "Połowa", "Czekam — jaźń"]
         );
+    }
+
+    /// The agent is gone while another notebook is open: the thread is told once its own is.
+    #[test]
+    fn what_waited_for_an_agent_that_ended_waits_for_its_notebook() {
+        let stage = HalfAnswerStage::new();
+        stage.queue("Czekam — jaźń");
+        stage.open("inny");
+        stage.tell_agent("die");
+        wait_for("the session's end", || {
+            stage
+                .acp()
+                .session_poll_by_id(&stage.session_id)
+                .is_none()
+                .then_some(())
+        });
+        assert!(load_saved_threads(&stage.handle).is_empty());
+        stage.open("notatnik");
+        stage.thread_becomes(&[
+            "DŁUGO żółw",
+            "Połowa",
+            "Czekam — jaźń",
+            "Błąd dostawcy AI: ACP agent closed its standard output",
+        ]);
+    }
+
+    /// A turn failed: its session stays, with what waits for it, and is followed again.
+    #[test]
+    fn a_line_let_go_after_a_failed_turn_is_answered_in_its_thread() {
+        let stage = HalfAnswerStage::new();
+        stage.queue("Czekam — jaźń");
+        stage.tell_agent("fail");
+        let failed = "Błąd dostawcy AI: Limit";
+        stage.thread_becomes(&["DŁUGO żółw", "Połowa", failed]);
+        tauri::async_runtime::block_on(crate::acp_agents::acp_discover_agents(
+            stage.handle.clone(),
+        ))
+        .unwrap();
+        // (Its follower has let go of it by then.)
+        std::thread::sleep(ACP_THREAD_MIRROR_POLL * 3);
+        tauri::async_runtime::block_on(crate::acp_agents::acp_session_resume_queue(
+            stage.handle.clone(),
+            stage.session_id.clone(),
+        ))
+        .unwrap();
+        stage.thread_becomes(&[
+            "DŁUGO żółw",
+            "Połowa",
+            failed,
+            "Czekam — jaźń",
+            "Odpowiedź: Czekam — jaźń",
+        ]);
     }
 
     #[test]

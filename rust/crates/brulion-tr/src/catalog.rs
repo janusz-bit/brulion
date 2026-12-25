@@ -502,6 +502,13 @@ pub static CATALOG: &[CatalogEntry] = &[
     },
     CatalogEntry {
         context: "brulion::acp_remote_stream",
+        text: "“%1” refused the message.",
+        disambiguation: "",
+        pl: "„%1” odrzucił wiadomość.",
+        de: "„%1“ hat die Nachricht abgelehnt.",
+    },
+    CatalogEntry {
+        context: "brulion::acp_remote_stream",
         text: "Another thread started the agent on “%1” again.",
         disambiguation: "",
         pl: "Inny wątek uruchomił agenta na „%1” od nowa.",

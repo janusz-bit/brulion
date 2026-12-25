@@ -60,6 +60,13 @@ struct Knobs {
     not_installed: AtomicBool,
     /// Every message the agents got, in order.
     heard: Mutex<Vec<Value>>,
+    /// The answers to `streams/<id>/send` are held back for so long.
+    hold_send_answers: AtomicBool,
+    /// The program of the last stream's agent ends.
+    agent_exits: AtomicBool,
+    /// The streams that were opened, and how many the computer has now.
+    streams: Mutex<Vec<String>>,
+    stream_count: AtomicUsize,
 }
 
 struct Computer {
@@ -196,6 +203,7 @@ fn serve(folder: &Path, port: u16, listener: &mut Option<TcpListener>, knobs: &A
     let mut connections: HashMap<u64, (TcpStream, bool)> = HashMap::new();
     let mut next = 1u64;
     let mut buffer = [0u8; 16384];
+    let mut held: Vec<(u64, Vec<u8>)> = Vec::new();
     while !knobs.stop.load(Ordering::SeqCst) && !knobs.restart.load(Ordering::SeqCst) {
         if knobs.away.load(Ordering::SeqCst) {
             *listener = None;
@@ -247,13 +255,33 @@ fn serve(folder: &Path, port: u16, listener: &mut Option<TcpListener>, knobs: &A
             );
             host.receive(id, request.as_bytes());
         }
+        if knobs.agent_exits.swap(false, Ordering::SeqCst) {
+            let stream = knobs.streams.lock().unwrap().last().cloned().unwrap();
+            host.on_agent_exited(&stream, 1, false);
+        }
+        if !knobs.hold_send_answers.load(Ordering::SeqCst) {
+            for (conn, bytes) in held.drain(..) {
+                if let Some((stream, _)) = connections.get_mut(&conn) {
+                    stream.set_nonblocking(false).unwrap();
+                    let _ = stream.write_all(&bytes);
+                    stream.set_nonblocking(true).unwrap();
+                }
+            }
+        }
         host.poll();
+        knobs
+            .stream_count
+            .store(host.stream_count(), Ordering::SeqCst);
         for action in host.take_actions() {
             match action {
                 HostTransportAction::Write { conn, bytes } => {
                     let Some((stream, is_send)) = connections.get_mut(&conn) else {
                         continue;
                     };
+                    if *is_send && knobs.hold_send_answers.load(Ordering::SeqCst) {
+                        held.push((conn, bytes));
+                        continue;
+                    }
                     let is_lost = !*is_send && knobs.deaf_to_polls.load(Ordering::SeqCst)
                         || *is_send
                             && knobs
@@ -298,12 +326,18 @@ impl AgentSpawner for ScriptedAgents {
         if self.knobs.not_installed.load(Ordering::SeqCst) {
             return Err("nie ma takiego programu".to_owned());
         }
+        self.knobs
+            .streams
+            .lock()
+            .unwrap()
+            .push(stream_id.to_owned());
         Ok(Box::new(ScriptedAgent {
             stream_id: stream_id.to_owned(),
             said: self.said.clone(),
             knobs: Arc::clone(&self.knobs),
             running: true,
             open_prompt: None,
+            over: Arc::default(),
         }))
     }
 }
@@ -316,6 +350,8 @@ struct ScriptedAgent {
     running: bool,
     /// The prompt still to be answered: the id of its request, its session.
     open_prompt: Option<(Value, Value)>,
+    /// The turn that waits last is over: its thread says nothing more.
+    over: Arc<AtomicBool>,
 }
 
 impl ScriptedAgent {
@@ -332,6 +368,7 @@ impl ScriptedAgent {
     }
 
     fn end(&mut self, reason: &str) {
+        self.over.store(true, Ordering::SeqCst);
         if let Some((id, _)) = self.open_prompt.take() {
             self.say(json!({"id": id, "result": {"stopReason": reason}}));
         }
@@ -371,6 +408,8 @@ impl AgentProcess for ScriptedAgent {
                     .unwrap_or_default()
                     .to_owned();
                 self.open_prompt = Some((id, session.clone()));
+                self.over = Arc::default();
+                let over = Arc::clone(&self.over);
                 if text.starts_with("czekaj") {
                     self.write(&session, "Zaczynam…");
                     let (knobs, said) = (Arc::clone(&self.knobs), self.said.clone());
@@ -379,7 +418,7 @@ impl AgentProcess for ScriptedAgent {
                         "sessionId": session, "update": {"sessionUpdate": "agent_message_chunk",
                         "content": {"type": "text", "text": " Gotowe"}}}});
                     thread::spawn(move || {
-                        while !knobs.stop.load(Ordering::SeqCst) {
+                        while !knobs.stop.load(Ordering::SeqCst) && !over.load(Ordering::SeqCst) {
                             if knobs.go.load(Ordering::SeqCst) {
                                 let end = json!({"jsonrpc": "2.0", "id": id,
                                     "result": {"stopReason": "end_turn"}});
@@ -390,6 +429,12 @@ impl AgentProcess for ScriptedAgent {
                             thread::sleep(Duration::from_millis(5));
                         }
                     });
+                } else if text.starts_with("zawiedź") {
+                    self.write(&session, "Połowa");
+                    if let Some((id, _)) = self.open_prompt.take() {
+                        let error = json!({"code": -32603, "message": "Limit"});
+                        self.say(json!({"id": id, "error": error}));
+                    }
                 } else if text.starts_with("zapytaj") {
                     self.say(
                         json!({"id": "pytanie-1", "method": "session/request_permission",
@@ -442,7 +487,8 @@ fn until(what: &str, mut is_so: impl FnMut() -> bool) {
 /// The phone: the app's sessions, paired with the computer.
 struct Phone {
     app: tauri::App<tauri::test::MockRuntime>,
-    _dir: tempfile::TempDir,
+    /// Its settings and its notebooks.
+    dir: tempfile::TempDir,
 }
 
 impl Phone {
@@ -477,7 +523,7 @@ impl Phone {
             folder("docs"),
         )));
         app.manage(runtime);
-        Self { app, _dir: dir }
+        Self { app, dir }
     }
 
     fn runtime(&self) -> tauri::State<'_, AcpAgentsRuntime> {
@@ -706,15 +752,19 @@ fn a_computer_started_again_goes_on_with_the_session() {
 
 /// The words for `failure` in English, Polish and German. (Other tests change the process's
 /// language, which the session's thread speaks.)
-fn in_every_language(failure: &LinkFailure) -> [String; 3] {
-    let _isolated = brulion_tr::isolate_thread();
-    let target = RemoteAgentTarget {
+fn target() -> RemoteAgentTarget {
+    RemoteAgentTarget {
         base_url: String::new(),
         token: TOKEN.to_owned(),
         agent_id: "nieznany".to_owned(),
         device_name: "Laptop".to_owned(),
         unsent_limit_ms: 0,
-    };
+    }
+}
+
+fn in_every_language(failure: &LinkFailure) -> [String; 3] {
+    let _isolated = brulion_tr::isolate_thread();
+    let target = target();
     ["en", "pl", "de"].map(|language| {
         brulion_tr::set_translator(brulion_tr::catalog_translator(language));
         failure.text(&target)
@@ -1337,3 +1387,5 @@ fn the_agent_ends_with_its_session() {
         computer.heard("session/cancel").len() == 1
     });
 }
+
+mod given_up;
