@@ -16,7 +16,7 @@ import {
 import { useAppStore } from '@/store/appStore';
 import { BaseBlockRenderer } from '@/views/BasesView';
 import { AndroidPlatformBridge } from './AndroidPlatformBridge';
-import { flushActiveEdits } from './draftFlush';
+import { draftSave, flushActiveEdits } from './draftFlush';
 import { InteractiveTableBlock } from './InteractiveTableBlock';
 import { requestMobileBlockTarget } from './mobileBlockTarget';
 import { FrontmatterEditor, TypedPropertyRow } from './TypedPropertyRow';
@@ -1889,5 +1889,50 @@ describe('Home with "lock in the background"', () => {
     expect(state().lockStatus.locked).toBe(true);
     expect(app.sent(method)).toHaveLength(1);
     expect(state().toasts).toEqual([]);
+  });
+
+  /** The app with the setting on, and what it told the shell of being left and opened again. */
+  async function startLocking() {
+    const app = await startApp();
+    await act(async () => {
+      await state().configureAppLock({ lockOnBackground: true });
+    });
+    const told = () => app.sent('lock.activity').map((params) => params.event);
+    return { ...app, told };
+  }
+
+  it('locks at once on the return while an agent has not taken the message yet', async () => {
+    const app = await startLocking();
+    const call = app.base.call.bind(app.base);
+    let answer = () => {};
+    app.base.call = (async (method: RpcMethodName, params: never) => {
+      if (method === 'agents.send') await new Promise<void>((resolve) => (answer = resolve));
+      return call(method, params);
+    }) as typeof call;
+    await act(async () => {
+      await state().navigate({ destination: 'agents' });
+    });
+    const field = await screen.findByTestId<HTMLTextAreaElement>('chat-composer-input');
+    fireEvent.change(field, { target: { value: 'Zażółć gęślą jaźń' } });
+    fireEvent.click(screen.getByTestId('chat-send'));
+    app.calls.length = 0;
+    await goHome();
+    await comeBack();
+    expect(app.told()).toEqual(['background', 'foreground']);
+    expect(state().lockStatus.locked).toBe(true);
+    await act(async () => answer());
+  });
+
+  it('locks also when the return comes before a slow save is answered', async () => {
+    const app = await startLocking();
+    let answer = () => {};
+    draftSave(new Promise<void>((resolve) => (answer = resolve)));
+    app.calls.length = 0;
+    await goHome();
+    await comeBack();
+    await act(async () => answer());
+    await settle();
+    expect(app.told()).toEqual(['background', 'foreground']);
+    expect(state().lockStatus.locked).toBe(true);
   });
 });
