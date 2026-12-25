@@ -2668,14 +2668,22 @@ function consumeOwnEditorVaultEvent(vaultPath: string, reason: string): boolean 
  */
 let isCoreBehindCanvas = false;
 
-/** The files of the open notebook changed: what is shown of them is read again. */
-function followNotebook(get: () => AppState): void {
+/** The files of the notebook at `vaultPath` changed: what is shown of them is read again. */
+function followNotebook(get: () => AppState, vaultPath: string): void {
   // A locked shell answers nothing of the notebook: `unlockVault` reads it again.
   if (get().lockStatus.locked) return;
   isCoreBehindCanvas = false;
   void get().refreshCoreData();
   followHabits(get);
+  // (The shell tells of a notebook it opened before it answers the call that opened it: the boards
+  // here are of the one before then. Those of the new one follow the answer: `boardsFollowStore`.)
+  if (vaultPath !== get().vaultPath) return;
   retryRefusedBoards();
+  followBoard(get);
+}
+
+/** The board on the screen is read again, as the rest of the notebook. */
+function followBoard(get: () => AppState): void {
   if (get().activeDestination === 'canvas') void get().followCanvas();
 }
 
@@ -3621,6 +3629,7 @@ async function readAppLock(get: () => AppState, set: StoreSetter): Promise<void>
   // The page shows the notebook as it was when the app was locked.
   readNotebookAgain(get, 'the unlock');
   followHabits(get);
+  followBoard(get);
   void followConflicts(get);
 }
 
@@ -3769,6 +3778,7 @@ function createVaultScopedResetState(nextVaultPath: string) {
     Object.assign(lockOrder, { status: asked, keys: asked, unlocked: asked, opened: asked });
   }
   conflictsGuard.invalidate();
+  canvasLoadGuard.invalidate();
   return {
     ...CLOSED_DRAWING_BOARD,
     lockStatus: keysGone
@@ -3949,8 +3959,8 @@ async function hydrateBootstrapData(args: {
     if (current()) apply(value);
   };
 
-  // This read of `canvas-main` supersedes board reads and saves still on their way from before
-  // this start; a board read or save started after it wins over it.
+  // This read of `canvas-main` supersedes board reads still on their way from before this start; a
+  // board read started after it wins over it.
   const canvasTicket = canvasLoadGuard.begin();
   set({ canvasRequestedId: null });
   const tasksTicket = tasksLoadGuard.watch();
@@ -4085,7 +4095,7 @@ async function hydrateBootstrapData(args: {
     settle(client.call('conflicts.list', {}), (res) => {
       if (conflictsTicket.isCurrent()) set({ conflicts: res.conflicts });
     }),
-    settle(client.call('canvas.read', { canvasId: 'canvas-main' }), (res) => {
+    settle(readCanvas(client, 'canvas-main'), (res) => {
       if (canvasTicket.isCurrent()) set({ activeCanvas: res });
     }),
     settle(client.call('backups.list', {}), (res) => set({ backupsInfo: res })),
@@ -4111,13 +4121,9 @@ async function reloadVaultSecondaryData(
   ) => void,
   dayTicket: LatestTicket,
 ): Promise<void> {
-  // Reading `canvas-main` of the notebook just opened supersedes any board read or save still on
-  // its way from the previous notebook; a board read or save started after this one wins.
-  const canvasTicket = canvasLoadGuard.begin();
   const lockAsked = askLock();
   const conflictsTicket = conflictsGuard.begin();
   const agentsTicket = agentsListOrder.begin();
-  set({ canvasRequestedId: null });
   const [
     cmdList,
     habitsRes,
@@ -4143,7 +4149,7 @@ async function reloadVaultSecondaryData(
     client.call('backups.list', {}).catch(() => null),
     client.call('attachments.list', { kind: 'all' }).catch(() => null),
     client.call('lock.status', {}).catch(() => null),
-    client.call('canvas.read', { canvasId: 'canvas-main' }).catch(() => null),
+    readCanvas(client, 'canvas-main').catch(() => null),
     client.call('periodic.list', {}).catch(() => null),
     client.call('templates.list', {}).catch(() => null),
   ]);
@@ -4192,7 +4198,10 @@ async function reloadVaultSecondaryData(
       : {}),
     attachmentsHydrated: true,
     lockStatus: answeredLock(state, lockAsked, lockRes),
-    ...(canvasRes && canvasTicket.isCurrent() ? { activeCanvas: canvasRes } : {}),
+    // (`CanvasView` may have opened a board of this notebook by now, or be reading one.)
+    ...(canvasRes && !state.activeCanvas && state.canvasRequestedId === null
+      ? { activeCanvas: canvasRes }
+      : {}),
     ...(periodicRes ? { periodicNotes: periodicRes } : {}),
     ...(templatesRes ? { templates: templatesRes.templates } : {}),
     ...(dayTicket.isCurrent()
@@ -4899,7 +4908,7 @@ export const useAppStore = create<AppState>((set, get) => ({
                 isCoreBehindCanvas = true;
                 break;
               }
-              followNotebook(get);
+              followNotebook(get, event.vaultPath);
             }
             break;
           }
@@ -9326,6 +9335,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const { client, vaultPath } = get();
     if (!client) return;
     const ticket = canvasLoadGuard.begin();
+    const follows = canvasFollowGuard.watch();
     // An explicit board is on its way: `CanvasView`'s first-listed-board fallback waits for it.
     // A read of the synthetic `canvas-main` asks for no board in particular and lets it run.
     set({ canvasRequestedId: canvasId === 'canvas-main' ? null : canvasId });
@@ -9333,6 +9343,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       const doc = await readCanvas(client, canvasId);
       if (ticket.isCurrent()) {
         set({ activeCanvas: doc, canvasRequestedId: null });
+        // A change was told meanwhile that this answer may not know of.
+        if (!follows.isCurrent()) void get().followCanvas();
       }
     } catch (err) {
       const draft = getCanvasDraft(canvasDraftKey(vaultPath, canvasId));
@@ -9363,6 +9375,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     canvasSaveGuard.begin();
     const { canvas: saved } = await client.call('canvas.save', {
       canvas,
+      vaultPath: notebook,
       ...(base ? { base } : {}),
       ...(fromView ? { fromView } : {}),
     });
@@ -9374,16 +9387,17 @@ export const useAppStore = create<AppState>((set, get) => ({
       if (!follows.isCurrent()) void get().followCanvas();
     } else if (fromView && get().vaultPath === notebook) {
       // Another board took its place, and may show it in a portal.
-      followNotebook(get);
+      followNotebook(get, notebook);
     }
     return saved;
   },
 
   followCanvas: async () => {
     const { client, activeCanvas, vaultPath } = get();
+    // (Also where no board is open: `loadCanvas` may be reading one.)
+    const ticket = canvasFollowGuard.begin();
     if (!client || !activeCanvas) return;
     const shown = canvasLoadGuard.watch();
-    const ticket = canvasFollowGuard.begin();
     let board: CanvasDocument;
     try {
       board = await readCanvas(client, activeCanvas.id);
@@ -9397,8 +9411,9 @@ export const useAppStore = create<AppState>((set, get) => ({
       return;
     }
     if (!shown.isCurrent() || !ticket.isCurrent() || get().vaultPath !== vaultPath) return;
-    set((state) =>
-      state.activeCanvas && !isSameBoard(state.activeCanvas, board) ? { activeCanvas: board } : {},
+    // (Another board, asked for before this one was read again, may have taken its place.)
+    set(({ activeCanvas: open }) =>
+      open?.id === activeCanvas.id && !isSameBoard(open, board) ? { activeCanvas: board } : {},
     );
   },
 

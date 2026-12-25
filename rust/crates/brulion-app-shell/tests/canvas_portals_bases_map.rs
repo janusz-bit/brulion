@@ -167,6 +167,7 @@ fn canvas_read_resolves_portal_preview_interdimensional_edges_and_guards() {
                     canvas: moved_doc,
                     base: None,
                     from_view: false,
+                    vault_path: None,
                 })
                 .unwrap(),
             )
@@ -329,6 +330,7 @@ fn canvas_alternate_portal_schema_and_inline_base_map_block_work() {
                 canvas: moved,
                 base: None,
                 from_view: false,
+                vault_path: None,
             })
             .unwrap(),
         )

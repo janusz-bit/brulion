@@ -40,6 +40,16 @@ async function start(app, name) {
   return file;
 }
 
+async function openSwitcher(app) {
+  await app.click({ objectName: 'pagetree-vault-btn' });
+  await app.waitFor({ objectName: 'vault-switcher-modal' });
+}
+
+async function isOpen(app, vault) {
+  await until(async () => (await app.vault()) === vault, `the notebook ${vault} is open`);
+  await app.idle();
+}
+
 async function addCard(app) {
   await app.click({ text: 'Dodaj kartę', type: 'button' });
   await app.waitFor({ text: 'Nowa karta', exact: true });
@@ -97,6 +107,43 @@ test('a card another program adds while one is typed into: both are there', asyn
   await until(() => cards(file)[0] === 'Żółw', 'the undo is in the file');
   assert.deepEqual(cards(file), ['Żółw', 'Sałata', 'Z telefonu: ćma']);
   assert.equal(await app.exists({ text: 'Z telefonu: ćma', exact: true }), true);
+});
+
+test('a board that cannot be saved stays with its notebook when another one is opened', async () => {
+  const app = await session.app();
+  const vault = await app.vault();
+  const file = await start(app, 'Malwy');
+  fs.writeFileSync(file, board(TURTLE, SALAD).slice(0, 150));
+  await addCard(app);
+  await app.waitFor({ text: 'Tablica „Malwy” nie jest zapisana' }, 20_000);
+
+  // The one opened next has a board of the same name.
+  // (The app tells every path with slashes, on Windows too.)
+  const second = path.posix.join(path.posix.dirname(vault), 'Drugi');
+  const there = path.join(second, 'Malwy.canvas');
+  fs.mkdirSync(second);
+  fs.writeFileSync(there, board(TURTLE, SALAD));
+  await openSwitcher(app);
+  const form = await app.handleOf('vault-create-form');
+  const [name, folder] = await app.find({ type: 'textbox', within: form });
+  await app.control.call('click', { handle: name.handle });
+  await app.type('Drugi');
+  await app.control.call('click', { handle: folder.handle });
+  await app.key('Ctrl+a');
+  await app.type(second);
+  await app.key('Return');
+  await isOpen(app, second);
+  await sleep(1_500);
+  assert.equal(fs.readFileSync(there, 'utf8'), board(TURTLE, SALAD));
+
+  fs.writeFileSync(file, board(TURTLE, SALAD));
+  await openSwitcher(app);
+  await app.click({ objectName: `vault-row-${vault}` });
+  await isOpen(app, vault);
+  await until(() => cards(file).includes('Nowa karta'), 'the board is saved in its own notebook', 20_000);
+  assert.deepEqual(cards(file), ['Żółw', 'Sałata', 'Nowa karta']);
+  await app.waitFor({ text: 'Tablica „Malwy” nie jest zapisana', gone: true });
+  assert.equal(fs.readFileSync(there, 'utf8'), board(TURTLE, SALAD));
 });
 
 test('a file cut in half is not written over: it is said, asked about, and saved once it is whole', async () => {

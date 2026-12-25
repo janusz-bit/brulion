@@ -3357,6 +3357,7 @@ impl AppShell {
             }
             "canvas.save" => {
                 let p: CanvasSaveParams = parse_params::<rpc_method::CanvasSave>(method, params)?;
+                self.require_notebook(p.vault_path.as_deref())?;
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
                 let saved = save_canvas_document(&mut open.vault, &mut open.index, &p)?;
                 let vault_path = open.vault.root_path().to_string();
@@ -5449,16 +5450,25 @@ impl AppShell {
         })
     }
 
+    /// Refuses a write made for the notebook `wanted` while another one is open (`None`: the caller
+    /// named none).
+    fn require_notebook(&self, wanted: Option<&str>) -> Result<(), RpcError> {
+        let Some(wanted) = wanted else {
+            return Ok(());
+        };
+        let open = self.open.as_ref().ok_or_else(RpcError::vault_not_open)?;
+        if same_root_path(open.vault.root_path(), wanted) {
+            Ok(())
+        } else {
+            Err(RpcError::other_vault())
+        }
+    }
+
     fn page_write(&mut self, params: &PageWriteParams) -> Result<PageDetail, RpcError> {
         let mut norm = normalize_page_id(&params.page_id)?;
         let ctx = self.view_context();
 
-        if let Some(wanted) = params.vault_path.as_deref() {
-            let open = self.open.as_ref().ok_or_else(RpcError::vault_not_open)?;
-            if !same_root_path(open.vault.root_path(), wanted) {
-                return Err(RpcError::other_vault());
-            }
-        }
+        self.require_notebook(params.vault_path.as_deref())?;
         if let Some(base) = params.base_content.as_deref() {
             let (current, _) = self.page_text_for_write(&norm)?;
             if !crate::page_append::same_note_text(base, &current) {

@@ -5,6 +5,7 @@
 #![forbid(unsafe_code)]
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use brulion_app_shell::{
     AppShell, CanvasDocument, CanvasEdge, CanvasNode, CanvasSaveResult, ExternalChange,
@@ -510,4 +511,104 @@ fn the_event_of_a_save_says_whether_the_view_that_shows_the_board_sent_it() {
     // A new board belongs into the lists at once.
     mine.id = "Nowa.canvas".to_string();
     assert_eq!(reasons(&mine, true), [VaultChangeReason::Pages]);
+}
+
+/// Two notebooks with a board of the same path: a window may still save, by itself, a board of the
+/// one that was open before.
+#[test]
+fn a_board_of_another_notebook_is_not_written_into_the_open_one() {
+    let mut board = Board::with(OBSIDIAN);
+    let base = board.read();
+    let mut mine = base.clone();
+    mine.nodes.push(card("nowa", "Źdźbło"));
+    let with_base = json!({ "canvas": mine, "base": base, "vaultPath": "/vault" });
+    let whole = json!({ "canvas": mine, "vaultPath": "/vault" });
+
+    let other = "{\"nodes\":[],\"edges\":[]}";
+    board.fs.mkdir_p("/drugi/Plany");
+    let there = format!("/drugi/{PLAN}");
+    board.fs.write_file(&there, other.as_bytes(), None);
+    let open = |board: &mut Board, path: &str| {
+        let opened = board
+            .shell
+            .handle_rpc("vault.open", json!({ "path": path }));
+        opened.expect("vault.open");
+        let _ = board.shell.drain_events();
+    };
+    open(&mut board, "/drugi");
+    for params in [&with_base, &whole] {
+        let refused = board.shell.handle_rpc("canvas.save", params.clone());
+        assert_eq!(refused.unwrap_err().code, "other_vault");
+    }
+    assert_eq!(board.fs.file(&there).unwrap(), other.as_bytes());
+    assert_eq!(board.file(), OBSIDIAN);
+    assert_eq!(board.shell.drain_events(), []);
+
+    // Its own notebook is open again, however its path is written: the same call writes.
+    open(&mut board, "/vault/");
+    board.shell.handle_rpc("canvas.save", with_base).unwrap();
+    assert!(board.file().contains("Źdźbło"));
+}
+
+#[test]
+fn a_file_that_cannot_be_read_is_not_shown_as_an_empty_board() {
+    let mut board = Board::with(OBSIDIAN);
+    let path = format!("/vault/{PLAN}");
+    board.fs.set_permissions(&path, false, true, false);
+    let read = |board: &mut Board| {
+        let params = json!({ "canvasId": PLAN });
+        board.shell.handle_rpc("canvas.read", params)
+    };
+    assert_eq!(read(&mut board).unwrap_err().code, "io_error");
+    board.fs.set_permissions(&path, true, true, false);
+    assert_eq!(ids(&board.read()).len(), 4);
+}
+
+/// Another program writes the file `times` times, each right before the shell puts its own there.
+fn save_while_the_file_changes(times: u32) -> (Board, Result<CanvasDocument, RpcError>) {
+    let mut board = Board::with(OBSIDIAN);
+    let base = board.read();
+    let mut mine = base.clone();
+    mine.nodes.push(card("nowa", "Źdźbło"));
+    let (fs, written) = (board.fs.clone(), Arc::new(AtomicU32::new(0)));
+    let hook = Arc::new(move || {
+        let label = format!("Lato {}", written.fetch_add(1, Ordering::Relaxed) + 1);
+        let text = OBSIDIAN.replace("Wiosna", &label);
+        fs.write_file(&format!("/vault/{PLAN}"), text.as_bytes(), None);
+    });
+    board
+        .fs
+        .refuse_replaces(Some(PLAN), times, true, "busy", Some(hook));
+    let saved = board.try_save(&mine, &base);
+    (board, saved)
+}
+
+#[test]
+fn a_file_that_keeps_changing_is_merged_again_and_given_up_after_five_tries() {
+    let (board, saved) = save_while_the_file_changes(4);
+    assert!(ids(&saved.unwrap()).contains(&"nowa"));
+    let file = board.file();
+    assert!(file.contains("Lato 4") && file.contains("Źdźbło"), "{file}");
+
+    let (board, saved) = save_while_the_file_changes(5);
+    assert_eq!(saved.unwrap_err().code, "io_error");
+    assert_eq!(board.file(), OBSIDIAN.replace("Wiosna", "Lato 5"));
+}
+
+/// The title is no part of the file. One given elsewhere meanwhile stays, unless this board was
+/// renamed too.
+#[test]
+fn a_title_that_was_not_changed_here_does_not_put_the_old_one_back() {
+    let mut board = Board::with(OBSIDIAN);
+    let base = board.read();
+    let mut renamed = base.clone();
+    renamed.title = "Ogród i sad".to_string();
+    assert_eq!(board.save(&renamed, &base).title, "Ogród i sad");
+
+    let mut mine = base.clone();
+    node(&mut mine, "zolw").y = 3.0;
+    assert_eq!(board.save(&mine, &base).title, "Ogród i sad");
+    assert_eq!(board.read().title, "Ogród i sad");
+    mine.title = "Grządki".to_string();
+    assert_eq!(board.save(&mine, &base).title, "Grządki");
 }

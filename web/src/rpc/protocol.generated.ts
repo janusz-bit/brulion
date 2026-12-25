@@ -849,6 +849,12 @@ export interface CanvasSaveParams {
    * a board that had a file already has the reason `canvas`.
    */
   fromView?: boolean;
+  /**
+   * The notebook the board is of. When another one is open, nothing is written and the call fails
+   * with code `other_vault`, as `page.write` does: a window may still hold a board of the notebook
+   * that was open before, and saves it by itself.
+   */
+  vaultPath?: string;
 }
 
 export interface CanvasSaveResult {

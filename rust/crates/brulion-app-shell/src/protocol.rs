@@ -4520,6 +4520,11 @@ pub struct CanvasSaveParams {
     /// a board that had a file already has the reason `canvas`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub from_view: bool,
+    /// The notebook the board is of. When another one is open, nothing is written and the call fails
+    /// with code `other_vault`, as `page.write` does: a window may still hold a board of the notebook
+    /// that was open before, and saves it by itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vault_path: Option<String>,
 }
 
 /// What a `canvas.save` did to the board's file. Anything but `none` is told by one `vault.changed`

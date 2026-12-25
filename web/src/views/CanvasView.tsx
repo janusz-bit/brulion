@@ -545,7 +545,9 @@ export function CanvasView() {
     openRef.current = { ...before, history };
     setOpen(openRef.current);
     if (history.doc === before.history.doc) return;
-    const isHeld = dragRef.current?.kind === 'nodes' || dragRef.current?.kind === 'resize';
+    const held = dragRef.current;
+    // (One that is only pressed has nothing to wait for: letting go of it changes nothing.)
+    const isHeld = (held?.kind === 'nodes' || held?.kind === 'resize') && held.moved;
     boardChanged(before.vaultPath, history.doc, before.history.doc, { isHeld });
   }, []);
 
@@ -662,14 +664,17 @@ export function CanvasView() {
 
   const autoLoadedFirstCanvasRef = useRef<string | null>(null);
   /** The boards last listed, of this notebook. One that is open and not among them may be new. */
-  const listedRef = useRef<{ vaultPath: string; keys: Set<string> } | null>(null);
+  const listedRef = useRef<{ vaultPath: string; keys: Set<string>; asked: number } | null>(null);
+  /** "Save board" reads the list again; a board that saves itself does not. */
+  const [listAsked, setListAsked] = useState(0);
 
   useEffect(() => {
     if (!client) return;
     const listed = listedRef.current?.vaultPath === vaultPath ? listedRef.current : null;
     // (An empty one that was not saved has no file.)
     const isFile = justSaved || openRef.current.history.doc.nodes.length > 0;
-    if (listed && (listed.keys.has(boardKey) || !isFile)) return;
+    const isNewest = listed?.asked === listAsked;
+    if (listed && isNewest && (listed.keys.has(boardKey) || !isFile)) return;
     let cancelled = false;
     void client
       .call('canvas.list', {})
@@ -679,6 +684,7 @@ export function CanvasView() {
         listedRef.current = {
           vaultPath,
           keys: new Set(res.canvases.map((c) => canvasDraftKey(vaultPath, c.id))),
+          asked: listAsked,
         };
         // The first one is opened where there is none yet, not in the place of a new one.
         if (listed || res.canvases.length === 0) return;
@@ -709,7 +715,7 @@ export function CanvasView() {
     return () => {
       cancelled = true;
     };
-  }, [client, vaultPath, justSaved, boardKey, switchCanvas]);
+  }, [client, vaultPath, justSaved, boardKey, listAsked, switchCanvas]);
 
   const allPages = useMemo(() => {
     const list: Array<{ id: string; title: string }> = [];
@@ -1157,7 +1163,9 @@ export function CanvasView() {
     if (!getCanvasDraft(key)) boardChanged(notebook, history.doc, history.doc);
     await saveBoard(key, { isAsked: true });
     setSaving(false);
-    if (!getCanvasDraft(key) && openRef.current.key === key) setJustSaved(true);
+    if (getCanvasDraft(key)) return;
+    setListAsked((count) => count + 1);
+    if (openRef.current.key === key) setJustSaved(true);
   };
 
   const buildCanvasSvgString = (selectionOnly: boolean): { svg: string; width: number; height: number } | null => {
