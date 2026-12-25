@@ -457,15 +457,22 @@ which is the day's from then on.
   `web/src/shell/captureDraft.ts` keeps it, with its notebook and its page: it is shown in that
   notebook alone, and neither another target, another day nor a closed dialog lets it onto the disk.
   A draft for a plain day is stored, one for each notebook. When today turns out to be encrypted, or
-  the text is meant for it after all, the memory takes it over and the stored one is removed. (The one
-  draft for all notebooks of the versions up to 0.54 goes to the notebook whose capture is opened
-  first.) What was in the capture while the page was open is hidden when the page's time is
+  the text is meant for it after all, the memory takes it over and the stored one is removed, in the
+  window that the user is in: the capture's own window is hidden, never closed, and leaves what the
+  dialog of the main window stored alone. (The one draft for all notebooks of the versions up to 0.54
+  goes to the notebook whose capture is opened first.) What was typed while the page was open, or
+  before it was opened, is hidden when the page's time is
   over, by the app's lock and by another notebook, and is there again once the page is open or was
-  decrypted for good (`encryption.decrypted`); a lock by hand (`byHand`) drops it. A dictated text
+  decrypted for good (`encryption.decrypted`); a lock by hand (`byHand`) drops it, but not a stored
+  text that was only looked at there. What is typed in the documentation notebook, which takes no
+  capture, is for the notebook the user comes back to. A notebook's draft goes with its files
+  (`vault.changed` `deleted`, `created`); taken off the list alone (`removed`) or located at another
+  place, it keeps its draft. A dictated text
   stays in its bar until the page has it.
 * **What waits elsewhere**: an entry of the widgets' queue belongs to the day it was taken down on
   (`added`) while that day's page is encrypted: it goes there once that page is unlocked, also after
-  midnight, and never into another day's plain page. Every other entry goes to today, also one whose
+  midnight, and never into another day's plain page. Every other entry goes to today, whichever day
+  that is when it is taken (one of a plain day that an encrypted, locked today refused, too), also one whose
   day has no encrypted page any more (decrypted, deleted, renamed) or that names no day. A
   picture or file shared on Android is copied into the notebook only when the page can take its link.
 * **Who has no key refuses always**: `brulion-cli` and its MCP server (`note_encrypted`, exit 4), an

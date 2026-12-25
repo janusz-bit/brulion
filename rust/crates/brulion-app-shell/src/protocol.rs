@@ -7540,9 +7540,13 @@ pub struct EditorPasteHtmlResult {
 #[serde(rename_all = "lowercase")]
 pub enum VaultChangeReason {
     Opened,
+    /// Made in a folder that was not there, or was empty.
     Created,
     Closed,
+    /// Its files are gone: what a window keeps for it goes, too.
     Deleted,
+    /// Taken off the list alone: its files stay, and so does what a window keeps for it.
+    Removed,
     Pages,
     Tasks,
     Journal,

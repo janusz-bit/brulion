@@ -4954,12 +4954,13 @@ export interface UserMacroEntry {
 
 export type VaultChangeReason =
   | 'opened'
-  | 'created'
   | 'closed'
-  | 'deleted'
   | 'pages'
   | 'tasks'
-  | 'journal';
+  | 'journal'
+  | 'created'
+  | 'deleted'
+  | 'removed';
 
 export interface VaultCloseResult {
   closed: boolean;

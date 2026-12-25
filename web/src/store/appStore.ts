@@ -3517,7 +3517,7 @@ function isAboutThisWindow(get: () => AppState, set: StoreSetter, event: ShellEv
   const isOwn = event.vaultPath === vaultPath;
   // (One made anew in the folder of a deleted one is another one.)
   const isAnother = reason === 'created' || (reason === 'opened' && !isOwn);
-  if (isAnother || (isOwn && (reason === 'closed' || reason === 'deleted'))) {
+  if (isAnother || (isOwn && ['closed', 'deleted', 'removed'].includes(reason))) {
     if (windowTie === 'stays') set({ notebookIsAway: true });
     else startAgainWith(isAnother ? event.vaultPath : '', get, set);
     return false;
@@ -4839,7 +4839,8 @@ export const useAppStore = create<AppState>((set, get) => ({
           }
           case 'vault.changed': {
             if (event.reason === 'deleted' || event.reason === 'created') {
-              // A notebook deleted, or made anew at a path, starts without the drafts kept there.
+              // A notebook deleted, or made anew at a path, starts without the drafts kept there. (One
+              // that was only taken off the list keeps them: `removed`.)
               forgetNotebookSessionDrafts(event.vaultPath);
             }
             if (event.reason !== 'closed' && get().vaultPath) {
@@ -6831,7 +6832,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     const trimmed = text.trim();
     if (!client || trimmed.length === 0) return null;
     const captured = await client.call('journal.capture', { text: trimmed });
-    await get().refreshCoreData();
+    // (Saved: another try would write it twice.)
+    await get()
+      .refreshCoreData()
+      .catch((err: unknown) => notebookNotRead('a quick capture', err));
     return captured;
   },
 
@@ -6935,8 +6939,13 @@ export const useAppStore = create<AppState>((set, get) => ({
       ...(opts?.pageId ? { pageId: opts.pageId } : {}),
     });
     set((state) => nextWidgetRevisionPatch(state));
-    await relistTasks(client, get, set);
-    await get().refreshCoreData();
+    // (Added: another try would write it twice.)
+    try {
+      await relistTasks(client, get, set);
+      await get().refreshCoreData();
+    } catch (err) {
+      notebookNotRead('a new task', err);
+    }
   },
 
   loadCalendar: async (start, end, view = 'month') => {
@@ -9776,12 +9785,14 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   deleteVault: async (path, deleteFiles = false) => {
     const { client } = get();
-    // (Its drafts are deleted with it: that was asked for.)
-    if (!client || (path === get().vaultPath && !(await leaveNotebook(() => false)))) return null;
+    // (With its files its drafts are deleted, which was asked for. Taken off the list alone, it is
+    // left as for another notebook.)
+    const isLost = deleteFiles ? () => false : undefined;
+    if (!client || (path === get().vaultPath && !(await leaveNotebook(isLost)))) return null;
     const needsFullHydration = get().settings === null;
     const prevActive = get().vaultPath;
     const res = await client.call('vault.delete', { path, deleteFiles });
-    forgetNotebookSessionDrafts(res.deletedPath);
+    if (deleteFiles) forgetNotebookSessionDrafts(res.deletedPath);
     const status = res.status;
     if (!status.open || !status.path) {
       set({

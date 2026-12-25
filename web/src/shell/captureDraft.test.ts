@@ -58,7 +58,7 @@ describe('the drafts of two windows of one notebook', () => {
     const capture = await newWindow();
     dialog.setCaptureText(VAULT, 'Kupić żółty ser', UNKNOWN);
     capture.setCaptureText(VAULT, 'Lista lektur', PLAIN);
-    dialog.settleCaptureDraft(VAULT, PLAIN);
+    dialog.settleCaptureDraft(VAULT, PLAIN, true);
     expect(stored()).toBe('Lista lektur\nKupić żółty ser');
   });
 
@@ -71,6 +71,164 @@ describe('the drafts of two windows of one notebook', () => {
     capture.setCaptureText(VAULT, 'Lista lektur', PLAIN);
     dialog.setCaptureText(VAULT, 'Kupić żółty ser i chleb', PLAIN);
     expect(stored()).toBe('Lista lektur\nKupić żółty ser i chleb');
+  });
+});
+
+describe('a stored draft on an encrypted day', () => {
+  it('leaves the disk only in the window that the user is in', async () => {
+    const hidden = await newWindow();
+    const dialog = await newWindow();
+    dialog.setCaptureText(VAULT, 'Lista lektur', NEW_PAGE);
+    hidden.settleCaptureDraft(VAULT, OPEN, false);
+    expect(stored()).toBe('Lista lektur');
+    expect(hidden.unsavedCaptureDrafts()).toEqual([]);
+    hidden.settleCaptureDraft(VAULT, OPEN, true);
+    expect(stored()).toBeNull();
+    expect(hidden.captureText(VAULT)).toBe('Lista lektur');
+  });
+
+  it('is no secret of the page until it is typed on', async () => {
+    const capture = await newWindow();
+    capture.setCaptureText(VAULT, 'Lista lektur', PLAIN);
+    capture.settleCaptureDraft(VAULT, OPEN, true);
+    capture.settleCaptureDraft(VAULT, OPEN, true);
+    capture.dropCaptureDrafts();
+    expect(capture.captureText(VAULT)).toBe('Lista lektur');
+
+    capture.setCaptureText(VAULT, 'Lista lektur i zakupów', OPEN);
+    capture.dropCaptureDrafts();
+    expect(capture.captureText(VAULT)).toBe('');
+  });
+
+  it('is left when a secret it is shown with is dropped, hidden or not', async () => {
+    const note = { vaultPath: VAULT, pageId: TODAY };
+    for (const isHidden of [false, true]) {
+      const capture = await newWindow();
+      capture.setCaptureText(VAULT, 'Prezent dla Łucji', OPEN);
+      capture.hideCaptureDrafts();
+      window.localStorage.setItem(KEY, 'Lista lektur');
+      capture.settleCaptureDraft(VAULT, ENCRYPTED, true);
+      capture.showCaptureDrafts(note);
+      expect(capture.captureText(VAULT)).toBe('Prezent dla Łucji\nLista lektur');
+      if (isHidden) capture.hideCaptureDrafts();
+      capture.dropCaptureDrafts(note);
+      expect(capture.captureText(VAULT)).toBe('Lista lektur');
+      expect(capture.hiddenCaptureDraftPages(VAULT)).toBe('');
+    }
+  });
+
+  it('is left when the page a secret was hidden for is deleted', async () => {
+    const note = { vaultPath: VAULT, pageId: TODAY };
+    const capture = await newWindow();
+    capture.setCaptureText(VAULT, 'Prezent dla Łucji', OPEN);
+    capture.hideCaptureDrafts();
+    window.localStorage.setItem(KEY, 'Lista lektur');
+    capture.settleCaptureDraft(VAULT, ENCRYPTED, true);
+    capture.showCaptureDrafts(note);
+    capture.hideCaptureDrafts();
+    capture.moveCaptureDraftPage(note, null);
+    expect(capture.captureText(VAULT)).toBe('Lista lektur');
+  });
+});
+
+describe('a save', () => {
+  it('takes the saved part alone from what was typed on meanwhile', async () => {
+    const capture = await newWindow();
+    for (const day of [PLAIN, OPEN]) {
+      capture.setCaptureText(VAULT, 'Kupić chleb\nOddać książkę', day);
+      capture.endCaptureDraft(VAULT, 'Kupić chleb');
+      expect(capture.captureText(VAULT)).toBe('Oddać książkę');
+      expect(stored()).toBe(day === PLAIN ? 'Oddać książkę' : null);
+      capture.endCaptureDraft(VAULT, 'Oddać książkę');
+      expect(capture.captureText(VAULT)).toBe('');
+      expect(stored()).toBeNull();
+    }
+    // One of a recording alone had no text.
+    capture.setCaptureText(VAULT, ' Oddać książkę', PLAIN);
+    capture.endCaptureDraft(VAULT, '');
+    expect(capture.captureText(VAULT)).toBe(' Oddać książkę');
+  });
+
+  it('that is answered after a lock takes the saved part from what was hidden', async () => {
+    const note = { vaultPath: VAULT, pageId: TODAY };
+    const capture = await newWindow();
+    capture.setCaptureText(VAULT, 'Kupić chleb', OPEN);
+    capture.hideCaptureDrafts();
+    capture.endCaptureDraft(VAULT, 'Kupić chleb');
+    expect(capture.hiddenCaptureDraftPages(VAULT)).toBe('');
+
+    capture.setCaptureText(VAULT, 'Kupić chleb\nKupić chleb żytni', OPEN);
+    capture.hideCaptureDrafts();
+    capture.endCaptureDraft(VAULT, 'Kupić chleb');
+    capture.showCaptureDrafts(note);
+    expect(capture.captureText(VAULT)).toBe('Kupić chleb żytni');
+  });
+});
+
+it('a window is told of what the other one stored or removed', async () => {
+  const capture = await newWindow();
+  const heard = vi.fn();
+  const stop = capture.watchCaptureDrafts(heard);
+  const tell = (key: string | null) => window.dispatchEvent(new StorageEvent('storage', { key }));
+  for (const key of [KEY, OLD_KEY, null]) tell(key);
+  expect(heard).toHaveBeenCalledTimes(3);
+  tell('brulion.quickCapture.target.v1');
+  stop();
+  tell(KEY);
+  expect(heard).toHaveBeenCalledTimes(3);
+});
+
+describe('what is typed before a notebook is open', () => {
+  it('goes after the draft that is stored', async () => {
+    window.localStorage.setItem(KEY, 'Lista lektur');
+    const capture = await newWindow();
+    capture.setEarlyCaptureText('Kupić chleb');
+    expect(capture.openCaptureDraft(VAULT)).toBe(true);
+    capture.settleCaptureDraft(VAULT, PLAIN, true);
+    expect(stored()).toBe('Lista lektur\nKupić chleb');
+    expect(capture.unsavedCaptureDrafts()).toEqual([]);
+  });
+
+  it.each([null, 'Lista lektur'])('is there once when it is typed on after it was stored (after %s)', async (before) => {
+    if (before) window.localStorage.setItem(KEY, before);
+    const all = (text: string) => [before, text].filter(Boolean).join('\n');
+    const capture = await newWindow();
+    capture.setEarlyCaptureText('Kupić chleb');
+    capture.storeEarlyCaptureText(VAULT);
+    expect(stored()).toBe(all('Kupić chleb'));
+    capture.setEarlyCaptureText('Kupić chleb żytni');
+    capture.openCaptureDraft(VAULT);
+    capture.settleCaptureDraft(VAULT, PLAIN, true);
+    expect(stored()).toBe(all('Kupić chleb żytni'));
+  });
+});
+
+describe('a notebook that is at another place now', () => {
+  it('has its drafts there, after those that are', async () => {
+    const other = '/dom/Przeniesiony';
+    const capture = await newWindow();
+    capture.setCaptureText(other, 'Lista lektur', PLAIN);
+    capture.setCaptureText(VAULT, 'Prezent dla Łucji', OPEN);
+    capture.hideCaptureDrafts();
+    capture.setCaptureText(VAULT, 'Kupić chleb', PLAIN);
+    capture.moveCaptureDrafts(VAULT, other);
+    expect(stored()).toBeNull();
+    expect(capture.captureText(VAULT)).toBe('');
+    expect(capture.captureText(other)).toBe('Lista lektur\nKupić chleb');
+    capture.showCaptureDrafts({ vaultPath: other, pageId: TODAY });
+    expect(capture.captureText(other)).toBe('Prezent dla Łucji');
+    expect(window.localStorage.getItem(KEY.replace(VAULT, other))).toBe('Lista lektur\nKupić chleb');
+  });
+
+  it('has what was typed on in memory once', async () => {
+    const other = '/dom/Przeniesiony';
+    const capture = await newWindow();
+    capture.setCaptureText(VAULT, 'Kupić chleb', PLAIN);
+    capture.setCaptureText(VAULT, 'Kupić chleb żytni', UNKNOWN);
+    capture.moveCaptureDrafts(VAULT, other);
+    capture.settleCaptureDraft(other, PLAIN, true);
+    expect(capture.captureText(other)).toBe('Kupić chleb żytni');
+    expect(stored()).toBeNull();
   });
 });
 
@@ -118,7 +276,7 @@ describe('a draft and the locks', () => {
     const tomorrow = { ...OPEN, encryptedPage: 'journals/2026-12-25.mdenc', isOpen: false };
     const capture = await newWindow();
     capture.setCaptureText(VAULT, 'Prezent dla Łucji', OPEN);
-    capture.settleCaptureDraft(VAULT, tomorrow);
+    capture.settleCaptureDraft(VAULT, tomorrow, true);
     capture.dropCaptureDrafts({ vaultPath: VAULT, pageId: TODAY });
     expect(capture.captureText(VAULT)).toBe('Prezent dla Łucji');
     capture.dropCaptureDrafts();

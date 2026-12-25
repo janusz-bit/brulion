@@ -100,6 +100,12 @@ function logUnknownToday(what: string, err: unknown): void {
   void diagLogEvent('app', 'warning', `quick capture: whether today's page ${what} is unknown: ${reason}`);
 }
 
+function readDaysAgain(): void {
+  const { ready, lockStatus, refreshCoreData } = useAppStore.getState();
+  if (!ready || lockStatus.locked) return;
+  refreshCoreData().catch((err: unknown) => logUnknownToday('is another', err));
+}
+
 /** Whether these encrypted pages are unlocked now; one that is brings its hidden draft back. */
 function useOpenPages(vaultPath: string, asked: string): ReadonlySet<string> {
   const client = useAppStore((s) => s.client);
@@ -142,18 +148,50 @@ function useOpenPages(vaultPath: string, asked: string): ReadonlySet<string> {
   return open;
 }
 
-/** The text of the capture: the draft of the notebook that is open, kept by `captureDraft.ts`. */
-function useCaptureDraft(vaultPath: string, target: CaptureTarget) {
+/**
+ * Whether the user is in this window with the capture. Its own window is hidden, never closed, by
+ * its button (`leave`) or by the system, which takes the focus: from then on it only follows what
+ * happens until it is shown again, or the user does something in it (`use`).
+ */
+function useCaptureIsInUse() {
+  const [isInUse, setIsInUse] = useState(true);
+  const use = useCallback(() => setIsInUse(true), []);
+  const leave = useCallback(() => setIsInUse(false), []);
+  useEffect(() => {
+    window.addEventListener('focus', use);
+    window.addEventListener('blur', leave);
+    return () => {
+      window.removeEventListener('focus', use);
+      window.removeEventListener('blur', leave);
+    };
+  }, [use, leave]);
+  return { isInUse, use, leave };
+}
+
+/** Whose draft the capture shows, and what is known of today there. */
+function useNotebookOfCapture() {
+  const vaultPath = useAppStore((s) => s.vaultPath);
+  const isDocsVault = useAppStore((s) => s.isDocsVault);
+  const previousVaultPath = useAppStore((s) => s.previousVaultPath);
   const todayPage = useAppStore((s) => s.journalDays.find((day) => day.isToday)?.pageId ?? null);
   const isEncrypted = useAppStore((s) => s.journalDays.some((d) => d.isToday && d.encrypted));
-  const encryptedPage = isEncrypted ? todayPage : null;
+  // The documentation takes no capture: what is typed there is for the notebook the user comes back
+  // to (without one, for the next that is opened), whose days are not known here.
+  if (isDocsVault) return { vaultPath: previousVaultPath ?? '', todayPage: null, encryptedPage: null };
+  return { vaultPath, todayPage, encryptedPage: isEncrypted ? todayPage : null };
+}
+
+/** The text of the capture: the draft of the notebook that is open, kept by `captureDraft.ts`. */
+function useCaptureDraft(target: CaptureTarget, isInUse: boolean) {
+  const { vaultPath, todayPage, encryptedPage } = useNotebookOfCapture();
+  const isDocsVault = useAppStore((s) => s.isDocsVault);
   const read = <T,>(ask: (vaultPath: string) => T) => () => ask(vaultPath);
   const text = useSyncExternalStore(watchCaptureDrafts, read(captureText));
   const secretPage = useSyncExternalStore(watchCaptureDrafts, read(secretCaptureDraftPage));
   const hiddenPages = useSyncExternalStore(watchCaptureDrafts, read(hiddenCaptureDraftPages));
 
   const pages = [...new Set([encryptedPage, ...hiddenPages.split('\u0000')])].filter(Boolean);
-  const openPages = useOpenPages(vaultPath, pages.join('\u0000'));
+  const openPages = useOpenPages(vaultPath, isDocsVault ? '' : pages.join('\u0000'));
   const isOpen = encryptedPage !== null && openPages.has(encryptedPage);
   const isKnown = todayPage !== null;
   const isForNewPage = target === 'page';
@@ -161,8 +199,8 @@ function useCaptureDraft(vaultPath: string, target: CaptureTarget) {
   dayRef.current = { isKnown, encryptedPage, isOpen, isForNewPage };
 
   useEffect(
-    () => settleCaptureDraft(vaultPath, { isKnown, encryptedPage, isOpen, isForNewPage }),
-    [vaultPath, isKnown, encryptedPage, isOpen, isForNewPage],
+    () => settleCaptureDraft(vaultPath, { isKnown, encryptedPage, isOpen, isForNewPage }, isInUse),
+    [vaultPath, isKnown, encryptedPage, isOpen, isForNewPage, isInUse],
   );
 
   // Typing it is a use of the page: its time is not over under the hands.
@@ -172,7 +210,7 @@ function useCaptureDraft(vaultPath: string, target: CaptureTarget) {
     (next: string) => setCaptureText(vaultPath, next, dayRef.current),
     [vaultPath],
   );
-  return { text, setText, dayRef };
+  return { vaultPath, text, setText, dayRef };
 }
 
 export interface QuickCaptureBodyProps {
@@ -199,10 +237,25 @@ export function QuickCaptureBody({
   const pushToast = useAppStore((s) => s.pushToast);
   const isLocked = useAppStore((s) => s.lockStatus.locked);
 
-  const [target, setTarget] = useState<CaptureTarget>(readStoredTarget);
   const [title, setTitle] = useState('');
   const vaultPath = useAppStore((s) => s.vaultPath);
-  const { text, setText, dayRef } = useCaptureDraft(vaultPath, target);
+  const { isInUse, use, leave } = useCaptureIsInUse();
+  const [target, setTarget] = useState<CaptureTarget>(readStoredTarget);
+  const { vaultPath: draftVault, text, setText: setDraft, dayRef } = useCaptureDraft(target, isInUse);
+  const setText = useCallback(
+    (next: string) => {
+      use();
+      setDraft(next);
+    },
+    [setDraft, use],
+  );
+  const chooseTarget = useCallback(
+    (next: CaptureTarget) => {
+      use();
+      setTarget(next);
+    },
+    [use],
+  );
   const [draftRestored, setDraftRestored] = useState(false);
   const [voiceNote, setVoiceNote] = useState<RecordedVoiceNote | null>(null);
   const [isRecording, setIsRecording] = useState(false);
@@ -214,9 +267,9 @@ export function QuickCaptureBody({
   const voiceRef = useRef<VoiceNoteStripHandle | null>(null);
 
   useLayoutEffect(() => {
-    setDraftRestored(openCaptureDraft(vaultPath));
-    setSaveError(null);
-  }, [vaultPath]);
+    setDraftRestored(openCaptureDraft(draftVault));
+  }, [draftVault]);
+  useLayoutEffect(() => setSaveError(null), [vaultPath]);
 
   // A text that was handed over goes after the draft that is there.
   const givenRef = useRef('');
@@ -224,9 +277,21 @@ export function QuickCaptureBody({
     if (initialText === givenRef.current) return;
     givenRef.current = initialText;
     if (initialText.trim()) {
-      addCaptureText(useAppStore.getState().vaultPath, initialText, dayRef.current);
+      addCaptureText(draftVault, initialText, dayRef.current);
     }
-  }, [initialText, dayRef]);
+  }, [initialText, dayRef, draftVault]);
+
+  // Nothing tells this window that a day is over: it asks when the user comes back to it.
+  const dayReadRef = useRef(localTodayIso());
+  useEffect(() => {
+    const onFocus = () => {
+      if (dayReadRef.current === localTodayIso()) return;
+      dayReadRef.current = localTodayIso();
+      readDaysAgain();
+    };
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, []);
 
   useEffect(() => {
     try {
@@ -264,11 +329,12 @@ export function QuickCaptureBody({
   const finishClose = useCallback(() => {
     setDiscardConfirm(false);
     if (host === 'window') {
+      leave();
       void closeOrHideWindow();
     } else {
       onClose?.();
     }
-  }, [host, onClose]);
+  }, [host, leave, onClose]);
 
   const handleRequestCancel = useCallback(() => {
     if (voiceRef.current?.isRecording()) {
@@ -419,7 +485,7 @@ export function QuickCaptureBody({
         }
       }
 
-      endCaptureDraft(vaultPath, text);
+      endCaptureDraft(draftVault, text);
       setTitle('');
       setVoiceNote(null);
       setDraftRestored(false);
@@ -451,8 +517,12 @@ export function QuickCaptureBody({
       });
       finishClose();
     } catch (err) {
+      const { code } = normalizeRpcError(err);
+      // Today's page is another than this window knows (made ahead for the new day, encrypted on
+      // another device): once it knows, the text is off the disk.
+      if (code === 'note_locked' || code === 'note_encrypted') readDaysAgain();
       setSaveError(
-        normalizeRpcError(err).code === 'other_vault'
+        code === 'other_vault'
           ? t('captureNotebookChanged')
           : err instanceof Error
             ? err.message
@@ -466,6 +536,7 @@ export function QuickCaptureBody({
     quickCapture,
     createNewPage,
     destinationLabel,
+    draftVault,
     finishClose,
     language,
     navigate,
@@ -496,17 +567,17 @@ export function QuickCaptureBody({
     }
     if (event.altKey && event.key === '1') {
       event.preventDefault();
-      setTarget('journal');
+      chooseTarget('journal');
       return;
     }
     if (event.altKey && event.key === '2') {
       event.preventDefault();
-      setTarget('page');
+      chooseTarget('page');
       return;
     }
     if (event.altKey && event.key === '3') {
       event.preventDefault();
-      setTarget('task');
+      chooseTarget('task');
       return;
     }
     if (event.key === 'Escape' && host === 'window') {
@@ -531,7 +602,7 @@ export function QuickCaptureBody({
       testIdPrefix="capture-target"
       block={compact}
       value={target}
-      onChange={setTarget}
+      onChange={chooseTarget}
       options={[
         { value: 'journal', label: t('captureTargetJournal') },
         { value: 'page', label: t('captureTargetPage') },
@@ -585,7 +656,7 @@ export function QuickCaptureBody({
               variant="ghost"
               size="sm"
               onClick={() => {
-                endCaptureDraft(vaultPath, text);
+                endCaptureDraft(draftVault, text);
                 setDraftRestored(false);
               }}
             >

@@ -4873,7 +4873,8 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           syncLabel:
             settings.language === 'en' ? 'Local' : settings.language === 'de' ? 'Lokal' : 'Lokalny',
         });
-        emit({ type: 'vault.changed', vaultPath, reason: 'created' });
+        // (The folder of a known notebook is not made anew.)
+        emit({ type: 'vault.changed', vaultPath, reason: existingIdx >= 0 ? 'opened' : 'created' });
         const result: RpcResult<'vault.create'> = {
           open: vaultOpen,
           path: vaultPath,
@@ -4905,7 +4906,11 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           previousUserVaultPath = recentVaults[0]?.path ?? null;
         }
         const wasActive = !isDocsVault && vaultPath === targetPath;
-        emit({ type: 'vault.changed', vaultPath: targetPath, reason: 'deleted' });
+        emit({
+          type: 'vault.changed',
+          vaultPath: targetPath,
+          reason: p.deleteFiles ? 'deleted' : 'removed',
+        });
         if (wasActive) {
           const next = recentVaults[0];
           if (next) {

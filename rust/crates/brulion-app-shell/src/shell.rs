@@ -981,6 +981,14 @@ impl AppShell {
                 "Cannot create a user notebook at the documentation path",
             ));
         }
+        // (A folder with something in it is a notebook that was there already, maybe one of the list.)
+        let is_new = self.fs.metadata(&clean).is_none()
+            || self.fs.read_dir(&clean).is_ok_and(|names| names.is_empty());
+        let reason = if is_new {
+            VaultChangeReason::Created
+        } else {
+            VaultChangeReason::Opened
+        };
         if !self.fs.create_dir_all(&clean) {
             return Err(RpcError::io(format!("Cannot create vault folder: {clean}")));
         }
@@ -992,8 +1000,7 @@ impl AppShell {
                 trimmed.to_string()
             }
         };
-        let status =
-            self.mount_vault(&clean, Some(display_name), VaultChangeReason::Created, true)?;
+        let status = self.mount_vault(&clean, Some(display_name), reason, true)?;
         if let Some(open) = self.open.as_mut() {
             let _ = open.vault.save_config(&VaultConfig::default());
             open.sync_events();
@@ -1085,7 +1092,11 @@ impl AppShell {
         // (Before the next one is opened: the windows forget what they keep for this one.)
         self.emit(ShellEvent::VaultChanged {
             vault_path: clean.clone(),
-            reason: VaultChangeReason::Deleted,
+            reason: if delete_files {
+                VaultChangeReason::Deleted
+            } else {
+                VaultChangeReason::Removed
+            },
         });
         if is_active {
             let next_path = self

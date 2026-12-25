@@ -45,9 +45,13 @@ interface Holding {
   page: string | null;
   /** Typed while it was not known what today's page is, which it still is not. */
   isUnsettled: boolean;
-  /** That page was open with the text here: it goes with its lock. */
+  /** That page was open with the text here, and some of it was typed: it goes with its lock. */
   isSecret: boolean;
+  /** Typed, or typed on, since it was stored: what is not outlives a lock by hand. */
+  isTyped: boolean;
 }
+
+const NEW: Holding = { page: null, isUnsettled: false, isSecret: false, isTyped: true };
 
 /** One piece of typed text. */
 interface Piece {
@@ -78,7 +82,7 @@ class Typed {
 
   add(vault: string | null, win: WindowView, isUnsettled: boolean): string {
     const mark = `«${this.pieces.length} żółć»`;
-    const holding = { page: null, isUnsettled, isSecret: false };
+    const holding = { ...NEW, isUnsettled };
     this.pieces.push({ mark, vault, in: new Map([[win.id, holding]]), plainIn: new Set(), isEnded: false, isGone: false });
     return mark;
   }
@@ -99,6 +103,18 @@ class Typed {
     return by.unsaved().some(({ text }) => text.includes(piece.mark));
   }
 
+  isAlsoElsewhere(text: string): boolean {
+    return this.of(text).some((piece) => this.isShared(piece));
+  }
+
+  /** `text` of `win` is a stored one, or would be if the storage took it. */
+  isPlain(text: string, win: WindowView): boolean {
+    return this.of(text).every((piece) => {
+      const now = piece.in.get(win.id);
+      return !now || (now.page === null && !now.isUnsettled);
+    });
+  }
+
   private isShared(piece: Piece): boolean {
     return new Set([...piece.plainIn, ...piece.in.keys()]).size > 1;
   }
@@ -108,6 +124,16 @@ class Typed {
     for (const piece of this.of(text)) {
       piece.vault ??= vault;
       if (storage().includes(piece.mark)) piece.plainIn.add(win.id);
+    }
+  }
+
+  /** `text` was stored before a notebook was open, and is typed on: it is for the next one again. */
+  takeBack(text: string, win: WindowView): void {
+    for (const piece of this.of(text)) {
+      // (Its field had it all the time, also when the notebook it was stored for was deleted.)
+      piece.vault = null;
+      piece.isGone = false;
+      piece.in.set(win.id, { ...NEW, isUnsettled: true });
     }
   }
 
@@ -123,11 +149,16 @@ class Typed {
     piece.isEnded = true;
   }
 
-  /** `text` of `win` was typed on: what is typed into the text of an encrypted page is of it. */
-  join(text: string, win: WindowView): void {
+  /** `text` of `win` is one now, typed on or not: what is in the text of an encrypted page is of it. */
+  join(text: string, win: WindowView, isTyped = true): void {
     const pieces = this.of(text);
     const now = this.holding(pieces, win);
-    if (now.page !== null) for (const piece of pieces) piece.in.set(win.id, { ...now });
+    for (const piece of pieces) {
+      const before = piece.in.get(win.id);
+      if (!isTyped && now.page === null) continue;
+      const own = now.page === null ? (before ?? NEW) : now;
+      piece.in.set(win.id, { ...own, isTyped: isTyped || Boolean(before?.isTyped) });
+    }
   }
 
   /** The piece `mark` was typed over all of `text`: it is the same draft. */
@@ -135,7 +166,8 @@ class Typed {
     const before = this.holding(this.of(text), win);
     for (const piece of this.of(mark)) {
       const now = piece.in.get(win.id)!;
-      piece.in.set(win.id, { ...before, isUnsettled: before.isUnsettled || now.isUnsettled });
+      const isUnsettled = before.isUnsettled || now.isUnsettled;
+      piece.in.set(win.id, { ...before, isUnsettled, isTyped: true });
     }
     this.end(text, win);
   }
@@ -156,6 +188,7 @@ class Typed {
       page: all.find(({ page }) => page !== null)?.page ?? null,
       isUnsettled: all.some(({ isUnsettled }) => isUnsettled),
       isSecret: all.some(({ isSecret }) => isSecret),
+      isTyped: all.some(({ isTyped }) => isTyped),
     };
   }
 
@@ -168,18 +201,43 @@ class Typed {
       ? (before.page ?? (before.isUnsettled ? day.encryptedPage : null))
       : (day.encryptedPage ?? before.page);
     const isOpen = page !== null && page === day.encryptedPage && day.isOpen;
-    const isSecret = page !== null && (before.isSecret || isOpen);
+    const isSecret = page !== null && (before.isSecret || (isOpen && before.isTyped));
     for (const piece of pieces) {
-      piece.in.set(win.id, { page, isUnsettled: false, isSecret });
+      // (What is stored now was typed before that.)
+      const isTyped = page !== null && isInMemory && Boolean(piece.in.get(win.id)?.isTyped);
+      piece.in.set(win.id, { page, isUnsettled: false, isSecret, isTyped });
       if (page === null) piece.plainIn.add(win.id);
     }
   }
 
-  private secrets(win: WindowView, page?: string): Piece[] {
-    return this.pieces.filter((piece) => {
+  /** What holds in `win` of the pieces for `page` of the notebook, or for any page. */
+  private held(win: WindowView, vault?: string, page?: string): Array<[Piece, Holding]> {
+    return this.pieces.flatMap((piece): Array<[Piece, Holding]> => {
       const now = piece.in.get(win.id);
-      return now?.isSecret && (page === undefined || now.page === page);
+      const isOf = page === undefined ? now?.page : now?.page === page && piece.vault === vault;
+      return now && isOf ? [[piece, now]] : [];
     });
+  }
+
+  private secrets(win: WindowView, vault?: string, page?: string): Piece[] {
+    const held = this.held(win, vault, page);
+    return held.flatMap(([piece, now]) => (now.isSecret && now.isTyped ? [piece] : []));
+  }
+
+  /** The page has another name now. */
+  renamed(vault: string, page: string, to: string): void {
+    for (const win of this.windows) {
+      for (const [, now] of this.held(win, vault, page)) now.page = to;
+    }
+  }
+
+  /** The page is deleted: what is hidden for it is gone, what is on the screen is nobody's secret. */
+  deleted(vault: string, page: string, wasHidden: (win: WindowView, piece: Piece) => boolean): void {
+    for (const win of this.windows) {
+      const secrets = this.secrets(win, vault, page);
+      for (const [, now] of this.held(win, vault, page)) now.isSecret = false;
+      for (const piece of secrets) if (wasHidden(win, piece)) this.leave(piece, win);
+    }
   }
 
   /** The pages of the notebook that have a secret somewhere. */
@@ -191,11 +249,12 @@ class Typed {
   }
 
   /** A lock by hand, of `page` or of all: what was open of it is nowhere in any window. */
-  dropped(page?: string): void {
+  dropped(vault?: string, page?: string): void {
     for (const win of this.windows) {
-      for (const piece of this.secrets(win, page)) {
-        this.leave(piece, win);
-      }
+      const secrets = this.secrets(win, vault, page);
+      // (What was stored before stays, alone.)
+      for (const [, now] of this.held(win, vault, page)) now.isSecret = false;
+      for (const piece of secrets) this.leave(piece, win);
     }
   }
 
@@ -213,20 +272,21 @@ class Typed {
   }
 
   /** The page was unlocked, or decrypted for good (`isForGood`): what was hidden for it is shown. */
-  shown(page: string, isForGood = false): void {
+  shown(vault: string, page: string, isForGood = false): void {
     for (const win of this.windows) {
-      const pieces = this.secrets(win, page);
-      for (const { mark, vault } of pieces) {
-        expect(win.text(vault!), `${mark} is back`).toContain(mark);
+      const pieces = this.secrets(win, vault, page);
+      for (const { mark } of pieces) {
+        expect(win.text(vault), `${mark} is back`).toContain(mark);
       }
-      for (const { vault } of pieces.slice(0, 1)) {
-        // (With the text of another page that is open it goes and comes as that one does.)
-        const together = this.of(win.text(vault!));
-        const other = together
-          .flatMap((piece) => piece.in.get(win.id) ?? [])
-          .find((now) => now.isSecret && now.page !== page);
-        const now = other ?? { page, isUnsettled: false, isSecret: !isForGood };
-        for (const piece of together) piece.in.set(win.id, { ...now });
+      if (pieces.length === 0) continue;
+      // (With the text of another page that is open it goes and comes as that one does.)
+      const together = this.of(win.text(vault));
+      const other = together
+        .flatMap((piece) => piece.in.get(win.id) ?? [])
+        .find((now) => now.isSecret && now.page !== page);
+      const now = other ?? { page, isUnsettled: false, isSecret: !isForGood };
+      for (const piece of together) {
+        piece.in.set(win.id, { ...now, isTyped: Boolean(piece.in.get(win.id)?.isTyped) });
       }
     }
   }
@@ -280,8 +340,8 @@ async function newWindow(id: string) {
     text: capture.captureText,
     unsaved: () => unsavedTexts(session.unsavedDrafts()),
   };
-  const now = { isShown: false, isKnown: true, isForNewPage: false, hasStarted: false, early: '' };
-  return { ...capture, ...now, view };
+  const now = { isShown: false, isKnown: true, isForNewPage: false, hasStarted: false };
+  return { ...capture, ...now, early: '', isEarlyStored: false, view };
 }
 
 const OLD_KEY = 'brulion.quickCapture.draft.v1';
@@ -314,13 +374,14 @@ describe('the draft of the quick capture, over random steps', () => {
       if (isFull) throw new DOMException('pełny', 'QuotaExceededError');
       setItem.apply(this, item);
     });
-    // One notebook begins with an encrypted today, the other with a plain one.
+    // One notebook begins with an encrypted today, the other with a plain one. (The page of a day
+    // has the same id in each.)
     const today = new Map<string, string | null>([
-      ['A', 'dni/A-0.mdenc'],
+      ['A', 'dni/0.mdenc'],
       ['B', null],
     ]);
     const pages = new Map([
-      ['A', ['dni/A-0.mdenc']],
+      ['A', ['dni/0.mdenc']],
       ['B', [] as string[]],
     ]);
     const openPages = new Set<string>();
@@ -328,6 +389,9 @@ describe('the draft of the quick capture, over random steps', () => {
     let nights = 0;
     let win = windows[0]!;
     const inEach = (tell: (one: typeof win) => void) => windows.forEach(tell);
+    // The dialog is there while it is open; the capture's own window is hidden, and goes on.
+    const isThere = (one: typeof win) =>
+      one.isShown || (one.view.id === 'capture' && one.hasStarted);
     const day = (one = win): CaptureDay => {
       const page = one.isKnown ? today.get(vault)! : null;
       const isOpen = page !== null && openPages.has(page);
@@ -345,7 +409,8 @@ describe('the draft of the quick capture, over random steps', () => {
       const before = one.captureText(vault);
       one.openCaptureDraft(vault);
       one.hasStarted = true;
-      typed.give(one.early, vault, one.view);
+      const early = one.isEarlyStored ? '' : one.early;
+      typed.give(early, vault, one.view);
       one.early = '';
       if (!isFull) expect(window.localStorage.getItem(OLD_KEY)).toBeNull();
       if (window.localStorage.getItem(OLD_KEY) === null) {
@@ -353,11 +418,16 @@ describe('the draft of the quick capture, over random steps', () => {
         typed.give(old + storedNow(), vault, one.view);
         for (const mark of marksIn(old + before)) expect(one.captureText(vault)).toContain(mark);
       }
-      typed.join(one.captureText(vault), one.view);
+      typed.join(one.captureText(vault), one.view, early !== '');
     };
     const early = (write: (mark: string) => void) => {
-      if (!win.hasStarted) write(typed.add(null, win.view, true));
+      if (win.hasStarted) return;
+      // (Stored, and in the other window by now, or in a storage that takes nothing: that copy stays,
+      // and the text is there twice. Nothing is lost.)
+      if (win.isEarlyStored && (isFull || typed.isAlsoElsewhere(win.early))) return;
+      write(typed.add(null, win.view, true));
     };
+    const done: string[] = [];
     const steps: Record<string, () => unknown> = {
       'the window is made anew': async () => {
         if (win.view.unsaved().length > 0) return;
@@ -396,7 +466,7 @@ describe('the draft of the quick capture, over random steps', () => {
         typed.hidden();
         inEach((one) => {
           one.isKnown = next() < 0.7;
-          if (one.isShown) open(one);
+          if (isThere(one)) open(one);
         });
       },
       'today is asked anew': () => (win.isKnown = false),
@@ -419,7 +489,7 @@ describe('the draft of the quick capture, over random steps', () => {
         if (!pageId) return;
         openPages.delete(pageId);
         inEach((one) => one.dropCaptureDrafts({ vaultPath: vault, pageId }));
-        typed.dropped(pageId);
+        typed.dropped(vault, pageId);
       },
       'the time is over': () => {
         openPages.clear();
@@ -435,13 +505,38 @@ describe('the draft of the quick capture, over random steps', () => {
         if (!pageId) return;
         openPages.add(pageId);
         inEach((one) => one.showCaptureDrafts({ vaultPath: vault, pageId }));
-        typed.shown(pageId);
+        typed.shown(vault, pageId);
+      },
+      'the page gets another name': () => {
+        const pageId = today.get(vault);
+        if (!pageId) return;
+        const to = `${pageId}.${done.length}.mdenc`;
+        inEach((one) => one.moveCaptureDraftPage({ vaultPath: vault, pageId }, to));
+        typed.renamed(vault, pageId, to);
+        if (openPages.delete(pageId)) openPages.add(to);
+        pages.set(vault, pages.get(vault)!.map((page) => (page === pageId ? to : page)));
+        today.set(vault, to);
+      },
+      'the page is deleted': () => {
+        const pageId = today.get(vault);
+        if (!pageId) return;
+        const hidden = new Map(
+          windows.map(({ view }) => [
+            view.id,
+            view.unsaved().flatMap((it) => (it.hidden ? marksIn(it.text) : [])),
+          ]),
+        );
+        inEach((one) => one.moveCaptureDraftPage({ vaultPath: vault, pageId }, null));
+        typed.deleted(vault, pageId, ({ id }, { mark }) => hidden.get(id)!.includes(mark));
+        openPages.delete(pageId);
+        pages.set(vault, pages.get(vault)!.filter((page) => page !== pageId));
+        today.set(vault, null);
       },
       'decrypt for good': () => {
         const pageId = today.get(vault);
         if (!pageId) return;
         inEach((one) => one.releaseCaptureDrafts({ vaultPath: vault, pageId }));
-        typed.shown(pageId, true);
+        typed.shown(vault, pageId, true);
         openPages.delete(pageId);
         pages.set(vault, pages.get(vault)!.filter((page) => page !== pageId));
         today.set(vault, null);
@@ -449,7 +544,7 @@ describe('the draft of the quick capture, over random steps', () => {
       midnight: () => {
         nights += 1;
         for (const path of today.keys()) {
-          const page = next() < 0.5 ? null : `dni/${path}-${nights}.mdenc`;
+          const page = next() < 0.5 ? null : `dni/${nights}.mdenc`;
           today.set(path, page);
           if (page) pages.get(path)!.push(page);
         }
@@ -471,15 +566,17 @@ describe('the draft of the quick capture, over random steps', () => {
       },
       'type before a notebook is open': () =>
         early((mark) => {
+          if (win.isEarlyStored) typed.takeBack(win.early, win.view);
+          win.isEarlyStored = false;
           win.early = `${win.early} ${mark}`;
           win.setEarlyCaptureText(win.early);
         }),
       'the locked shell tells of a plain today': () => {
-        if (today.get(vault) !== null || win.hasStarted) return;
+        if (today.get(vault) !== null || win.hasStarted || win.isEarlyStored) return;
         win.storeEarlyCaptureText(vault);
         typed.give(win.early + storedNow(), vault, win.view);
         typed.settle(win.early, win.view, { ...day(), encryptedPage: null, isForNewPage: false });
-        win.early = '';
+        win.isEarlyStored = true;
       },
       'an older version leaves a draft': () => {
         if (window.localStorage.getItem(OLD_KEY) !== null || isFull) return;
@@ -487,7 +584,6 @@ describe('the draft of the quick capture, over random steps', () => {
       },
       'the storage is full, or free again': () => (isFull = !isFull),
     };
-    const done: string[] = [];
     for (let i = 0; i < 200; i += 1) {
       win = pick(windows);
       const name = pick(Object.keys(steps));
@@ -496,11 +592,20 @@ describe('the draft of the quick capture, over random steps', () => {
         await steps[name]!();
         inEach((one) => {
           // What the component does whenever something it shows or knows has changed.
-          if (!one.isShown || !one.isKnown) return;
+          if (!isThere(one) || !one.isKnown) return;
+          const isInUse = one.isShown && one === win;
           const text = one.captureText(vault);
           const isInMemory = one.view.unsaved().some((it) => !it.hidden && it.text === text);
-          one.settleCaptureDraft(vault, day(one));
-          typed.settle(text, one.view, day(one), isInMemory);
+          const isLeft = !isInUse && (!isInMemory || typed.isPlain(text, one.view));
+          const others = windows.filter((it) => it !== one);
+          const before = others.map((it) => it.captureText(vault));
+          one.settleCaptureDraft(vault, day(one), isInUse);
+          if (!isLeft) typed.settle(text, one.view, day(one), isInMemory);
+          // (Only where the user is a stored text goes into the memory.)
+          const what = `the text of the other window, by ${one.view.id}`;
+          if (isLeft) {
+            expect(others.map((it) => it.captureText(vault)), what).toEqual(before);
+          }
         });
         typed.check(vault, windows.filter(({ isShown }) => isShown).map(({ view }) => view));
       } catch (err) {
@@ -544,7 +649,7 @@ describe('the draft of the quick capture, over random steps', () => {
     const lock = async (event: { pageId?: string; timeOver?: boolean; byHand?: boolean }) => {
       server.open = false;
       await server.emit({ type: 'encryption.locked', ...event });
-      if (event.byHand) typed.dropped(event.pageId);
+      if (event.byHand) typed.dropped(home, event.pageId);
       else typed.hidden();
     };
     const steps: Record<string, () => unknown> = {
@@ -570,7 +675,7 @@ describe('the draft of the quick capture, over random steps', () => {
         act(() => state().openQuickCapture(''));
         await screen.findByTestId('quick-capture');
         await flush();
-        if (day().isOpen) typed.shown(server.todayId);
+        if (day().isOpen) typed.shown(home, server.todayId);
       },
       'hand over': async () => {
         if (field()) return;
@@ -600,7 +705,7 @@ describe('the draft of the quick capture, over random steps', () => {
         fireEvent.focus(window);
         await flush();
         // (A closed dialog asks for it when it is opened.)
-        if (server.open && field() && day().isKnown) typed.shown(server.todayId);
+        if (server.open && field() && day().isKnown) typed.shown(home, server.todayId);
       },
       midnight: async () => {
         server.open = false;

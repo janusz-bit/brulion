@@ -768,6 +768,19 @@ describe('the quick capture, when another notebook is opened', () => {
     expect(JSON.stringify({ ...window.localStorage })).not.toContain(TYPED);
   });
 
+  it('keeps the draft of one that was only taken off the list', async () => {
+    const app = await openFollower('quick-capture');
+    typeInto(field(), TYPED);
+    await app.tell({ type: 'vault.changed', vaultPath: FIRST, reason: 'closed' });
+    await app.tell({ type: 'vault.changed', vaultPath: FIRST, reason: 'removed' });
+    await app.opened(SECOND);
+    await waitFor(() => expect(state().ready).toBe(true));
+    expect(field()).toHaveValue('');
+    await app.opened(FIRST);
+    await waitFor(() => expect(state().ready).toBe(true));
+    expect(field()).toHaveValue(TYPED);
+  });
+
   it('forgets the draft of the open one when that is deleted, and shows the next', async () => {
     const app = await openFollower('quick-capture');
     typeInto(field(), TYPED);

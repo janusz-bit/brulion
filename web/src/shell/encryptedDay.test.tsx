@@ -392,6 +392,146 @@ describe('today’s page is encrypted', () => {
     stop();
   }, 30_000);
 
+  it.each(['journal', 'page'])(
+    'a stored draft (typed for the %s) that was only looked at outlives a lock by hand',
+    async (typedFor) => {
+      const server = await openApp();
+      server.isPlain = true;
+      await refresh();
+      await openCapture();
+      fireEvent.click(screen.getByTestId(`capture-target-${typedFor}`));
+      type('Kupić żółty ser');
+      await closeCapture();
+      expect(stored()).toBe('Kupić żółty ser');
+
+      server.isPlain = false;
+      server.open = true;
+      await refresh();
+      await openCapture();
+      fireEvent.click(screen.getByTestId('capture-target-journal'));
+      await act(async () => {});
+      expect(stored()).toBeNull();
+      await closeCapture();
+      server.open = false;
+      await server.emit({ type: 'encryption.locked', byHand: true });
+      await openCapture();
+      expect(field().value).toBe('Kupić żółty ser');
+    },
+    30_000,
+  );
+
+  it('a stored draft outlives its notebook’s place on the list, and goes with its files', async () => {
+    await openApp();
+    const home = state().vaultPath;
+    await openNotebook(OTHER);
+    await openCapture();
+    type('Kupić żółty ser');
+    await closeCapture();
+    const remove = async (isDeleted: boolean) => {
+      await openNotebook(home);
+      await act(async () => void (await state().deleteVault(OTHER, isDeleted)));
+    };
+    await remove(false);
+    await openNotebook(OTHER);
+    await openCapture();
+    expect(field().value).toBe('Kupić żółty ser');
+    await closeCapture();
+    // Made with "Create" in the folder of a notebook of the list, it is that one.
+    await openNotebook(home);
+    await act(async () => void (await state().createVault('Inny', OTHER)));
+    await openCapture();
+    expect(field().value).toBe('Kupić żółty ser');
+    await closeCapture();
+
+    await remove(true);
+    await openNotebook(OTHER);
+    await openCapture();
+    expect(field().value).toBe('');
+    expect(stored()).toBeNull();
+  }, 30_000);
+
+  it('what is typed in the documentation is for the notebook the user comes back to', async () => {
+    const server = await openApp();
+    await act(async () => void (await state().openDocsVault({ silent: true })));
+    expect(state().isDocsVault).toBe(true);
+    await openCapture();
+    type('Prezent dla Łucji');
+    // Nobody knows there whether today's page is encrypted.
+    expect(stored()).toBeNull();
+    await closeCapture();
+    await act(async () => void (await state().openDocsVault({ toggle: true, silent: true })));
+    expect(state().isDocsVault).toBe(false);
+    server.open = true;
+    await openCapture();
+    expect(field().value).toBe('Prezent dla Łucji');
+    expect(stored()).toBeNull();
+    fireEvent.click(screen.getByTestId('capture-save-btn'));
+    await waitFor(() => expect(screen.queryByTestId('quick-capture')).toBeNull());
+    expect(server.calls).toContainEqual({
+      method: 'journal.capture',
+      params: { text: 'Prezent dla Łucji' },
+    });
+  }, 30_000);
+
+  it.each(['journal', 'task'])('a %s that was saved is not saved twice when only the reading fails', async (target) => {
+    const server = await openApp();
+    server.open = true;
+    await openCapture('Kupić żłobek');
+    fireEvent.click(screen.getByTestId(`capture-target-${target}`));
+    const read = state().refreshCoreData;
+    act(() =>
+      useAppStore.setState({
+        refreshCoreData: () => {
+          const failed = Promise.reject(new Error('dysk zajęty'));
+          // (Others read the notebook too, and do not ask how it went.)
+          failed.catch(() => {});
+          return failed;
+        },
+      }),
+    );
+    fireEvent.click(screen.getByTestId('capture-save-btn'));
+    await waitFor(() => expect(screen.queryByTestId('quick-capture')).toBeNull());
+    act(() => useAppStore.setState({ refreshCoreData: read }));
+    await openCapture();
+    expect(field().value).toBe('');
+  }, 30_000);
+
+  it('a draft leaves the disk once the shell says that its day is an encrypted one', async () => {
+    const server = await openApp();
+    server.isPlain = true;
+    await refresh();
+    await openCapture();
+    type('Prezent dla Łucji');
+    expect(stored()).toBe('Prezent dla Łucji');
+    // The new day has a page made ahead; nothing has told the window.
+    server.isPlain = false;
+    fireEvent.click(screen.getByTestId('capture-target-journal'));
+    fireEvent.click(screen.getByTestId('capture-save-btn'));
+    expect(await screen.findByTestId('capture-error')).toHaveTextContent(DAY_IS_LOCKED);
+    await waitFor(() => expect(stored()).toBeNull());
+    expect(field().value).toBe('Prezent dla Łucji');
+  }, 30_000);
+
+  it('the days are read again when the user comes back on another one', async () => {
+    const server = await openApp();
+    server.isPlain = true;
+    await refresh();
+    await openCapture();
+    type('Prezent dla Łucji');
+    server.isPlain = false;
+    fireEvent.focus(window);
+    await act(async () => {});
+    expect(stored()).toBe('Prezent dla Łucji');
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 24 * 3_600_000 });
+    try {
+      fireEvent.focus(window);
+      await waitFor(() => expect(stored()).toBeNull());
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(field().value).toBe('Prezent dla Łucji');
+  }, 30_000);
+
   it('nothing of the text is left in the store after a lock', async () => {
     const server = await openApp();
     server.open = true;

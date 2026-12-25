@@ -600,6 +600,27 @@ describe('quick capture', () => {
     expect(app.commands).not.toContain('quit_app');
   });
 
+  it('has a text once that is typed on between the unlock and the notebook', async () => {
+    await shell.call('lock.lock', {});
+    let answer = () => {};
+    before['app.bootstrap'] = () => new Promise<void>((resolve) => (answer = resolve));
+    open('quick-capture');
+    fireEvent.change(await screen.findByTestId('capture-early-textarea'), {
+      target: { value: 'Kupić chleb' },
+    });
+    await act(async () => answer());
+    await waitFor(() => expect(stored()).toBe('Kupić chleb'));
+
+    before['app.bootstrap'] = () => new Promise<void>((resolve) => (answer = resolve));
+    await unlockElsewhere();
+    const early = await screen.findByTestId<HTMLTextAreaElement>('capture-early-textarea');
+    expect(early.value).toBe('Kupić chleb');
+    fireEvent.change(early, { target: { value: 'Kupić chleb żytni' } });
+    await act(async () => answer());
+    expect((await field()).value).toBe('Kupić chleb żytni');
+    await waitFor(() => expect(stored()).toBe('Kupić chleb żytni'));
+  });
+
   it.each([
     { what: 'typed', given: undefined, early: 'Kup mleko', text: 'Wcześniejsza myśl\nKup mleko' },
     {

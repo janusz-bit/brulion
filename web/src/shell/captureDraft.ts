@@ -6,11 +6,15 @@
  * text for a today whose page is encrypted, or not known yet to be plain, never gets there: it is in
  * the memory of this window alone, and once it was for an encrypted page it stays there, whatever it
  * is for by now. The main window's dialog and the capture's own window share what is stored, not what
- * is in memory: a draft in memory removes or replaces only the stored text it was made from.
+ * is in memory: a draft in memory removes or replaces only the stored text it was made from. A stored
+ * text leaves the disk for the memory only where the user is (`isInUse`): the capture's own window is
+ * hidden, never closed, and must not take what is typed in the other one.
  *
  * What was in memory while its encrypted page was open is treated at a lock as every draft of an
  * encrypted note is (`sessionDrafts.ts`): hidden when the time was over, dropped by a lock by hand.
- * The app's lock and another notebook, which nobody meant for it, hide it too. After midnight a draft
+ * The app's lock and another notebook, which nobody meant for it, hide it too. A stored text that was
+ * only looked at while the page was open is no secret of it: a lock by hand leaves it (`kept`), until it
+ * is typed on. After midnight a draft
  * is of today's page, not of yesterday's any more: that is where it goes when it is saved.
  */
 
@@ -35,6 +39,8 @@ interface MemoryDraft {
   secret: boolean;
   /** The stored text it was made from and still holds; empty once that was removed. */
   taken: string;
+  /** What was stored, not typed on since: nobody typed it for the page, and no lock drops it. */
+  kept: string;
 }
 
 interface HiddenDraft extends MemoryDraft {
@@ -63,6 +69,9 @@ const drafts = new Map<string, MemoryDraft>();
 const hiddenDrafts = new Set<HiddenDraft>();
 /** By notebook: the stored draft, where the browser's storage took none, and what it has instead. */
 const notStored = new Map<string, { text: string; instead: string }>();
+
+/** What was typed before a notebook was open and is stored for this one already. */
+let storedEarly: { vaultPath: string; text: string } | null = null;
 
 const watchers = new Set<() => void>();
 
@@ -157,7 +166,7 @@ function takeOldDraft(vaultPath: string): void {
   // (A storage that does not take it, or does not let go of it, keeps it for another time.)
   if (draft) {
     if (!writeStorage(OLD_KEY, '')) return;
-    drafts.set(vaultPath, { ...draft, text: lines(old, draft.text) });
+    drafts.set(vaultPath, { ...draft, text: lines(old, draft.text), kept: lines(old, draft.kept) });
     return;
   }
   if (tryToStore(vaultPath, lines(old, storedDraft(vaultPath)))) writeStorage(OLD_KEY, '');
@@ -172,6 +181,7 @@ export function openCaptureDraft(vaultPath: string): boolean {
   if (vaultPath !== NO_NOTEBOOK) takeOldDraft(vaultPath);
   const hadDraft = captureText(vaultPath).trim() !== '';
   const early = drafts.get(NO_NOTEBOOK);
+  if (vaultPath !== NO_NOTEBOOK) storedEarly = null;
   if (early && vaultPath !== NO_NOTEBOOK) {
     drafts.delete(NO_NOTEBOOK);
     addCaptureText(vaultPath, early.text, UNKNOWN_DAY);
@@ -182,6 +192,16 @@ export function openCaptureDraft(vaultPath: string): boolean {
 
 /** What is typed while no notebook is open yet, for the one that opens next. */
 export function setEarlyCaptureText(text: string): void {
+  if (storedEarly && storedEarly.text !== text) {
+    // (Typed on since it was stored: `text` holds all of it.)
+    const { vaultPath, text: before } = storedEarly;
+    storedEarly = null;
+    const stored = storedDraft(vaultPath);
+    if (stored === before) store(vaultPath, '');
+    else if (stored.endsWith(`\n${before}`)) {
+      store(vaultPath, stored.slice(0, -before.length - 1));
+    }
+  }
   setCaptureText(NO_NOTEBOOK, text, UNKNOWN_DAY);
 }
 
@@ -194,6 +214,7 @@ export function storeEarlyCaptureText(vaultPath: string): void {
   if (!early) return;
   drafts.delete(NO_NOTEBOOK);
   store(vaultPath, lines(storedDraft(vaultPath), early.text));
+  storedEarly = { vaultPath, text: early.text };
   changed();
 }
 
@@ -209,7 +230,7 @@ export function setCaptureText(vaultPath: string, text: string, day: CaptureDay)
     removeTaken(vaultPath, taken);
   } else if (!day.isKnown && !before?.pageId) {
     // (The stored one stays until it is known where this one goes.)
-    drafts.set(vaultPath, { text, pageId: null, secret: false, taken });
+    drafts.set(vaultPath, { text, pageId: null, secret: false, taken, kept: '' });
   } else {
     const pageId = encryptedPageOf(before, day);
     if (pageId === null) {
@@ -217,7 +238,7 @@ export function setCaptureText(vaultPath: string, text: string, day: CaptureDay)
       store(vaultPath, taken === stored ? text : lines(stored, text));
     } else {
       const secret = (day.isOpen && pageId === day.encryptedPage) || Boolean(before?.secret);
-      drafts.set(vaultPath, { text, pageId, secret, taken: '' });
+      drafts.set(vaultPath, { text, pageId, secret, taken: '', kept: '' });
       removeTaken(vaultPath, taken);
     }
   }
@@ -242,29 +263,55 @@ export function addCaptureText(vaultPath: string, text: string, day: CaptureDay)
   setCaptureText(vaultPath, before === text.trim() ? text : lines(before, text), day);
 }
 
-/** More is known of today, or the user chose another place for the text that is shown. */
-export function settleCaptureDraft(vaultPath: string, day: CaptureDay): void {
+/**
+ * More is known of today, or the user chose another place for the text that is shown. `isInUse`: the
+ * user is in this window, where a stored text is on the screen.
+ */
+export function settleCaptureDraft(vaultPath: string, day: CaptureDay, isInUse: boolean): void {
   if (!day.isKnown) return;
   const draft = drafts.get(vaultPath);
   const pageId = encryptedPageOf(draft, day);
-  const isUnsettled =
-    pageId !== (draft?.pageId ?? null) ||
-    draft?.pageId === null ||
-    (draft?.secret === false && day.isOpen && pageId === day.encryptedPage);
-  const text = captureText(vaultPath);
-  if (isUnsettled && text) setCaptureText(vaultPath, text, day);
+  if (!draft) {
+    const stored = storedDraft(vaultPath);
+    if (pageId === null || !stored || !isInUse) return;
+    drafts.set(vaultPath, { text: stored, pageId, secret: false, taken: '', kept: stored });
+    store(vaultPath, '');
+    changed();
+    return;
+  }
+  const isNewSecret =
+    !draft.secret && draft.kept !== draft.text && day.isOpen && pageId === day.encryptedPage;
+  if (pageId === draft.pageId && pageId !== null && !isNewSecret) return;
+  if (draft.kept && pageId !== null) {
+    // (Not typed on: it moves with today, and what was stored stays nobody's secret.)
+    const secret = draft.secret || isNewSecret;
+    drafts.set(vaultPath, { ...draft, pageId, secret, taken: '' });
+    if (draft.taken) removeTaken(vaultPath, draft.taken);
+    changed();
+  } else if (draft.text) setCaptureText(vaultPath, draft.text, day);
 }
 
-/** `text` is saved, or the user threw it away. (What was typed since then stays.) */
+/** `text` is saved, or the user threw it away. What was typed since then stays, without it. */
 export function endCaptureDraft(vaultPath: string, text: string): void {
-  for (const hidden of hiddenDrafts) {
+  if (!text) return;
+  const hiddenThen = Array.from(hiddenDrafts);
+  for (const hidden of hiddenThen) {
     // (A lock came before the answer.)
-    if (hidden.vaultPath === vaultPath && hidden.text === text) hiddenDrafts.delete(hidden);
+    if (hidden.vaultPath !== vaultPath || !hidden.text.startsWith(text)) continue;
+    hiddenDrafts.delete(hidden);
+    const rest = hidden.text.slice(text.length).trimStart();
+    if (rest) hiddenDrafts.add({ ...hidden, text: rest, kept: '' });
   }
-  if (captureText(vaultPath) === text) {
-    const taken = drafts.get(vaultPath)?.taken ?? text;
-    drafts.delete(vaultPath);
-    removeTaken(vaultPath, taken);
+  const now = captureText(vaultPath);
+  if (now.startsWith(text)) {
+    const rest = now.slice(text.length).trimStart();
+    const draft = drafts.get(vaultPath);
+    if (!draft) store(vaultPath, rest);
+    else {
+      if (rest) drafts.set(vaultPath, { ...draft, text: rest, taken: '', kept: '' });
+      else drafts.delete(vaultPath);
+      removeTaken(vaultPath, draft.taken);
+    }
   }
   changed();
 }
@@ -307,6 +354,7 @@ export function moveCaptureDraftPage(note: NonNullable<Note>, to: string | null)
     // (Nothing brings back what was hidden for a page that is gone.)
     hiddenDrafts.delete(hidden);
     if (to !== null) hide(hidden.vaultPath, { ...hidden, pageId: to });
+    else keep(hidden.vaultPath, hidden);
   }
   const draft = drafts.get(note.vaultPath);
   if (draft && isOf(note, note.vaultPath, draft)) {
@@ -321,11 +369,22 @@ function isOf(note: Note, vaultPath: string, draft: MemoryDraft): boolean {
 }
 
 /** One draft for each page: what was hidden for it before comes first. */
-function hide(vaultPath: string, { text, pageId }: MemoryDraft & { pageId: string }): void {
+function hide(vaultPath: string, { text, pageId, kept }: MemoryDraft & { pageId: string }): void {
   const before = [...hiddenDrafts].find((it) => it.vaultPath === vaultPath && it.pageId === pageId);
   if (before) hiddenDrafts.delete(before);
   const both = lines(before?.text ?? '', text);
-  if (both) hiddenDrafts.add({ vaultPath, pageId, secret: true, text: both, taken: '' });
+  if (!both) return;
+  const keeps = lines(before?.kept ?? '', kept);
+  hiddenDrafts.add({ vaultPath, pageId, secret: true, text: both, taken: '', kept: keeps });
+}
+
+/** What was stored and only looked at stays when a secret it was shown with is dropped. */
+function keep(vaultPath: string, { kept, pageId }: MemoryDraft): void {
+  if (!kept) return;
+  const now = drafts.get(vaultPath);
+  if (now) {
+    drafts.set(vaultPath, { ...now, text: lines(now.text, kept), kept: lines(now.kept, kept) });
+  } else drafts.set(vaultPath, { text: kept, pageId, secret: false, taken: '', kept });
 }
 
 /** The time was over, or the app's lock or another notebook took the keys. */
@@ -352,7 +411,8 @@ export function showCaptureDrafts({ vaultPath, pageId }: NonNullable<Note>): voi
     if (now) removeTaken(vaultPath, now.taken);
     // (With the text of another page that is open it goes and comes as that one does.)
     const page = now?.secret ? now.pageId : pageId;
-    drafts.set(vaultPath, { text, pageId: page, secret: true, taken: '' });
+    const kept = lines(hidden.kept, now?.kept ?? '');
+    drafts.set(vaultPath, { text, pageId: page, secret: true, taken: '', kept });
     changed();
   }
 }
@@ -360,10 +420,14 @@ export function showCaptureDrafts({ vaultPath, pageId }: NonNullable<Note>): voi
 /** A lock by hand: of the note, or of every one. */
 export function dropCaptureDrafts(note?: Note): void {
   for (const [vaultPath, draft] of drafts) {
-    if (draft.secret && isOf(note, vaultPath, draft)) drafts.delete(vaultPath);
+    if (!draft.secret || !isOf(note, vaultPath, draft)) continue;
+    drafts.delete(vaultPath);
+    keep(vaultPath, draft);
   }
   for (const hidden of hiddenDrafts) {
-    if (isOf(note, hidden.vaultPath, hidden)) hiddenDrafts.delete(hidden);
+    if (!isOf(note, hidden.vaultPath, hidden)) continue;
+    hiddenDrafts.delete(hidden);
+    keep(hidden.vaultPath, hidden);
   }
   changed();
 }
@@ -391,8 +455,36 @@ export function forgetCaptureDrafts(vaultPath: string): void {
   changed();
 }
 
+/** The notebook's folder is at another place now: its drafts go with it, after those there. */
+export function moveCaptureDrafts(from: string, to: string): void {
+  if (from === to) return;
+  const stored = storedDraft(from);
+  const draft = drafts.get(from);
+  // (The one in memory that was made from it holds it.)
+  if (stored && draft?.taken !== stored) store(to, lines(storedDraft(to), stored));
+  store(from, '');
+  if (draft) {
+    drafts.delete(from);
+    const there = drafts.get(to);
+    drafts.set(to, {
+      text: lines(there?.text ?? '', draft.text),
+      pageId: there?.pageId ?? draft.pageId,
+      secret: Boolean(there?.secret) || draft.secret,
+      taken: there?.taken ?? '',
+      kept: lines(there?.kept ?? '', draft.kept),
+    });
+  }
+  for (const hidden of hiddenDrafts) {
+    if (hidden.vaultPath !== from) continue;
+    hiddenDrafts.delete(hidden);
+    hide(to, hidden);
+  }
+  changed();
+}
+
 /** The window ends: what is in memory goes, what is stored stays. */
 export function forgetAllCaptureDrafts(): void {
   for (const kept of [drafts, hiddenDrafts, notStored]) kept.clear();
+  storedEarly = null;
   changed();
 }
