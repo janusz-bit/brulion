@@ -440,16 +440,62 @@ describe('the chat beside the page and Agents, side by side', () => {
     expect(unsavedDrafts()).toMatchObject([{ threadId: GARDEN.id }]);
   });
 
-  it('follows Agents again when its new chat became a thread while it was closed', async () => {
+  it.each(['before', 'after'])(
+    'shows its chat again beside a page, closed %s it became a thread, until another one is opened',
+    async (when) => {
+      const { list, accept } = await start([HOUSE, GARDEN]);
+      const close = () => fireEvent.click(screen.getByTestId('chat-pane-close'));
+      newChat();
+      type(TYPED);
+      await send();
+      if (when === 'before') close();
+      list.unshift(said('thread-pane', TYPED));
+      await accept(0, 'thread-pane');
+      if (when === 'after') close();
+      act(() => state().setChatSidePaneOpen(true));
+      expect(log()).toHaveTextContent(TYPED);
+      expect(state().activeThreadId).toBe('thread-pane');
+      select(GARDEN.id);
+      type(OTHER);
+      expect(unsavedDrafts()).toMatchObject([{ threadId: GARDEN.id }]);
+    },
+  );
+
+  it('shows its chat again and leaves a thread open in Agents that is written to', async () => {
     const { list, accept } = await start([HOUSE]);
+    type(HALF);
     newChat();
     type(TYPED);
     await send();
-    fireEvent.click(screen.getByTestId('chat-pane-close'));
     list.unshift(said('thread-pane', TYPED));
     await accept(0, 'thread-pane');
+    fireEvent.click(screen.getByTestId('chat-pane-close'));
+    expect(state().activeThreadId).toBe(HOUSE.id);
     act(() => state().setChatSidePaneOpen(true));
-    expect(log()).not.toHaveTextContent(TYPED);
+    expect(log()).toHaveTextContent(TYPED);
+  });
+
+  it('follows Agents again when the thread it had chosen was deleted', async () => {
+    await start([HOUSE, GARDEN]);
+    act(() => state().setChatPaneThreadId(GARDEN.id));
+    await act(() => state().deleteAgentThread(GARDEN.id));
+    fireEvent.click(screen.getByTestId('chat-pane-close'));
+    expect(state().activeThreadId).toBe(HOUSE.id);
+    act(() => state().setChatSidePaneOpen(true));
+    expect(log()).toHaveTextContent('Cześć');
+  });
+
+  it('closed in Agents it changes nothing there', async () => {
+    const { list, accept } = await sideBySide([HOUSE]);
+    act(() => useAppStore.setState({ activeDestination: 'agents' }));
+    newChat();
+    type(TYPED);
+    await send();
+    list.unshift(said('thread-pane', TYPED));
+    await accept(0, 'thread-pane');
+    fireEvent.click(screen.getByTestId('chat-pane-close'));
+    expect(state().activeThreadId).toBe(HOUSE.id);
+    expect(state().chatPaneThreadId).toBeNull();
   });
 
   it('says where the message goes', async () => {

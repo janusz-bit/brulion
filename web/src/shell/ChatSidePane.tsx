@@ -31,7 +31,7 @@ import { enterSends } from '@/shell/composerEnter';
 import { useSaveMadeFrom } from '@/shell/PropertiesModal';
 import { isPaneChat, isPromptInUse, newPaneChat } from '@/shell/sessionDrafts';
 import { sendPrompt, usePromptDraft, type PromptToSend } from '@/shell/useTypedDrafts';
-import { isAiConfigConfigured, useAppStore } from '@/store/appStore';
+import { isAiConfigConfigured, openConversation, useAppStore } from '@/store/appStore';
 import {
   ChatChanges,
   ChatDrawingPreview,
@@ -40,6 +40,21 @@ import {
   ChatWorklog,
   sanitizeSvgMarkup,
 } from '@/views/ChatRichCards';
+
+/**
+ * The pane is closed on a thread of its own: that is the open one now, for the pane to show it again
+ * and Agents too. Not over a thread that is written to, which keeps its place and the pane its own,
+ * nor under the eyes of who is in Agents.
+ */
+function leavePaneThread(threadId: string): void {
+  const { activeDestination, agentThreads, selectAgentThread, setChatPaneThreadId } =
+    useAppStore.getState();
+  const isInAgents = activeDestination === 'agents';
+  const isThere = agentThreads.some((th) => th.id === threadId);
+  const isWritten = openConversation().typed.trim() !== '';
+  if (!isInAgents && isThere && !isWritten) selectAgentThread(threadId);
+  setChatPaneThreadId(!isInAgents && isThere && isWritten ? threadId : null);
+}
 
 export function ChatSidePane({ compact = false }: { compact?: boolean }) {
   const { t } = useI18n();
@@ -132,13 +147,15 @@ export function ChatSidePane({ compact = false }: { compact?: boolean }) {
     logRef.current.scrollTop = logRef.current.scrollHeight;
   }, [open, currentThread?.messages.length, activeAiStream?.text, activeAiStream?.toolSteps.length]);
 
-  // Closed, the pane keeps a new chat that is written or on its way, and else follows Agents again.
+  // Closed, the pane keeps a new chat that is written or on its way.
   useEffect(
     () => () => {
       const { chatPaneThreadId: id, vaultPath: notebook } = useAppStore.getState();
-      const isKept =
-        isPaneChat(id) && isPromptInUse({ of: 'paneChat', vaultPath: notebook, chat: id });
-      if (!isKept) setPaneThreadId(null);
+      if (id === null) return;
+      if (!isPaneChat(id)) leavePaneThread(id);
+      else if (!isPromptInUse({ of: 'paneChat', vaultPath: notebook, chat: id })) {
+        setPaneThreadId(null);
+      }
     },
     [setPaneThreadId],
   );
@@ -213,9 +230,11 @@ export function ChatSidePane({ compact = false }: { compact?: boolean }) {
           ...(isBehind || isBusy ? { deliveryMode: 'queue' } : {}),
           onThread: (id) => {
             sent.onThread?.(id);
-            // A new chat is that thread now, unless the pane shows another by then or is closed.
+            // A new chat is that thread now, unless the pane shows another by then.
             const { chatPaneThreadId: now, chatSidePaneOpen } = useAppStore.getState();
-            if (now === chat) setPaneThreadId(chatSidePaneOpen ? id : null);
+            if (now !== chat) return;
+            if (chatSidePaneOpen) setPaneThreadId(id);
+            else leavePaneThread(id);
           },
         }),
     });
