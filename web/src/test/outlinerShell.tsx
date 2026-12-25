@@ -70,7 +70,8 @@ export class OutlinerShell {
         );
         if (this.hangs(command, pageId)) await this.end;
         if (this.holds(command)) {
-          await new Promise<void>((resolve) => this.waiting.push({ command, answer: resolve }));
+          const answered = new Promise<void>((resolve) => this.waiting.push({ command, answer: resolve }));
+          await Promise.race([answered, this.end]);
         }
         const done = await outcome;
         if ('error' in done) throw done.error;

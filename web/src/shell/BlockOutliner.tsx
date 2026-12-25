@@ -1383,7 +1383,8 @@ export function BlockOutliner({
       }
       // The editor shows what the note reads, unless it is typed into again by then.
       const showAsSaved = () => {
-        if ((texts.live.get(blockId) ?? text) !== text) return;
+        // (Nor when a step has what is typed: it shows that itself.)
+        if (steps.ownsText(blockId) || (texts.live.get(blockId) ?? text) !== text) return;
         syncBlock(blockId);
       };
       // The block will read `text` once this lands: what is typed next is made from it. (Not what is
@@ -1461,6 +1462,7 @@ export function BlockOutliner({
       runEditorCommand,
       sayDraftKeptBeside,
       sayTextNotSaved,
+      steps,
       syncBlock,
       texts,
     ],

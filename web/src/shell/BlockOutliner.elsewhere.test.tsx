@@ -109,6 +109,22 @@ describe('a change by somebody else that comes in the answer of a command of the
     },
   );
 
+  it('takes no letter typed between a save that is kept beside and a step', async () => {
+    const { shell } = await openOutliner(['ala', 'ma']);
+    openBlock(1);
+    press('Tab');
+    press('ArrowUp');
+    // The keys wait. The suggestion taken is saved, and there is nothing to join the first block to.
+    type('[[Lek');
+    for (const key of ['Enter', 'Home', 'Backspace', 'ż']) press(key);
+    press('ArrowDown', { altKey: true });
+    await writes(shell, 'ala', 'cudzy');
+    await shell.settle();
+    await leave(shell);
+    const note = (await shell.note()).join(' ');
+    for (const text of ['ż', 'cudzy', 'ala[[Lektury i szkice]]']) expect(note).toContain(text);
+  });
+
   it('is no block of the step’s: what another program puts in between is joined as it is', async () => {
     const { shell } = await openOutliner(['ala', 'kota']);
     openBlock(1, 0);
