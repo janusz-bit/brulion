@@ -1375,7 +1375,8 @@ fn is_needed(note: &str, closing: usize) -> bool {
 /// Read again, the note of a document has a line that closes code behind each list item that needs
 /// one, and behind no other. That is as far as the blocks begin on the lines where the document
 /// has them and no comment goes over the end of one: from there on the note has other blocks,
-/// whatever closes the code.
+/// whatever closes the code. A line that stands there opens none, all the same, as long as no block
+/// before it left code open that nothing closes.
 fn check_closing_lines(doc: &BlockDocument, context: &str) -> Result<(), TestCaseError> {
     let note = doc.to_string();
     let (codes, read) = (fenced_code(&note), BlockDocument::new(&note));
@@ -1395,6 +1396,16 @@ fn check_closing_lines(doc: &BlockDocument, context: &str) -> Result<(), TestCas
         comments.any(|&(from, to)| line_of(from) < end(i) && line_of(to) >= end(i))
     };
     let split = (0..doc.count()).find(is_split).unwrap_or(usize::MAX);
+    for i in 0..doc.count() {
+        let of_block = |c: &&Fenced| (doc.at(i).line..end(i)).contains(&c.open);
+        let last = codes.iter().filter(of_block).map(|c| c.last).max();
+        if doc.closed_source(i) != doc.block_source(i) {
+            let opens = codes.iter().any(|c| c.open == end(i));
+            prop_assert!(!opens, "line {} opens code, {context}", end(i));
+        } else if last >= Some(end(i)) {
+            break;
+        }
+    }
     for i in (0..doc.count()).take_while(|i| i + 1 < split) {
         let (first, end, next) = (doc.at(i).line, end(i), line(doc, i + 1));
         if line(&read, i) != first || line(&read, i + 1) < end {
@@ -1429,7 +1440,7 @@ enum Step {
 }
 
 fn step() -> impl Strategy<Value = Step> {
-    let typed = ["ą", "\n```", "\n~~~", "\n%% ąę %%", " %%"];
+    let typed = ["ą", "\n```", "\n~~~", "\n%% ąę %%", " %%", "\n%%", ""];
     prop_oneof![
         (proptest::sample::select(EDITS), 0usize..12, 0usize..12)
             .prop_map(|(edit, first, last)| Step::Edit(edit, first, last)),
@@ -1485,6 +1496,30 @@ fn notes_of_long_runs() {
         "- Kot\n      - %% ąę %% ```\n\t- %% ąę\n\t- ``` %%\n      - ```\n\t%% ąę\n  ```\n";
     let steps = [Step::Type(1, "\n```"), Step::Edit(Edit::Delete, 0, 0)];
     check_steps_with_comments(last_goes_further_out, &steps).unwrap();
+    // The edit makes a comment of what was in code, and "10." the text of a paragraph.
+    let marker_is_text =
+        "- Kot\n  ```\n%% ąę\n- `%%` ąę\n10. %% ąę %% ```\n\t- Żółw\n- %% ```\n- Żółw\n";
+    let steps = [Step::Edit(Edit::Delete, 0, 0)];
+    check_steps_with_comments(marker_is_text, &steps).unwrap();
+    let marker_is_text = "- Kot\n  ```\n- `%%` ąę\n- %% ąę %% ```\n- %% ąę %% ```\n`%%` ąę\n10. ```\n\
+        %% ąę %% ```\n";
+    let steps = [Step::Edit(Edit::NewChild, 0, 0)];
+    check_steps_with_comments(marker_is_text, &steps).unwrap();
+    // A comment at the margin ends no list: the fence behind it is the first item's.
+    let ends_no_list =
+        "- Kot\n  - ```\n- Żółw\n  ```\n%% ```\n      - Żółw\n%% ```\nŻółw\n- Żółw\n";
+    let steps = [Step::Edit(Edit::MoveDown, 2, 2)];
+    check_steps_with_comments(ends_no_list, &steps).unwrap();
+    // The first text behind such a comment ends the items it does not stand in, and no others.
+    let ends_one_list = "- Kot\n  ```\n%% ```\n      - Żółw\n  Żółw\n\t\t```\n  - Żółw\n";
+    check_steps_with_comments(ends_one_list, &[Step::Type(3, "ą")]).unwrap();
+    let ends_one_list =
+        "- Kot\n%% ąę\n- %% ąę\n  ```\n%% ąę %%\n  - %% ```\n  Żółw\n\t```\n  - Żółw\n";
+    let steps = [Step::Edit(Edit::NewSibling, 0, 0)];
+    check_steps_with_comments(ends_one_list, &steps).unwrap();
+    // The code that the first item leaves open makes code of the `%%` behind it.
+    let is_no_comment = "- Kot\n- %% ąę %%\n- %% ąę\n  ``` %%\n  - Żółw\n- Żółw\n";
+    check_steps_with_comments(is_no_comment, &[Step::Type(0, "\n```")]).unwrap();
 }
 
 proptest! {

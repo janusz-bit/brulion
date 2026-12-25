@@ -4145,6 +4145,125 @@ fn comments_decide_where_code_left_open_ends() {
     }
 }
 
+/// A comment that begins in an earlier row can hide the marker of an item. In the note its lines are
+/// the earlier item's then, and a line that closes code there would open some, up to the note's end.
+#[test]
+fn an_item_whose_marker_a_comment_hides_gets_no_line_that_closes_code() {
+    for (note, row, typed, last) in [
+        (
+            "- Ala\n- ma\n  %%\n  ```sh\n  stary kod\n%%\n- Kot `x`\n- Pies\n- Koń\n",
+            0,
+            ["Ala %", "Ala %%"],
+            "Koń",
+        ),
+        (
+            "- Ala\n- ma\n  %% stare\n  ```\n  kod\n\n%%\n\n- Kot 5%\n\t- mały\n- Pies\n",
+            0,
+            ["Ala %", "Ala %%"],
+            "Pies",
+        ),
+        (
+            "- Ala\n- ma %% x\n  ```\n  kod\n- 100%\n",
+            0,
+            ["Ala %", "Ala %%"],
+            "100%",
+        ),
+        // (The row after the hidden one stands in the same earlier item.)
+        (
+            "- Ala\n- ma %% x\n- Kot\n  ```\n  kod\n- 100%\n",
+            0,
+            ["Ala %", "Ala %%"],
+            "100%",
+        ),
+        // (Here "10." is behind the end of the comment and cannot end that text: it is no marker.)
+        (
+            "- Kot\n- `%%` ąę\n10. %% ąę %% ```\n\t- Żółw\n- Ryba\n",
+            0,
+            ["Kot %", "Kot %%"],
+            "Ryba",
+        ),
+    ] {
+        for shortcut in [true, false] {
+            let mut doc = BlockDocument::new(note);
+            doc.set_typing_shortcut(shortcut);
+            for body in typed {
+                doc.set_body(row, body);
+            }
+            let first = note.lines().next().unwrap();
+            let is_now = note.replacen(first, &format!("{first} %%"), 1);
+            assert_eq!(doc.to_string(), is_now, "{note:?}, {shortcut}");
+            let read = BlockDocument::new(&is_now);
+            assert_eq!(read.at(read.count() - 1).body, last, "{note:?}");
+        }
+    }
+    // Enter in a comment over two lines.
+    let note = "- Ala\n  %%uwaga\n  dalej%%\n  ```sh\n  echo ż\n- Ryba, 100%% pewne\n- Kot\n\t- mały\n\
+        - Pies, 50%% szans\n- Koń\n";
+    let mut doc = BlockDocument::new(note);
+    doc.split(0, "Ala\n%%uwaga".len(), false);
+    assert_eq!(doc.to_string(), note.replace("  dalej", "- dalej"));
+}
+
+/// The code of an item can be an earlier one's where a comment hides the marker between them. The
+/// line that closes it is the same whether the comment is typed letter by letter or put there.
+#[test]
+fn typing_a_comment_over_items_closes_the_code_that_its_text_closes() {
+    let table = "- Żółw\n%%\n    - | a | b |\n      10. ~~~~\n      ```\n\t- $$ y\n      - | a | b |\n  - ---\n";
+    for (note, row, typed, is_now) in [
+        (
+            "- Ala\n   + %%b\n     - c\n     ```\n\n   - d\n     ```\n",
+            0,
+            vec!["Al", "Al %%x"],
+            "- Al %%x\n   + %%b\n     - c\n     ```\n     ```\n\n   - d\n     ```\n",
+        ),
+        (
+            "- Ala\n   + %%b\n     - c\n     ```\n\n   - d\n     ```\n",
+            0,
+            vec!["Al", "Al %%x", "Al %%x%%"],
+            "- Al %%x%%\n   + %%b\n     - c\n     ```\n\n   - d\n     ```\n",
+        ),
+        (
+            "- Kot\n  - %%\n    - Ryba\n    ~~~\n  - Pies\n",
+            0,
+            vec!["Kot %", "Kot %%"],
+            "- Kot %%\n  - %%\n    - Ryba\n    ~~~\n    ~~~\n  - Pies\n",
+        ),
+        // A `%%` that is taken back leaves no line behind.
+        (
+            "- ~~~\n%% ąę\n- Kot\n- ą\n  - Żółw\n",
+            3,
+            vec!["ą %", "ą %%", "ą %", "ą"],
+            "- ~~~\n%% ąę\n- Kot\n- ą\n  - Żółw\n",
+        ),
+        // A paragraph without text ends no list.
+        (
+            "- Kot\n\nxy\n\n\t- kod\n\tRyba\n\t\t```js\n  - Pies\n",
+            1,
+            vec!["x", ""],
+            "- Kot\n\n\n\n\t- kod\n\tRyba\n\t\t```js\n\t\t```\n  - Pies\n",
+        ),
+        (
+            table,
+            1,
+            vec!["`| a | b |", "`%| a | b |", "`%%| a | b |"],
+            "",
+        ),
+    ] {
+        let texts = [true, false].map(|shortcut| {
+            let mut doc = BlockDocument::new(note);
+            doc.set_typing_shortcut(shortcut);
+            for body in &typed {
+                doc.set_body(row, body);
+            }
+            doc.to_string()
+        });
+        assert_eq!(texts[0], texts[1], "{note:?}");
+        if !is_now.is_empty() {
+            assert_eq!(texts[0], is_now, "{note:?}");
+        }
+    }
+}
+
 /// Outside lists code left open goes on to the end of the note, as Markdown has it: there the
 /// blocks typed after its first line are its next lines, so the note gets no line of ours.
 #[test]

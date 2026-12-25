@@ -1213,6 +1213,11 @@ fn comments_in(text: &str) -> Vec<(usize, usize)> {
 struct CommentsRead {
     block: usize,
     open: OpenForComments,
+    /// The blocks that can begin in a comment: those behind the first one with `%%`, up to the last
+    /// one with it, which can end the comment. `None`: not looked for yet.
+    inside: Option<Range<usize>>,
+    /// A comment went on over the end of a block read so far.
+    went_over_an_end: bool,
 }
 
 /// Reads what is `open` for comments on over a block and the blank lines behind it.
@@ -1223,19 +1228,31 @@ fn read_comments_on(open: &mut OpenForComments, own: &str, trailing: &str) {
     }
 }
 
+/// The comments in the `lines` of a note. `open`: what the note has open for comments where they
+/// begin; `goes_on`: a comment that they leave open ends behind them.
+fn comments_behind(lines: &str, open: &OpenForComments, goes_on: bool) -> Vec<(usize, usize)> {
+    if !lines.contains("%%") && !(goes_on && open.has_comment()) {
+        return Vec::new();
+    }
+    let end = if goes_on { "%%" } else { "" };
+    let lines_to_end = format!("{lines}{end}");
+    let mut comments = comment_ranges_behind(&mut open.clone(), &split_lines(&lines_to_end));
+    for (_, to) in &mut comments {
+        *to = (*to).min(lines.len());
+    }
+    comments
+}
+
 /// Reads the `lines` of a note behind list items at those of the columns `above` that count for
-/// them. `open`: what the note has open for comments where they begin. `take` gets what was read,
-/// and the line of it that they begin on.
+/// them. `open` and `goes_on` as in comments_behind(). `take` gets what was read, and the line of it
+/// that they begin on.
 fn read_below<R>(
     above: &[usize],
     lines: &str,
-    open: &OpenForComments,
+    (open, goes_on): (&OpenForComments, bool),
     take: impl FnOnce(&Structure<'_>, usize) -> R,
 ) -> R {
-    let mut comments = Vec::new();
-    if lines.contains("%%") {
-        comments = comment_ranges_behind(&mut open.clone(), &split_lines(lines));
-    }
+    let mut comments = comments_behind(lines, open, goes_on);
     let markers = markers_at(&columns_above(above, lines, &comments));
     for (from, to) in &mut comments {
         *from += markers.len();
@@ -2444,35 +2461,99 @@ impl BlockDocument {
         it.own.split(['\n', '\r']).skip(1).any(further_out)
     }
 
-    /// The list items that are open behind row `k`, by the columns of their markers, outermost
-    /// first; `open` were open before it. (A line of an ancestor's text ends the items it does not
-    /// stand behind, and a comment can make one of a line that begins in it.) `comments` as in
-    /// read_item().
-    fn read_on(&self, k: usize, open: &mut Vec<usize>, comments: &mut CommentsRead) {
-        let it = &self.items[k];
-        let Some(col) = it.marker_col else {
-            if it.has_text() {
-                open.clear();
-            }
-            return;
+    /// The blocks that can begin in a comment, as in [`CommentsRead::inside`].
+    fn inside_comments(&self, comments: &mut CommentsRead) -> Range<usize> {
+        let find = || {
+            let may_comment = |it: &Item| it.may_comment;
+            let last = self.items.iter().rposition(may_comment)?;
+            Some(self.items.iter().position(may_comment)? + 1..last + 1)
         };
-        open.truncate(open.partition_point(|&c| c < col));
-        let read = (it.may_comment || self.shows_ancestors_text(k)).then(|| {
-            self.read_item(k, &it.own, open, comments, |read, _| {
-                read.items_open_at_end.clone()
-            })
-        });
-        open.push(col);
-        if let Some(read) = read {
-            let innermost = read.last().copied();
-            open.truncate(open.partition_point(|&c| Some(c) <= innermost));
+        let inside = comments
+            .inside
+            .get_or_insert_with(|| find().unwrap_or(0..0));
+        inside.clone()
+    }
+
+    /// Does block `i` begin in a comment? In the note it has no list marker there then, and is no
+    /// end of a list: its lines are read behind the items before it. `comments` as in read_blocks().
+    fn begins_in_comment(&self, i: usize, comments: &mut CommentsRead) -> bool {
+        self.inside_comments(comments).contains(&i) && {
+            self.read_comments(i, comments);
+            comments.open.has_comment()
         }
     }
 
+    /// The items that the lines of block `i` are read behind, of those `open` before it.
+    /// `comments` as in read_blocks().
+    fn above_lines<'a>(
+        &self,
+        i: usize,
+        open: &'a [usize],
+        comments: &mut CommentsRead,
+    ) -> &'a [usize] {
+        if self.begins_in_comment(i, comments) {
+            return open;
+        }
+        &open[..open.partition_point(|&c| Some(c) < self.items[i].marker_col)]
+    }
+
+    /// The list items that are open behind row `k`, by the columns of their markers, outermost
+    /// first; `open` were open before it. (A line of an ancestor's text ends the items it does not
+    /// stand behind, and a comment can make one of a line that begins in it.) `comments` as in
+    /// read_blocks().
+    fn read_on(&self, k: usize, open: &mut Vec<usize>, comments: &mut CommentsRead) {
+        let it = &self.items[k];
+        let begins_in_comment = self.begins_in_comment(k, comments);
+        if begins_in_comment || (it.marker_col.is_none() && it.begins_with_comment()) {
+            // The first text behind the comment ends what it does not stand in, and with none there
+            // nothing ends.
+            let goes_on = self.inside_comments(comments).contains(&(k + 1));
+            self.read_comments(k, comments);
+            let in_comments = comments_behind(&it.own, &comments.open, goes_on);
+            let Some(&col) = text_columns(&it.own, &in_comments).first() else {
+                return;
+            };
+            open.truncate(open.partition_point(|&c| c < col));
+        } else {
+            if it.marker_col.is_some() || it.has_text() {
+                open.truncate(open.partition_point(|&c| Some(c) < it.marker_col));
+            }
+            if !it.may_comment && !self.shows_ancestors_text(k) {
+                open.extend(it.marker_col);
+                return;
+            }
+        }
+        let read = self.read_blocks(k..k + 1, &it.own, open, comments, |read, _| {
+            read.items_open_at_end.clone()
+        });
+        let was_open = |c: &&usize| open.contains(c);
+        let innermost = read.iter().rfind(was_open).copied();
+        let begun: Vec<usize> = read.iter().filter(|c| !was_open(c)).copied().collect();
+        open.truncate(open.partition_point(|&c| Some(c) <= innermost));
+        open.extend(begun);
+    }
+
     /// The list items that are open where list item `i` begins and take it as a child, by the
-    /// columns of their markers, outermost first. `comments` as in read_item().
+    /// columns of their markers, outermost first. `comments` as in read_blocks().
     fn open_above(&self, i: usize, comments: &mut CommentsRead) -> Vec<usize> {
         self.open_above_next(i, &mut None, comments)
+    }
+
+    /// The outermost of the list items around block `i`, itself when nothing is around it. (The
+    /// text behind a comment that a block begins with can stand in any of those before it.)
+    fn outermost_above(&self, i: usize) -> usize {
+        let begins_with_comment = self.items[i].begins_with_comment();
+        let around = if begins_with_comment { usize::MAX } else { 0 };
+        let (mut first, mut outermost) = (i, self.items[i].marker_col.unwrap_or(around));
+        for (k, it) in self.items[..i].iter().enumerate().rev() {
+            match it.marker_col {
+                _ if outermost == 0 => break,
+                Some(col) if col < outermost => (first, outermost) = (k, col),
+                None if it.has_text() && !it.may_comment => break,
+                _ => {}
+            }
+        }
+        first
     }
 
     /// open_above() of one row after another: `read` is the row up to which the list has been read
@@ -2483,42 +2564,49 @@ impl BlockDocument {
         read: &mut Option<(usize, Vec<usize>)>,
         comments: &mut CommentsRead,
     ) -> Vec<usize> {
-        let col = self.items[i].marker_col.unwrap_or(0);
-        let (from, mut open) = read.take().unwrap_or_else(|| {
-            // The outermost of them.
-            let (mut first, mut outermost) = (i, col);
-            for (k, it) in self.items[..i].iter().enumerate().rev() {
-                match it.marker_col {
-                    _ if outermost == 0 => break,
-                    Some(col) if col < outermost => (first, outermost) = (k, col),
-                    None if it.has_text() => break,
-                    _ => {}
-                }
-            }
-            (first, Vec::new())
-        });
+        let (from, mut open) = read
+            .take()
+            .unwrap_or_else(|| (i, self.open_before(i, comments)));
         for k in from..i {
             self.read_on(k, &mut open, comments);
         }
-        let above = open[..open.partition_point(|&c| c < col)].to_vec();
+        let col = self.items[i].marker_col;
+        let above = open[..open.partition_point(|&c| Some(c) < col)].to_vec();
         *read = Some((i, open));
         above
     }
 
-    /// [`read_below`] of `lines` that begin with those of list item `i`. `above`:
-    /// [`open_above`](Self::open_above) of the item; `comments`: read up to a block before it.
-    fn read_item<R>(
+    /// The list items that are open behind the rows before block `i`, as far as its lines can stand
+    /// in them, by the columns of their markers, outermost first. `comments` as in read_blocks().
+    fn open_before(&self, i: usize, comments: &mut CommentsRead) -> Vec<usize> {
+        let mut first = self.outermost_above(i);
+        // (Where a comment can hide its marker, the items count that were open before that.)
+        let inside = self.inside_comments(comments);
+        if inside.contains(&first) {
+            first = self.outermost_above(inside.start - 1);
+        }
+        let mut open = Vec::new();
+        for k in first..i {
+            self.read_on(k, &mut open, comments);
+        }
+        open
+    }
+
+    /// [`read_below`] of the `lines` of the blocks `blocks`. `above`:
+    /// [`above_lines`](Self::above_lines) of the first; `comments`: read up to a block before it.
+    fn read_blocks<R>(
         &self,
-        i: usize,
+        blocks: Range<usize>,
         lines: &str,
         above: &[usize],
         comments: &mut CommentsRead,
         take: impl FnOnce(&Structure<'_>, usize) -> R,
     ) -> R {
-        if lines.contains("%%") {
-            self.read_comments(i, comments);
+        let goes_on = self.inside_comments(comments).contains(&blocks.end);
+        if goes_on || lines.contains("%%") {
+            self.read_comments(blocks.start, comments);
         }
-        read_below(above, lines, &comments.open, take)
+        read_below(above, lines, (&comments.open, goes_on), take)
     }
 
     /// Reads `comments` on up to block `i`.
@@ -2528,11 +2616,13 @@ impl BlockDocument {
         for k in comments.block..i {
             let trailing = &self.items[k].entry.trailing;
             read_comments_on(&mut comments.open, &self.closed_source(k), trailing);
+            comments.went_over_an_end |= comments.open.has_comment();
         }
         comments.block = i;
     }
 
-    /// The fenced code that the text of list item `i` leaves open; the rest as in read_item().
+    /// The fenced code that the text of list item `i` leaves open. `above`:
+    /// [`above_lines`](Self::above_lines) of it; `comments` as in read_blocks().
     fn open_code(
         &self,
         i: usize,
@@ -2540,12 +2630,16 @@ impl BlockDocument {
         comments: &mut CommentsRead,
     ) -> Option<UnclosedFence> {
         let it = &self.items[i];
-        // (On its own the item can take a line of the ancestor's text for its own, and `%%` that
-        // is in code for a comment.)
-        if !it.may_fence || !(it.may_comment || self.shows_ancestors_text(i)) {
+        // (On its own the item can take a line of the ancestor's text for its own, `%%` that is in
+        // code for a comment, and what is in a comment from above for its text.)
+        if !it.may_fence
+            || !(it.may_comment
+                || self.shows_ancestors_text(i)
+                || self.begins_in_comment(i, comments))
+        {
             return it.open_fence;
         }
-        self.read_item(i, &it.own, above, comments, |read, first| {
+        self.read_blocks(i..i + 1, &it.own, above, comments, |read, first| {
             let mut fence = read.fence_open_at_end?;
             fence.line -= first;
             Some(fence)
@@ -2567,7 +2661,10 @@ impl BlockDocument {
         };
         // (A line at or before every marker ends the list's code, unless it closes it.)
         let line = first_line(&next.own);
-        let outermost = above.first().copied().or(it.marker_col);
+        let marker = it
+            .marker_col
+            .filter(|_| !self.begins_in_comment(i, comments));
+        let outermost = above.first().copied().or(marker);
         if Some(indent_of(line).col) <= outermost && !line.contains(['%', char::from(fence.ch)]) {
             return false;
         }
@@ -2576,9 +2673,10 @@ impl BlockDocument {
             self.read_comments(i, comments);
             comments.open.clone()
         });
-        let (mut lines, mut behind) = (String::new(), 0);
+        let (mut lines, mut behind, mut end) = (String::new(), 0, i);
         for (k, it) in self.items[i..].iter().enumerate() {
             lines.push_str(&it.own);
+            end += 1;
             let is_in_comment = open.as_ref().is_some_and(OpenForComments::has_comment);
             if k > 0 && it.has_text() && !it.begins_with_comment() && !is_in_comment {
                 break;
@@ -2595,7 +2693,7 @@ impl BlockDocument {
                 behind = count_line_breaks(&lines);
             }
         }
-        self.read_item(i, &lines, above, comments, |read, first| {
+        self.read_blocks(i..end, &lines, above, comments, |read, first| {
             let mut nodes = read.nodes.iter().map(|node| &node.own);
             // (A comment from above can end in what is after the item: the fence was in it.)
             let is_fence =
@@ -2605,14 +2703,65 @@ impl BlockDocument {
         })
     }
 
-    /// What has to stand behind the lines of list item `i` to close its fenced code: a line with
-    /// the line break before it, or nothing. The rest as in read_item().
-    fn needed_closing(&self, i: usize, above: &[usize], comments: &mut CommentsRead) -> String {
+    /// Does the text of block `i` end in a comment? A line written behind it is in it, too, then.
+    /// `comments` as in read_blocks().
+    fn ends_in_comment(&self, i: usize, comments: &mut CommentsRead) -> bool {
+        self.inside_comments(comments).contains(&(i + 1)) && {
+            self.read_comments(i, comments);
+            let mut open = comments.open.clone();
+            comment_ranges_behind(&mut open, &split_lines(&self.items[i].own));
+            open.has_comment()
+        }
+    }
+
+    /// Is the line `closing` behind block `i` the end of fenced code in the note? What an edit makes
+    /// of a comment, or takes out of one, can turn the marker of the block into the text of another
+    /// one there, and the line would begin code. `comments` as in read_blocks().
+    fn closes_code(&self, i: usize, closing: &str, comments: &mut CommentsRead) -> bool {
+        // (Up to the first comment the note has the blocks that the document has.)
+        let behind_comment = self.inside_comments(comments).start;
+        if behind_comment == 0 || i < behind_comment {
+            return true;
+        }
+        let first = self.outermost_above(behind_comment - 1);
+        let mut lines = String::new();
+        for it in &self.items[first..i] {
+            lines.extend(it.lines());
+            lines.push_str(&it.entry.trailing);
+        }
+        lines.push_str(&self.items[i].own);
+        lines.push_str(closing);
+        let mut before = CommentsRead::default();
+        self.read_comments(first, &mut before);
+        read_below(&[], &lines, (&before.open, false), |read, _| {
+            let mut own = read.nodes.iter().flat_map(|node| &node.own);
+            let closing = |own: &OwnLine| {
+                own.view.line + 1 == read.lines.len() && own.role == LineRole::Fence
+            };
+            read.fence_open_at_end.is_none() && own.any(closing)
+        })
+    }
+
+    /// What has to stand behind the lines of block `i` to close the fenced code of a list item: a
+    /// line with the line break before it, or nothing. `open`: the list items open before it;
+    /// `comments` as in read_blocks().
+    fn needed_closing(&self, i: usize, open: &[usize], comments: &mut CommentsRead) -> String {
         let it = &self.items[i];
+        if !it.may_fence || !self.is_list_item(i) {
+            return String::new();
+        }
+        let above = self.above_lines(i, open, comments);
         match self.open_code(i, above, comments) {
-            Some(fence) if self.code_runs_on(i, fence, above, comments) => {
+            Some(fence)
+                if self.code_runs_on(i, fence, above, comments)
+                    && !self.ends_in_comment(i, comments) =>
+            {
                 let eol = lines_eol(&it.own, it.eol, self.eol).as_str();
-                format!("{eol}{}", it.closing_line(fence))
+                let mut closing = format!("{eol}{}", it.closing_line(fence));
+                if !self.closes_code(i, &closing, comments) {
+                    closing.clear();
+                }
+                closing
             }
             _ => String::new(),
         }
@@ -2629,13 +2778,7 @@ impl BlockDocument {
         let mut open: Vec<usize> = Vec::new();
         let mut comments = CommentsRead::default();
         for i in 0..self.count() {
-            let closing = match self.items[i].marker_col {
-                Some(col) => {
-                    let above = &open[..open.partition_point(|&c| c < col)];
-                    self.needed_closing(i, above, &mut comments)
-                }
-                None => String::new(),
-            };
+            let closing = self.needed_closing(i, &open, &mut comments);
             if *closing != *self.items[i].closing {
                 self.items[i].closing = Arc::from(closing);
                 self.touch(i);
@@ -2651,14 +2794,12 @@ impl BlockDocument {
         let mut comments = CommentsRead::default();
         for i in 0..self.count() {
             let it = &self.items[i];
-            if !it.closing.is_empty() {
-                let col = it.marker_col.unwrap_or(0);
-                let above = &open[..open.partition_point(|&c| c < col)];
-                if *self.needed_closing(i, above, &mut comments) != *it.closing {
-                    self.items[i].own = Arc::from(self.closed_source(i));
-                    self.items[i].closing = empty_text();
-                    self.derive(i);
-                }
+            if !it.closing.is_empty()
+                && *self.needed_closing(i, &open, &mut comments) != *it.closing
+            {
+                self.items[i].own = Arc::from(self.closed_source(i));
+                self.items[i].closing = empty_text();
+                self.derive(i);
             }
             self.read_on(i, &mut open, &mut comments);
         }
@@ -2673,8 +2814,8 @@ impl BlockDocument {
                 return it.closing.is_empty();
             }
             let mut comments = CommentsRead::default();
-            let above = self.open_above(k, &mut comments);
-            *self.needed_closing(k, &above, &mut comments) == *it.closing
+            let open = self.open_before(k, &mut comments);
+            *self.needed_closing(k, &open, &mut comments) == *it.closing
         };
         let before = (0..i).rev().find(|&k| self.items[k].has_text());
         stands(i) && before.is_none_or(|k| stands(k) && !self.may_hide_more_after_code(k))
@@ -2686,22 +2827,28 @@ impl BlockDocument {
         self.items[i].may_comment && self.items[..i].iter().any(|it| it.may_fence)
     }
 
-    /// The text of block `i` can decide what is a comment, and with it whether the code that
-    /// another block leaves open goes on.
+    /// The text of block `i` can decide on the code that another block leaves open: on what is in a
+    /// comment, and with it on the items that the lines behind it stand in.
     fn decides_on_open_code(&self, i: usize) -> bool {
-        if self.may_hide_more_after_code(i) {
+        let (before, later) = (&self.items[..i], &self.items[i + 1..]);
+        let (may_fence, may_comment) = (|it: &Item| it.may_fence, |it: &Item| it.may_comment);
+        let is_code_later = later.iter().any(may_fence);
+        if self.items[i].may_comment {
+            return is_code_later || before.iter().any(may_fence);
+        }
+        if self.items[i].may_fence && is_code_later && later.iter().any(may_comment) {
             return true;
         }
-        if !(self.items[i].may_comment || self.items[i].may_fence) {
-            return false;
-        }
-        let mut after_fence = false;
-        let mut later = self.items[i + 1..].iter().filter(|it| it.has_text());
-        later.any(|it| {
-            let is_by_code = after_fence || it.may_fence;
-            after_fence = it.may_fence;
-            it.may_comment && is_by_code
-        })
+        // (In a note with comments any text can: see closes_code().)
+        let leaves_open = |it: &Item| it.open_fence.is_some() || !it.closing.is_empty();
+        let mut comments = CommentsRead::default();
+        let inside = self.inside_comments(&mut comments);
+        inside.end > 0
+            && (self.items.iter().any(leaves_open)
+                || !inside.is_empty() && self.items.iter().any(may_fence) && {
+                    self.read_comments(inside.end - 1, &mut comments);
+                    comments.went_over_an_end
+                })
     }
 
     /// A block whose `$$` line opens a display formula it does not close: read again, the formula
@@ -3636,10 +3783,14 @@ impl BlockDocument {
         let kind = self.items[i].entry.kind;
         let marker_col = self.items[i].marker_col;
         let prefix = self.items[i].entry.prefix.clone();
-        let line_breaks = count_line_breaks(&self.items[i].own);
+        let (had_text, line_breaks) = {
+            let was = &self.items[i];
+            (was.has_text(), count_line_breaks(&was.own))
+        };
         self.set_own(i, &own);
         let now = &self.items[i];
         if now.entry.kind == kind
+            && now.has_text() == had_text
             && now.marker_col == marker_col
             && now.entry.prefix == prefix
             && !now.display_math_open
