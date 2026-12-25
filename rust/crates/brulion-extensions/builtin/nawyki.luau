@@ -1004,8 +1004,9 @@ local function notebook()
         return cache
     end
     local habits: { Habit } = {}
-    for _, title in brulion.pages({ prop = DEFINING }) do
-        local page = brulion.page(title)
+    -- By path: two pages may share a title, and only one of them have the property.
+    for _, path in brulion.pages({ prop = DEFINING, paths = true }) do
+        local page = brulion.page(path)
         local name = if page then simplify(page.name) else ""
         if page and name ~= "" and definesHabit(page.props) then
             local h = makeHabit(name, page.props, page.path, 0, page.path, true)

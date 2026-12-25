@@ -383,7 +383,9 @@ export function HabitsView() {
       if (editingHabit) {
         const updated = await updateHabit({
           habitId: editingHabit.id,
-          name: payload.name,
+          // The name as it stood when the form was opened is no new one, whatever tags the habit is
+          // shown with by now.
+          ...(payload.name !== editingHabit.name ? { name: payload.name } : {}),
           ...(payload.scheduleKind !== undefined ? { scheduleKind: payload.scheduleKind } : {}),
           ...(payload.targetPerWeek !== undefined ? { targetPerWeek: payload.targetPerWeek } : {}),
           ...(payload.weekdays !== undefined ? { weekdays: payload.weekdays } : {}),
