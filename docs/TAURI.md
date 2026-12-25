@@ -457,28 +457,40 @@ to take typed text away without a word, and no longer do:
   one pressed during the first, the keys wait in their order and are pressed again in the field the
   caret is in then. When the block is left meanwhile (another block, another view, the lock), the
   rest is carried out and saved without taking the keyboard back, in the "add a block" row as in a
-  block; a step that is refused is said, and the keys after it go into the block as it is. Those
-  steps go to the shell before anything asked for later. The keys pressed in that very block again
-  wait for their end, and a text typed into another block they change by then (one they join) is
-  saved with that change in it, not beside it. A note opened again holds nothing of what another
-  one, or its earlier visit, had on its way: the texts are kept per visit of a page
-  (`BlockTexts`), whatever the blocks' ids are.
+  block; a step that is refused is said, and the keys after it go into the block as it is. The keys
+  pressed in that very block again wait for their end, and a text typed into another block they
+  change by then (one they join) is saved with that change in it, not beside it. A word that the
+  keyboard corrects while its block is cut is corrected where it is. A note opened again holds
+  nothing of what another one, or its earlier visit, had on its way: the texts are kept per visit of a
+  page (`BlockTexts`), whatever the blocks' ids are.
 * **Android making the window anew** (the navigation mode, a new system palette) with the caret still
   in the block: the plugin has the old page send it (docs/ANDROID.md "A window made anew").
 * **Android ending an app left with Home**, or for another app, with the caret still in the field
   ("Left with Home" below).
 
-The commands of a page go to the shell one at a time, each once the one before is answered
-(`runStoreEditorCommand` in `BlockOutliner`). So a block's next text is made from what the last save
-left: the text when it landed, what that was made from when it was refused. It is never compared
-with a text the note did not have, which would put it into a new block.
+Three rules keep this simple (`web/src/shell/`):
 
-Such a command may change a block that is typed into again by then: the steps a block was left with,
-or a save made as the page was left, with the page opened again since. What the commands of the
-outliner did to each block is kept until the last of them is answered (`PageNow`), and a text typed
-over an older one is sent with both changes in it (`mergedOver`), into the block that has the text
-now. Only a change by another program is kept beside. An empty block that Enter made goes away when
-it is left; what is typed into it as it goes makes it anew.
+* **One line for each page** (`PageLine`). What is asked of the shell for a page is a job in its
+  line, and begins once the job before it is done. A step is one job, with all that is done for the
+  keys behind it. A job waits for the answers to its own commands and for nothing behind it, so no two
+  can wait for each other, and a page the shell does not answer about holds up no other page. A block's
+  next text is made from what the last save left: the text when it landed, what that was made from
+  when it was refused. It is never compared with a text the note did not have, which would put it into
+  a new block.
+* **A text is on its way once.** While a step is on its way its block's text is the step's
+  (`OutlineSteps.ownsText`): a save asked for meanwhile (Home, a suggestion taken) is made once the
+  step has landed, of what the field holds then.
+* **Only the shell says what a command did.** Its answer names the blocks the command made, took away
+  or gave another text (`changes` of `EditorStateResult`). These are kept until the page's line is
+  empty (`PageNow`), and a text typed over an older one is sent with both changes in it
+  (`mergedOver`), into the block that has the text now. A block that reads otherwise without being
+  named was changed by somebody else (another program, a split pane, another window), and what was
+  typed is kept beside it. An empty block that Enter made goes away when it is left; what is typed into
+  it as it goes makes it anew.
+
+A text that no field shows any more and the note does not have yet is known (`textOnItsWay`,
+`draftFlush.ts`): a quit and a lock wait for it, and it is among the unsaved texts until it is
+answered.
 
 A place in a text (`splitBlock`'s `offset`, the caret) is counted in what the block reads, without a
 task's mark and the blanks a list item's lines lose. The window saves the text first and carries the

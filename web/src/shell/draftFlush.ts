@@ -18,7 +18,7 @@
  * itself, by telling or logging it, because most callers never look at the answer.
  *
  * A note's window that may close with its notebook asks for `unsavedTexts()` then: what is on the
- * screen only.
+ * screen, or was left there a moment ago and is not in the note yet.
  */
 import type { ToastItem } from '@/components';
 
@@ -54,6 +54,25 @@ export function draftSavesOnTheirWay(): Promise<unknown>[] {
   return [...draftSaves];
 }
 
+/** The texts on their way to a note that no field shows any more, by their saves. */
+const leftTexts = new Map<Promise<unknown>, () => string | null>();
+
+/**
+ * `text` was typed into a field that is left, or gone with its view, and `save` puts it into the
+ * note: whoever waits for what is typed waits for that too, and until it has settled the text is an
+ * unsaved one. (`null`: a field shows it after all, or a newer save has it.)
+ */
+export function textOnItsWay(save: Promise<unknown>, text: () => string | null): void {
+  leftTexts.set(save, text);
+  const isOver = () => leftTexts.delete(save);
+  save.then(isOver, isOver);
+}
+
+/** Resolves once every text on its way from a field that was left is answered (`textOnItsWay`). */
+export async function leftTextsAnswered(): Promise<void> {
+  while (leftTexts.size > 0) await Promise.allSettled(leftTexts.keys());
+}
+
 /**
  * Tells every editor holding unsaved text to save it now. Returns the saves that were started or
  * are on their way (none when every text is in its file). Never throws: a listener that fails is
@@ -73,7 +92,7 @@ export function saveOpenFields(): Promise<unknown>[] {
 }
 
 function askEditors(how: Pick<FlushActiveEditDetail, 'keepOpen'>): Promise<unknown>[] {
-  const promises = draftSavesOnTheirWay();
+  const promises = [...draftSavesOnTheirWay(), ...leftTexts.keys()];
   if (typeof window === 'undefined' || typeof window.dispatchEvent !== 'function') {
     return promises;
   }
@@ -96,12 +115,19 @@ export interface UnsavedTextDetail {
   texts: string[];
 }
 
-/** What the editors on the screen hold and the note does not (a text that was deleted: an empty one). */
+/**
+ * What the editors on the screen hold and the note does not (a text that was deleted: an empty one),
+ * and what is on its way from fields that were left (`textOnItsWay`).
+ */
 export function unsavedTexts(): string[] {
   const texts: string[] = [];
   window.dispatchEvent(
     new CustomEvent<UnsavedTextDetail>(UNSAVED_TEXT_EVENT, { detail: { texts } }),
   );
+  for (const left of leftTexts.values()) {
+    const text = left();
+    if (text !== null && !texts.some((other) => other.includes(text))) texts.push(text);
+  }
   return texts;
 }
 

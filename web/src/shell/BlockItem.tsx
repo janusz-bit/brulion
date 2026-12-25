@@ -1065,8 +1065,8 @@ export function BlockItem({
    */
   const saveDraft = (text: string, keepOpen = false): Promise<void> | undefined => {
     const commit = onCommitTextRef.current;
-    // (With a step on its way that takes the text along or changes it, the draft goes with that.)
-    if (!commit || stepKeysRef.current?.isMoving(block.id)) return undefined;
+    // (With a step on its way the draft is that one's.)
+    if (!commit || stepKeysRef.current?.ownsText(block.id)) return undefined;
     const kept: KeptDraft = { text, isSaved: false, before: keptRef.current };
     keptRef.current = keepOpen ? kept : null;
     lastCommittedRef.current = keepOpen ? null : text;
@@ -1144,8 +1144,8 @@ export function BlockItem({
       return saving?.done;
     };
     const handleFlushOnQuit = (event: Event) => {
-      // (The outliner saves it with the steps on their way.)
-      if (stepKeysRef.current?.isMoving(block.id)) return;
+      // (The outliner asks again after the step on its way.)
+      if (stepKeysRef.current?.ownsText(block.id)) return;
       const { detail } = event as CustomEvent<FlushActiveEditDetail | null>;
       const keepOpen = detail?.keepOpen;
       // A paste on its way saves the draft with it: only what it leaves is saved after it.
@@ -1209,15 +1209,15 @@ export function BlockItem({
   }, []);
 
   // Takes the text the caret comes with (typed while a step was on its way) before paint, keeping
-  // `baseRef` at the note's `block.text` so that a blur or an unmount saves it.
+  // `baseRef` at what it is made from so that a blur or an unmount saves it.
   useLayoutEffect(() => {
     if (!isFocused || !editable || !pendingDraft) return;
     keptRef.current = null;
-    baseRef.current = blockTextRef.current;
-    onDraftBaseRef.current?.(block.id, blockTextRef.current);
+    const { text, start, end, base } = pendingDraft;
+    baseRef.current = base;
+    onDraftBaseRef.current?.(block.id, base);
     lastCommittedRef.current = null;
     skipBlurCommitRef.current = false;
-    const { text, start, end } = pendingDraft;
     pendingProgrammaticSelectionRef.current = { expectedDraft: text, start, end, focus: true };
     editLog.note(draftRef.current, text);
     draftRef.current = text;
@@ -1666,7 +1666,8 @@ export function BlockItem({
         setDraft(val);
         return;
       }
-      const ops = extractSplitChangeOps(draftRef.current, val);
+      const shown = draftRef.current;
+      const ops = extractSplitChangeOps(shown, val);
       if (
         splitCompSettledRef.current !== null &&
         ops.length === 1 &&
@@ -1680,8 +1681,9 @@ export function BlockItem({
         }
         return;
       }
-      for (const op of ops) {
-        stepKeys.holdOp(block.id, op);
+      if (stepKeys.holdChange(block.id, shown, val)) {
+        draftRef.current = val;
+        setDraft(val);
       }
       return;
     }
@@ -1998,13 +2000,9 @@ export function BlockItem({
       splitCompBaseRef.current = null;
       splitCompLatestRef.current = null;
       if (stepKeys?.isHolding(block.id)) {
-        const ops = extractSplitChangeOps(base, latest);
-        if (ops.length > 0) {
-          for (const op of ops) {
-            stepKeys.holdOp(block.id, op);
-          }
-        } else if (event.data) {
-          stepKeys.holdOp(block.id, { type: 'insert', text: event.data });
+        const isShown = stepKeys.holdChange(block.id, base, latest);
+        if (base === latest && event.data) {
+          stepKeys.holdText(block.id, event.data);
           splitCompSettledRef.current = event.data;
           if (splitCompSettledTimerRef.current !== null) {
             window.clearTimeout(splitCompSettledTimerRef.current);
@@ -2014,7 +2012,7 @@ export function BlockItem({
             splitCompSettledTimerRef.current = null;
           }, 0);
         }
-        setDraft(base);
+        setDraft(isShown ? latest : base);
         stepKeys.setComposing(block.id, false);
         return;
       }
@@ -2167,7 +2165,7 @@ export function BlockItem({
               skipBlurCommitRef.current = false;
             }
           };
-          const isTaken = stepKeys?.isMoving(block.id);
+          const isTaken = stepKeys?.ownsText(block.id);
           const commit = isDirty && !isTaken ? onCommitText?.(block.id, draft) : undefined;
           if (commit && typeof (commit as PromiseLike<unknown>).then === 'function') {
             void Promise.resolve(commit).finally(finish);

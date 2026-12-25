@@ -1686,6 +1686,25 @@ pub struct EditorStateResult {
     /// `editor.command`: its time was over a moment ago, and the change is saved.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub locked: bool,
+    /// After an `editor.command`: the blocks it made, took away or gave another text. A block that
+    /// is otherwise in `blocks` than the window had it, and not here, was changed by somebody else
+    /// (another program, another view of the page).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub changes: Vec<BlockChange>,
+}
+
+/// What a command itself did to a block (`EditorStateResult::changes`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct BlockChange {
+    pub block_id: String,
+    /// The block's `text` when the command came to it; none: the command made the block.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+    /// Its `text` after the command; none: the command took the block away.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
 }
 
 /// Markdown to paste into a block just made (`appendBlock`, `insertBlockAfter`): the rules of

@@ -632,6 +632,15 @@ export interface BasesSaveResult {
   path?: string;
 }
 
+/** What a command itself did to a block (`EditorStateResult::changes`). */
+export interface BlockChange {
+  blockId: string;
+  /** The block's `text` when the command came to it; none: the command made the block. */
+  from?: string;
+  /** Its `text` after the command; none: the command took the block away. */
+  to?: string;
+}
+
 /**
  * Markdown to paste into a block just made (`appendBlock`, `insertBlockAfter`): the rules of
  * `pasteMarkdown`, over the empty point `at` (UTF-16 code units of the block's `text`).
@@ -1595,6 +1604,12 @@ export interface EditorPasteHtmlResult {
 
 export interface EditorStateResult {
   blocks: EditorBlock[];
+  /**
+   * After an `editor.command`: the blocks it made, took away or gave another text. A block that
+   * is otherwise in `blocks` than the window had it, and not here, was changed by somebody else
+   * (another program, another view of the page).
+   */
+  changes?: BlockChange[];
   /**
    * After an `updateBlock` whose block had changed under the typing (`baseText`): the id of
    * the new block that holds what was typed, right below the block left as it was.

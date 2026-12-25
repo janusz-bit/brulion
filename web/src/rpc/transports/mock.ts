@@ -27,6 +27,7 @@ import type {
   DiffLineDto,
   DrawingSceneDto,
   DrawingSummaryDto,
+  BlockChange,
   BlockPaste,
   EditorBlock,
   ExtensionSummary,
@@ -419,6 +420,18 @@ function extractInlineLinks(text: string): string[] {
   return Array.from(text.matchAll(/\[\[([^\]|]+)(?:\|[^\]]+)?\]\]/g), (m) => (m[1] ?? '').trim()).filter(
     Boolean,
   );
+}
+
+/** What a command did to the blocks: made, taken away, or with another text. */
+export function blockChanges(before: EditorBlock[], after: EditorBlock[]): BlockChange[] {
+  const was = new Map(before.map((b) => [b.id, b.text]));
+  const is = new Set(after.map((b) => b.id));
+  return [
+    ...after
+      .filter((b) => was.get(b.id) !== b.text)
+      .map((b) => ({ blockId: b.id, ...(was.has(b.id) ? { from: was.get(b.id)! } : {}), to: b.text })),
+    ...before.filter((b) => !is.has(b.id)).map((b) => ({ blockId: b.id, from: b.text })),
+  ];
 }
 
 function recomputeBlockMeta(blocks: EditorBlock[], preserveSeeded = false): EditorBlock[] {
@@ -6094,6 +6107,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           source: content,
           ...(draftKeptAs ? { draftKeptAs } : {}),
           ...(pasteFocus ? { focus: pasteFocus } : {}),
+          changes: blockChanges(page.blocks, blocks),
         });
       }
 

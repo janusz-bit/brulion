@@ -6369,6 +6369,7 @@ impl AppShell {
                     draft_kept_as: None,
                     focus: None,
                     locked: true,
+                    changes: Vec::new(),
                 });
             };
             let dialect = dialect_config(self.require_vault()?.vault.config());
@@ -6398,6 +6399,7 @@ impl AppShell {
                 draft_kept_as: None,
                 focus: None,
                 locked: false,
+                changes: Vec::new(),
             });
         }
 
@@ -6453,6 +6455,7 @@ impl AppShell {
             draft_kept_as: None,
             focus: None,
             locked: false,
+            changes: Vec::new(),
         })
     }
 
@@ -6471,6 +6474,7 @@ impl AppShell {
                     draft_kept_as: None,
                     focus: None,
                     locked: true,
+                    changes: Vec::new(),
                 });
             };
             let dialect = dialect_config(self.require_vault()?.vault.config());
@@ -6489,6 +6493,7 @@ impl AppShell {
                 draft_kept_as: None,
                 focus: None,
                 locked: false,
+                changes: Vec::new(),
             });
         }
 
@@ -6519,6 +6524,7 @@ impl AppShell {
             draft_kept_as: None,
             focus: None,
             locked: false,
+            changes: Vec::new(),
         })
     }
 
@@ -6566,15 +6572,17 @@ impl AppShell {
                 .into();
             // (Saved after the time was over: the note is locked, and no answer holds its text.)
             let locked = self.security.unlocked_note(&norm).is_none();
-            let (blocks, source) = if locked {
+            let (blocks, source, changes) = if locked {
                 Default::default()
             } else {
-                let blocks = self
-                    .sessions
-                    .get(&norm)
-                    .map(|s| s.to_editor_blocks(None, today, language))
-                    .unwrap_or_default();
-                (blocks, outcome.source)
+                let session = self.sessions.get(&norm);
+                let blocks = session.map(|s| s.to_editor_blocks(None, today, language));
+                let changes = session.map(|s| s.changes_since(&before));
+                (
+                    blocks.unwrap_or_default(),
+                    outcome.source,
+                    changes.unwrap_or_default(),
+                )
             };
             return Ok(EditorStateResult {
                 page_id: norm,
@@ -6584,6 +6592,7 @@ impl AppShell {
                 focus: outcome.focus,
                 source,
                 locked,
+                changes,
             });
         }
 
@@ -6629,6 +6638,7 @@ impl AppShell {
             .mode
             .into();
         let blocks = session.to_editor_blocks(open.index.note(&norm), today, language);
+        let changes = session.changes_since(&before);
         let vault_path = open.vault.root_path().to_string();
 
         if outcome.source_changed {
@@ -6650,6 +6660,7 @@ impl AppShell {
             focus: outcome.focus,
             source: outcome.source,
             locked: false,
+            changes,
         })
     }
 

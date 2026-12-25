@@ -28,8 +28,8 @@ use brulion_markdown::{
 };
 
 use crate::protocol::{
-    EditorBlock, EditorBlockKind, EditorCommand, EditorFocus, MarginTick, MarginTickKind,
-    MoveDirection, NoteMode, OutlineHeading, ReplacedBlock, RpcError, UiLanguage,
+    BlockChange, EditorBlock, EditorBlockKind, EditorCommand, EditorFocus, MarginTick,
+    MarginTickKind, MoveDirection, NoteMode, OutlineHeading, ReplacedBlock, RpcError, UiLanguage,
 };
 use crate::utf16::{byte_to_utf16_offset, utf16_to_byte_offset};
 
@@ -125,6 +125,39 @@ impl PageEditorSession {
         }
         self.reread_preserving_uids(source);
         self.last_synced_source = self.doc.text();
+    }
+
+    /// The blocks that are otherwise than in `before`, this session as it was
+    /// (`EditorStateResult::changes`).
+    pub fn changes_since(&self, before: &Self) -> Vec<BlockChange> {
+        let texts = |session: &Self| -> Vec<(u64, String)> {
+            (0..session.doc.count())
+                .map(|row| session.doc.at(row))
+                .filter(|entry| entry.kind != BlockKind::Frontmatter)
+                .map(|entry| (entry.uid, split_task_marker(&entry.body).1.to_owned()))
+                .collect()
+        };
+        let now = texts(self);
+        let mut was: HashMap<u64, String> = texts(before).into_iter().collect();
+        let mut changes = Vec::new();
+        for (uid, text) in now {
+            let from = was.remove(&uid);
+            if from.as_deref() != Some(text.as_str()) {
+                changes.push(BlockChange {
+                    block_id: format!("blk-{uid}"),
+                    from,
+                    to: Some(text),
+                });
+            }
+        }
+        let mut gone: Vec<(u64, String)> = was.into_iter().collect();
+        gone.sort_unstable_by_key(|(uid, _)| *uid);
+        changes.extend(gone.into_iter().map(|(uid, text)| BlockChange {
+            block_id: format!("blk-{uid}"),
+            from: Some(text),
+            to: None,
+        }));
+        changes
     }
 
     /// Resolve a `blockId` string (`"blk-<uid>"`, explicit `^id`, or `"line-<n>"`) to a row index
@@ -2757,6 +2790,68 @@ mod tests {
         );
         assert!(outcome.source.starts_with("3. gęś\n"), "{}", outcome.source);
         assert!(outcome.draft_kept_as.is_some());
+    }
+
+    /// What another program did before the command is none of its changes.
+    #[test]
+    fn a_command_answers_for_its_own_changes_alone() {
+        let today = Date::new(2026, 12, 25).expect("valid date");
+        let change = |id: &str, from: Option<&str>, to: Option<&str>| BlockChange {
+            block_id: id.to_owned(),
+            from: from.map(str::to_owned),
+            to: to.map(str::to_owned),
+        };
+        let mut session = PageEditorSession::from_source("- ala\n- [ ] ma żółwia\n- koń\n");
+        let (ala, task, horse) = (
+            id_of(&session, "ala"),
+            id_of(&session, "ma żółwia"),
+            id_of(&session, "koń"),
+        );
+        let mut run = |command: EditorCommand, elsewhere: Option<&str>| {
+            if let Some(source) = elsewhere {
+                session.sync_from_source(source);
+            }
+            let before = session.clone();
+            let applied = session.apply_command(&command, NoteMode::Outline, today);
+            applied.expect("the command");
+            session.changes_since(&before)
+        };
+        // (The horse becomes a cat elsewhere, right before the cut.)
+        let split = EditorCommand::SplitBlock {
+            block_id: task.clone(),
+            offset: 3,
+        };
+        let changes = run(split, Some("- ala\n- [ ] ma żółwia\n- kot\n"));
+        assert_eq!(changes[0], change(&task, Some("ma żółwia"), Some("ma ")));
+        let created = changes[1].block_id.clone();
+        assert_eq!(changes[1..], [change(&created, None, Some("żółwia"))]);
+        let join = EditorCommand::MergeWithPrevious {
+            block_id: task.clone(),
+        };
+        assert_eq!(
+            run(join, None),
+            [
+                change(&ala, Some("ala"), Some("alama ")),
+                change(&task, Some("ma "), None),
+            ]
+        );
+        let fold = EditorCommand::IndentBlock {
+            block_id: horse.clone(),
+        };
+        assert_eq!(run(fold, None), []);
+        assert_eq!(
+            run(EditorCommand::Undo, None).len(),
+            0,
+            "a level is no text"
+        );
+        let undone = run(EditorCommand::Undo, None);
+        assert_eq!(
+            undone,
+            [
+                change(&ala, Some("alama "), Some("ala")),
+                change(&task, None, Some("ma ")),
+            ]
+        );
     }
 
     #[test]

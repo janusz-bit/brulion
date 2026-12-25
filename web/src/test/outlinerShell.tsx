@@ -3,12 +3,14 @@ import {
   BrulionClient,
   createMockTransport,
   RpcCallError,
+  type BlockChange,
   type EditorBlock,
   type EditorCommand,
   type RpcMethodName,
   type RpcTransport,
 } from '@/rpc';
 import { BlockOutliner } from '@/shell/BlockOutliner';
+import { unsavedTexts } from '@/shell/draftFlush';
 import { useAppStore } from '@/store/appStore';
 
 /**
@@ -44,6 +46,8 @@ export class OutlinerShell {
    * block's own, which reads without it, and a task that is ticked gets its date.
    */
   readsMarks = false;
+  /** Whether the shell never answers a command (it hangs): neither `answer` nor `settle` does. */
+  hangs: (command: EditorCommand, pageId: string) => boolean = () => false;
 
   transport(): RpcTransport {
     return {
@@ -54,15 +58,17 @@ export class OutlinerShell {
           return this.idsOf(pageId).answer(await this.base.call(method, params));
         }
         if (method !== 'editor.command' || !command) return this.base.call(method, params as never);
+        if (this.isClosed) throw new Error('the shell is gone');
         this.commands.push(command);
         const outcome = (
           this.refuses(command)
             ? Promise.reject(new Error('dysk pełny'))
-            : this.carryOut(pageId, this.idsOf(pageId).ask(command))
+            : this.alone(() => this.carryOut(pageId, this.idsOf(pageId).ask(command)))
         ).then(
           (value) => ({ value }),
           (error: unknown) => ({ error }),
         );
+        if (this.hangs(command, pageId)) await this.end;
         if (this.holds(command)) {
           await new Promise<void>((resolve) => this.waiting.push({ command, answer: resolve }));
         }
@@ -74,6 +80,21 @@ export class OutlinerShell {
     };
   }
 
+  private isClosed = false;
+  /** Of the test: what the shell never answered ends with it, and what waited behind that. */
+  close: () => void = () => {};
+  private readonly end = new Promise<never>((_resolve, reject) => {
+    this.close = () => {
+      this.isClosed = true;
+      reject(new Error('the shell is gone'));
+    };
+  });
+
+  constructor() {
+    // (Nobody may wait for it.)
+    this.end.catch(() => {});
+  }
+
   private readonly ids = new Map<string, BlockIds>();
 
   private idsOf(pageId: string): BlockIds {
@@ -81,7 +102,38 @@ export class OutlinerShell {
     return this.ids.get(pageId)!;
   }
 
+  private busy: Promise<unknown> = Promise.resolve();
+
+  /** One thing at a time, as the shell: nobody else changes the note in the middle of a command. */
+  private alone<T>(work: () => Promise<T>): Promise<T> {
+    const done = this.busy.then(work);
+    this.busy = done.catch(() => {});
+    return done;
+  }
+
+  /** The text a block's editor holds that is in a block beside it (`draftKeptAs`), and which one. */
+  private readonly beside = new Map<string, { text: string; holder: string }>();
+
+  /** As the shell: an editor that goes on from a text kept beside its block goes on in that one. */
   private async carryOut(pageId: string, command: EditorCommand) {
+    if (command.type !== 'updateBlock') return this.carryOutAsGiven(pageId, command);
+    const { blockId, text, baseText } = command;
+    const kept = this.beside.get(blockId);
+    this.beside.delete(blockId);
+    const { blocks } = await this.base.call('page.read', { pageId });
+    const isThere = blocks.some((b) => b.id === blockId) && blocks.some((b) => b.id === kept?.holder);
+    if (kept && isThere && (baseText === kept.text || text === kept.text)) {
+      this.beside.set(blockId, { ...kept, text });
+      const { holder } = kept;
+      const update = { ...command, blockId: holder, baseText: kept.text };
+      return { ...(await this.carryOutAsGiven(pageId, update)), draftKeptAs: holder };
+    }
+    const answer = await this.carryOutAsGiven(pageId, command);
+    if (answer.draftKeptAs) this.beside.set(blockId, { text, holder: answer.draftKeptAs });
+    return answer;
+  }
+
+  private async carryOutAsGiven(pageId: string, command: EditorCommand) {
     // (The mock carries out nothing then, and says nothing.)
     const { blocks: before } = await this.base.call('page.read', { pageId });
     const target = 'blockId' in command ? command.blockId : null;
@@ -91,7 +143,11 @@ export class OutlinerShell {
     const read = (text: string) => text.replace(/^(?:TODO|\[ \]) /, '');
     if (this.readsMarks && command.type === 'updateBlock') {
       const { text, baseText } = command;
-      command = { ...command, text: read(text), baseText: baseText && read(baseText) };
+      const isAsShown = before.some((b) => b.id === target && b.text === baseText);
+      command = { ...command, text: read(text), baseText: isAsShown ? baseText : baseText && read(baseText) };
+    }
+    if (this.readsMarks && (command.type === 'appendBlock' || command.type === 'insertBlockAfter')) {
+      command = { ...command, text: read(command.text ?? '') };
     }
     if (this.readsMarks && command.type === 'toggleBlockTask') {
       const { blockId } = command;
@@ -100,6 +156,17 @@ export class OutlinerShell {
       command = { type: 'updateBlock', blockId, text };
     }
     return this.base.call('editor.command', { pageId, command });
+  }
+
+  /**
+   * Somebody else changes the note (another program, a split pane, another window): this window
+   * hears of it with the next answer, or when it reads the page again.
+   */
+  elsewhere(change: (blocks: EditorBlock[]) => EditorCommand, pageId = PAGE): Promise<unknown> {
+    return this.alone(async () => {
+      const { blocks } = await this.base.call('page.read', { pageId });
+      return this.base.call('editor.command', { pageId, command: change(blocks) });
+    });
   }
 
   /** Lets the answer at `at` through (the oldest one). */
@@ -152,14 +219,18 @@ class BlockIds {
 
   /** An answer with the ids the window sees. */
   answer<T>(answer: T): T {
-    const { blocks, focus, draftKeptAs } = answer as {
+    const { blocks, changes, focus, draftKeptAs } = answer as {
       blocks?: EditorBlock[];
+      changes?: BlockChange[];
       focus?: { blockId: string };
       draftKeptAs?: string;
     };
     return {
       ...answer,
       ...(blocks ? { blocks: blocks.map((b) => ({ ...b, id: this.show(b.id) })) } : {}),
+      ...(changes
+        ? { changes: changes.map((c) => ({ ...c, blockId: this.show(c.blockId) })) }
+        : {}),
       ...(focus ? { focus: { ...focus, blockId: this.show(focus.blockId) } } : {}),
       ...(draftKeptAs ? { draftKeptAs: this.show(draftKeptAs) } : {}),
     };
@@ -176,7 +247,11 @@ function Note() {
 
 /** The outliner of a note with `lines`; `nextLines` are those of another page (`showPage`). */
 export async function openOutliner(lines: string[], nextLines: string[] = []) {
+  await pause();
+  const left = unsavedTexts();
+  if (left.length > 0) throw new Error(`on their way since an earlier note: ${left.join(', ')}`);
   const shell = new OutlinerShell();
+  openShell = shell;
   shell.holds = () => false;
   await act(() => state().bootstrap(new BrulionClient(shell.transport())));
   for (const [pageId, of] of [[PAGE, lines], [NEXT_PAGE, nextLines]] as const) {
@@ -193,8 +268,11 @@ export async function openOutliner(lines: string[], nextLines: string[] = []) {
 /** Shows a page in the same view, as a tab or a link does: no field is left with a blur. */
 export const showPage = (pageId: string) => act(() => state().openPage(pageId));
 
+let openShell: OutlinerShell | null = null;
+
 export function closeOutliner() {
   cleanup();
+  openShell?.close();
   state().dispose();
 }
 

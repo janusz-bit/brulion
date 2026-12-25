@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { EditorBlock, EditorCommand, EditorStateResult } from '@/rpc';
+import { blockChanges, type EditorBlock, type EditorCommand, type EditorStateResult } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { BlockOutliner } from './BlockOutliner';
 
@@ -120,6 +120,7 @@ describe('BlockOutliner: preserving keystrokes typed immediately after Enter dur
     let setPageExternal: ((nextPageId: string, nextBlocks: EditorBlock[]) => void) | null = null;
 
     const applyToState = (command: EditorCommand): EditorStateResult => {
+      const blocksBefore = currentBlocks;
       if (command.type === 'updateBlock') {
         currentBlocks = currentBlocks.map((b) =>
           b.id === command.blockId ? { ...b, text: command.text } : b,
@@ -159,6 +160,7 @@ describe('BlockOutliner: preserving keystrokes typed immediately after Enter dur
         mode: 'outline',
         source: currentBlocks.map((b) => `- ${b.text}`).join('\n'),
         blocks: currentBlocks,
+        changes: blockChanges(blocksBefore, currentBlocks),
       };
     };
 
@@ -563,6 +565,7 @@ describe('BlockOutliner: preserving keystrokes typed immediately after Enter dur
       mode: 'outline',
       source: '- Strona 1\n- ',
       blocks: [makeBlock('p1-b1', 'Strona 1'), makeBlock('p1-new', '')],
+      changes: [{ blockId: 'p1-new', to: '' }],
     });
 
     // Unrelated block on page-2 stays untouched and clean

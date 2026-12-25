@@ -13,14 +13,21 @@
  *   field the caret is in then.
  * * When the person leaves the block meanwhile (another block, another view, the lock), what was
  *   typed for it is still carried out and saved, without taking the keyboard back: each key does
- *   what it would have done there (`endAway`), in the "add a block" row too. These steps go before
- *   anything asked for after the block was left (`ended`). In that very block, edited again
- *   meanwhile, the keys wait for their end (`back`).
+ *   what it would have done there (`endAway`), in the "add a block" row too. In that very block,
+ *   edited again meanwhile, the keys wait for their end (`back`).
  * * A step that is refused changes nothing: the keys after it go into the block as it is.
+ *
+ * A step is one job in the page's line (`PageLine`), with all that is done for the keys behind it.
+ * And while it is on its way the text of its block is the step's (`ownsText`): a save asked for
+ * meanwhile is made once the step has landed, of what the field holds then. So a text is never on
+ * its way twice, once as it was typed and once as the note reads it.
  *
  * `BlockOutliner` gives the steps themselves (`StepHost.perform`); `BlockItem` asks where a key goes.
  */
 import { flushSync } from 'react-dom';
+import { isRetired } from './androidRetire';
+import { textOnItsWay } from './draftFlush';
+import type { PageLine } from './pageLine';
 import {
   applyTextOp,
   classifySplitKey,
@@ -124,20 +131,10 @@ export interface StepContext {
   now: () => Spot;
   /** Nobody waits for the step in its field any more. */
   isAway: () => boolean;
-  /**
-   * Once the block was left: what had been asked for by then, which goes first. (What is asked for
-   * later waits for the steps instead, `OutlineSteps.ended`.)
-   */
-  behind: Promise<unknown> | null;
   /** The block was left before the step came to it, and what was typed is saved without it. */
   isReleased: boolean;
   /** The step began with another text than its field shows (`StepHost.followed`). */
   isFollowing: boolean;
-  /**
-   * When the block was left, a save of what was typed after the step's own save was on its way. The
-   * step's answer has only the older text then. (Not when the step saves the text itself, left.)
-   */
-  isSaving: boolean;
   /** The text the step began with is in the note, whatever becomes of the step. */
   isSaved: boolean;
   /** Nothing more is typed into the field: the step does not keep the caret in it after all. */
@@ -159,14 +156,15 @@ export interface StepHost {
   pageId: string;
   /** The page is shown for the so-manyeth time: blocks of the one before are none of its. */
   visit: number;
+  /** Carries a step out in its turn (`PageLine.ask`). */
+  inTurn: <T>(job: () => Promise<T>) => Promise<T>;
   /**
    * The block is left with `spot`, which the steps save. Answers what the text is made from, once
-   * what is asked for so far has ended, and whether a save of what was typed after the step began is
-   * on its way.
+   * the saves asked for so far have ended.
    */
-  leftWith: (spot: Spot) => { madeFrom: () => string; isSaving: boolean };
-  /** `spot` made over into what its block reads now for the text it is made from. */
-  asRead: (spot: Spot) => Spot;
+  leftWith: (spot: Spot) => () => string;
+  /** Saves `text`, a change of what the block held as `base` when a step took that along. */
+  correct: (blockId: string, base: string, text: string) => void;
   /** What the text in the block's field is made from, when it is typed. */
   baseOf: (blockId: string) => string | undefined;
   /**
@@ -174,15 +172,13 @@ export interface StepHost {
    * it was joined to, when the steps waited for did that.
    */
   followed: (spot: Spot) => Spot;
-  /** The end of what is asked for so far, with what a refused save of the block leaves. */
-  queued: (blockId: string) => Promise<unknown> | null;
   /** The keys typed now are commands of Vim's. */
   isVimCommand: () => boolean;
   /** Saves the text of a block nobody edits any more. */
-  save: (step: StepContext, spot: Spot) => Promise<void>;
+  save: (spot: Spot) => Promise<void>;
   report: (err: unknown) => void;
-  /** The row as it is. */
-  row: () => RowText;
+  /** The row as it is, which the steps have from now on: it is empty for whoever asks next. */
+  takeRow: () => RowText;
   /** Where the caret goes below the last block: the row, or that block when it is empty. */
   openRow: () => RowText | NextSpot;
   /** The end of the last block. */
@@ -190,7 +186,7 @@ export interface StepHost {
   /** The row's level after a Tab (`by` 1) or a Shift+Tab. */
   indentRow: (row: RowText, by: number) => number;
   /** Puts the row's text into the note; a failure is told. */
-  addRow: (step: StepContext, row: RowText) => Promise<void>;
+  addRow: (row: RowText) => Promise<void>;
   /** Says that `text` is in no block. */
   sayNotSaved: (err: unknown, text: string) => void;
 }
@@ -203,12 +199,19 @@ export interface BlockStepKeys {
   isHolding: (blockId: string) => boolean;
   /** A step is on its way that may take the block away, or change its text. */
   isMoving: (blockId: string) => boolean;
+  /** A step is on its way with the block's text: nothing else saves that until it has landed. */
+  ownsText: (blockId: string) => boolean;
   /** Whether a key pressed in `field` means what the step on its way makes of the text or its place. */
   waitsFor: (blockId: string, key: SplitKeyLike, field: TextFieldLike) => boolean;
   /** Keeps a key that waits. `false`: it is no key of the editor's (`isCommand`: one of Vim's). */
   holdKey: (blockId: string, event: SplitKeyLike, isCommand?: boolean) => boolean;
-  /** Keeps a change of the text that came without a key (a paste, an input method). */
-  holdOp: (blockId: string, op: TextOp) => void;
+  /**
+   * Keeps a change of the field's text that came without a key (a paste, an input method). `true`:
+   * it is one of the text the field shows still, which shows it so from now on.
+   */
+  holdChange: (blockId: string, from: string, to: string) => boolean;
+  /** Keeps a text that is typed at the caret. */
+  holdText: (blockId: string, text: string) => void;
   setComposing: (blockId: string, composing: boolean) => void;
   /** The field is left. `true`: what was typed into it is saved with the steps on their way. */
   leave: (blockId: string) => boolean;
@@ -220,8 +223,9 @@ interface StepRun extends StepContext {
   host: StepHost;
   blockId: string;
   field: HTMLTextAreaElement | null;
-  /** The text the step began with, which it saves. */
+  /** The text the step began with, which it saves, and what that is made from. */
   sent: string;
+  begunFrom: string;
   /** The steps and the text left to do once the block was left. */
   ending: Promise<void>;
   /** What the field held when the keys began to wait, or when it was left. */
@@ -230,7 +234,7 @@ interface StepRun extends StepContext {
   isComposing: boolean;
   /** What `frozen` is made from, after the block was left (`StepHost.leftWith`). */
   madeFrom: (() => string) | null;
-  /** The row the block was left in (`StepHost.row`). */
+  /** The row the block was left in (`StepHost.takeRow`). */
   row: RowText | null;
   /** The answer that waits for the end of a composition in the field. */
   after: AfterStep | null;
@@ -299,6 +303,21 @@ function heldKey(event: SplitKeyLike, isCommand = false): HeldKey[] {
   return [{ key: { key, ctrlKey, metaKey, altKey, shiftKey, modifierAltGraph }, op }];
 }
 
+/**
+ * How `to` was made of `text` without a key: what was typed or taken away at the caret waits as keys
+ * do; `null` when the text was changed somewhere else in it, a word replaced by autocorrect say.
+ */
+function opsAtCaret({ text, start, end }: TextSpot, to: string): TextOp[] | null {
+  const [before, after] = [text.slice(0, start), text.slice(end)];
+  const isAround = to.startsWith(before) && to.endsWith(after);
+  const isTyped = isAround && to.length >= before.length + after.length;
+  const isErased =
+    to.length < text.length &&
+    ((to.endsWith(after) && before.startsWith(to.slice(0, to.length - after.length))) ||
+      (to.startsWith(before) && after.endsWith(to.slice(before.length))));
+  return isTyped || isErased ? extractSplitChangeOps(text, to) : null;
+}
+
 const typedText = (keys: HeldKey[]) =>
   keys.map(({ op }) => (op?.type === 'insert' ? op.text : '')).join('');
 
@@ -314,6 +333,12 @@ export class OutlineSteps implements BlockStepKeys {
   private readonly left = new Set<StepRun>();
   /** The keys that wait behind the one being pressed again. */
   private waiting: HeldKey[] = [];
+  /**
+   * The keys of a step that has landed are being pressed again: it is done but for its turn. The first
+   * key of a `wait` has waited for all that was on its way, and does not wait again: each round has
+   * a key less, whatever is asked for meanwhile.
+   */
+  private pressing: 'first' | 'later' | null = null;
 
   constructor(private readonly host: () => StepHost) {}
 
@@ -339,16 +364,15 @@ export class OutlineSteps implements BlockStepKeys {
       blockId: spot.blockId,
       field,
       sent: spot.text,
+      begunFrom: spot.base,
       frozen: null,
       keys: [...(key ? heldKey(key) : []), ...this.waiting],
       isComposing: false,
       row: null,
       madeFrom: null,
-      isSaving: false,
       isSaved: false,
       isReleased: false,
       isFollowing: false,
-      behind: null,
       after: null,
       hasLanded: false,
       ending: Promise.resolve(),
@@ -370,19 +394,16 @@ export class OutlineSteps implements BlockStepKeys {
     this.run = run;
     const isInMark = spot.start < markLength(spot.text);
     if (!TYPED_ON.has(kind) || run.keys.length > 0 || isInMark) run.holdTyping();
-    const saved = this.carryOut(run);
+    const saved = run.host.inTurn(() => this.carryOut(run));
     run.done = saved;
     return saved;
   }
 
   private async carryOut(run: StepRun): Promise<boolean> {
     let isSaved;
-    const ended = this.ended();
-    if (ended) await ended;
-    if (run.behind) await run.behind;
     this.lookAgain(run);
     if (run.frozen) {
-      // (The steps it waited for may have changed the text it began with.)
+      // (What was asked for before it may have changed the text it began with.)
       const { text, base, blockId, start, end } = run.frozen;
       const isAtStart = start === 0 && end === 0;
       run.frozen = run.host.followed(text === base ? run.frozen : run.now());
@@ -411,12 +432,23 @@ export class OutlineSteps implements BlockStepKeys {
     return isSaved;
   }
 
+  /** Whether a key that means what is on its way in `line` waits for it (`wait`). */
+  hasToWait(line: PageLine): boolean {
+    if (this.pressing === 'first') return false;
+    return this.pressing ? line.hasWaiting : !line.isIdle;
+  }
+
   isHolding(blockId: string): boolean {
     return this.run?.blockId === blockId && this.run.frozen !== null;
   }
 
   isMoving(blockId: string): boolean {
     return this.run?.blockId === blockId && (this.run.frozen !== null || TAKES_TEXT.has(this.run.kind));
+  }
+
+  ownsText(blockId: string): boolean {
+    // (No answer comes to a retired page, and what is typed is sent while it can be.)
+    return this.isMoving(blockId) || (this.run?.blockId === blockId && !isRetired());
   }
 
   waitsFor(blockId: string, { key, shiftKey, ctrlKey }: SplitKeyLike, field: TextFieldLike): boolean {
@@ -470,8 +502,34 @@ export class OutlineSteps implements BlockStepKeys {
     return held.length > 0;
   }
 
-  holdOp(blockId: string, op: TextOp) {
-    if (this.run?.blockId === blockId) this.hold(this.run, { op });
+  holdText(blockId: string, text: string) {
+    if (this.run?.blockId === blockId) this.hold(this.run, { op: { type: 'insert', text } });
+  }
+
+  holdChange(blockId: string, from: string, to: string): boolean {
+    const { run } = this;
+    if (run?.blockId !== blockId || from === to) return false;
+    run.holdTyping();
+    this.lookAgain(run);
+    return this.takeChange(run, from, to);
+  }
+
+  /** `holdChange` of a run whose keys wait. */
+  private takeChange(run: StepRun, from: string, to: string): boolean {
+    const spot = { ...run.frozen!, text: from };
+    const ops = opsAtCaret(spot, to);
+    if (ops) {
+      for (const op of ops) run.keys.push({ op });
+      return false;
+    }
+    if (!TYPED_ON.has(run.kind) && !isKeyless(run.kind)) {
+      // The text stays in its block while the caret goes on: into the one that Enter makes, say.
+      run.host.correct(run.blockId, from, to);
+      return false;
+    }
+    const place = (at: number) => Math.max(0, Math.min(to.length, at + to.length - from.length));
+    run.frozen = { ...run.frozen!, text: to, start: place(spot.start), end: place(spot.end) };
+    return true;
   }
 
   setComposing(blockId: string, composing: boolean) {
@@ -501,11 +559,6 @@ export class OutlineSteps implements BlockStepKeys {
     );
   }
 
-  /** Whether `text`, in the "add a block" row as that was left, is saved with the keys after it. */
-  hasLeftRow(text: string): boolean {
-    return Array.from(this.left).some((run) => run.row?.text === text);
-  }
-
   /** The caret is in `blockId` now. */
   leaveOthers(blockId: string) {
     if (this.run?.blockId !== blockId) this.leaveAny();
@@ -523,35 +576,34 @@ export class OutlineSteps implements BlockStepKeys {
       return;
     }
     run.holdTyping();
-    if (run.kind === 'wait') run.row = run.host.row();
-    else if (run.kind !== 'back') Object.assign(run, run.host.leftWith(run.now()));
-    run.behind = run.host.queued(run.blockId);
+    if (run.kind === 'wait') run.row = run.host.takeRow();
+    else if (run.kind !== 'back') run.madeFrom = run.host.leftWith(run.now());
     this.left.add(run);
+    textOnItsWay(run.done, () => this.unsavedOf(run));
     if (run.after) this.land(run, run.after);
   }
 
-  /** The texts that no field shows and the note does not have. */
+  /** What the keys that wait type, which no field shows. */
   heldTexts(): string[] {
-    const runs = [...(this.run ? [this.run] : []), ...this.left];
-    return runs.flatMap((run) => {
-      const { text, base } = run.now();
-      const typed = typedText(run.keys);
-      return this.left.has(run) && text !== base ? [`${text}${typed}`] : typed ? [typed] : [];
-    });
+    const typed = this.run ? typedText(this.run.keys) : '';
+    return typed ? [typed] : [];
+  }
+
+  /** The text a block was left with, unless it is in the note. */
+  private unsavedOf(run: StepRun): string | null {
+    const { text, base } = run.row ? { text: run.row.text, base: '' } : run.now();
+    const typed = typedText(run.keys);
+    // (It is made from the text of the step's own save as soon as that is sent.)
+    const isSent = !run.row && !run.isSaved && text !== run.begunFrom;
+    return text !== base || isSent ? `${text}${typed}` : typed || null;
   }
 
   /**
-   * The end of the runs whose block was left, `null` when there is none. What is asked for after
-   * them waits for it, or it would be about blocks that these change still.
+   * The step on its way, for who waits for what is typed: `then` once it is done, when its field is
+   * asked again. (Those of a block that was left are `textOnItsWay`.)
    */
-  ended(): Promise<unknown> | null {
-    return this.left.size > 0 ? Promise.all(Array.from(this.left, (run) => run.done)) : null;
-  }
-
-  /** The steps on their way; `then` when the block of the last one is edited still. */
   settled(then: () => Promise<unknown>): Promise<unknown>[] {
-    const left = Array.from(this.left, (run) => run.done);
-    return this.run ? [this.run.done.then(then), ...left] : left;
+    return this.run ? [this.run.done.then(then)] : [];
   }
 
   private land(run: StepRun, after: AfterStep) {
@@ -564,7 +616,7 @@ export class OutlineSteps implements BlockStepKeys {
         run.after = after;
         return;
       }
-      for (const op of extractSplitChangeOps(run.frozen.text, run.field.value)) run.keys.push({ op });
+      this.takeChange(run, run.frozen.text, run.field.value);
     }
     run.hasLanded = true;
     if (isHere) this.run = null;
@@ -602,16 +654,28 @@ export class OutlineSteps implements BlockStepKeys {
       atOnce(() => host.show(after, run.blockId));
       if (after === 'row' ? !field() : field() !== after.blockId) return false;
     }
-    this.pressAgain(run.keys, host);
+    this.pressing = run.kind === 'wait' ? 'first' : 'later';
+    try {
+      this.pressAgain(run.keys, host);
+    } finally {
+      this.pressing = null;
+    }
     return true;
   }
 
   private pressAgain(keys: HeldKey[], host: StepHost) {
+    let isEnded = false;
     for (let at = 0; at < keys.length; at += 1) {
       const rest = keys.slice(at + 1);
       this.waiting = rest;
+      isEnded ||= keys[at]!.key?.key === 'Escape';
+      // (An Enter in the empty row closed it, unseen: what is typed after that opens it again.)
+      if (!isEnded && keys[at]!.op?.type === 'insert' && !host.focusedField()) {
+        atOnce(() => host.show('row', ''));
+      }
       // Each at once: the next one is pressed in the field as this one leaves it.
       atOnce(() => this.press(keys[at]!, host));
+      this.pressing = 'later';
       // (They wait for the step this key began, or were pressed after it.)
       if (this.waiting !== rest) return;
     }
@@ -640,13 +704,12 @@ export class OutlineSteps implements BlockStepKeys {
   /**
    * The rest of a run whose block nobody edits any more: its steps, and the text it leaves. Each key
    * does what it would have done there; after one that ends the typing (Escape, a command of Vim's)
-   * the others had no field to go to.
+   * the others had no field to go to. (Not after the Enter that closes the empty row: nobody saw that
+   * yet, and what is typed next is in a row again.)
    */
   private async endAway(run: StepRun, after: Exclude<AfterStep, 'gone'>): Promise<void> {
     const { host } = run;
-    if (run.behind) await run.behind;
-    // (After that: a save refused meanwhile is nothing the text is made from.)
-    let place: Spot | RowText = typeof after === 'object' ? after : run.now();
+    let place: Spot | RowText | null = typeof after === 'object' ? after : run.now();
     const landing: { after: AfterStep } = { after: 'stays' };
     const step: StepContext = {
       now: () => place as Spot,
@@ -654,27 +717,26 @@ export class OutlineSteps implements BlockStepKeys {
       isSaved: false,
       isReleased: false,
       isFollowing: false,
-      isSaving: false,
-      behind: run.behind,
       holdTyping: () => {},
       land: (where) => {
         landing.after = where;
       },
     };
-    if (run.isSaving && !isRow(place) && place.blockId === run.blockId) place = host.asRead(run.now());
     if (run.row) place = run.row;
     else if (after === 'row') place = host.openRow();
     for (const [at, key] of run.keys.entries()) {
-      const asked = host.isVimCommand() ? 'end' : stepOf(key, place);
+      if (!place) {
+        if (key.op?.type !== 'insert') continue;
+        place = host.openRow();
+      }
+      const asked: StepKind | 'end' | null = host.isVimCommand() ? 'end' : stepOf(key, place);
       if (asked === 'end') break;
       if (asked === null) {
         if (key.op) place = { ...place, ...applyTextOp(place, key.op) };
         continue;
       }
       if (isRow(place)) {
-        const next = await this.stepInRow(host, step, place, asked);
-        if (!next) return;
-        place = next;
+        place = await this.stepInRow(host, place, asked);
         continue;
       }
       landing.after = 'stays';
@@ -692,26 +754,26 @@ export class OutlineSteps implements BlockStepKeys {
       if (next === 'row') place = host.openRow();
       else if (next !== 'stays') place = next;
     }
+    if (!place) return;
     if (isRow(place)) {
-      if (place.text.trim() !== '' || place.standsFor) await host.addRow(step, place);
+      if (place.text.trim() !== '' || place.standsFor) await host.addRow(place);
       return;
     }
     const spot = place;
     if (spot.text === spot.base) return;
-    await host.save(step, spot).catch((err: unknown) => host.sayNotSaved(err, spot.text));
+    await host.save(spot).catch((err: unknown) => host.sayNotSaved(err, spot.text));
   }
 
   /** A key in the "add a block" row; `null` once the row is closed. */
   private async stepInRow(
     host: StepHost,
-    step: StepContext,
     row: RowText,
     kind: StepKind,
   ): Promise<Spot | RowText | null> {
     const isEmpty = row.text.trim() === '';
     const empty = { ...row, text: '', start: 0, end: 0, standsFor: undefined };
     const add = async () => {
-      if (!isEmpty || row.standsFor) await host.addRow(step, row);
+      if (!isEmpty || row.standsFor) await host.addRow(row);
     };
     const indented = (by: number) => ({ ...row, indent: host.indentRow(row, by) });
     switch (kind) {
