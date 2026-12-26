@@ -46,6 +46,8 @@ Read before changing code:
 * `.claude/rules/design.md` — which component, token and layout band to use, with each rule's test.
 * `docs/UX-BENCHMARK.md` — the task-based UX benchmark against Obsidian and T3 Code
   (`scripts/ux-bench/run-round.sh`), its rubric, each round's scores and Brulion's ranked gaps.
+* `docs/UI-FLOW-SPEC.md` — RFC for fast declarative UI flow specs (`flow-spec.v1`), deterministic
+  `brulion-wasm` snapshot resets, frame-level visual diffing, and desktop E2E/scenes acceleration.
 * `docs/CODE.md` — Code mode (projects and AI agents' threads, as in T3 Code), with
   `docs/CODE-GIT.md` (git, checkpoints, the Changes panel), `docs/CODE-TERMINAL.md` (the terminal)
   and `docs/CODE-FILES.md` (the project's files: picker, viewer, search, @-mentions).
