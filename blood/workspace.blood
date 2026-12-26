@@ -11,6 +11,11 @@ Workspace {
         "packages/brulion_fsrs"
         "packages/brulion_gym"
         "packages/brulion_sqlite"
+        "packages/brulion_history"
+        "packages/brulion_templates"
+        "packages/brulion_ipc"
+        "packages/brulion_mcp"
+        "packages/brulion_shell"
         "packages/brulion_cli"
     ]
 }

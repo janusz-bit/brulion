@@ -1,0 +1,284 @@
+namespace brulion_history
+
+/// Computes a deterministic, collision-free, single-segment directory key for a vault-relative
+/// page path (`<ascii_slug>_<sha256_prefix_16>`), case-folded per Brulion's case-insensitive
+/// page uniqueness rules.
+priv fn history_page_key(clean_rel: str) -> str fails { HistoryError } {
+    let folded = brulion_vault.fold_case(clean_rel)
+    let slug = sanitize_ascii_slug(folded, 32u64)
+    let digest = sha256_hex_str(folded)
+    let h16: view str = digest[0..16]
+    validate_safe_id("${slug}_${h16}")?
+}
+
+/// Reads the page's history index from `.brulion/history/<page_key>/index.json`, returning an
+/// empty index if the page has no recorded snapshots yet.
+priv fn load_history_index(clean_root: str, clean_rel: str, page_key: str) -> HistoryIndex
+    needs { std.sys.Fs }
+    fails { HistoryError }
+{
+    let idx_full = join_confined(clean_root, ".brulion/history/${page_key}/index.json")?
+    let exists = std.sys.Fs.exists(idx_full) catch {
+        e => fail map_io_err(e)
+    }
+    if !exists {
+        return HistoryIndex {
+            page_path: clean_rel.clone()
+            entries: []
+        }
+    }
+    let raw = std.sys.Fs.read_text(idx_full) catch {
+        std.sys.IoError { kind, path } => fail map_io_err(std.sys.IoError { kind, path })
+        std.Malformed { .. } => fail .MalformedData("invalid UTF-8 in history index: ${page_key}")
+    }
+    std.json.decode<HistoryIndex>(raw) catch {
+        _ => fail .MalformedData("invalid JSON in history index: ${page_key}")
+    }
+}
+
+/// Saves an immutable snapshot of `raw_bytes` for `clean_rel` unless the latest recorded snapshot
+/// already has an identical SHA-256 content hash.
+priv fn save_snapshot_bytes(
+    clean_root: str,
+    clean_rel: str,
+    raw_bytes: Vec<u8>,
+    timestamp: str,
+) -> Option<HistoryEntry>
+    needs { std.sys.Fs }
+    fails { HistoryError }
+{
+    let page_key = history_page_key(clean_rel)?
+    let index = load_history_index(clean_root, clean_rel, page_key)?
+    let content_hash = sha256_hex(raw_bytes.view_of())
+
+    // Deduplicate against latest snapshot by exact content hash.
+    if !index.entries.is_empty() {
+        let last_idx = index.entries.len() - 1u64
+        if index.entries[last_idx].content_hash == content_hash {
+            return .None
+        }
+    }
+
+    let page_dir = join_confined(clean_root, ".brulion/history/${page_key}")?
+    std.sys.Fs.make_dir_all(page_dir) catch {
+        e => fail map_io_err(e)
+    }
+
+    let version_id = allocate_unique_version_id(
+        clean_root,
+        page_key,
+        index.entries.len() + 1u64,
+        timestamp,
+        content_hash,
+    )?
+    let snap_full = join_confined(clean_root, ".brulion/history/${page_key}/${version_id}.md")?
+    let size_bytes = raw_bytes.len()
+
+    // Write immutable snapshot bytes BEFORE updating index.json for crash safety.
+    std.sys.Fs.write(snap_full, raw_bytes) catch {
+        e => fail map_io_err(e)
+    }
+
+    let entry = HistoryEntry {
+        version_id
+        page_path: clean_rel.clone()
+        timestamp: timestamp.clone()
+        size_bytes
+        content_hash
+    }
+    let next_entries = index.entries
+    next_entries.push(entry.clone())
+    let updated = HistoryIndex {
+        page_path: clean_rel.clone()
+        entries: move next_entries
+    }
+    let idx_full = join_confined(clean_root, ".brulion/history/${page_key}/index.json")?
+    let idx_json = std.json.encode(updated)
+    std.sys.write_text(idx_full, "${idx_json}\n") catch {
+        e => fail map_io_err(e)
+    }
+
+    .Some(entry)
+}
+
+priv fn allocate_unique_version_id(
+    clean_root: str,
+    page_key: str,
+    seq: u64,
+    timestamp: str,
+    content_hash: str,
+) -> str
+    needs { std.sys.Fs }
+    fails { HistoryError }
+{
+    let seq_str = zero_pad_u64(seq, 6u64)
+    let ts_slug = if timestamp.is_empty() {
+        "0"
+    } else {
+        sanitize_ascii_slug(timestamp, 24u64)
+    }
+    let h8: view str = content_hash[0..8]
+    let base_id = "v${seq_str}_${ts_slug}_${h8}"
+
+    let probe = base_id.clone()
+    let counter = 1u64
+    loop {
+        let clean_id = validate_safe_id(probe)?
+        let snap_full = join_confined(clean_root, ".brulion/history/${page_key}/${clean_id}.md")?
+        let exists = std.sys.Fs.exists(snap_full) catch {
+            e => fail map_io_err(e)
+        }
+        if !exists {
+            return clean_id
+        }
+        probe = "${base_id}_${counter}"
+        counter = counter + 1u64
+        if counter > 10000u64 {
+            fail .IoError("history version id space exhausted")
+        }
+    }
+}
+
+/// Saves a device-local version snapshot of the live note at `rel_path` into
+/// `.brulion/history/<sanitized-page-key>/<version_id>.md`.
+///
+/// Skips saving and returns `.None` if the latest recorded snapshot already has an identical
+/// content hash; otherwise writes a new immutable snapshot and returns `.Some(entry)`.
+pub fn history_save(root: str, rel_path: str, timestamp: str) -> Option<HistoryEntry>
+    needs { std.sys.Fs }
+    fails { HistoryError }
+{
+    let clean_root = validate_vault_root(root)?
+    let clean_rel = brulion_vault.note_rel_path(rel_path) catch {
+        _ => fail .InvalidPath
+    }
+    let live_full = join_confined(clean_root, clean_rel)?
+    let exists = std.sys.Fs.exists(live_full) catch {
+        e => fail map_io_err(e)
+    }
+    if !exists {
+        fail .NotFound
+    }
+    let raw_bytes = std.sys.Fs.read(live_full) catch {
+        e => fail map_io_err(e)
+    }
+    save_snapshot_bytes(clean_root, clean_rel, raw_bytes, timestamp)?
+}
+
+/// Lists all saved history snapshots for `rel_path`, newest-first.
+pub fn history_list(root: str, rel_path: str) -> Vec<HistoryEntry>
+    needs { std.sys.Fs }
+    fails { HistoryError }
+{
+    let clean_root = validate_vault_root(root)?
+    let clean_rel = brulion_vault.note_rel_path(rel_path) catch {
+        _ => fail .InvalidPath
+    }
+    let page_key = history_page_key(clean_rel)?
+    let index = load_history_index(clean_root, clean_rel, page_key)?
+    let out = index.entries
+    out.reverse()
+    out
+}
+
+/// Reads the exact text content of snapshot `version_id` for `rel_path`.
+/// Refuses any `version_id` not registered in that page's history index.
+pub fn history_show(root: str, rel_path: str, version_id: str) -> str
+    needs { std.sys.Fs }
+    fails { HistoryError }
+{
+    let clean_root = validate_vault_root(root)?
+    let clean_rel = brulion_vault.note_rel_path(rel_path) catch {
+        _ => fail .InvalidPath
+    }
+    let clean_ver = validate_safe_id(version_id)?
+    let bytes = load_verified_snapshot_bytes(clean_root, clean_rel, clean_ver)?
+    std.text.from_utf8(bytes) catch {
+        _ => fail .MalformedData("invalid UTF-8 in history snapshot: ${clean_ver}")
+    }
+}
+
+priv fn load_verified_snapshot_bytes(
+    clean_root: str,
+    clean_rel: str,
+    clean_ver: str,
+) -> Vec<u8>
+    needs { std.sys.Fs }
+    fails { HistoryError }
+{
+    let page_key = history_page_key(clean_rel)?
+    let index = load_history_index(clean_root, clean_rel, page_key)?
+    let registered = for e in index.entries {
+        if e.version_id == clean_ver {
+            break true
+        }
+    } else {
+        false
+    }
+    if !registered {
+        fail .NotFound
+    }
+    let snap_full = join_confined(clean_root, ".brulion/history/${page_key}/${clean_ver}.md")?
+    let exists = std.sys.Fs.exists(snap_full) catch {
+        e => fail map_io_err(e)
+    }
+    if !exists {
+        fail .NotFound
+    }
+    std.sys.Fs.read(snap_full) catch {
+        e => fail map_io_err(e)
+    }
+}
+
+/// Restores snapshot `version_id` into the live file at `rel_path`.
+///
+/// **Zero-data-loss guarantee:** validates and loads the requested snapshot first, then ALWAYS
+/// snapshots the current live file into history BEFORE overwriting the live file with the old
+/// version. Returns the restored UTF-8 content.
+pub fn history_restore(
+    root: str,
+    target: SnapshotTarget,
+    now_timestamp: str,
+) -> str
+    needs { std.sys.Fs }
+    fails { HistoryError }
+{
+    let clean_root = validate_vault_root(root)?
+    let clean_rel = brulion_vault.note_rel_path(target.rel_path) catch {
+        _ => fail .InvalidPath
+    }
+    let clean_ver = validate_safe_id(target.version_id)?
+
+    // 1. Verify and load target snapshot before touching history or the live note.
+    let target_bytes = load_verified_snapshot_bytes(clean_root, clean_rel, clean_ver)?
+    let restored_text = std.text.from_utf8_slice(target_bytes.view_of()) catch {
+        _ => fail .MalformedData("invalid UTF-8 in history snapshot: ${clean_ver}")
+    }
+
+    // 2. Snapshot current live note into history FIRST so pre-restore edits are never lost.
+    let live_full = join_confined(clean_root, clean_rel)?
+    let live_exists = std.sys.Fs.exists(live_full) catch {
+        e => fail map_io_err(e)
+    }
+    if live_exists {
+        let current_bytes = std.sys.Fs.read(live_full) catch {
+            e => fail map_io_err(e)
+        }
+        let _ = save_snapshot_bytes(clean_root, clean_rel, current_bytes, now_timestamp)?
+    } else {
+        let parent = brulion_vault.parent_folder(clean_rel)
+        if !parent.is_empty() {
+            let parent_full = join_confined(clean_root, parent)?
+            std.sys.Fs.make_dir_all(parent_full) catch {
+                e => fail map_io_err(e)
+            }
+        }
+    }
+
+    // 3. Write verified snapshot bytes back to the live file.
+    std.sys.Fs.write(live_full, target_bytes) catch {
+        e => fail map_io_err(e)
+    }
+
+    restored_text
+}

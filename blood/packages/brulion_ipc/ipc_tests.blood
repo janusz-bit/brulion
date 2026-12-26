@@ -1,0 +1,1073 @@
+namespace brulion_ipc
+
+// =============================================================================
+// Unit Tests: Profile Path Jail, Constant-Time Auth, NDJSON JSON-RPC 2.0 Framing,
+//             Oversized Frame Rejection (> 4 MiB), and Live `app.*` Commands
+// =============================================================================
+
+test "profile sanitization and profile_socket_path jail confinement" {
+    assert sanitize_profile_name("default")? == "default"
+    assert sanitize_profile_name("qa-1_dev-02")? == "qa-1_dev-02"
+    assert sanitize_profile_name("A")? == "A"
+
+    // Exact 64-byte boundary succeeds
+    let max64 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    assert max64.len() == 64u64
+    assert sanitize_profile_name(max64)? == max64
+
+    // 65-byte name fails with InvalidProfile
+    let over65 = "${max64}b"
+    assert over65.len() == 65u64
+    let r65 = try sanitize_profile_name(over65)
+    assert r65 is .Err(IpcError { kind: .InvalidProfile, .. })
+
+    let bad_profiles = [
+        ""
+        "."
+        ".."
+        "../escape"
+        "a..b"
+        "a.b"
+        "a/b"
+        "/abs"
+        "a\\b"
+        "a\u{0000}b"
+        "a\nb"
+        "a\rb"
+        "a\tb"
+        "a\u{001F}b"
+        "a\u{007F}b"
+        "bad space"
+        "żółw"
+    ]
+    for p in bad_profiles {
+        let res = try sanitize_profile_name(p)
+        assert res is .Err(IpcError { kind: .InvalidProfile, .. })
+        let sock_res = try profile_socket_path("/run/user/1000", p)
+        assert sock_res is .Err(IpcError { kind: .InvalidProfile, .. })
+    }
+
+    // Valid runtime_dir + profile resolution
+    let s1 = profile_socket_path("/run/user/1000", "qa-1")?
+    assert s1 == "/run/user/1000/brulion-qa-1.sock"
+    assert brulion_vault.is_confined_to("/run/user/1000", s1)
+
+    let s2 = profile_socket_path("/run/user/1000/", "dev_2")?
+    assert s2 == "/run/user/1000/brulion-dev_2.sock"
+    assert brulion_vault.is_confined_to("/run/user/1000/", s2)
+
+    let s3 = profile_socket_path("/", "solo")?
+    assert s3 == "/brulion-solo.sock"
+    assert brulion_vault.is_confined_to("/", s3)
+
+    let s4 = profile_socket_path("/home/user/.cache/brulion", "qa_01")?
+    assert s4 == "/home/user/.cache/brulion/brulion-qa_01.sock"
+    assert brulion_vault.is_confined_to("/home/user/.cache/brulion", s4)
+
+    // Bad runtime_dir paths must be rejected
+    let bad_dirs = [
+        ""
+        "relative/run"
+        "/run/../tmp"
+        "/run/user/.."
+        "/run/./tmp"
+        "/run/user/."
+        "/run/user\\bad"
+        "/run/user\u{0000}bad"
+        "/run/user\nbad"
+    ]
+    for d in bad_dirs {
+        let res = try profile_socket_path(d, "dev")
+        assert res is .Err(IpcError { kind: .InvalidProfile, .. })
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn zero_alloc_token_cmp(a: str, b: str) -> bool {
+    constant_time_token_eq(a, b)
+}
+
+test "constant_time_token_eq matches exact tokens with zero heap allocations" {
+    assert zero_alloc_token_cmp("", "")
+    assert zero_alloc_token_cmp("tok-256-bit-hex-9f8e7d6c", "tok-256-bit-hex-9f8e7d6c")
+    assert zero_alloc_token_cmp("tajny-żółw-123", "tajny-żółw-123")
+
+    // Single-byte mismatch at start, middle, and end
+    assert !zero_alloc_token_cmp("aok-256-bit-hex", "tok-256-bit-hex")
+    assert !zero_alloc_token_cmp("tok-256-Xit-hex", "tok-256-bit-hex")
+    assert !zero_alloc_token_cmp("tok-256-bit-heX", "tok-256-bit-hex")
+
+    // Length & trailing NUL mismatches
+    assert !zero_alloc_token_cmp("abc", "abcd")
+    assert !zero_alloc_token_cmp("abcd", "abc")
+    assert !zero_alloc_token_cmp("abc", "abc\u{0000}")
+    assert !zero_alloc_token_cmp("", "\u{0000}")
+}
+
+test "NDJSON JSON-RPC 2.0 encode/decode round-trip, protocol errors, and > 4 MiB rejection" {
+    let params = "{\"page\":\"Projekty/Zażółć gęślą.md\"}"
+    let token = "sec\"ret\\tok\nline"
+    let frame = encode_ndjson_request(42i64, token, "app.open", params)?
+    assert frame.ends_with("\n")
+    assert frame.len() <= MAX_IPC_FRAME_BYTES
+    assert frame.contains("\"jsonrpc\":\"2.0\"")
+
+    let decoded = decode_ndjson_line(frame)?
+    assert decoded.id == 42i64
+    assert decoded.protocol_version == IPC_PROTOCOL_VERSION
+    assert decoded.auth_token == token
+    assert decoded.method == "app.open"
+    assert decoded.params_json == params
+
+    let ipc_frame = decoded.to_frame()
+    assert ipc_frame == IpcFrame {
+        id: 42i64
+        auth_token: token
+        method: "app.open"
+        params_json: params
+    }
+    assert ipc_frame.encode_ndjson()? == frame
+
+    // Encode/decode JSON-RPC 2.0 responses (ok + error)
+    let ok_line = encode_ndjson_response(7i64, true, "{\"ready\":true}", 0i32, "")
+    assert ok_line.ends_with("\n")
+    let ok_resp = decode_ndjson_response(ok_line)?
+    assert ok_resp.is_ok()
+    assert ok_resp.id == jsonrpc.Id.int(7i64)
+
+    let err_line = encode_ndjson_response(9i64, false, "", IPC_ERR_UNAUTHORIZED, "Unauthorized")
+    assert err_line.ends_with("\n")
+    let err_resp = decode_ndjson_response(err_line)?
+    assert err_resp.is_err()
+    assert err_resp.id == jsonrpc.Id.int(9i64)
+    if err_resp.error() is .Some(e) {
+        assert e.code == IPC_ERR_UNAUTHORIZED
+        assert e.message == "Unauthorized"
+    } else {
+        assert false
+    }
+
+    // Empty / whitespace frames -> EmptyFrame
+    assert (try decode_ndjson_line("")) is .Err(IpcError { kind: .EmptyFrame, .. })
+    assert (try decode_ndjson_line("   \t\n")) is .Err(IpcError { kind: .EmptyFrame, .. })
+
+    // Embedded newline -> MalformedJson
+    assert (try decode_ndjson_line("{\"jsonrpc\":\"2.0\"}\n{\"jsonrpc\":\"2.0\"}\n")) is .Err(IpcError { kind: .MalformedJson, .. })
+
+    // Non-JSON -> MalformedJson
+    assert (try decode_ndjson_line("{not valid json\n")) is .Err(IpcError { kind: .MalformedJson, .. })
+
+    // Non-2.0 JSON-RPC -> InvalidProtocolVersion
+    assert (try decode_ndjson_line("{\"jsonrpc\":\"1.0\",\"id\":1,\"method\":\"app.state\",\"params\":{}}\n")) is .Err(IpcError { kind: .InvalidProtocolVersion, .. })
+    assert (try decode_ndjson_line("{\"id\":1,\"method\":\"app.state\",\"params\":{}}\n")) is .Err(IpcError { kind: .InvalidProtocolVersion, .. })
+
+    // Unsupported IPC protocol version -> InvalidProtocolVersion
+    assert (try decode_ndjson_line("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"app.state\",\"params\":{\"protocol\":2,\"auth_token\":\"t\",\"payload\":{}}}\n")) is .Err(IpcError { kind: .InvalidProtocolVersion, .. })
+
+    // Notification (missing id) and batch arrays -> MalformedJson
+    assert (try decode_ndjson_line("{\"jsonrpc\":\"2.0\",\"method\":\"app.state\",\"params\":{}}\n")) is .Err(IpcError { kind: .MalformedJson, .. })
+    assert (try decode_ndjson_line("[{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"app.state\"}]\n")) is .Err(IpcError { kind: .MalformedJson, .. })
+
+    // Oversized frame (> 4 MiB) MUST fail with OversizedFrame in both encode & decode
+    let chunk64 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    let big_buf = std.bytes.Bytes.with_capacity(MAX_IPC_FRAME_BYTES + 64u64)
+    // 65537 * 64 = 4,194,368 bytes > 4,194,304 (MAX_IPC_FRAME_BYTES)
+    for _ in 0..65537u64 {
+        big_buf.push_str(chunk64)
+    }
+    let big_str = big_buf.to_str()?
+    assert big_str.len() > MAX_IPC_FRAME_BYTES
+    assert (try decode_ndjson_line(big_str)) is .Err(IpcError { kind: .OversizedFrame, .. })
+    assert (try encode_ndjson_request(1i64, "tok", "app.state", big_str)) is .Err(IpcError { kind: .OversizedFrame, .. })
+}
+
+test "IpcAppSession enforces auth gate and executes every app.* command with exact LIFO revert" {
+    let tok = "brulion-live-secret-token-256"
+    let sess = IpcAppSession.new(tok)
+    let initial = sess.state.clone()
+    assert initial.theme == "Nocny 2"
+    assert initial.language == "en"
+    assert initial.density == "comfortable"
+    assert initial.revert_depth == 0u64
+
+    // Empty expected_token fails closed even when caller passes empty token
+    let closed_sess = IpcAppSession.new("")
+    let f_closed = encode_ndjson_request(1i64, "", "app.state", "{}")?
+    let r_closed = decode_ndjson_response(closed_sess.handle_frame(f_closed))?
+    assert r_closed.is_err()
+    if r_closed.error() is .Some(e) {
+        assert e.code == IPC_ERR_UNAUTHORIZED
+    } else {
+        assert false
+    }
+
+    // Unauthenticated call on unknown method still fails with -32001 Unauthorized (no method oracle)
+    let f_unauth_unk = encode_ndjson_request(2i64, "wrong-token", "app.doesNotExist", "{}")?
+    let r_unauth_unk = decode_ndjson_response(sess.handle_frame(f_unauth_unk))?
+    assert r_unauth_unk.is_err()
+    if r_unauth_unk.error() is .Some(e) {
+        assert e.code == IPC_ERR_UNAUTHORIZED
+    } else {
+        assert false
+    }
+    assert sess.state == initial
+    assert sess.revert_stack.len() == 0u64
+
+    // 1. app.state (read-only, revert_depth stays 0)
+    let f_state = encode_ndjson_request(10i64, tok, "app.state", "{}")?
+    let r_state = decode_ndjson_response(sess.handle_frame(f_state))?
+    assert r_state.is_ok()
+    let snap_from_rpc = r_state.decode_result<AppStateSnapshot>()?
+    assert snap_from_rpc == initial
+    assert sess.revert_stack.len() == 0u64
+
+    // 2. app.open (sets active_page & adds tab; second open of same page does not duplicate tab)
+    let r_open1 = decode_ndjson_response(sess.handle_frame(encode_ndjson_request(11i64, tok, "app.open", "{\"page\":\"Projekty/Zażółć.md\"}")?))?
+    assert r_open1.is_ok()
+    assert sess.state.active_page == "Projekty/Zażółć.md"
+    assert sess.state.open_tabs == ["Projekty/Zażółć.md"]
+    assert sess.state.revert_depth == 1u64
+
+    let r_open2 = decode_ndjson_response(sess.handle_frame(encode_ndjson_request(12i64, tok, "app.open", "{\"ref\":\"Inbox.md\"}")?))?
+    assert r_open2.is_ok()
+    assert sess.state.active_page == "Inbox.md"
+    assert sess.state.open_tabs == ["Projekty/Zażółć.md", "Inbox.md"]
+    assert sess.state.revert_depth == 2u64
+
+    // 3. app.setTheme (Papier 2; invalid theme rejected without touching stack)
+    let r_bad_theme = decode_ndjson_response(sess.handle_frame(encode_ndjson_request(13i64, tok, "app.setTheme", "{\"theme\":\"Sepia\"}")?))?
+    assert r_bad_theme.is_err()
+    assert sess.state.theme == "Nocny 2"
+    assert sess.revert_stack.len() == 2u64
+
+    let r_theme = decode_ndjson_response(sess.handle_frame(encode_ndjson_request(14i64, tok, "app.setTheme", "{\"theme\":\"Papier 2\"}")?))?
+    assert r_theme.is_ok()
+    assert sess.state.theme == "Papier 2"
+    assert sess.state.revert_depth == 3u64
+
+    // 4. app.setLanguage (pl; invalid language rejected)
+    let r_bad_lang = decode_ndjson_response(sess.handle_frame(encode_ndjson_request(15i64, tok, "app.setLanguage", "{\"language\":\"fr\"}")?))?
+    assert r_bad_lang.is_err()
+    assert sess.revert_stack.len() == 3u64
+
+    let r_lang = decode_ndjson_response(sess.handle_frame(encode_ndjson_request(16i64, tok, "app.setLanguage", "{\"language\":\"pl\"}")?))?
+    assert r_lang.is_ok()
+    assert sess.state.language == "pl"
+    assert sess.state.revert_depth == 4u64
+
+    // 5. app.setDensity (compact; invalid density rejected)
+    let r_bad_dens = decode_ndjson_response(sess.handle_frame(encode_ndjson_request(17i64, tok, "app.setDensity", "{\"density\":\"ultra\"}")?))?
+    assert r_bad_dens.is_err()
+    assert sess.revert_stack.len() == 4u64
+
+    let r_dens = decode_ndjson_response(sess.handle_frame(encode_ndjson_request(18i64, tok, "app.setDensity", "{\"density\":\"compact\"}")?))?
+    assert r_dens.is_ok()
+    assert sess.state.density == "compact"
+    assert sess.state.revert_depth == 5u64
+
+    // 6. app.setOverlay
+    let r_ov = decode_ndjson_response(sess.handle_frame(encode_ndjson_request(19i64, tok, "app.setOverlay", "{\"overlay\":\"command-palette\"}")?))?
+    assert r_ov.is_ok()
+    assert sess.state.active_overlay == "command-palette"
+    assert sess.state.revert_depth == 6u64
+
+    // 7. app.setSetting (verify overwrite + LIFO restore without Map aliasing)
+    let r_set = decode_ndjson_response(sess.handle_frame(encode_ndjson_request(20i64, tok, "app.setSetting", "{\"key\":\"editor.fontSize\",\"value\":\"15\"}")?))?
+    assert r_set.is_ok()
+    assert sess.state.settings_overrides.get_cloned_str("editor.fontSize") == .Some("15")
+    assert sess.state.revert_depth == 7u64
+
+    let r_set_ov = decode_ndjson_response(sess.handle_frame(encode_ndjson_request(2010i64, tok, "app.setSetting", "{\"key\":\"editor.fontSize\",\"value\":\"18\"}")?))?
+    assert r_set_ov.is_ok()
+    assert sess.state.settings_overrides.get_cloned_str("editor.fontSize") == .Some("18")
+    assert sess.state.revert_depth == 8u64
+
+    let r_set_rev = decode_ndjson_response(sess.handle_frame(encode_ndjson_request(2011i64, tok, "app.revert", "{}")?))?
+    assert r_set_rev.is_ok()
+    assert sess.state.settings_overrides.get_cloned_str("editor.fontSize") == .Some("15")
+    assert sess.state.revert_depth == 7u64
+
+    // 8. app.setProperty (both key/value and handle/name/value forms)
+    let r_prop1 = decode_ndjson_response(sess.handle_frame(encode_ndjson_request(21i64, tok, "app.setProperty", "{\"key\":\"accent\",\"value\":\"#3a7\"}")?))?
+    assert r_prop1.is_ok()
+    assert sess.state.property_overrides.get_cloned_str("accent") == .Some("#3a7")
+    assert sess.state.revert_depth == 8u64
+
+    let r_prop2 = decode_ndjson_response(sess.handle_frame(encode_ndjson_request(22i64, tok, "app.setProperty", "{\"handle\":\"h42\",\"name\":\"opacity\",\"value\":0.5}")?))?
+    assert r_prop2.is_ok()
+    assert sess.state.property_overrides.get_cloned_str("h42.opacity") == .Some("0.5")
+    assert sess.state.revert_depth == 9u64
+
+    // 9. app.resize (phone viewport 412x915; out-of-bounds rejected)
+    let r_bad_sz = decode_ndjson_response(sess.handle_frame(encode_ndjson_request(23i64, tok, "app.resize", "{\"width\":50,\"height\":50}")?))?
+    assert r_bad_sz.is_err()
+    assert sess.revert_stack.len() == 9u64
+
+    let r_sz = decode_ndjson_response(sess.handle_frame(encode_ndjson_request(24i64, tok, "app.resize", "{\"width\":412,\"height\":915}")?))?
+    assert r_sz.is_ok()
+    assert sess.state.viewport_width == 412u64
+    assert sess.state.viewport_height == 915u64
+    assert sess.state.revert_depth == 10u64
+
+    // Unknown method when authenticated -> -32601 Method not found
+    let r_unk = decode_ndjson_response(sess.handle_frame(encode_ndjson_request(25i64, tok, "app.bogus", "{}")?))?
+    assert r_unk.is_err()
+    if r_unk.error() is .Some(e) {
+        assert e.code == IPC_ERR_METHOD_NOT_FOUND
+    } else {
+        assert false
+    }
+    assert sess.revert_stack.len() == 10u64
+
+    // 10. app.revert 10 times restores exact initial snapshot LIFO
+    for step in 0..10u64 {
+        let r_rev = decode_ndjson_response(sess.handle_frame(encode_ndjson_request(100i64 + step.to_i64(), tok, "app.revert", "{}")?))?
+        assert r_rev.is_ok()
+        assert sess.state.revert_depth == sess.revert_stack.len()
+    }
+    assert sess.revert_stack.len() == 0u64
+    assert sess.state == initial
+
+    // 11th app.revert on empty stack fails with EmptyRevertStack (-32002)
+    let r_empty = decode_ndjson_response(sess.handle_frame(encode_ndjson_request(200i64, tok, "app.revert", "{}")?))?
+    assert r_empty.is_err()
+    if r_empty.error() is .Some(e) {
+        assert e.code == IPC_ERR_EMPTY_REVERT_STACK
+    } else {
+        assert false
+    }
+    assert sess.state == initial
+
+    // 11. app.revertAll restores exact initial snapshot in one step and is idempotent when empty
+    let _ = sess.handle_frame(encode_ndjson_request(201i64, tok, "app.setTheme", "{\"theme\":\"Papier 2\"}")?)
+    let _ = sess.handle_frame(encode_ndjson_request(202i64, tok, "app.setLanguage", "{\"language\":\"de\"}")?)
+    let _ = sess.handle_frame(encode_ndjson_request(203i64, tok, "app.open", "{\"page\":\"Notatka.md\"}")?)
+    assert sess.revert_depth() == 3u64
+
+    let r_all = decode_ndjson_response(sess.handle_frame(encode_ndjson_request(204i64, tok, "app.revertAll", "{}")?))?
+    assert r_all.is_ok()
+    assert sess.revert_depth() == 0u64
+    assert sess.state == initial
+
+    let r_all_again = decode_ndjson_response(sess.handle_frame(encode_ndjson_request(205i64, tok, "app.revertAll", "{}")?))?
+    assert r_all_again.is_ok()
+    assert sess.state == initial
+}
+
+// =============================================================================
+// Formal Proof Theorem 14:
+//   LIFO `app revert` Exact Invertibility, Auth Gate Safety & Frame Round-Trip
+//   - Theorem 14A: `Spec.explore` + `Spec.conform` driving a REAL `IpcAppSession` SUT
+//                  + 2 fail-first mutation gates (`unauthenticated_mutation_leak`,
+//                    `broken_revert_drops_prior_state`) via `verify.assert_all_break`
+//   - Theorem 14B: `verify.property` (400 trials) NDJSON frame round-trip + profile jail
+// =============================================================================
+
+priv const THEOREM14_MAX_DEPTH: u8 = 4u8
+priv const THEOREM14_GOOD_TOKEN: str = "theorem14-brulion-auth-token-v1"
+priv const THEOREM14_BAD_TOKEN: str = "theorem14-brulion-auth-token-XX"
+
+// Packed abstract state encoding:
+//   page_id: 0 = "", 1 = "Inbox.md", 2 = "Projekty/Dom.md"
+//   theme_id: 0 = "Nocny 2", 1 = "Papier 2"
+//   setting_id: 0 = unset, 1 = "14", 2 = "16"
+//   packed = page_id * 6 + theme_id * 3 + setting_id (0..17)
+priv fn pack_snap_bits(page_id: u8, theme_id: u8, setting_id: u8) -> u8 {
+    page_id * 6u8 + theme_id * 3u8 + setting_id
+}
+
+priv fn unpack_page(p: u8) -> u8 {
+    p / 6u8
+}
+
+priv fn unpack_theme(p: u8) -> u8 {
+    (p % 6u8) / 3u8
+}
+
+priv fn unpack_setting(p: u8) -> u8 {
+    p % 3u8
+}
+
+priv fn pack_real_snapshot(snap: AppStateSnapshot) -> u8 {
+    let pid: u8 = if snap.active_page == "Inbox.md" {
+        1u8
+    } else if snap.active_page == "Projekty/Dom.md" {
+        2u8
+    } else {
+        0u8
+    }
+    let tid: u8 = if snap.theme == "Papier 2" { 1u8 } else { 0u8 }
+    let sid: u8 = match snap.settings_overrides.get_cloned_str("editor.fontSize") {
+        .Some("14") => 1u8
+        .Some("16") => 2u8
+        _ => 0u8
+    }
+    pack_snap_bits(pid, tid, sid)
+}
+
+@derive(Copy, Eq, Hash, Show)
+struct IpcModelState {
+    cur: u8
+    depth: u8
+    s0: u8
+    s1: u8
+    s2: u8
+    s3: u8
+    auth_gate_safe: bool
+    revert_depth_matches: bool
+    exact_lifo_ok: bool
+}
+
+@derive(Copy, Eq, Hash, Show)
+enum IpcAct {
+    AuthOpenPage
+    AuthSetTheme
+    AuthSetSetting
+    AuthRevert
+    UnauthSetTheme
+    UnauthOpenPage
+    UnauthRevert
+}
+
+@derive(Copy)
+struct IpcSessionModel {}
+
+impl verify.Named<IpcAct> for IpcSessionModel {
+    fn action_name(_m: IpcSessionModel, a: IpcAct) -> str {
+        match a {
+            .AuthOpenPage => "auth_open_page"
+            .AuthSetTheme => "auth_set_theme"
+            .AuthSetSetting => "auth_set_setting"
+            .AuthRevert => "auth_revert"
+            .UnauthSetTheme => "unauth_set_theme"
+            .UnauthOpenPage => "unauth_open_page"
+            .UnauthRevert => "unauth_revert"
+        }
+    }
+}
+
+priv fn model_push_stack(s: IpcModelState, next_cur: u8) -> IpcModelState {
+    let ns0 = if s.depth == 0u8 { s.cur } else { s.s0 }
+    let ns1 = if s.depth == 1u8 { s.cur } else { s.s1 }
+    let ns2 = if s.depth == 2u8 { s.cur } else { s.s2 }
+    let ns3 = if s.depth == 3u8 { s.cur } else { s.s3 }
+    IpcModelState {
+        cur: next_cur
+        depth: s.depth + 1u8
+        s0: ns0
+        s1: ns1
+        s2: ns2
+        s3: ns3
+        auth_gate_safe: s.auth_gate_safe
+        revert_depth_matches: s.revert_depth_matches
+        exact_lifo_ok: s.exact_lifo_ok
+    }
+}
+
+priv fn model_pop_stack(s: IpcModelState) -> IpcModelState {
+    if s.depth == 0u8 {
+        return s
+    }
+    let new_depth = s.depth - 1u8
+    let restored = if new_depth == 0u8 {
+        s.s0
+    } else if new_depth == 1u8 {
+        s.s1
+    } else if new_depth == 2u8 {
+        s.s2
+    } else {
+        s.s3
+    }
+    let ns0 = if new_depth == 0u8 { 0u8 } else { s.s0 }
+    let ns1 = if new_depth <= 1u8 { 0u8 } else { s.s1 }
+    let ns2 = if new_depth <= 2u8 { 0u8 } else { s.s2 }
+    let ns3 = 0u8
+    let init_ok = new_depth > 0u8 || restored == 0u8
+    IpcModelState {
+        cur: restored
+        depth: new_depth
+        s0: ns0
+        s1: ns1
+        s2: ns2
+        s3: ns3
+        auth_gate_safe: s.auth_gate_safe
+        revert_depth_matches: s.revert_depth_matches
+        exact_lifo_ok: s.exact_lifo_ok && init_ok
+    }
+}
+
+impl verify.Model<IpcModelState, IpcAct> for IpcSessionModel {
+    fn init(_m: IpcSessionModel, mut out: Vec<IpcModelState>) {
+        out.push(IpcModelState {
+            cur: 0u8
+            depth: 0u8
+            s0: 0u8
+            s1: 0u8
+            s2: 0u8
+            s3: 0u8
+            auth_gate_safe: true
+            revert_depth_matches: true
+            exact_lifo_ok: true
+        })
+    }
+
+    fn actions(_m: IpcSessionModel, s: IpcModelState, mut out: Vec<IpcAct>) {
+        if s.depth < THEOREM14_MAX_DEPTH {
+            out.push(.AuthOpenPage)
+            out.push(.AuthSetTheme)
+            out.push(.AuthSetSetting)
+        }
+        out.push(.AuthRevert)
+        out.push(.UnauthSetTheme)
+        out.push(.UnauthOpenPage)
+        out.push(.UnauthRevert)
+    }
+
+    fn step(_m: IpcSessionModel, s: IpcModelState, a: IpcAct) -> Option<IpcModelState> {
+        let pid = unpack_page(s.cur)
+        let tid = unpack_theme(s.cur)
+        let sid = unpack_setting(s.cur)
+        match a {
+            .AuthOpenPage => {
+                if s.depth >= THEOREM14_MAX_DEPTH {
+                    return .None
+                }
+                let next_pid = if pid == 1u8 { 2u8 } else { 1u8 }
+                .Some(model_push_stack(s, pack_snap_bits(next_pid, tid, sid)))
+            }
+            .AuthSetTheme => {
+                if s.depth >= THEOREM14_MAX_DEPTH {
+                    return .None
+                }
+                let next_tid = if tid == 0u8 { 1u8 } else { 0u8 }
+                .Some(model_push_stack(s, pack_snap_bits(pid, next_tid, sid)))
+            }
+            .AuthSetSetting => {
+                if s.depth >= THEOREM14_MAX_DEPTH {
+                    return .None
+                }
+                let next_sid = if sid == 1u8 { 2u8 } else { 1u8 }
+                .Some(model_push_stack(s, pack_snap_bits(pid, tid, next_sid)))
+            }
+            .AuthRevert => {
+                .Some(model_pop_stack(s))
+            }
+            .UnauthSetTheme | .UnauthOpenPage | .UnauthRevert => {
+                // Auth gate safety: unauthenticated commands NEVER mutate state or revert depth!
+                .Some(s)
+            }
+        }
+    }
+
+    fn check(_m: IpcSessionModel, s: IpcModelState, mut broken: Vec<verify.FailureId>) {
+        if !s.auth_gate_safe {
+            broken.push(verify.FailureId.invariant("state", .Custom("auth_gate_breach")))
+        }
+        if !s.revert_depth_matches {
+            broken.push(verify.FailureId.invariant("state", .Custom("revert_depth_mismatch")))
+        }
+        if !s.exact_lifo_ok {
+            broken.push(verify.FailureId.invariant("state", .Custom("lifo_invertibility_broken")))
+        }
+        if s.depth == 0u8 && s.cur != 0u8 {
+            broken.push(verify.FailureId.invariant("state", .Custom("initial_snapshot_not_restored")))
+        }
+        if s.depth > THEOREM14_MAX_DEPTH {
+            broken.push(verify.FailureId.invariant("state", .Custom("stack_bound_violation")))
+        }
+    }
+}
+
+struct RealIpcSessionSut {
+    session: IpcAppSession
+    initial_snapshot: AppStateSnapshot
+    shadow_snaps: Vec<AppStateSnapshot>
+    next_id: i64
+    auth_gate_safe: bool
+    revert_depth_matches: bool
+    exact_lifo_ok: bool
+    bug_unauth_leak: bool
+    bug_broken_revert: bool
+}
+
+priv fn make_real_ipc_sut(bug_unauth_leak: bool, bug_broken_revert: bool) -> RealIpcSessionSut {
+    let sess = IpcAppSession.new(THEOREM14_GOOD_TOKEN)
+    let init = sess.state.clone()
+    RealIpcSessionSut {
+        session: sess
+        initial_snapshot: init
+        shadow_snaps: []
+        next_id: 1i64
+        auth_gate_safe: true
+        revert_depth_matches: true
+        exact_lifo_ok: true
+        bug_unauth_leak
+        bug_broken_revert
+    }
+}
+
+priv fn pack_stack_slot(stack: Vec<AppStateSnapshot>, idx: u64) -> u8 {
+    if idx < stack.len() {
+        pack_real_snapshot(stack[idx])
+    } else {
+        0u8
+    }
+}
+
+impl verify.Sut<IpcModelState, IpcAct> for RealIpcSessionSut {
+    fn reset(mut sut: RealIpcSessionSut) {
+        sut.session = IpcAppSession.new(THEOREM14_GOOD_TOKEN)
+        sut.initial_snapshot = sut.session.state.clone()
+        sut.shadow_snaps = []
+        sut.next_id = 1i64
+        sut.auth_gate_safe = true
+        sut.revert_depth_matches = true
+        sut.exact_lifo_ok = true
+    }
+
+    fn observe(sut: RealIpcSessionSut) -> IpcModelState {
+        let depth_matches = sut.session.state.revert_depth == sut.session.revert_stack.len()
+        IpcModelState {
+            cur: pack_real_snapshot(sut.session.state)
+            depth: sut.session.revert_stack.len().to_u8()
+            s0: pack_stack_slot(sut.session.revert_stack, 0u64)
+            s1: pack_stack_slot(sut.session.revert_stack, 1u64)
+            s2: pack_stack_slot(sut.session.revert_stack, 2u64)
+            s3: pack_stack_slot(sut.session.revert_stack, 3u64)
+            auth_gate_safe: sut.auth_gate_safe
+            revert_depth_matches: sut.revert_depth_matches && depth_matches
+            exact_lifo_ok: sut.exact_lifo_ok
+        }
+    }
+
+    fn apply(mut sut: RealIpcSessionSut, a: IpcAct) fails { verify.Refused } {
+        let id = sut.next_id
+        sut.next_id = sut.next_id + 1i64
+        match a {
+            .AuthOpenPage => {
+                if sut.session.revert_stack.len() >= THEOREM14_MAX_DEPTH.to_u64() {
+                    fail verify.Refused {}
+                }
+                let prior = sut.session.state.clone()
+                let next_page = if sut.session.state.active_page == "Inbox.md" {
+                    "Projekty/Dom.md"
+                } else {
+                    "Inbox.md"
+                }
+                let req = try encode_ndjson_request(id, THEOREM14_GOOD_TOKEN, "app.open", "{\"page\":\"${next_page}\"}")
+                match req {
+                    .Ok(line) => {
+                        let resp_line = sut.session.handle_frame(line)
+                        let resp_ok = match try decode_ndjson_response(resp_line) {
+                            .Ok(r) => r.is_ok()
+                            .Err(_) => false
+                        }
+                        sut.shadow_snaps.push(move prior)
+                        sut.exact_lifo_ok = sut.exact_lifo_ok && resp_ok
+                        sut.revert_depth_matches = sut.revert_depth_matches
+                            && (sut.session.state.revert_depth == sut.session.revert_stack.len())
+                    }
+                    .Err(_) => {
+                        sut.exact_lifo_ok = false
+                    }
+                }
+            }
+            .AuthSetTheme => {
+                if sut.session.revert_stack.len() >= THEOREM14_MAX_DEPTH.to_u64() {
+                    fail verify.Refused {}
+                }
+                let prior = sut.session.state.clone()
+                let next_theme = if sut.session.state.theme == "Nocny 2" {
+                    "Papier 2"
+                } else {
+                    "Nocny 2"
+                }
+                let req = try encode_ndjson_request(id, THEOREM14_GOOD_TOKEN, "app.setTheme", "{\"theme\":\"${next_theme}\"}")
+                match req {
+                    .Ok(line) => {
+                        let resp_line = sut.session.handle_frame(line)
+                        let resp_ok = match try decode_ndjson_response(resp_line) {
+                            .Ok(r) => r.is_ok()
+                            .Err(_) => false
+                        }
+                        sut.shadow_snaps.push(move prior)
+                        sut.exact_lifo_ok = sut.exact_lifo_ok && resp_ok
+                        sut.revert_depth_matches = sut.revert_depth_matches
+                            && (sut.session.state.revert_depth == sut.session.revert_stack.len())
+                    }
+                    .Err(_) => {
+                        sut.exact_lifo_ok = false
+                    }
+                }
+            }
+            .AuthSetSetting => {
+                if sut.session.revert_stack.len() >= THEOREM14_MAX_DEPTH.to_u64() {
+                    fail verify.Refused {}
+                }
+                let prior = sut.session.state.clone()
+                let next_val = match sut.session.state.settings_overrides.get_cloned_str("editor.fontSize") {
+                    .Some("14") => "16"
+                    _ => "14"
+                }
+                let req = try encode_ndjson_request(id, THEOREM14_GOOD_TOKEN, "app.setSetting", "{\"key\":\"editor.fontSize\",\"value\":\"${next_val}\"}")
+                match req {
+                    .Ok(line) => {
+                        let resp_line = sut.session.handle_frame(line)
+                        let resp_ok = match try decode_ndjson_response(resp_line) {
+                            .Ok(r) => r.is_ok()
+                            .Err(_) => false
+                        }
+                        sut.shadow_snaps.push(move prior)
+                        sut.exact_lifo_ok = sut.exact_lifo_ok && resp_ok
+                        sut.revert_depth_matches = sut.revert_depth_matches
+                            && (sut.session.state.revert_depth == sut.session.revert_stack.len())
+                    }
+                    .Err(_) => {
+                        sut.exact_lifo_ok = false
+                    }
+                }
+            }
+            .AuthRevert => {
+                if sut.session.revert_stack.is_empty() {
+                    let before_state = sut.session.state.clone()
+                    let req = try encode_ndjson_request(id, THEOREM14_GOOD_TOKEN, "app.revert", "{}")
+                    match req {
+                        .Ok(line) => {
+                            let resp_line = sut.session.handle_frame(line)
+                            let err_ok = match try decode_ndjson_response(resp_line) {
+                                .Ok(r) => match r.error() {
+                                    .Some(e) => e.code == IPC_ERR_EMPTY_REVERT_STACK
+                                    .None => false
+                                }
+                                .Err(_) => false
+                            }
+                            let unchanged = sut.session.state == before_state && sut.session.revert_stack.is_empty()
+                            sut.exact_lifo_ok = sut.exact_lifo_ok && err_ok && unchanged
+                            sut.revert_depth_matches = sut.revert_depth_matches
+                                && (sut.session.state.revert_depth == sut.session.revert_stack.len())
+                        }
+                        .Err(_) => {
+                            sut.exact_lifo_ok = false
+                        }
+                    }
+                } else {
+                    let expected_prior = match try sut.shadow_snaps.pop() {
+                        .Ok(p) => p
+                        .Err(_) => {
+                            sut.exact_lifo_ok = false
+                            return
+                        }
+                    }
+                    if sut.bug_broken_revert {
+                        // Planted mutation: pops revert_stack but drops/fails to restore prior state!
+                        let _ = try sut.session.revert_stack.pop()
+                        sut.session.state.revert_depth = sut.session.revert_stack.len()
+                        sut.exact_lifo_ok = sut.exact_lifo_ok && (sut.session.state == expected_prior)
+                    } else {
+                        let req = try encode_ndjson_request(id, THEOREM14_GOOD_TOKEN, "app.revert", "{}")
+                        match req {
+                            .Ok(line) => {
+                                let resp_line = sut.session.handle_frame(line)
+                                let resp_ok = match try decode_ndjson_response(resp_line) {
+                                    .Ok(r) => r.is_ok()
+                                    .Err(_) => false
+                                }
+                                let restored_exact = sut.session.state == expected_prior
+                                let init_exact = !sut.session.revert_stack.is_empty()
+                                    || (sut.session.state == sut.initial_snapshot)
+                                sut.exact_lifo_ok = sut.exact_lifo_ok && resp_ok && restored_exact && init_exact
+                                sut.revert_depth_matches = sut.revert_depth_matches
+                                    && (sut.session.state.revert_depth == sut.session.revert_stack.len())
+                            }
+                            .Err(_) => {
+                                sut.exact_lifo_ok = false
+                            }
+                        }
+                    }
+                }
+            }
+            .UnauthSetTheme => {
+                let before_state = sut.session.state.clone()
+                let before_len = sut.session.revert_stack.len()
+                let next_theme = if sut.session.state.theme == "Nocny 2" {
+                    "Papier 2"
+                } else {
+                    "Nocny 2"
+                }
+                // Planted mutation: bypasses auth gate on UnauthSetTheme
+                let tok = if sut.bug_unauth_leak { THEOREM14_GOOD_TOKEN } else { THEOREM14_BAD_TOKEN }
+                let req = try encode_ndjson_request(id, tok, "app.setTheme", "{\"theme\":\"${next_theme}\"}")
+                match req {
+                    .Ok(line) => {
+                        let resp_line = sut.session.handle_frame(line)
+                        let unauth_err = match try decode_ndjson_response(resp_line) {
+                            .Ok(r) => match r.error() {
+                                .Some(e) => e.code == IPC_ERR_UNAUTHORIZED
+                                .None => false
+                            }
+                            .Err(_) => false
+                        }
+                        let untouched = sut.session.state == before_state
+                            && sut.session.revert_stack.len() == before_len
+                        sut.auth_gate_safe = sut.auth_gate_safe && unauth_err && untouched
+                        sut.revert_depth_matches = sut.revert_depth_matches
+                            && (sut.session.state.revert_depth == sut.session.revert_stack.len())
+                    }
+                    .Err(_) => {
+                        sut.auth_gate_safe = false
+                    }
+                }
+            }
+            .UnauthOpenPage => {
+                let before_state = sut.session.state.clone()
+                let before_len = sut.session.revert_stack.len()
+                let req = try encode_ndjson_request(id, THEOREM14_BAD_TOKEN, "app.open", "{\"page\":\"Secret.md\"}")
+                match req {
+                    .Ok(line) => {
+                        let resp_line = sut.session.handle_frame(line)
+                        let unauth_err = match try decode_ndjson_response(resp_line) {
+                            .Ok(r) => match r.error() {
+                                .Some(e) => e.code == IPC_ERR_UNAUTHORIZED
+                                .None => false
+                            }
+                            .Err(_) => false
+                        }
+                        let untouched = sut.session.state == before_state
+                            && sut.session.revert_stack.len() == before_len
+                        sut.auth_gate_safe = sut.auth_gate_safe && unauth_err && untouched
+                        sut.revert_depth_matches = sut.revert_depth_matches
+                            && (sut.session.state.revert_depth == sut.session.revert_stack.len())
+                    }
+                    .Err(_) => {
+                        sut.auth_gate_safe = false
+                    }
+                }
+            }
+            .UnauthRevert => {
+                let before_state = sut.session.state.clone()
+                let before_len = sut.session.revert_stack.len()
+                let req = try encode_ndjson_request(id, THEOREM14_BAD_TOKEN, "app.revert", "{}")
+                match req {
+                    .Ok(line) => {
+                        let resp_line = sut.session.handle_frame(line)
+                        let unauth_err = match try decode_ndjson_response(resp_line) {
+                            .Ok(r) => match r.error() {
+                                .Some(e) => e.code == IPC_ERR_UNAUTHORIZED
+                                .None => false
+                            }
+                            .Err(_) => false
+                        }
+                        let untouched = sut.session.state == before_state
+                            && sut.session.revert_stack.len() == before_len
+                        sut.auth_gate_safe = sut.auth_gate_safe && unauth_err && untouched
+                        sut.revert_depth_matches = sut.revert_depth_matches
+                            && (sut.session.state.revert_depth == sut.session.revert_stack.len())
+                    }
+                    .Err(_) => {
+                        sut.auth_gate_safe = false
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "PROVED: Theorem 14A - LIFO app revert exact invertibility, auth gate safety, conformance & 2 mutation gates" {
+    let sp = verify.spec<IpcSessionModel, IpcModelState, IpcAct>(IpcSessionModel {})
+    let explored = sp.try_explore(.{ name: "theorem14_ipc_session", deadlock: false })
+    explored.verdict.assert_proved()
+    if explored.verdict is .Proved { stats: .Graph { states, edges, depth, .. } } {
+        assert states > 0u64 && edges > 0u64
+        let _ = dbg("PROOF[Theorem 14A - IPC Session explore]: states=$states edges=$edges depth=$depth")
+    }
+
+    let sut = make_real_ipc_sut(false, false)
+    let conf = sp.try_conform(explored.space, mut sut, .{ name: "theorem14_ipc_session_conform" })
+    conf.assert_proved()
+    if conf is .Proved { stats: .Graph { states, edges, depth, .. } } {
+        assert states > 0u64 && edges > 0u64
+        let _ = dbg("PROOF[Theorem 14A - IPC Session conform]: states=$states edges=$edges depth=$depth")
+    }
+
+    // Fail-first mutation gate 1: unauthenticated_mutation_leak MUST be caught by conformance
+    let mut_sut_auth = make_real_ipc_sut(true, false)
+    let mut_verdict_auth = sp.try_conform(
+        explored.space
+        mut mut_sut_auth
+        .{ name: "theorem14_mut_unauth_leak" }
+    )
+
+    // Fail-first mutation gate 2: broken_revert_drops_prior_state MUST be caught by conformance
+    let mut_sut_revert = make_real_ipc_sut(false, true)
+    let mut_verdict_revert = sp.try_conform(
+        explored.space
+        mut mut_sut_revert
+        .{ name: "theorem14_mut_broken_revert" }
+    )
+
+    verify.assert_all_break([
+        verify.breaks("unauthenticated_mutation_leak", mut_verdict_auth, .{ op: .Some("unauth_set_theme") })
+        verify.breaks("broken_revert_drops_prior_state", mut_verdict_revert, .{ op: .Some("auth_revert") })
+    ])
+}
+
+priv fn check_ndjson_and_profile_trial(mut t: std.Tape) -> bool {
+    let id = t.int_span(-100000i64, 100000i64)
+    let token = t.utf8(32u64)
+    let methods = [
+        "app.state"
+        "app.open"
+        "app.setTheme"
+        "app.setLanguage"
+        "app.setDensity"
+        "app.setOverlay"
+        "app.setSetting"
+        "app.setProperty"
+        "app.resize"
+        "app.revert"
+        "app.revertAll"
+    ]
+    let method = methods[t.pick(methods.len())]
+    let rand_val = t.utf8(40u64)
+    let rand_num = t.int_span(-5000i64, 5000i64)
+
+    // Build compact valid JSON object params using std.json.Writer
+    let pw = std.json.Writer.new()
+    pw.begin_object()
+    pw.field_str("text", rand_val)
+    pw.field_i64("n", rand_num)
+    pw.field_bool("flag", t.pick(2u64) == 0u64)
+    pw.end_object()
+    let params_json = pw.finish()
+
+    // 1. NDJSON encode -> decode round-trip must recover exact (id, token, method, params_json)
+    let encoded_res = try encode_ndjson_request(id, token, method, params_json)
+    let line = match encoded_res {
+        .Ok(l) => l
+        .Err(_) => return false
+    }
+    if !line.ends_with("\n") || line.len() > MAX_IPC_FRAME_BYTES {
+        return false
+    }
+    let decoded_res = try decode_ndjson_line(line)
+    let decoded = match decoded_res {
+        .Ok(d) => d
+        .Err(_) => return false
+    }
+    let roundtrip_ok = decoded.id == id
+        && decoded.protocol_version == IPC_PROTOCOL_VERSION
+        && decoded.auth_token == token
+        && decoded.method == method
+        && decoded.params_json == params_json
+    if !roundtrip_ok {
+        return false
+    }
+
+    // 2. Arbitrary generated profile names: accepted iff valid [A-Za-z0-9_-]{1,64} AND confined
+    let cand_profile = t.utf8(72u64)
+    let valid_expected = is_valid_profile_name(cand_profile)
+    let san_res = try sanitize_profile_name(cand_profile)
+    let sock_res = try profile_socket_path("/run/user/1000", cand_profile)
+    let profile_ok = if valid_expected {
+        match (san_res, sock_res) {
+            (.Ok(cp), .Ok(sp_path)) => {
+                cp == cand_profile && brulion_vault.is_confined_to("/run/user/1000", sp_path)
+            }
+            _ => false
+        }
+    } else {
+        let san_err = san_res is .Err(IpcError { kind: .InvalidProfile, .. })
+        let sock_err = sock_res is .Err(IpcError { kind: .InvalidProfile, .. })
+        san_err && sock_err
+    }
+    if !profile_ok {
+        return false
+    }
+
+    // 3. Adversarial traversal / injection profile must ALWAYS be rejected
+    let attacks = [
+        "../${cand_profile}"
+        "${cand_profile}/evil"
+        "${cand_profile}\\evil"
+        "${cand_profile}\u{0000}x"
+        "${cand_profile}\nx"
+    ]
+    let attack = attacks[t.pick(attacks.len())]
+    let attack_rejected = (try sanitize_profile_name(attack)) is .Err(IpcError { kind: .InvalidProfile, .. })
+        && (try profile_socket_path("/run/user/1000", attack)) is .Err(IpcError { kind: .InvalidProfile, .. })
+    if !attack_rejected {
+        return false
+    }
+
+    // 4. Constant-time token comparison matches exact string equality on arbitrary UTF-8
+    let other_tok = t.utf8(32u64)
+    constant_time_token_eq(token, token)
+        && (constant_time_token_eq(token, other_tok) == (token == other_tok))
+}
+
+test "PROVED: Theorem 14B - 400-trial NDJSON frame round-trip, profile jail, and oversized rejection" {
+    let proof = verify.check(
+        .{ name: "theorem14_ndjson_frame_roundtrip", seed: 20261226u64, trials: 400u64, shrink_replays: 128u64 }
+        { mut t => check_ndjson_and_profile_trial(mut t) }
+    )
+    proof.assert_ok()
+    if proof is .Sampled { accepted, rejected, masked } {
+        assert accepted == 400u64 && rejected == 0u64
+        let _ = dbg("PROOF[Theorem 14B - NDJSON & Profile Jail Property]: accepted=$accepted rejected=$rejected masked=$masked")
+    }
+
+    // Verify verify.property (400 trials) directly as well
+    verify.property(.{ name: "theorem14_property_400", seed: 20261227u64, trials: 400u64, shrink_replays: 64u64 }) { mut t =>
+        check_ndjson_and_profile_trial(mut t)
+    }
+
+    // Exact boundary test: MAX_IPC_FRAME_BYTES (4,194,304) accepted; MAX_IPC_FRAME_BYTES + 1 (4,194,305) rejected
+    let prefix = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"app.state\",\"params\":{\"pad\":\""
+    let suffix = "\"}}\n"
+    let exact_pad = MAX_IPC_FRAME_BYTES - prefix.len() - suffix.len()
+    let exact_buf = std.bytes.Bytes.with_capacity(MAX_IPC_FRAME_BYTES + 2u64)
+    exact_buf.push_str(prefix)
+    let pad64 = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    let remaining = exact_pad
+    while remaining >= 64u64 {
+        exact_buf.push_str(pad64)
+        remaining = remaining - 64u64
+    }
+    while remaining > 0u64 {
+        exact_buf.push_byte(120u8)
+        remaining = remaining - 1u64
+    }
+    exact_buf.push_str(suffix)
+    let exact_line = exact_buf.to_str()?
+    assert exact_line.len() == MAX_IPC_FRAME_BYTES
+    let decoded_exact = decode_ndjson_line(exact_line)?
+    assert decoded_exact.id == 1i64 && decoded_exact.method == "app.state"
+
+    let over_buf = std.bytes.Bytes.with_capacity(MAX_IPC_FRAME_BYTES + 2u64)
+    over_buf.push_str(prefix)
+    let over_rem = exact_pad + 1u64
+    while over_rem >= 64u64 {
+        over_buf.push_str(pad64)
+        over_rem = over_rem - 64u64
+    }
+    while over_rem > 0u64 {
+        over_buf.push_byte(120u8)
+        over_rem = over_rem - 1u64
+    }
+    over_buf.push_str(suffix)
+    let oversized_line = over_buf.to_str()?
+    assert oversized_line.len() == MAX_IPC_FRAME_BYTES + 1u64
+    assert (try decode_ndjson_line(oversized_line)) is .Err(IpcError { kind: .OversizedFrame, .. })
+
+    let sess = IpcAppSession.new(THEOREM14_GOOD_TOKEN)
+    let before = sess.state.clone()
+    let resp = decode_ndjson_response(sess.handle_frame(oversized_line))?
+    assert resp.is_err()
+    if resp.error() is .Some(e) {
+        assert e.code == IPC_ERR_OVERSIZED_FRAME
+    } else {
+        assert false
+    }
+    assert sess.state == before
+    assert sess.revert_stack.is_empty()
+}

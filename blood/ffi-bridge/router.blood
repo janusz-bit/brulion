@@ -1,0 +1,202 @@
+namespace brulion_crypto_ffi
+
+/// Maximum JSON-RPC parameter payload permitted across the C11 FFI boundary (4 MiB).
+pub const MAX_FFI_PAYLOAD_BYTES: u64 = 4194304u64
+
+/// Execution engine classification for hybrid Blood <-> Rust JSON-RPC routing.
+///
+/// Security invariant (Theorem 17): every `encryption.*` and `lock.*` RPC method MUST classify
+/// strictly as `.AuditedRustCrypto` so unaudited Blood code never touches AEAD/KDF primitives.
+@derive(Copy, Eq, Hash, Show)
+pub enum HybridTarget {
+    AuditedRustCrypto
+    BloodCore
+    RustFallback
+}
+
+priv fn has_namespace_op(method: str, prefix: str) -> bool {
+    method.starts_with(prefix) && method.len() > prefix.len()
+}
+
+/// Classifies a Brulion JSON-RPC method into its target runtime engine.
+///
+/// - ALL 7 `encryption.*` methods (`encryption.status`, `encryption.unlockNote`,
+///   `encryption.lockNote`, `encryption.encryptNote`, `encryption.decryptNotePermanently`,
+///   `encryption.encryptInline`, `encryption.decryptInline`) and ALL 5 `lock.*` methods
+///   (`lock.status`, `lock.unlock`, `lock.lock`, `lock.configure`, `lock.activity`) map
+///   strictly to `.AuditedRustCrypto` (as does any future `encryption.*` / `lock.*` name).
+/// - Migrated pure-Blood domain engines (`vault.*`, `page.*`, `search.*`, `tasks.*`,
+///   `habits.*`, `dates.*`, `calc.*`, `bases.*`, `flashcards.*`, `gym.*`, `query.*`)
+///   map to `.BloodCore`.
+/// - All remaining methods map to `.RustFallback`.
+pub fn classify_hybrid_target(method: str) -> HybridTarget {
+    let m = method.trim()
+    if m.starts_with("encryption.") || m.starts_with("lock.") {
+        return .AuditedRustCrypto
+    }
+    if has_namespace_op(m, "vault.")
+        || has_namespace_op(m, "page.")
+        || has_namespace_op(m, "search.")
+        || has_namespace_op(m, "tasks.")
+        || has_namespace_op(m, "habits.")
+        || has_namespace_op(m, "dates.")
+        || has_namespace_op(m, "calc.")
+        || has_namespace_op(m, "bases.")
+        || has_namespace_op(m, "flashcards.")
+        || has_namespace_op(m, "gym.")
+        || has_namespace_op(m, "query.")
+    {
+        return .BloodCore
+    }
+    .RustFallback
+}
+
+/// Returns `true` iff `method` belongs to the audited Rust cryptography / App Lock TCB.
+pub fn is_audited_crypto_method(method: str) -> bool {
+    classify_hybrid_target(method) == .AuditedRustCrypto
+}
+
+/// Pure pre-FFI boundary gate checking method non-emptiness and payload size `1..=4 MiB`.
+/// Fails closed with `FfiError.InvalidArgument` before any C11 ABI call can occur.
+pub fn check_ffi_boundary(method: str, params_len: u64) -> HybridTarget fails { FfiError } {
+    let m = method.trim()
+    if m.is_empty() || m.len() > MAX_FFI_PAYLOAD_BYTES {
+        fail .InvalidArgument
+    }
+    if params_len == 0u64 || params_len > MAX_FFI_PAYLOAD_BYTES {
+        fail .InvalidArgument
+    }
+    classify_hybrid_target(m)
+}
+
+/// Validates an actual `(method, params_json)` request before crossing the C11 ABI boundary.
+/// Rejects empty/whitespace method names, empty/whitespace JSON params, and oversized (`> 4 MiB`)
+/// payloads fail-closed with `FfiError.InvalidArgument`.
+pub fn validate_ffi_dispatch(method: str, params_json: str) -> HybridTarget fails { FfiError } {
+    if params_json.trim().is_empty() {
+        fail .InvalidArgument
+    }
+    check_ffi_boundary(method, params_json.len())?
+}
+
+/// Dispatches a JSON-RPC call across the C11 ABI boundary to Rust after enforcing the
+/// fail-closed pre-FFI boundary gate (non-empty method, non-empty params, payload `<= 4 MiB`).
+pub fn hybrid_dispatch_to_rust(
+    sess: RustSession
+    method: str
+    params_json: str
+) -> str needs { Native, std.Unsafe } fails { FfiError } {
+    let _ = validate_ffi_dispatch(method, params_json)?
+    sess.rpc_call(method.trim(), params_json)?
+}
+
+/// Delegates audited inline AEAD encryption (`encryption.encryptInline`) to Rust.
+pub fn encrypt_inline(
+    sess: RustSession
+    page_id: str
+    text: str
+    password: str
+) -> str needs { Native, std.Unsafe } fails { FfiError } {
+    if page_id.trim().is_empty() || text.is_empty() || password.is_empty() {
+        fail .InvalidArgument
+    }
+    let pid_j = std.json.encode(page_id)
+    let text_j = std.json.encode(text)
+    let pw_j = std.json.encode(password)
+    let params = "{\"pageId\":${pid_j},\"text\":${text_j},\"password\":${pw_j}}"
+    hybrid_dispatch_to_rust(sess, "encryption.encryptInline", params)?
+}
+
+/// Delegates audited inline AEAD decryption (`encryption.decryptInline`) to Rust.
+pub fn decrypt_inline(
+    sess: RustSession
+    page_id: str
+    span_index: u64
+    password: str
+) -> str needs { Native, std.Unsafe } fails { FfiError } {
+    if page_id.trim().is_empty() {
+        fail .InvalidArgument
+    }
+    let pid_j = std.json.encode(page_id)
+    let pw_j = std.json.encode(password)
+    let params = "{\"pageId\":${pid_j},\"spanIndex\":${span_index},\"password\":${pw_j}}"
+    hybrid_dispatch_to_rust(sess, "encryption.decryptInline", params)?
+}
+
+/// Delegates audited whole-note `.mdenc` encryption (`encryption.encryptNote`) to Rust.
+pub fn encrypt_note(
+    sess: RustSession
+    page_id: str
+    password: str
+) -> str needs { Native, std.Unsafe } fails { FfiError } {
+    if page_id.trim().is_empty() || password.is_empty() {
+        fail .InvalidArgument
+    }
+    let pid_j = std.json.encode(page_id)
+    let pw_j = std.json.encode(password)
+    let params = "{\"pageId\":${pid_j},\"password\":${pw_j}}"
+    hybrid_dispatch_to_rust(sess, "encryption.encryptNote", params)?
+}
+
+/// Delegates audited permanent whole-note decryption (`encryption.decryptNotePermanently`) to Rust.
+pub fn decrypt_note(
+    sess: RustSession
+    page_id: str
+    password: str
+) -> str needs { Native, std.Unsafe } fails { FfiError } {
+    if page_id.trim().is_empty() {
+        fail .InvalidArgument
+    }
+    let pid_j = std.json.encode(page_id)
+    let pw_j = std.json.encode(password)
+    let params = "{\"pageId\":${pid_j},\"password\":${pw_j}}"
+    hybrid_dispatch_to_rust(sess, "encryption.decryptNotePermanently", params)?
+}
+
+/// Delegates audited note encryption status inspection (`encryption.status`) to Rust.
+pub fn encryption_status(
+    sess: RustSession
+    page_id: str
+) -> str needs { Native, std.Unsafe } fails { FfiError } {
+    if page_id.trim().is_empty() {
+        fail .InvalidArgument
+    }
+    let pid_j = std.json.encode(page_id)
+    let params = "{\"pageId\":${pid_j}}"
+    hybrid_dispatch_to_rust(sess, "encryption.status", params)?
+}
+
+/// Delegates audited session note unlock (`encryption.unlockNote`) to Rust.
+pub fn unlock_note(
+    sess: RustSession
+    page_id: str
+    password: str
+) -> str needs { Native, std.Unsafe } fails { FfiError } {
+    if page_id.trim().is_empty() {
+        fail .InvalidArgument
+    }
+    let pid_j = std.json.encode(page_id)
+    let pw_j = std.json.encode(password)
+    let params = "{\"pageId\":${pid_j},\"password\":${pw_j}}"
+    hybrid_dispatch_to_rust(sess, "encryption.unlockNote", params)?
+}
+
+/// Delegates audited session note lock (`encryption.lockNote`) to Rust.
+/// Pass `""` to lock all open encrypted notes and clear session secrets.
+pub fn lock_note(
+    sess: RustSession
+    page_id: str
+) -> str needs { Native, std.Unsafe } fails { FfiError } {
+    let params = if page_id.trim().is_empty() {
+        "{}"
+    } else {
+        let pid_j = std.json.encode(page_id)
+        "{\"pageId\":${pid_j}}"
+    }
+    hybrid_dispatch_to_rust(sess, "encryption.lockNote", params)?
+}
+
+/// Delegates audited App Lock status inspection (`lock.status`) to Rust.
+pub fn lock_status(sess: RustSession) -> str needs { Native, std.Unsafe } fails { FfiError } {
+    hybrid_dispatch_to_rust(sess, "lock.status", "{}")?
+}

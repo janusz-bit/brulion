@@ -1,5 +1,13 @@
 namespace brulion_crypto_ffi
 
+/// Target platform identifiers matching `BrulionPlatform` in `contracts/brulion_ffi.h`.
+pub const PLATFORM_LINUX: u32 = 0u32
+pub const PLATFORM_MACOS: u32 = 1u32
+pub const PLATFORM_WINDOWS: u32 = 2u32
+pub const PLATFORM_ANDROID: u32 = 3u32
+pub const PLATFORM_IOS: u32 = 4u32
+pub const PLATFORM_WEB: u32 = 5u32
+
 /// C11 ABI buffer matching `struct BrulionBytes` in `contracts/brulion_ffi.h`.
 /// Owned by the Rust allocator until released once via `brulion_bytes_free`.
 @repr(C) @derive(Copy)
@@ -19,7 +27,7 @@ pub linear struct RustSession {
     priv raw: u64
 }
 
-@derive(Copy, Eq, Show)
+@derive(Copy, Eq, Hash, Show)
 pub enum FfiError {
     InvalidArgument
     InvalidUtf8
@@ -30,14 +38,20 @@ pub enum FfiError {
     UnknownStatus(u32)
 }
 
-/// Narrow `extern service` binding only the 8 C11 ABI symbols from `contracts/brulion_ffi.h`
-/// needed to delegate audited E2EE cryptography (`chacha20poly1305` / `argon2`) and full
-/// 229-method RPC compatibility to `brulion-platform-ffi`.
+/// Narrow `extern service` binding the 9 C11 ABI symbols from `contracts/brulion_ffi.h`
+/// needed to delegate audited E2EE cryptography (`chacha20poly1305` / `argon2`), disk-backed
+/// `StdFs` sessions, and full 229-method RPC compatibility to `brulion-platform-ffi`.
 pub extern service Native {
     priv fn abi_version() -> u32 = "brulion_ffi_abi_version"
     priv fn ffi_version(mut out: BrulionBytes) -> u32 = "brulion_ffi_version"
     priv fn bytes_free(move b: BrulionBytes) = "brulion_bytes_free"
     priv fn design_tokens_json(mut out: BrulionBytes) -> u32 = "brulion_design_tokens_json"
+    priv fn session_new(
+        config_dir: [u8]
+        data_dir: [u8]
+        platform: u32
+        mut out: u64
+    ) -> u32 = "brulion_session_new"
     priv fn session_new_memory(platform: u32, mut out: u64) -> u32 = "brulion_session_new_memory"
     priv fn session_free(raw: u64) = "brulion_session_free"
     priv fn session_rpc_call(
@@ -114,6 +128,26 @@ pub fn design_tokens_json() -> str needs { Native, std.Unsafe } fails { FfiError
         fail status_to_err(st)
     }
     take_utf8_bytes(move out)?
+}
+
+/// Opens a disk-backed (`StdFs`) Rust `brulion-app-shell` session rooted at `config_dir` and
+/// `data_dir` (pass `""` to omit either directory) wrapped in a compile-time `linear` handle.
+pub fn RustSession.open_disk(
+    config_dir: str
+    data_dir: str
+    platform: u32
+) -> RustSession needs { Native } fails { FfiError } {
+    let raw = 0u64
+    let cfg_bytes: [u8] = config_dir
+    let data_bytes: [u8] = data_dir
+    let st = Native.session_new(cfg_bytes, data_bytes, platform, mut raw)
+    if st != 0u32 {
+        fail status_to_err(st)
+    }
+    if raw == 0u64 {
+        fail .NullSession
+    }
+    RustSession { raw }
 }
 
 /// Opens an in-memory Rust `brulion-app-shell` session (platform `0` = Linux) wrapped in a

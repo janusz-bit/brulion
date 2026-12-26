@@ -1,6 +1,6 @@
 namespace brulion_cli
 
-test "end-to-end Wave 1 + Wave 2 CLI and RPC over MemFs" {
+test "end-to-end Waves 1-3 CLI, 229-method AppShell, MCP stdio, IPC, history/trash, templates, comments over MemFs" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture } {
         let rc1 = run_cli(["init", "/vault"])?
         assert rc1 == 0u8
@@ -11,10 +11,13 @@ test "end-to-end Wave 1 + Wave 2 CLI and RPC over MemFs" {
         let journal = brulion_vault.read_note("/vault", "journals/2026-10-14.md")?
         assert journal.contains("- [ ] Zadzwonić ⏰ 2026-10-15 09:00")
 
-        // Seed Wave 2 notes (full AST, flashcards, gym workout, base fixture)
+        // Seed Wave 2 + Wave 3 notes (full AST, flashcards, gym workout, template, conflict copy)
         let _ = brulion_vault.write_note("/vault", "Projekty/Plan.md", sample_note_markdown())?
         let _ = brulion_vault.write_note("/vault", "Fiszki/Polski.md", "# Fiszki #fiszki/polski\n\nStolica Polski::Warszawa\nNajwiększa rzeka:::Wisła\n")?
         let _ = brulion_vault.write_note("/vault", "journals/2026-10-13.md", "# 2026-10-13\n\ntrening:: Przysiad 4×5 100 kg\nwaga:: 78,5 kg\n")?
+        let _ = brulion_vault.write_note("/vault", "Templates/Spotkanie.md", "# {{title}}\nData: {{date}}\n{{cursor}}Notatki\n")?
+        let _ = brulion_vault.write_note("/vault", "Sync.md", "# Lokalna\n")?
+        let _ = brulion_vault.write_note("/vault", "Sync.conflict-20261014.md", "# Zdalna\n")?
 
         assert run_cli(["--vault", "/vault", "info"])? == 0u8
         assert run_cli(["--vault", "/vault", "search", "Zadzwonić"])? == 0u8
@@ -26,9 +29,45 @@ test "end-to-end Wave 1 + Wave 2 CLI and RPC over MemFs" {
         assert run_cli(["--vault", "/vault", "gym", "weights"])? == 0u8
         assert run_cli(["gym", "exercises", "przysiad"])? == 0u8
 
+        // Wave 3 CLI commands: template, comment, conflict, trash, history, shell, mcp, ipc
+        assert run_cli(["--vault", "/vault", "template", "list"])? == 0u8
+        assert run_cli(["--vault", "/vault", "--now", "2026-10-14 10:30", "template", "apply", "Templates/Spotkanie.md", "Notatki/Sprint.md", "Sprint 1"])? == 0u8
+        let created_from_tpl = brulion_vault.read_note("/vault", "Notatki/Sprint.md")?
+        assert created_from_tpl.contains("# Sprint 1")
+        assert created_from_tpl.contains("2026-10-14")
+
+        assert run_cli(["--vault", "/vault", "comment", "add", "Projekty/Plan.md", "Janusz", "Dobry plan"])? == 0u8
+        assert run_cli(["--vault", "/vault", "comment", "list", "Projekty/Plan.md"])? == 0u8
+
+        assert run_cli(["--vault", "/vault", "conflict", "list"])? == 0u8
+        assert run_cli(["--vault", "/vault", "conflict", "resolve", "Sync.conflict-20261014.md", "local"])? == 0u8
+        assert run_cli(["--vault", "/vault", "trash", "list"])? == 0u8
+
+        // Read-only capture MUST be refused with exit code 7
+        assert run_cli(["--vault", "/vault", "--read-only", "capture", "Blocked"])? == 7u8
+
+        // Canonical 229-method AppShell CLI dispatch: NativeBlood ok, RustCryptoFfi fails closed!
+        assert run_cli(["--vault", "/vault", "shell", "app.bootstrap", "{}"])? == 0u8
+        assert run_cli(["--vault", "/vault", "shell", "encryption.status", "{\"pageId\":\"Projekty/Plan.md\"}"])? == 1u8
+
+        // Live MCP stdio session via Capture feed_text (multi-message NDJSON stream)
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.feed_text(
+            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{},\"clientInfo\":{\"name\":\"test\",\"version\":\"1\"}}}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\",\"params\":{}}\n"
+        )
+        let mcp_rc = run_cli(["--vault", "/vault", "--read-only", "mcp"])?
+        assert mcp_rc == 0u8
+        let mcp_out = std.sys.Stdio.Capture.stdout_text()?
+        assert mcp_out.contains("protocolVersion")
+        assert mcp_out.contains("brulion_search")
+
+        // Live IPC NDJSON command
+        let ipc_req = brulion_ipc.encode_ndjson_request(7i64, "secret-tok", "app.state", "{}")?
+        assert run_cli(["ipc", "secret-tok", ipc_req])? == 0u8
+
         let now = brulion_dates.parse_iso_datetime("2026-10-14 10:30")?
 
-        // Wave 2 RPC verification
+        // Wave 2 + Wave 3 RPC verification
         let ast_resp = dispatch_rpc("/vault", "markdown.ast", sample_note_markdown(), now)
         assert ast_resp.ok
         assert ast_resp.result_json.contains("Kosiarka")
@@ -51,10 +90,10 @@ test "end-to-end Wave 1 + Wave 2 CLI and RPC over MemFs" {
         assert g_resp.result_json.contains("Quadriceps")
         assert g_resp.result_json.contains("2000")
 
-        // Unsupported Wave 3-5 RPC method MUST return explicit error, never a fake ok:true stub
+        // Unsupported Wave 4 RPC method MUST return explicit error, never a fake ok:true stub
         let resp = dispatch_rpc("/vault", "sync.runNow", "", now)
         assert !resp.ok
-        assert resp.error_code == "unsupported_in_wave2"
+        assert resp.error_code == "unsupported_in_wave3"
 
         // Deterministic benchmark workload sanity
         assert run_deterministic_workload(10u64) > 0u64

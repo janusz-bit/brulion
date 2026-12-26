@@ -1,0 +1,312 @@
+namespace brulion_shell
+
+/// Total number of canonical JSON-RPC methods in Brulion's typed contract
+/// (`rust/crates/brulion-app-shell/src/methods.rs`).
+pub const CANONICAL_RPC_METHOD_COUNT: u64 = 229u64
+
+/// Honest execution route for every method in Brulion's 229-method JSON-RPC contract.
+///
+/// - `NativeBlood`: genuinely implemented in pure Blood inside `AppShell` (`caps: []`, over `std.sys.Fs`).
+/// - `RustCryptoFfi`: E2EE & app-lock TCB methods that MUST delegate to audited Rust via
+///   `contracts/brulion_ffi.h` and are NEVER stubbed or reimplemented in Blood.
+/// - `Wave4Deferred`: unmigrated Wave 4 / host extension methods returning explicit
+///   `unsupported_in_wave3` errors (zero green stubs).
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum RpcRoute {
+    NativeBlood
+    RustCryptoFfi
+    Wave4Deferred
+}
+
+/// Canonical specification entry for one JSON-RPC method.
+@derive(Eq, Show, std.Json)
+pub struct RpcMethodSpec {
+    pub name: str
+    pub category: str
+    pub route: RpcRoute
+}
+
+priv fn spec(name: str, category: str, route: RpcRoute) -> RpcMethodSpec {
+    RpcMethodSpec { name: name.clone(), category: category.clone(), route }
+}
+
+/// Returns all 229 exact canonical RPC methods in table order matching
+/// `rust/crates/brulion-app-shell/src/methods.rs`.
+pub fn canonical_rpc_methods() -> Vec<RpcMethodSpec> {
+    [
+        // 1..10
+        spec("app.bootstrap", "app", .NativeBlood)
+        spec("theme.getCssVariables", "theme", .NativeBlood)
+        spec("theme.setAppearance", "theme", .NativeBlood)
+        spec("theme.resetLook", "theme", .NativeBlood)
+        spec("vault.open", "vault", .NativeBlood)
+        spec("vault.create", "vault", .NativeBlood)
+        spec("vault.close", "vault", .NativeBlood)
+        spec("vault.delete", "vault", .NativeBlood)
+        spec("vault.openDocs", "vault", .NativeBlood)
+        spec("vault.status", "vault", .NativeBlood)
+        // 11..20
+        spec("tree.list", "tree", .NativeBlood)
+        spec("folder.create", "folder", .NativeBlood)
+        spec("journal.list", "journal", .NativeBlood)
+        spec("journal.dayPage", "journal", .NativeBlood)
+        spec("page.read", "page", .NativeBlood)
+        spec("page.write", "page", .NativeBlood)
+        spec("page.append", "page", .NativeBlood)
+        spec("page.unappend", "page", .NativeBlood)
+        spec("page.create", "page", .NativeBlood)
+        spec("page.followLink", "page", .NativeBlood)
+        // 21..30
+        spec("page.rename", "page", .NativeBlood)
+        spec("page.move", "page", .NativeBlood)
+        spec("page.delete", "page", .NativeBlood)
+        spec("page.backlinks", "page", .NativeBlood)
+        spec("page.outline", "page", .NativeBlood)
+        spec("page.richBlocks", "page", .NativeBlood)
+        spec("page.toggleFavorite", "page", .NativeBlood)
+        spec("page.setProperty", "page", .NativeBlood)
+        spec("page.deleteProperty", "page", .NativeBlood)
+        spec("editor.open", "editor", .Wave4Deferred)
+        // 31..40
+        spec("editor.blocks", "editor", .Wave4Deferred)
+        spec("editor.command", "editor", .Wave4Deferred)
+        spec("tasks.list", "tasks", .NativeBlood)
+        spec("tasks.toggle", "tasks", .NativeBlood)
+        spec("tasks.add", "tasks", .NativeBlood)
+        spec("tasks.update", "tasks", .NativeBlood)
+        spec("tasks.timeSummary", "tasks", .NativeBlood)
+        spec("tasks.savedQueries", "tasks", .NativeBlood)
+        spec("tasks.saveQuery", "tasks", .NativeBlood)
+        spec("tasks.deleteQuery", "tasks", .NativeBlood)
+        // 41..50
+        spec("calendar.range", "calendar", .NativeBlood)
+        spec("search.query", "search", .NativeBlood)
+        spec("tags.list", "tags", .NativeBlood)
+        spec("graph.data", "graph", .NativeBlood)
+        spec("commands.list", "commands", .NativeBlood)
+        spec("commands.run", "commands", .NativeBlood)
+        spec("tabs.state", "tabs", .NativeBlood)
+        spec("tabs.open", "tabs", .NativeBlood)
+        spec("tabs.close", "tabs", .NativeBlood)
+        spec("tabs.select", "tabs", .NativeBlood)
+        // 51..60
+        spec("sync.status", "sync", .Wave4Deferred)
+        spec("sync.trigger", "sync", .Wave4Deferred)
+        spec("agents.list", "agents", .Wave4Deferred)
+        spec("agents.send", "agents", .Wave4Deferred)
+        spec("agents.fork", "agents", .Wave4Deferred)
+        spec("agents.rename", "agents", .Wave4Deferred)
+        spec("agents.delete", "agents", .Wave4Deferred)
+        spec("agents.recordTurn", "agents", .Wave4Deferred)
+        spec("settings.get", "settings", .NativeBlood)
+        spec("settings.set", "settings", .NativeBlood)
+        // 61..70
+        spec("extensions.list", "extensions", .Wave4Deferred)
+        spec("extensions.toggle", "extensions", .Wave4Deferred)
+        spec("extensions.runCommand", "extensions", .Wave4Deferred)
+        spec("extensions.getSource", "extensions", .Wave4Deferred)
+        spec("extensions.saveSource", "extensions", .Wave4Deferred)
+        spec("extensions.restoreBuiltIn", "extensions", .Wave4Deferred)
+        spec("macros.list", "macros", .Wave4Deferred)
+        spec("macros.save", "macros", .Wave4Deferred)
+        spec("macros.delete", "macros", .Wave4Deferred)
+        spec("macros.expand", "macros", .Wave4Deferred)
+        // 71..80
+        spec("extensions.approvalReview", "extensions", .Wave4Deferred)
+        spec("extensions.approveVersion", "extensions", .Wave4Deferred)
+        spec("extensions.getSettings", "extensions", .Wave4Deferred)
+        spec("extensions.setSetting", "extensions", .Wave4Deferred)
+        spec("extensions.resetSettings", "extensions", .Wave4Deferred)
+        spec("extensions.contributions", "extensions", .Wave4Deferred)
+        spec("extensions.activateContribution", "extensions", .Wave4Deferred)
+        spec("extensions.answerQuestion", "extensions", .Wave4Deferred)
+        spec("extensions.sandboxRenderView", "extensions", .Wave4Deferred)
+        spec("extensions.sandboxEvalConsole", "extensions", .Wave4Deferred)
+        // 81..90
+        spec("backups.list", "backups", .Wave4Deferred)
+        spec("backups.create", "backups", .Wave4Deferred)
+        spec("io.formats", "io", .Wave4Deferred)
+        spec("io.exportPlan", "io", .Wave4Deferred)
+        spec("projects.list", "projects", .Wave4Deferred)
+        spec("flashcards.due", "flashcards", .NativeBlood)
+        spec("flashcards.review", "flashcards", .NativeBlood)
+        spec("flashcards.stats", "flashcards", .NativeBlood)
+        spec("flashcards.getSettings", "flashcards", .NativeBlood)
+        spec("flashcards.saveSettings", "flashcards", .NativeBlood)
+        // 91..100
+        spec("flashcards.fitFsrs", "flashcards", .Wave4Deferred)
+        spec("flashcards.saveOcclusion", "flashcards", .Wave4Deferred)
+        spec("habits.summary", "habits", .NativeBlood)
+        spec("habits.toggle", "habits", .NativeBlood)
+        spec("habits.create", "habits", .NativeBlood)
+        spec("habits.update", "habits", .NativeBlood)
+        spec("habits.delete", "habits", .NativeBlood)
+        spec("habits.log", "habits", .NativeBlood)
+        spec("gym.summary", "gym", .NativeBlood)
+        spec("gym.logSet", "gym", .NativeBlood)
+        // 101..110
+        spec("gym.startPlan", "gym", .NativeBlood)
+        spec("gym.toggleExercise", "gym", .NativeBlood)
+        spec("gym.logWeight", "gym", .NativeBlood)
+        spec("gym.exercises", "gym", .NativeBlood)
+        spec("canvas.read", "canvas", .Wave4Deferred)
+        spec("canvas.save", "canvas", .Wave4Deferred)
+        spec("conflicts.list", "conflicts", .NativeBlood)
+        spec("conflicts.resolve", "conflicts", .NativeBlood)
+        spec("replace.preview", "replace", .NativeBlood)
+        spec("replace.apply", "replace", .NativeBlood)
+        // 111..120
+        spec("replace.undo", "replace", .NativeBlood)
+        spec("attachments.list", "attachments", .Wave4Deferred)
+        spec("lock.status", "lock", .RustCryptoFfi)
+        spec("lock.unlock", "lock", .RustCryptoFfi)
+        spec("lock.lock", "lock", .RustCryptoFfi)
+        spec("lock.configure", "lock", .RustCryptoFfi)
+        spec("lock.activity", "lock", .RustCryptoFfi)
+        spec("encryption.status", "encryption", .RustCryptoFfi)
+        spec("encryption.unlockNote", "encryption", .RustCryptoFfi)
+        spec("encryption.lockNote", "encryption", .RustCryptoFfi)
+        // 121..130
+        spec("encryption.encryptNote", "encryption", .RustCryptoFfi)
+        spec("encryption.decryptNotePermanently", "encryption", .RustCryptoFfi)
+        spec("encryption.encryptInline", "encryption", .RustCryptoFfi)
+        spec("encryption.decryptInline", "encryption", .RustCryptoFfi)
+        spec("notifications.list", "notifications", .NativeBlood)
+        spec("notifications.markAllRead", "notifications", .NativeBlood)
+        spec("trash.list", "trash", .NativeBlood)
+        spec("trash.restore", "trash", .NativeBlood)
+        spec("trash.deletePermanent", "trash", .NativeBlood)
+        spec("trash.empty", "trash", .NativeBlood)
+        // 131..140
+        spec("history.list", "history", .NativeBlood)
+        spec("history.read", "history", .NativeBlood)
+        spec("history.restore", "history", .NativeBlood)
+        spec("cleanup.scan", "cleanup", .NativeBlood)
+        spec("cleanup.trash", "cleanup", .NativeBlood)
+        spec("periodic.list", "periodic", .NativeBlood)
+        spec("periodic.open", "periodic", .NativeBlood)
+        spec("templates.list", "templates", .NativeBlood)
+        spec("templates.createPage", "templates", .NativeBlood)
+        spec("templates.saveFromPage", "templates", .NativeBlood)
+        // 141..150
+        spec("stats.summary", "stats", .NativeBlood)
+        spec("page.qr", "page", .Wave4Deferred)
+        spec("dates.parse", "dates", .NativeBlood)
+        spec("vim.feed", "vim", .Wave4Deferred)
+        spec("vim.reset", "vim", .Wave4Deferred)
+        spec("comments.list", "comments", .NativeBlood)
+        spec("comments.add", "comments", .NativeBlood)
+        spec("comments.resolve", "comments", .NativeBlood)
+        spec("comments.delete", "comments", .NativeBlood)
+        spec("themes.list", "themes", .NativeBlood)
+        // 151..160
+        spec("themes.apply", "themes", .NativeBlood)
+        spec("drawing.list", "drawing", .Wave4Deferred)
+        spec("drawing.read", "drawing", .Wave4Deferred)
+        spec("drawing.save", "drawing", .Wave4Deferred)
+        spec("drawing.importExcalidraw", "drawing", .Wave4Deferred)
+        spec("canvas.list", "canvas", .Wave4Deferred)
+        spec("bases.list", "bases", .NativeBlood)
+        spec("bases.evaluate", "bases", .NativeBlood)
+        spec("bases.save", "bases", .NativeBlood)
+        spec("bases.saveCells", "bases", .NativeBlood)
+        // 161..170
+        spec("properties.list", "properties", .NativeBlood)
+        spec("properties.manage", "properties", .NativeBlood)
+        spec("bookmarks.list", "bookmarks", .NativeBlood)
+        spec("bookmarks.save", "bookmarks", .NativeBlood)
+        spec("page.merge", "page", .NativeBlood)
+        spec("page.extract", "page", .NativeBlood)
+        spec("page.createUnique", "page", .NativeBlood)
+        spec("page.random", "page", .NativeBlood)
+        spec("page.linkMention", "page", .NativeBlood)
+        spec("page.saveAttachment", "page", .Wave4Deferred)
+        // 171..180
+        spec("templates.insert", "templates", .NativeBlood)
+        spec("snippets.list", "snippets", .NativeBlood)
+        spec("snippets.save", "snippets", .NativeBlood)
+        spec("snippets.toggle", "snippets", .NativeBlood)
+        spec("snippets.delete", "snippets", .NativeBlood)
+        spec("hotkeys.list", "hotkeys", .NativeBlood)
+        spec("hotkeys.set", "hotkeys", .NativeBlood)
+        spec("hotkeys.resetAll", "hotkeys", .NativeBlood)
+        spec("workspaces.list", "workspaces", .NativeBlood)
+        spec("workspaces.save", "workspaces", .NativeBlood)
+        // 181..190
+        spec("graph.saveConfig", "graph", .NativeBlood)
+        spec("format.convert", "format", .NativeBlood)
+        spec("tabs.pin", "tabs", .NativeBlood)
+        spec("backups.restore", "backups", .Wave4Deferred)
+        spec("backups.saveConfig", "backups", .Wave4Deferred)
+        spec("backups.delete", "backups", .Wave4Deferred)
+        spec("backups.runScheduled", "backups", .Wave4Deferred)
+        spec("backups.restoreFromFile", "backups", .Wave4Deferred)
+        spec("qr.encode", "qr", .Wave4Deferred)
+        spec("qr.receive", "qr", .Wave4Deferred)
+        // 191..200
+        spec("io.analyzeCsv", "io", .Wave4Deferred)
+        spec("io.importFiles", "io", .Wave4Deferred)
+        spec("io.exportPage", "io", .Wave4Deferred)
+        spec("spell.check", "spell", .Wave4Deferred)
+        spec("spell.suggest", "spell", .Wave4Deferred)
+        spec("spell.addWord", "spell", .Wave4Deferred)
+        spec("spell.ignoreWord", "spell", .Wave4Deferred)
+        spec("spell.getConfig", "spell", .Wave4Deferred)
+        spec("spell.setConfig", "spell", .Wave4Deferred)
+        spec("writing.presets", "writing", .Wave4Deferred)
+        // 201..210
+        spec("writing.diff", "writing", .Wave4Deferred)
+        spec("writing.request", "writing", .Wave4Deferred)
+        spec("writing.finish", "writing", .Wave4Deferred)
+        spec("editor.blockRefs", "editor", .Wave4Deferred)
+        spec("editor.headings", "editor", .Wave4Deferred)
+        spec("editor.inputRule", "editor", .Wave4Deferred)
+        spec("editor.pasteHtml", "editor", .Wave4Deferred)
+        spec("table.mutate", "table", .NativeBlood)
+        spec("table.exportCsv", "table", .NativeBlood)
+        spec("journal.dayContext", "journal", .NativeBlood)
+        // 211..220
+        spec("journal.capture", "journal", .NativeBlood)
+        spec("pages.listMeta", "pages", .NativeBlood)
+        spec("pages.bulkAction", "pages", .NativeBlood)
+        spec("tags.rename", "tags", .NativeBlood)
+        spec("tags.blocks", "tags", .NativeBlood)
+        spec("search.savedList", "search", .NativeBlood)
+        spec("search.save", "search", .NativeBlood)
+        spec("search.delete", "search", .NativeBlood)
+        spec("vault.getConfig", "vault", .NativeBlood)
+        spec("vault.setConfig", "vault", .NativeBlood)
+        // 221..229
+        spec("layout.get", "layout", .NativeBlood)
+        spec("layout.set", "layout", .NativeBlood)
+        spec("layout.reset", "layout", .NativeBlood)
+        spec("media.modelsStatus", "media", .Wave4Deferred)
+        spec("media.modelAction", "media", .Wave4Deferred)
+        spec("widgets.snapshot", "widgets", .Wave4Deferred)
+        spec("widgets.applyInbox", "widgets", .Wave4Deferred)
+        spec("reminders.snooze", "reminders", .NativeBlood)
+        spec("reminders.dismissMissed", "reminders", .NativeBlood)
+    ]
+}
+
+/// Classifies an exact canonical RPC method name into its honest execution route,
+/// returning `.None` for unknown method names.
+pub fn classify_rpc_method(method: str) -> Option<RpcRoute> {
+    for item in canonical_rpc_methods() {
+        if item.name == method {
+            return .Some(item.route)
+        }
+    }
+    .None
+}
+
+/// Returns the exact count of canonical RPC methods assigned to `route`.
+pub fn count_methods_by_route(route: RpcRoute) -> u64 {
+    let total = 0u64
+    for item in canonical_rpc_methods() {
+        if item.route == route {
+            total += 1u64
+        }
+    }
+    total
+}

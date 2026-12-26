@@ -1,0 +1,309 @@
+namespace brulion_history
+
+/// Safely moves a Markdown note (validated through `brulion_vault.note_rel_path`) into
+/// `.trash/<entry_id>.md` with sidecar metadata `.trash/<entry_id>.meta.json`.
+///
+/// Exact file bytes and metadata are written inside `.trash/` before removing the source file,
+/// ensuring zero data loss and strict vault-root confinement.
+pub fn trash_move(root: str, rel_path: str, deleted_at: str = "") -> TrashItem
+    needs { std.sys.Fs }
+    fails { HistoryError }
+{
+    let clean_root = validate_vault_root(root)?
+    let clean_rel = brulion_vault.note_rel_path(rel_path) catch {
+        _ => fail .InvalidPath
+    }
+    trash_move_validated_file(clean_root, clean_rel, deleted_at)?
+}
+
+/// Internal helper that moves an already-validated vault-relative file (either a regular jailed
+/// note or an allowlisted internal `.brulion/` conflict copy) into `.trash/`.
+priv fn trash_move_validated_file(clean_root: str, validated_rel: str, deleted_at: str) -> TrashItem
+    needs { std.sys.Fs }
+    fails { HistoryError }
+{
+    let src_full = join_confined(clean_root, validated_rel)?
+    let src_exists = std.sys.Fs.exists(src_full) catch {
+        e => fail map_io_err(e)
+    }
+    if !src_exists {
+        fail .NotFound
+    }
+    let raw_bytes = std.sys.Fs.read(src_full) catch {
+        e => fail map_io_err(e)
+    }
+    let size_bytes = raw_bytes.len()
+
+    let trash_dir = join_confined(clean_root, ".trash")?
+    std.sys.Fs.make_dir_all(trash_dir) catch {
+        e => fail map_io_err(e)
+    }
+
+    let entry_id = allocate_unique_trash_id(clean_root, validated_rel, deleted_at, raw_bytes.view_of())?
+    let trash_rel = ".trash/${entry_id}.md"
+    let meta_rel = ".trash/${entry_id}.meta.json"
+    let trash_data_full = join_confined(clean_root, trash_rel)?
+    let trash_meta_full = join_confined(clean_root, meta_rel)?
+
+    let meta = TrashMeta {
+        original_path: validated_rel.clone()
+        deleted_at: deleted_at.clone()
+        size_bytes
+        is_folder: false
+    }
+    let meta_json = std.json.encode(meta)
+
+    // Write payload + metadata first before removing the source file.
+    std.sys.Fs.write(trash_data_full, raw_bytes) catch {
+        e => fail map_io_err(e)
+    }
+    std.sys.write_text(trash_meta_full, "${meta_json}\n") catch {
+        e => fail map_io_err(e)
+    }
+    std.sys.Fs.remove(src_full) catch {
+        e => fail map_io_err(e)
+    }
+
+    TrashItem {
+        entry_id
+        trash_path: trash_rel
+        original_path: validated_rel.clone()
+        deleted_at: deleted_at.clone()
+        size_bytes
+        is_folder: false
+    }
+}
+
+/// Generates a deterministic, collision-free, single-segment trash `entry_id`.
+priv fn allocate_unique_trash_id(clean_root: str, rel_path: str, deleted_at: str, bytes: [u8]) -> str
+    needs { std.sys.Fs }
+    fails { HistoryError }
+{
+    let ts_slug = if deleted_at.is_empty() {
+        "0"
+    } else {
+        sanitize_ascii_slug(deleted_at, 24u64)
+    }
+    let name_slug = sanitize_ascii_slug(brulion_vault.page_title_from_rel(rel_path), 28u64)
+    let digest = sha256_hex(bytes)
+    let h8: view str = digest[0..8]
+    let base_id = "${ts_slug}_${name_slug}_${h8}"
+
+    let probe = base_id.clone()
+    let counter = 1u64
+    loop {
+        let clean_id = validate_safe_id(probe)?
+        let data_full = join_confined(clean_root, ".trash/${clean_id}.md")?
+        let meta_full = join_confined(clean_root, ".trash/${clean_id}.meta.json")?
+        let data_exists = std.sys.Fs.exists(data_full) catch {
+            e => fail map_io_err(e)
+        }
+        let meta_exists = std.sys.Fs.exists(meta_full) catch {
+            e => fail map_io_err(e)
+        }
+        if !data_exists && !meta_exists {
+            return clean_id
+        }
+        probe = "${base_id}_${counter}"
+        counter = counter + 1u64
+        if counter > 10000u64 {
+            fail .IoError("trash id space exhausted")
+        }
+    }
+}
+
+/// Lists all trashed items in `.trash/`, sorted newest-first by `deleted_at` then by `entry_id`.
+pub fn trash_list(root: str) -> Vec<TrashItem>
+    needs { std.sys.Fs }
+    fails { HistoryError }
+{
+    let clean_root = validate_vault_root(root)?
+    let trash_dir = join_confined(clean_root, ".trash")?
+    let exists = std.sys.Fs.exists(trash_dir) catch {
+        e => fail map_io_err(e)
+    }
+    if !exists {
+        return []
+    }
+    let entries = std.sys.Fs.list(trash_dir) catch {
+        e => fail map_io_err(e)
+    }
+    let items: Vec<TrashItem> = []
+    for entry in entries {
+        if !(entry.kind is .File) {
+            continue
+        }
+        let meta_suffix = ".meta.json"
+        let stripped = match (try entry.name.strip_suffix(meta_suffix)) {
+            .Ok(stem) => stem
+            .Err(_) => continue
+        }
+        let entry_id = validate_safe_id(stripped)?
+        let meta_full = join_confined(clean_root, ".trash/${entry_id}.meta.json")?
+        let raw_meta = std.sys.Fs.read_text(meta_full) catch {
+            std.sys.IoError { kind, path } => fail map_io_err(std.sys.IoError { kind, path })
+            std.Malformed { .. } => fail .MalformedData("invalid UTF-8 in trash metadata: ${entry_id}")
+        }
+        let meta = std.json.decode<TrashMeta>(raw_meta) catch {
+            _ => fail .MalformedData("invalid JSON in trash metadata: ${entry_id}")
+        }
+        items.push(TrashItem {
+            entry_id: entry_id.clone()
+            trash_path: ".trash/${entry_id}.md"
+            original_path: meta.original_path
+            deleted_at: meta.deleted_at
+            size_bytes: meta.size_bytes
+            is_folder: meta.is_folder
+        })
+    }
+    items.sort_by { (a: TrashItem, b: TrashItem) -> Ordering =>
+        let ts_cmp = b.deleted_at.cmp(a.deleted_at)
+        if !(ts_cmp is .Equal) {
+            ts_cmp
+        } else {
+            a.entry_id.cmp(b.entry_id)
+        }
+    }
+    items
+}
+
+/// Restores exact bytes of a trashed item to its `original_path` (or appends ` (restored N)`
+/// before the extension if the target path already exists — never silently clobbering!)
+/// and removes the `.trash/` entry. Returns the restored vault-relative path.
+pub fn trash_restore(root: str, entry_id: str) -> str
+    needs { std.sys.Fs }
+    fails { HistoryError }
+{
+    let clean_root = validate_vault_root(root)?
+    let clean_id = validate_safe_id(entry_id)?
+    let trash_data_full = join_confined(clean_root, ".trash/${clean_id}.md")?
+    let trash_meta_full = join_confined(clean_root, ".trash/${clean_id}.meta.json")?
+
+    let meta_exists = std.sys.Fs.exists(trash_meta_full) catch {
+        e => fail map_io_err(e)
+    }
+    let data_exists = std.sys.Fs.exists(trash_data_full) catch {
+        e => fail map_io_err(e)
+    }
+    if !meta_exists || !data_exists {
+        fail .NotFound
+    }
+
+    let raw_meta = std.sys.Fs.read_text(trash_meta_full) catch {
+        std.sys.IoError { kind, path } => fail map_io_err(std.sys.IoError { kind, path })
+        std.Malformed { .. } => fail .MalformedData("invalid UTF-8 in trash metadata: ${clean_id}")
+    }
+    let meta = std.json.decode<TrashMeta>(raw_meta) catch {
+        _ => fail .MalformedData("invalid JSON in trash metadata: ${clean_id}")
+    }
+    let payload = std.sys.Fs.read(trash_data_full) catch {
+        e => fail map_io_err(e)
+    }
+
+    let orig_rel = validate_restore_target_rel(meta.original_path)?
+    let dest_rel = pick_non_clobbering_target(clean_root, orig_rel)?
+    let dest_full = join_confined(clean_root, dest_rel)?
+
+    let parent = brulion_vault.parent_folder(dest_rel)
+    if !parent.is_empty() {
+        let parent_full = join_confined(clean_root, parent)?
+        std.sys.Fs.make_dir_all(parent_full) catch {
+            e => fail map_io_err(e)
+        }
+    }
+
+    std.sys.Fs.write(dest_full, payload) catch {
+        e => fail map_io_err(e)
+    }
+    std.sys.Fs.remove(trash_meta_full) catch {
+        e => fail map_io_err(e)
+    }
+    std.sys.Fs.remove(trash_data_full) catch {
+        e => fail map_io_err(e)
+    }
+    dest_rel
+}
+
+priv fn validate_restore_target_rel(raw: str) -> str fails { HistoryError } {
+    let lo = brulion_vault.fold_case(raw)
+    if lo.starts_with(".brulion/") {
+        normalize_internal_conflict_rel(raw)?
+    } else {
+        brulion_vault.note_rel_path(raw) catch {
+            _ => fail .InvalidPath
+        }
+    }
+}
+
+/// Returns `base_rel` if unused on disk, otherwise `stem (restored 1).ext`, `stem (restored 2).ext`, ...
+priv fn pick_non_clobbering_target(clean_root: str, base_rel: str) -> str
+    needs { std.sys.Fs }
+    fails { HistoryError }
+{
+    let base_full = join_confined(clean_root, base_rel)?
+    let base_exists = std.sys.Fs.exists(base_full) catch {
+        e => fail map_io_err(e)
+    }
+    if !base_exists {
+        return base_rel.clone()
+    }
+    let parts = split_path_stem_ext(base_rel)
+    let stem = parts.0
+    let ext = parts.1
+    let n = 1u64
+    loop {
+        let cand_raw = "${stem} (restored ${n})${ext}"
+        let cand_rel = validate_restore_target_rel(cand_raw)?
+        let cand_full = join_confined(clean_root, cand_rel)?
+        let exists = std.sys.Fs.exists(cand_full) catch {
+            e => fail map_io_err(e)
+        }
+        if !exists {
+            return cand_rel
+        }
+        n = n + 1u64
+        if n > 10000u64 {
+            fail .IoError("restore target collision limit exceeded")
+        }
+    }
+}
+
+/// Clears all entries in `.trash/` and returns the number of trashed items deleted.
+pub fn trash_empty(root: str) -> u64
+    needs { std.sys.Fs }
+    fails { HistoryError }
+{
+    let clean_root = validate_vault_root(root)?
+    let trash_dir = join_confined(clean_root, ".trash")?
+    let exists = std.sys.Fs.exists(trash_dir) catch {
+        e => fail map_io_err(e)
+    }
+    if !exists {
+        return 0u64
+    }
+    let entries = std.sys.Fs.list(trash_dir) catch {
+        e => fail map_io_err(e)
+    }
+    let item_ids = Set.new<str>()
+    for entry in entries {
+        let child_full = join_confined(clean_root, ".trash/${entry.name}")?
+        let id = match (try entry.name.strip_suffix(".meta.json")) {
+            .Ok(s) => s
+            .Err(_) => match (try entry.name.strip_suffix(".md")) {
+                .Ok(s) => s
+                .Err(_) => entry.name.clone()
+            }
+        }
+        let _ = item_ids.insert(move id)
+        if entry.kind is .Dir {
+            std.sys.Fs.remove_tree(child_full) catch {
+                e => fail map_io_err(e)
+            }
+        } else {
+            std.sys.Fs.remove(child_full) catch {
+                e => fail map_io_err(e)
+            }
+        }
+    }
+    item_ids.len()
+}

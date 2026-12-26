@@ -1,0 +1,877 @@
+namespace brulion_ipc
+
+/// Wire protocol version for Brulion live app remote-control IPC.
+pub const IPC_PROTOCOL_VERSION: u32 = 1u32
+
+/// Hard upper bound on a single NDJSON IPC frame in bytes (4 MiB).
+pub const MAX_IPC_FRAME_BYTES: u64 = 4_194_304u64
+
+/// Maximum allowed profile name length in bytes.
+pub const MAX_PROFILE_NAME_BYTES: u64 = 64u64
+
+/// JSON-RPC 2.0 parse error code.
+pub const IPC_ERR_PARSE_ERROR: i32 = -32700i32
+
+/// JSON-RPC 2.0 invalid request error code.
+pub const IPC_ERR_INVALID_REQUEST: i32 = -32600i32
+
+/// JSON-RPC 2.0 method not found error code.
+pub const IPC_ERR_METHOD_NOT_FOUND: i32 = -32601i32
+
+/// JSON-RPC 2.0 invalid params error code.
+pub const IPC_ERR_INVALID_PARAMS: i32 = -32602i32
+
+/// Server error code returned when a frame fails constant-time auth token verification.
+pub const IPC_ERR_UNAUTHORIZED: i32 = -32001i32
+
+/// Server error code returned when `app.revert` is called on an empty revert stack.
+pub const IPC_ERR_EMPTY_REVERT_STACK: i32 = -32002i32
+
+/// Server error code returned when a frame exceeds `MAX_IPC_FRAME_BYTES`.
+pub const IPC_ERR_OVERSIZED_FRAME: i32 = -32003i32
+
+/// Typed error categories for live app remote-control IPC framing, jail, auth, and dispatch.
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum IpcWireError {
+    OversizedFrame
+    EmptyFrame
+    MalformedJson
+    InvalidProtocolVersion
+    Unauthorized
+    InvalidProfile
+    UnknownMethod
+    EmptyRevertStack
+    InvalidParams
+}
+
+/// Maps an `IpcWireError` category to its stable JSON-RPC 2.0 numeric error code.
+pub fn ipc_wire_error_code(kind: IpcWireError) -> i32 {
+    match kind {
+        .OversizedFrame => IPC_ERR_OVERSIZED_FRAME
+        .EmptyFrame => IPC_ERR_INVALID_REQUEST
+        .MalformedJson => IPC_ERR_PARSE_ERROR
+        .InvalidProtocolVersion => IPC_ERR_INVALID_REQUEST
+        .Unauthorized => IPC_ERR_UNAUTHORIZED
+        .InvalidProfile => IPC_ERR_INVALID_PARAMS
+        .UnknownMethod => IPC_ERR_METHOD_NOT_FOUND
+        .EmptyRevertStack => IPC_ERR_EMPTY_REVERT_STACK
+        .InvalidParams => IPC_ERR_INVALID_PARAMS
+    }
+}
+
+/// Structured IPC failure returned via `fails { IpcError }`.
+@derive(Eq, Show, std.Json)
+pub struct IpcError {
+    pub kind: IpcWireError
+    pub code: i32
+    pub message: str
+}
+
+/// Constructs an `IpcError` with the canonical JSON-RPC error code for `kind`.
+pub fn IpcError.new(kind: IpcWireError, message: str) -> IpcError {
+    IpcError {
+        kind
+        code: ipc_wire_error_code(kind)
+        message: message.clone()
+    }
+}
+
+// =============================================================================
+// 1. Profile Path Jail & Constant-Time Auth Token Verification
+// =============================================================================
+
+/// Provably total predicate verifying `profile` is 1..=64 ASCII bytes matching `[A-Za-z0-9_-]`.
+pub fn is_valid_profile_name(profile: str) -> bool {
+    let b: [u8] = profile
+    if b.len() == 0u64 || b.len() > MAX_PROFILE_NAME_BYTES {
+        return false
+    }
+    for i in 0..b.len() {
+        let ch = b[i]
+        let ok = (ch >= 65u8 && ch <= 90u8)
+            || (ch >= 97u8 && ch <= 122u8)
+            || (ch >= 48u8 && ch <= 57u8)
+            || ch == 95u8
+            || ch == 45u8
+        if !ok {
+            return false
+        }
+    }
+    true
+}
+
+/// Validates a Brulion profile name against strict `[A-Za-z0-9_-]{1,64}` confinement rules.
+/// Rejects empty strings, `..`, `/`, `\`, NUL bytes, control characters, and names > 64 bytes.
+pub fn sanitize_profile_name(profile: str) -> str fails { IpcError }
+    ensures { r => is_valid_profile_name(r) }
+{
+    let b: [u8] = profile
+    if b.len() == 0u64 {
+        fail IpcError.new(.InvalidProfile, "Profile name must not be empty")
+    }
+    if b.len() > MAX_PROFILE_NAME_BYTES {
+        fail IpcError.new(.InvalidProfile, "Profile name exceeds 64 bytes")
+    }
+    for i in 0..b.len() {
+        let ch = b[i]
+        if ch == 0u8 || ch < 32u8 || ch == 127u8 {
+            fail IpcError.new(.InvalidProfile, "Profile name contains NUL or control character")
+        }
+        if ch == 47u8 || ch == 92u8 {
+            fail IpcError.new(.InvalidProfile, "Profile name contains path separator")
+        }
+        if ch == 46u8 {
+            fail IpcError.new(.InvalidProfile, "Profile name contains forbidden dot character")
+        }
+        let ok = (ch >= 65u8 && ch <= 90u8)
+            || (ch >= 97u8 && ch <= 122u8)
+            || (ch >= 48u8 && ch <= 57u8)
+            || ch == 95u8
+            || ch == 45u8
+        if !ok {
+            fail IpcError.new(.InvalidProfile, "Profile name must contain only [A-Za-z0-9_-]")
+        }
+    }
+    profile.clone()
+}
+
+priv fn validate_runtime_dir(runtime_dir: str) -> str fails { IpcError } {
+    let b: [u8] = runtime_dir
+    if b.len() == 0u64 {
+        fail IpcError.new(.InvalidProfile, "Runtime directory must not be empty")
+    }
+    if b[0u64] != 47u8 {
+        fail IpcError.new(.InvalidProfile, "Runtime directory must be an absolute path")
+    }
+    for i in 0..b.len() {
+        let ch = b[i]
+        if ch == 0u8 || ch < 32u8 || ch == 127u8 {
+            fail IpcError.new(.InvalidProfile, "Runtime directory contains NUL or control character")
+        }
+        if ch == 92u8 {
+            fail IpcError.new(.InvalidProfile, "Runtime directory contains backslash")
+        }
+        if ch == 46u8 {
+            let at_start = i == 0u64 || b[i - 1u64] == 47u8
+            let single_dot = at_start && (i + 1u64 == b.len() || b[i + 1u64] == 47u8)
+            let double_dot = at_start
+                && i + 1u64 < b.len()
+                && b[i + 1u64] == 46u8
+                && (i + 2u64 == b.len() || b[i + 2u64] == 47u8)
+            if single_dot || double_dot {
+                fail IpcError.new(.InvalidProfile, "Runtime directory contains path traversal segment")
+            }
+        }
+    }
+    let end = b.len()
+    while end > 1u64 && b[end - 1u64] == 47u8 {
+        end = end - 1u64
+    }
+    if end == b.len() {
+        runtime_dir.clone()
+    } else {
+        let out = std.bytes.Bytes.with_capacity(end)
+        out.push_bytes(b[0..end])
+        let res = out.to_str() ?? ""
+        if res.is_empty() {
+            fail IpcError.new(.InvalidProfile, "Runtime directory is not valid UTF-8")
+        }
+        res
+    }
+}
+
+/// Resolves `"<runtime_dir>/brulion-<profile>.sock"` strictly confined inside `runtime_dir`.
+/// Proven confined via `brulion_vault.is_confined_to(runtime_dir, q)`.
+pub fn profile_socket_path(runtime_dir: str, profile: str) -> str fails { IpcError }
+    ensures { q => brulion_vault.is_confined_to(runtime_dir, q) }
+{
+    let clean_dir = validate_runtime_dir(runtime_dir)?
+    let clean_profile = sanitize_profile_name(profile)?
+    let sock_path = if clean_dir == "/" {
+        "/brulion-${clean_profile}.sock"
+    } else {
+        "${clean_dir}/brulion-${clean_profile}.sock"
+    }
+    if !brulion_vault.is_confined_to(runtime_dir, sock_path) {
+        fail IpcError.new(.InvalidProfile, "Socket path escapes runtime directory")
+    }
+    sock_path
+}
+
+/// Constant-time token comparison using a byte-by-byte XOR accumulator across the full
+/// `max(a.len(), b.len())` span with zero early exits and zero heap allocations.
+pub fn constant_time_token_eq(a: str, b: str) -> bool {
+    let ab: [u8] = a
+    let bb: [u8] = b
+    let alen = ab.len()
+    let blen = bb.len()
+    let max_len = if alen >= blen { alen } else { blen }
+    let diff: u64 = alen ^ blen
+    for i in 0..max_len {
+        let av: u8 = if i < alen { ab[i] } else { 0u8 }
+        let bv: u8 = if i < blen { bb[i] } else { 0u8 }
+        diff = diff | (av ^ bv).to_u64()
+    }
+    diff == 0u64
+}
+
+// =============================================================================
+// 2. NDJSON & JSON-RPC 2.0 Wire Framing (built on official `jsonrpc`)
+// =============================================================================
+
+/// Unframed live app IPC call parameters.
+@derive(Eq, Show, std.Json)
+pub struct IpcFrame {
+    pub id: i64
+    pub auth_token: str
+    pub method: str
+    pub params_json: str
+}
+
+/// Decoded and validated JSON-RPC 2.0 IPC request extracted from a single NDJSON line.
+@derive(Eq, Show, std.Json)
+pub struct DecodedIpcCall {
+    pub id: i64
+    pub protocol_version: u32
+    pub auth_token: str
+    pub method: str
+    pub params_json: str
+}
+
+/// Converts a `DecodedIpcCall` into its `IpcFrame` value.
+pub fn DecodedIpcCall.to_frame(c: DecodedIpcCall) -> IpcFrame {
+    IpcFrame {
+        id: c.id
+        auth_token: c.auth_token.clone()
+        method: c.method.clone()
+        params_json: c.params_json.clone()
+    }
+}
+
+/// Encodes an `IpcFrame` as a framed NDJSON JSON-RPC 2.0 request line.
+pub fn IpcFrame.encode_ndjson(f: IpcFrame) -> str fails { IpcError } {
+    encode_ndjson_request(f.id, f.auth_token, f.method, f.params_json)?
+}
+
+/// Encodes a live app IPC request as one compact JSON-RPC 2.0 NDJSON line (`...\n`) using
+/// official `jsonrpc` request encoding, strictly enforcing `<= MAX_IPC_FRAME_BYTES`.
+pub fn encode_ndjson_request(
+    id: i64
+    token: str
+    method: str
+    params_json: str
+) -> str fails { IpcError }
+    ensures { r => r.len() <= MAX_IPC_FRAME_BYTES && r.ends_with("\n") }
+{
+    if method.is_empty() {
+        fail IpcError.new(.MalformedJson, "IPC method must not be empty")
+    }
+    if token.len() > MAX_IPC_FRAME_BYTES
+        || method.len() > MAX_IPC_FRAME_BYTES
+        || params_json.len() > MAX_IPC_FRAME_BYTES
+    {
+        fail IpcError.new(.OversizedFrame, "IPC request exceeds 4 MiB frame limit")
+    }
+    let parsed_params = try {
+        std.json.Value.parse(params_json)?
+    } catch {
+        std.json.Bad { .. } => fail IpcError.new(.MalformedJson, "params_json is not valid JSON")
+    }
+    let compact_params = parsed_params.encode()
+    if compact_params.len() > MAX_IPC_FRAME_BYTES {
+        fail IpcError.new(.OversizedFrame, "Encoded params exceed 4 MiB frame limit")
+    }
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_u64("protocol", IPC_PROTOCOL_VERSION.to_u64())
+    w.field_str("auth_token", token)
+    try {
+        w.field_raw("payload", compact_params)?
+    } catch {
+        std.json.Bad { .. } => fail IpcError.new(.MalformedJson, "Failed to embed params JSON")
+    }
+    w.end_object()
+    let envelope_params = w.finish()
+    if envelope_params.len() > MAX_IPC_FRAME_BYTES {
+        fail IpcError.new(.OversizedFrame, "IPC envelope exceeds 4 MiB frame limit")
+    }
+    let req = try {
+        jsonrpc.Request.with_params_raw(jsonrpc.Id.int(id), method.clone(), move envelope_params)?
+    } catch {
+        jsonrpc.Error { message, .. } => fail IpcError.new(.MalformedJson, message)
+    }
+    let body = try {
+        jsonrpc.encode_request(req)?
+    } catch {
+        jsonrpc.Error { message, .. } => fail IpcError.new(.MalformedJson, message)
+    }
+    let line = "${body}\n"
+    if line.len() > MAX_IPC_FRAME_BYTES {
+        fail IpcError.new(.OversizedFrame, "Encoded NDJSON frame exceeds 4 MiB limit")
+    }
+    line
+}
+
+priv fn strip_single_ndjson_line(line: str) -> str fails { IpcError } {
+    let b: [u8] = line
+    if b.len() == 0u64 {
+        fail IpcError.new(.EmptyFrame, "Empty NDJSON IPC frame")
+    }
+    let end = b.len()
+    if end > 0u64 && b[end - 1u64] == 10u8 {
+        end = end - 1u64
+        if end > 0u64 && b[end - 1u64] == 13u8 {
+            end = end - 1u64
+        }
+    }
+    for i in 0..end {
+        if b[i] == 10u8 || b[i] == 13u8 {
+            fail IpcError.new(.MalformedJson, "NDJSON frame must not contain embedded line breaks")
+        }
+    }
+    let start = 0u64
+    while start < end && (b[start] == 32u8 || b[start] == 9u8) {
+        start = start + 1u64
+    }
+    while end > start && (b[end - 1u64] == 32u8 || b[end - 1u64] == 9u8) {
+        end = end - 1u64
+    }
+    if start >= end {
+        fail IpcError.new(.EmptyFrame, "Empty NDJSON IPC frame")
+    }
+    let out = std.bytes.Bytes.with_capacity(end - start)
+    out.push_bytes(b[start..end])
+    let res = out.to_str() ?? ""
+    if res.is_empty() {
+        fail IpcError.new(.MalformedJson, "NDJSON frame is not valid UTF-8")
+    }
+    res
+}
+
+priv fn classify_invalid_jsonrpc(trimmed: str) -> IpcError {
+    let parsed = try std.json.Value.parse(trimmed)
+    match parsed {
+        .Ok(val) => {
+            if val.is_object() {
+                match val.get_view("jsonrpc") {
+                    .Some(ver_val) => {
+                        match ver_val.as_str() {
+                            .Some(v) => {
+                                if v != "2.0" {
+                                    return IpcError.new(
+                                        .InvalidProtocolVersion
+                                        "Unsupported JSON-RPC version: expected 2.0"
+                                    )
+                                }
+                            }
+                            .None => {
+                                return IpcError.new(
+                                    .InvalidProtocolVersion
+                                    "JSON-RPC version field must be string 2.0"
+                                )
+                            }
+                        }
+                    }
+                    .None => {
+                        return IpcError.new(
+                            .InvalidProtocolVersion
+                            "Missing jsonrpc 2.0 protocol version field"
+                        )
+                    }
+                }
+            }
+            IpcError.new(.MalformedJson, "Invalid JSON-RPC 2.0 request frame")
+        }
+        .Err(_) => IpcError.new(.MalformedJson, "Malformed JSON in NDJSON frame")
+    }
+}
+
+priv fn check_optional_protocol_field(obj: std.json.Value) -> u32 fails { IpcError } {
+    match obj.get_view("protocol") {
+        .Some(pv) => {
+            let .Some(num) = pv.as_u64() else {
+                fail IpcError.new(.InvalidProtocolVersion, "IPC protocol version must be integer 1")
+            }
+            if num != IPC_PROTOCOL_VERSION.to_u64() {
+                fail IpcError.new(.InvalidProtocolVersion, "Unsupported IPC protocol version")
+            }
+            IPC_PROTOCOL_VERSION
+        }
+        .None => IPC_PROTOCOL_VERSION
+    }
+}
+
+priv fn extract_optional_token(obj: std.json.Value) -> Option<str> fails { IpcError } {
+    match obj.get_view("auth_token") {
+        .Some(tv) => {
+            let .Some(tok) = tv.as_str() else {
+                fail IpcError.new(.MalformedJson, "auth_token must be a string")
+            }
+            .Some(tok)
+        }
+        .None => .None
+    }
+}
+
+/// Decodes and validates a single NDJSON JSON-RPC 2.0 IPC request line.
+/// Enforces `<= MAX_IPC_FRAME_BYTES` before parsing, validates JSON-RPC 2.0 via `jsonrpc`,
+/// verifies protocol version `IPC_PROTOCOL_VERSION`, and rejects malformed/non-2.0 frames.
+pub fn decode_ndjson_line(line: str) -> DecodedIpcCall fails { IpcError } {
+    if line.len() > MAX_IPC_FRAME_BYTES {
+        fail IpcError.new(.OversizedFrame, "IPC frame exceeds 4 MiB limit")
+    }
+    let trimmed = strip_single_ndjson_line(line)?
+    let opts = jsonrpc.Options.default().with_max_payload_bytes(MAX_IPC_FRAME_BYTES)
+    let incoming = try {
+        jsonrpc.parse_incoming_bytes_with(trimmed, opts)?
+    } catch {
+        jsonrpc.Error { kind, message, .. } => {
+            if kind is .PayloadTooLarge {
+                fail IpcError.new(.OversizedFrame, message)
+            }
+            fail IpcError.new(.MalformedJson, message)
+        }
+    }
+    let item = match incoming {
+        .Single { item } => item
+        .Batch { .. } => fail IpcError.new(.MalformedJson, "Batch requests are not supported on NDJSON IPC")
+    }
+    let req = match item {
+        .Request { request } => request
+        .Notification { .. } => fail IpcError.new(.MalformedJson, "IPC request requires an integer id")
+        .Invalid { .. } => fail classify_invalid_jsonrpc(trimmed)
+    }
+    let .Some(req_id) = req.id.as_i64() else {
+        fail IpcError.new(.MalformedJson, "IPC request id must be an integer")
+    }
+    if req.method.is_empty() {
+        fail IpcError.new(.MalformedJson, "IPC request method must not be empty")
+    }
+    let root_val = try {
+        std.json.Value.parse(trimmed)?
+    } catch {
+        std.json.Bad { .. } => fail IpcError.new(.MalformedJson, "Failed to parse JSON-RPC request object")
+    }
+    let _ = check_optional_protocol_field(root_val)?
+    let top_token = extract_optional_token(root_val)?
+
+    match req.params {
+        .Some(raw_params) => {
+            let pval = try {
+                std.json.Value.parse(raw_params)?
+            } catch {
+                std.json.Bad { .. } => fail IpcError.new(.MalformedJson, "Malformed JSON in request params")
+            }
+            let has_proto = pval.get_view("protocol") is .Some(_)
+            let has_tok = pval.get_view("auth_token") is .Some(_)
+            let has_payload = pval.get_view("payload") is .Some(_)
+            if pval.is_object() && has_proto && has_tok && has_payload {
+                let ver = check_optional_protocol_field(pval)?
+                let .Some(env_tok) = extract_optional_token(pval)? else {
+                    fail IpcError.new(.MalformedJson, "Missing auth_token in IPC envelope")
+                }
+                let .Some(payload_view) = pval.get_view("payload") else {
+                    fail IpcError.new(.MalformedJson, "Missing payload in IPC envelope")
+                }
+                let payload_json = payload_view.encode()
+                DecodedIpcCall {
+                    id: req_id
+                    protocol_version: ver
+                    auth_token: env_tok
+                    method: req.method
+                    params_json: payload_json
+                }
+            } else {
+                let ver = check_optional_protocol_field(pval)?
+                let p_tok = extract_optional_token(pval)?
+                let final_tok = match top_token {
+                    .Some(t) => t
+                    .None => match p_tok {
+                        .Some(t) => t
+                        .None => ""
+                    }
+                }
+                DecodedIpcCall {
+                    id: req_id
+                    protocol_version: ver
+                    auth_token: final_tok
+                    method: req.method
+                    params_json: pval.encode()
+                }
+            }
+        }
+        .None => {
+            let final_tok = match top_token {
+                .Some(t) => t
+                .None => ""
+            }
+            DecodedIpcCall {
+                id: req_id
+                protocol_version: IPC_PROTOCOL_VERSION
+                auth_token: final_tok
+                method: req.method
+                params_json: "{}"
+            }
+        }
+    }
+}
+
+priv fn encode_error_line(id: i64, err_code: i32, err_msg: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(64u64 + err_msg.len())
+    let rpc_err = jsonrpc.RpcError.new(err_code, err_msg.clone())
+    jsonrpc.encode_error_into(jsonrpc.Id.int(id), rpc_err, mut out)
+    out.push_byte(10u8)
+    out.to_str() ?? "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32603,\"message\":\"Internal error\"},\"id\":0}\n"
+}
+
+/// Encodes a JSON-RPC 2.0 NDJSON response line (`...\n`) using official `jsonrpc`.
+/// When `ok` is `true`, encodes a `result` response using `result_json`; when `false`,
+/// encodes an `error` response with `err_code` and `err_msg`.
+pub fn encode_ndjson_response(
+    id: i64
+    ok: bool
+    result_json: str
+    err_code: i32
+    err_msg: str
+) -> str {
+    if !ok {
+        return encode_error_line(id, err_code, err_msg)
+    }
+    let raw_res = if result_json.is_empty() { "null" } else { result_json.clone() }
+    let encoded = try {
+        let resp = jsonrpc.Response.ok_raw(jsonrpc.Id.int(id), move raw_res)?
+        jsonrpc.encode_response(resp)?
+    }
+    match encoded {
+        .Ok(body) => "${body}\n"
+        .Err(_) => encode_error_line(id, jsonrpc.ERR_INTERNAL_ERROR, "Invalid result JSON payload")
+    }
+}
+
+/// Decodes a single NDJSON JSON-RPC 2.0 response line using official `jsonrpc`.
+pub fn decode_ndjson_response(line: str) -> jsonrpc.Response fails { IpcError } {
+    if line.len() > MAX_IPC_FRAME_BYTES {
+        fail IpcError.new(.OversizedFrame, "IPC response exceeds 4 MiB limit")
+    }
+    let trimmed = strip_single_ndjson_line(line)?
+    try {
+        jsonrpc.parse_response(trimmed)?
+    } catch {
+        jsonrpc.Error { kind, message, .. } => {
+            if kind is .PayloadTooLarge {
+                fail IpcError.new(.OversizedFrame, message)
+            }
+            fail IpcError.new(.MalformedJson, message)
+        }
+    }
+}
+
+// =============================================================================
+// 3. Live App State Snapshot & Transactional LIFO `app revert` Stack
+// =============================================================================
+
+/// Complete live UI state snapshot exposed by `app.state` and checkpointed on `revert_stack`.
+@derive(Eq, Show, std.Json)
+pub struct AppStateSnapshot {
+    pub active_page: str
+    pub theme: str
+    pub language: str
+    pub density: str
+    pub viewport_width: u64
+    pub viewport_height: u64
+    pub open_tabs: Vec<str>
+    pub active_overlay: str
+    pub settings_overrides: Map<str, str>
+    pub property_overrides: Map<str, str>
+    pub revert_depth: u64
+}
+
+/// Returns the default initial desktop app snapshot (Nocny 2, English, comfortable, 1280x800).
+pub fn AppStateSnapshot.default_initial() -> AppStateSnapshot {
+    AppStateSnapshot {
+        active_page: ""
+        theme: "Nocny 2"
+        language: "en"
+        density: "comfortable"
+        viewport_width: 1280u64
+        viewport_height: 800u64
+        open_tabs: []
+        active_overlay: ""
+        settings_overrides: Map.new()
+        property_overrides: Map.new()
+        revert_depth: 0u64
+    }
+}
+
+/// Stateful live app remote-control session with constant-time auth gate and exact LIFO revert stack.
+@derive(Eq, Show)
+pub struct IpcAppSession {
+    pub expected_token: str
+    pub state: AppStateSnapshot
+    pub revert_stack: Vec<AppStateSnapshot>
+    pub last_error: str
+}
+
+/// Creates a new live IPC app session with the default Nocny 2 snapshot and empty revert stack.
+/// Note: an empty `expected_token` fails closed and rejects every incoming frame as Unauthorized.
+pub fn IpcAppSession.new(expected_token: str) -> IpcAppSession {
+    IpcAppSession {
+        expected_token: expected_token.clone()
+        state: AppStateSnapshot.default_initial()
+        revert_stack: []
+        last_error: ""
+    }
+}
+
+/// Creates a new live IPC app session seeded with an explicit initial `AppStateSnapshot`.
+pub fn IpcAppSession.with_state(expected_token: str, state: AppStateSnapshot) -> IpcAppSession {
+    let init = state.clone()
+    init.revert_depth = 0u64
+    IpcAppSession {
+        expected_token: expected_token.clone()
+        state: init
+        revert_stack: []
+        last_error: ""
+    }
+}
+
+/// Returns the current number of checkpointed snapshots on the LIFO revert stack.
+pub fn IpcAppSession.revert_depth(s: IpcAppSession) -> u64 {
+    s.revert_stack.len()
+}
+
+priv fn has_control_or_nul(text: str) -> bool {
+    let b: [u8] = text
+    for i in 0..b.len() {
+        let ch = b[i]
+        if ch == 0u8 || ch < 32u8 || ch == 127u8 {
+            return true
+        }
+    }
+    false
+}
+
+priv fn parse_params_object(params_json: str) -> std.json.Value fails { IpcError } {
+    let val = try {
+        std.json.Value.parse(params_json)?
+    } catch {
+        std.json.Bad { .. } => fail IpcError.new(.InvalidParams, "Method params must be valid JSON")
+    }
+    if !val.is_object() {
+        fail IpcError.new(.InvalidParams, "Method params must be a JSON object")
+    }
+    val
+}
+
+priv fn require_string_param(obj: std.json.Value, key: str, max_len: u64, allow_empty: bool) -> str fails { IpcError } {
+    let .Some(v) = obj.get_view(key) else {
+        fail IpcError.new(.InvalidParams, "Missing required parameter: ${key}")
+    }
+    let .Some(text) = v.as_str() else {
+        fail IpcError.new(.InvalidParams, "Parameter ${key} must be a string")
+    }
+    if !allow_empty && text.is_empty() {
+        fail IpcError.new(.InvalidParams, "Parameter ${key} must not be empty")
+    }
+    if text.len() > max_len {
+        fail IpcError.new(.InvalidParams, "Parameter ${key} exceeds maximum length")
+    }
+    if has_control_or_nul(text) {
+        fail IpcError.new(.InvalidParams, "Parameter ${key} contains forbidden control character")
+    }
+    text
+}
+
+priv fn require_value_as_str(obj: std.json.Value, key: str) -> str fails { IpcError } {
+    let .Some(v) = obj.get_view(key) else {
+        fail IpcError.new(.InvalidParams, "Missing required parameter: ${key}")
+    }
+    match v.as_str() {
+        .Some(text) => {
+            if text.len() > 4096u64 {
+                fail IpcError.new(.InvalidParams, "Parameter ${key} exceeds maximum length")
+            }
+            text
+        }
+        .None => {
+            if v.is_bool() || v.is_number() || v.is_null() {
+                v.encode()
+            } else {
+                fail IpcError.new(.InvalidParams, "Parameter ${key} must be a scalar JSON value")
+            }
+        }
+    }
+}
+
+priv fn push_snapshot_before_mutation(mut s: IpcAppSession) {
+    let snap = s.state.clone()
+    snap.revert_depth = s.revert_stack.len()
+    s.revert_stack.push(move snap)
+}
+
+priv fn dispatch_authenticated(mut s: IpcAppSession, call: DecodedIpcCall) -> str fails { IpcError } {
+    let params = parse_params_object(call.params_json)?
+    match call.method {
+        "app.state" => {
+            std.json.encode(s.state)
+        }
+        "app.open" => {
+            let page = match params.get_view("page") {
+                .Some(_) => require_string_param(params, "page", 512u64, false)?
+                .None => require_string_param(params, "ref", 512u64, false)?
+            }
+            push_snapshot_before_mutation(mut s)
+            s.state.active_page = page.clone()
+            for tab in s.state.open_tabs {
+                if tab == page {
+                    break
+                }
+            } else {
+                s.state.open_tabs.push(page)
+            }
+            s.state.revert_depth = s.revert_stack.len()
+            std.json.encode(s.state)
+        }
+        "app.setTheme" => {
+            let theme = require_string_param(params, "theme", 64u64, false)?
+            if theme != "Nocny 2" && theme != "Papier 2" {
+                fail IpcError.new(.InvalidParams, "Theme must be Nocny 2 or Papier 2")
+            }
+            push_snapshot_before_mutation(mut s)
+            s.state.theme = theme
+            s.state.revert_depth = s.revert_stack.len()
+            std.json.encode(s.state)
+        }
+        "app.setLanguage" => {
+            let lang = require_string_param(params, "language", 16u64, false)?
+            if lang != "en" && lang != "pl" && lang != "de" {
+                fail IpcError.new(.InvalidParams, "Language must be en, pl, or de")
+            }
+            push_snapshot_before_mutation(mut s)
+            s.state.language = lang
+            s.state.revert_depth = s.revert_stack.len()
+            std.json.encode(s.state)
+        }
+        "app.setDensity" => {
+            let density = require_string_param(params, "density", 32u64, false)?
+            if density != "compact" && density != "comfortable" {
+                fail IpcError.new(.InvalidParams, "Density must be compact or comfortable")
+            }
+            push_snapshot_before_mutation(mut s)
+            s.state.density = density
+            s.state.revert_depth = s.revert_stack.len()
+            std.json.encode(s.state)
+        }
+        "app.setOverlay" => {
+            let overlay = require_string_param(params, "overlay", 128u64, true)?
+            push_snapshot_before_mutation(mut s)
+            s.state.active_overlay = overlay
+            s.state.revert_depth = s.revert_stack.len()
+            std.json.encode(s.state)
+        }
+        "app.setSetting" => {
+            let key = require_string_param(params, "key", 128u64, false)?
+            let val = require_value_as_str(params, "value")?
+            push_snapshot_before_mutation(mut s)
+            s.state.settings_overrides.insert(move key, move val)
+            s.state.revert_depth = s.revert_stack.len()
+            std.json.encode(s.state)
+        }
+        "app.setProperty" => {
+            let prop_key = match params.get_view("key") {
+                .Some(_) => require_string_param(params, "key", 128u64, false)?
+                .None => {
+                    let name = require_string_param(params, "name", 128u64, false)?
+                    match params.get_view("handle") {
+                        .Some(_) => {
+                            let handle = require_string_param(params, "handle", 128u64, false)?
+                            "${handle}.${name}"
+                        }
+                        .None => name
+                    }
+                }
+            }
+            let val = require_value_as_str(params, "value")?
+            push_snapshot_before_mutation(mut s)
+            s.state.property_overrides.insert(move prop_key, move val)
+            s.state.revert_depth = s.revert_stack.len()
+            std.json.encode(s.state)
+        }
+        "app.resize" => {
+            let .Some(wv) = params.get_view("width") else {
+                fail IpcError.new(.InvalidParams, "Missing required parameter: width")
+            }
+            let .Some(hv) = params.get_view("height") else {
+                fail IpcError.new(.InvalidParams, "Missing required parameter: height")
+            }
+            let .Some(width) = wv.as_u64() else {
+                fail IpcError.new(.InvalidParams, "width must be a positive integer")
+            }
+            let .Some(height) = hv.as_u64() else {
+                fail IpcError.new(.InvalidParams, "height must be a positive integer")
+            }
+            if width < 200u64 || width > 16384u64 || height < 200u64 || height > 16384u64 {
+                fail IpcError.new(.InvalidParams, "Viewport dimensions must be within 200..=16384")
+            }
+            push_snapshot_before_mutation(mut s)
+            s.state.viewport_width = width
+            s.state.viewport_height = height
+            s.state.revert_depth = s.revert_stack.len()
+            std.json.encode(s.state)
+        }
+        "app.revert" => {
+            let prev = try {
+                s.revert_stack.pop()?
+            } catch {
+                std.NotFound { .. } => fail IpcError.new(.EmptyRevertStack, "Revert stack is empty")
+            }
+            s.state = prev
+            s.state.revert_depth = s.revert_stack.len()
+            std.json.encode(s.state)
+        }
+        "app.revertAll" => {
+            if !s.revert_stack.is_empty() {
+                let base = s.revert_stack[0u64].clone()
+                s.revert_stack.clear()
+                s.state = base
+                s.state.revert_depth = 0u64
+            }
+            std.json.encode(s.state)
+        }
+        _ => {
+            fail IpcError.new(.UnknownMethod, "Unknown IPC method: ${call.method}")
+        }
+    }
+}
+
+/// Processes a single raw NDJSON JSON-RPC 2.0 request frame against `s`.
+/// Always enforces constant-time authentication BEFORE any read or write:
+/// unauthenticated frames return `-32001 Unauthorized` and never modify `state` or `revert_stack`.
+pub fn IpcAppSession.handle_frame(mut s: IpcAppSession, raw_line: str) -> str {
+    let decoded = try decode_ndjson_line(raw_line)
+    let call = match decoded {
+        .Ok(c) => c
+        .Err(err) => {
+            s.last_error = err.message.clone()
+            return encode_ndjson_response(0i64, false, "", err.code, err.message)
+        }
+    }
+    let authed = !s.expected_token.is_empty()
+        && constant_time_token_eq(s.expected_token, call.auth_token)
+    if !authed {
+        s.last_error = "Unauthorized"
+        return encode_ndjson_response(call.id, false, "", IPC_ERR_UNAUTHORIZED, "Unauthorized")
+    }
+    let call_id = call.id
+    let result = try dispatch_authenticated(mut s, call)
+    match result {
+        .Ok(result_json) => {
+            s.last_error = ""
+            encode_ndjson_response(call_id, true, result_json, 0i32, "")
+        }
+        .Err(err) => {
+            s.last_error = err.message.clone()
+            encode_ndjson_response(call_id, false, "", err.code, err.message)
+        }
+    }
+}

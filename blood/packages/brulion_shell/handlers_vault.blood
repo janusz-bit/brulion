@@ -1,0 +1,1752 @@
+namespace brulion_shell
+
+// =============================================================================
+// DTOs for Bootstrap, Vault, Tree, Folder, Journal, Periodic, and Page RPCs
+// =============================================================================
+
+@derive(Eq, Show, std.Json)
+pub struct BootstrapDto {
+    pub version: str
+    pub engine: str
+    pub open: bool
+    pub vault_root: str
+    pub theme: str
+    pub accent: str
+    pub dark_mode: bool
+    pub language: str
+    pub page_count: u64
+    pub canonical_method_count: u64
+    pub recent_vaults: Vec<str>
+}
+
+@derive(Eq, Show, std.Json)
+pub struct VaultStatusDto {
+    pub open: bool
+    pub vault_root: str
+    pub page_count: u64
+    pub recent_vaults: Vec<str>
+}
+
+@derive(Eq, Show, std.Json)
+pub struct VaultCloseDto {
+    pub closed: bool
+    pub vault_root: str
+}
+
+@derive(Eq, Show, std.Json)
+pub struct VaultDeleteDto {
+    pub deleted: bool
+    pub path: str
+}
+
+@derive(Eq, Show, std.Json)
+pub struct FolderCreateDto {
+    pub created: bool
+    pub path: str
+}
+
+@derive(Eq, Show, std.Json)
+pub struct TreeListDto {
+    pub folders: Vec<str>
+    pub pages: Vec<str>
+}
+
+@derive(Eq, Show, std.Json)
+pub struct PageDetailDto {
+    pub id: str
+    pub path: str
+    pub title: str
+    pub content: str
+    pub favorite: bool
+    pub tags: Vec<str>
+    pub aliases: Vec<str>
+    pub properties: Vec<brulion_markdown.Property>
+    pub link_count: u64
+    pub task_count: u64
+}
+
+@derive(Eq, Show, std.Json)
+pub struct PageAppendDto {
+    pub path: str
+    pub token: str
+    pub content: str
+}
+
+@derive(Eq, Show, std.Json)
+pub struct PageUnappendDto {
+    pub restored: bool
+    pub path: str
+    pub content: str
+}
+
+@derive(Eq, Show, std.Json)
+pub struct PageFollowLinkDto {
+    pub exists: bool
+    pub created: bool
+    pub path: str
+}
+
+@derive(Eq, Show, std.Json)
+pub struct PageDeleteDto {
+    pub deleted: bool
+    pub path: str
+}
+
+@derive(Eq, Show, std.Json)
+pub struct PageRenamedPayload {
+    pub old_path: str
+    pub new_path: str
+}
+
+@derive(Eq, Show, std.Json)
+pub struct PageBacklinksDto {
+    pub path: str
+    pub backlinks: Vec<str>
+    pub forward_links: Vec<str>
+}
+
+@derive(Eq, Show, std.Json)
+pub struct PageOutlineDto {
+    pub path: str
+    pub headings: Vec<brulion_markdown.HeadingItem>
+}
+
+@derive(Eq, Show, std.Json)
+pub struct PageRichBlocksDto {
+    pub path: str
+    pub blocks: Vec<brulion_markdown.Block>
+    pub tables: Vec<brulion_markdown.TableBlock>
+    pub callouts: Vec<brulion_markdown.CalloutBlock>
+    pub code_fences: Vec<brulion_markdown.CodeFence>
+    pub math_spans: Vec<brulion_markdown.MathSpan>
+    pub highlights: Vec<brulion_markdown.HighlightSpan>
+}
+
+@derive(Eq, Show, std.Json)
+pub struct PageFavoriteDto {
+    pub path: str
+    pub favorite: bool
+}
+
+@derive(Eq, Show, std.Json)
+pub struct PagePropertiesDto {
+    pub path: str
+    pub frontmatter: Vec<brulion_markdown.Property>
+    pub properties: Vec<brulion_markdown.Property>
+}
+
+@derive(Eq, Show, std.Json)
+pub struct PageMergeDto {
+    pub target_path: str
+    pub removed_source: str
+    pub content: str
+}
+
+@derive(Eq, Show, std.Json)
+pub struct PageExtractDto {
+    pub source_path: str
+    pub extracted_path: str
+    pub extracted_lines: u64
+}
+
+@derive(Eq, Show, std.Json)
+pub struct PageRandomDto {
+    pub path: str
+    pub title: str
+}
+
+@derive(Eq, Show, std.Json)
+pub struct PageLinkMentionDto {
+    pub path: str
+    pub replacements: u64
+    pub content: str
+}
+
+@derive(Eq, Show, std.Json)
+pub struct PageMetaItemDto {
+    pub path: str
+    pub title: str
+    pub folder: str
+    pub favorite: bool
+    pub tags: Vec<str>
+    pub word_count: u64
+    pub task_count: u64
+    pub link_count: u64
+}
+
+@derive(Eq, Show, std.Json)
+pub struct PagesBulkActionDto {
+    pub action: str
+    pub affected: u64
+    pub paths: Vec<str>
+}
+
+@derive(Eq, Show, std.Json)
+pub struct JournalDaySummaryDto {
+    pub date: str
+    pub path: str
+    pub task_count: u64
+    pub word_count: u64
+}
+
+@derive(Eq, Show, std.Json)
+pub struct JournalDayContextDto {
+    pub date: str
+    pub path: str
+    pub exists: bool
+    pub tasks: Vec<brulion_index.IndexedTask>
+    pub backlinks: Vec<str>
+}
+
+@derive(Eq, Show, std.Json)
+pub struct JournalCaptureDto {
+    pub journal_path: str
+    pub line: str
+    pub title: str
+}
+
+@derive(Eq, Show, std.Json)
+pub struct PeriodicNoteDto {
+    pub period: str
+    pub key: str
+    pub path: str
+    pub exists: bool
+    pub created: bool
+    pub content: str
+}
+
+// =============================================================================
+// Internal Vault & Index Helpers
+// =============================================================================
+
+priv fn require_open_vault(s: AppShell, method: str) -> Result<str, ShellReply> {
+    match s.vault_root {
+        .Some(root) => .Ok(root.clone())
+        .None => .Err(err_reply(method, .NativeBlood, "vault_not_open", "No vault is currently open"))
+    }
+}
+
+priv fn add_recent_vault(mut s: AppShell, clean_root: str) {
+    let next: Vec<str> = [clean_root.clone()]
+    for existing in s.recent_vaults {
+        if existing != clean_root {
+            next.push(existing.clone())
+        }
+    }
+    s.recent_vaults = next
+}
+
+priv fn load_index_from_fs(root: str) -> brulion_index.VaultIndex needs { std.sys.Fs } fails { brulion_vault.JailError, std.sys.IoError, std.Malformed } {
+    let files = brulion_vault.list_markdown_files(root)?
+    let idx = brulion_index.VaultIndex.new()
+    for rel in files {
+        let content = brulion_vault.read_note(root, rel)?
+        let _ = idx.upsert(rel, content) catch {
+            brulion_index.IndexError.InvalidPath => continue
+            brulion_index.IndexError.AlreadyExists => continue
+            brulion_index.IndexError.NotFound => continue
+        }
+    }
+    idx
+}
+
+priv fn find_canonical_page_path(idx: brulion_index.VaultIndex, raw_rel: str) -> Option<str> {
+    let norm = match (try brulion_vault.note_rel_path(raw_rel)) {
+        .Ok(p) => p
+        .Err(_) => return .None
+    }
+    let key = brulion_vault.fold_case(norm)
+    match idx.pages.get_view(key) {
+        .Some(p) => .Some(p.path.clone())
+        .None => .None
+    }
+}
+
+priv fn build_page_detail(s: AppShell, norm_path: str) -> Option<PageDetailDto> {
+    let key = brulion_vault.fold_case(norm_path)
+    match s.index.pages.get_view(key) {
+        .Some(p) => {
+            let props: Vec<brulion_markdown.Property> = []
+            for fp in p.parsed.frontmatter {
+                props.push(fp.clone())
+            }
+            for ip in p.parsed.properties {
+                props.push(ip.clone())
+            }
+            .Some(PageDetailDto {
+                id: p.path.clone()
+                path: p.path.clone()
+                title: p.title.clone()
+                content: p.content.clone()
+                favorite: s.favorites.contains(p.path)
+                tags: p.parsed.tags.clone()
+                aliases: p.parsed.aliases.clone()
+                properties: props
+                link_count: p.parsed.links.len()
+                task_count: p.parsed.tasks.len()
+            })
+        }
+        .None => .None
+    }
+}
+
+/// Persists a page update to disk and index atomically (failing closed if FS write fails).
+priv fn write_page_to_disk_and_index(
+    mut s: AppShell
+    root: str
+    rel_path: str
+    content: str
+) -> Result<str, ShellReply> needs { std.sys.Fs } {
+    let saved_rel = brulion_vault.write_note(root, rel_path, content) catch {
+        std.sys.IoError { .. } => return .Err(err_reply("page.write", .NativeBlood, "io_error", "Failed to write note to disk"))
+        brulion_vault.JailError.Empty | brulion_vault.JailError.NullByte | brulion_vault.JailError.AbsolutePath | brulion_vault.JailError.Traversal | brulion_vault.JailError.HiddenSegment | brulion_vault.JailError.IgnoredFolder | brulion_vault.JailError.ReservedName | brulion_vault.JailError.TooLong => return .Err(err_reply("page.write", .NativeBlood, "jail_error", "Note path rejected by vault jail"))
+    }
+    let _ = s.index.upsert(saved_rel, content) catch {
+        brulion_index.IndexError.InvalidPath => return .Err(err_reply("page.write", .NativeBlood, "invalid_path", "Invalid page path"))
+        brulion_index.IndexError.AlreadyExists => return .Err(err_reply("page.write", .NativeBlood, "already_exists", "Page already exists"))
+        brulion_index.IndexError.NotFound => return .Err(err_reply("page.write", .NativeBlood, "not_found", "Page not found"))
+    }
+    .Ok(saved_rel)
+}
+
+priv fn resolve_target_page_param(params_json: str) -> Option<str> {
+    if param_str(params_json, "pageId", "page_id") is .Some(v) {
+        if !v.trim().is_empty() {
+            return .Some(v)
+        }
+    }
+    if param_str(params_json, "path", "id") is .Some(v) {
+        if !v.trim().is_empty() {
+            return .Some(v)
+        }
+    }
+    .None
+}
+
+priv fn sorted_page_paths(idx: brulion_index.VaultIndex) -> Vec<str> {
+    let paths: Vec<str> = []
+    for k in idx.pages.keys_view() {
+        if idx.pages.get_view(k) is .Some(p) {
+            paths.push(p.path.clone())
+        }
+    }
+    paths.sort()
+    paths
+}
+
+priv fn replace_path_in_vec(mut xs: Vec<str>, old_p: str, new_p: str) {
+    for i in 0..xs.len() {
+        if xs[i] == old_p {
+            xs[i] = new_p.clone()
+        }
+    }
+}
+
+priv fn remove_path_from_vec(xs: Vec<str>, target: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for x in xs {
+        if x != target {
+            out.push(x.clone())
+        }
+    }
+    out
+}
+
+priv fn rename_page_impl(
+    mut s: AppShell
+    method: str
+    old_raw: str
+    new_raw: str
+) -> ShellReply needs { std.sys.Fs } {
+    let root = match require_open_vault(s, method) {
+        .Ok(r) => r
+        .Err(rep) => return rep
+    }
+    let old_norm = match (try brulion_vault.note_rel_path(old_raw)) {
+        .Ok(p) => p
+        .Err(e) => return err_reply(method, .NativeBlood, "jail_error", jail_error_text(e))
+    }
+    let new_norm = match (try brulion_vault.note_rel_path(new_raw)) {
+        .Ok(p) => p
+        .Err(e) => return err_reply(method, .NativeBlood, "jail_error", jail_error_text(e))
+    }
+    let old_actual = match find_canonical_page_path(s.index, old_norm) {
+        .Some(p) => p
+        .None => return err_reply(method, .NativeBlood, "not_found", "Source page '$old_norm' not found")
+    }
+    let old_key = brulion_vault.fold_case(old_actual)
+    let new_key = brulion_vault.fold_case(new_norm)
+    if old_key != new_key && s.index.pages.contains(new_key) {
+        return err_reply(method, .NativeBlood, "already_exists", "Target page '$new_norm' already exists")
+    }
+
+    // Snapshot existing contents so we know which incoming-link notes must also be persisted.
+    let before_contents = Map.new<str, str>()
+    for k in s.index.pages.keys_view() {
+        if s.index.pages.get_view(k) is .Some(p) {
+            before_contents.insert(p.path.clone(), p.content.clone())
+        }
+    }
+
+    let _ = s.index.rename_and_rewrite(old_actual, new_norm) catch {
+        e => return index_error_reply(method, e)
+    }
+
+    let new_content = s.index.read(new_norm) catch {
+        e => return index_error_reply(method, e)
+    }
+
+    let _ = brulion_vault.write_note(root, new_norm, new_content) catch {
+        std.sys.IoError { .. } => return err_reply(method, .NativeBlood, "io_error", "Failed to write renamed note")
+        brulion_vault.JailError.Empty | brulion_vault.JailError.NullByte | brulion_vault.JailError.AbsolutePath | brulion_vault.JailError.Traversal | brulion_vault.JailError.HiddenSegment | brulion_vault.JailError.IgnoredFolder | brulion_vault.JailError.ReservedName | brulion_vault.JailError.TooLong => return err_reply(method, .NativeBlood, "jail_error", "Renamed path rejected by jail")
+    }
+
+    if old_actual != new_norm {
+        let old_full = match (try brulion_vault.resolve_in_vault(root, old_actual)) {
+            .Ok(f) => f
+            .Err(e) => return err_reply(method, .NativeBlood, "jail_error", jail_error_text(e))
+        }
+        let _ = std.sys.Fs.remove(old_full) catch {
+            std.sys.IoError { .. } => return err_reply(method, .NativeBlood, "io_error", "Failed to remove previous note file")
+        }
+    }
+
+    // Persist any other notes whose wikilinks were rewritten.
+    for k in s.index.pages.keys_view() {
+        if s.index.pages.get_view(k) is .Some(p) {
+            if p.path == new_norm {
+                continue
+            }
+            let changed = match before_contents.get_view(p.path) {
+                .Some(prev) => prev != p.content
+                .None => true
+            }
+            if changed {
+                let _ = brulion_vault.write_note(root, p.path, p.content) catch {
+                    std.sys.IoError { .. } => return err_reply(method, .NativeBlood, "io_error", "Failed to persist rewritten wikilinks")
+                    brulion_vault.JailError.Empty | brulion_vault.JailError.NullByte | brulion_vault.JailError.AbsolutePath | brulion_vault.JailError.Traversal | brulion_vault.JailError.HiddenSegment | brulion_vault.JailError.IgnoredFolder | brulion_vault.JailError.ReservedName | brulion_vault.JailError.TooLong => return err_reply(method, .NativeBlood, "jail_error", "Rewritten note path rejected by jail")
+                }
+            }
+        }
+    }
+
+    // Keep session references synchronized with renamed path.
+    replace_path_in_vec(mut s.tabs, old_actual, new_norm)
+    if s.active_tab == old_actual {
+        s.active_tab = new_norm.clone()
+    }
+    replace_path_in_vec(mut s.bookmarks, old_actual, new_norm)
+    if s.favorites.remove(old_actual) {
+        let _ = s.favorites.insert(new_norm.clone())
+    }
+    if s.pinned_tabs.remove(old_actual) {
+        let _ = s.pinned_tabs.insert(new_norm.clone())
+    }
+
+    let ev_payload = std.json.encode(PageRenamedPayload {
+        old_path: old_actual.clone()
+        new_path: new_norm.clone()
+    })
+    let _ = s.events.push(.PageRenamed, ev_payload)
+
+    match build_page_detail(s, new_norm) {
+        .Some(detail) => ok_reply(method, std.json.encode(detail))
+        .None => err_reply(method, .NativeBlood, "internal_error", "Renamed page missing from index")
+    }
+}
+
+priv fn periodic_rel_and_key(period: str, date: brulion_dates.Date, cfg: brulion_vault.VaultConfig) -> Option<(str, str)> {
+    let p_lo = brulion_vault.fold_case(period.trim())
+    if p_lo.is_empty() || p_lo == "daily" || p_lo == "day" {
+        let key = brulion_dates.format_date(date)
+        return .Some((key.clone(), "${cfg.journals_folder}/${key}.md"))
+    }
+    if p_lo == "weekly" || p_lo == "week" {
+        let w = brulion_dates.iso_week(date)
+        let key = brulion_dates.format_iso_week(w)
+        return .Some((key.clone(), "periodic/weekly/${key}.md"))
+    }
+    if p_lo == "monthly" || p_lo == "month" {
+        let ds = brulion_dates.format_date(date)
+        let key = ds[0..7].clone()
+        return .Some((key.clone(), "periodic/monthly/${key}.md"))
+    }
+    if p_lo == "yearly" || p_lo == "year" {
+        let ds = brulion_dates.format_date(date)
+        let key = ds[0..4].clone()
+        return .Some((key.clone(), "periodic/yearly/${key}.md"))
+    }
+    .None
+}
+
+// =============================================================================
+// Dispatcher for Bootstrap, Vault, Tree, Folder, Journal, Periodic, Page/Pages
+// =============================================================================
+
+priv fn dispatch_vault_methods(
+    mut s: AppShell
+    method: str
+    params_json: str
+) -> Option<ShellReply> needs { std.sys.Fs } {
+    if method == "app.bootstrap" {
+        let root_str = match s.vault_root {
+            .Some(r) => r.clone()
+            .None => ""
+        }
+        let dto = BootstrapDto {
+            version: "0.55.0-blood-wave3"
+            engine: "blood-0.0.23"
+            open: s.vault_root.is_some()
+            vault_root: root_str
+            theme: s.theme.clone()
+            accent: s.accent.clone()
+            dark_mode: s.dark_mode
+            language: s.language.clone()
+            page_count: s.index.page_count()
+            canonical_method_count: CANONICAL_RPC_METHOD_COUNT
+            recent_vaults: s.recent_vaults.clone()
+        }
+        return .Some(ok_reply(method, std.json.encode(dto)))
+    }
+
+    if method == "vault.create" {
+        let raw_path = match param_str(params_json, "path", "root") {
+            .Some(p) => p
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing required 'path'"))
+        }
+        let clean = clean_root_path(raw_path)
+        let _ = brulion_vault.init_vault(clean) catch {
+            std.sys.IoError { .. } => return .Some(err_reply(method, .NativeBlood, "io_error", "Failed to initialize vault directory"))
+            brulion_vault.JailError.Empty | brulion_vault.JailError.NullByte | brulion_vault.JailError.AbsolutePath | brulion_vault.JailError.Traversal | brulion_vault.JailError.HiddenSegment | brulion_vault.JailError.IgnoredFolder | brulion_vault.JailError.ReservedName | brulion_vault.JailError.TooLong => return .Some(err_reply(method, .NativeBlood, "jail_error", "Invalid vault root path"))
+        }
+        let idx = load_index_from_fs(clean) catch {
+            std.sys.IoError { .. } => return .Some(err_reply(method, .NativeBlood, "io_error", "Failed to scan created vault"))
+            std.Malformed { .. } => return .Some(err_reply(method, .NativeBlood, "utf8_error", "Vault contains invalid UTF-8"))
+            brulion_vault.JailError.Empty | brulion_vault.JailError.NullByte | brulion_vault.JailError.AbsolutePath | brulion_vault.JailError.Traversal | brulion_vault.JailError.HiddenSegment | brulion_vault.JailError.IgnoredFolder | brulion_vault.JailError.ReservedName | brulion_vault.JailError.TooLong => return .Some(err_reply(method, .NativeBlood, "jail_error", "Vault root rejected by jail"))
+        }
+        s.vault_root = .Some(clean.clone())
+        s.index = idx
+        s.append_undos = Map.new<str, PageAppendUndoRecord>()
+        s.replace_undos = Map.new<str, ReplaceUndoRecord>()
+        s.reminders_state = Map.new<str, brulion_dates.ReminderEntry>()
+        add_recent_vault(mut s, clean)
+        let _ = s.events.push(.VaultOpened, std.json.encode(clean))
+        let status = VaultStatusDto {
+            open: true
+            vault_root: clean
+            page_count: s.index.page_count()
+            recent_vaults: s.recent_vaults.clone()
+        }
+        return .Some(ok_reply(method, std.json.encode(status)))
+    }
+
+    if method == "vault.open" {
+        let raw_path = match param_str(params_json, "path", "root") {
+            .Some(p) => p
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing required 'path'"))
+        }
+        let clean = clean_root_path(raw_path)
+        if clean.is_empty() {
+            return .Some(err_reply(method, .NativeBlood, "invalid_params", "Vault path cannot be empty"))
+        }
+        let exists = std.sys.Fs.exists(clean) catch {
+            std.sys.IoError { .. } => return .Some(err_reply(method, .NativeBlood, "io_error", "Failed to inspect vault path"))
+        }
+        if !exists {
+            return .Some(err_reply(method, .NativeBlood, "vault_not_found", "Vault path '$clean' does not exist"))
+        }
+        let idx = load_index_from_fs(clean) catch {
+            std.sys.IoError { .. } => return .Some(err_reply(method, .NativeBlood, "io_error", "Failed to read vault files"))
+            std.Malformed { .. } => return .Some(err_reply(method, .NativeBlood, "utf8_error", "Note contains invalid UTF-8"))
+            brulion_vault.JailError.Empty | brulion_vault.JailError.NullByte | brulion_vault.JailError.AbsolutePath | brulion_vault.JailError.Traversal | brulion_vault.JailError.HiddenSegment | brulion_vault.JailError.IgnoredFolder | brulion_vault.JailError.ReservedName | brulion_vault.JailError.TooLong => return .Some(err_reply(method, .NativeBlood, "jail_error", "Vault root rejected by jail"))
+        }
+        s.vault_root = .Some(clean.clone())
+        s.index = idx
+        s.append_undos = Map.new<str, PageAppendUndoRecord>()
+        s.replace_undos = Map.new<str, ReplaceUndoRecord>()
+        s.reminders_state = Map.new<str, brulion_dates.ReminderEntry>()
+        add_recent_vault(mut s, clean)
+        let _ = s.events.push(.VaultOpened, std.json.encode(clean))
+        let status = VaultStatusDto {
+            open: true
+            vault_root: clean
+            page_count: s.index.page_count()
+            recent_vaults: s.recent_vaults.clone()
+        }
+        return .Some(ok_reply(method, std.json.encode(status)))
+    }
+
+    if method == "vault.close" {
+        let root = match require_open_vault(s, method) {
+            .Ok(r) => r
+            .Err(rep) => return .Some(rep)
+        }
+        s.vault_root = .None
+        s.index = brulion_index.VaultIndex.new()
+        s.append_undos = Map.new<str, PageAppendUndoRecord>()
+        s.replace_undos = Map.new<str, ReplaceUndoRecord>()
+        s.reminders_state = Map.new<str, brulion_dates.ReminderEntry>()
+        let _ = s.events.push(.VaultClosed, std.json.encode(root))
+        return .Some(ok_reply(method, std.json.encode(VaultCloseDto { closed: true, vault_root: root })))
+    }
+
+    if method == "vault.delete" {
+        let raw_path = match param_str(params_json, "path", "root") {
+            .Some(p) => p
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing required 'path'"))
+        }
+        let clean = clean_root_path(raw_path)
+        if clean.is_empty() || clean == "/" {
+            return .Some(err_reply(method, .NativeBlood, "invalid_params", "Refusing unsafe vault delete path"))
+        }
+        let exists = std.sys.Fs.exists(clean) catch {
+            std.sys.IoError { .. } => return .Some(err_reply(method, .NativeBlood, "io_error", "Failed to check vault path"))
+        }
+        if !exists {
+            return .Some(err_reply(method, .NativeBlood, "vault_not_found", "Vault '$clean' does not exist"))
+        }
+        std.sys.Fs.remove_tree(clean) catch {
+            std.sys.IoError { .. } => return .Some(err_reply(method, .NativeBlood, "io_error", "Failed to remove vault directory"))
+        }
+        s.recent_vaults = remove_path_from_vec(s.recent_vaults, clean)
+        if s.vault_root is .Some(active) && active == clean {
+            s.vault_root = .None
+            s.index = brulion_index.VaultIndex.new()
+            let _ = s.events.push(.VaultClosed, std.json.encode(clean))
+        }
+        return .Some(ok_reply(method, std.json.encode(VaultDeleteDto { deleted: true, path: clean })))
+    }
+
+    if method == "vault.openDocs" {
+        let docs_path = clean_root_path(param_str_or(params_json, ["path", "root"], "/brulion-docs"))
+        let lang = param_str_or(params_json, ["language", "lang"], s.language)
+        let _ = brulion_vault.init_vault(docs_path) catch {
+            std.sys.IoError { .. } => return .Some(err_reply(method, .NativeBlood, "io_error", "Failed to create docs notebook"))
+            brulion_vault.JailError.Empty | brulion_vault.JailError.NullByte | brulion_vault.JailError.AbsolutePath | brulion_vault.JailError.Traversal | brulion_vault.JailError.HiddenSegment | brulion_vault.JailError.IgnoredFolder | brulion_vault.JailError.ReservedName | brulion_vault.JailError.TooLong => return .Some(err_reply(method, .NativeBlood, "jail_error", "Invalid docs path"))
+        }
+        let welcome_body = if lang == "pl" {
+            "# Witaj w Brulionie\n\nZobacz [[Składnia]] i #przewodnik.\n"
+        } else if lang == "de" {
+            "# Willkommen bei Brulion\n\nSiehe [[Syntax]] und #handbuch.\n"
+        } else {
+            "# Welcome to Brulion\n\nSee [[Syntax]] and #guide.\n"
+        }
+        let welcome_name = if lang == "pl" { "Start.md" } else if lang == "de" { "Startseite.md" } else { "Welcome.md" }
+        let _ = brulion_vault.write_note(docs_path, welcome_name, welcome_body) catch {
+            std.sys.IoError { .. } => return .Some(err_reply(method, .NativeBlood, "io_error", "Failed to seed docs welcome note"))
+            brulion_vault.JailError.Empty | brulion_vault.JailError.NullByte | brulion_vault.JailError.AbsolutePath | brulion_vault.JailError.Traversal | brulion_vault.JailError.HiddenSegment | brulion_vault.JailError.IgnoredFolder | brulion_vault.JailError.ReservedName | brulion_vault.JailError.TooLong => return .Some(err_reply(method, .NativeBlood, "jail_error", "Invalid docs note path"))
+        }
+        let idx = load_index_from_fs(docs_path) catch {
+            std.sys.IoError { .. } => return .Some(err_reply(method, .NativeBlood, "io_error", "Failed to index docs notebook"))
+            std.Malformed { .. } => return .Some(err_reply(method, .NativeBlood, "utf8_error", "Docs note invalid UTF-8"))
+            brulion_vault.JailError.Empty | brulion_vault.JailError.NullByte | brulion_vault.JailError.AbsolutePath | brulion_vault.JailError.Traversal | brulion_vault.JailError.HiddenSegment | brulion_vault.JailError.IgnoredFolder | brulion_vault.JailError.ReservedName | brulion_vault.JailError.TooLong => return .Some(err_reply(method, .NativeBlood, "jail_error", "Docs path rejected by jail"))
+        }
+        s.vault_root = .Some(docs_path.clone())
+        s.index = idx
+        add_recent_vault(mut s, docs_path)
+        let _ = s.events.push(.VaultOpened, std.json.encode(docs_path))
+        let status = VaultStatusDto {
+            open: true
+            vault_root: docs_path
+            page_count: s.index.page_count()
+            recent_vaults: s.recent_vaults.clone()
+        }
+        return .Some(ok_reply(method, std.json.encode(status)))
+    }
+
+    if method == "vault.status" {
+        let root_str = match s.vault_root {
+            .Some(r) => r.clone()
+            .None => ""
+        }
+        let status = VaultStatusDto {
+            open: s.vault_root.is_some()
+            vault_root: root_str
+            page_count: s.index.page_count()
+            recent_vaults: s.recent_vaults.clone()
+        }
+        return .Some(ok_reply(method, std.json.encode(status)))
+    }
+
+    if method == "vault.getConfig" {
+        let root = match require_open_vault(s, method) {
+            .Ok(r) => r
+            .Err(rep) => return .Some(rep)
+        }
+        let cfg = brulion_vault.load_config(root)
+        return .Some(ok_reply(method, std.json.encode(cfg)))
+    }
+
+    if method == "vault.setConfig" {
+        let root = match require_open_vault(s, method) {
+            .Ok(r) => r
+            .Err(rep) => return .Some(rep)
+        }
+        let patch = param_field_json(params_json, "patch", "config") ?? params_json
+        let cur = brulion_vault.load_config(root)
+        let next_cfg = brulion_vault.VaultConfig {
+            version: cur.version
+            journals_folder: param_str_or(patch, ["journalsFolder", "journals_folder"], cur.journals_folder)
+            journal_file_format: param_str_or(patch, ["journalFileFormat", "journal_file_format"], cur.journal_file_format)
+            new_pages_folder: param_str_or(patch, ["newPagesFolder", "new_pages_folder"], cur.new_pages_folder)
+            attachments_folder: param_str_or(patch, ["attachmentsFolder", "attachments_folder"], cur.attachments_folder)
+            templates_folder: param_str_or(patch, ["templatesFolder", "templates_folder"], cur.templates_folder)
+            default_reminder_time: param_str_or(patch, ["defaultReminderTime", "default_reminder_time"], cur.default_reminder_time)
+            week_starts_on: param_u64(patch, "weekStartsOn", "week_starts_on") ?? cur.week_starts_on
+        }
+        let cfg_dir = "${root}/.brulion"
+        let cfg_path = "${cfg_dir}/config.json"
+        let _ = std.sys.Fs.make_dir_all(cfg_dir) catch {
+            std.sys.IoError { .. } => return .Some(err_reply(method, .NativeBlood, "io_error", "Failed to create .brulion dir"))
+        }
+        let encoded = std.json.encode(next_cfg)
+        let _ = std.sys.write_text(cfg_path, "${encoded}\n") catch {
+            std.sys.IoError { .. } => return .Some(err_reply(method, .NativeBlood, "io_error", "Failed to write vault config"))
+        }
+        let _ = s.events.push(.SettingsChanged, encoded)
+        return .Some(ok_reply(method, encoded))
+    }
+
+    if method == "tree.list" {
+        let _ = match require_open_vault(s, method) {
+            .Ok(r) => r
+            .Err(rep) => return .Some(rep)
+        }
+        let pages = sorted_page_paths(s.index)
+        let folder_set = Set.new<str>()
+        let folders: Vec<str> = []
+        for p in pages {
+            let parent = brulion_vault.parent_folder(p)
+            if !parent.is_empty() && folder_set.insert(parent.clone()) {
+                folders.push(parent)
+            }
+        }
+        folders.sort()
+        return .Some(ok_reply(method, std.json.encode(TreeListDto { folders, pages })))
+    }
+
+    if method == "folder.create" {
+        let root = match require_open_vault(s, method) {
+            .Ok(r) => r
+            .Err(rep) => return .Some(rep)
+        }
+        let rel_raw = match param_str(params_json, "path", "folder") {
+            .Some(p) => p
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing required 'path'"))
+        }
+        let clean_rel = match (try brulion_vault.normalize_vault_rel(rel_raw)) {
+            .Ok(p) => p
+            .Err(e) => return .Some(err_reply(method, .NativeBlood, "jail_error", jail_error_text(e)))
+        }
+        let full = match (try brulion_vault.resolve_in_vault(root, clean_rel)) {
+            .Ok(p) => p
+            .Err(e) => return .Some(err_reply(method, .NativeBlood, "jail_error", jail_error_text(e)))
+        }
+        let _ = std.sys.Fs.make_dir_all(full) catch {
+            std.sys.IoError { .. } => return .Some(err_reply(method, .NativeBlood, "io_error", "Failed to create folder"))
+        }
+        return .Some(ok_reply(method, std.json.encode(FolderCreateDto { created: true, path: clean_rel })))
+    }
+
+    if method == "journal.list" {
+        let root = match require_open_vault(s, method) {
+            .Ok(r) => r
+            .Err(rep) => return .Some(rep)
+        }
+        let cfg = brulion_vault.load_config(root)
+        let prefix = brulion_vault.fold_case("${cfg.journals_folder}/")
+        let limit = param_u64(params_json, "limit", "") ?? 365u64
+        let out: Vec<JournalDaySummaryDto> = []
+        for p in sorted_page_paths(s.index) {
+            if brulion_vault.fold_case(p).starts_with(prefix) {
+                let k = brulion_vault.fold_case(p)
+                if s.index.pages.get_view(k) is .Some(page) {
+                    if (try brulion_dates.parse_iso_date(page.title)) is .Ok(d) {
+                        out.push(JournalDaySummaryDto {
+                            date: brulion_dates.format_date(d)
+                            path: page.path.clone()
+                            task_count: page.parsed.tasks.len()
+                            word_count: count_words(page.content)
+                        })
+                    }
+                }
+            }
+        }
+        // Sort newest date first
+        out.sort_by { (a: JournalDaySummaryDto, b: JournalDaySummaryDto) -> Ordering =>
+            b.date.cmp(a.date)
+        }
+        let limited: Vec<JournalDaySummaryDto> = []
+        for i in 0..out.len() {
+            if i >= limit {
+                break
+            }
+            limited.push(out[i].clone())
+        }
+        return .Some(ok_reply(method, std.json.encode(limited)))
+    }
+
+    if method == "journal.dayPage" {
+        let root = match require_open_vault(s, method) {
+            .Ok(r) => r
+            .Err(rep) => return .Some(rep)
+        }
+        let date_raw = param_str_or(params_json, ["date", "day"], brulion_dates.format_date(s.now.date))
+        let d = match (try brulion_dates.parse_iso_date(date_raw)) {
+            .Ok(v) => v
+            .Err(_) => return .Some(err_reply(method, .NativeBlood, "invalid_date", "Expected YYYY-MM-DD date"))
+        }
+        let cfg = brulion_vault.load_config(root)
+        let ds = brulion_dates.format_date(d)
+        let rel = "${cfg.journals_folder}/${ds}.md"
+        let create_flag = param_bool_or(params_json, "create", "createIfMissing", true)
+        if find_canonical_page_path(s.index, rel) is .Some(existing) {
+            if build_page_detail(s, existing) is .Some(det) {
+                return .Some(ok_reply(method, std.json.encode(det)))
+            }
+        }
+        if !create_flag {
+            return .Some(err_reply(method, .NativeBlood, "not_found", "Journal day '$ds' does not exist"))
+        }
+        let initial = "# $ds\n"
+        let saved = match write_page_to_disk_and_index(mut s, root, rel, initial) {
+            .Ok(p) => p
+            .Err(rep) => return .Some(rep)
+        }
+        let _ = s.events.push(.PageCreated, std.json.encode(saved))
+        match build_page_detail(s, saved) {
+            .Some(det) => return .Some(ok_reply(method, std.json.encode(det)))
+            .None => return .Some(err_reply(method, .NativeBlood, "internal_error", "Journal page missing after create"))
+        }
+    }
+
+    if method == "journal.dayContext" {
+        let root = match require_open_vault(s, method) {
+            .Ok(r) => r
+            .Err(rep) => return .Some(rep)
+        }
+        let date_raw = param_str_or(params_json, ["date", "day"], brulion_dates.format_date(s.now.date))
+        let d = match (try brulion_dates.parse_iso_date(date_raw)) {
+            .Ok(v) => v
+            .Err(_) => return .Some(err_reply(method, .NativeBlood, "invalid_date", "Expected YYYY-MM-DD date"))
+        }
+        let cfg = brulion_vault.load_config(root)
+        let ds = brulion_dates.format_date(d)
+        let rel = "${cfg.journals_folder}/${ds}.md"
+        let exists = find_canonical_page_path(s.index, rel).is_some()
+        let day_tasks: Vec<brulion_index.IndexedTask> = []
+        for t in s.index.all_tasks(true) {
+            if t.due is .Some(dt) && dt.date == d {
+                day_tasks.push(t.clone())
+            }
+        }
+        let backlinks = s.index.backlinks(rel)
+        let dto = JournalDayContextDto {
+            date: ds
+            path: rel
+            exists
+            tasks: day_tasks
+            backlinks
+        }
+        return .Some(ok_reply(method, std.json.encode(dto)))
+    }
+
+    if method == "journal.capture" {
+        let root = match require_open_vault(s, method) {
+            .Ok(r) => r
+            .Err(rep) => return .Some(rep)
+        }
+        let text = match param_str(params_json, "text", "content") {
+            .Some(t) if !t.trim().is_empty() => t
+            _ => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing required capture 'text'"))
+        }
+        let cfg = brulion_vault.load_config(root)
+        let ds = brulion_dates.format_date(s.now.date)
+        let rel = "${cfg.journals_folder}/${ds}.md"
+        let cap = brulion_dates.capture_task_line(text, s.now)
+        let existed = find_canonical_page_path(s.index, rel).is_some()
+        let existing = match (try s.index.read(rel)) {
+            .Ok(c) => c
+            .Err(_) => "# $ds\n"
+        }
+        let next_content = if existing.is_empty() || existing.ends_with("\n") {
+            "${existing}${cap.formatted_task}\n"
+        } else {
+            "${existing}\n${cap.formatted_task}\n"
+        }
+        let saved = match write_page_to_disk_and_index(mut s, root, rel, next_content) {
+            .Ok(p) => p
+            .Err(rep) => return .Some(rep)
+        }
+        if existed {
+            let _ = s.events.push(.PageUpdated, std.json.encode(saved))
+        } else {
+            let _ = s.events.push(.PageCreated, std.json.encode(saved))
+        }
+        let _ = s.events.push(.TasksChanged, std.json.encode(saved))
+        let dto = JournalCaptureDto {
+            journal_path: saved
+            line: cap.formatted_task
+            title: cap.title
+        }
+        return .Some(ok_reply(method, std.json.encode(dto)))
+    }
+
+    if method == "periodic.list" {
+        let root = match require_open_vault(s, method) {
+            .Ok(r) => r
+            .Err(rep) => return .Some(rep)
+        }
+        let cfg = brulion_vault.load_config(root)
+        let period = param_str_or(params_json, ["period", "kind"], "weekly")
+        let p_lo = brulion_vault.fold_case(period.trim())
+        let folder_prefix = if p_lo == "daily" || p_lo == "day" {
+            brulion_vault.fold_case("${cfg.journals_folder}/")
+        } else {
+            brulion_vault.fold_case("periodic/${p_lo}/")
+        }
+        let out: Vec<PeriodicNoteDto> = []
+        for p in sorted_page_paths(s.index) {
+            if brulion_vault.fold_case(p).starts_with(folder_prefix) {
+                let key = brulion_vault.page_title_from_rel(p)
+                let body = (try s.index.read(p)).ok() ?? ""
+                out.push(PeriodicNoteDto {
+                    period: p_lo.clone()
+                    key
+                    path: p.clone()
+                    exists: true
+                    created: false
+                    content: body
+                })
+            }
+        }
+        return .Some(ok_reply(method, std.json.encode(out)))
+    }
+
+    if method == "periodic.open" {
+        let root = match require_open_vault(s, method) {
+            .Ok(r) => r
+            .Err(rep) => return .Some(rep)
+        }
+        let period = param_str_or(params_json, ["period", "kind"], "weekly")
+        let date_raw = param_str_or(params_json, ["date", ""], brulion_dates.format_date(s.now.date))
+        let d = match (try brulion_dates.parse_iso_date(date_raw)) {
+            .Ok(v) => v
+            .Err(_) => return .Some(err_reply(method, .NativeBlood, "invalid_date", "Expected YYYY-MM-DD date"))
+        }
+        let cfg = brulion_vault.load_config(root)
+        let (key, rel) = match periodic_rel_and_key(period, d, cfg) {
+            .Some(pair) => pair
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Unknown periodic kind '$period'"))
+        }
+        if find_canonical_page_path(s.index, rel) is .Some(existing) {
+            let body = (try s.index.read(existing)).ok() ?? ""
+            return .Some(ok_reply(method, std.json.encode(PeriodicNoteDto {
+                period: brulion_vault.fold_case(period.trim())
+                key
+                path: existing
+                exists: true
+                created: false
+                content: body
+            })))
+        }
+        let initial = "# $key\n"
+        let saved = match write_page_to_disk_and_index(mut s, root, rel, initial) {
+            .Ok(p) => p
+            .Err(rep) => return .Some(rep)
+        }
+        let _ = s.events.push(.PageCreated, std.json.encode(saved))
+        return .Some(ok_reply(method, std.json.encode(PeriodicNoteDto {
+            period: brulion_vault.fold_case(period.trim())
+            key
+            path: saved
+            exists: true
+            created: true
+            content: initial
+        })))
+    }
+
+    if method == "page.create" {
+        let root = match require_open_vault(s, method) {
+            .Ok(r) => r
+            .Err(rep) => return .Some(rep)
+        }
+        let raw_rel = match param_str(params_json, "path", "") {
+            .Some(p) if !p.trim().is_empty() => p
+            _ => {
+                let title = match param_str(params_json, "title", "name") {
+                    .Some(t) if !t.trim().is_empty() => t
+                    _ => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing 'path' or 'title'"))
+                }
+                let folder = param_str_or(params_json, ["folder", ""], "")
+                if folder.trim().is_empty() {
+                    title
+                } else {
+                    "${folder}/${title}"
+                }
+            }
+        }
+        let norm = match (try brulion_vault.note_rel_path(raw_rel)) {
+            .Ok(p) => p
+            .Err(e) => return .Some(err_reply(method, .NativeBlood, "jail_error", jail_error_text(e)))
+        }
+        let key = brulion_vault.fold_case(norm)
+        if s.index.pages.contains(key) {
+            return .Some(err_reply(method, .NativeBlood, "already_exists", "Page '$norm' already exists"))
+        }
+        let title = brulion_vault.page_title_from_rel(norm)
+        let body = param_str_or(params_json, ["content", "body"], "# $title\n")
+        let saved = brulion_vault.write_note(root, norm, body) catch {
+            std.sys.IoError { .. } => return .Some(err_reply(method, .NativeBlood, "io_error", "Failed to write new note"))
+            brulion_vault.JailError.Empty | brulion_vault.JailError.NullByte | brulion_vault.JailError.AbsolutePath | brulion_vault.JailError.Traversal | brulion_vault.JailError.HiddenSegment | brulion_vault.JailError.IgnoredFolder | brulion_vault.JailError.ReservedName | brulion_vault.JailError.TooLong => return .Some(err_reply(method, .NativeBlood, "jail_error", "Note path rejected by jail"))
+        }
+        let _ = s.index.create(saved, body) catch {
+            e => return .Some(index_error_reply(method, e))
+        }
+        let _ = s.events.push(.PageCreated, std.json.encode(saved))
+        match build_page_detail(s, saved) {
+            .Some(det) => return .Some(ok_reply(method, std.json.encode(det)))
+            .None => return .Some(err_reply(method, .NativeBlood, "internal_error", "Created page missing from index"))
+        }
+    }
+
+    if method == "page.read" {
+        let _ = match require_open_vault(s, method) {
+            .Ok(r) => r
+            .Err(rep) => return .Some(rep)
+        }
+        let target = match resolve_target_page_param(params_json) {
+            .Some(p) => p
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing 'pageId' or 'path'"))
+        }
+        let actual = match find_canonical_page_path(s.index, target) {
+            .Some(p) => p
+            .None => return .Some(err_reply(method, .NativeBlood, "not_found", "Page '$target' not found"))
+        }
+        match build_page_detail(s, actual) {
+            .Some(det) => return .Some(ok_reply(method, std.json.encode(det)))
+            .None => return .Some(err_reply(method, .NativeBlood, "not_found", "Page '$target' not found"))
+        }
+    }
+
+    if method == "page.write" {
+        let root = match require_open_vault(s, method) {
+            .Ok(r) => r
+            .Err(rep) => return .Some(rep)
+        }
+        let target = match resolve_target_page_param(params_json) {
+            .Some(p) => p
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing 'pageId' or 'path'"))
+        }
+        let content = match param_str(params_json, "content", "body") {
+            .Some(c) => c
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing 'content'"))
+        }
+        let actual = match find_canonical_page_path(s.index, target) {
+            .Some(p) => p
+            .None => return .Some(err_reply(method, .NativeBlood, "not_found", "Page '$target' not found"))
+        }
+        let saved = match write_page_to_disk_and_index(mut s, root, actual, content) {
+            .Ok(p) => p
+            .Err(rep) => return .Some(rep)
+        }
+        let _ = s.events.push(.PageUpdated, std.json.encode(saved))
+        match build_page_detail(s, saved) {
+            .Some(det) => return .Some(ok_reply(method, std.json.encode(det)))
+            .None => return .Some(err_reply(method, .NativeBlood, "internal_error", "Updated page missing from index"))
+        }
+    }
+
+    if method == "page.append" {
+        let root = match require_open_vault(s, method) {
+            .Ok(r) => r
+            .Err(rep) => return .Some(rep)
+        }
+        let target = match resolve_target_page_param(params_json) {
+            .Some(p) => p
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing 'pageId' or 'path'"))
+        }
+        let text = match param_str(params_json, "text", "content") {
+            .Some(c) => c
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing 'text'"))
+        }
+        let actual = match find_canonical_page_path(s.index, target) {
+            .Some(p) => p
+            .None => return .Some(err_reply(method, .NativeBlood, "not_found", "Page '$target' not found"))
+        }
+        let prev = s.index.read(actual) catch {
+            e => return .Some(index_error_reply(method, e))
+        }
+        let next = if prev.is_empty() {
+            "${text}\n"
+        } else if prev.ends_with("\n") {
+            "${prev}${text}\n"
+        } else {
+            "${prev}\n${text}\n"
+        }
+        let saved = match write_page_to_disk_and_index(mut s, root, actual, next) {
+            .Ok(p) => p
+            .Err(rep) => return .Some(rep)
+        }
+        let uid = s.next_undo_id
+        s.next_undo_id += 1u64
+        let token = "append-${uid}"
+        s.append_undos.insert(token.clone(), PageAppendUndoRecord {
+            token: token.clone()
+            page_path: saved.clone()
+            previous_content: prev
+        })
+        let _ = s.events.push(.PageUpdated, std.json.encode(saved))
+        return .Some(ok_reply(method, std.json.encode(PageAppendDto {
+            path: saved
+            token
+            content: next
+        })))
+    }
+
+    if method == "page.unappend" {
+        let root = match require_open_vault(s, method) {
+            .Ok(r) => r
+            .Err(rep) => return .Some(rep)
+        }
+        let token = match param_str(params_json, "token", "undoToken") {
+            .Some(t) if !t.is_empty() => t
+            _ => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing 'token'"))
+        }
+        let rec = match s.append_undos.remove(token) {
+            .Some(r) => r
+            .None => return .Some(err_reply(method, .NativeBlood, "not_found", "Unknown append undo token '$token'"))
+        }
+        let saved = match write_page_to_disk_and_index(mut s, root, rec.page_path, rec.previous_content) {
+            .Ok(p) => p
+            .Err(rep) => return .Some(rep)
+        }
+        let _ = s.events.push(.PageUpdated, std.json.encode(saved))
+        return .Some(ok_reply(method, std.json.encode(PageUnappendDto {
+            restored: true
+            path: saved
+            content: rec.previous_content
+        })))
+    }
+
+    if method == "page.followLink" {
+        let root = match require_open_vault(s, method) {
+            .Ok(r) => r
+            .Err(rep) => return .Some(rep)
+        }
+        let target = match param_str(params_json, "target", "link") {
+            .Some(t) if !t.trim().is_empty() => t
+            _ => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing 'target'"))
+        }
+        if s.index.resolve_link(target) is .Some(found) {
+            return .Some(ok_reply(method, std.json.encode(PageFollowLinkDto {
+                exists: true
+                created: false
+                path: found
+            })))
+        }
+        let create_if_missing = param_bool_or(params_json, "create", "createIfMissing", true)
+        if !create_if_missing {
+            return .Some(ok_reply(method, std.json.encode(PageFollowLinkDto {
+                exists: false
+                created: false
+                path: ""
+            })))
+        }
+        let norm = match (try brulion_vault.note_rel_path(target)) {
+            .Ok(p) => p
+            .Err(e) => return .Some(err_reply(method, .NativeBlood, "jail_error", jail_error_text(e)))
+        }
+        let title = brulion_vault.page_title_from_rel(norm)
+        let saved = match write_page_to_disk_and_index(mut s, root, norm, "# $title\n") {
+            .Ok(p) => p
+            .Err(rep) => return .Some(rep)
+        }
+        let _ = s.events.push(.PageCreated, std.json.encode(saved))
+        return .Some(ok_reply(method, std.json.encode(PageFollowLinkDto {
+            exists: true
+            created: true
+            path: saved
+        })))
+    }
+
+    if method == "page.rename" {
+        let old_raw = match param_str(params_json, "pageId", "oldPath") {
+            .Some(p) if !p.trim().is_empty() => p
+            _ => match param_str(params_json, "path", "from") {
+                .Some(p) if !p.trim().is_empty() => p
+                _ => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing source page path"))
+            }
+        }
+        let new_raw = match param_str(params_json, "newPath", "to") {
+            .Some(p) if !p.trim().is_empty() => p
+            _ => match param_str(params_json, "newTitle", "new_title") {
+                .Some(title) if !title.trim().is_empty() => {
+                    let parent = brulion_vault.parent_folder(old_raw)
+                    if parent.is_empty() || title.contains("/") {
+                        title
+                    } else {
+                        "${parent}/${title}"
+                    }
+                }
+                _ => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing 'newPath' or 'newTitle'"))
+            }
+        }
+        return .Some(rename_page_impl(mut s, method, old_raw, new_raw))
+    }
+
+    if method == "page.move" {
+        let old_raw = match resolve_target_page_param(params_json) {
+            .Some(p) => p
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing 'pageId' or 'path'"))
+        }
+        let folder = param_str_or(params_json, ["targetFolder", "folder"], "")
+        let norm_old = match (try brulion_vault.note_rel_path(old_raw)) {
+            .Ok(p) => p
+            .Err(e) => return .Some(err_reply(method, .NativeBlood, "jail_error", jail_error_text(e)))
+        }
+        let title = brulion_vault.page_title_from_rel(norm_old)
+        let dest = if folder.trim().is_empty() {
+            "${title}.md"
+        } else {
+            "${folder.trim()}/${title}.md"
+        }
+        return .Some(rename_page_impl(mut s, method, norm_old, dest))
+    }
+
+    if method == "page.delete" {
+        let root = match require_open_vault(s, method) {
+            .Ok(r) => r
+            .Err(rep) => return .Some(rep)
+        }
+        let target = match resolve_target_page_param(params_json) {
+            .Some(p) => p
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing 'pageId' or 'path'"))
+        }
+        let actual = match find_canonical_page_path(s.index, target) {
+            .Some(p) => p
+            .None => return .Some(err_reply(method, .NativeBlood, "not_found", "Page '$target' not found"))
+        }
+        let full = match (try brulion_vault.resolve_in_vault(root, actual)) {
+            .Ok(f) => f
+            .Err(e) => return .Some(err_reply(method, .NativeBlood, "jail_error", jail_error_text(e)))
+        }
+        let _ = std.sys.Fs.remove(full) catch {
+            std.sys.IoError { .. } => return .Some(err_reply(method, .NativeBlood, "io_error", "Failed to remove note from disk"))
+        }
+        let _ = s.index.delete(actual) catch {
+            e => return .Some(index_error_reply(method, e))
+        }
+        s.tabs = remove_path_from_vec(s.tabs, actual)
+        if s.active_tab == actual {
+            s.active_tab = if s.tabs.is_empty() { "" } else { s.tabs[0u64].clone() }
+        }
+        let _ = s.favorites.remove(actual)
+        let _ = s.pinned_tabs.remove(actual)
+        let _ = s.events.push(.PageDeleted, std.json.encode(actual))
+        return .Some(ok_reply(method, std.json.encode(PageDeleteDto { deleted: true, path: actual })))
+    }
+
+    if method == "page.backlinks" {
+        let _ = match require_open_vault(s, method) {
+            .Ok(r) => r
+            .Err(rep) => return .Some(rep)
+        }
+        let target = match resolve_target_page_param(params_json) {
+            .Some(p) => p
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing 'pageId' or 'path'"))
+        }
+        let actual = match find_canonical_page_path(s.index, target) {
+            .Some(p) => p
+            .None => return .Some(err_reply(method, .NativeBlood, "not_found", "Page '$target' not found"))
+        }
+        let dto = PageBacklinksDto {
+            path: actual.clone()
+            backlinks: s.index.backlinks(actual)
+            forward_links: s.index.forward_links(actual)
+        }
+        return .Some(ok_reply(method, std.json.encode(dto)))
+    }
+
+    if method == "page.outline" {
+        let _ = match require_open_vault(s, method) {
+            .Ok(r) => r
+            .Err(rep) => return .Some(rep)
+        }
+        let target = match resolve_target_page_param(params_json) {
+            .Some(p) => p
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing 'pageId' or 'path'"))
+        }
+        let actual = match find_canonical_page_path(s.index, target) {
+            .Some(p) => p
+            .None => return .Some(err_reply(method, .NativeBlood, "not_found", "Page '$target' not found"))
+        }
+        let k = brulion_vault.fold_case(actual)
+        let headings = match s.index.pages.get_view(k) {
+            .Some(p) => p.parsed.headings.clone()
+            .None => []
+        }
+        return .Some(ok_reply(method, std.json.encode(PageOutlineDto { path: actual, headings })))
+    }
+
+    if method == "page.richBlocks" {
+        let _ = match require_open_vault(s, method) {
+            .Ok(r) => r
+            .Err(rep) => return .Some(rep)
+        }
+        let target = match resolve_target_page_param(params_json) {
+            .Some(p) => p
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing 'pageId' or 'path'"))
+        }
+        let actual = match find_canonical_page_path(s.index, target) {
+            .Some(p) => p
+            .None => return .Some(err_reply(method, .NativeBlood, "not_found", "Page '$target' not found"))
+        }
+        let k = brulion_vault.fold_case(actual)
+        match s.index.pages.get_view(k) {
+            .Some(p) => {
+                let dto = PageRichBlocksDto {
+                    path: actual
+                    blocks: p.parsed.blocks.clone()
+                    tables: p.parsed.tables.clone()
+                    callouts: p.parsed.callouts.clone()
+                    code_fences: p.parsed.code_fences.clone()
+                    math_spans: p.parsed.math_spans.clone()
+                    highlights: p.parsed.highlights.clone()
+                }
+                return .Some(ok_reply(method, std.json.encode(dto)))
+            }
+            .None => return .Some(err_reply(method, .NativeBlood, "not_found", "Page '$target' not found"))
+        }
+    }
+
+    if method == "page.toggleFavorite" {
+        let _ = match require_open_vault(s, method) {
+            .Ok(r) => r
+            .Err(rep) => return .Some(rep)
+        }
+        let target = match resolve_target_page_param(params_json) {
+            .Some(p) => p
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing 'pageId' or 'path'"))
+        }
+        let actual = match find_canonical_page_path(s.index, target) {
+            .Some(p) => p
+            .None => return .Some(err_reply(method, .NativeBlood, "not_found", "Page '$target' not found"))
+        }
+        let fav = if s.favorites.contains(actual) {
+            let _ = s.favorites.remove(actual)
+            false
+        } else {
+            let _ = s.favorites.insert(actual.clone())
+            true
+        }
+        let dto = PageFavoriteDto { path: actual, favorite: fav }
+        let _ = s.events.push(.SettingsChanged, std.json.encode(dto))
+        return .Some(ok_reply(method, std.json.encode(dto)))
+    }
+
+    if method == "page.setProperty" {
+        let root = match require_open_vault(s, method) {
+            .Ok(r) => r
+            .Err(rep) => return .Some(rep)
+        }
+        let target = match resolve_target_page_param(params_json) {
+            .Some(p) => p
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing 'pageId' or 'path'"))
+        }
+        let key = match param_str(params_json, "key", "name") {
+            .Some(k) if !k.trim().is_empty() => k.trim()
+            _ => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing property 'key'"))
+        }
+        let value = param_str_or(params_json, ["value", ""], "")
+        let actual = match find_canonical_page_path(s.index, target) {
+            .Some(p) => p
+            .None => return .Some(err_reply(method, .NativeBlood, "not_found", "Page '$target' not found"))
+        }
+        let prev = s.index.read(actual) catch {
+            e => return .Some(index_error_reply(method, e))
+        }
+        let updated = upsert_frontmatter_key(prev, key, value)
+        let saved = match write_page_to_disk_and_index(mut s, root, actual, updated) {
+            .Ok(p) => p
+            .Err(rep) => return .Some(rep)
+        }
+        let _ = s.events.push(.PageUpdated, std.json.encode(saved))
+        let k = brulion_vault.fold_case(saved)
+        match s.index.pages.get_view(k) {
+            .Some(p) => return .Some(ok_reply(method, std.json.encode(PagePropertiesDto {
+                path: saved
+                frontmatter: p.parsed.frontmatter.clone()
+                properties: p.parsed.properties.clone()
+            })))
+            .None => return .Some(err_reply(method, .NativeBlood, "internal_error", "Page missing after property update"))
+        }
+    }
+
+    if method == "page.deleteProperty" {
+        let root = match require_open_vault(s, method) {
+            .Ok(r) => r
+            .Err(rep) => return .Some(rep)
+        }
+        let target = match resolve_target_page_param(params_json) {
+            .Some(p) => p
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing 'pageId' or 'path'"))
+        }
+        let key = match param_str(params_json, "key", "name") {
+            .Some(k) if !k.trim().is_empty() => k.trim()
+            _ => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing property 'key'"))
+        }
+        let actual = match find_canonical_page_path(s.index, target) {
+            .Some(p) => p
+            .None => return .Some(err_reply(method, .NativeBlood, "not_found", "Page '$target' not found"))
+        }
+        let prev = s.index.read(actual) catch {
+            e => return .Some(index_error_reply(method, e))
+        }
+        let updated = delete_frontmatter_key(prev, key)
+        let saved = match write_page_to_disk_and_index(mut s, root, actual, updated) {
+            .Ok(p) => p
+            .Err(rep) => return .Some(rep)
+        }
+        let _ = s.events.push(.PageUpdated, std.json.encode(saved))
+        let k = brulion_vault.fold_case(saved)
+        match s.index.pages.get_view(k) {
+            .Some(p) => return .Some(ok_reply(method, std.json.encode(PagePropertiesDto {
+                path: saved
+                frontmatter: p.parsed.frontmatter.clone()
+                properties: p.parsed.properties.clone()
+            })))
+            .None => return .Some(err_reply(method, .NativeBlood, "internal_error", "Page missing after property delete"))
+        }
+    }
+
+    if method == "page.merge" {
+        let root = match require_open_vault(s, method) {
+            .Ok(r) => r
+            .Err(rep) => return .Some(rep)
+        }
+        let src_raw = match param_str(params_json, "sourcePageId", "source") {
+            .Some(p) if !p.trim().is_empty() => p
+            _ => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing 'sourcePageId'"))
+        }
+        let dst_raw = match param_str(params_json, "targetPageId", "target") {
+            .Some(p) if !p.trim().is_empty() => p
+            _ => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing 'targetPageId'"))
+        }
+        let src = match find_canonical_page_path(s.index, src_raw) {
+            .Some(p) => p
+            .None => return .Some(err_reply(method, .NativeBlood, "not_found", "Source page '$src_raw' not found"))
+        }
+        let dst = match find_canonical_page_path(s.index, dst_raw) {
+            .Some(p) => p
+            .None => return .Some(err_reply(method, .NativeBlood, "not_found", "Target page '$dst_raw' not found"))
+        }
+        if brulion_vault.fold_case(src) == brulion_vault.fold_case(dst) {
+            return .Some(err_reply(method, .NativeBlood, "invalid_params", "Cannot merge a page into itself"))
+        }
+        let src_body = s.index.read(src) catch {
+            e => return .Some(index_error_reply(method, e))
+        }
+        let dst_body = s.index.read(dst) catch {
+            e => return .Some(index_error_reply(method, e))
+        }
+        let merged = if dst_body.ends_with("\n") {
+            "${dst_body}\n${src_body}"
+        } else {
+            "${dst_body}\n\n${src_body}"
+        }
+        let saved_dst = match write_page_to_disk_and_index(mut s, root, dst, merged) {
+            .Ok(p) => p
+            .Err(rep) => return .Some(rep)
+        }
+        let src_full = match (try brulion_vault.resolve_in_vault(root, src)) {
+            .Ok(f) => f
+            .Err(e) => return .Some(err_reply(method, .NativeBlood, "jail_error", jail_error_text(e)))
+        }
+        let _ = std.sys.Fs.remove(src_full) catch {
+            std.sys.IoError { .. } => return .Some(err_reply(method, .NativeBlood, "io_error", "Failed to delete merged source page"))
+        }
+        let _ = s.index.delete(src) catch {
+            e => return .Some(index_error_reply(method, e))
+        }
+        let _ = s.events.push(.PageUpdated, std.json.encode(saved_dst))
+        let _ = s.events.push(.PageDeleted, std.json.encode(src))
+        return .Some(ok_reply(method, std.json.encode(PageMergeDto {
+            target_path: saved_dst
+            removed_source: src
+            content: merged
+        })))
+    }
+
+    if method == "page.extract" {
+        let root = match require_open_vault(s, method) {
+            .Ok(r) => r
+            .Err(rep) => return .Some(rep)
+        }
+        let src_raw = match resolve_target_page_param(params_json) {
+            .Some(p) => p
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing 'pageId'"))
+        }
+        let new_raw = match param_str(params_json, "targetPath", "newTitle") {
+            .Some(p) if !p.trim().is_empty() => p
+            _ => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing 'targetPath' or 'newTitle'"))
+        }
+        let src = match find_canonical_page_path(s.index, src_raw) {
+            .Some(p) => p
+            .None => return .Some(err_reply(method, .NativeBlood, "not_found", "Source page '$src_raw' not found"))
+        }
+        let dest_norm = match (try brulion_vault.note_rel_path(new_raw)) {
+            .Ok(p) => p
+            .Err(e) => return .Some(err_reply(method, .NativeBlood, "jail_error", jail_error_text(e)))
+        }
+        if s.index.pages.contains(brulion_vault.fold_case(dest_norm)) {
+            return .Some(err_reply(method, .NativeBlood, "already_exists", "Extracted destination '$dest_norm' already exists"))
+        }
+        let content = s.index.read(src) catch {
+            e => return .Some(index_error_reply(method, e))
+        }
+        let lines = split_doc_lines(content)
+        let start_line = param_u64(params_json, "startLine", "start_line") ?? 0u64
+        let end_line = param_u64(params_json, "endLine", "end_line") ?? lines.len()
+        if start_line >= lines.len() || end_line <= start_line {
+            return .Some(err_reply(method, .NativeBlood, "invalid_params", "Invalid extract line range"))
+        }
+        let clamped_end = std.num.min(end_line, lines.len())
+        let extracted: Vec<str> = []
+        let remaining: Vec<str> = []
+        let dest_title = brulion_vault.page_title_from_rel(dest_norm)
+        for i in 0..lines.len() {
+            if i >= start_line && i < clamped_end {
+                extracted.push(lines[i].clone())
+                if i == start_line {
+                    remaining.push("[[${dest_title}]]")
+                }
+            } else {
+                remaining.push(lines[i].clone())
+            }
+        }
+        let saved_dest = match write_page_to_disk_and_index(mut s, root, dest_norm, join_doc_lines(extracted)) {
+            .Ok(p) => p
+            .Err(rep) => return .Some(rep)
+        }
+        let saved_src = match write_page_to_disk_and_index(mut s, root, src, join_doc_lines(remaining)) {
+            .Ok(p) => p
+            .Err(rep) => return .Some(rep)
+        }
+        let _ = s.events.push(.PageCreated, std.json.encode(saved_dest))
+        let _ = s.events.push(.PageUpdated, std.json.encode(saved_src))
+        return .Some(ok_reply(method, std.json.encode(PageExtractDto {
+            source_path: saved_src
+            extracted_path: saved_dest
+            extracted_lines: extracted.len()
+        })))
+    }
+
+    if method == "page.createUnique" {
+        let root = match require_open_vault(s, method) {
+            .Ok(r) => r
+            .Err(rep) => return .Some(rep)
+        }
+        let folder = param_str_or(params_json, ["folder", ""], "")
+        let prefix = param_str_or(params_json, ["prefix", "title"], brulion_dates.format_date(s.now.date))
+        let seq = s.next_unique_seq
+        s.next_unique_seq += 1u64
+        let stem = "${prefix}-${seq}"
+        let raw_rel = if folder.trim().is_empty() {
+            "${stem}.md"
+        } else {
+            "${folder.trim()}/${stem}.md"
+        }
+        let norm = match (try brulion_vault.note_rel_path(raw_rel)) {
+            .Ok(p) => p
+            .Err(e) => return .Some(err_reply(method, .NativeBlood, "jail_error", jail_error_text(e)))
+        }
+        let body = param_str_or(params_json, ["content", ""], "# ${stem}\n")
+        let saved = match write_page_to_disk_and_index(mut s, root, norm, body) {
+            .Ok(p) => p
+            .Err(rep) => return .Some(rep)
+        }
+        let _ = s.events.push(.PageCreated, std.json.encode(saved))
+        match build_page_detail(s, saved) {
+            .Some(det) => return .Some(ok_reply(method, std.json.encode(det)))
+            .None => return .Some(err_reply(method, .NativeBlood, "internal_error", "Unique page missing after create"))
+        }
+    }
+
+    if method == "page.random" {
+        let _ = match require_open_vault(s, method) {
+            .Ok(r) => r
+            .Err(rep) => return .Some(rep)
+        }
+        let pages = sorted_page_paths(s.index)
+        if pages.is_empty() {
+            return .Some(err_reply(method, .NativeBlood, "not_found", "Vault has no pages"))
+        }
+        let seed = param_u64(params_json, "seed", "") ?? (s.events.next_seq + pages.len())
+        let pick = pages[seed % pages.len()].clone()
+        return .Some(ok_reply(method, std.json.encode(PageRandomDto {
+            path: pick.clone()
+            title: brulion_vault.page_title_from_rel(pick)
+        })))
+    }
+
+    if method == "page.linkMention" {
+        let root = match require_open_vault(s, method) {
+            .Ok(r) => r
+            .Err(rep) => return .Some(rep)
+        }
+        let page_raw = match resolve_target_page_param(params_json) {
+            .Some(p) => p
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing 'pageId'"))
+        }
+        let mention = match param_str(params_json, "mention", "target") {
+            .Some(m) if !m.trim().is_empty() => m
+            _ => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing 'mention'"))
+        }
+        let actual = match find_canonical_page_path(s.index, page_raw) {
+            .Some(p) => p
+            .None => return .Some(err_reply(method, .NativeBlood, "not_found", "Page '$page_raw' not found"))
+        }
+        let content = s.index.read(actual) catch {
+            e => return .Some(index_error_reply(method, e))
+        }
+        let target_title = param_str_or(params_json, ["linkTarget", "link_target"], mention)
+        let (updated, count) = replace_occurrences(content, mention, "[[${target_title}]]")
+        if count > 0u64 {
+            let _ = match write_page_to_disk_and_index(mut s, root, actual, updated) {
+                .Ok(p) => p
+                .Err(rep) => return .Some(rep)
+            }
+            let _ = s.events.push(.PageUpdated, std.json.encode(actual))
+        }
+        return .Some(ok_reply(method, std.json.encode(PageLinkMentionDto {
+            path: actual
+            replacements: count
+            content: updated
+        })))
+    }
+
+    if method == "pages.listMeta" {
+        let _ = match require_open_vault(s, method) {
+            .Ok(r) => r
+            .Err(rep) => return .Some(rep)
+        }
+        let folder_filter = param_str_or(params_json, ["folder", ""], "")
+        let tag_filter = param_str_or(params_json, ["tag", ""], "")
+        let out: Vec<PageMetaItemDto> = []
+        for p in sorted_page_paths(s.index) {
+            let k = brulion_vault.fold_case(p)
+            if s.index.pages.get_view(k) is .Some(page) {
+                let folder = brulion_vault.parent_folder(page.path)
+                if !folder_filter.is_empty() && brulion_vault.fold_case(folder) != brulion_vault.fold_case(folder_filter) {
+                    continue
+                }
+                if !tag_filter.is_empty() {
+                    let has_tag = for tg in page.parsed.tags {
+                        let tg_s = tg.clone()
+                        if brulion_vault.fold_case(tg_s) == brulion_vault.fold_case(tag_filter) {
+                            break true
+                        }
+                    } else {
+                        false
+                    }
+                    if !has_tag {
+                        continue
+                    }
+                }
+                out.push(PageMetaItemDto {
+                    path: page.path.clone()
+                    title: page.title.clone()
+                    folder
+                    favorite: s.favorites.contains(page.path)
+                    tags: page.parsed.tags.clone()
+                    word_count: count_words(page.content)
+                    task_count: page.parsed.tasks.len()
+                    link_count: page.parsed.links.len()
+                })
+            }
+        }
+        return .Some(ok_reply(method, std.json.encode(out)))
+    }
+
+    if method == "pages.bulkAction" {
+        let root = match require_open_vault(s, method) {
+            .Ok(r) => r
+            .Err(rep) => return .Some(rep)
+        }
+        let action = match param_str(params_json, "action", "op") {
+            .Some(a) if !a.trim().is_empty() => brulion_vault.fold_case(a.trim())
+            _ => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing 'action'"))
+        }
+        let targets = match param_str_vec(params_json, "pageIds", "paths") {
+            .Some(vs) if !vs.is_empty() => vs
+            _ => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing non-empty 'pageIds' array"))
+        }
+        let affected_paths: Vec<str> = []
+        if action == "favorite" {
+            for t in targets {
+                if find_canonical_page_path(s.index, t) is .Some(actual) {
+                    let _ = s.favorites.insert(actual.clone())
+                    affected_paths.push(actual)
+                }
+            }
+            if !affected_paths.is_empty() {
+                let _ = s.events.push(.SettingsChanged, std.json.encode(affected_paths))
+            }
+        } else if action == "unfavorite" {
+            for t in targets {
+                if find_canonical_page_path(s.index, t) is .Some(actual) {
+                    let _ = s.favorites.remove(actual)
+                    affected_paths.push(actual)
+                }
+            }
+            if !affected_paths.is_empty() {
+                let _ = s.events.push(.SettingsChanged, std.json.encode(affected_paths))
+            }
+        } else if action == "add_tag" || action == "addtag" {
+            let tag = match param_str(params_json, "tag", "value") {
+                .Some(tg) if !tg.trim().is_empty() => tg.trim()
+                _ => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing 'tag' for add_tag"))
+            }
+            let hash_tag = if tag.starts_with("#") { tag } else { "#${tag}" }
+            for t in targets {
+                if find_canonical_page_path(s.index, t) is .Some(actual) {
+                    let prev = (try s.index.read(actual)).ok() ?? ""
+                    let next = if prev.ends_with("\n") { "${prev}${hash_tag}\n" } else { "${prev}\n${hash_tag}\n" }
+                    let _ = match write_page_to_disk_and_index(mut s, root, actual, next) {
+                        .Ok(p) => p
+                        .Err(rep) => return .Some(rep)
+                    }
+                    let _ = s.events.push(.PageUpdated, std.json.encode(actual))
+                    affected_paths.push(actual)
+                }
+            }
+        } else if action == "delete" {
+            for t in targets {
+                if find_canonical_page_path(s.index, t) is .Some(actual) {
+                    let full = match (try brulion_vault.resolve_in_vault(root, actual)) {
+                        .Ok(f) => f
+                        .Err(e) => return .Some(err_reply(method, .NativeBlood, "jail_error", jail_error_text(e)))
+                    }
+                    let _ = std.sys.Fs.remove(full) catch {
+                        std.sys.IoError { .. } => return .Some(err_reply(method, .NativeBlood, "io_error", "Failed to delete page in bulkAction"))
+                    }
+                    let _ = s.index.delete(actual) catch {
+                        e => return .Some(index_error_reply(method, e))
+                    }
+                    let _ = s.events.push(.PageDeleted, std.json.encode(actual))
+                    affected_paths.push(actual)
+                }
+            }
+        } else {
+            return .Some(err_reply(method, .NativeBlood, "invalid_params", "Unknown bulk action '$action'"))
+        }
+        return .Some(ok_reply(method, std.json.encode(PagesBulkActionDto {
+            action
+            affected: affected_paths.len()
+            paths: affected_paths
+        })))
+    }
+
+    .None
+}

@@ -1,0 +1,197 @@
+namespace brulion_history
+
+/// Returns `true` if `rel_path` starts with `folder/` (case-insensitive).
+priv fn is_under_folder(rel_path: str, folder: str) -> bool {
+    let f = brulion_vault.fold_case(folder.trim())
+    if f.is_empty() {
+        return false
+    }
+    let p = brulion_vault.fold_case(rel_path)
+    p.starts_with("${f}/")
+}
+
+/// Returns `true` for protected system/structural pages that cleanup must never offer as orphans:
+/// daily journals (under `journals_folder` or ISO-date titled), index/readme entry notes,
+/// templates (`templates_folder`, `Templates/`, `Szablony/`, `Vorlagen/`), and plugin folders
+/// (`Plugins/`, `Wtyczki/`, `Erweiterungen/`).
+priv fn is_protected_cleanup_page(rel_path: str, cfg: brulion_vault.VaultConfig) -> bool {
+    if is_under_folder(rel_path, cfg.journals_folder) || is_under_folder(rel_path, "journals") {
+        return true
+    }
+    if is_under_folder(rel_path, cfg.templates_folder)
+        || is_under_folder(rel_path, "templates")
+        || is_under_folder(rel_path, "szablony")
+        || is_under_folder(rel_path, "vorlagen")
+    {
+        return true
+    }
+    if is_under_folder(rel_path, "plugins")
+        || is_under_folder(rel_path, "wtyczki")
+        || is_under_folder(rel_path, "erweiterungen")
+    {
+        return true
+    }
+    let title = brulion_vault.page_title_from_rel(rel_path)
+    let title_lo = brulion_vault.fold_case(title)
+    if title_lo == "index" || title_lo == "readme" {
+        return true
+    }
+    if (try brulion_dates.parse_iso_date(title)) is .Ok(_) {
+        return true
+    }
+    false
+}
+
+/// Builds a live `VaultIndex` from every indexable `.md` file currently on disk in `clean_root`.
+priv fn load_disk_index(clean_root: str) -> (brulion_index.VaultIndex, Vec<str>, Map<str, u64>)
+    needs { std.sys.Fs }
+    fails { HistoryError }
+{
+    let files = brulion_vault.list_markdown_files(clean_root) catch {
+        std.sys.IoError { kind, path } => fail map_io_err(std.sys.IoError { kind, path })
+        _ => fail .InvalidPath
+    }
+    let disk_idx = brulion_index.VaultIndex.new()
+    let sizes = Map.new<str, u64>()
+    for rel in files {
+        let content = brulion_vault.read_note(clean_root, rel) catch {
+            std.sys.IoError { kind, path } => fail map_io_err(std.sys.IoError { kind, path })
+            std.Malformed { .. } => fail .MalformedData("invalid UTF-8 in vault note: ${rel}")
+            _ => fail .InvalidPath
+        }
+        let key = brulion_vault.fold_case(rel)
+        sizes.insert(move key, content.len())
+        let _ = disk_idx.upsert(rel, content) catch {
+            _ => fail .InvalidPath
+        }
+    }
+    (disk_idx, files, sizes)
+}
+
+/// Returns `true` if any *other* existing page links to `target_rel` in either the fresh disk
+/// index or the caller-supplied `VaultIndex` (ignoring self-links and pages already removed from disk).
+priv fn has_incoming_backlink(
+    target_rel: str,
+    disk_idx: brulion_index.VaultIndex,
+    caller_idx: brulion_index.VaultIndex,
+    existing_keys: Set<str>,
+) -> bool {
+    let target_key = brulion_vault.fold_case(target_rel)
+    let disk_bl = disk_idx.backlinks(target_rel)
+    for src in disk_bl {
+        if brulion_vault.fold_case(src) != target_key {
+            return true
+        }
+    }
+    let caller_bl = caller_idx.backlinks(target_rel)
+    for src in caller_bl {
+        let src_key = brulion_vault.fold_case(src)
+        if src_key != target_key && existing_keys.contains(src_key) {
+            return true
+        }
+    }
+    false
+}
+
+/// Counts tasks that are neither `Done` nor `Cancelled` in a parsed note.
+priv fn count_open_tasks(note: brulion_markdown.ParsedNote) -> u64 {
+    let open = 0u64
+    for t in note.tasks {
+        if !(t.status is .Done | .Cancelled) {
+            open = open + 1u64
+        }
+    }
+    open
+}
+
+/// Scans `root` and `idx` for unreferenced orphan Markdown pages (zero incoming backlinks from
+/// other pages, excluding journals, index/readme pages, templates, and plugin folders).
+/// Results are sorted deterministically by `path`.
+pub fn cleanup_list(root: str, idx: brulion_index.VaultIndex) -> Vec<CleanupCandidate>
+    needs { std.sys.Fs }
+    fails { HistoryError }
+{
+    let clean_root = validate_vault_root(root)?
+    let cfg = brulion_vault.load_config(clean_root)
+    let loaded = load_disk_index(clean_root)?
+    let disk_idx = loaded.0
+    let files = loaded.1
+    let sizes = loaded.2
+
+    let existing_keys = Set.new<str>()
+    for f in files {
+        let _ = existing_keys.insert(brulion_vault.fold_case(f))
+    }
+
+    let out: Vec<CleanupCandidate> = []
+    for rel in files {
+        if is_protected_cleanup_page(rel, cfg) {
+            continue
+        }
+        if has_incoming_backlink(rel, disk_idx, idx, existing_keys) {
+            continue
+        }
+        let key = brulion_vault.fold_case(rel)
+        let size_bytes = sizes.lookup(key) ?? 0u64
+        let open_tasks = match disk_idx.pages.get_view(key) {
+            .Some(p) => count_open_tasks(p.parsed)
+            .None => 0u64
+        }
+        out.push(CleanupCandidate {
+            path: rel.clone()
+            title: brulion_vault.page_title_from_rel(rel)
+            size_bytes
+            open_tasks
+        })
+    }
+    out.sort_by { (a: CleanupCandidate, b: CleanupCandidate) -> Ordering =>
+        a.path.cmp(b.path)
+    }
+    out
+}
+
+/// Safely moves a named orphan candidate `rel_path` into `.trash/` via `trash_move` ONLY AFTER
+/// re-verifying against disk + `idx` that it is not protected and still has zero incoming backlinks.
+///
+/// Fails with `HistoryError.NotOrphan` if another page has linked to it or if it is protected.
+pub fn cleanup_trash(
+    root: str,
+    idx: brulion_index.VaultIndex,
+    rel_path: str,
+    deleted_at: str = "",
+) -> TrashItem
+    needs { std.sys.Fs }
+    fails { HistoryError }
+{
+    let clean_root = validate_vault_root(root)?
+    let clean_rel = brulion_vault.note_rel_path(rel_path) catch {
+        _ => fail .InvalidPath
+    }
+    let target_full = join_confined(clean_root, clean_rel)?
+    let exists = std.sys.Fs.exists(target_full) catch {
+        e => fail map_io_err(e)
+    }
+    if !exists {
+        fail .NotFound
+    }
+
+    let cfg = brulion_vault.load_config(clean_root)
+    if is_protected_cleanup_page(clean_rel, cfg) {
+        fail .NotOrphan
+    }
+
+    // Re-scan disk right now to prevent TOCTOU deletion of a freshly linked note.
+    let loaded = load_disk_index(clean_root)?
+    let disk_idx = loaded.0
+    let files = loaded.1
+    let existing_keys = Set.new<str>()
+    for f in files {
+        let _ = existing_keys.insert(brulion_vault.fold_case(f))
+    }
+
+    if has_incoming_backlink(clean_rel, disk_idx, idx, existing_keys) {
+        fail .NotOrphan
+    }
+
+    trash_move(clean_root, clean_rel, deleted_at)?
+}

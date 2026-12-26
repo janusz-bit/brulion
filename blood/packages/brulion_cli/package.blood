@@ -15,6 +15,11 @@ Package {
         Dep { name: "brulion_fsrs", source: .Path { path: "../brulion_fsrs" } }
         Dep { name: "brulion_gym", source: .Path { path: "../brulion_gym" } }
         Dep { name: "brulion_sqlite", source: .Path { path: "../brulion_sqlite" }, caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "brulion_history", source: .Path { path: "../brulion_history" } }
+        Dep { name: "brulion_templates", source: .Path { path: "../brulion_templates" } }
+        Dep { name: "brulion_ipc", source: .Path { path: "../brulion_ipc" } }
+        Dep { name: "brulion_mcp", source: .Path { path: "../brulion_mcp" } }
+        Dep { name: "brulion_shell", source: .Path { path: "../brulion_shell" } }
     ]
     test_deps: [
         Dep { name: "verify", source: .Blood }

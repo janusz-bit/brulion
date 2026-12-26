@@ -1,0 +1,2176 @@
+namespace brulion_shell
+
+// =============================================================================
+// DTOs for Tasks, Reminders, Habits, Calendar, Search, Tags, Graph, Properties,
+// Bases, Flashcards, Gym, Stats, Replace, Format, and Table RPCs
+// =============================================================================
+
+@derive(Eq, Show, std.Json)
+pub struct TaskMutationDto {
+    pub path: str
+    pub line_idx: u64
+    pub line: str
+    pub completed: bool
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct TasksTimeSummaryDto {
+    pub total: u64
+    pub open: u64
+    pub done: u64
+    pub overdue: u64
+    pub due_today: u64
+    pub upcoming: u64
+    pub unscheduled: u64
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ReminderSnoozeDto {
+    pub key: str
+    pub entry: brulion_dates.ReminderEntry
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ReminderDismissMissedDto {
+    pub dismissed_count: u64
+    pub keys: Vec<str>
+}
+
+@derive(Eq, Show, std.Json)
+pub struct HabitMutationDto {
+    pub name: str
+    pub path: str
+    pub summaries: Vec<brulion_index.HabitSummary>
+}
+
+@derive(Eq, Show, std.Json)
+pub struct CalendarItemDto {
+    pub date: str
+    pub kind: str
+    pub title: str
+    pub path: str
+    pub line_idx: u64
+}
+
+@derive(Eq, Show, std.Json)
+pub struct TagCountDto {
+    pub tag: str
+    pub page_count: u64
+}
+
+@derive(Eq, Show, std.Json)
+pub struct TagRenameDto {
+    pub old_tag: str
+    pub new_tag: str
+    pub updated_pages: u64
+    pub replacements: u64
+}
+
+@derive(Eq, Show, std.Json)
+pub struct TagBlockDto {
+    pub path: str
+    pub line_idx: u64
+    pub text: str
+}
+
+@derive(Eq, Show, std.Json)
+pub struct GraphNodeDto {
+    pub id: str
+    pub title: str
+    pub degree: u64
+}
+
+@derive(Eq, Show, std.Json)
+pub struct GraphEdgeDto {
+    pub source: str
+    pub target: str
+}
+
+@derive(Eq, Show, std.Json)
+pub struct GraphDataDto {
+    pub nodes: Vec<GraphNodeDto>
+    pub edges: Vec<GraphEdgeDto>
+    pub config: GraphConfigState
+}
+
+@derive(Eq, Show, std.Json)
+pub struct PropertySummaryDto {
+    pub key: str
+    pub count: u64
+    pub sample_value: str
+}
+
+@derive(Eq, Show, std.Json)
+pub struct PropertyManageDto {
+    pub action: str
+    pub key: str
+    pub updated_pages: u64
+}
+
+@derive(Eq, Show, std.Json)
+pub struct BaseSaveDto {
+    pub path: str
+    pub view_count: u64
+}
+
+@derive(Eq, Show, std.Json)
+pub struct BaseSaveCellsDto {
+    pub path: str
+    pub updated_key: str
+    pub value: str
+}
+
+@derive(Eq, Show, std.Json)
+pub struct FlashcardReviewDto {
+    pub card_id: str
+    pub path: str
+    pub outcome: brulion_fsrs.ReviewOutcome
+}
+
+@derive(Eq, Show, std.Json)
+pub struct GymSummaryDto {
+    pub session_count: u64
+    pub total_tonnage_kg: f64
+    pub muscle_volume: Vec<brulion_gym.MuscleVolumeSummary>
+    pub personal_records: Vec<brulion_gym.ExercisePR>
+    pub weight_trend: brulion_gym.WeightTrendSummary
+}
+
+@derive(Eq, Show, std.Json)
+pub struct GymMutationDto {
+    pub path: str
+    pub line: str
+    pub session_count: u64
+}
+
+@derive(Eq, Show, std.Json)
+pub struct VaultStatsDto {
+    pub page_count: u64
+    pub word_count: u64
+    pub char_count: u64
+    pub line_count: u64
+    pub task_count: u64
+    pub done_task_count: u64
+    pub open_task_count: u64
+    pub link_count: u64
+    pub tag_count: u64
+    pub heading_count: u64
+    pub table_count: u64
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ReplaceFileMatchDto {
+    pub path: str
+    pub count: u64
+    pub sample: str
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ReplacePreviewDto {
+    pub find: str
+    pub total_matches: u64
+    pub files: Vec<ReplaceFileMatchDto>
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ReplaceApplyDto {
+    pub token: str
+    pub total_replacements: u64
+    pub updated_pages: Vec<str>
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ReplaceUndoDto {
+    pub restored: bool
+    pub restored_pages: Vec<str>
+}
+
+@derive(Eq, Show, std.Json)
+pub struct FormatConvertDto {
+    pub mode: str
+    pub output: str
+}
+
+@derive(Eq, Show, std.Json)
+pub struct TableMutateDto {
+    pub path: str
+    pub table_index: u64
+    pub rows: u64
+    pub cols: u64
+}
+
+@derive(Eq, Show, std.Json)
+pub struct TableExportCsvDto {
+    pub csv: str
+    pub rows: u64
+}
+
+// =============================================================================
+// Internal Domain Helpers
+// =============================================================================
+
+priv fn toggle_task_checkbox_line(line: str, today_iso: str) -> (str, bool) {
+    if line.contains("- [ ] ") {
+        let (done_line, _) = replace_occurrences(line, "- [ ] ", "- [x] ")
+        if done_line.contains("✅") {
+            return (done_line, true)
+        }
+        return ("${done_line} ✅ ${today_iso}", true)
+    }
+    if line.contains("- [x] ") {
+        let (open_line, _) = replace_occurrences(line, "- [x] ", "- [ ] ")
+        return (open_line, false)
+    }
+    if line.contains("- [X] ") {
+        let (open_line, _) = replace_occurrences(line, "- [X] ", "- [ ] ")
+        return (open_line, false)
+    }
+    if line.contains("- [/] ") {
+        let (done_line, _) = replace_occurrences(line, "- [/] ", "- [x] ")
+        return ("${done_line} ✅ ${today_iso}", true)
+    }
+    ("- [x] ${line.trim()} ✅ ${today_iso}", true)
+}
+
+priv fn parse_fsrs_grade(raw: str) -> Option<brulion_fsrs.Grade> {
+    let lo = brulion_vault.fold_case(raw.trim())
+    if lo == "again" || lo == "1" {
+        return .Some(.Again)
+    }
+    if lo == "hard" || lo == "2" {
+        return .Some(.Hard)
+    }
+    if lo == "good" || lo == "3" {
+        return .Some(.Good)
+    }
+    if lo == "easy" || lo == "4" {
+        return .Some(.Easy)
+    }
+    .None
+}
+
+priv fn collect_all_cards(s: AppShell) -> Vec<brulion_fsrs.ParsedCard> {
+    let cfg = brulion_fsrs.CardParseConfig {
+        params: s.fsrs_params.clone()
+        ..brulion_fsrs.default_parse_config()
+    }
+    let out: Vec<brulion_fsrs.ParsedCard> = []
+    for p in sorted_page_paths(s.index) {
+        let k = brulion_vault.fold_case(p)
+        if s.index.pages.get_view(k) is .Some(page) {
+            for c in brulion_fsrs.parse_cards_in_note(page.path, page.content, cfg) {
+                out.push(c.clone())
+            }
+        }
+    }
+    out
+}
+
+priv fn collect_all_workouts(s: AppShell) -> Vec<brulion_gym.WorkoutSession> {
+    let out: Vec<brulion_gym.WorkoutSession> = []
+    for p in sorted_page_paths(s.index) {
+        let k = brulion_vault.fold_case(p)
+        if s.index.pages.get_view(k) is .Some(page) {
+            let d = infer_note_date(page.path, s.now.date)
+            for ws in brulion_gym.parse_workouts_markdown(page.content, d, .Kg) {
+                out.push(ws.clone())
+            }
+        }
+    }
+    out
+}
+
+priv fn collect_all_weights(s: AppShell) -> Vec<brulion_gym.WeightEntry> {
+    let out: Vec<brulion_gym.WeightEntry> = []
+    for p in sorted_page_paths(s.index) {
+        let k = brulion_vault.fold_case(p)
+        if s.index.pages.get_view(k) is .Some(page) {
+            let d = infer_note_date(page.path, s.now.date)
+            for we in brulion_gym.parse_weights_markdown(page.content, d, .Kg) {
+                out.push(we.clone())
+            }
+        }
+    }
+    out
+}
+
+priv fn collect_base_files_recursive(
+    root: str
+    prefix: str
+    mut out: Vec<str>
+) -> () needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir_path = if prefix.is_empty() { root.clone() } else { "${root}/${prefix}" }
+    let entries = std.sys.Fs.list(dir_path)?
+    for entry in entries {
+        let name = entry.name
+        if name.is_empty() || name.starts_with(".") || brulion_vault.is_ignored_folder(name) {
+            continue
+        }
+        let rel = if prefix.is_empty() { name.clone() } else { "${prefix}/${name}" }
+        if entry.kind is .Dir {
+            collect_base_files_recursive(root, rel, mut out)?
+        } else if brulion_vault.fold_case(name).ends_with(".base") {
+            out.push(move rel)
+        }
+    }
+}
+
+priv fn csv_escape_field(val: str) -> str {
+    let needs_quote = val.contains(",") || val.contains("\"") || val.contains("\n") || val.contains("\r")
+    if !needs_quote {
+        return val.clone()
+    }
+    let (doubled, _) = replace_occurrences(val, "\"", "\"\"")
+    "\"${doubled}\""
+}
+
+priv fn render_gfm_table(headers: Vec<str>, aligns: Vec<brulion_markdown.TableAlign>, rows: Vec<Vec<str>>) -> Vec<str> {
+    let out: Vec<str> = []
+    let hdr_cells = std.text.join(headers, " | ")
+    out.push("| ${hdr_cells} |")
+    let sep_cells: Vec<str> = []
+    for i in 0..headers.len() {
+        let al = if i < aligns.len() { aligns[i] } else { brulion_markdown.TableAlign.None }
+        let tok = match al {
+            .Left => ":---"
+            .Center => ":---:"
+            .Right => "---:"
+            .None => "---"
+        }
+        sep_cells.push(tok)
+    }
+    let sep_joined = std.text.join(sep_cells, " | ")
+    out.push("| ${sep_joined} |")
+    for row in rows {
+        let padded: Vec<str> = []
+        for i in 0..headers.len() {
+            let cell = if i < row.len() { row[i].clone() } else { "" }
+            padded.push(cell)
+        }
+        let row_joined = std.text.join(padded, " | ")
+        out.push("| ${row_joined} |")
+    }
+    out
+}
+
+priv fn format_markdown_convert(mode: str, input: str) -> Option<str> {
+    let m = brulion_vault.fold_case(mode.trim())
+    if m == "obsidian_to_logseq" || m == "obsidiantologseq" {
+        let lines = split_doc_lines(input)
+        let out: Vec<str> = []
+        for ln in lines {
+            let tr = ln.trim()
+            if tr.starts_with("- [ ] ") {
+                let (r, _) = replace_occurrences(ln, "- [ ] ", "- TODO ")
+                out.push(r)
+            } else if tr.starts_with("- [x] ") || tr.starts_with("- [X] ") {
+                let (r1, _) = replace_occurrences(ln, "- [x] ", "- DONE ")
+                let (r2, _) = replace_occurrences(r1, "- [X] ", "- DONE ")
+                out.push(r2)
+            } else if tr.starts_with("- [/] ") {
+                let (r, _) = replace_occurrences(ln, "- [/] ", "- DOING ")
+                out.push(r)
+            } else {
+                out.push(ln.clone())
+            }
+        }
+        return .Some(join_doc_lines(out))
+    }
+    if m == "logseq_to_obsidian" || m == "logseqtoobsidian" {
+        let lines = split_doc_lines(input)
+        let out: Vec<str> = []
+        for ln in lines {
+            let tr = ln.trim()
+            if tr.starts_with("- TODO ") {
+                let (r, _) = replace_occurrences(ln, "- TODO ", "- [ ] ")
+                out.push(r)
+            } else if tr.starts_with("- DONE ") {
+                let (r, _) = replace_occurrences(ln, "- DONE ", "- [x] ")
+                out.push(r)
+            } else if tr.starts_with("- DOING ") {
+                let (r, _) = replace_occurrences(ln, "- DOING ", "- [/] ")
+                out.push(r)
+            } else {
+                out.push(ln.clone())
+            }
+        }
+        return .Some(join_doc_lines(out))
+    }
+    if m == "strip_markdown" || m == "plain" {
+        let (s1, _) = replace_occurrences(input, "**", "")
+        let (s2, _) = replace_occurrences(s1, "__", "")
+        let (s3, _) = replace_occurrences(s2, "==", "")
+        let (s4, _) = replace_occurrences(s3, "[[", "")
+        let (s5, _) = replace_occurrences(s4, "]]", "")
+        return .Some(s5)
+    }
+    if m == "eval_calc" || m == "calc" {
+        let rows = brulion_calc.eval_block(input)
+        return .Some(std.json.encode(rows))
+    }
+    .None
+}
+
+// =============================================================================
+// Dispatcher for Domain Engine RPCs (51 methods)
+// =============================================================================
+
+priv fn dispatch_domain_methods(
+    mut s: AppShell
+    method: str
+    params_json: str
+) -> Option<ShellReply> needs { std.sys.Fs } {
+    // --- Tasks (8) ---
+    if method == "tasks.list" {
+        let _ = match require_open_vault(s, method) {
+            .Ok(r) => r
+            .Err(rep) => return .Some(rep)
+        }
+        let query_str = param_str_or(params_json, ["query", ""], "")
+        if !query_str.trim().is_empty() {
+            let res = match (try brulion_query.run_query(s.index, query_str, s.now.date)) {
+                .Ok(r) => r
+                .Err(_) => return .Some(err_reply(method, .NativeBlood, "invalid_query", "Invalid task query syntax"))
+            }
+            return .Some(ok_reply(method, std.json.encode(res)))
+        }
+        let include_done = param_bool_or(params_json, "includeDone", "include_done", false)
+        let tasks = s.index.all_tasks(include_done)
+        return .Some(ok_reply(method, std.json.encode(tasks)))
+    }
+
+    if method == "tasks.toggle" {
+        let root = match require_open_vault(s, method) {
+            .Ok(r) => r
+            .Err(rep) => return .Some(rep)
+        }
+        let page_raw = match resolve_target_page_param(params_json) {
+            .Some(p) => p
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing 'pageId'"))
+        }
+        let line_idx = match param_u64(params_json, "lineIdx", "line_idx") {
+            .Some(n) => n
+            .None => match param_u64(params_json, "line", "") {
+                .Some(n) => n
+                .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing 'lineIdx'"))
+            }
+        }
+        let actual = match find_canonical_page_path(s.index, page_raw) {
+            .Some(p) => p
+            .None => return .Some(err_reply(method, .NativeBlood, "not_found", "Page '$page_raw' not found"))
+        }
+        let content = s.index.read(actual) catch {
+            e => return .Some(index_error_reply(method, e))
+        }
+        let lines = split_doc_lines(content)
+        if line_idx >= lines.len() {
+            return .Some(err_reply(method, .NativeBlood, "invalid_params", "Task line index out of bounds"))
+        }
+        let today_iso = brulion_dates.format_date(s.now.date)
+        let (next_line, completed) = toggle_task_checkbox_line(lines[line_idx], today_iso)
+        lines[line_idx] = next_line.clone()
+        let saved = match write_page_to_disk_and_index(mut s, root, actual, join_doc_lines(lines)) {
+            .Ok(p) => p
+            .Err(rep) => return .Some(rep)
+        }
+        let _ = s.events.push(.PageUpdated, std.json.encode(saved))
+        let _ = s.events.push(.TasksChanged, std.json.encode(saved))
+        return .Some(ok_reply(method, std.json.encode(TaskMutationDto {
+            path: saved
+            line_idx
+            line: next_line
+            completed
+        })))
+    }
+
+    if method == "tasks.add" {
+        let root = match require_open_vault(s, method) {
+            .Ok(r) => r
+            .Err(rep) => return .Some(rep)
+        }
+        let text = match param_str(params_json, "text", "title") {
+            .Some(t) if !t.trim().is_empty() => t
+            _ => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing task 'text'"))
+        }
+        let cfg = brulion_vault.load_config(root)
+        let today_iso = brulion_dates.format_date(s.now.date)
+        let target_raw = param_str_or(params_json, ["pageId", "path"], "${cfg.journals_folder}/${today_iso}.md")
+        let cap = brulion_dates.capture_task_line(text, s.now)
+        let existed = find_canonical_page_path(s.index, target_raw).is_some()
+        let actual = find_canonical_page_path(s.index, target_raw) ?? target_raw
+        let prev = match (try s.index.read(actual)) {
+            .Ok(c) => c
+            .Err(_) => "# ${brulion_vault.page_title_from_rel(actual)}\n"
+        }
+        let lines = split_doc_lines(prev)
+        let new_line_idx = lines.len()
+        lines.push(cap.formatted_task.clone())
+        let saved = match write_page_to_disk_and_index(mut s, root, actual, join_doc_lines(lines)) {
+            .Ok(p) => p
+            .Err(rep) => return .Some(rep)
+        }
+        if existed {
+            let _ = s.events.push(.PageUpdated, std.json.encode(saved))
+        } else {
+            let _ = s.events.push(.PageCreated, std.json.encode(saved))
+        }
+        let _ = s.events.push(.TasksChanged, std.json.encode(saved))
+        return .Some(ok_reply(method, std.json.encode(TaskMutationDto {
+            path: saved
+            line_idx: new_line_idx
+            line: cap.formatted_task
+            completed: false
+        })))
+    }
+
+    if method == "tasks.update" {
+        let root = match require_open_vault(s, method) {
+            .Ok(r) => r
+            .Err(rep) => return .Some(rep)
+        }
+        let page_raw = match resolve_target_page_param(params_json) {
+            .Some(p) => p
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing 'pageId'"))
+        }
+        let line_idx = match param_u64(params_json, "lineIdx", "line_idx") {
+            .Some(n) => n
+            .None => match param_u64(params_json, "line", "") {
+                .Some(n) => n
+                .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing 'lineIdx'"))
+            }
+        }
+        let new_text = match param_str(params_json, "text", "content") {
+            .Some(t) if !t.trim().is_empty() => t.trim()
+            _ => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing updated 'text'"))
+        }
+        let actual = match find_canonical_page_path(s.index, page_raw) {
+            .Some(p) => p
+            .None => return .Some(err_reply(method, .NativeBlood, "not_found", "Page '$page_raw' not found"))
+        }
+        let content = s.index.read(actual) catch {
+            e => return .Some(index_error_reply(method, e))
+        }
+        let lines = split_doc_lines(content)
+        if line_idx >= lines.len() {
+            return .Some(err_reply(method, .NativeBlood, "invalid_params", "Task line index out of bounds"))
+        }
+        let status_raw = param_str_or(params_json, ["status", ""], "todo")
+        let s_lo = brulion_vault.fold_case(status_raw)
+        let box_tok = if s_lo == "done" {
+            "[x]"
+        } else if s_lo == "doing" {
+            "[/]"
+        } else if s_lo == "cancelled" {
+            "[-]"
+        } else {
+            "[ ]"
+        }
+        let due_str = param_str_or(params_json, ["due", ""], "")
+        let updated_line = if due_str.is_empty() {
+            "- ${box_tok} ${new_text}"
+        } else {
+            "- ${box_tok} ${new_text} 📅 ${due_str}"
+        }
+        lines[line_idx] = updated_line.clone()
+        let saved = match write_page_to_disk_and_index(mut s, root, actual, join_doc_lines(lines)) {
+            .Ok(p) => p
+            .Err(rep) => return .Some(rep)
+        }
+        let _ = s.events.push(.PageUpdated, std.json.encode(saved))
+        let _ = s.events.push(.TasksChanged, std.json.encode(saved))
+        return .Some(ok_reply(method, std.json.encode(TaskMutationDto {
+            path: saved
+            line_idx
+            line: updated_line
+            completed: s_lo == "done"
+        })))
+    }
+
+    if method == "tasks.timeSummary" {
+        let _ = match require_open_vault(s, method) {
+            .Ok(r) => r
+            .Err(rep) => return .Some(rep)
+        }
+        let today_ep = brulion_dates.date_to_epoch_days(s.now.date)
+        let all = s.index.all_tasks(true)
+        let open_c = 0u64
+        let done_c = 0u64
+        let overdue_c = 0u64
+        let today_c = 0u64
+        let upcoming_c = 0u64
+        let unsched_c = 0u64
+        for t in all {
+            if t.status is .Done | .Cancelled {
+                done_c += 1u64
+            } else {
+                open_c += 1u64
+                match t.due {
+                    .Some(dt) => {
+                        let ep = brulion_dates.date_to_epoch_days(dt.date)
+                        if ep < today_ep {
+                            overdue_c += 1u64
+                        } else if ep == today_ep {
+                            today_c += 1u64
+                        } else {
+                            upcoming_c += 1u64
+                        }
+                    }
+                    .None => unsched_c += 1u64
+                }
+            }
+        }
+        return .Some(ok_reply(method, std.json.encode(TasksTimeSummaryDto {
+            total: all.len()
+            open: open_c
+            done: done_c
+            overdue: overdue_c
+            due_today: today_c
+            upcoming: upcoming_c
+            unscheduled: unsched_c
+        })))
+    }
+
+    if method == "tasks.savedQueries" {
+        return .Some(ok_reply(method, std.json.encode(s.saved_task_queries)))
+    }
+
+    if method == "tasks.saveQuery" {
+        let id = match param_str(params_json, "id", "name") {
+            .Some(v) if !v.trim().is_empty() => v.trim()
+            _ => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing 'id' or 'name'"))
+        }
+        let name = param_str_or(params_json, ["name", "title"], id)
+        let query = match param_str(params_json, "query", "") {
+            .Some(q) if !q.trim().is_empty() => q
+            _ => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing 'query'"))
+        }
+        if (try brulion_query.parse_query(query, s.now.date)).is_err() {
+            return .Some(err_reply(method, .NativeBlood, "invalid_query", "Task query failed validation"))
+        }
+        let next: Vec<SavedTaskQueryEntry> = []
+        let updated = false
+        for item in s.saved_task_queries {
+            if item.id == id {
+                next.push(SavedTaskQueryEntry { id: id.clone(), name: name.clone(), query: query.clone() })
+                updated = true
+            } else {
+                next.push(item.clone())
+            }
+        }
+        if !updated {
+            next.push(SavedTaskQueryEntry { id, name, query })
+        }
+        s.saved_task_queries = next
+        let encoded = std.json.encode(s.saved_task_queries)
+        let _ = s.events.push(.SettingsChanged, encoded)
+        return .Some(ok_reply(method, encoded))
+    }
+
+    if method == "tasks.deleteQuery" {
+        let id = match param_str(params_json, "id", "name") {
+            .Some(v) if !v.trim().is_empty() => v.trim()
+            _ => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing 'id'"))
+        }
+        let next: Vec<SavedTaskQueryEntry> = []
+        let removed = false
+        for item in s.saved_task_queries {
+            if item.id == id {
+                removed = true
+            } else {
+                next.push(item.clone())
+            }
+        }
+        if !removed {
+            return .Some(err_reply(method, .NativeBlood, "not_found", "Saved task query '$id' not found"))
+        }
+        s.saved_task_queries = next
+        let encoded = std.json.encode(s.saved_task_queries)
+        let _ = s.events.push(.SettingsChanged, encoded)
+        return .Some(ok_reply(method, encoded))
+    }
+
+    // --- Reminders (2) ---
+    if method == "reminders.snooze" {
+        let _ = match require_open_vault(s, method) {
+            .Ok(r) => r
+            .Err(rep) => return .Some(rep)
+        }
+        let key = match param_str(params_json, "id", "key") {
+            .Some(k) if !k.trim().is_empty() => k.trim()
+            _ => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing reminder 'id' or 'key'"))
+        }
+        let minutes = param_i64(params_json, "minutes", "deltaMinutes") ?? 15i64
+        if minutes <= 0i64 {
+            return .Some(err_reply(method, .NativeBlood, "invalid_params", "Snooze minutes must be positive"))
+        }
+        let now_min = brulion_dates.datetime_to_minutes(s.now, brulion_dates.Time { hour: 9u8, minute: 0u8 })
+        let base_entry = match s.reminders_state.lookup(key) {
+            .Some(existing) => existing
+            .None => {
+                let is_alarm = param_bool_or(params_json, "isAlarm", "is_alarm", false)
+                let kind = if is_alarm { brulion_dates.ReminderKind.Alarm } else { brulion_dates.ReminderKind.Reminder }
+                brulion_dates.make_reminder(now_min, kind, .Once)
+            }
+        }
+        let ticked = brulion_dates.reminder_tick(base_entry, now_min)
+        let snoozed = brulion_dates.reminder_snooze(ticked, now_min, minutes)
+        s.reminders_state.insert(key.clone(), snoozed)
+        let dto = ReminderSnoozeDto { key, entry: snoozed }
+        let encoded = std.json.encode(dto)
+        let _ = s.events.push(.TasksChanged, encoded)
+        return .Some(ok_reply(method, encoded))
+    }
+
+    if method == "reminders.dismissMissed" {
+        let _ = match require_open_vault(s, method) {
+            .Ok(r) => r
+            .Err(rep) => return .Some(rep)
+        }
+        let def_time = brulion_dates.Time { hour: 9u8, minute: 0u8 }
+        let now_min = brulion_dates.datetime_to_minutes(s.now, def_time)
+        let dismissed_keys: Vec<str> = []
+        for p in sorted_page_paths(s.index) {
+            let k = brulion_vault.fold_case(p)
+            if s.index.pages.get_view(k) is .Some(page) {
+                for r in page.parsed.reminders {
+                    let rkey = "${page.path}:${r.line_idx}"
+                    let due_min = brulion_dates.datetime_to_minutes(r.datetime, def_time)
+                    if due_min <= now_min && !r.task_completed {
+                        let cur = match s.reminders_state.lookup(rkey) {
+                            .Some(e) => e
+                            .None => {
+                                let kind = if r.is_alarm { brulion_dates.ReminderKind.Alarm } else { brulion_dates.ReminderKind.Reminder }
+                                brulion_dates.make_reminder(due_min, kind, .Once)
+                            }
+                        }
+                        if !(cur.phase is .Dismissed | .SuppressedDone) {
+                            let ticked = brulion_dates.reminder_tick(cur, now_min)
+                            let dismissed = brulion_dates.reminder_dismiss(ticked)
+                            s.reminders_state.insert(rkey.clone(), dismissed)
+                            dismissed_keys.push(rkey)
+                        }
+                    }
+                }
+            }
+        }
+        let dto = ReminderDismissMissedDto {
+            dismissed_count: dismissed_keys.len()
+            keys: dismissed_keys
+        }
+        let encoded = std.json.encode(dto)
+        if dto.dismissed_count > 0u64 {
+            let _ = s.events.push(.TasksChanged, encoded)
+        }
+        return .Some(ok_reply(method, encoded))
+    }
+
+    // --- Habits (6) ---
+    if method == "habits.summary" {
+        let _ = match require_open_vault(s, method) {
+            .Ok(r) => r
+            .Err(rep) => return .Some(rep)
+        }
+        let summaries = s.index.habit_summaries(s.now.date)
+        return .Some(ok_reply(method, std.json.encode(summaries)))
+    }
+
+    if method == "habits.create" {
+        let root = match require_open_vault(s, method) {
+            .Ok(r) => r
+            .Err(rep) => return .Some(rep)
+        }
+        let name = match param_str(params_json, "name", "title") {
+            .Some(n) if !n.trim().is_empty() => n.trim()
+            _ => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing habit 'name'"))
+        }
+        let schedule = param_str_or(params_json, ["schedule", ""], "daily")
+        let page_raw = param_str_or(params_json, ["path", "pageId"], "Nawyki.md")
+        let existed = find_canonical_page_path(s.index, page_raw).is_some()
+        let actual = find_canonical_page_path(s.index, page_raw) ?? page_raw
+        let prev = match (try s.index.read(actual)) {
+            .Ok(c) => c
+            .Err(_) => "# Nawyki\n"
+        }
+        let entry = "- ${name}\n  habit:: ${schedule}\n"
+        let next = if prev.is_empty() || prev.ends_with("\n") {
+            "${prev}${entry}"
+        } else {
+            "${prev}\n${entry}"
+        }
+        let saved = match write_page_to_disk_and_index(mut s, root, actual, next) {
+            .Ok(p) => p
+            .Err(rep) => return .Some(rep)
+        }
+        if existed {
+            let _ = s.events.push(.PageUpdated, std.json.encode(saved))
+        } else {
+            let _ = s.events.push(.PageCreated, std.json.encode(saved))
+        }
+        let _ = s.events.push(.TasksChanged, std.json.encode(name))
+        return .Some(ok_reply(method, std.json.encode(HabitMutationDto {
+            name
+            path: saved
+            summaries: s.index.habit_summaries(s.now.date)
+        })))
+    }
+
+    if method == "habits.update" {
+        let root = match require_open_vault(s, method) {
+            .Ok(r) => r
+            .Err(rep) => return .Some(rep)
+        }
+        let name = match param_str(params_json, "name", "id") {
+            .Some(n) if !n.trim().is_empty() => n.trim()
+            _ => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing habit 'name'"))
+        }
+        let new_name = param_str_or(params_json, ["newName", "new_name"], name)
+        let new_schedule = param_str_or(params_json, ["schedule", ""], "daily")
+        let name_lo = brulion_vault.fold_case(name)
+        let found_path = ""
+        for p in sorted_page_paths(s.index) {
+            let k = brulion_vault.fold_case(p)
+            let maybe_write: Option<(str, str)> = match s.index.pages.get_view(k) {
+                .Some(page) => {
+                    let target_line: Option<u64> = for h in page.parsed.habits {
+                        if brulion_vault.fold_case(h.name) == name_lo {
+                            break .Some(h.line_idx)
+                        }
+                    } else {
+                        .None
+                    }
+                    match target_line {
+                        .Some(hl) => {
+                            let lines = split_doc_lines(page.content)
+                            if hl < lines.len() {
+                                lines[hl] = "  habit:: ${new_schedule}"
+                                if hl > 0u64 && lines[hl - 1u64].trim().starts_with("- ") {
+                                    lines[hl - 1u64] = "- ${new_name}"
+                                }
+                                .Some((page.path.clone(), join_doc_lines(lines)))
+                            } else {
+                                .None
+                            }
+                        }
+                        .None => .None
+                    }
+                }
+                .None => .None
+            }
+            if maybe_write is .Some((target_path, next_body)) {
+                let saved = match write_page_to_disk_and_index(mut s, root, target_path, next_body) {
+                    .Ok(sp) => sp
+                    .Err(rep) => return .Some(rep)
+                }
+                found_path = saved
+                break
+            }
+        }
+        if found_path.is_empty() {
+            return .Some(err_reply(method, .NativeBlood, "not_found", "Habit '$name' not found"))
+        }
+        let _ = s.events.push(.PageUpdated, std.json.encode(found_path))
+        let _ = s.events.push(.TasksChanged, std.json.encode(new_name))
+        return .Some(ok_reply(method, std.json.encode(HabitMutationDto {
+            name: new_name
+            path: found_path
+            summaries: s.index.habit_summaries(s.now.date)
+        })))
+    }
+
+    if method == "habits.delete" {
+        let root = match require_open_vault(s, method) {
+            .Ok(r) => r
+            .Err(rep) => return .Some(rep)
+        }
+        let name = match param_str(params_json, "name", "id") {
+            .Some(n) if !n.trim().is_empty() => n.trim()
+            _ => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing habit 'name'"))
+        }
+        let name_lo = brulion_vault.fold_case(name)
+        let found_path = ""
+        for p in sorted_page_paths(s.index) {
+            let k = brulion_vault.fold_case(p)
+            let maybe_write: Option<(str, str)> = match s.index.pages.get_view(k) {
+                .Some(page) => {
+                    let target_line: Option<u64> = for h in page.parsed.habits {
+                        if brulion_vault.fold_case(h.name) == name_lo {
+                            break .Some(h.line_idx)
+                        }
+                    } else {
+                        .None
+                    }
+                    match target_line {
+                        .Some(hl) => {
+                            let lines = split_doc_lines(page.content)
+                            let drop_prev = hl > 0u64 && lines[hl - 1u64].trim().starts_with("- ")
+                            let kept: Vec<str> = []
+                            for i in 0..lines.len() {
+                                if i == hl || (drop_prev && i == hl - 1u64) {
+                                    continue
+                                }
+                                kept.push(lines[i].clone())
+                            }
+                            .Some((page.path.clone(), join_doc_lines(kept)))
+                        }
+                        .None => .None
+                    }
+                }
+                .None => .None
+            }
+            if maybe_write is .Some((target_path, next_body)) {
+                let saved = match write_page_to_disk_and_index(mut s, root, target_path, next_body) {
+                    .Ok(sp) => sp
+                    .Err(rep) => return .Some(rep)
+                }
+                found_path = saved
+                break
+            }
+        }
+        if found_path.is_empty() {
+            return .Some(err_reply(method, .NativeBlood, "not_found", "Habit '$name' not found"))
+        }
+        let _ = s.events.push(.PageUpdated, std.json.encode(found_path))
+        let _ = s.events.push(.TasksChanged, std.json.encode(name))
+        return .Some(ok_reply(method, std.json.encode(HabitMutationDto {
+            name
+            path: found_path
+            summaries: s.index.habit_summaries(s.now.date)
+        })))
+    }
+
+    if method == "habits.toggle" || method == "habits.log" {
+        let root = match require_open_vault(s, method) {
+            .Ok(r) => r
+            .Err(rep) => return .Some(rep)
+        }
+        let name = match param_str(params_json, "name", "habit") {
+            .Some(n) if !n.trim().is_empty() => n.trim()
+            _ => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing habit 'name'"))
+        }
+        let date_raw = param_str_or(params_json, ["date", ""], brulion_dates.format_date(s.now.date))
+        let d = match (try brulion_dates.parse_iso_date(date_raw)) {
+            .Ok(v) => v
+            .Err(_) => return .Some(err_reply(method, .NativeBlood, "invalid_date", "Expected YYYY-MM-DD date"))
+        }
+        let ds = brulion_dates.format_date(d)
+        let cfg = brulion_vault.load_config(root)
+        let rel = "${cfg.journals_folder}/${ds}.md"
+        let existed = find_canonical_page_path(s.index, rel).is_some()
+        let prev = match (try s.index.read(rel)) {
+            .Ok(c) => c
+            .Err(_) => "# ${ds}\n"
+        }
+        let lines = split_doc_lines(prev)
+        let name_lo = brulion_vault.fold_case(name)
+        let found_idx: Option<u64> = for i in 0..lines.len() {
+            let l_lo = brulion_vault.fold_case(lines[i])
+            if l_lo.contains(name_lo) && (lines[i].contains("- [") ) {
+                break .Some(i)
+            }
+        } else {
+            .None
+        }
+        let value_note = param_str_or(params_json, ["value", "note"], "")
+        match found_idx {
+            .Some(idx) => {
+                if method == "habits.toggle" {
+                    let (toggled, _) = toggle_task_checkbox_line(lines[idx], ds)
+                    lines[idx] = toggled
+                } else {
+                    let suffix = if value_note.is_empty() { "" } else { " (${value_note})" }
+                    lines[idx] = "- [x] ${name}${suffix} ✅ ${ds}"
+                }
+            }
+            .None => {
+                let suffix = if value_note.is_empty() { "" } else { " (${value_note})" }
+                lines.push("- [x] ${name}${suffix} ✅ ${ds}")
+            }
+        }
+        let saved = match write_page_to_disk_and_index(mut s, root, rel, join_doc_lines(lines)) {
+            .Ok(p) => p
+            .Err(rep) => return .Some(rep)
+        }
+        if existed {
+            let _ = s.events.push(.PageUpdated, std.json.encode(saved))
+        } else {
+            let _ = s.events.push(.PageCreated, std.json.encode(saved))
+        }
+        let _ = s.events.push(.TasksChanged, std.json.encode(name))
+        return .Some(ok_reply(method, std.json.encode(HabitMutationDto {
+            name
+            path: saved
+            summaries: s.index.habit_summaries(s.now.date)
+        })))
+    }
+
+    // --- Calendar (1) & Dates (1) ---
+    if method == "calendar.range" {
+        let _ = match require_open_vault(s, method) {
+            .Ok(r) => r
+            .Err(rep) => return .Some(rep)
+        }
+        let start_raw = param_str_or(params_json, ["start", "from"], brulion_dates.format_date(s.now.date))
+        let end_raw = param_str_or(params_json, ["end", "to"], brulion_dates.format_date(brulion_dates.add_days(s.now.date, 30i64)))
+        let start_d = match (try brulion_dates.parse_iso_date(start_raw)) {
+            .Ok(v) => v
+            .Err(_) => return .Some(err_reply(method, .NativeBlood, "invalid_date", "Invalid 'start' date"))
+        }
+        let end_d = match (try brulion_dates.parse_iso_date(end_raw)) {
+            .Ok(v) => v
+            .Err(_) => return .Some(err_reply(method, .NativeBlood, "invalid_date", "Invalid 'end' date"))
+        }
+        let lo_ep = brulion_dates.date_to_epoch_days(start_d)
+        let hi_ep = brulion_dates.date_to_epoch_days(end_d)
+        let items: Vec<CalendarItemDto> = []
+        for p in sorted_page_paths(s.index) {
+            let k = brulion_vault.fold_case(p)
+            if s.index.pages.get_view(k) is .Some(page) {
+                if (try brulion_dates.parse_iso_date(page.title)) is .Ok(jd) {
+                    let ep = brulion_dates.date_to_epoch_days(jd)
+                    if ep >= lo_ep && ep <= hi_ep {
+                        items.push(CalendarItemDto {
+                            date: brulion_dates.format_date(jd)
+                            kind: "journal"
+                            title: page.title.clone()
+                            path: page.path.clone()
+                            line_idx: 0u64
+                        })
+                    }
+                }
+                for t in page.parsed.tasks {
+                    if t.due is .Some(dt) {
+                        let ep = brulion_dates.date_to_epoch_days(dt.date)
+                        if ep >= lo_ep && ep <= hi_ep {
+                            items.push(CalendarItemDto {
+                                date: brulion_dates.format_date(dt.date)
+                                kind: "task"
+                                title: t.text.clone()
+                                path: page.path.clone()
+                                line_idx: t.line_idx
+                            })
+                        }
+                    }
+                }
+                for r in page.parsed.reminders {
+                    let ep = brulion_dates.date_to_epoch_days(r.datetime.date)
+                    if ep >= lo_ep && ep <= hi_ep {
+                        items.push(CalendarItemDto {
+                            date: brulion_dates.format_date(r.datetime.date)
+                            kind: if r.is_alarm { "alarm" } else { "reminder" }
+                            title: r.text.clone()
+                            path: page.path.clone()
+                            line_idx: r.line_idx
+                        })
+                    }
+                }
+            }
+        }
+        items.sort_by { (a: CalendarItemDto, b: CalendarItemDto) -> Ordering =>
+            let dc = a.date.cmp(b.date)
+            if dc is .Equal { a.path.cmp(b.path) } else { dc }
+        }
+        return .Some(ok_reply(method, std.json.encode(items)))
+    }
+
+    if method == "dates.parse" {
+        let phrase = match param_str(params_json, "phrase", "text") {
+            .Some(p) if !p.trim().is_empty() => p
+            _ => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing 'phrase'"))
+        }
+        let parsed = match (try brulion_dates.parse_natural_datetime(phrase, s.now)) {
+            .Ok(dt) => dt
+            .Err(_) => return .Some(err_reply(method, .NativeBlood, "invalid_phrase", "Could not parse natural date phrase"))
+        }
+        return .Some(ok_reply(method, std.json.encode(parsed)))
+    }
+
+    // --- Search (4) ---
+    if method == "search.query" {
+        let _ = match require_open_vault(s, method) {
+            .Ok(r) => r
+            .Err(rep) => return .Some(rep)
+        }
+        let q = param_str_or(params_json, ["query", "q"], "")
+        let limit = param_u64(params_json, "limit", "") ?? 100u64
+        let hits = s.index.search(q)
+        let out: Vec<brulion_index.SearchHit> = []
+        for i in 0..hits.len() {
+            if i >= limit {
+                break
+            }
+            out.push(hits[i].clone())
+        }
+        return .Some(ok_reply(method, std.json.encode(out)))
+    }
+
+    if method == "search.savedList" {
+        return .Some(ok_reply(method, std.json.encode(s.saved_searches)))
+    }
+
+    if method == "search.save" {
+        let id = match param_str(params_json, "id", "name") {
+            .Some(v) if !v.trim().is_empty() => v.trim()
+            _ => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing 'id' or 'name'"))
+        }
+        let name = param_str_or(params_json, ["name", "title"], id)
+        let query = match param_str(params_json, "query", "") {
+            .Some(q) if !q.trim().is_empty() => q
+            _ => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing 'query'"))
+        }
+        let next: Vec<SavedSearchEntry> = []
+        let replaced = false
+        for item in s.saved_searches {
+            if item.id == id {
+                next.push(SavedSearchEntry { id: id.clone(), name: name.clone(), query: query.clone() })
+                replaced = true
+            } else {
+                next.push(item.clone())
+            }
+        }
+        if !replaced {
+            next.push(SavedSearchEntry { id, name, query })
+        }
+        s.saved_searches = next
+        let encoded = std.json.encode(s.saved_searches)
+        let _ = s.events.push(.SettingsChanged, encoded)
+        return .Some(ok_reply(method, encoded))
+    }
+
+    if method == "search.delete" {
+        let id = match param_str(params_json, "id", "name") {
+            .Some(v) if !v.trim().is_empty() => v.trim()
+            _ => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing 'id'"))
+        }
+        let next: Vec<SavedSearchEntry> = []
+        let removed = false
+        for item in s.saved_searches {
+            if item.id == id {
+                removed = true
+            } else {
+                next.push(item.clone())
+            }
+        }
+        if !removed {
+            return .Some(err_reply(method, .NativeBlood, "not_found", "Saved search '$id' not found"))
+        }
+        s.saved_searches = next
+        let encoded = std.json.encode(s.saved_searches)
+        let _ = s.events.push(.SettingsChanged, encoded)
+        return .Some(ok_reply(method, encoded))
+    }
+
+    // --- Tags (3) ---
+    if method == "tags.list" {
+        let _ = match require_open_vault(s, method) {
+            .Ok(r) => r
+            .Err(rep) => return .Some(rep)
+        }
+        let counts = Map.new<str, u64>()
+        for p in sorted_page_paths(s.index) {
+            let k = brulion_vault.fold_case(p)
+            if s.index.pages.get_view(k) is .Some(page) {
+                let page_seen = Set.new<str>()
+                for tg in page.parsed.tags {
+                    let tg_s = tg.clone()
+                    let norm_t = brulion_vault.fold_case(tg_s)
+                    if page_seen.insert(norm_t.clone()) {
+                        let cur = counts.lookup(norm_t) ?? 0u64
+                        counts.insert(move norm_t, cur + 1u64)
+                    }
+                }
+            }
+        }
+        let out: Vec<TagCountDto> = []
+        for tk in counts.keys_view() {
+            let cnt = counts.lookup(tk) ?? 0u64
+            out.push(TagCountDto { tag: tk.clone(), page_count: cnt })
+        }
+        out.sort_by { (a: TagCountDto, b: TagCountDto) -> Ordering =>
+            if a.page_count > b.page_count {
+                .Less
+            } else if a.page_count < b.page_count {
+                .Greater
+            } else {
+                a.tag.cmp(b.tag)
+            }
+        }
+        return .Some(ok_reply(method, std.json.encode(out)))
+    }
+
+    if method == "tags.rename" {
+        let root = match require_open_vault(s, method) {
+            .Ok(r) => r
+            .Err(rep) => return .Some(rep)
+        }
+        let old_raw = match param_str(params_json, "oldTag", "from") {
+            .Some(v) if !v.trim().is_empty() => v.trim()
+            _ => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing 'oldTag'"))
+        }
+        let new_raw = match param_str(params_json, "newTag", "to") {
+            .Some(v) if !v.trim().is_empty() => v.trim()
+            _ => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing 'newTag'"))
+        }
+        let old_hash = if old_raw.starts_with("#") { old_raw } else { "#${old_raw}" }
+        let new_hash = if new_raw.starts_with("#") { new_raw } else { "#${new_raw}" }
+        let updated_pages = 0u64
+        let total_repls = 0u64
+        for p in sorted_page_paths(s.index) {
+            let content = (try s.index.read(p)).ok() ?? ""
+            let (next, cnt) = replace_occurrences(content, old_hash, new_hash)
+            if cnt > 0u64 {
+                let _ = match write_page_to_disk_and_index(mut s, root, p, next) {
+                    .Ok(sp) => sp
+                    .Err(rep) => return .Some(rep)
+                }
+                let _ = s.events.push(.PageUpdated, std.json.encode(p))
+                updated_pages += 1u64
+                total_repls += cnt
+            }
+        }
+        return .Some(ok_reply(method, std.json.encode(TagRenameDto {
+            old_tag: old_hash
+            new_tag: new_hash
+            updated_pages
+            replacements: total_repls
+        })))
+    }
+
+    if method == "tags.blocks" {
+        let _ = match require_open_vault(s, method) {
+            .Ok(r) => r
+            .Err(rep) => return .Some(rep)
+        }
+        let tag_raw = match param_str(params_json, "tag", "name") {
+            .Some(v) if !v.trim().is_empty() => v.trim()
+            _ => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing 'tag'"))
+        }
+        let needle = brulion_vault.fold_case(if tag_raw.starts_with("#") { tag_raw } else { "#${tag_raw}" })
+        let out: Vec<TagBlockDto> = []
+        for p in sorted_page_paths(s.index) {
+            let k = brulion_vault.fold_case(p)
+            if s.index.pages.get_view(k) is .Some(page) {
+                for b in page.parsed.blocks {
+                    if brulion_vault.fold_case(b.raw).contains(needle) {
+                        out.push(TagBlockDto {
+                            path: page.path.clone()
+                            line_idx: b.line_idx
+                            text: b.raw.trim()
+                        })
+                    }
+                }
+            }
+        }
+        return .Some(ok_reply(method, std.json.encode(out)))
+    }
+
+    // --- Graph (2) ---
+    if method == "graph.data" {
+        let _ = match require_open_vault(s, method) {
+            .Ok(r) => r
+            .Err(rep) => return .Some(rep)
+        }
+        let pages = sorted_page_paths(s.index)
+        let edges: Vec<GraphEdgeDto> = []
+        let degrees = Map.new<str, u64>()
+        for p in pages {
+            let fwd = s.index.forward_links(p)
+            for tgt in fwd {
+                edges.push(GraphEdgeDto { source: p.clone(), target: tgt.clone() })
+                let ds = degrees.lookup(p) ?? 0u64
+                degrees.insert(p.clone(), ds + 1u64)
+                let dt = degrees.lookup(tgt) ?? 0u64
+                degrees.insert(tgt.clone(), dt + 1u64)
+            }
+        }
+        let nodes: Vec<GraphNodeDto> = []
+        for p in pages {
+            let deg = degrees.lookup(p) ?? 0u64
+            if !s.graph_config.show_orphans && deg == 0u64 {
+                continue
+            }
+            nodes.push(GraphNodeDto {
+                id: p.clone()
+                title: brulion_vault.page_title_from_rel(p)
+                degree: deg
+            })
+        }
+        return .Some(ok_reply(method, std.json.encode(GraphDataDto {
+            nodes
+            edges
+            config: s.graph_config
+        })))
+    }
+
+    if method == "graph.saveConfig" {
+        let cfg = GraphConfigState {
+            show_orphans: param_bool_or(params_json, "showOrphans", "show_orphans", s.graph_config.show_orphans)
+            show_tags: param_bool_or(params_json, "showTags", "show_tags", s.graph_config.show_tags)
+            show_attachments: param_bool_or(params_json, "showAttachments", "show_attachments", s.graph_config.show_attachments)
+            max_depth: param_u64(params_json, "maxDepth", "max_depth") ?? s.graph_config.max_depth
+        }
+        s.graph_config = cfg
+        let encoded = std.json.encode(cfg)
+        let _ = s.events.push(.SettingsChanged, encoded)
+        return .Some(ok_reply(method, encoded))
+    }
+
+    // --- Properties (2) ---
+    if method == "properties.list" {
+        let _ = match require_open_vault(s, method) {
+            .Ok(r) => r
+            .Err(rep) => return .Some(rep)
+        }
+        let counts = Map.new<str, u64>()
+        let samples = Map.new<str, str>()
+        for p in sorted_page_paths(s.index) {
+            let k = brulion_vault.fold_case(p)
+            if s.index.pages.get_view(k) is .Some(page) {
+                for prop in page.parsed.frontmatter {
+                    let pk = brulion_vault.fold_case(prop.key)
+                    let cur = counts.lookup(pk) ?? 0u64
+                    counts.insert(pk.clone(), cur + 1u64)
+                    if !samples.contains(pk) {
+                        samples.insert(move pk, prop.value.clone())
+                    }
+                }
+                for prop in page.parsed.properties {
+                    let pk = brulion_vault.fold_case(prop.key)
+                    let cur = counts.lookup(pk) ?? 0u64
+                    counts.insert(pk.clone(), cur + 1u64)
+                    if !samples.contains(pk) {
+                        samples.insert(move pk, prop.value.clone())
+                    }
+                }
+            }
+        }
+        let out: Vec<PropertySummaryDto> = []
+        for pk in counts.keys_view() {
+            out.push(PropertySummaryDto {
+                key: pk.clone()
+                count: counts.lookup(pk) ?? 0u64
+                sample_value: samples.lookup(pk) ?? ""
+            })
+        }
+        out.sort_by { (a: PropertySummaryDto, b: PropertySummaryDto) -> Ordering => a.key.cmp(b.key) }
+        return .Some(ok_reply(method, std.json.encode(out)))
+    }
+
+    if method == "properties.manage" {
+        let root = match require_open_vault(s, method) {
+            .Ok(r) => r
+            .Err(rep) => return .Some(rep)
+        }
+        let action = brulion_vault.fold_case(param_str_or(params_json, ["action", "op"], ""))
+        let key = match param_str(params_json, "key", "name") {
+            .Some(v) if !v.trim().is_empty() => v.trim()
+            _ => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing property 'key'"))
+        }
+        let updated_pages = 0u64
+        if action == "delete" {
+            for p in sorted_page_paths(s.index) {
+                let prev = (try s.index.read(p)).ok() ?? ""
+                let next = delete_frontmatter_key(prev, key)
+                if next != prev {
+                    let _ = match write_page_to_disk_and_index(mut s, root, p, next) {
+                        .Ok(sp) => sp
+                        .Err(rep) => return .Some(rep)
+                    }
+                    let _ = s.events.push(.PageUpdated, std.json.encode(p))
+                    updated_pages += 1u64
+                }
+            }
+        } else if action == "rename" {
+            let new_key = match param_str(params_json, "newKey", "new_key") {
+                .Some(v) if !v.trim().is_empty() => v.trim()
+                _ => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing 'newKey' for rename"))
+            }
+            let key_lo = brulion_vault.fold_case(key)
+            for p in sorted_page_paths(s.index) {
+                let k = brulion_vault.fold_case(p)
+                let maybe_val: Option<str> = match s.index.pages.get_view(k) {
+                    .Some(page) => for prop in page.parsed.frontmatter {
+                        if brulion_vault.fold_case(prop.key) == key_lo {
+                            break .Some(prop.value.clone())
+                        }
+                    } else {
+                        .None
+                    }
+                    .None => .None
+                }
+                if maybe_val is .Some(val) {
+                    let prev = (try s.index.read(p)).ok() ?? ""
+                    let without_old = delete_frontmatter_key(prev, key)
+                    let next = upsert_frontmatter_key(without_old, new_key, val)
+                    let _ = match write_page_to_disk_and_index(mut s, root, p, next) {
+                        .Ok(sp) => sp
+                        .Err(rep) => return .Some(rep)
+                    }
+                    let _ = s.events.push(.PageUpdated, std.json.encode(p))
+                    updated_pages += 1u64
+                }
+            }
+        } else {
+            return .Some(err_reply(method, .NativeBlood, "invalid_params", "Expected action 'rename' or 'delete'"))
+        }
+        return .Some(ok_reply(method, std.json.encode(PropertyManageDto {
+            action
+            key
+            updated_pages
+        })))
+    }
+
+    // --- Bases (4) ---
+    if method == "bases.list" {
+        let root = match require_open_vault(s, method) {
+            .Ok(r) => r
+            .Err(rep) => return .Some(rep)
+        }
+        let files: Vec<str> = []
+        let _ = collect_base_files_recursive(root, "", mut files) catch {
+            std.sys.IoError { .. } => return .Some(err_reply(method, .NativeBlood, "io_error", "Failed to scan .base files"))
+        }
+        files.sort()
+        return .Some(ok_reply(method, std.json.encode(files)))
+    }
+
+    if method == "bases.evaluate" {
+        let root = match require_open_vault(s, method) {
+            .Ok(r) => r
+            .Err(rep) => return .Some(rep)
+        }
+        let view_name = param_str_or(params_json, ["view", "viewName"], "")
+        let yaml_src = match param_str(params_json, "yaml", "source") {
+            .Some(y) if !y.trim().is_empty() => y
+            _ => {
+                let rel = match param_str(params_json, "path", "") {
+                    .Some(p) if !p.trim().is_empty() => p
+                    _ => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing 'yaml' or 'path'"))
+                }
+                let full = match (try brulion_vault.resolve_in_vault(root, rel)) {
+                    .Ok(f) => f
+                    .Err(e) => return .Some(err_reply(method, .NativeBlood, "jail_error", jail_error_text(e)))
+                }
+                std.sys.Fs.read_text(full) catch {
+                    std.sys.IoError { .. } => return .Some(err_reply(method, .NativeBlood, "not_found", "Base file '$rel' not found"))
+                    std.Malformed { .. } => return .Some(err_reply(method, .NativeBlood, "utf8_error", "Base file invalid UTF-8"))
+                }
+            }
+        }
+        let res = match (try brulion_base.run_base(s.index, yaml_src, view_name)) {
+            .Ok(r) => r
+            .Err(_) => return .Some(err_reply(method, .NativeBlood, "invalid_base", "Failed to parse or evaluate Obsidian Base"))
+        }
+        return .Some(ok_reply(method, std.json.encode(res)))
+    }
+
+    if method == "bases.save" {
+        let root = match require_open_vault(s, method) {
+            .Ok(r) => r
+            .Err(rep) => return .Some(rep)
+        }
+        let rel_raw = match param_str(params_json, "path", "name") {
+            .Some(p) if !p.trim().is_empty() => p.trim()
+            _ => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing base 'path'"))
+        }
+        let yaml_src = match param_str(params_json, "yaml", "content") {
+            .Some(y) if !y.trim().is_empty() => y
+            _ => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing base 'yaml'"))
+        }
+        let spec = match (try brulion_base.parse_base(yaml_src)) {
+            .Ok(sp) => sp
+            .Err(_) => return .Some(err_reply(method, .NativeBlood, "invalid_base", "Invalid Obsidian Base YAML specification"))
+        }
+        let with_ext = if brulion_vault.fold_case(rel_raw).ends_with(".base") { rel_raw } else { "${rel_raw}.base" }
+        let clean_rel = match (try brulion_vault.normalize_vault_rel(with_ext)) {
+            .Ok(p) => p
+            .Err(e) => return .Some(err_reply(method, .NativeBlood, "jail_error", jail_error_text(e)))
+        }
+        let parent = brulion_vault.parent_folder(clean_rel)
+        if !parent.is_empty() {
+            let parent_full = match (try brulion_vault.resolve_in_vault(root, parent)) {
+                .Ok(pf) => pf
+                .Err(e) => return .Some(err_reply(method, .NativeBlood, "jail_error", jail_error_text(e)))
+            }
+            let _ = std.sys.Fs.make_dir_all(parent_full) catch {
+                std.sys.IoError { .. } => return .Some(err_reply(method, .NativeBlood, "io_error", "Failed to create base parent folder"))
+            }
+        }
+        let full = match (try brulion_vault.resolve_in_vault(root, clean_rel)) {
+            .Ok(f) => f
+            .Err(e) => return .Some(err_reply(method, .NativeBlood, "jail_error", jail_error_text(e)))
+        }
+        let _ = std.sys.write_text(full, yaml_src) catch {
+            std.sys.IoError { .. } => return .Some(err_reply(method, .NativeBlood, "io_error", "Failed to save base file"))
+        }
+        return .Some(ok_reply(method, std.json.encode(BaseSaveDto {
+            path: clean_rel
+            view_count: spec.views.len()
+        })))
+    }
+
+    if method == "bases.saveCells" {
+        let root = match require_open_vault(s, method) {
+            .Ok(r) => r
+            .Err(rep) => return .Some(rep)
+        }
+        let page_raw = match resolve_target_page_param(params_json) {
+            .Some(p) => p
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing 'pageId'"))
+        }
+        let key = match param_str(params_json, "key", "property") {
+            .Some(k) if !k.trim().is_empty() => k.trim()
+            _ => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing cell 'key'"))
+        }
+        let value = param_str_or(params_json, ["value", ""], "")
+        let actual = match find_canonical_page_path(s.index, page_raw) {
+            .Some(p) => p
+            .None => return .Some(err_reply(method, .NativeBlood, "not_found", "Page '$page_raw' not found"))
+        }
+        let prev = s.index.read(actual) catch {
+            e => return .Some(index_error_reply(method, e))
+        }
+        let next = upsert_frontmatter_key(prev, key, value)
+        let saved = match write_page_to_disk_and_index(mut s, root, actual, next) {
+            .Ok(p) => p
+            .Err(rep) => return .Some(rep)
+        }
+        let _ = s.events.push(.PageUpdated, std.json.encode(saved))
+        return .Some(ok_reply(method, std.json.encode(BaseSaveCellsDto {
+            path: saved
+            updated_key: key
+            value
+        })))
+    }
+
+    // --- Flashcards (5 NativeBlood) ---
+    if method == "flashcards.due" {
+        let _ = match require_open_vault(s, method) {
+            .Ok(r) => r
+            .Err(rep) => return .Some(rep)
+        }
+        let all = collect_all_cards(s)
+        let deck = param_str_or(params_json, ["deck", ""], "")
+        let due = if deck.trim().is_empty() {
+            brulion_fsrs.due_cards(all, s.now.date)
+        } else {
+            brulion_fsrs.due_cards_in_deck(all, deck, s.now.date)
+        }
+        return .Some(ok_reply(method, std.json.encode(due)))
+    }
+
+    if method == "flashcards.stats" {
+        let _ = match require_open_vault(s, method) {
+            .Ok(r) => r
+            .Err(rep) => return .Some(rep)
+        }
+        let all = collect_all_cards(s)
+        let deck = param_str_or(params_json, ["deck", ""], "")
+        let stats = if deck.trim().is_empty() {
+            brulion_fsrs.deck_stats(all, s.now.date)
+        } else {
+            brulion_fsrs.deck_stats_for_deck(all, deck, s.now.date)
+        }
+        return .Some(ok_reply(method, std.json.encode(stats)))
+    }
+
+    if method == "flashcards.review" {
+        let root = match require_open_vault(s, method) {
+            .Ok(r) => r
+            .Err(rep) => return .Some(rep)
+        }
+        let grade_raw = match param_str(params_json, "grade", "rating") {
+            .Some(g) => g
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing 'grade'"))
+        }
+        let grade = match parse_fsrs_grade(grade_raw) {
+            .Some(g) => g
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Unknown FSRS grade '$grade_raw'"))
+        }
+        let card_id = param_str_or(params_json, ["cardId", "id"], "")
+        let all = collect_all_cards(s)
+        let target_card: Option<brulion_fsrs.ParsedCard> = for c in all {
+            if !card_id.is_empty() && c.id == card_id {
+                break .Some(c.clone())
+            }
+        } else {
+            if card_id.is_empty() && !all.is_empty() {
+                .Some(all[0u64].clone())
+            } else {
+                .None
+            }
+        }
+        let card = match target_card {
+            .Some(c) => c
+            .None => return .Some(err_reply(method, .NativeBlood, "not_found", "Flashcard '$card_id' not found"))
+        }
+        let outcome = brulion_fsrs.review_card(card.card, grade, s.now.date, s.fsrs_params)
+        let seg = brulion_fsrs.format_fsrs_segment(outcome.card, outcome.interval_days)
+        let content = s.index.read(card.path) catch {
+            e => return .Some(index_error_reply(method, e))
+        }
+        let lines = split_doc_lines(content)
+        let target_line = if card.last_line < lines.len() { card.last_line } else { card.line }
+        if target_line < lines.len() {
+            let existing_segs = brulion_fsrs.parse_sr_comment_segments(lines[target_line])
+            let segs: Vec<str> = []
+            let total_sibs = std.num.max(card.siblings, 1u64)
+            for idx in 0..total_sibs {
+                if idx == card.sibling {
+                    segs.push(seg.clone())
+                } else if idx < existing_segs.len() {
+                    segs.push(existing_segs[idx].clone())
+                } else {
+                    segs.push(brulion_fsrs.SR_NEW_SEGMENT.clone())
+                }
+            }
+            let comment = brulion_fsrs.format_sr_comment(segs)
+            lines[target_line] = brulion_fsrs.apply_sr_comment(lines[target_line], comment)
+            let _ = match write_page_to_disk_and_index(mut s, root, card.path, join_doc_lines(lines)) {
+                .Ok(p) => p
+                .Err(rep) => return .Some(rep)
+            }
+            let _ = s.events.push(.PageUpdated, std.json.encode(card.path))
+        }
+        return .Some(ok_reply(method, std.json.encode(FlashcardReviewDto {
+            card_id: card.id
+            path: card.path
+            outcome
+        })))
+    }
+
+    if method == "flashcards.getSettings" {
+        return .Some(ok_reply(method, std.json.encode(s.fsrs_params)))
+    }
+
+    if method == "flashcards.saveSettings" {
+        let next_ret = param_f64(params_json, "desiredRetention", "desired_retention") ?? s.fsrs_params.desired_retention
+        if next_ret <= 0.5 || next_ret >= 1.0 {
+            return .Some(err_reply(method, .NativeBlood, "invalid_params", "desired_retention must be in (0.5, 1.0)"))
+        }
+        let next_max = param_i64(params_json, "maxIntervalDays", "max_interval_days") ?? s.fsrs_params.max_interval_days
+        if next_max < 1i64 {
+            return .Some(err_reply(method, .NativeBlood, "invalid_params", "max_interval_days must be >= 1"))
+        }
+        let next_weights = match param_f64_vec(params_json, "weights", "fsrsWeights") {
+            .Some(w) => {
+                if w.len() != brulion_fsrs.FSRS6_PARAM_COUNT {
+                    return .Some(err_reply(method, .NativeBlood, "invalid_params", "FSRS-6 weights must have exactly 21 entries"))
+                }
+                w
+            }
+            .None => s.fsrs_params.weights.clone()
+        }
+        s.fsrs_params = brulion_fsrs.FsrsParams {
+            weights: next_weights
+            desired_retention: next_ret
+            max_interval_days: next_max
+        }
+        let encoded = std.json.encode(s.fsrs_params)
+        let _ = s.events.push(.SettingsChanged, encoded)
+        return .Some(ok_reply(method, encoded))
+    }
+
+    // --- Gym (6) ---
+    if method == "gym.summary" {
+        let _ = match require_open_vault(s, method) {
+            .Ok(r) => r
+            .Err(rep) => return .Some(rep)
+        }
+        let sessions = collect_all_workouts(s)
+        let weights = collect_all_weights(s)
+        let dto = GymSummaryDto {
+            session_count: sessions.len()
+            total_tonnage_kg: brulion_gym.sessions_total_tonnage(sessions)
+            muscle_volume: brulion_gym.weekly_muscle_volume(sessions)
+            personal_records: brulion_gym.compute_personal_records(sessions)
+            weight_trend: brulion_gym.bodyweight_trend(weights)
+        }
+        return .Some(ok_reply(method, std.json.encode(dto)))
+    }
+
+    if method == "gym.logSet" {
+        let root = match require_open_vault(s, method) {
+            .Ok(r) => r
+            .Err(rep) => return .Some(rep)
+        }
+        let exercise = match param_str(params_json, "exercise", "name") {
+            .Some(e) if !e.trim().is_empty() => e.trim()
+            _ => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing 'exercise'"))
+        }
+        let weight = param_f64(params_json, "weightKg", "weight") ?? 60.0
+        let reps = param_u64(params_json, "reps", "") ?? 8u64
+        let sets = param_u64(params_json, "sets", "") ?? 3u64
+        let date_raw = param_str_or(params_json, ["date", ""], brulion_dates.format_date(s.now.date))
+        let cfg = brulion_vault.load_config(root)
+        let rel = "${cfg.journals_folder}/${date_raw}.md"
+        let existed = find_canonical_page_path(s.index, rel).is_some()
+        let prev = match (try s.index.read(rel)) {
+            .Ok(c) => c
+            .Err(_) => "# ${date_raw}\n"
+        }
+        let set_line = "- [x] [[${exercise}]] ${weight} kg ${sets}×${reps}"
+        let next = if prev.contains("# Trening") || prev.contains("# Workout") {
+            "${prev}${set_line}\n"
+        } else {
+            "${prev}\n## Trening #siłownia\n${set_line}\n"
+        }
+        let saved = match write_page_to_disk_and_index(mut s, root, rel, next) {
+            .Ok(p) => p
+            .Err(rep) => return .Some(rep)
+        }
+        if existed {
+            let _ = s.events.push(.PageUpdated, std.json.encode(saved))
+        } else {
+            let _ = s.events.push(.PageCreated, std.json.encode(saved))
+        }
+        let sessions = collect_all_workouts(s)
+        return .Some(ok_reply(method, std.json.encode(GymMutationDto {
+            path: saved
+            line: set_line
+            session_count: sessions.len()
+        })))
+    }
+
+    if method == "gym.startPlan" {
+        let root = match require_open_vault(s, method) {
+            .Ok(r) => r
+            .Err(rep) => return .Some(rep)
+        }
+        let plan_name = param_str_or(params_json, ["plan", "name"], "FBW A")
+        let exercises = param_str_vec(params_json, "exercises", "") ?? ["Przysiad", "Wyciskanie sztangi na ławce płaskiej", "Martwy ciąg"]
+        let date_raw = param_str_or(params_json, ["date", ""], brulion_dates.format_date(s.now.date))
+        let cfg = brulion_vault.load_config(root)
+        let rel = "${cfg.journals_folder}/${date_raw}.md"
+        let existed = find_canonical_page_path(s.index, rel).is_some()
+        let prev = match (try s.index.read(rel)) {
+            .Ok(c) => c
+            .Err(_) => "# ${date_raw}\n"
+        }
+        let buf = std.bytes.Bytes.new()
+        buf.push_str(prev)
+        buf.push_str("\n## Trening: ${plan_name} #siłownia\n")
+        for ex in exercises {
+            buf.push_str("- [ ] [[${ex}]] 60 kg 3×8\n")
+        }
+        let next = buf.to_str() ?? prev
+        let saved = match write_page_to_disk_and_index(mut s, root, rel, next) {
+            .Ok(p) => p
+            .Err(rep) => return .Some(rep)
+        }
+        if existed {
+            let _ = s.events.push(.PageUpdated, std.json.encode(saved))
+        } else {
+            let _ = s.events.push(.PageCreated, std.json.encode(saved))
+        }
+        let sessions = collect_all_workouts(s)
+        return .Some(ok_reply(method, std.json.encode(GymMutationDto {
+            path: saved
+            line: "## Trening: ${plan_name} #siłownia"
+            session_count: sessions.len()
+        })))
+    }
+
+    if method == "gym.toggleExercise" {
+        let root = match require_open_vault(s, method) {
+            .Ok(r) => r
+            .Err(rep) => return .Some(rep)
+        }
+        let page_raw = match resolve_target_page_param(params_json) {
+            .Some(p) => p
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing 'pageId'"))
+        }
+        let line_idx = match param_u64(params_json, "lineIdx", "line_idx") {
+            .Some(n) => n
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing 'lineIdx'"))
+        }
+        let actual = match find_canonical_page_path(s.index, page_raw) {
+            .Some(p) => p
+            .None => return .Some(err_reply(method, .NativeBlood, "not_found", "Page '$page_raw' not found"))
+        }
+        let content = s.index.read(actual) catch {
+            e => return .Some(index_error_reply(method, e))
+        }
+        let lines = split_doc_lines(content)
+        if line_idx >= lines.len() {
+            return .Some(err_reply(method, .NativeBlood, "invalid_params", "Exercise line index out of bounds"))
+        }
+        let (toggled, _) = toggle_task_checkbox_line(lines[line_idx], brulion_dates.format_date(s.now.date))
+        lines[line_idx] = toggled.clone()
+        let saved = match write_page_to_disk_and_index(mut s, root, actual, join_doc_lines(lines)) {
+            .Ok(p) => p
+            .Err(rep) => return .Some(rep)
+        }
+        let _ = s.events.push(.PageUpdated, std.json.encode(saved))
+        let sessions = collect_all_workouts(s)
+        return .Some(ok_reply(method, std.json.encode(GymMutationDto {
+            path: saved
+            line: toggled
+            session_count: sessions.len()
+        })))
+    }
+
+    if method == "gym.logWeight" {
+        let root = match require_open_vault(s, method) {
+            .Ok(r) => r
+            .Err(rep) => return .Some(rep)
+        }
+        let weight = match param_f64(params_json, "weightKg", "weight") {
+            .Some(w) if w > 0.0 => w
+            _ => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing positive 'weightKg'"))
+        }
+        let date_raw = param_str_or(params_json, ["date", ""], brulion_dates.format_date(s.now.date))
+        let cfg = brulion_vault.load_config(root)
+        let rel = "${cfg.journals_folder}/${date_raw}.md"
+        let existed = find_canonical_page_path(s.index, rel).is_some()
+        let prev = match (try s.index.read(rel)) {
+            .Ok(c) => c
+            .Err(_) => "# ${date_raw}\n"
+        }
+        let line = "- waga:: ${weight} kg"
+        let next = if prev.is_empty() || prev.ends_with("\n") {
+            "${prev}${line}\n"
+        } else {
+            "${prev}\n${line}\n"
+        }
+        let saved = match write_page_to_disk_and_index(mut s, root, rel, next) {
+            .Ok(p) => p
+            .Err(rep) => return .Some(rep)
+        }
+        if existed {
+            let _ = s.events.push(.PageUpdated, std.json.encode(saved))
+        } else {
+            let _ = s.events.push(.PageCreated, std.json.encode(saved))
+        }
+        let trend = brulion_gym.bodyweight_trend(collect_all_weights(s))
+        return .Some(ok_reply(method, std.json.encode(trend)))
+    }
+
+    if method == "gym.exercises" {
+        let query = param_str_or(params_json, ["query", "q"], "")
+        let muscle_raw = param_str_or(params_json, ["muscle", "muscleGroup"], "")
+        let muscle_filter: Option<brulion_gym.MuscleGroup> = if muscle_raw.trim().is_empty() {
+            .None
+        } else {
+            brulion_gym.parse_muscle_group(muscle_raw)
+        }
+        let hits = brulion_gym.search_exercises(query, muscle_filter, .None)
+        return .Some(ok_reply(method, std.json.encode(hits)))
+    }
+
+    // --- Stats (1) ---
+    if method == "stats.summary" {
+        let _ = match require_open_vault(s, method) {
+            .Ok(r) => r
+            .Err(rep) => return .Some(rep)
+        }
+        let page_filter = resolve_target_page_param(params_json)
+        let pages: Vec<str> = match page_filter {
+            .Some(raw) => match find_canonical_page_path(s.index, raw) {
+                .Some(actual) => [actual]
+                .None => return .Some(err_reply(method, .NativeBlood, "not_found", "Page '$raw' not found"))
+            }
+            .None => sorted_page_paths(s.index)
+        }
+        let words = 0u64
+        let chars = 0u64
+        let lines = 0u64
+        let tasks = 0u64
+        let done_tasks = 0u64
+        let links = 0u64
+        let tags = 0u64
+        let headings = 0u64
+        let tables = 0u64
+        for p in pages {
+            let k = brulion_vault.fold_case(p)
+            if s.index.pages.get_view(k) is .Some(page) {
+                words += count_words(page.content)
+                chars += page.content.len()
+                lines += split_doc_lines(page.content).len()
+                tasks += page.parsed.tasks.len()
+                for t in page.parsed.tasks {
+                    if t.status is .Done | .Cancelled {
+                        done_tasks += 1u64
+                    }
+                }
+                links += page.parsed.links.len()
+                tags += page.parsed.tags.len()
+                headings += page.parsed.headings.len()
+                tables += page.parsed.tables.len()
+            }
+        }
+        return .Some(ok_reply(method, std.json.encode(VaultStatsDto {
+            page_count: pages.len()
+            word_count: words
+            char_count: chars
+            line_count: lines
+            task_count: tasks
+            done_task_count: done_tasks
+            open_task_count: tasks - done_tasks
+            link_count: links
+            tag_count: tags
+            heading_count: headings
+            table_count: tables
+        })))
+    }
+
+    // --- Replace (3) ---
+    if method == "replace.preview" {
+        let _ = match require_open_vault(s, method) {
+            .Ok(r) => r
+            .Err(rep) => return .Some(rep)
+        }
+        let find = match param_str(params_json, "find", "query") {
+            .Some(f) if !f.is_empty() => f
+            _ => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing non-empty 'find'"))
+        }
+        let files: Vec<ReplaceFileMatchDto> = []
+        let total = 0u64
+        for p in sorted_page_paths(s.index) {
+            let content = (try s.index.read(p)).ok() ?? ""
+            let (_, cnt) = replace_occurrences(content, find, find)
+            if cnt > 0u64 {
+                let sample = for ln in split_doc_lines(content) {
+                    if ln.contains(find) {
+                        break ln.trim()
+                    }
+                } else {
+                    ""
+                }
+                files.push(ReplaceFileMatchDto { path: p.clone(), count: cnt, sample })
+                total += cnt
+            }
+        }
+        return .Some(ok_reply(method, std.json.encode(ReplacePreviewDto {
+            find
+            total_matches: total
+            files
+        })))
+    }
+
+    if method == "replace.apply" {
+        let root = match require_open_vault(s, method) {
+            .Ok(r) => r
+            .Err(rep) => return .Some(rep)
+        }
+        let find = match param_str(params_json, "find", "query") {
+            .Some(f) if !f.is_empty() => f
+            _ => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing non-empty 'find'"))
+        }
+        let replacement = param_str_or(params_json, ["replace", "replacement"], "")
+        let snapshots: Vec<PageContentSnapshot> = []
+        let updated_pages: Vec<str> = []
+        let total = 0u64
+        for p in sorted_page_paths(s.index) {
+            let prev = (try s.index.read(p)).ok() ?? ""
+            let (next, cnt) = replace_occurrences(prev, find, replacement)
+            if cnt > 0u64 {
+                snapshots.push(PageContentSnapshot { path: p.clone(), content: prev })
+                let _ = match write_page_to_disk_and_index(mut s, root, p, next) {
+                    .Ok(sp) => sp
+                    .Err(rep) => return .Some(rep)
+                }
+                let _ = s.events.push(.PageUpdated, std.json.encode(p))
+                updated_pages.push(p.clone())
+                total += cnt
+            }
+        }
+        let uid = s.next_undo_id
+        s.next_undo_id += 1u64
+        let token = "replace-${uid}"
+        s.replace_undos.insert(token.clone(), ReplaceUndoRecord { token: token.clone(), snapshots })
+        return .Some(ok_reply(method, std.json.encode(ReplaceApplyDto {
+            token
+            total_replacements: total
+            updated_pages
+        })))
+    }
+
+    if method == "replace.undo" {
+        let root = match require_open_vault(s, method) {
+            .Ok(r) => r
+            .Err(rep) => return .Some(rep)
+        }
+        let token = match param_str(params_json, "token", "undoToken") {
+            .Some(t) if !t.is_empty() => t
+            _ => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing replace undo 'token'"))
+        }
+        let rec = match s.replace_undos.remove(token) {
+            .Some(r) => r
+            .None => return .Some(err_reply(method, .NativeBlood, "not_found", "Unknown replace undo token '$token'"))
+        }
+        let restored: Vec<str> = []
+        for snap in rec.snapshots {
+            let _ = match write_page_to_disk_and_index(mut s, root, snap.path, snap.content) {
+                .Ok(sp) => sp
+                .Err(rep) => return .Some(rep)
+            }
+            let _ = s.events.push(.PageUpdated, std.json.encode(snap.path))
+            restored.push(snap.path.clone())
+        }
+        return .Some(ok_reply(method, std.json.encode(ReplaceUndoDto {
+            restored: true
+            restored_pages: restored
+        })))
+    }
+
+    // --- Format (1) ---
+    if method == "format.convert" {
+        let mode = param_str_or(params_json, ["mode", "format"], "obsidian_to_logseq")
+        let input = match param_str(params_json, "text", "content") {
+            .Some(t) => t
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing 'text' or 'content'"))
+        }
+        let converted = match format_markdown_convert(mode, input) {
+            .Some(out) => out
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Unsupported format conversion mode '$mode'"))
+        }
+        return .Some(ok_reply(method, std.json.encode(FormatConvertDto { mode, output: converted })))
+    }
+
+    // --- Table (2) ---
+    if method == "table.mutate" {
+        let root = match require_open_vault(s, method) {
+            .Ok(r) => r
+            .Err(rep) => return .Some(rep)
+        }
+        let page_raw = match resolve_target_page_param(params_json) {
+            .Some(p) => p
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing 'pageId'"))
+        }
+        let actual = match find_canonical_page_path(s.index, page_raw) {
+            .Some(p) => p
+            .None => return .Some(err_reply(method, .NativeBlood, "not_found", "Page '$page_raw' not found"))
+        }
+        let table_idx = param_u64(params_json, "tableIndex", "table_index") ?? 0u64
+        let op = brulion_vault.fold_case(param_str_or(params_json, ["action", "op"], "set_cell"))
+        let content = s.index.read(actual) catch {
+            e => return .Some(index_error_reply(method, e))
+        }
+        let parsed = brulion_markdown.parse_note(content)
+        if table_idx >= parsed.tables.len() {
+            return .Some(err_reply(method, .NativeBlood, "not_found", "Table index out of bounds"))
+        }
+        let tbl = parsed.tables[table_idx].clone()
+        let headers = tbl.headers.clone()
+        let aligns = tbl.alignments.clone()
+        let rows = tbl.rows.clone()
+
+        if op == "set_cell" || op == "setcell" {
+            let r = param_u64(params_json, "row", "") ?? 0u64
+            let c = param_u64(params_json, "col", "column") ?? 0u64
+            let val = param_str_or(params_json, ["value", ""], "")
+            if r >= rows.len() || c >= headers.len() {
+                return .Some(err_reply(method, .NativeBlood, "invalid_params", "Cell coordinates out of bounds"))
+            }
+            let row_copy = rows[r].clone()
+            let need = c + 1u64
+            if row_copy.len() < need {
+                let extra = need - row_copy.len()
+                row_copy.reserve(extra)
+                for _ in 0..extra {
+                    row_copy.push("")
+                }
+            }
+            row_copy[c] = val
+            rows[r] = row_copy
+        } else if op == "add_row" || op == "addrow" {
+            let new_row: Vec<str> = match param_str_vec(params_json, "cells", "values") {
+                .Some(cs) => cs
+                .None => {
+                    let blank: Vec<str> = []
+                    for _ in 0..headers.len() {
+                        blank.push("")
+                    }
+                    blank
+                }
+            }
+            rows.push(new_row)
+        } else if op == "delete_row" || op == "deleterow" {
+            let r = param_u64(params_json, "row", "") ?? 0u64
+            if r >= rows.len() {
+                return .Some(err_reply(method, .NativeBlood, "invalid_params", "Row index out of bounds"))
+            }
+            let next_rows: Vec<Vec<str>> = []
+            for i in 0..rows.len() {
+                if i != r {
+                    next_rows.push(rows[i].clone())
+                }
+            }
+            rows = next_rows
+        } else {
+            return .Some(err_reply(method, .NativeBlood, "invalid_params", "Unsupported table mutation op '$op'"))
+        }
+
+        let lines = split_doc_lines(content)
+        let rendered = render_gfm_table(headers, aligns, rows)
+        let rebuilt: Vec<str> = []
+        for i in 0..lines.len() {
+            if i < tbl.start_line || i > tbl.end_line {
+                rebuilt.push(lines[i].clone())
+            } else if i == tbl.start_line {
+                for rline in rendered {
+                    rebuilt.push(rline.clone())
+                }
+            }
+        }
+        let saved = match write_page_to_disk_and_index(mut s, root, actual, join_doc_lines(rebuilt)) {
+            .Ok(p) => p
+            .Err(rep) => return .Some(rep)
+        }
+        let _ = s.events.push(.PageUpdated, std.json.encode(saved))
+        return .Some(ok_reply(method, std.json.encode(TableMutateDto {
+            path: saved
+            table_index: table_idx
+            rows: rows.len()
+            cols: headers.len()
+        })))
+    }
+
+    if method == "table.exportCsv" {
+        let table_idx = param_u64(params_json, "tableIndex", "table_index") ?? 0u64
+        let source_md = match param_str(params_json, "markdown", "content") {
+            .Some(md) if !md.trim().is_empty() => md
+            _ => {
+                let _ = match require_open_vault(s, method) {
+                    .Ok(r) => r
+                    .Err(rep) => return .Some(rep)
+                }
+                let page_raw = match resolve_target_page_param(params_json) {
+                    .Some(p) => p
+                    .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing 'pageId' or 'markdown'"))
+                }
+                let actual = match find_canonical_page_path(s.index, page_raw) {
+                    .Some(p) => p
+                    .None => return .Some(err_reply(method, .NativeBlood, "not_found", "Page '$page_raw' not found"))
+                }
+                s.index.read(actual) catch {
+                    e => return .Some(index_error_reply(method, e))
+                }
+            }
+        }
+        let parsed = brulion_markdown.parse_note(source_md)
+        if table_idx >= parsed.tables.len() {
+            return .Some(err_reply(method, .NativeBlood, "not_found", "Table index out of bounds"))
+        }
+        let tbl = parsed.tables[table_idx].clone()
+        let csv_lines: Vec<str> = []
+        let hdr_escaped: Vec<str> = []
+        for h in tbl.headers {
+            hdr_escaped.push(csv_escape_field(h))
+        }
+        csv_lines.push(std.text.join(hdr_escaped, ","))
+        for row in tbl.rows {
+            let cells: Vec<str> = []
+            for c in row {
+                cells.push(csv_escape_field(c))
+            }
+            csv_lines.push(std.text.join(cells, ","))
+        }
+        return .Some(ok_reply(method, std.json.encode(TableExportCsvDto {
+            csv: join_doc_lines(csv_lines)
+            rows: tbl.rows.len()
+        })))
+    }
+
+    .None
+}

@@ -1,0 +1,477 @@
+namespace brulion_shell
+
+// =============================================================================
+// Wave 3 RPC Handlers: Trash, Version History, Conflicts, Cleanup,
+// Templates (§12), and Shared-Notebook Comments (19 NativeBlood methods)
+// =============================================================================
+
+@derive(Eq, Show, std.Json)
+pub struct TrashRestoreDto {
+    pub restored_path: str
+}
+
+@derive(Eq, Show, std.Json)
+pub struct TrashDeletePermanentDto {
+    pub entry_id: str
+    pub deleted: bool
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct TrashEmptyDto {
+    pub removed_count: u64
+}
+
+@derive(Eq, Show, std.Json)
+pub struct HistoryReadDto {
+    pub path: str
+    pub version_id: str
+    pub content: str
+}
+
+@derive(Eq, Show, std.Json)
+pub struct HistoryRestoreDto {
+    pub path: str
+    pub version_id: str
+    pub content: str
+}
+
+@derive(Eq, Show, std.Json)
+pub struct TemplateSaveDto {
+    pub template_path: str
+    pub source_path: str
+}
+
+@derive(Eq, Show, std.Json)
+pub struct TemplateInsertDto {
+    pub content: str
+    pub cursor_offset: Option<u64>
+    pub expanded_vars: Vec<str>
+}
+
+@derive(Eq, Show, std.Json)
+pub struct CommentDeleteDto {
+    pub thread_id: str
+    pub trashed_entry_id: str
+}
+
+priv fn wave3_now_iso(s: AppShell) -> str {
+    brulion_dates.format_datetime(s.now)
+}
+
+priv fn wave3_reload_index(mut s: AppShell, root: str) needs { std.sys.Fs } {
+    let files_opt: Option<Vec<str>> = try brulion_vault.list_markdown_files(root)
+    let files = match files_opt {
+        .Some(v) => v
+        .None => return
+    }
+    let idx = brulion_index.VaultIndex.new()
+    for rel in files {
+        let content_opt: Option<str> = try brulion_vault.read_note(root, rel)
+        let content = match content_opt {
+            .Some(c) => c
+            .None => continue
+        }
+        let _ = match (try idx.upsert(rel, content)) {
+            .Ok(p) => p.len()
+            .Err(_) => 0u64
+        }
+    }
+    s.index = move idx
+}
+
+priv fn wave3_history_err_reply(method: str, e: brulion_history.HistoryError) -> ShellReply {
+    match e {
+        .InvalidPath => err_reply(method, .NativeBlood, "invalid_path", "Path rejected by vault jail")
+        .NotFound => err_reply(method, .NativeBlood, "not_found", "Requested item not found")
+        .NotOrphan => err_reply(method, .NativeBlood, "not_orphan", "Page is still referenced by backlinks")
+        .NotConflict => err_reply(method, .NativeBlood, "not_conflict", "Path is not a sync conflict copy")
+        .InvalidResolution => err_reply(method, .NativeBlood, "invalid_params", "Invalid conflict resolution")
+        .IoError(msg) => err_reply(method, .NativeBlood, "io_error", msg)
+        .MalformedData(msg) => err_reply(method, .NativeBlood, "malformed_data", msg)
+    }
+}
+
+priv fn dispatch_wave3_methods(
+    mut s: AppShell
+    method: str
+    params_json: str
+) -> Option<ShellReply> needs { std.sys.Fs } {
+    let is_w3 = method == "conflicts.list"
+        || method == "conflicts.resolve"
+        || method == "trash.list"
+        || method == "trash.restore"
+        || method == "trash.deletePermanent"
+        || method == "trash.empty"
+        || method == "history.list"
+        || method == "history.read"
+        || method == "history.restore"
+        || method == "cleanup.scan"
+        || method == "cleanup.trash"
+        || method == "templates.list"
+        || method == "templates.createPage"
+        || method == "templates.saveFromPage"
+        || method == "templates.insert"
+        || method == "comments.list"
+        || method == "comments.add"
+        || method == "comments.resolve"
+        || method == "comments.delete"
+    if !is_w3 {
+        return .None
+    }
+
+    let root = match s.vault_root {
+        .Some(r) => r.clone()
+        .None => return .Some(err_reply(method, .NativeBlood, "vault_closed", "No vault is currently open"))
+    }
+    let now_ts = wave3_now_iso(s)
+
+    if method == "trash.list" {
+        let items = match (try brulion_history.trash_list(root)) {
+            .Ok(v) => v
+            .Err(e) => return .Some(wave3_history_err_reply(method, e))
+        }
+        return .Some(ok_reply(method, std.json.encode(items)))
+    }
+
+    if method == "trash.restore" {
+        let entry_id = match param_str(params_json, "entryId", "entry_id") {
+            .Some(v) => v
+            .None => match param_str(params_json, "id", "") {
+                .Some(v) => v
+                .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing entryId"))
+            }
+        }
+        let restored = match (try brulion_history.trash_restore(root, entry_id)) {
+            .Ok(p) => p
+            .Err(e) => return .Some(wave3_history_err_reply(method, e))
+        }
+        wave3_reload_index(mut s, root)
+        s.events.push(.PageCreated, std.json.encode(TrashRestoreDto { restored_path: restored.clone() }))
+        return .Some(ok_reply(method, std.json.encode(TrashRestoreDto { restored_path: restored })))
+    }
+
+    if method == "trash.deletePermanent" {
+        let entry_id = match param_str(params_json, "entryId", "entry_id") {
+            .Some(v) => v
+            .None => match param_str(params_json, "id", "") {
+                .Some(v) => v
+                .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing entryId"))
+            }
+        }
+        let items = match (try brulion_history.trash_list(root)) {
+            .Ok(v) => v
+            .Err(e) => return .Some(wave3_history_err_reply(method, e))
+        }
+        let found = for it in items {
+            if it.entry_id == entry_id {
+                break true
+            }
+        } else {
+            false
+        }
+        if !found {
+            return .Some(err_reply(method, .NativeBlood, "not_found", "Trash entry not found"))
+        }
+        let base_root = clean_root_path(root)
+        let data_full = "${base_root}/.trash/${entry_id}.md"
+        let meta_full = "${base_root}/.trash/${entry_id}.meta.json"
+        let _ = match (try std.sys.Fs.remove(data_full)) {
+            .Ok(_) => true
+            .Err(_) => false
+        }
+        let _ = match (try std.sys.Fs.remove(meta_full)) {
+            .Ok(_) => true
+            .Err(_) => false
+        }
+        return .Some(ok_reply(method, std.json.encode(TrashDeletePermanentDto { entry_id, deleted: true })))
+    }
+
+    if method == "trash.empty" {
+        let count = match (try brulion_history.trash_empty(root)) {
+            .Ok(n) => n
+            .Err(e) => return .Some(wave3_history_err_reply(method, e))
+        }
+        return .Some(ok_reply(method, std.json.encode(TrashEmptyDto { removed_count: count })))
+    }
+
+    if method == "history.list" {
+        let path = match param_str(params_json, "path", "pageId") {
+            .Some(v) => v
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing path"))
+        }
+        let entries = match (try brulion_history.history_list(root, path)) {
+            .Ok(v) => v
+            .Err(e) => return .Some(wave3_history_err_reply(method, e))
+        }
+        return .Some(ok_reply(method, std.json.encode(entries)))
+    }
+
+    if method == "history.read" {
+        let path = match param_str(params_json, "path", "pageId") {
+            .Some(v) => v
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing path"))
+        }
+        let version_id = match param_str(params_json, "versionId", "version_id") {
+            .Some(v) => v
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing versionId"))
+        }
+        let content = match (try brulion_history.history_show(root, path, version_id)) {
+            .Ok(c) => c
+            .Err(e) => return .Some(wave3_history_err_reply(method, e))
+        }
+        return .Some(ok_reply(method, std.json.encode(HistoryReadDto { path, version_id, content })))
+    }
+
+    if method == "history.restore" {
+        let path = match param_str(params_json, "path", "pageId") {
+            .Some(v) => v
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing path"))
+        }
+        let version_id = match param_str(params_json, "versionId", "version_id") {
+            .Some(v) => v
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing versionId"))
+        }
+        let target = brulion_history.SnapshotTarget { rel_path: path.clone(), version_id: version_id.clone() }
+        let content = match (try brulion_history.history_restore(root, target, now_ts)) {
+            .Ok(c) => c
+            .Err(e) => return .Some(wave3_history_err_reply(method, e))
+        }
+        wave3_reload_index(mut s, root)
+        s.events.push(.PageUpdated, std.json.encode(HistoryRestoreDto { path: path.clone(), version_id: version_id.clone(), content: content.clone() }))
+        return .Some(ok_reply(method, std.json.encode(HistoryRestoreDto { path, version_id, content })))
+    }
+
+    if method == "conflicts.list" {
+        let items = match (try brulion_history.conflict_list(root)) {
+            .Ok(v) => v
+            .Err(e) => return .Some(wave3_history_err_reply(method, e))
+        }
+        return .Some(ok_reply(method, std.json.encode(items)))
+    }
+
+    if method == "conflicts.resolve" {
+        let cpath = match param_str(params_json, "conflictPath", "path") {
+            .Some(v) => v
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing conflictPath"))
+        }
+        let mode = param_str_or(params_json, ["resolution", "choice"], "local")
+        let res = if mode == "local" {
+            brulion_history.ConflictResolution.KeepLocal
+        } else if mode == "remote" {
+            brulion_history.ConflictResolution.KeepRemote
+        } else if mode == "both" {
+            brulion_history.ConflictResolution.KeepBoth
+        } else if mode == "merged" {
+            let txt = param_str_or(params_json, ["mergedContent", "content"], "")
+            brulion_history.ConflictResolution.CustomMerged(txt)
+        } else {
+            return .Some(err_reply(method, .NativeBlood, "invalid_params", "Unsupported resolution '${mode}'"))
+        }
+        let trashed = match (try brulion_history.conflict_resolve(root, cpath, res, now_ts)) {
+            .Ok(t) => t
+            .Err(e) => return .Some(wave3_history_err_reply(method, e))
+        }
+        wave3_reload_index(mut s, root)
+        s.events.push(.PageUpdated, std.json.encode(trashed))
+        return .Some(ok_reply(method, std.json.encode(trashed)))
+    }
+
+    if method == "cleanup.scan" {
+        let cands = match (try brulion_history.cleanup_list(root, s.index)) {
+            .Ok(v) => v
+            .Err(e) => return .Some(wave3_history_err_reply(method, e))
+        }
+        return .Some(ok_reply(method, std.json.encode(cands)))
+    }
+
+    if method == "cleanup.trash" {
+        let path = match param_str(params_json, "path", "pageId") {
+            .Some(v) => v
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing path"))
+        }
+        let trashed = match (try brulion_history.cleanup_trash(root, s.index, path, now_ts)) {
+            .Ok(t) => t
+            .Err(e) => return .Some(wave3_history_err_reply(method, e))
+        }
+        wave3_reload_index(mut s, root)
+        s.events.push(.PageDeleted, std.json.encode(trashed))
+        return .Some(ok_reply(method, std.json.encode(trashed)))
+    }
+
+    if method == "templates.list" {
+        let items_opt: Option<Vec<str>> = try brulion_templates.list_templates(root)
+        let items = match items_opt {
+            .Some(v) => v
+            .None => return .Some(err_reply(method, .NativeBlood, "io_error", "Failed to list templates"))
+        }
+        return .Some(ok_reply(method, std.json.encode(items)))
+    }
+
+    if method == "templates.createPage" {
+        let tpl = match param_str(params_json, "templatePath", "template") {
+            .Some(v) => v
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing templatePath"))
+        }
+        let target = match param_str(params_json, "targetPath", "path") {
+            .Some(v) => v
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing targetPath"))
+        }
+        let title = param_str_or(params_json, ["title", "name"], brulion_vault.page_title_from_rel(target))
+        let ctx = brulion_templates.make_template_context(title, s.now, s.language)
+        let expanded_opt: Option<brulion_templates.ExpandedTemplate> = try brulion_templates.apply_template(root, tpl, target, ctx)
+        let expanded = match expanded_opt {
+            .Some(r) => r
+            .None => return .Some(err_reply(method, .NativeBlood, "template_error", "Failed to apply template"))
+        }
+        wave3_reload_index(mut s, root)
+        s.events.push(.PageCreated, std.json.encode(expanded))
+        return .Some(ok_reply(method, std.json.encode(expanded)))
+    }
+
+    if method == "templates.saveFromPage" {
+        let src = match param_str(params_json, "sourcePath", "pageId") {
+            .Some(v) => v
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing sourcePath"))
+        }
+        let tpl_name = param_str_or(params_json, ["templateName", "name"], brulion_vault.page_title_from_rel(src))
+        let content_opt: Option<str> = try brulion_vault.read_note(root, src)
+        let content = match content_opt {
+            .Some(c) => c
+            .None => return .Some(err_reply(method, .NativeBlood, "not_found", "Source page not found"))
+        }
+        let tpl_rel = "Templates/${tpl_name}.md"
+        let saved_opt: Option<str> = try brulion_vault.write_note(root, tpl_rel, content)
+        let saved = match saved_opt {
+            .Some(p) => p
+            .None => return .Some(err_reply(method, .NativeBlood, "io_error", "Failed to save template"))
+        }
+        wave3_reload_index(mut s, root)
+        return .Some(ok_reply(method, std.json.encode(TemplateSaveDto { template_path: saved, source_path: src })))
+    }
+
+    if method == "templates.insert" {
+        let tpl = match param_str(params_json, "templatePath", "template") {
+            .Some(v) => v
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing templatePath"))
+        }
+        let tpl_src_opt: Option<str> = try brulion_vault.read_note(root, tpl)
+        let tpl_src = match tpl_src_opt {
+            .Some(c) => c
+            .None => return .Some(err_reply(method, .NativeBlood, "not_found", "Template not found"))
+        }
+        let title = param_str_or(params_json, ["title", "name"], "")
+        let ctx = brulion_templates.make_template_context(title, s.now, s.language)
+        let expanded = brulion_templates.expand_template(tpl_src, ctx)
+        return .Some(ok_reply(
+            method
+            std.json.encode(TemplateInsertDto {
+                content: expanded.content
+                cursor_offset: expanded.cursor_offset
+                expanded_vars: expanded.expanded_vars
+            })
+        ))
+    }
+
+    if method == "comments.list" {
+        let page = param_str_or(params_json, ["pagePath", "pageId"], "")
+        let threads = match (try brulion_templates.comment_list(root, page)) {
+            .Ok(v) => v
+            .Err(_) => return .Some(err_reply(method, .NativeBlood, "io_error", "Failed to list comments"))
+        }
+        return .Some(ok_reply(method, std.json.encode(threads)))
+    }
+
+    if method == "comments.add" {
+        let thread_id = param_str(params_json, "threadId", "thread_id")
+        let author = param_str_or(params_json, ["author", "user"], "user")
+        let body = match param_str(params_json, "body", "text") {
+            .Some(v) => v
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing comment body"))
+        }
+        if thread_id is .Some(tid) && !tid.is_empty() {
+            let inp = brulion_templates.CommentReplyInput {
+                thread_id: tid
+                author
+                body
+                created_at: now_ts
+            }
+            let updated = match (try brulion_templates.comment_reply(root, inp)) {
+                .Ok(t) => t
+                .Err(_) => return .Some(err_reply(method, .NativeBlood, "comment_error", "Failed to add comment reply"))
+            }
+            return .Some(ok_reply(method, std.json.encode(updated)))
+        }
+        let page = match param_str(params_json, "pagePath", "pageId") {
+            .Some(v) => v
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing pagePath"))
+        }
+        let anchor = param_str_or(params_json, ["anchor", "blockId"], "")
+        let inp = brulion_templates.NewCommentInput {
+            page_path: page
+            anchor
+            author
+            body
+            created_at: now_ts
+        }
+        let created = match (try brulion_templates.comment_add(root, inp)) {
+            .Ok(t) => t
+            .Err(_) => return .Some(err_reply(method, .NativeBlood, "comment_error", "Failed to create comment thread"))
+        }
+        return .Some(ok_reply(method, std.json.encode(created)))
+    }
+
+    if method == "comments.resolve" {
+        let tid = match param_str(params_json, "threadId", "id") {
+            .Some(v) => v
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing threadId"))
+        }
+        let reopen = param_bool_or(params_json, "reopen", "", false)
+        let st = if reopen { brulion_templates.CommentStatus.Open } else { brulion_templates.CommentStatus.Resolved }
+        let updated = match (try brulion_templates.comment_set_status(root, tid, st)) {
+            .Ok(t) => t
+            .Err(_) => return .Some(err_reply(method, .NativeBlood, "comment_error", "Failed to update comment status"))
+        }
+        return .Some(ok_reply(method, std.json.encode(updated)))
+    }
+
+    if method == "comments.delete" {
+        let tid = match param_str(params_json, "threadId", "id") {
+            .Some(v) => v
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing threadId"))
+        }
+        let rel = match (try brulion_templates.comment_thread_rel_path(tid)) {
+            .Ok(p) => p
+            .Err(_) => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Invalid threadId"))
+        }
+        let base_root = clean_root_path(root)
+        let full = "${base_root}/${rel}"
+        let exists = match (try std.sys.Fs.exists(full)) {
+            .Ok(b) => b
+            .Err(_) => false
+        }
+        if !exists {
+            return .Some(err_reply(method, .NativeBlood, "not_found", "Comment thread not found"))
+        }
+        let raw = match (try std.sys.Fs.read(full)) {
+            .Ok(b) => b
+            .Err(_) => return .Some(err_reply(method, .NativeBlood, "io_error", "Failed to read comment thread"))
+        }
+        let trash_dir = "${base_root}/.trash"
+        let _ = match (try std.sys.Fs.make_dir_all(trash_dir)) {
+            .Ok(_) => true
+            .Err(_) => false
+        }
+        let trash_id = "comment-${tid}"
+        let _ = match (try std.sys.Fs.write("${trash_dir}/${trash_id}.md", raw)) {
+            .Ok(_) => true
+            .Err(_) => return .Some(err_reply(method, .NativeBlood, "io_error", "Failed to archive comment thread to trash"))
+        }
+        let _ = match (try std.sys.Fs.remove(full)) {
+            .Ok(_) => true
+            .Err(_) => return .Some(err_reply(method, .NativeBlood, "io_error", "Failed to remove comment thread"))
+        }
+        return .Some(ok_reply(method, std.json.encode(CommentDeleteDto { thread_id: tid, trashed_entry_id: trash_id })))
+    }
+
+    .None
+}

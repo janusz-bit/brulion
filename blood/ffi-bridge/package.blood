@@ -3,13 +3,17 @@ Package {
     version: "0.55.0"
     toolchain: "0.0.23"
     caps: []
-    test_caps: [.Stdio]
+    test_caps: [.Clock, .Env, .Fs, .Scheduler, .Stdio]
+    test_deps: [
+        Dep { name: "verify", source: .Blood }
+    ]
     ffi: Ffi {
         symbols: [
             "brulion_ffi_abi_version"
             "brulion_ffi_version"
             "brulion_bytes_free"
             "brulion_design_tokens_json"
+            "brulion_session_new"
             "brulion_session_new_memory"
             "brulion_session_free"
             "brulion_session_rpc_call"

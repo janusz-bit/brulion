@@ -1,0 +1,367 @@
+namespace brulion_history
+
+@derive(Copy, Eq, Show)
+priv enum EditKind {
+    Equal
+    Delete
+    Insert
+}
+
+@derive(Copy, Eq, Show)
+priv struct EditOp {
+    kind: EditKind
+    old_idx: u64
+    new_idx: u64
+}
+
+priv struct SplitLines {
+    lines: Vec<str>
+    trailing_nl: bool
+}
+
+/// Splits text bijectively into `(lines, trailing_nl)` so that two strings are equal if and only
+/// if both `lines` and `trailing_nl` are equal (preserving `\r` and trailing newline fidelity).
+priv fn split_lines_exact(text: str) -> SplitLines {
+    if text.is_empty() {
+        return SplitLines { lines: [], trailing_nl: false }
+    }
+    let trailing_nl = text.ends_with("\n")
+    let raw = text.split("\n")
+    if trailing_nl && !raw.is_empty() {
+        let keep = raw.len() - 1u64
+        raw.truncate(keep)
+    }
+    SplitLines { lines: move raw, trailing_nl }
+}
+
+/// Computes a pure-Blood LCS line-based unified diff (`--- old_label`, `+++ new_label`,
+/// `@@ -a,b +c,d @@` hunks with 3 lines of context, `-`/`+`/` ` prefixes).
+///
+/// Total and panic-free (`caps: []`, zero FFI). Returns `""` when `old_text == new_text`.
+/// Falls back to a clean block replacement when the trimmed middle matrix exceeds 250,000 cells
+/// so very large files stay within bounded memory.
+pub fn compute_unified_diff(old_doc: DiffInput, new_doc: DiffInput) -> str {
+    let old_label = old_doc.label
+    let new_label = new_doc.label
+    let old_text = old_doc.text
+    let new_text = new_doc.text
+    if old_text == new_text {
+        return ""
+    }
+
+    let old_split = split_lines_exact(old_text)
+    let new_split = split_lines_exact(new_text)
+    let old_lines = old_split.lines
+    let new_lines = new_split.lines
+    let old_len = old_lines.len()
+    let new_len = new_lines.len()
+
+    let ops = compute_edit_ops(
+        old_lines.view_of(),
+        new_lines.view_of(),
+        old_split.trailing_nl,
+        new_split.trailing_nl,
+    )
+
+    // Locate indices of all non-Equal edit operations.
+    let edit_positions: Vec<u64> = []
+    for idx in 0..ops.len() {
+        if !(ops[idx].kind is .Equal) {
+            edit_positions.push(idx)
+        }
+    }
+    if edit_positions.is_empty() {
+        return ""
+    }
+
+    let context = 3u64
+    let out = std.text.Builder.with_capacity(old_text.len() + new_text.len() + 128u64)
+    out.push_str("--- ")
+    out.push_str(old_label)
+    out.push_byte(10u8)
+    out.push_str("+++ ")
+    out.push_str(new_label)
+    out.push_byte(10u8)
+
+    // Group nearby edits into unified diff hunks.
+    let e_pos = 0u64
+    while e_pos < edit_positions.len() {
+        let first_edit = edit_positions[e_pos]
+        let last_edit = first_edit
+        let next_pos = e_pos + 1u64
+        while next_pos < edit_positions.len() {
+            let cand = edit_positions[next_pos]
+            if cand <= last_edit + (2u64 * context) + 1u64 {
+                last_edit = cand
+                next_pos = next_pos + 1u64
+            } else {
+                break
+            }
+        }
+
+        let hunk_start = if first_edit > context {
+            first_edit - context
+        } else {
+            0u64
+        }
+        let hunk_end = if last_edit + context + 1u64 < ops.len() {
+            last_edit + context + 1u64
+        } else {
+            ops.len()
+        }
+
+        emit_unified_hunk(
+            mut out,
+            ops.view_of(),
+            hunk_start,
+            hunk_end,
+            old_lines.view_of(),
+            new_lines.view_of(),
+            old_len,
+            new_len,
+            old_split.trailing_nl,
+            new_split.trailing_nl,
+        )
+        e_pos = next_pos
+    }
+
+    out.finish()
+}
+
+priv fn line_has_nl(idx: u64, total: u64, trailing_nl: bool) -> bool {
+    idx + 1u64 < total || trailing_nl
+}
+
+priv fn lines_match_exact(
+    old_lines: [str],
+    i: u64,
+    old_trailing_nl: bool,
+    new_lines: [str],
+    j: u64,
+    new_trailing_nl: bool,
+) -> bool {
+    old_lines[i] == new_lines[j]
+        && line_has_nl(i, old_lines.len(), old_trailing_nl)
+            == line_has_nl(j, new_lines.len(), new_trailing_nl)
+}
+
+/// Computes minimal LCS edit script with prefix/suffix trimming and exact per-line newline parity.
+priv fn compute_edit_ops(
+    old_lines: [str],
+    new_lines: [str],
+    old_trailing_nl: bool,
+    new_trailing_nl: bool,
+) -> Vec<EditOp> {
+    let old_len = old_lines.len()
+    let new_len = new_lines.len()
+
+    let prefix = 0u64
+    while prefix < old_len
+        && prefix < new_len
+        && lines_match_exact(old_lines, prefix, old_trailing_nl, new_lines, prefix, new_trailing_nl)
+    {
+        prefix = prefix + 1u64
+    }
+
+    let suffix = 0u64
+    while old_len - suffix > prefix
+        && new_len - suffix > prefix
+        && lines_match_exact(
+            old_lines,
+            old_len - 1u64 - suffix,
+            old_trailing_nl,
+            new_lines,
+            new_len - 1u64 - suffix,
+            new_trailing_nl,
+        )
+    {
+        suffix = suffix + 1u64
+    }
+
+    let ops: Vec<EditOp> = Vec.with_capacity<EditOp>(old_len + new_len + 2u64)
+
+    for i in 0..prefix {
+        ops.push(EditOp { kind: .Equal, old_idx: i, new_idx: i })
+    }
+
+    let old_end = old_len - suffix
+    let new_end = new_len - suffix
+    let m = old_end - prefix
+    let n = new_end - prefix
+    let max_lcs_cells = 250000u64
+
+    if m > 0u64 && n > 0u64 && m <= max_lcs_cells / n {
+        let stride = n + 1u64
+        let dp = Vec.filled<u32>((m + 1u64) * stride, 0u32)
+
+        let ii = m
+        while ii > 0u64 {
+            ii = ii - 1u64
+            let jj = n
+            while jj > 0u64 {
+                jj = jj - 1u64
+                if lines_match_exact(
+                    old_lines,
+                    prefix + ii,
+                    old_trailing_nl,
+                    new_lines,
+                    prefix + jj,
+                    new_trailing_nl,
+                ) {
+                    dp[ii * stride + jj] = dp[(ii + 1u64) * stride + (jj + 1u64)] + 1u32
+                } else {
+                    let down = dp[(ii + 1u64) * stride + jj]
+                    let right = dp[ii * stride + (jj + 1u64)]
+                    dp[ii * stride + jj] = if down >= right { down } else { right }
+                }
+            }
+        }
+
+        let i = 0u64
+        let j = 0u64
+        while i < m && j < n {
+            if lines_match_exact(
+                old_lines,
+                prefix + i,
+                old_trailing_nl,
+                new_lines,
+                prefix + j,
+                new_trailing_nl,
+            ) {
+                ops.push(EditOp { kind: .Equal, old_idx: prefix + i, new_idx: prefix + j })
+                i = i + 1u64
+                j = j + 1u64
+            } else if dp[(i + 1u64) * stride + j] >= dp[i * stride + (j + 1u64)] {
+                ops.push(EditOp { kind: .Delete, old_idx: prefix + i, new_idx: prefix + j })
+                i = i + 1u64
+            } else {
+                ops.push(EditOp { kind: .Insert, old_idx: prefix + i, new_idx: prefix + j })
+                j = j + 1u64
+            }
+        }
+        while i < m {
+            ops.push(EditOp { kind: .Delete, old_idx: prefix + i, new_idx: prefix + j })
+            i = i + 1u64
+        }
+        while j < n {
+            ops.push(EditOp { kind: .Insert, old_idx: prefix + i, new_idx: prefix + j })
+            j = j + 1u64
+        }
+    } else {
+        for i in 0..m {
+            ops.push(EditOp { kind: .Delete, old_idx: prefix + i, new_idx: prefix })
+        }
+        for j in 0..n {
+            ops.push(EditOp { kind: .Insert, old_idx: old_end, new_idx: prefix + j })
+        }
+    }
+
+    for k in 0..suffix {
+        ops.push(EditOp { kind: .Equal, old_idx: old_end + k, new_idx: new_end + k })
+    }
+
+    ops
+}
+
+priv fn emit_unified_hunk(
+    mut out: std.text.Builder,
+    ops: [EditOp],
+    hunk_start: u64,
+    hunk_end: u64,
+    old_lines: [str],
+    new_lines: [str],
+    old_len: u64,
+    new_len: u64,
+    old_trailing_nl: bool,
+    new_trailing_nl: bool,
+) {
+    let old_count = 0u64
+    let new_count = 0u64
+    let first_old = 0u64
+    let has_old = false
+    let first_new = 0u64
+    let has_new = false
+
+    for idx in hunk_start..hunk_end {
+        let op = ops[idx]
+        match op.kind {
+            .Equal => {
+                if !has_old {
+                    first_old = op.old_idx
+                    has_old = true
+                }
+                if !has_new {
+                    first_new = op.new_idx
+                    has_new = true
+                }
+                old_count = old_count + 1u64
+                new_count = new_count + 1u64
+            }
+            .Delete => {
+                if !has_old {
+                    first_old = op.old_idx
+                    has_old = true
+                }
+                old_count = old_count + 1u64
+            }
+            .Insert => {
+                if !has_new {
+                    first_new = op.new_idx
+                    has_new = true
+                }
+                new_count = new_count + 1u64
+            }
+        }
+    }
+
+    let old_start = if old_count == 0u64 {
+        ops[hunk_start].old_idx
+    } else {
+        first_old + 1u64
+    }
+    let new_start = if new_count == 0u64 {
+        ops[hunk_start].new_idx
+    } else {
+        first_new + 1u64
+    }
+
+    out.push_str("@@ -")
+    out.push_u64(old_start)
+    out.push_byte(44u8)
+    out.push_u64(old_count)
+    out.push_str(" +")
+    out.push_u64(new_start)
+    out.push_byte(44u8)
+    out.push_u64(new_count)
+    out.push_str(" @@\n")
+
+    for idx in hunk_start..hunk_end {
+        let op = ops[idx]
+        match op.kind {
+            .Equal => {
+                out.push_byte(32u8)
+                out.push_str(old_lines[op.old_idx])
+                out.push_byte(10u8)
+                if !line_has_nl(op.old_idx, old_len, old_trailing_nl) {
+                    out.push_str("\\ No newline at end of file\n")
+                }
+            }
+            .Delete => {
+                out.push_byte(45u8)
+                out.push_str(old_lines[op.old_idx])
+                out.push_byte(10u8)
+                if !line_has_nl(op.old_idx, old_len, old_trailing_nl) {
+                    out.push_str("\\ No newline at end of file\n")
+                }
+            }
+            .Insert => {
+                out.push_byte(43u8)
+                out.push_str(new_lines[op.new_idx])
+                out.push_byte(10u8)
+                if !line_has_nl(op.new_idx, new_len, new_trailing_nl) {
+                    out.push_str("\\ No newline at end of file\n")
+                }
+            }
+        }
+    }
+}

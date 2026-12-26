@@ -22,5 +22,6 @@ echo "==> Running Blood C11 FFI bridge check and live audited-crypto tests..."
 (
   cd "$BRIDGE_DIR"
   LD_LIBRARY_PATH="$BRIDGE_DIR/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" blood check
+  LD_LIBRARY_PATH="$BRIDGE_DIR/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" blood lint
   LD_LIBRARY_PATH="$BRIDGE_DIR/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" blood test --show-output
 )

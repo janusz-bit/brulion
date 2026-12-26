@@ -1,0 +1,1133 @@
+namespace brulion_history
+
+// =============================================================================
+// Unit tests over MemFs (zero host disk I/O)
+// =============================================================================
+
+test "trash_move, trash_list, trash_restore exact bytes, no-clobber, and trash_empty" {
+    provide { std.sys.MemFs } {
+        let _ = brulion_vault.init_vault("/notatki")?
+        let original = "# Plan\r\n- [ ] Zażółć gęślą jaźń €100\r\n"
+        let _ = brulion_vault.write_note("/notatki", "Projekty/Zażółć.md", original)?
+        let _ = brulion_vault.write_note("/notatki", "Notatka.md", "Stara treść notatki\n")?
+
+        let t1 = trash_move("/notatki", "Projekty/Zażółć.md", "2026-12-26T10:00:00Z")?
+        assert t1.original_path == "Projekty/Zażółć.md"
+        assert t1.deleted_at == "2026-12-26T10:00:00Z"
+        assert t1.size_bytes == original.len()
+        assert !t1.is_folder
+        assert t1.trash_path == ".trash/${t1.entry_id}.md"
+        assert brulion_vault.is_confined_to("/notatki", "/notatki/${t1.trash_path}")
+        assert std.sys.Fs.exists("/notatki/.trash/${t1.entry_id}.meta.json")?
+        assert !brulion_vault.note_exists("/notatki", "Projekty/Zażółć.md")?
+
+        let t2 = trash_move("/notatki", "Notatka.md", "2026-12-26T11:00:00Z")?
+        let listed = trash_list("/notatki")?
+        assert listed.len() == 2u64
+        // Sorted newest-first by deleted_at
+        assert listed[0u64].entry_id == t2.entry_id
+        assert listed[1u64].entry_id == t1.entry_id
+
+        // Restore t1 to original path and verify exact bytes (CRLF + Polish UTF-8)
+        let restored1 = trash_restore("/notatki", t1.entry_id)?
+        assert restored1 == "Projekty/Zażółć.md"
+        assert brulion_vault.read_note("/notatki", "Projekty/Zażółć.md")? == original
+        assert !std.sys.Fs.exists("/notatki/.trash/${t1.entry_id}.md")?
+        assert !std.sys.Fs.exists("/notatki/.trash/${t1.entry_id}.meta.json")?
+
+        // Create a brand new Notatka.md before restoring t2 -> MUST NOT silently clobber!
+        let _ = brulion_vault.write_note("/notatki", "Notatka.md", "Nowa treść na dysku\n")?
+        let restored2 = trash_restore("/notatki", t2.entry_id)?
+        assert restored2 == "Notatka (restored 1).md"
+        assert brulion_vault.read_note("/notatki", "Notatka.md")? == "Nowa treść na dysku\n"
+        assert brulion_vault.read_note("/notatki", "Notatka (restored 1).md")? == "Stara treść notatki\n"
+
+        // Second collision increments suffix to (restored 2)
+        let t3 = trash_move("/notatki", "Notatka.md", "2026-12-26T12:00:00Z")?
+        let _ = brulion_vault.write_note("/notatki", "Notatka.md", "Trzecia wersja\n")?
+        let restored3 = trash_restore("/notatki", t3.entry_id)?
+        assert restored3 == "Notatka (restored 2).md"
+        assert brulion_vault.read_note("/notatki", "Notatka.md")? == "Trzecia wersja\n"
+        assert brulion_vault.read_note("/notatki", "Notatka (restored 2).md")? == "Nowa treść na dysku\n"
+
+        // trash_empty clears all items and returns exact count deleted
+        let _ = trash_move("/notatki", "Notatka (restored 1).md", "2026-12-26T13:00:00Z")?
+        let _ = trash_move("/notatki", "Notatka (restored 2).md", "2026-12-26T13:01:00Z")?
+        assert trash_list("/notatki")?.len() == 2u64
+        let emptied = trash_empty("/notatki")?
+        assert emptied == 2u64
+        assert trash_list("/notatki")?.is_empty()
+        assert trash_empty("/notatki")? == 0u64
+
+        // Jail escapes and bad entry IDs MUST be rejected
+        assert (try trash_move("/notatki", "../outside.md", "2026-12-26T14:00:00Z")) is .Err(.InvalidPath)
+        assert (try trash_move("/notatki", "/etc/passwd", "2026-12-26T14:00:00Z")) is .Err(.InvalidPath)
+        assert (try trash_move("/notatki", ".brulion/config.json", "2026-12-26T14:00:00Z")) is .Err(.InvalidPath)
+        assert (try trash_move("/notatki", "CON.md", "2026-12-26T14:00:00Z")) is .Err(.InvalidPath)
+        assert (try trash_restore("/notatki", "../escape")) is .Err(.InvalidPath)
+        assert (try trash_restore("/notatki", "a/b")) is .Err(.InvalidPath)
+        assert (try trash_restore("/notatki", "missing_entry")) is .Err(.NotFound)
+    }
+}
+
+test "history_save dedup, history_list, history_show, and history_restore preserves current live version" {
+    provide { std.sys.MemFs } {
+        let _ = brulion_vault.init_vault("/notatki")?
+        let v1_text = "# Plan v1\nZażółć gęślą jaźń.\n"
+        let v2_text = "# Plan v2\nZmieniona wersja robocza!\n"
+        let _ = brulion_vault.write_note("/notatki", "Projekty/Plan.md", v1_text)?
+
+        // First snapshot saves
+        let first = history_save("/notatki", "Projekty/Plan.md", "2026-12-26T09:00:00Z")?
+        let .Some(e1) = first else {
+            assert false
+            return
+        }
+        assert e1.page_path == "Projekty/Plan.md"
+        assert e1.size_bytes == v1_text.len()
+        assert e1.content_hash.len() == 64u64
+
+        // Identical content MUST be deduplicated (skipped)
+        let dup = history_save("/notatki", "Projekty/Plan.md", "2026-12-26T09:01:00Z")?
+        assert dup.is_none()
+        assert history_list("/notatki", "Projekty/Plan.md")?.len() == 1u64
+
+        // Edit live note to V2 without calling history_save, then restore V1
+        let _ = brulion_vault.write_note("/notatki", "Projekty/Plan.md", v2_text)?
+        let restored = history_restore(
+            "/notatki",
+            SnapshotTarget { rel_path: "Projekty/Plan.md", version_id: e1.version_id.clone() },
+            "2026-12-26T09:05:00Z",
+        )?
+        assert restored == v1_text
+        assert brulion_vault.read_note("/notatki", "Projekty/Plan.md")? == v1_text
+
+        // Pre-restore V2 MUST have been snapshotted into history BEFORE overwriting live file
+        let snaps = history_list("/notatki", "Projekty/Plan.md")?
+        assert snaps.len() == 2u64
+        assert snaps[0u64].timestamp == "2026-12-26T09:05:00Z"
+        assert history_show("/notatki", "Projekty/Plan.md", snaps[0u64].version_id)? == v2_text
+        assert history_show("/notatki", "Projekty/Plan.md", e1.version_id)? == v1_text
+
+        // Cross-page snapshot lookup & bogus version_id MUST fail NotFound without side effects
+        let _ = brulion_vault.write_note("/notatki", "Inna.md", "# Inna\n")?
+        assert (try history_show("/notatki", "Inna.md", e1.version_id)) is .Err(.NotFound)
+        assert (try history_restore(
+            "/notatki",
+            SnapshotTarget { rel_path: "Projekty/Plan.md", version_id: "v999999_none" },
+            "2026-12-26T09:06:00Z",
+        )) is .Err(.NotFound)
+        assert history_list("/notatki", "Projekty/Plan.md")?.len() == 2u64
+    }
+}
+
+test "compute_unified_diff emits standard hunks, multi-hunk splits, and trailing newline markers" {
+    // Identical inputs yield empty diff
+    assert compute_unified_diff(DiffInput { label: "a.md", text: "" }, DiffInput { label: "b.md", text: "" }) == ""
+    assert compute_unified_diff(DiffInput { label: "a.md", text: "abc\ndef\n" }, DiffInput { label: "b.md", text: "abc\ndef\n" }) == ""
+
+    // Multi-hunk diff when edits are separated by > 6 unchanged lines
+    let old_doc = "L1\nL2\nL3\nL4\nL5\nL6\nL7\nL8\nL9\nL10\nL11\nL12\n"
+    let new_doc = "L1\nL2-edit\nL3\nL4\nL5\nL6\nL7\nL8\nL9\nL10\nL11-edit\nL12\n"
+    let diff = compute_unified_diff(
+        DiffInput { label: "old/Plan.md", text: old_doc.clone() },
+        DiffInput { label: "new/Plan.md", text: new_doc.clone() },
+    )
+    assert diff.starts_with("--- old/Plan.md\n+++ new/Plan.md\n")
+    assert diff.contains("@@ -1,5 +1,5 @@\n")
+    assert diff.contains("-L2\n+L2-edit\n")
+    assert diff.contains("@@ -8,5 +8,5 @@\n")
+    assert diff.contains("-L11\n+L11-edit\n")
+    assert apply_unified_diff_for_test(old_doc, diff)? == new_doc
+
+    // Pure insertion & pure deletion
+    let ins = compute_unified_diff(
+        DiffInput { label: "old", text: "" },
+        DiffInput { label: "new", text: "żółć\njaźń\n" },
+    )
+    assert ins.contains("@@ -0,0 +1,2 @@\n+żółć\n+jaźń\n")
+    assert apply_unified_diff_for_test("", ins)? == "żółć\njaźń\n"
+
+    let del = compute_unified_diff(
+        DiffInput { label: "old", text: "usuń\n" },
+        DiffInput { label: "new", text: "" },
+    )
+    assert del.contains("@@ -1,1 +0,0 @@\n-usuń\n")
+    assert apply_unified_diff_for_test("usuń\n", del)? == ""
+
+    // Differing only in trailing newline
+    let nl_diff = compute_unified_diff(
+        DiffInput { label: "old", text: "bez_nl" },
+        DiffInput { label: "new", text: "bez_nl\n" },
+    )
+    assert !nl_diff.is_empty()
+    assert nl_diff.contains("\\ No newline at end of file\n")
+    assert apply_unified_diff_for_test("bez_nl", nl_diff)? == "bez_nl\n"
+}
+
+test "conflict_list and conflict_resolve handle Note, Comment, Settings, and Chat safely" {
+    provide { std.sys.MemFs } {
+        let _ = brulion_vault.init_vault("/notatki")?
+        std.sys.Fs.make_dir_all("/notatki/.brulion/comments")?
+        std.sys.Fs.make_dir_all("/notatki/.brulion/chats")?
+
+        // Seed all 4 conflict kinds
+        let _ = brulion_vault.write_note("/notatki", "Projekty/Plan.md", "Lokalny plan\n")?
+        std.sys.write_text("/notatki/Projekty/Plan.conflict-20261226-1000.md", "Zdalny plan\n")?
+
+        std.sys.write_text("/notatki/.brulion/comments/c1.md", "Lokalny komentarz\n")?
+        std.sys.write_text("/notatki/.brulion/comments/c1.conflict-20261226-1001.md", "Zdalny komentarz\n")?
+
+        std.sys.write_text("/notatki/.brulion/config.conflict-20261226-1002.json", "{\"version\":2}\n")?
+
+        std.sys.write_text("/notatki/.brulion/chats/t1.json", "{\"msg\":\"local\"}\n")?
+        std.sys.write_text("/notatki/.brulion/chats/t1.conflict-20261226-1003.json", "{\"msg\":\"remote\"}\n")?
+
+        let conflicts = conflict_list("/notatki")?
+        assert conflicts.len() == 4u64
+
+        // Sorted lexicographically by conflict_path: .brulion/chats, .brulion/comments, .brulion/config, Projekty/Plan
+        assert conflicts[0u64].kind == .Chat
+        assert conflicts[0u64].base_path == ".brulion/chats/t1.json"
+        assert conflicts[1u64].kind == .Comment
+        assert conflicts[1u64].base_path == ".brulion/comments/c1.md"
+        assert conflicts[2u64].kind == .Settings
+        assert conflicts[2u64].base_path == ".brulion/config.json"
+        assert conflicts[3u64].kind == .Note
+        assert conflicts[3u64].base_path == "Projekty/Plan.md"
+
+        // Also verify Syncthing `.sync-conflict-` parsing
+        if parse_conflict_path("Notatki/Plan.sync-conflict-20261226-101010-DEV1.md") is .Some(sc) {
+            assert sc.base_path == "Notatki/Plan.md"
+            assert sc.kind == .Note
+        } else {
+            assert false
+        }
+
+        // 1. Note -> KeepBoth
+        let tr_note = conflict_resolve("/notatki", "Projekty/Plan.conflict-20261226-1000.md", .KeepBoth, "2026-12-26T12:00:00Z")?
+        assert tr_note.original_path == "Projekty/Plan.conflict-20261226-1000.md"
+        let merged_note = brulion_vault.read_note("/notatki", "Projekty/Plan.md")?
+        assert merged_note == "<<<<<<< local\nLokalny plan\n=======\nZdalny plan\n>>>>>>> remote\n"
+
+        // 2. Comment -> KeepRemote
+        let _ = conflict_resolve("/notatki", ".brulion/comments/c1.conflict-20261226-1001.md", .KeepRemote, "2026-12-26T12:01:00Z")?
+        assert std.sys.Fs.read_text("/notatki/.brulion/comments/c1.md")? == "Zdalny komentarz\n"
+
+        // 3. Settings -> KeepLocal (original config.json stays intact)
+        let cfg_before = std.sys.Fs.read_text("/notatki/.brulion/config.json")?
+        let _ = conflict_resolve("/notatki", ".brulion/config.conflict-20261226-1002.json", .KeepLocal, "2026-12-26T12:02:00Z")?
+        assert std.sys.Fs.read_text("/notatki/.brulion/config.json")? == cfg_before
+
+        // 4. Chat -> CustomMerged
+        let custom_chat = "{\"msg\":\"merged\"}\n"
+        let _ = conflict_resolve("/notatki", ".brulion/chats/t1.conflict-20261226-1003.json", .CustomMerged(custom_chat.clone()), "2026-12-26T12:03:00Z")?
+        assert std.sys.Fs.read_text("/notatki/.brulion/chats/t1.json")? == custom_chat
+
+        // All 4 conflict copies gone from active paths and safely archived in `.trash/`
+        assert conflict_list("/notatki")?.is_empty()
+        assert trash_list("/notatki")?.len() == 4u64
+
+        // Non-conflict path & traversal MUST be rejected
+        assert (try conflict_resolve("/notatki", "Projekty/Plan.md", .KeepLocal)) is .Err(.NotConflict)
+        assert (try conflict_resolve("/notatki", "../evil.conflict-1.md", .KeepLocal)) is .Err(.InvalidPath)
+    }
+}
+
+test "cleanup_list protects journals/index/linked pages and cleanup_trash re-verifies zero backlinks" {
+    provide { std.sys.MemFs } {
+        let _ = brulion_vault.init_vault("/notatki")?
+        let idx = brulion_index.VaultIndex.new()
+
+        let idx_body = "# Spis\nZobacz [[Powiązana]]\n"
+        let j_body = "# 2026-12-26\nDzisiaj spokojnie.\n"
+        let tpl_body = "# Szablon dnia\n"
+        let plg_body = "# Wtyczka Nawyki\n"
+        let linked_body = "# Powiązana\nAktywna strona.\n"
+        let orphan_a_body = "# Sierota A\nAutolink [[SierotaA]] nie chroni.\n- [ ] Otwarte zadanie\n- [x] Zrobione\n"
+        let orphan_b_body = "# Sierota B\nStara notatka.\n"
+
+        let _ = brulion_vault.write_note("/notatki", "index.md", idx_body)?
+        let _ = brulion_vault.write_note("/notatki", "journals/2026-12-26.md", j_body)?
+        let _ = brulion_vault.write_note("/notatki", "templates/Dzień.md", tpl_body)?
+        let _ = brulion_vault.write_note("/notatki", "Plugins/Nawyki.md", plg_body)?
+        let _ = brulion_vault.write_note("/notatki", "Powiązana.md", linked_body)?
+        let _ = brulion_vault.write_note("/notatki", "SierotaA.md", orphan_a_body)?
+        let _ = brulion_vault.write_note("/notatki", "SierotaB.md", orphan_b_body)?
+
+        let _ = idx.upsert("index.md", idx_body)?
+        let _ = idx.upsert("journals/2026-12-26.md", j_body)?
+        let _ = idx.upsert("templates/Dzień.md", tpl_body)?
+        let _ = idx.upsert("Plugins/Nawyki.md", plg_body)?
+        let _ = idx.upsert("Powiązana.md", linked_body)?
+        let _ = idx.upsert("SierotaA.md", orphan_a_body)?
+        let _ = idx.upsert("SierotaB.md", orphan_b_body)?
+
+        let orphans = cleanup_list("/notatki", idx)?
+        assert orphans.len() == 2u64
+        assert orphans[0u64].path == "SierotaA.md"
+        assert orphans[0u64].open_tasks == 1u64
+        assert orphans[1u64].path == "SierotaB.md"
+        assert orphans[1u64].open_tasks == 0u64
+
+        // TOCTOU check: another note gains a link to SierotaB on disk while caller `idx` is stale
+        let _ = brulion_vault.write_note("/notatki", "index.md", "# Spis\nZobacz [[Powiązana]] i [[SierotaB]]\n")?
+        let refused = try cleanup_trash("/notatki", idx, "SierotaB.md", "2026-12-26T15:00:00Z")
+        assert refused is .Err(.NotOrphan)
+        assert brulion_vault.note_exists("/notatki", "SierotaB.md")?
+
+        // Protected pages cannot be trashed by cleanup_trash
+        assert (try cleanup_trash("/notatki", idx, "journals/2026-12-26.md", "2026-12-26T15:00:00Z")) is .Err(.NotOrphan)
+        assert (try cleanup_trash("/notatki", idx, "index.md", "2026-12-26T15:00:00Z")) is .Err(.NotOrphan)
+
+        // Genuine orphan moves safely to .trash/
+        let moved = cleanup_trash("/notatki", idx, "SierotaA.md", "2026-12-26T15:01:00Z")?
+        assert moved.original_path == "SierotaA.md"
+        assert !brulion_vault.note_exists("/notatki", "SierotaA.md")?
+        assert trash_list("/notatki")?.len() == 1u64
+    }
+}
+
+test "all public DTOs round-trip cleanly through std.Json" {
+    let ti = TrashItem {
+        entry_id: "2026_plan_abcd1234"
+        trash_path: ".trash/2026_plan_abcd1234.md"
+        original_path: "Projekty/Plan.md"
+        deleted_at: "2026-12-26T10:00:00Z"
+        size_bytes: 42u64
+        is_folder: false
+    }
+    assert std.json.decode<TrashItem>(std.json.encode(ti))? == ti
+
+    let he = HistoryEntry {
+        version_id: "v000001_2026_abcd1234"
+        page_path: "Projekty/Plan.md"
+        timestamp: "2026-12-26T10:00:00Z"
+        size_bytes: 99u64
+        content_hash: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    }
+    assert std.json.decode<HistoryEntry>(std.json.encode(he))? == he
+
+    let ci = ConflictItem {
+        conflict_path: "Plan.conflict-2026.md"
+        base_path: "Plan.md"
+        kind: .Note
+    }
+    assert std.json.decode<ConflictItem>(std.json.encode(ci))? == ci
+    assert std.json.decode<ConflictKind>(std.json.encode(ConflictKind.Settings))? == ConflictKind.Settings
+
+    let res_both = ConflictResolution.KeepBoth
+    assert std.json.decode<ConflictResolution>(std.json.encode(res_both))? == res_both
+    let res_custom = ConflictResolution.CustomMerged("Scalony tekst\n")
+    assert std.json.decode<ConflictResolution>(std.json.encode(res_custom))? == res_custom
+
+    let cand = CleanupCandidate {
+        path: "Sierota.md"
+        title: "Sierota"
+        size_bytes: 128u64
+        open_tasks: 2u64
+    }
+    assert std.json.decode<CleanupCandidate>(std.json.encode(cand))? == cand
+
+    let err_io = HistoryError.IoError("disk full")
+    assert std.json.decode<HistoryError>(std.json.encode(err_io))? == err_io
+    let err_np = HistoryError.NotOrphan
+    assert std.json.decode<HistoryError>(std.json.encode(err_np))? == err_np
+
+    let di = DiffInput { label: "a.md", text: "treść\n" }
+    assert std.json.decode<DiffInput>(std.json.encode(di))? == di
+
+    let st = SnapshotTarget { rel_path: "Plan.md", version_id: "v000001_0_deadbeef" }
+    assert std.json.decode<SnapshotTarget>(std.json.encode(st))? == st
+}
+
+// =============================================================================
+// Formal Proof Theorem 12: Zero-Data-Loss History & Trash Bijection
+//   1. Spec.explore + Spec.conform driving a REAL MemFs SUT across:
+//      WriteV1, WriteV2, SaveSnap, RestoreV1, TrashMove, TrashRestore
+//   2. 400-trial verify.property (+ verify.check ProofStats) on compute_unified_diff
+//   3. Fail-first mutation gates: restore_drops_current_version & trash_loses_original_bytes
+// =============================================================================
+
+const T12_VAULT_ROOT: str = "/vault/brulion"
+const T12_NOTE_PATH: str = "Projekty/Dziennik.md"
+const T12_V1_BODY: str = "# Dziennik v1\nZażółć gęślą jaźń — pierwszy zapis.\n"
+const T12_V2_BODY: str = "# Dziennik v2\nDrugi zapis z ważną treścią €250.\n"
+const T12_MAX_STEPS: u8 = 5u8
+
+/// Compact state of a single note tracked across live disk, `.trash/`, and `.brulion/history/`.
+/// Content tags: 0 = absent, 1 = V1, 2 = V2.
+@derive(Copy, Eq, Hash, Show)
+struct HistState {
+    live_content: u8
+    trash_content: u8
+    hist_count: u8
+    last_snap: u8
+    has_v1_snap: bool
+    has_v2_snap: bool
+    hist_monotonic: bool
+    restore_preserved_prev: bool
+    trash_exact_bijection: bool
+    all_paths_confined: bool
+    steps: u8
+}
+
+@derive(Copy, Eq, Hash, Show)
+enum HistAct {
+    WriteV1
+    WriteV2
+    SaveSnap
+    RestoreV1
+    TrashMove
+    TrashRestore
+}
+
+@derive(Copy)
+struct HistModel {
+    bug_restore_drops_current: bool = false
+    bug_trash_loses_bytes: bool = false
+}
+
+priv fn initial_hist_state() -> HistState {
+    HistState {
+        live_content: 0u8
+        trash_content: 0u8
+        hist_count: 0u8
+        last_snap: 0u8
+        has_v1_snap: false
+        has_v2_snap: false
+        hist_monotonic: true
+        restore_preserved_prev: true
+        trash_exact_bijection: true
+        all_paths_confined: true
+        steps: 0u8
+    }
+}
+
+impl verify.Named<HistAct> for HistModel {
+    fn action_name(_m: HistModel, a: HistAct) -> str {
+        match a {
+            .WriteV1 => "write_v1"
+            .WriteV2 => "write_v2"
+            .SaveSnap => "save_snap"
+            .RestoreV1 => "restore_v1"
+            .TrashMove => "trash_move"
+            .TrashRestore => "trash_restore"
+        }
+    }
+}
+
+impl verify.Model<HistState, HistAct> for HistModel {
+    fn init(_m: HistModel, mut out: Vec<HistState>) {
+        out.push(initial_hist_state())
+    }
+
+    fn actions(_m: HistModel, s: HistState, mut out: Vec<HistAct>) {
+        if s.steps >= T12_MAX_STEPS {
+            return
+        }
+        out.push(.WriteV1)
+        out.push(.WriteV2)
+        if s.live_content != 0u8 {
+            out.push(.SaveSnap)
+        }
+        if s.has_v1_snap {
+            out.push(.RestoreV1)
+        }
+        if s.live_content != 0u8 && s.trash_content == 0u8 {
+            out.push(.TrashMove)
+        }
+        if s.trash_content != 0u8 && s.live_content == 0u8 {
+            out.push(.TrashRestore)
+        }
+    }
+
+    fn step(m: HistModel, s: HistState, a: HistAct) -> Option<HistState> {
+        if s.steps >= T12_MAX_STEPS {
+            return .None
+        }
+        match a {
+            .WriteV1 => .Some(HistState {
+                live_content: 1u8
+                steps: s.steps + 1u8
+                ..s
+            })
+            .WriteV2 => .Some(HistState {
+                live_content: 2u8
+                steps: s.steps + 1u8
+                ..s
+            })
+            .SaveSnap => {
+                if s.live_content == 0u8 {
+                    return .None
+                }
+                if s.live_content == s.last_snap {
+                    .Some(HistState {
+                        steps: s.steps + 1u8
+                        ..s
+                    })
+                } else {
+                    .Some(HistState {
+                        hist_count: s.hist_count + 1u8
+                        last_snap: s.live_content
+                        has_v1_snap: s.has_v1_snap || s.live_content == 1u8
+                        has_v2_snap: s.has_v2_snap || s.live_content == 2u8
+                        steps: s.steps + 1u8
+                        ..s
+                    })
+                }
+            }
+            .RestoreV1 => {
+                if !s.has_v1_snap {
+                    return .None
+                }
+                if m.bug_restore_drops_current {
+                    // Planted mutant: overwrites live note with V1 without snapshotting current live content first!
+                    let lost_current = s.live_content == 2u8 && !s.has_v2_snap
+                    .Some(HistState {
+                        live_content: 1u8
+                        restore_preserved_prev: s.restore_preserved_prev && !lost_current
+                        steps: s.steps + 1u8
+                        ..s
+                    })
+                } else if s.live_content != 0u8 && s.live_content != s.last_snap {
+                    let next_count = s.hist_count + 1u8
+                    .Some(HistState {
+                        live_content: 1u8
+                        hist_count: next_count
+                        last_snap: s.live_content
+                        has_v1_snap: s.has_v1_snap || s.live_content == 1u8
+                        has_v2_snap: s.has_v2_snap || s.live_content == 2u8
+                        hist_monotonic: s.hist_monotonic && next_count >= s.hist_count
+                        steps: s.steps + 1u8
+                        ..s
+                    })
+                } else {
+                    .Some(HistState {
+                        live_content: 1u8
+                        steps: s.steps + 1u8
+                        ..s
+                    })
+                }
+            }
+            .TrashMove => {
+                if s.live_content == 0u8 || s.trash_content != 0u8 {
+                    return .None
+                }
+                .Some(HistState {
+                    live_content: 0u8
+                    trash_content: s.live_content
+                    steps: s.steps + 1u8
+                    ..s
+                })
+            }
+            .TrashRestore => {
+                if s.trash_content == 0u8 || s.live_content != 0u8 {
+                    return .None
+                }
+                if m.bug_trash_loses_bytes {
+                    // Planted mutant: trash restore corrupts original bytes!
+                    .Some(HistState {
+                        live_content: 0u8
+                        trash_content: 0u8
+                        trash_exact_bijection: false
+                        steps: s.steps + 1u8
+                        ..s
+                    })
+                } else {
+                    .Some(HistState {
+                        live_content: s.trash_content
+                        trash_content: 0u8
+                        steps: s.steps + 1u8
+                        ..s
+                    })
+                }
+            }
+        }
+    }
+
+    fn check(_m: HistModel, s: HistState, mut broken: Vec<verify.FailureId>) {
+        if !s.hist_monotonic {
+            broken.push(verify.FailureId.invariant("state", .Custom("history_count_shrank")))
+        }
+        if !s.restore_preserved_prev {
+            broken.push(verify.FailureId.invariant("state", .Custom("restore_drops_current_version")))
+        }
+        if !s.trash_exact_bijection {
+            broken.push(verify.FailureId.invariant("state", .Custom("trash_loses_original_bytes")))
+        }
+        if !s.all_paths_confined {
+            broken.push(verify.FailureId.invariant("state", .Custom("vault_root_escape")))
+        }
+    }
+}
+
+struct RealHistorySut {
+    actions: Vec<HistAct>
+    observed: HistState
+    bug_restore_drops_current: bool
+    bug_trash_loses_bytes: bool
+}
+
+priv fn tag_for_body(body: str) -> u8 {
+    if body == T12_V1_BODY {
+        1u8
+    } else if body == T12_V2_BODY {
+        2u8
+    } else {
+        0u8
+    }
+}
+
+/// Verifies every file under `.trash/` and `.brulion/history/` is strictly confined inside `root`.
+priv fn verify_all_storage_confined(root: str) -> bool needs { std.sys.Fs } {
+    let trash_dir = "${root}/.trash"
+    if (try std.sys.Fs.exists(trash_dir)) is .Ok(true) {
+        if !brulion_vault.is_confined_to(root, trash_dir) {
+            return false
+        }
+        if (try std.sys.Fs.list(trash_dir)) is .Ok(entries) {
+            for e in entries {
+                if !brulion_vault.is_confined_to(root, "${trash_dir}/${e.name}") {
+                    return false
+                }
+            }
+        }
+    }
+    let hist_dir = "${root}/.brulion/history"
+    if (try std.sys.Fs.exists(hist_dir)) is .Ok(true) {
+        if !brulion_vault.is_confined_to(root, hist_dir) {
+            return false
+        }
+        if (try std.sys.Fs.list(hist_dir)) is .Ok(dirs) {
+            for d in dirs {
+                let sub = "${hist_dir}/${d.name}"
+                if !brulion_vault.is_confined_to(root, sub) {
+                    return false
+                }
+                if d.kind is .Dir {
+                    if (try std.sys.Fs.list(sub)) is .Ok(files) {
+                        for f in files {
+                            if !brulion_vault.is_confined_to(root, "${sub}/${f.name}") {
+                                return false
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    true
+}
+
+/// Checks whether a given content string exists among the stored snapshots of `T12_NOTE_PATH`.
+priv fn history_contains_body(root: str, target_body: str) -> bool
+    needs { std.sys.Fs }
+    fails { HistoryError }
+{
+    let snaps = history_list(root, T12_NOTE_PATH)?
+    for e in snaps {
+        let body = history_show(root, T12_NOTE_PATH, e.version_id)?
+        if body == target_body {
+            return true
+        }
+    }
+    false
+}
+
+/// Replays the full action history against a brand-new `MemFs` vault and observes exact state
+/// and invariant outcomes directly from the real filesystem and `brulion_history` functions.
+priv fn replay_on_real_memfs(
+    actions: [HistAct],
+    bug_restore_drops_current: bool,
+    bug_trash_loses_bytes: bool,
+) -> HistState
+    fails { HistoryError, brulion_vault.JailError, std.sys.IoError, std.Malformed }
+{
+    provide { std.sys.MemFs } {
+        let _ = brulion_vault.init_vault(T12_VAULT_ROOT)?
+        let v1_snap_id = ""
+        let active_trash_id = ""
+        let expected_trash_bytes: Vec<u8> = []
+        let hist_monotonic = true
+        let restore_preserved_prev = true
+        let trash_exact_bijection = true
+        let all_paths_confined = true
+        let prev_hist_count = 0u64
+        let steps = 0u8
+
+        for act in actions {
+            let ts = "2026-12-26T18:00:0${steps}Z"
+            match act {
+                .WriteV1 => {
+                    let _ = brulion_vault.write_note(T12_VAULT_ROOT, T12_NOTE_PATH, T12_V1_BODY)?
+                }
+                .WriteV2 => {
+                    let _ = brulion_vault.write_note(T12_VAULT_ROOT, T12_NOTE_PATH, T12_V2_BODY)?
+                }
+                .SaveSnap => {
+                    let saved = history_save(T12_VAULT_ROOT, T12_NOTE_PATH, ts)?
+                    if saved is .Some(entry) {
+                        let body = history_show(T12_VAULT_ROOT, T12_NOTE_PATH, entry.version_id)?
+                        if body == T12_V1_BODY && v1_snap_id.is_empty() {
+                            v1_snap_id = entry.version_id
+                        }
+                    }
+                }
+                .RestoreV1 => {
+                    let had_live = brulion_vault.note_exists(T12_VAULT_ROOT, T12_NOTE_PATH)?
+                    let pre_body = if had_live {
+                        brulion_vault.read_note(T12_VAULT_ROOT, T12_NOTE_PATH)?
+                    } else {
+                        ""
+                    }
+                    if bug_restore_drops_current {
+                        // Buggy SUT mutant: overwrites live file directly without snapshotting current content!
+                        let old_body = history_show(T12_VAULT_ROOT, T12_NOTE_PATH, v1_snap_id)?
+                        let _ = brulion_vault.write_note(T12_VAULT_ROOT, T12_NOTE_PATH, old_body)?
+                    } else {
+                        let _ = history_restore(
+                            T12_VAULT_ROOT,
+                            SnapshotTarget { rel_path: T12_NOTE_PATH, version_id: v1_snap_id.clone() },
+                            ts,
+                        )?
+                    }
+                    if had_live {
+                        if !history_contains_body(T12_VAULT_ROOT, pre_body)? {
+                            restore_preserved_prev = false
+                        }
+                    }
+                }
+                .TrashMove => {
+                    let full = brulion_vault.resolve_in_vault(T12_VAULT_ROOT, T12_NOTE_PATH)?
+                    expected_trash_bytes = std.sys.Fs.read(full)?
+                    let item = trash_move(T12_VAULT_ROOT, T12_NOTE_PATH, ts)?
+                    active_trash_id = item.entry_id
+                    if !brulion_vault.is_confined_to(T12_VAULT_ROOT, "${T12_VAULT_ROOT}/${item.trash_path}") {
+                        all_paths_confined = false
+                    }
+                }
+                .TrashRestore => {
+                    let restored_rel = trash_restore(T12_VAULT_ROOT, active_trash_id)?
+                    if bug_trash_loses_bytes {
+                        // Buggy SUT mutant: silently truncates/corrupts restored file bytes!
+                        let _ = brulion_vault.write_note(T12_VAULT_ROOT, restored_rel, "CORRUPTED")?
+                    }
+                    let full = brulion_vault.resolve_in_vault(T12_VAULT_ROOT, restored_rel)?
+                    let recovered_bytes = std.sys.Fs.read(full)?
+                    if restored_rel != T12_NOTE_PATH || recovered_bytes != expected_trash_bytes {
+                        trash_exact_bijection = false
+                    }
+                    active_trash_id = ""
+                    expected_trash_bytes = []
+                }
+            }
+
+            let cur_hist = history_list(T12_VAULT_ROOT, T12_NOTE_PATH)?
+            if cur_hist.len() < prev_hist_count {
+                hist_monotonic = false
+            }
+            prev_hist_count = cur_hist.len()
+            if !verify_all_storage_confined(T12_VAULT_ROOT) {
+                all_paths_confined = false
+            }
+            steps = steps + 1u8
+        }
+
+        let live_content = if brulion_vault.note_exists(T12_VAULT_ROOT, T12_NOTE_PATH)? {
+            tag_for_body(brulion_vault.read_note(T12_VAULT_ROOT, T12_NOTE_PATH)?)
+        } else {
+            0u8
+        }
+
+        let trash_items = trash_list(T12_VAULT_ROOT)?
+        let trash_content = if trash_items.is_empty() {
+            0u8
+        } else {
+            let tpath = "${T12_VAULT_ROOT}/${trash_items[0u64].trash_path}"
+            tag_for_body(std.sys.Fs.read_text(tpath)?)
+        }
+
+        let snaps = history_list(T12_VAULT_ROOT, T12_NOTE_PATH)?
+        let hist_count = snaps.len().to_u8()
+        let last_snap = if snaps.is_empty() {
+            0u8
+        } else {
+            tag_for_body(history_show(T12_VAULT_ROOT, T12_NOTE_PATH, snaps[0u64].version_id)?)
+        }
+        let has_v1_snap = history_contains_body(T12_VAULT_ROOT, T12_V1_BODY)?
+        let has_v2_snap = history_contains_body(T12_VAULT_ROOT, T12_V2_BODY)?
+
+        HistState {
+            live_content
+            trash_content
+            hist_count
+            last_snap
+            has_v1_snap
+            has_v2_snap
+            hist_monotonic
+            restore_preserved_prev
+            trash_exact_bijection
+            all_paths_confined
+            steps
+        }
+    }
+}
+
+priv fn replay_on_real_memfs_or_fail(
+    actions: [HistAct],
+    bug_restore_drops_current: bool,
+    bug_trash_loses_bytes: bool,
+) -> HistState {
+    replay_on_real_memfs(actions, bug_restore_drops_current, bug_trash_loses_bytes) catch {
+        err => {
+            let _ = dbg(err)
+            HistState {
+                hist_monotonic: false
+                restore_preserved_prev: false
+                trash_exact_bijection: false
+                all_paths_confined: false
+                ..initial_hist_state()
+            }
+        }
+    }
+}
+
+impl verify.Sut<HistState, HistAct> for RealHistorySut {
+    fn reset(mut sut: RealHistorySut) {
+        sut.actions.clear()
+        sut.observed = replay_on_real_memfs_or_fail(
+            sut.actions.view_of(),
+            sut.bug_restore_drops_current,
+            sut.bug_trash_loses_bytes,
+        )
+    }
+
+    fn observe(sut: RealHistorySut) -> HistState {
+        sut.observed
+    }
+
+    fn apply(mut sut: RealHistorySut, a: HistAct) fails { verify.Refused } {
+        if sut.observed.steps >= T12_MAX_STEPS {
+            fail verify.Refused {}
+        }
+        let allowed = match a {
+            .WriteV1 => true
+            .WriteV2 => true
+            .SaveSnap => sut.observed.live_content != 0u8
+            .RestoreV1 => sut.observed.has_v1_snap
+            .TrashMove => sut.observed.live_content != 0u8 && sut.observed.trash_content == 0u8
+            .TrashRestore => sut.observed.trash_content != 0u8 && sut.observed.live_content == 0u8
+        }
+        if !allowed {
+            fail verify.Refused {}
+        }
+        sut.actions.push(a)
+        sut.observed = replay_on_real_memfs(
+            sut.actions.view_of(),
+            sut.bug_restore_drops_current,
+            sut.bug_trash_loses_bytes,
+        ) catch {
+            _ => fail verify.Refused {}
+        }
+    }
+}
+
+test "PROVED Theorem 12A: Zero-data-loss history & trash bijection explore, real MemFs conform, and mutation gates" {
+    let sp = verify.spec<HistModel, HistState, HistAct>(HistModel {})
+    let explored = sp.try_explore(.{ name: "theorem12_history_trash_explore", deadlock: false })
+    explored.verdict.assert_proved()
+    if explored.verdict is .Proved { stats: .Graph { states, edges, depth, .. } } {
+        assert states > 0u64 && edges > 0u64
+        let _ = dbg("PROOF[Theorem 12A - HistoryTrash explore]: states=${states} edges=${edges} depth=${depth}")
+    }
+
+    let sut = RealHistorySut {
+        actions: []
+        observed: initial_hist_state()
+        bug_restore_drops_current: false
+        bug_trash_loses_bytes: false
+    }
+    let conf = sp.try_conform(explored.space, mut sut, .{ name: "theorem12_history_trash_conform" })
+    conf.assert_proved()
+    if conf is .Proved { stats: .Graph { states, edges, depth, .. } } {
+        assert states > 0u64 && edges > 0u64
+        let _ = dbg("PROOF[Theorem 12A - HistoryTrash real-MemFs conform]: states=${states} edges=${edges} depth=${depth}")
+    }
+
+    // Fail-first mutation gates:
+    // 1. Model-level & Real-MemFs SUT mutants for `restore_drops_current_version`
+    let m_restore = verify.spec<HistModel, HistState, HistAct>(HistModel { bug_restore_drops_current: true })
+        .try_explore(.{ name: "t12_mut_restore_drops_current", deadlock: false })
+        .verdict
+    let sut_bad_restore = RealHistorySut {
+        actions: []
+        observed: initial_hist_state()
+        bug_restore_drops_current: true
+        bug_trash_loses_bytes: false
+    }
+    let real_mut_restore = sp.try_conform(explored.space, mut sut_bad_restore, .{ name: "t12_real_mut_restore" })
+
+    // 2. Model-level & Real-MemFs SUT mutants for `trash_loses_original_bytes`
+    let m_trash = verify.spec<HistModel, HistState, HistAct>(HistModel { bug_trash_loses_bytes: true })
+        .try_explore(.{ name: "t12_mut_trash_loses_bytes", deadlock: false })
+        .verdict
+    let sut_bad_trash = RealHistorySut {
+        actions: []
+        observed: initial_hist_state()
+        bug_restore_drops_current: false
+        bug_trash_loses_bytes: true
+    }
+    let real_mut_trash = sp.try_conform(explored.space, mut sut_bad_trash, .{ name: "t12_real_mut_trash" })
+
+    verify.assert_all_break([
+        verify.breaks("restore_drops_current_version", m_restore, .{})
+        verify.breaks("trash_loses_original_bytes", m_trash, .{})
+        verify.breaks("real_memfs_restore_drops_current_version", real_mut_restore, .{})
+        verify.breaks("real_memfs_trash_loses_original_bytes", real_mut_trash, .{})
+    ])
+}
+
+// =============================================================================
+// Theorem 12B: 400-trial property verification of pure-Blood `compute_unified_diff`
+// =============================================================================
+
+priv fn line_from_vocab(k: u64) -> str {
+    let idx = k % 10u64
+    if idx == 0u64 {
+        "# Nagłówek"
+    } else if idx == 1u64 {
+        "- [ ] Zadanie z żółwiem"
+    } else if idx == 2u64 {
+        "- [x] Ukończone zadanie ✅ 2026-12-26"
+    } else if idx == 3u64 {
+        "Linia tekstu z linkiem [[Projekty/Dom]]"
+    } else if idx == 4u64 {
+        ""
+    } else if idx == 5u64 {
+        "kwota:: 125.50 PLN"
+    } else if idx == 6u64 {
+        "> [!note] Cytat"
+    } else if idx == 7u64 {
+        "alpha beta gamma"
+    } else if idx == 8u64 {
+        "delta epsilon"
+    } else {
+        "Zażółć gęślą jaźń €99"
+    }
+}
+
+priv fn gen_random_document(mut t: std.Tape) -> str {
+    let n = t.pick(12u64)
+    if n == 0u64 {
+        return ""
+    }
+    let out = std.text.Builder.with_capacity(256u64)
+    for i in 0..n {
+        if i > 0u64 {
+            out.push_byte(10u8)
+        }
+        out.push_str(line_from_vocab(t.pick(10u64)))
+    }
+    if t.pick(2u64) == 1u64 {
+        out.push_byte(10u8)
+    }
+    out.finish()
+}
+
+/// Parses and applies a unified diff back onto `old_text` to verify hunk coordinates,
+/// context matching, `-`/`+` line fidelity, and `\ No newline at end of file` markers.
+priv fn apply_unified_diff_for_test(old_text: str, diff: str) -> str fails { HistoryError } {
+    if diff.is_empty() {
+        return old_text.clone()
+    }
+    let old_split = split_lines_exact(old_text)
+    let old_lines = old_split.lines
+    let diff_lines = split_lines_exact(diff).lines
+    if diff_lines.len() < 3u64
+        || !diff_lines[0u64].starts_with("--- ")
+        || !diff_lines[1u64].starts_with("+++ ")
+    {
+        fail .MalformedData("missing unified diff header")
+    }
+
+    let out_lines: Vec<str> = []
+    let old_cursor = 0u64
+    let result_trailing_nl = true
+    let i = 2u64
+    while i < diff_lines.len() {
+        let header = diff_lines[i]
+        if !header.starts_with("@@ -") {
+            fail .MalformedData("expected hunk header")
+        }
+        let coords = parse_hunk_old_range(header)?
+        let old_start = coords.0
+        let old_count = coords.1
+        let target_idx = if old_count == 0u64 {
+            old_start
+        } else {
+            if old_start == 0u64 {
+                fail .MalformedData("invalid 1-based hunk start")
+            }
+            old_start - 1u64
+        }
+        if target_idx < old_cursor || target_idx > old_lines.len() {
+            fail .MalformedData("hunk start out of range")
+        }
+        while old_cursor < target_idx {
+            out_lines.push(old_lines[old_cursor].clone())
+            result_trailing_nl = line_has_nl(old_cursor, old_lines.len(), old_split.trailing_nl)
+            old_cursor = old_cursor + 1u64
+        }
+
+        i = i + 1u64
+        let last_was_insert = false
+        let last_was_equal = false
+        while i < diff_lines.len() && !diff_lines[i].starts_with("@@ -") {
+            let dl = diff_lines[i]
+            if dl == "\\ No newline at end of file" {
+                if last_was_insert || last_was_equal {
+                    result_trailing_nl = false
+                }
+            } else if dl.starts_with(" ") {
+                let body = slice_after_first_byte(dl)
+                if old_cursor >= old_lines.len() || old_lines[old_cursor] != body {
+                    fail .MalformedData("context line mismatch")
+                }
+                out_lines.push(body)
+                result_trailing_nl = true
+                old_cursor = old_cursor + 1u64
+                last_was_insert = false
+                last_was_equal = true
+            } else if dl.starts_with("-") {
+                let body = slice_after_first_byte(dl)
+                if old_cursor >= old_lines.len() || old_lines[old_cursor] != body {
+                    fail .MalformedData("deleted line mismatch")
+                }
+                old_cursor = old_cursor + 1u64
+                last_was_insert = false
+                last_was_equal = false
+            } else if dl.starts_with("+") {
+                let body = slice_after_first_byte(dl)
+                out_lines.push(body)
+                result_trailing_nl = true
+                last_was_insert = true
+                last_was_equal = false
+            } else {
+                fail .MalformedData("unexpected diff line prefix")
+            }
+            i = i + 1u64
+        }
+    }
+
+    while old_cursor < old_lines.len() {
+        out_lines.push(old_lines[old_cursor].clone())
+        result_trailing_nl = line_has_nl(old_cursor, old_lines.len(), old_split.trailing_nl)
+        old_cursor = old_cursor + 1u64
+    }
+
+    if out_lines.is_empty() {
+        return ""
+    }
+    let out = std.text.Builder.with_capacity(old_text.len() + diff.len())
+    for k in 0..out_lines.len() {
+        if k > 0u64 {
+            out.push_byte(10u8)
+        }
+        out.push_str(out_lines[k])
+    }
+    if result_trailing_nl {
+        out.push_byte(10u8)
+    }
+    out.finish()
+}
+
+priv fn slice_after_first_byte(s: str) -> str {
+    let b: [u8] = s
+    if b.len() <= 1u64 {
+        ""
+    } else {
+        let out = std.bytes.Bytes.with_capacity(b.len() - 1u64)
+        out.push_bytes(b[1..b.len()])
+        out.to_str() ?? ""
+    }
+}
+
+priv fn parse_hunk_old_range(header: str) -> (u64, u64) fails { HistoryError } {
+    // Format: "@@ -<old_start>,<old_count> +<new_start>,<new_count> @@"
+    let rest = header.strip_prefix("@@ -") catch {
+        _ => fail .MalformedData("bad hunk prefix")
+    }
+    let comma = rest.find(",") catch {
+        _ => fail .MalformedData("missing comma in hunk header")
+    }
+    let space = rest.find(" ") catch {
+        _ => fail .MalformedData("missing space in hunk header")
+    }
+    if comma >= space {
+        fail .MalformedData("malformed hunk range")
+    }
+    let start_v: view str = rest[0..comma]
+    let count_v: view str = rest[(comma + 1u64)..space]
+    let start_n = std.num.parse_u64(start_v) catch {
+        _ => fail .MalformedData("invalid old_start")
+    }
+    let count_n = std.num.parse_u64(count_v) catch {
+        _ => fail .MalformedData("invalid old_count")
+    }
+    (start_n, count_n)
+}
+
+priv fn diff_property_trial(mut t: std.Tape) -> bool {
+    let old_text = gen_random_document(mut t)
+    let new_text = gen_random_document(mut t)
+
+    // 1. Reflexivity: identical texts ALWAYS yield empty diff
+    if !compute_unified_diff(
+        DiffInput { label: "old.md", text: old_text.clone() },
+        DiffInput { label: "new.md", text: old_text.clone() },
+    ).is_empty() {
+        return false
+    }
+    if !compute_unified_diff(
+        DiffInput { label: "old.md", text: new_text.clone() },
+        DiffInput { label: "new.md", text: new_text.clone() },
+    ).is_empty() {
+        return false
+    }
+
+    // 2. Soundness & exact reconstruction on differing texts
+    let diff = compute_unified_diff(
+        DiffInput { label: "old.md", text: old_text.clone() },
+        DiffInput { label: "new.md", text: new_text.clone() },
+    )
+    if old_text == new_text {
+        return diff.is_empty()
+    }
+    if diff.is_empty() {
+        return false
+    }
+    if !diff.starts_with("--- old.md\n+++ new.md\n") || !diff.contains("@@ -") {
+        return false
+    }
+    let patched = match (try apply_unified_diff_for_test(old_text, diff)) {
+        .Ok(s) => s
+        .Err(_) => return false
+    }
+    patched == new_text
+}
+
+test "PROVED Theorem 12B: 400-trial unified diff reflexivity, headers, and exact patch reconstruction" {
+    verify.property(.{ name: "theorem12_unified_diff_property", seed: 20261226u64, trials: 400u64, shrink_replays: 128u64 }) { mut t =>
+        diff_property_trial(mut t)
+    }
+
+    let sampled = verify.check(.{ name: "theorem12_unified_diff_check", seed: 20261227u64, trials: 400u64, shrink_replays: 128u64 }) { mut t =>
+        diff_property_trial(mut t)
+    }
+    sampled.assert_ok()
+    if sampled is .Sampled { accepted, rejected, masked } {
+        assert accepted == 400u64 && rejected == 0u64
+        let _ = dbg("PROOF[Theorem 12B - UnifiedDiff Property]: accepted=${accepted} rejected=${rejected} masked=${masked}")
+    }
+}
