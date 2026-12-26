@@ -1,6 +1,6 @@
 namespace brulion_cli
 
-/// Standalone native Blood CLI (`brulion-blood`), parity-compatible with core `brulion-cli` commands.
+/// Standalone native Blood CLI (`brulion-blood`), parity-compatible with Wave 1 + Wave 2 `brulion-cli` commands.
 pub fn main() -> u8 {
     provide { std.sys.Host } {
         run_cli(std.os.args()) catch {
@@ -40,7 +40,7 @@ pub fn run_cli(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails {
 
     let cmd = pos[0u64]
     if cmd == "version" {
-        write_line("brulion-blood 0.55.0 (blood 0.0.23)")?
+        write_line("brulion-blood 0.55.0 (blood 0.0.23, wave 2)")?
         return 0u8
     }
 
@@ -59,8 +59,12 @@ pub fn run_cli(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails {
             return 2u8
         }
         let cfg = brulion_vault.init_vault(target) catch {
-            _ => {
-                std.sys.Stdio.eprintln("brulion-blood: failed to initialize vault")
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("brulion-blood: failed to initialize vault on disk")
+                return 1u8
+            }
+            brulion_vault.JailError.Empty | brulion_vault.JailError.NullByte | brulion_vault.JailError.AbsolutePath | brulion_vault.JailError.Traversal | brulion_vault.JailError.HiddenSegment | brulion_vault.JailError.IgnoredFolder | brulion_vault.JailError.ReservedName | brulion_vault.JailError.TooLong => {
+                std.sys.Stdio.eprintln("brulion-blood: invalid vault path")
                 return 1u8
             }
         }
@@ -73,13 +77,12 @@ pub fn run_cli(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails {
             std.sys.Stdio.eprintln("usage: brulion-blood --vault <dir> info")
             return 2u8
         }
-        let info = build_vault_info(vault) catch {
-            _ => {
-                std.sys.Stdio.eprintln("brulion-blood: failed to inspect vault")
-                return 1u8
-            }
+        let resp = dispatch_rpc(vault, "app.bootstrap", "", now)
+        if !resp.ok {
+            std.sys.Stdio.eprintln("brulion-blood: ${resp.error_message}")
+            return 1u8
         }
-        write_line(std.json.encode(info))?
+        write_line(resp.result_json)?
         return 0u8
     }
 
@@ -89,8 +92,16 @@ pub fn run_cli(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails {
             return 2u8
         }
         let payload = capture_to_journal(vault, now, pos[1u64]) catch {
-            _ => {
-                std.sys.Stdio.eprintln("brulion-blood: capture failed")
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("brulion-blood: capture I/O error")
+                return 1u8
+            }
+            std.Malformed { .. } => {
+                std.sys.Stdio.eprintln("brulion-blood: invalid UTF-8 in journal")
+                return 1u8
+            }
+            brulion_vault.JailError.Empty | brulion_vault.JailError.NullByte | brulion_vault.JailError.AbsolutePath | brulion_vault.JailError.Traversal | brulion_vault.JailError.HiddenSegment | brulion_vault.JailError.IgnoredFolder | brulion_vault.JailError.ReservedName | brulion_vault.JailError.TooLong => {
+                std.sys.Stdio.eprintln("brulion-blood: journal path rejected by vault jail")
                 return 1u8
             }
         }
@@ -103,14 +114,12 @@ pub fn run_cli(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails {
             std.sys.Stdio.eprintln("usage: brulion-blood --vault <dir> search <query>")
             return 2u8
         }
-        let idx = load_vault_index(vault) catch {
-            _ => {
-                std.sys.Stdio.eprintln("brulion-blood: search failed")
-                return 1u8
-            }
+        let resp = dispatch_rpc(vault, "search.query", pos[1u64], now)
+        if !resp.ok {
+            std.sys.Stdio.eprintln("brulion-blood: ${resp.error_message}")
+            return 1u8
         }
-        let hits = idx.search(pos[1u64])
-        write_line(std.json.encode(hits))?
+        write_line(resp.result_json)?
         return 0u8
     }
 
@@ -119,13 +128,12 @@ pub fn run_cli(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails {
             std.sys.Stdio.eprintln("usage: brulion-blood --vault <dir> tasks")
             return 2u8
         }
-        let idx = load_vault_index(vault) catch {
-            _ => {
-                std.sys.Stdio.eprintln("brulion-blood: tasks failed")
-                return 1u8
-            }
+        let resp = dispatch_rpc(vault, "tasks.list", "", now)
+        if !resp.ok {
+            std.sys.Stdio.eprintln("brulion-blood: ${resp.error_message}")
+            return 1u8
         }
-        write_line(std.json.encode(idx.all_tasks(false)))?
+        write_line(resp.result_json)?
         return 0u8
     }
 
@@ -134,14 +142,194 @@ pub fn run_cli(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails {
             std.sys.Stdio.eprintln("usage: brulion-blood --vault <dir> habits")
             return 2u8
         }
-        let idx = load_vault_index(vault) catch {
-            _ => {
-                std.sys.Stdio.eprintln("brulion-blood: habits failed")
+        let resp = dispatch_rpc(vault, "habits.summary", "", now)
+        if !resp.ok {
+            std.sys.Stdio.eprintln("brulion-blood: ${resp.error_message}")
+            return 1u8
+        }
+        write_line(resp.result_json)?
+        return 0u8
+    }
+
+    if cmd == "ast" {
+        if vault.is_empty() || pos.len() < 2u64 {
+            std.sys.Stdio.eprintln("usage: brulion-blood --vault <dir> ast <rel-note-path>")
+            return 2u8
+        }
+        let content = brulion_vault.read_note(vault, pos[1u64]) catch {
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("brulion-blood: note not found")
+                return 3u8
+            }
+            std.Malformed { .. } => {
+                std.sys.Stdio.eprintln("brulion-blood: malformed UTF-8 in note")
                 return 1u8
             }
+            brulion_vault.JailError.Empty | brulion_vault.JailError.NullByte | brulion_vault.JailError.AbsolutePath | brulion_vault.JailError.Traversal | brulion_vault.JailError.HiddenSegment | brulion_vault.JailError.IgnoredFolder | brulion_vault.JailError.ReservedName | brulion_vault.JailError.TooLong => {
+                std.sys.Stdio.eprintln("brulion-blood: note path rejected by vault jail")
+                return 7u8
+            }
         }
-        write_line(std.json.encode(idx.habit_summaries(now.date)))?
+        write_line(std.json.encode(brulion_markdown.parse_ast(content)))?
         return 0u8
+    }
+
+    if cmd == "query" {
+        if vault.is_empty() || pos.len() < 2u64 {
+            std.sys.Stdio.eprintln("usage: brulion-blood --vault <dir> query <query-expr>")
+            return 2u8
+        }
+        let resp = dispatch_rpc(vault, "query.run", pos[1u64], now)
+        if !resp.ok {
+            std.sys.Stdio.eprintln("brulion-blood: ${resp.error_message}")
+            return 6u8
+        }
+        write_line(resp.result_json)?
+        return 0u8
+    }
+
+    if cmd == "base" {
+        if vault.is_empty() || pos.len() < 2u64 {
+            std.sys.Stdio.eprintln("usage: brulion-blood --vault <dir> base <spec-or-rel-path> [view]")
+            return 2u8
+        }
+        let spec_arg = pos[1u64]
+        let spec_src = if spec_arg.ends_with(".base") {
+            let full = brulion_vault.resolve_in_vault(vault, spec_arg) catch {
+                brulion_vault.JailError.Empty | brulion_vault.JailError.NullByte | brulion_vault.JailError.AbsolutePath | brulion_vault.JailError.Traversal | brulion_vault.JailError.HiddenSegment | brulion_vault.JailError.IgnoredFolder | brulion_vault.JailError.ReservedName | brulion_vault.JailError.TooLong => {
+                    std.sys.Stdio.eprintln("brulion-blood: base path rejected by vault jail")
+                    return 7u8
+                }
+            }
+            let raw = std.sys.Fs.read(full) catch {
+                std.sys.IoError { .. } => {
+                    std.sys.Stdio.eprintln("brulion-blood: base file not found")
+                    return 3u8
+                }
+            }
+            raw.to_str() catch {
+                std.Malformed { .. } => {
+                    std.sys.Stdio.eprintln("brulion-blood: malformed UTF-8 in base file")
+                    return 1u8
+                }
+            }
+        } else {
+            spec_arg.clone()
+        }
+        let view_name = if pos.len() >= 3u64 { pos[2u64].clone() } else { "" }
+        let idx = load_vault_index(vault) catch {
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("brulion-blood: failed to index vault")
+                return 1u8
+            }
+            std.Malformed { .. } => {
+                std.sys.Stdio.eprintln("brulion-blood: invalid UTF-8 in vault")
+                return 1u8
+            }
+            brulion_vault.JailError.Empty | brulion_vault.JailError.NullByte | brulion_vault.JailError.AbsolutePath | brulion_vault.JailError.Traversal | brulion_vault.JailError.HiddenSegment | brulion_vault.JailError.IgnoredFolder | brulion_vault.JailError.ReservedName | brulion_vault.JailError.TooLong => {
+                std.sys.Stdio.eprintln("brulion-blood: vault path rejected by jail")
+                return 7u8
+            }
+        }
+        let res = match (try brulion_base.run_base(idx, spec_src, view_name)) {
+            .Ok(r) => r
+            .Err(_) => {
+                std.sys.Stdio.eprintln("brulion-blood: invalid base specification")
+                return 6u8
+            }
+        }
+        write_line(std.json.encode(res))?
+        return 0u8
+    }
+
+    if cmd == "card" {
+        if pos.len() < 2u64 || vault.is_empty() {
+            std.sys.Stdio.eprintln("usage: brulion-blood --vault <dir> card <list|due|stats>")
+            return 2u8
+        }
+        let sub = pos[1u64]
+        let rpc_name = if sub == "list" {
+            "cards.list"
+        } else if sub == "due" {
+            "cards.due"
+        } else if sub == "stats" {
+            "cards.stats"
+        } else {
+            std.sys.Stdio.eprintln("brulion-blood: unknown card subcommand '${sub}'")
+            return 2u8
+        }
+        let resp = dispatch_rpc(vault, rpc_name, "", now)
+        if !resp.ok {
+            std.sys.Stdio.eprintln("brulion-blood: ${resp.error_message}")
+            return 1u8
+        }
+        write_line(resp.result_json)?
+        return 0u8
+    }
+
+    if cmd == "gym" {
+        if pos.len() < 2u64 {
+            std.sys.Stdio.eprintln("usage: brulion-blood [--vault <dir>] gym <volume|weights|exercises [query]>")
+            return 2u8
+        }
+        let sub = pos[1u64]
+        if sub == "exercises" {
+            let q = if pos.len() >= 3u64 { pos[2u64].clone() } else { "" }
+            let resp = dispatch_rpc(vault, "gym.exercises", q, now)
+            write_line(resp.result_json)?
+            return 0u8
+        }
+        if vault.is_empty() {
+            std.sys.Stdio.eprintln("usage: brulion-blood --vault <dir> gym <volume|weights>")
+            return 2u8
+        }
+        let rpc_name = if sub == "volume" {
+            "gym.volume"
+        } else if sub == "weights" {
+            "gym.weights"
+        } else {
+            std.sys.Stdio.eprintln("brulion-blood: unknown gym subcommand '${sub}'")
+            return 2u8
+        }
+        let resp = dispatch_rpc(vault, rpc_name, "", now)
+        if !resp.ok {
+            std.sys.Stdio.eprintln("brulion-blood: ${resp.error_message}")
+            return 1u8
+        }
+        write_line(resp.result_json)?
+        return 0u8
+    }
+
+    if cmd == "sqlite" {
+        if vault.is_empty() || pos.len() < 2u64 {
+            std.sys.Stdio.eprintln("usage: brulion-blood --vault <dir> sqlite <sync|search <query>>")
+            return 2u8
+        }
+        let sub = pos[1u64]
+        if sub == "sync" {
+            let resp = dispatch_rpc(vault, "sqlite.sync", "", now)
+            if !resp.ok {
+                std.sys.Stdio.eprintln("brulion-blood: ${resp.error_message}")
+                return 1u8
+            }
+            write_line(resp.result_json)?
+            return 0u8
+        }
+        if sub == "search" {
+            if pos.len() < 3u64 {
+                std.sys.Stdio.eprintln("usage: brulion-blood --vault <dir> sqlite search <query>")
+                return 2u8
+            }
+            let resp = dispatch_rpc(vault, "sqlite.search", pos[2u64], now)
+            if !resp.ok {
+                std.sys.Stdio.eprintln("brulion-blood: ${resp.error_message}")
+                return 1u8
+            }
+            write_line(resp.result_json)?
+            return 0u8
+        }
+        std.sys.Stdio.eprintln("brulion-blood: unknown sqlite subcommand '${sub}'")
+        return 2u8
     }
 
     if cmd == "calc" {
@@ -159,8 +347,9 @@ pub fn run_cli(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails {
             std.sys.Stdio.eprintln("usage: brulion-blood [--now \"YYYY-MM-DD HH:MM\"] date <phrase>")
             return 2u8
         }
-        let dt = brulion_dates.parse_natural_datetime(pos[1u64], now) catch {
-            _ => {
+        let dt = match (try brulion_dates.parse_natural_datetime(pos[1u64], now)) {
+            .Ok(v) => v
+            .Err(_) => {
                 std.sys.Stdio.eprintln("brulion-blood: could not parse date phrase")
                 return 1u8
             }
@@ -198,13 +387,13 @@ pub fn run_cli(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails {
     2u8
 }
 
-fn print_help() -> () needs { std.sys.Stdio } fails { std.sys.IoError } {
-    write_line("Brulion Blood CLI (Wave 1 — core domain + formal verification)")?
+priv fn print_help() -> () needs { std.sys.Stdio } fails { std.sys.IoError } {
+    write_line("Brulion Blood CLI (Wave 2 — full AST, query, base, FSRS-6, gym, pure-Blood SQLite FTS5)")?
     write_line("Global options: --vault <dir> --now \"YYYY-MM-DD HH:MM\"")?
-    write_line("Commands: version, init, info, capture, search, tasks, habits, calc, date, rpc, bench-workload")?
+    write_line("Commands: version, init, info, capture, search, tasks, habits, ast, query, base, card, gym, sqlite, calc, date, rpc, bench-workload")?
 }
 
-fn write_line(s: str) -> () needs { std.sys.Stdio } fails { std.sys.IoError } {
+priv fn write_line(s: str) -> () needs { std.sys.Stdio } fails { std.sys.IoError } {
     let buf = std.bytes.Bytes.with_capacity(s.len() + 1u64)
     buf.push_str(s)
     buf.push_byte(10u8)

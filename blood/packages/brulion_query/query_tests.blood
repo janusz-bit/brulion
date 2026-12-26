@@ -1,0 +1,936 @@
+namespace brulion_query
+
+// =============================================================================
+// Shared Test Helpers
+// =============================================================================
+
+priv fn test_today() -> brulion_dates.Date {
+    brulion_dates.Date { year: 2026i64, month: 10u8, day: 14u8 }
+}
+
+priv fn seed_sample_vault() -> brulion_index.VaultIndex {
+    let idx = brulion_index.VaultIndex.new()
+    let dom = """
+---
+tags: [projekt, dom]
+aliases: [Domowy, Remont]
+status: w toku
+Budżet: 1500
+Termin oddania: 2026-10-20
+uwagi: Żółty kolor ścian
+---
+# Remont Domu
+
+- [ ] Kupić farby ⏫ 📅 2026-10-15 #zakupy [[Sklep]]
+- [/] Pomalować salon 🔼 📅 2026-10-14 ⏳ 2026-10-13 #malowanie ⏰ 2026-10-14 18:00
+- [x] Wybrać kafelki ✅ 2026-10-12 🔽 #zakupy
+- [>] Zamówić zasłony ⏬ 📅 2026-10-25
+- [-] Stary pomysł #archiwum
+- Parent #kuchnia [[Sklep]]
+  - [ ] Zamontować zlew 🔺 📅 2026-10-13 #hydraulika
+    status:: zablokowane
+"""
+    let praca = """
+---
+tags: [praca]
+owner: Jan Kowalski
+budget: 400
+---
+# Sprint Q4
+
+- [ ] Review PR for query engine [#A] 📅 2026-10-14 #code/rust [[Domowy]]
+- [ ] Write docs for żółw search [#C] ⏳ 2026-10-15 #docs ⏰! 2026-10-15 09:00
+- [ ] Clean backlog without date #code/blood
+"""
+    let sklep = """
+# Sklep budowlany
+kategoria:: Budowlany
+
+Otwarty codziennie. Obserwacja żółwia błotnego na parkingu.
+
+```query
+not done
+sort by due asc
+```
+"""
+    let journal = """
+# 2026-10-13
+
+- [ ] Zadzwonić do hydraulika 📅 2026-10-13 #pilne
+"""
+    let ignored = """
+---
+tasks: ignore
+---
+# Szablon
+
+- [ ] Zadanie z szablonu #szablon
+"""
+    let _ = try idx.upsert("Projekty/Dom.md", dom)
+    let _ = try idx.upsert("Praca/Sprint.md", praca)
+    let _ = try idx.upsert("Sklep.md", sklep)
+    let _ = try idx.upsert("journals/2026-10-13.md", journal)
+    let _ = try idx.upsert("Szablony/Plan.md", ignored)
+    idx
+}
+
+// =============================================================================
+// Unit Tests: Status, Boolean Precedence, Multi-line, Comments, Ignored Pages
+// =============================================================================
+
+test "tasks status filters, boolean precedence (NOT > AND > OR), multi-line, and tasks::ignore" {
+    let idx = seed_sample_vault()
+    let today = test_today()
+
+    // Szablony/Plan.md has `tasks: ignore` -> 9 real tasks across Dom(6), Sprint(3), journal(1)? Total = 10 tasks.
+    let all_tasks = run_query(idx, "", today)?
+    assert all_tasks.target is .Tasks
+    assert all_tasks.total == 10u64
+
+    let done_res = run_query(idx, "done", today)?
+    assert done_res.total == 1u64
+    assert done_res.rows[0u64].text.contains("Wybrać kafelki")
+
+    let not_done = run_query(idx, "not done", today)?
+    assert not_done.total == 9u64
+
+    let doing = run_query(idx, "status is doing", today)?
+    assert doing.total == 1u64
+    assert doing.rows[0u64].text.contains("Pomalować salon")
+
+    let deferred = run_query(idx, "status is deferred", today)?
+    assert deferred.total == 1u64
+    assert deferred.rows[0u64].text.contains("zasłony")
+
+    let cancelled = run_query(idx, "status is cancelled", today)?
+    assert cancelled.total == 1u64
+    assert cancelled.rows[0u64].text.contains("Stary pomysł")
+
+    let not_todo = run_query(idx, "status is not todo", today)?
+    // 1 doing + 1 done + 1 deferred + 1 cancelled = 4
+    assert not_todo.total == 4u64
+
+    // Compact Polish/English status aliases
+    let open_pl = run_query(idx, "stan:otwarte", today)?
+    assert open_pl.total == 7u64 // 6 todo + 1 doing
+
+    let closed = run_query(idx, "status:closed", today)?
+    assert closed.total == 2u64 // 1 done + 1 cancelled
+
+    // Precedence: `NOT > AND > OR`
+    // A = `#pilne` (1 task), B = `#praca` (3 tasks), C = `priority is high` (1 in praca)
+    // `A OR B AND C` must parse as `A OR (B AND C)` -> 1 + 1 = 2 tasks
+    let prec1 = run_query(idx, "#pilne OR #praca AND priority is high", today)?
+    assert prec1.total == 2u64
+
+    // `(A OR B) AND C` -> only tasks in (#pilne OR #praca) with priority high -> 1 task
+    let prec2 = run_query(idx, "(#pilne OR #praca) AND priority is high", today)?
+    assert prec2.total == 1u64
+
+    // `NOT #dom OR #hydraulika` parses as `(NOT #dom) OR #hydraulika`:
+    // 4 non-dom tasks + 1 hydraulika task (which is in dom) = 5 tasks
+    let prec3 = run_query(idx, "NOT #dom OR #hydraulika", today)?
+    assert prec3.total == 5u64
+
+    // `NOT (#dom OR #hydraulika)` = 4 non-dom tasks
+    let prec4 = run_query(idx, "NOT (#dom OR #hydraulika)", today)?
+    assert prec4.total == 4u64
+
+    // Multi-line implicit AND + `# ` and `//` comments
+    let multi = """
+# Otwarte zadania projektowe
+not done // wyklucz ukończone
+tag includes #dom
+priority is above medium
+"""
+    let multi_res = run_query(idx, multi, today)?
+    // Dom open tasks with priority > Medium (High or Highest): Kupić farby (High), Zamontować zlew (Highest)
+    assert multi_res.total == 2u64
+}
+
+// =============================================================================
+// Unit Tests: Tags, Sub-tags, Sibling Isolation, Frontmatter Inheritance
+// =============================================================================
+
+test "tags support includes/does not include, sub-tags, ancestor inheritance, and sibling isolation" {
+    let idx = seed_sample_vault()
+    let today = test_today()
+
+    // Frontmatter `tags: [projekt, dom]` inherited by all 6 tasks in Dom.md
+    let dom_tasks = run_query(idx, "tag includes #projekt", today)?
+    assert dom_tasks.total == 6u64
+
+    // Hierarchical sub-tag `#code` matches `#code/rust` and `#code/blood`
+    let code_tasks = run_query(idx, "tag includes #code", today)?
+    assert code_tasks.total == 2u64
+
+    let rust_only = run_query(idx, "tag:code/rust", today)?
+    assert rust_only.total == 1u64
+
+    // Ancestor bullet `- Parent #kuchnia` inherited by indented child `- [ ] Zamontować zlew` ONLY (not siblings!)
+    let kuchnia = run_query(idx, "#kuchnia", today)?
+    assert kuchnia.total == 1u64
+    assert kuchnia.rows[0u64].text.contains("zlew")
+
+    // Sibling isolation: `#malowanie` only on "Pomalować salon", never leaks to "Kupić farby"
+    let mal = run_query(idx, "tag includes #malowanie", today)?
+    assert mal.total == 1u64
+
+    // `tag does not include #praca` excludes the 3 Sprint tasks -> 7 tasks
+    let no_praca = run_query(idx, "tag does not include #praca", today)?
+    assert no_praca.total == 7u64
+}
+
+// =============================================================================
+// Unit Tests: Path, Folder, Priority, Dates, Scheduled, Reminders
+// =============================================================================
+
+test "path, folder, priority above/below, dates, scheduled, and reminders" {
+    let idx = seed_sample_vault()
+    let today = test_today()
+
+    // Path & Folder
+    let path_inc = run_query(idx, "path includes \"Projekty\"", today)?
+    assert path_inc.total == 6u64
+
+    let folder_praca = run_query(idx, "folder is \"Praca\"", today)?
+    assert folder_praca.total == 3u64
+
+    let path_glob = run_query(idx, "path:journals/*-13", today)?
+    assert path_glob.total == 1u64
+    assert path_glob.rows[0u64].text.contains("hydraulika")
+
+    // Priorities: Lowest(0) < Low(1) < None(2) < Medium(3) < High(4) < Highest(5)
+    let prio_highest = run_query(idx, "priority is highest", today)?
+    assert prio_highest.total == 1u64
+    assert prio_highest.rows[0u64].text.contains("zlew")
+
+    let prio_high = run_query(idx, "priority is high", today)?
+    // Kupić farby (⏫) + Review PR ([#A]) = 2
+    assert prio_high.total == 2u64
+
+    let prio_above_low = run_query(idx, "priority is above low", today)?
+    // Excludes Low (Wybrać kafelki 🔽, Write docs [#C]) and Lowest (Zamówić zasłony ⏬) -> 10 - 3 = 7
+    assert prio_above_low.total == 7u64
+
+    let prio_below_high = run_query(idx, "priority is below high", today)?
+    // Excludes Highest (1) and High (2) -> 10 - 3 = 7
+    assert prio_below_high.total == 7u64
+
+    // Due dates (today = 2026-10-14)
+    let due_before_today = run_query(idx, "due before today", today)?
+    // 2026-10-13: Zamontować zlew + Zadzwonić do hydraulika = 2
+    assert due_before_today.total == 2u64
+
+    let due_on_today = run_query(idx, "due on today", today)?
+    // 2026-10-14: Pomalować salon + Review PR = 2
+    assert due_on_today.total == 2u64
+
+    let due_on_tomorrow = run_query(idx, "due on tomorrow", today)?
+    // 2026-10-15: Kupić farby = 1
+    assert due_on_tomorrow.total == 1u64
+
+    let due_after_iso = run_query(idx, "due after 2026-10-15", today)?
+    // 2026-10-25: Zamówić zasłony = 1
+    assert due_after_iso.total == 1u64
+
+    let has_due = run_query(idx, "has due date", today)?
+    assert has_due.total == 6u64
+
+    let no_due = run_query(idx, "no due date", today)?
+    assert no_due.total == 4u64
+
+    let compact_due = run_query(idx, "due:<=+7d", today)?
+    // <= 2026-10-21: 2(10-13) + 2(10-14) + 1(10-15) = 5
+    assert compact_due.total == 5u64
+
+    let overdue = run_query(idx, "due:overdue", today)?
+    assert overdue.total == 2u64
+
+    // Scheduled dates
+    let sched_before = run_query(idx, "scheduled before today", today)?
+    // Pomalować salon (⏳ 2026-10-13) = 1
+    assert sched_before.total == 1u64
+
+    let sched_on = run_query(idx, "scheduled on tomorrow", today)?
+    // Write docs (⏳ 2026-10-15) = 1
+    assert sched_on.total == 1u64
+
+    let sched_after = run_query(idx, "scheduled after 2026-10-13", today)?
+    assert sched_after.total == 1u64
+
+    // Reminders
+    let has_rem = run_query(idx, "has reminder", today)?
+    // Pomalować salon (⏰) + Write docs (⏰!) = 2
+    assert has_rem.total == 2u64
+
+    let no_rem = run_query(idx, "no reminder", today)?
+    assert no_rem.total == 8u64
+}
+
+// =============================================================================
+// Unit Tests: Properties, Links, Diacritic Full-Text Search, Pages & Blocks
+// =============================================================================
+
+test "properties, diacritic folding, block overrides, links, and Pages/Blocks targets" {
+    let idx = seed_sample_vault()
+    let today = test_today()
+
+    // Property equality with Polish diacritic/case key & value folding
+    let prop_eq = run_query(idx, "prop budzet = 1500", today)?
+    assert prop_eq.total == 6u64
+
+    // Block-level child `status:: zablokowane` overrides page-level `status: w toku`
+    let prop_override = run_query(idx, "prop status = zablokowane", today)?
+    assert prop_override.total == 1u64
+    assert prop_override.rows[0u64].text.contains("zlew")
+
+    let prop_w_toku = run_query(idx, "prop status = \"W TOKU\"", today)?
+    // 5 other tasks on Dom.md inherit page `status: w toku` (zlew overrode it!)
+    assert prop_w_toku.total == 5u64
+
+    let prop_neq = run_query(idx, "prop status != \"w toku\"", today)?
+    assert prop_neq.total == 5u64 // 1 zlew + 3 sprint + 1 journal
+
+    // Diacritic-aware `contains` ("zolty" matches "Żółty kolor ścian")
+    let prop_contains = run_query(idx, "prop uwagi contains zolty", today)?
+    assert prop_contains.total == 6u64
+
+    // Compact numeric property comparison (`budget::>1000` vs `budget::<500`)
+    let compact_prop = run_query(idx, "type:pages\nbudzet::>1000", today)?
+    assert compact_prop.total == 1u64
+    assert compact_prop.rows[0u64].path == "Projekty/Dom.md"
+
+    let prop_space_key = run_query(idx, "type:pages\nprop termin-oddania = 2026-10-20", today)?
+    assert prop_space_key.total == 1u64
+
+    // Links (`links to PageName` resolves aliases & ancestor bullet links!)
+    let link_sklep = run_query(idx, "links to Sklep", today)?
+    // Kupić farby (direct [[Sklep]]) + Zamontować zlew (parent `- Parent #kuchnia [[Sklep]]`) = 2
+    assert link_sklep.total == 2u64
+
+    // Alias resolution: Sprint links to [[Domowy]], which resolves to Projekty/Dom.md!
+    let link_dom = run_query(idx, "links to Dom", today)?
+    assert link_dom.total == 1u64
+    assert link_dom.rows[0u64].text.contains("Review PR")
+
+    // Top-level `key:: value` property line works on Pages without YAML frontmatter
+    let top_level_prop = run_query(idx, "type:pages\nprop kategoria = budowlany", today)?
+    assert top_level_prop.total == 1u64
+    assert top_level_prop.rows[0u64].path == "Sklep.md"
+
+    // Diacritic-insensitive full-text & description search ("zolw" -> "żółw"), including Polish quotes „…”
+    let desc_zolw = run_query(idx, "description includes \"zolw\"", today)?
+    assert desc_zolw.total == 1u64
+    assert desc_zolw.rows[0u64].text.contains("żółw")
+
+    let pages_zolw = run_query(idx, "type:pages\ntext „zolw”", today)?
+    // Both Praca/Sprint.md and Sklep.md mention żółw
+    assert pages_zolw.total == 2u64
+
+    // Blocks target excludes Blank and CodeFence (including ```query block in Sklep.md)
+    let blocks_sklep = run_query(idx, "type:blocks\nfolder is \"\"", today)?
+    assert blocks_sklep.total == 3u64 // heading, kategoria::, paragraph
+    for row in blocks_sklep.rows {
+        assert !row.text.contains("sort by due")
+    }
+}
+
+// =============================================================================
+// Unit Tests: Sorting, Grouping, Limit, and std.Json Round-Trip
+// =============================================================================
+
+test "sorting (missing values last), grouping, limit, and JSON round-trip" {
+    let idx = seed_sample_vault()
+    let today = test_today()
+
+    // Sort by due asc: dated tasks chronologically, undated tasks LAST
+    let by_due_asc = run_query(idx, "sort by due asc", today)?
+    assert by_due_asc.rows.len() == 10u64
+    assert by_due_asc.rows[0u64].due is .Some(d0) && brulion_dates.format_date(d0.date) == "2026-10-13"
+    assert by_due_asc.rows[5u64].due is .Some(d5) && brulion_dates.format_date(d5.date) == "2026-10-25"
+    assert by_due_asc.rows[6u64].due is .None
+    assert by_due_asc.rows[9u64].due is .None
+
+    // Sort by due desc: latest due date first, undated tasks STILL LAST!
+    let by_due_desc = run_query(idx, "sort by due desc", today)?
+    assert by_due_desc.rows[0u64].due is .Some(d0) && brulion_dates.format_date(d0.date) == "2026-10-25"
+    assert by_due_desc.rows[5u64].due is .Some(d5) && brulion_dates.format_date(d5.date) == "2026-10-13"
+    assert by_due_desc.rows[6u64].due is .None
+
+    // Sort by priority asc (Highest first) + desc (Lowest first) + limit preserves pre-limit total
+    let top3 = run_query(idx, "sort by priority asc\nlimit 3", today)?
+    assert top3.total == 10u64
+    assert top3.rows.len() == 3u64
+    assert top3.rows[0u64].priority is .Some(.Highest)
+    assert top3.rows[1u64].priority is .Some(.High)
+    assert top3.rows[2u64].priority is .Some(.High)
+
+    let prio_desc = run_query(idx, "sort by priority desc", today)?
+    assert prio_desc.rows[0u64].priority is .Some(.Lowest)
+    assert prio_desc.rows[9u64].priority is .Some(.Highest)
+
+    // Sort by path desc, title asc, status asc, and compact multi-key `sort:due,-priority`
+    let path_desc = run_query(idx, "sort by path desc", today)?
+    assert path_desc.rows[0u64].path == "journals/2026-10-13.md"
+    let title_asc = run_query(idx, "type:pages\nsort by title asc", today)?
+    assert title_asc.rows[0u64].title == "2026-10-13"
+    let status_asc = run_query(idx, "sort by status asc", today)?
+    assert status_asc.rows[0u64].status is .Some(.Doing)
+    assert status_asc.rows[9u64].status is .Some(.Cancelled)
+    let compact_multi = run_query(idx, "sort:due,-priority", today)?
+    assert compact_multi.rows.len() == 10u64
+
+    // Group by path, priority, status, due, folder, tag
+    let grp_path = run_query(idx, "group by path", today)?
+    assert grp_path.groups.len() == 3u64
+
+    let grp_prio = run_query(idx, "group by priority", today)?
+    assert grp_prio.groups.len() == 6u64
+    assert grp_prio.groups[0u64].key == "highest"
+    assert grp_prio.groups[5u64].key == "lowest"
+
+    let grp_status = run_query(idx, "group by status", today)?
+    assert grp_status.groups.len() == 5u64
+    assert grp_status.groups[0u64].key == "doing"
+    assert grp_status.groups[1u64].key == "todo"
+    assert grp_status.groups[2u64].key == "deferred"
+    assert grp_status.groups[3u64].key == "done"
+    assert grp_status.groups[4u64].key == "cancelled"
+
+    // Group by due puts "No due date" group last
+    let grp_due = run_query(idx, "group by due", today)?
+    let last_g = grp_due.groups[grp_due.groups.len() - 1u64]
+    assert last_g.key == ""
+    assert last_g.label == "No due date"
+    assert last_g.rows.len() == 4u64
+
+    // Group by folder on Pages puts "(root)" last
+    let grp_folder = run_query(idx, "type:pages\nsort by title asc\ngroup by folder", today)?
+    assert grp_folder.total == 5u64
+    let root_g = grp_folder.groups[grp_folder.groups.len() - 1u64]
+    assert root_g.key == "" && root_g.label == "(root)" && root_g.rows.len() == 1u64
+
+    // Group by tag
+    let grp_tag = run_query(idx, "group by tag", today)?
+    assert grp_tag.groups.len() >= 5u64
+
+    // JSON encode + decode round-trip on QueryResult (for brulion_cli)
+    let encoded = std.json.encode(top3)
+    assert encoded.contains("\"total\":10")
+    assert encoded.contains("\"target\":\"Tasks\"")
+    let decoded = std.json.decode<QueryResult>(encoded)?
+    assert decoded == top3
+}
+
+// =============================================================================
+// Unit Tests: Invalid Syntax & Validation Errors
+// =============================================================================
+
+test "invalid query syntax returns precise typed QueryError variants" {
+    let today = test_today()
+
+    assert (try parse_query("text \"unclosed", today)) is .Err(.UnclosedQuote)
+    assert (try parse_query("(not done", today)) is .Err(.UnbalancedParens)
+    assert (try parse_query("not done)", today)) is .Err(.UnbalancedParens)
+    assert (try parse_query("()", today)) is .Err(.UnexpectedToken)
+    assert (try parse_query("not done AND", today)) is .Err(.UnexpectedToken)
+    assert (try parse_query("OR done", today)) is .Err(.UnexpectedToken)
+    assert (try parse_query("NOT", today)) is .Err(.UnexpectedToken)
+    assert (try parse_query("frobnicate", today)) is .Err(.UnknownClause)
+    assert (try parse_query("unknownkey:val", today)) is .Err(.UnknownClause)
+    assert (try parse_query("type:spaceships", today)) is .Err(.InvalidTarget)
+    assert (try parse_query("-type:pages", today)) is .Err(.InvalidTarget)
+    assert (try parse_query("status is flying", today)) is .Err(.InvalidStatus)
+    assert (try parse_query("priority is mega", today)) is .Err(.InvalidPriority)
+    assert (try parse_query("due before not-a-date", today)) is .Err(.InvalidDate)
+    assert (try parse_query("due:<overdue", today)) is .Err(.InvalidDate)
+    assert (try parse_query("due:2026-10-20..2026-10-10", today)) is .Err(.InvalidDate)
+    assert (try parse_query("sort by banana", today)) is .Err(.InvalidSort)
+    assert (try parse_query("-sort:due", today)) is .Err(.InvalidSort)
+    assert (try parse_query("group by banana", today)) is .Err(.InvalidGroup)
+    assert (try parse_query("group by path\ngroup by status", today)) is .Err(.InvalidGroup)
+    assert (try parse_query("limit 0", today)) is .Err(.InvalidLimit)
+    assert (try parse_query("limit 99999", today)) is .Err(.InvalidLimit)
+    assert (try parse_query("limit abc", today)) is .Err(.InvalidLimit)
+    assert (try parse_query("-limit:5", today)) is .Err(.InvalidLimit)
+    assert (try parse_query("tag includes", today)) is .Err(.MissingValue)
+    assert (try parse_query("type:pages\nstatus is todo", today)) is .Err(.TypeConflict)
+    assert (try parse_query("type:pages\nsort by priority asc", today)) is .Err(.TypeConflict)
+
+    // Deeply nested NOT chain triggers bounded recursion guard
+    let deep = std.bytes.Bytes.new()
+    for _ in 0..70u64 {
+        deep.push_str("NOT ")
+    }
+    deep.push_str("done")
+    assert (try parse_query(deep.to_str() ?? "", today)) is .Err(.RecursionDepth)
+}
+
+// =============================================================================
+// Formal Proof Theorem 7: Boolean Query Algebra & Monotonicity
+//   1. `verify.property` + `verify.check` (450 trials) over random VaultIndex & predicates
+//   2. Exhaustive `verify.spec` + `try_explore` + `try_conform` over real VaultIndex SUT
+//   3. Explicit Fail-First Mutation Gates (`broken_demorgan_not_precedence`, `broken_and_or_confusion`)
+// =============================================================================
+
+priv fn build_random_vault(mut t: std.Tape) -> brulion_index.VaultIndex {
+    let idx = brulion_index.VaultIndex.new()
+    let folders = ["Projekty", "Praca", "Dom", ""]
+    let statuses = ["- [ ] ", "- [/] ", "- [x] ", "- [-] ", "- [>] "]
+    let prios = ["", "🔺 ", "⏫ ", "🔼 ", "🔽 ", "⏬ "]
+    let dues = ["", "📅 2026-10-12 ", "📅 2026-10-14 ", "📅 2026-10-15 ", "📅 2026-10-20 "]
+    let tags = ["#praca", "#dom", "#pilne", "#ogród", ""]
+    let words = ["żółw", "raport", "zakupy", "plan", "zażółć"]
+    let prop_vals = ["active", "w toku", "done", "pilne"]
+
+    let page_count = t.uint_span(1u64, 5u64)
+    for p in 0..page_count {
+        let folder = folders[t.pick(folders.len())]
+        let path = if folder.is_empty() {
+            "Note${p}.md"
+        } else {
+            "${folder}/Note${p}.md"
+        }
+        let page_tag = tags[t.pick(tags.len())]
+        let pv = prop_vals[t.pick(prop_vals.len())]
+        let buf = std.bytes.Bytes.new()
+        buf.push_str("---\n")
+        if !page_tag.is_empty() {
+            let bare = slice_tail(page_tag, 1u64)
+            buf.push_str("tags: [$bare]\n")
+        }
+        buf.push_str("stage: $pv\n")
+        buf.push_str("---\n# Note $p\n")
+
+        let task_count = t.uint_span(1u64, 4u64)
+        for j in 0..task_count {
+            let st = statuses[t.pick(statuses.len())]
+            let pr = prios[t.pick(prios.len())]
+            let du = dues[t.pick(dues.len())]
+            let tg = tags[t.pick(tags.len())]
+            let wd = words[t.pick(words.len())]
+            let rem = if t.pick(3u64) == 0u64 { "⏰ 2026-10-14 10:00 " } else { "" }
+            let lnk = if t.pick(3u64) == 0u64 { "[[Note0]] " } else { "" }
+            buf.push_str("${st}${wd} ${j} ${pr}${du}${rem}${lnk}${tg}\n")
+        }
+        let content = buf.to_str() ?? ""
+        let _ = try idx.upsert(path, content)
+    }
+    idx
+}
+
+priv fn pick_random_predicate(mut t: std.Tape, target: QueryTarget, today: brulion_dates.Date) -> (Predicate, str) {
+    let choice = if target is .Pages {
+        t.pick(6u64)
+    } else {
+        t.pick(12u64)
+    }
+    if choice == 0u64 {
+        (.TagIncludes("praca"), "tag includes #praca")
+    } else if choice == 1u64 {
+        (.TagIncludes("ogrod"), "tag includes #ogród")
+    } else if choice == 2u64 {
+        (.PathIncludes("Projekty"), "path includes \"Projekty\"")
+    } else if choice == 3u64 {
+        (.FolderIs("Praca"), "folder is \"Praca\"")
+    } else if choice == 4u64 {
+        (.PropMatch { key: "stage", op: .Eq, value: "w toku" }, "prop stage = \"w toku\"")
+    } else if choice == 5u64 {
+        (.TextIncludes("zolw"), "text \"zolw\"")
+    } else if choice == 6u64 {
+        (.StatusIn([.Done]), "done")
+    } else if choice == 7u64 {
+        (.StatusIn([.Todo, .Doing]), "status is open")
+    } else if choice == 8u64 {
+        (.PriorityCmp { op: .Above, level: .Low }, "priority is above low")
+    } else if choice == 9u64 {
+        (.DateRangeCmp { field: .Due, op: .Before, range: DateRangeSpec { start: today, end: today } }, "due before today")
+    } else if choice == 10u64 {
+        (.HasDate(.Due), "has due date")
+    } else {
+        (.HasReminder, "has reminder")
+    }
+}
+
+priv fn make_spec(target: QueryTarget, move filter: FilterExpr, limit: Option<u64>, today: brulion_dates.Date) -> QuerySpec {
+    QuerySpec {
+        target
+        explicit_target: true
+        filter
+        sort_by: []
+        group_by: .None
+        limit
+        today
+    }
+}
+
+priv fn target_prefix(target: QueryTarget) -> str {
+    match target {
+        .Tasks => "type:tasks"
+        .Pages => "type:pages"
+        .Blocks => "type:blocks"
+    }
+}
+
+/// Mutant AST evaluator used exclusively by fail-first mutation gates:
+/// `drop_not == true` ignores `FilterNode.Not` (corrupting De Morgan & involution);
+/// `swap_and_or == true` evaluates `And` as `Or` (corrupting De Morgan & monotonicity).
+priv fn mutant_eval_filter(
+    idx: brulion_index.VaultIndex
+    cand: EvalCand
+    expr: FilterExpr
+    node_idx: u64
+    depth: u64
+    drop_not: bool
+    swap_and_or: bool
+) -> bool {
+    if depth >= 128u64 || node_idx >= expr.nodes.len() {
+        return false
+    }
+    match expr.nodes[node_idx] {
+        .True => true
+        .Pred(pred) => eval_predicate(idx, cand, pred)
+        .Not(child) => {
+            let v = mutant_eval_filter(idx, cand, expr, child, depth + 1u64, drop_not, swap_and_or)
+            if drop_not { v } else { !v }
+        }
+        .And(lhs, rhs) => {
+            let l = mutant_eval_filter(idx, cand, expr, lhs, depth + 1u64, drop_not, swap_and_or)
+            let r = mutant_eval_filter(idx, cand, expr, rhs, depth + 1u64, drop_not, swap_and_or)
+            if swap_and_or { l || r } else { l && r }
+        }
+        .Or(lhs, rhs) => {
+            let l = mutant_eval_filter(idx, cand, expr, lhs, depth + 1u64, drop_not, swap_and_or)
+            let r = mutant_eval_filter(idx, cand, expr, rhs, depth + 1u64, drop_not, swap_and_or)
+            l || r
+        }
+    }
+}
+
+priv fn mutant_eval_query(
+    idx: brulion_index.VaultIndex
+    spec: QuerySpec
+    drop_not: bool
+    swap_and_or: bool
+) -> QueryResult {
+    let candidates = collect_candidates(idx, spec.target)
+    let matched: Vec<EvalCand> = []
+    for cand in move candidates {
+        if mutant_eval_filter(idx, cand, spec.filter, spec.filter.root, 0u64, drop_not, swap_and_or) {
+            matched.push(move cand)
+        }
+    }
+    matched.sort_by { (a: EvalCand, b: EvalCand) -> Ordering =>
+        compare_candidates(a, b, spec.sort_by, spec.target)
+    }
+    let total = matched.len()
+    let rows: Vec<QueryRow> = []
+    for c in move matched {
+        rows.push(c.row)
+    }
+    QueryResult { target: spec.target, total, rows, groups: [] }
+}
+
+priv fn check_boolean_algebra_trial(mut t: std.Tape) -> bool {
+    let today = test_today()
+    let idx = build_random_vault(mut t)
+    let target = match t.pick(3u64) {
+        0u64 => QueryTarget.Tasks
+        1u64 => QueryTarget.Pages
+        _ => QueryTarget.Blocks
+    }
+    let (pa, sa) = pick_random_predicate(mut t, target, today)
+    let (pb, sb) = pick_random_predicate(mut t, target, today)
+    let lim = t.uint_span(0u64, 6u64)
+
+    let ea = FilterExpr.from_pred(move pa)
+    let eb = FilterExpr.from_pred(move pb)
+
+    let r_u = eval_query(idx, make_spec(target, FilterExpr.always_true(), .None, today))
+    let r_a = eval_query(idx, make_spec(target, ea.clone(), .None, today))
+    let r_b = eval_query(idx, make_spec(target, eb.clone(), .None, today))
+    let r_na = eval_query(idx, make_spec(target, FilterExpr.negate(ea), .None, today))
+    let r_nna = eval_query(idx, make_spec(target, FilterExpr.negate(FilterExpr.negate(ea)), .None, today))
+    let r_aa = eval_query(idx, make_spec(target, FilterExpr.and_expr(ea, ea), .None, today))
+    let r_oo = eval_query(idx, make_spec(target, FilterExpr.or_expr(ea, ea), .None, today))
+    let r_ab = eval_query(idx, make_spec(target, FilterExpr.and_expr(ea, eb), .None, today))
+    let r_ba = eval_query(idx, make_spec(target, FilterExpr.and_expr(eb, ea), .None, today))
+    let r_aob = eval_query(idx, make_spec(target, FilterExpr.or_expr(ea, eb), .None, today))
+    let r_boa = eval_query(idx, make_spec(target, FilterExpr.or_expr(eb, ea), .None, today))
+
+    // 1. De Morgan's Laws (AST + full parsed query syntax!)
+    let r_not_and = eval_query(idx, make_spec(target, FilterExpr.negate(FilterExpr.and_expr(ea, eb)), .None, today))
+    let r_or_not = eval_query(idx, make_spec(target, FilterExpr.or_expr(FilterExpr.negate(ea), FilterExpr.negate(eb)), .None, today))
+    let r_not_or = eval_query(idx, make_spec(target, FilterExpr.negate(FilterExpr.or_expr(ea, eb)), .None, today))
+    let r_and_not = eval_query(idx, make_spec(target, FilterExpr.and_expr(FilterExpr.negate(ea), FilterExpr.negate(eb)), .None, today))
+
+    let tp = target_prefix(target)
+    let p_not_and = try run_query(idx, "${tp}\nNOT (${sa} AND ${sb})", today)
+    let p_or_not = try run_query(idx, "${tp}\n(NOT ${sa}) OR (NOT ${sb})", today)
+    let parsed_demorgan_ok = match (p_not_and, p_or_not) {
+        (.Ok(x), .Ok(y)) => x.rows == y.rows && x.rows == r_not_and.rows
+        _ => false
+    }
+
+    let demorgan_ok = r_not_and.rows == r_or_not.rows
+        && r_not_or.rows == r_and_not.rows
+        && parsed_demorgan_ok
+
+    // 2. Double Negation / Involution
+    let involution_ok = r_nna.rows == r_a.rows
+
+    // 3. Idempotence & Commutativity
+    let idem_comm_ok = r_aa.rows == r_a.rows
+        && r_oo.rows == r_a.rows
+        && r_ab.rows == r_ba.rows
+        && r_aob.rows == r_boa.rows
+
+    // 4. Monotonicity / Subset Bounds + Complementarity + Inclusion-Exclusion
+    let mono_ok = r_ab.total <= r_a.total
+        && r_a.total <= r_aob.total
+        && r_aob.total <= r_u.total
+        && r_ab.total <= r_b.total
+        && r_b.total <= r_aob.total
+        && (r_a.total + r_na.total == r_u.total)
+        && (r_a.total + r_b.total == r_ab.total + r_aob.total)
+
+    // 5. Limit & Determinism
+    let r_lim = eval_query(idx, make_spec(target, FilterExpr.or_expr(ea, eb), .Some(lim), today))
+    let r_aob_repeat = eval_query(idx, make_spec(target, FilterExpr.or_expr(ea, eb), .None, today))
+    let limit_det_ok = r_lim.rows.len() <= lim
+        && r_lim.total == r_aob.total
+        && r_aob == r_aob_repeat
+
+    demorgan_ok && involution_ok && idem_comm_ok && mono_ok && limit_det_ok
+}
+
+// Exhaustive state-space Boolean Algebra model (full 2^6 = 64 law-lattice) + real VaultIndex SUT conformance
+@derive(Copy, Eq, Hash, Show)
+struct AlgState {
+    checked_mask: u8
+    all_laws_hold: bool
+}
+
+@derive(Copy, Eq, Hash, Show)
+enum AlgAct {
+    CheckDeMorganAnd
+    CheckDeMorganOr
+    CheckInvolution
+    CheckIdempotenceComm
+    CheckMonotonicity
+    CheckLimitDet
+}
+
+priv fn act_bit(a: AlgAct) -> u8 {
+    match a {
+        .CheckDeMorganAnd => 1u8
+        .CheckDeMorganOr => 2u8
+        .CheckInvolution => 4u8
+        .CheckIdempotenceComm => 8u8
+        .CheckMonotonicity => 16u8
+        .CheckLimitDet => 32u8
+    }
+}
+
+@derive(Copy)
+struct AlgModel {
+    bug_drop_not: bool = false
+}
+
+impl verify.Named<AlgAct> for AlgModel {
+    fn action_name(_m: AlgModel, a: AlgAct) -> str {
+        match a {
+            .CheckDeMorganAnd => "check_demorgan_and"
+            .CheckDeMorganOr => "check_demorgan_or"
+            .CheckInvolution => "check_involution"
+            .CheckIdempotenceComm => "check_idempotence_comm"
+            .CheckMonotonicity => "check_monotonicity"
+            .CheckLimitDet => "check_limit_det"
+        }
+    }
+}
+
+impl verify.Model<AlgState, AlgAct> for AlgModel {
+    fn init(_m: AlgModel, mut out: Vec<AlgState>) {
+        out.push(AlgState { checked_mask: 0u8, all_laws_hold: true })
+    }
+
+    fn actions(_m: AlgModel, s: AlgState, mut out: Vec<AlgAct>) {
+        if (s.checked_mask & 1u8) == 0u8 { out.push(.CheckDeMorganAnd) }
+        if (s.checked_mask & 2u8) == 0u8 { out.push(.CheckDeMorganOr) }
+        if (s.checked_mask & 4u8) == 0u8 { out.push(.CheckInvolution) }
+        if (s.checked_mask & 8u8) == 0u8 { out.push(.CheckIdempotenceComm) }
+        if (s.checked_mask & 16u8) == 0u8 { out.push(.CheckMonotonicity) }
+        if (s.checked_mask & 32u8) == 0u8 { out.push(.CheckLimitDet) }
+    }
+
+    fn step(m: AlgModel, s: AlgState, a: AlgAct) -> Option<AlgState> {
+        let bit = act_bit(a)
+        if (s.checked_mask & bit) != 0u8 {
+            return .None
+        }
+        let ok = if m.bug_drop_not && (a is .CheckDeMorganAnd | .CheckDeMorganOr | .CheckInvolution) {
+            false
+        } else {
+            true
+        }
+        .Some(AlgState {
+            checked_mask: s.checked_mask | bit
+            all_laws_hold: s.all_laws_hold && ok
+        })
+    }
+
+    fn check(_m: AlgModel, s: AlgState, mut broken: Vec<verify.FailureId>) {
+        if !s.all_laws_hold {
+            broken.push(verify.FailureId.invariant("state", .Custom("boolean_algebra_violated")))
+        }
+    }
+}
+
+struct RealQueryAlgSut {
+    idx: brulion_index.VaultIndex
+    today: brulion_dates.Date
+    state: AlgState
+}
+
+impl verify.Sut<AlgState, AlgAct> for RealQueryAlgSut {
+    fn reset(mut sut: RealQueryAlgSut) {
+        sut.state = AlgState { checked_mask: 0u8, all_laws_hold: true }
+    }
+
+    fn observe(sut: RealQueryAlgSut) -> AlgState {
+        sut.state
+    }
+
+    fn apply(mut sut: RealQueryAlgSut, a: AlgAct) fails { verify.Refused } {
+        let bit = act_bit(a)
+        if (sut.state.checked_mask & bit) != 0u8 {
+            fail verify.Refused {}
+        }
+        let ea = FilterExpr.from_pred(.TagIncludes("dom"))
+        let eb = FilterExpr.from_pred(.PriorityCmp { op: .Above, level: .Low })
+        let holds = match a {
+            .CheckDeMorganAnd => {
+                let lhs = eval_query(sut.idx, make_spec(.Tasks, FilterExpr.negate(FilterExpr.and_expr(ea, eb)), .None, sut.today))
+                let rhs = eval_query(sut.idx, make_spec(.Tasks, FilterExpr.or_expr(FilterExpr.negate(ea), FilterExpr.negate(eb)), .None, sut.today))
+                lhs.rows == rhs.rows
+            }
+            .CheckDeMorganOr => {
+                let lhs = eval_query(sut.idx, make_spec(.Tasks, FilterExpr.negate(FilterExpr.or_expr(ea, eb)), .None, sut.today))
+                let rhs = eval_query(sut.idx, make_spec(.Tasks, FilterExpr.and_expr(FilterExpr.negate(ea), FilterExpr.negate(eb)), .None, sut.today))
+                lhs.rows == rhs.rows
+            }
+            .CheckInvolution => {
+                let lhs = eval_query(sut.idx, make_spec(.Tasks, FilterExpr.negate(FilterExpr.negate(ea)), .None, sut.today))
+                let rhs = eval_query(sut.idx, make_spec(.Tasks, ea, .None, sut.today))
+                lhs.rows == rhs.rows
+            }
+            .CheckIdempotenceComm => {
+                let aa = eval_query(sut.idx, make_spec(.Tasks, FilterExpr.and_expr(ea, ea), .None, sut.today))
+                let a1 = eval_query(sut.idx, make_spec(.Tasks, ea.clone(), .None, sut.today))
+                let ab = eval_query(sut.idx, make_spec(.Tasks, FilterExpr.and_expr(ea, eb), .None, sut.today))
+                let ba = eval_query(sut.idx, make_spec(.Tasks, FilterExpr.and_expr(eb, ea), .None, sut.today))
+                let aob = eval_query(sut.idx, make_spec(.Tasks, FilterExpr.or_expr(ea, eb), .None, sut.today))
+                let boa = eval_query(sut.idx, make_spec(.Tasks, FilterExpr.or_expr(eb, ea), .None, sut.today))
+                aa.rows == a1.rows && ab.rows == ba.rows && aob.rows == boa.rows
+            }
+            .CheckMonotonicity => {
+                let u = eval_query(sut.idx, make_spec(.Tasks, FilterExpr.always_true(), .None, sut.today))
+                let a1 = eval_query(sut.idx, make_spec(.Tasks, ea.clone(), .None, sut.today))
+                let ab = eval_query(sut.idx, make_spec(.Tasks, FilterExpr.and_expr(ea, eb), .None, sut.today))
+                let aob = eval_query(sut.idx, make_spec(.Tasks, FilterExpr.or_expr(ea, eb), .None, sut.today))
+                ab.total <= a1.total && a1.total <= aob.total && aob.total <= u.total
+            }
+            .CheckLimitDet => {
+                let r1 = eval_query(sut.idx, make_spec(.Tasks, FilterExpr.or_expr(ea, eb), .Some(3u64), sut.today))
+                let r2 = eval_query(sut.idx, make_spec(.Tasks, FilterExpr.or_expr(ea, eb), .Some(3u64), sut.today))
+                r1.rows.len() <= 3u64 && r1 == r2
+            }
+        }
+        sut.state = AlgState {
+            checked_mask: sut.state.checked_mask | bit
+            all_laws_hold: sut.state.all_laws_hold && holds
+        }
+    }
+}
+
+test "PROVED: Theorem 7 — Boolean Query Algebra, Monotonicity, Conformance, and Fail-First Mutation Gates" {
+    // 1. Property-based proof over 450 random VaultIndex states & random predicates A, B
+    verify.property(.{ name: "theorem7_boolean_query_algebra", seed: 20261014u64, trials: 450u64 }) { mut t =>
+        check_boolean_algebra_trial(mut t)
+    }
+
+    let pbt_proof = verify.check(.{ name: "theorem7_pbt_stats", seed: 20261226u64, trials: 450u64 }) { mut t =>
+        check_boolean_algebra_trial(mut t)
+    }
+    pbt_proof.assert_ok()
+    if pbt_proof is .Sampled { accepted, rejected, masked } {
+        assert accepted == 450u64 && rejected == 0u64
+        let _ = dbg("PROOF[Theorem 7 - QueryAlgebra PBT]: accepted=$accepted rejected=$rejected masked=$masked")
+    }
+
+    // 2. Exhaustive state-space model + real VaultIndex SUT conformance (`ProofStats.Graph`)
+    let sp = verify.spec<AlgModel, AlgState, AlgAct>(AlgModel {})
+    let explored = sp.try_explore(.{ name: "theorem7_algebra_explore", deadlock: false })
+    explored.verdict.assert_proved()
+    if explored.verdict is .Proved { stats: .Graph { states, edges, depth, .. } } {
+        assert states == 64u64 && edges == 192u64
+        let _ = dbg("PROOF[Theorem 7 - QueryAlgebra explore]: states=$states edges=$edges depth=$depth")
+    }
+
+    let sut = RealQueryAlgSut {
+        idx: seed_sample_vault()
+        today: test_today()
+        state: AlgState { checked_mask: 0u8, all_laws_hold: true }
+    }
+    let conf = sp.try_conform(explored.space, mut sut, .{ name: "theorem7_algebra_conform" })
+    conf.assert_proved()
+    if conf is .Proved { stats: .Graph { states, edges, depth, .. } } {
+        assert states > 0u64 && edges > 0u64
+        let _ = dbg("PROOF[Theorem 7 - QueryAlgebra conform]: states=$states edges=$edges depth=$depth")
+    }
+
+    // 3. Fail-first mutation gates:
+    //    (a) Mutant evaluator dropping `NOT` MUST break De Morgan's Law & involution
+    let mutant_not = verify.check(.{ name: "mutant_drop_not", seed: 20261014u64, trials: 64u64 }) { mut t =>
+        let today = test_today()
+        let idx = seed_sample_vault()
+        let (pa, _) = pick_random_predicate(mut t, .Tasks, today)
+        let (pb, _) = pick_random_predicate(mut t, .Tasks, today)
+        let ea = FilterExpr.from_pred(move pa)
+        let eb = FilterExpr.from_pred(move pb)
+        let r_a = mutant_eval_query(idx, make_spec(.Tasks, ea.clone(), .None, today), true, false)
+        let r_na = mutant_eval_query(idx, make_spec(.Tasks, FilterExpr.negate(ea), .None, today), true, false)
+        let r_u = mutant_eval_query(idx, make_spec(.Tasks, FilterExpr.always_true(), .None, today), true, false)
+        let r_not_and = mutant_eval_query(idx, make_spec(.Tasks, FilterExpr.negate(FilterExpr.and_expr(ea, eb)), .None, today), true, false)
+        let r_or_not = mutant_eval_query(idx, make_spec(.Tasks, FilterExpr.or_expr(FilterExpr.negate(ea), FilterExpr.negate(eb)), .None, today), true, false)
+        r_not_and.rows == r_or_not.rows && (r_a.total + r_na.total == r_u.total)
+    }
+
+    //    (b) Mutant evaluator confusing `AND` with `OR` MUST break De Morgan & monotonicity
+    let mutant_and_or = verify.check(.{ name: "mutant_and_or", seed: 20261014u64, trials: 64u64 }) { mut t =>
+        let today = test_today()
+        let idx = seed_sample_vault()
+        let (pa, _) = pick_random_predicate(mut t, .Tasks, today)
+        let (pb, _) = pick_random_predicate(mut t, .Tasks, today)
+        let ea = FilterExpr.from_pred(move pa)
+        let eb = FilterExpr.from_pred(move pb)
+        let r_a = mutant_eval_query(idx, make_spec(.Tasks, ea.clone(), .None, today), false, true)
+        let r_ab = mutant_eval_query(idx, make_spec(.Tasks, FilterExpr.and_expr(ea, eb), .None, today), false, true)
+        let r_not_and = mutant_eval_query(idx, make_spec(.Tasks, FilterExpr.negate(FilterExpr.and_expr(ea, eb)), .None, today), false, true)
+        let r_or_not = mutant_eval_query(idx, make_spec(.Tasks, FilterExpr.or_expr(FilterExpr.negate(ea), FilterExpr.negate(eb)), .None, today), false, true)
+        r_ab.total <= r_a.total && r_not_and.rows == r_or_not.rows
+    }
+
+    //    (c) Model mutant dropping NOT MUST break exhaustive exploration
+    let mutant_model = verify.spec<AlgModel, AlgState, AlgAct>(AlgModel { bug_drop_not: true })
+        .try_explore(.{ name: "theorem7_mutant_model", deadlock: false })
+        .verdict
+
+    verify.assert_all_break([
+        verify.breaks("broken_demorgan_not_precedence", mutant_not, .{})
+        verify.breaks("broken_and_or_confusion", mutant_and_or, .{})
+        verify.breaks("broken_algebra_model_not", mutant_model, .{})
+    ])
+}

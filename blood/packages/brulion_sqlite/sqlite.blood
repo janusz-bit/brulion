@@ -1,0 +1,934 @@
+namespace brulion_sqlite
+
+/// Error returned by persistent SQLite vault index operations.
+@derive(Copy, Eq, Show)
+pub enum SqliteIndexError {
+    InvalidPath
+    Db(bsqlite.Error)
+    Io
+    MalformedUtf8
+    CorruptRow
+}
+
+/// Human-readable description of a [[SqliteIndexError]].
+pub fn sqlite_error_text(e: SqliteIndexError) -> str from {} {
+    match e {
+        .InvalidPath => "invalid vault path"
+        .Db(be) => bsqlite.error_text(be)
+        .Io => "filesystem i/o error"
+        .MalformedUtf8 => "malformed UTF-8 note content"
+        .CorruptRow => "unexpected SQLite column type or row shape"
+    }
+}
+
+/// Incremental vault sync counters returned by [[SqliteVaultIndex.sync_vault]].
+@derive(Copy, Eq, Show, std.Json)
+pub struct SyncStats {
+    pub added: u64 = 0u64
+    pub updated: u64 = 0u64
+    pub unchanged: u64 = 0u64
+    pub deleted: u64 = 0u64
+    pub total_pages: u64 = 0u64
+}
+
+/// Ranked FTS5 search hit returned by [[SqliteVaultIndex.search_fts]].
+@derive(Eq, Show, std.Json)
+pub struct SqliteSearchHit {
+    pub path: str
+    pub title: str
+    pub score: u64
+    pub snippet: str
+}
+
+/// Open task row returned by [[SqliteVaultIndex.open_tasks]].
+@derive(Eq, Show, std.Json)
+pub struct SqliteTaskRow {
+    pub path: str
+    pub line_idx: u64
+    pub status: str
+    pub priority: str
+    pub text: str
+    pub due_date: str
+}
+
+/// Linear handle to a 100% pure-Blood SQLite 3 incremental vault index (`bsqlite`).
+/// Must be closed exactly once via [[SqliteVaultIndex.close]].
+pub linear struct SqliteVaultIndex {
+    priv db: bsqlite.Database
+    priv next_seq: i64
+}
+
+priv struct ExistingPageMeta {
+    rowid: i64
+    path: str
+    content_hash: str
+}
+
+priv struct PageWrite {
+    norm_path: str
+    path_key: str
+    content_hash: str
+    content: str
+    seq: i64
+}
+
+priv struct PendingAdd {
+    norm: str
+    key: str
+    hash: str
+    content: str
+}
+
+priv struct PendingUpdate {
+    old_rowid: i64
+    norm: str
+    key: str
+    hash: str
+    content: str
+}
+
+/// Fast deterministic 64-bit FNV-1a content hash encoded as 16 lowercase hex digits.
+pub fn hash_content(s: str) -> str from {} {
+    let h: u64 = 0xcbf2_9ce4_8422_2325u64
+    let bytes: [u8] = s
+    for b in bytes {
+        h = h ^ b.to_u64()
+        h = h.wrapping_mul(0x0000_0100_0000_01b3u64)
+    }
+    hex_u64(h)
+}
+
+/// Opens (or creates) a persistent on-disk SQLite 3 vault index at `db_path`,
+/// enabling `PRAGMA foreign_keys = ON`, `PRAGMA journal_mode = WAL`, and
+/// initializing the normalized schema and FTS5 index if missing.
+pub fn SqliteVaultIndex.open(db_path: str) -> SqliteVaultIndex needs { std.sys.Fs } fails { SqliteIndexError } {
+    let db = bsqlite.Database.open_rw(db_path) catch {
+        e => fail .Db(e)
+    }
+    errdefer bsqlite.Database.close(move db)
+    let _ = db.exec("PRAGMA foreign_keys = ON") catch {
+        e => fail .Db(e)
+    }
+    let _ = db.exec("PRAGMA journal_mode = WAL") catch {
+        e => fail .Db(e)
+    }
+    let next_seq = init_schema(mut db)?
+    SqliteVaultIndex { db: move db, next_seq }
+}
+
+/// Opens an in-memory SQLite 3 vault index with `PRAGMA foreign_keys = ON` and
+/// the full normalized + FTS5 schema — ideal for deterministic tests and formal proofs.
+pub fn SqliteVaultIndex.open_memory() -> SqliteVaultIndex needs { std.sys.Fs } fails { SqliteIndexError } {
+    let db = bsqlite.Database.open_memory_rw() catch {
+        e => fail .Db(e)
+    }
+    errdefer bsqlite.Database.close(move db)
+    let _ = db.exec("PRAGMA foreign_keys = ON") catch {
+        e => fail .Db(e)
+    }
+    let next_seq = init_schema(mut db)?
+    SqliteVaultIndex { db: move db, next_seq }
+}
+
+/// Consumes and closes the SQLite vault index handle exactly once (checkpointing WAL on disk).
+pub fn SqliteVaultIndex.close(move idx: SqliteVaultIndex) needs { std.sys.Fs } {
+    let SqliteVaultIndex { db, .. } = move idx
+    bsqlite.Database.close(move db)
+}
+
+/// Incrementally synchronizes the SQLite index with all Markdown files under `vault_root`.
+/// Unchanged pages (identical FNV-1a content hash and path) are skipped; all additions,
+/// updates, and stale deletions execute atomically inside a single SQLite transaction.
+pub fn SqliteVaultIndex.sync_vault(mut idx: SqliteVaultIndex, vault_root: str) -> SyncStats needs { std.sys.Fs } fails { SqliteIndexError } {
+    let files = brulion_vault.list_markdown_files(vault_root) catch {
+        std.sys.IoError { .. } => fail .Io
+        _ => fail .InvalidPath
+    }
+
+    let existing = load_existing_pages(mut idx.db)?
+    let live_keys = Set.new<str>()
+    let to_add: Vec<PendingAdd> = []
+    let to_update: Vec<PendingUpdate> = []
+    let unchanged = 0u64
+
+    for rel in files {
+        let norm = brulion_vault.note_rel_path(rel) catch {
+            _ => fail .InvalidPath
+        }
+        let key = brulion_vault.fold_case(norm)
+        if !live_keys.insert(key.clone()) {
+            continue
+        }
+        let content = brulion_vault.read_note(vault_root, norm) catch {
+            std.sys.IoError { .. } => fail .Io
+            std.Malformed { .. } => fail .MalformedUtf8
+            _ => fail .InvalidPath
+        }
+        let hash = hash_content(content)
+        match existing.get_view(key) {
+            .Some(meta) => {
+                if meta.content_hash == hash && meta.path == norm {
+                    unchanged = unchanged + 1u64
+                } else {
+                    to_update.push(PendingUpdate {
+                        old_rowid: meta.rowid
+                        norm: move norm
+                        key: move key
+                        hash: move hash
+                        content: move content
+                    })
+                }
+            }
+            .None => {
+                to_add.push(PendingAdd {
+                    norm: move norm
+                    key: move key
+                    hash: move hash
+                    content: move content
+                })
+            }
+        }
+    }
+
+    let to_delete: Vec<i64> = []
+    for k in existing.keys_view() {
+        if !live_keys.contains(k) {
+            if existing.get_view(k) is .Some(meta) {
+                to_delete.push(meta.rowid)
+            }
+        }
+    }
+
+    let added = to_add.len()
+    let updated = to_update.len()
+    let deleted = to_delete.len()
+
+    if added > 0u64 || updated > 0u64 || deleted > 0u64 {
+        let start_seq = idx.next_seq
+        let end_seq = idx.db.transaction(|mut d: bsqlite.Database| -> i64 {
+            let seq = start_seq
+            for rid in to_delete {
+                delete_page_rowid_in_tx(mut d, rid)?
+            }
+            for upd in to_update {
+                delete_page_rowid_in_tx(mut d, upd.old_rowid)?
+                insert_page_in_tx(mut d, PageWrite {
+                    norm_path: upd.norm
+                    path_key: upd.key
+                    content_hash: upd.hash
+                    content: upd.content
+                    seq
+                })?
+                seq = seq + 1i64
+            }
+            for add in to_add {
+                insert_page_in_tx(mut d, PageWrite {
+                    norm_path: add.norm
+                    path_key: add.key
+                    content_hash: add.hash
+                    content: add.content
+                    seq
+                })?
+                seq = seq + 1i64
+            }
+            seq
+        }) catch {
+            e => fail .Db(e)
+        }
+        idx.next_seq = end_seq
+    }
+
+    let total_pages = idx.page_count()?
+    SyncStats {
+        added
+        updated
+        unchanged
+        deleted
+        total_pages
+    }
+}
+
+/// Inserts or updates a single page atomically across `pages`, `links`, `tags`, `tasks`,
+/// and `pages_fts`. Enforces the `brulion_vault.note_rel_path` path jail.
+/// Returns `true` if written or `false` when the stored content hash and path are unchanged.
+pub fn SqliteVaultIndex.upsert_page(mut idx: SqliteVaultIndex, rel_path: str, content: str) -> bool needs { std.sys.Fs } fails { SqliteIndexError } {
+    let norm = brulion_vault.note_rel_path(rel_path) catch {
+        _ => fail .InvalidPath
+    }
+    let key = brulion_vault.fold_case(norm)
+    let hash = hash_content(content)
+
+    let existing = find_page_by_key(mut idx.db, key)?
+    if existing is .Some(meta) && meta.content_hash == hash && meta.path == norm {
+        return false
+    }
+
+    let old_rowid: Option<i64> = match existing {
+        .Some(meta) => .Some(meta.rowid)
+        .None => .None
+    }
+    let seq = idx.next_seq
+    idx.db.transaction(|mut d: bsqlite.Database| -> () {
+        if old_rowid is .Some(rid) {
+            delete_page_rowid_in_tx(mut d, rid)?
+        }
+        insert_page_in_tx(mut d, PageWrite {
+            norm_path: norm
+            path_key: key
+            content_hash: hash
+            content: content.clone()
+            seq
+        })?
+    }) catch {
+        e => fail .Db(e)
+    }
+    idx.next_seq = seq + 1i64
+    true
+}
+
+/// Atomically removes a page from `pages` and `pages_fts` (FK cascade cleans `links`,
+/// `tags`, and `tasks`). Returns `true` if a page existed and was deleted.
+pub fn SqliteVaultIndex.delete_page(mut idx: SqliteVaultIndex, rel_path: str) -> bool needs { std.sys.Fs } fails { SqliteIndexError } {
+    let norm = brulion_vault.note_rel_path(rel_path) catch {
+        _ => fail .InvalidPath
+    }
+    let key = brulion_vault.fold_case(norm)
+    let existing = find_page_by_key(mut idx.db, key)?
+    let .Some(meta) = existing else {
+        return false
+    }
+    let rid = meta.rowid
+    idx.db.transaction(|mut d: bsqlite.Database| -> () {
+        delete_page_rowid_in_tx(mut d, rid)?
+    }) catch {
+        e => fail .Db(e)
+    }
+    true
+}
+
+/// Reads the indexed raw Markdown content for a vault-relative path, if present.
+pub fn SqliteVaultIndex.read_page(mut idx: SqliteVaultIndex, rel_path: str) -> Option<str> needs { std.sys.Fs } fails { SqliteIndexError } {
+    let norm = brulion_vault.note_rel_path(rel_path) catch {
+        _ => fail .InvalidPath
+    }
+    let key = brulion_vault.fold_case(norm)
+    let params: Vec<bsqlite.OwnedVal> = [bsqlite.OwnedVal.text(key)]
+    let rs = idx.db.query_params("SELECT content FROM pages WHERE path_key = ?1", params.view_of()) catch {
+        e => fail .Db(e)
+    }
+    if rs.is_empty() {
+        return .None
+    }
+    .Some(cell_str(rs, 0u64, 0u64)?)
+}
+
+/// Full-text search backed by SQLite FTS5 (`pages_fts MATCH ?`) with safe term quoting,
+/// Polish/Unicode diacritic folding (`"zolw"` matches `"żółw"`), and deterministic
+/// BM25-style relevance ordering.
+pub fn SqliteVaultIndex.search_fts(mut idx: SqliteVaultIndex, query: str, limit: u64) -> Vec<SqliteSearchHit> needs { std.sys.Fs } fails { SqliteIndexError } {
+    if limit == 0u64 {
+        return []
+    }
+    let terms = extract_search_terms(query)
+    if terms.is_empty() {
+        return []
+    }
+    let match_expr = build_fts_match_expr(terms.view_of())
+    let params: Vec<bsqlite.OwnedVal> = [bsqlite.OwnedVal.text(match_expr)]
+    let rs = idx.db.query_params(
+        "SELECT p.path, p.title, p.content FROM pages_fts JOIN pages p ON p.rowid = pages_fts.rowid WHERE pages_fts MATCH ?1",
+        params.view_of(),
+    ) catch {
+        e => fail .Db(e)
+    }
+
+    let folded_query = brulion_vault.fold_search(query.trim())
+    let hits: Vec<SqliteSearchHit> = []
+    for row in 0..rs.len() {
+        let path = cell_str(rs, row, 0u64)?
+        let title = cell_str(rs, row, 1u64)?
+        let content = cell_str(rs, row, 2u64)?
+        let score = score_fts_hit(title, content, folded_query, terms.view_of())
+        let snippet = first_matching_snippet(title, content, terms[0u64])
+        hits.push(SqliteSearchHit {
+            path
+            title
+            score
+            snippet
+        })
+    }
+
+    hits.sort_by { (a: SqliteSearchHit, b: SqliteSearchHit) -> Ordering =>
+        if a.score > b.score {
+            .Less
+        } else if a.score < b.score {
+            .Greater
+        } else {
+            a.path.cmp(b.path)
+        }
+    }
+
+    if hits.len() > limit {
+        let capped: Vec<SqliteSearchHit> = []
+        for i in 0..limit {
+            capped.push(hits[i].clone())
+        }
+        return capped
+    }
+    hits
+}
+
+/// Returns sorted distinct vault paths of all pages linking to `target`
+/// (matches full path, path without `.md`, or bare page title case-insensitively).
+pub fn SqliteVaultIndex.backlinks(mut idx: SqliteVaultIndex, target: str) -> Vec<str> needs { std.sys.Fs } fails { SqliteIndexError } {
+    let trimmed = target.trim()
+    if trimmed.is_empty() {
+        return []
+    }
+    let path_keys = Set.new<str>()
+    let bare_keys = Set.new<str>()
+
+    let raw_lo = brulion_vault.fold_case(trimmed)
+    let raw_stem = strip_md_suffix_folded(raw_lo)
+    let _ = path_keys.insert(raw_lo.clone())
+    let _ = path_keys.insert(raw_stem.clone())
+    if !raw_lo.contains("/") {
+        let _ = bare_keys.insert(raw_lo)
+        let _ = bare_keys.insert(raw_stem)
+    }
+
+    if (try brulion_vault.note_rel_path(trimmed)) is .Ok(norm) {
+        let norm_lo = brulion_vault.fold_case(norm)
+        let norm_stem = strip_md_suffix_folded(norm_lo)
+        let title_lo = brulion_vault.fold_case(brulion_vault.page_title_from_rel(norm))
+        let title_md = "${title_lo}.md"
+        let _ = path_keys.insert(move norm_lo)
+        let _ = path_keys.insert(move norm_stem)
+        let _ = bare_keys.insert(move title_lo)
+        let _ = bare_keys.insert(move title_md)
+    }
+
+    let rs = idx.db.query("SELECT source_path, target_raw FROM links ORDER BY source_path") catch {
+        e => fail .Db(e)
+    }
+    let seen = Set.new<str>()
+    let out: Vec<str> = []
+    for row in 0..rs.len() {
+        let src = cell_str(rs, row, 0u64)?
+        let raw_tgt = cell_str(rs, row, 1u64)?
+        let tgt_lo = brulion_vault.fold_case(raw_tgt.trim())
+        let tgt_stem = strip_md_suffix_folded(tgt_lo)
+        let matches = if tgt_lo.contains("/") {
+            path_keys.contains(tgt_lo) || path_keys.contains(tgt_stem)
+        } else {
+            path_keys.contains(tgt_lo) || path_keys.contains(tgt_stem) ||
+                bare_keys.contains(tgt_lo) || bare_keys.contains(tgt_stem)
+        }
+        if matches && seen.insert(src.clone()) {
+            out.push(move src)
+        }
+    }
+    out.sort()
+    out
+}
+
+/// Returns sorted distinct vault paths of all pages carrying `tag` (with or without leading `#`).
+pub fn SqliteVaultIndex.pages_with_tag(mut idx: SqliteVaultIndex, tag: str) -> Vec<str> needs { std.sys.Fs } fails { SqliteIndexError } {
+    let cleaned = trim_leading_hash(tag.trim())
+    if cleaned.is_empty() {
+        return []
+    }
+    let want_lo = brulion_vault.fold_case(cleaned)
+    let rs = idx.db.query("SELECT source_path, tag FROM tags ORDER BY source_path") catch {
+        e => fail .Db(e)
+    }
+    let seen = Set.new<str>()
+    let out: Vec<str> = []
+    for row in 0..rs.len() {
+        let src = cell_str(rs, row, 0u64)?
+        let row_tag = cell_str(rs, row, 1u64)?
+        if brulion_vault.fold_case(trim_leading_hash(row_tag.trim())) == want_lo {
+            if seen.insert(src.clone()) {
+                out.push(move src)
+            }
+        }
+    }
+    out.sort()
+    out
+}
+
+/// Lists all open (non-done, non-cancelled) tasks ordered by source path and line index.
+pub fn SqliteVaultIndex.open_tasks(mut idx: SqliteVaultIndex) -> Vec<SqliteTaskRow> needs { std.sys.Fs } fails { SqliteIndexError } {
+    let rs = idx.db.query(
+        "SELECT source_path, line_idx, status, priority, text, due_date FROM tasks WHERE status NOT IN ('done', 'cancelled') ORDER BY source_path, line_idx",
+    ) catch {
+        e => fail .Db(e)
+    }
+    let out: Vec<SqliteTaskRow> = []
+    for row in 0..rs.len() {
+        let path = cell_str(rs, row, 0u64)?
+        let line_raw = cell_i64(rs, row, 1u64)?
+        if line_raw < 0i64 {
+            fail .CorruptRow
+        }
+        let status = cell_str(rs, row, 2u64)?
+        let priority = cell_str(rs, row, 3u64)?
+        let text = cell_str(rs, row, 4u64)?
+        let due_date = cell_str(rs, row, 5u64)?
+        out.push(SqliteTaskRow {
+            path
+            line_idx: line_raw.to_u64()
+            status
+            priority
+            text
+            due_date
+        })
+    }
+    out
+}
+
+/// Returns total number of indexed pages in `pages`.
+pub fn SqliteVaultIndex.page_count(mut idx: SqliteVaultIndex) -> u64 needs { std.sys.Fs } fails { SqliteIndexError } {
+    query_count(mut idx.db, "SELECT count(*) FROM pages")?
+}
+
+/// Returns total number of rows in `pages_fts`.
+pub fn SqliteVaultIndex.fts_count(mut idx: SqliteVaultIndex) -> u64 needs { std.sys.Fs } fails { SqliteIndexError } {
+    query_count(mut idx.db, "SELECT count(*) FROM pages_fts")?
+}
+
+/// Verifies full database consistency:
+/// 1) `pages` count == `pages_fts` count == joined rowid bijection count,
+/// 2) `PRAGMA foreign_key_check` reports zero violations,
+/// 3) `PRAGMA integrity_check` returns `"ok"`.
+pub fn SqliteVaultIndex.verify_integrity(mut idx: SqliteVaultIndex) -> bool needs { std.sys.Fs } fails { SqliteIndexError } {
+    let p_cnt = idx.page_count()?
+    let f_cnt = idx.fts_count()?
+    if p_cnt != f_cnt {
+        return false
+    }
+    let joined_cnt = query_count(
+        mut idx.db,
+        "SELECT count(*) FROM pages JOIN pages_fts ON pages.rowid = pages_fts.rowid",
+    )?
+    if joined_cnt != p_cnt {
+        return false
+    }
+    let fk_rs = idx.db.query("PRAGMA foreign_key_check") catch {
+        e => fail .Db(e)
+    }
+    if !fk_rs.is_empty() {
+        return false
+    }
+    let ic_rs = idx.db.query("PRAGMA integrity_check") catch {
+        e => fail .Db(e)
+    }
+    if ic_rs.len() != 1u64 {
+        return false
+    }
+    cell_str(ic_rs, 0u64, 0u64)? == "ok"
+}
+
+// =============================================================================
+// Internal schema, transaction, query, and scoring helpers
+// =============================================================================
+
+priv fn init_schema(mut db: bsqlite.Database) -> i64 needs { std.sys.Fs } fails { SqliteIndexError } {
+    db.transaction(|mut d: bsqlite.Database| -> () {
+        let _ = d.exec(
+            "CREATE TABLE IF NOT EXISTS pages (path TEXT PRIMARY KEY, path_key TEXT UNIQUE NOT NULL, title TEXT NOT NULL, content_hash TEXT NOT NULL, content TEXT NOT NULL, updated_seq INTEGER NOT NULL)",
+        )?
+        let _ = d.exec(
+            "CREATE TABLE IF NOT EXISTS links (source_path TEXT NOT NULL REFERENCES pages(path) ON DELETE CASCADE, target_raw TEXT NOT NULL)",
+        )?
+        let _ = d.exec("CREATE INDEX IF NOT EXISTS idx_links_target_raw ON links(target_raw)")?
+        let _ = d.exec("CREATE INDEX IF NOT EXISTS idx_links_source_path ON links(source_path)")?
+        let _ = d.exec(
+            "CREATE TABLE IF NOT EXISTS tags (source_path TEXT NOT NULL REFERENCES pages(path) ON DELETE CASCADE, tag TEXT NOT NULL)",
+        )?
+        let _ = d.exec("CREATE INDEX IF NOT EXISTS idx_tags_tag ON tags(tag)")?
+        let _ = d.exec("CREATE INDEX IF NOT EXISTS idx_tags_source_path ON tags(source_path)")?
+        let _ = d.exec(
+            "CREATE TABLE IF NOT EXISTS tasks (source_path TEXT NOT NULL REFERENCES pages(path) ON DELETE CASCADE, line_idx INTEGER NOT NULL, status TEXT NOT NULL, priority TEXT NOT NULL, text TEXT NOT NULL, due_date TEXT NOT NULL)",
+        )?
+        let _ = d.exec("CREATE INDEX IF NOT EXISTS idx_tasks_source_path ON tasks(source_path)")?
+        let _ = d.exec("CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status)")?
+        let _ = d.exec(
+            "CREATE VIRTUAL TABLE IF NOT EXISTS pages_fts USING fts5(title, content, tokenize='unicode61 remove_diacritics 2')",
+        )?
+    }) catch {
+        e => fail .Db(e)
+    }
+
+    let rs = db.query("SELECT COALESCE(MAX(updated_seq), 0) FROM pages") catch {
+        e => fail .Db(e)
+    }
+    if rs.is_empty() {
+        return 1i64
+    }
+    let max_seq = cell_i64(rs, 0u64, 0u64)?
+    max_seq + 1i64
+}
+
+priv fn load_existing_pages(mut db: bsqlite.Database) -> Map<str, ExistingPageMeta> needs { std.sys.Fs } fails { SqliteIndexError } {
+    let rs = db.query("SELECT rowid, path, path_key, content_hash FROM pages") catch {
+        e => fail .Db(e)
+    }
+    let out = Map.new<str, ExistingPageMeta>()
+    for row in 0..rs.len() {
+        let rowid = cell_i64(rs, row, 0u64)?
+        let path = cell_str(rs, row, 1u64)?
+        let path_key = cell_str(rs, row, 2u64)?
+        let content_hash = cell_str(rs, row, 3u64)?
+        out.insert(move path_key, ExistingPageMeta { rowid, path, content_hash })
+    }
+    out
+}
+
+priv fn find_page_by_key(mut db: bsqlite.Database, path_key: str) -> Option<ExistingPageMeta> needs { std.sys.Fs } fails { SqliteIndexError } {
+    let params: Vec<bsqlite.OwnedVal> = [bsqlite.OwnedVal.text(path_key)]
+    let rs = db.query_params("SELECT rowid, path, content_hash FROM pages WHERE path_key = ?1", params.view_of()) catch {
+        e => fail .Db(e)
+    }
+    if rs.is_empty() {
+        return .None
+    }
+    let rowid = cell_i64(rs, 0u64, 0u64)?
+    let path = cell_str(rs, 0u64, 1u64)?
+    let content_hash = cell_str(rs, 0u64, 2u64)?
+    .Some(ExistingPageMeta { rowid, path, content_hash })
+}
+
+priv fn delete_page_rowid_in_tx(mut db: bsqlite.Database, rowid: i64) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let params: Vec<bsqlite.OwnedVal> = [bsqlite.OwnedVal.Int(rowid)]
+    let _ = db.exec_params("DELETE FROM pages_fts WHERE rowid = ?1", params.view_of())?
+    let _ = db.exec_params("DELETE FROM pages WHERE rowid = ?1", params.view_of())?
+}
+
+priv fn insert_page_in_tx(
+    mut db: bsqlite.Database,
+    page: PageWrite,
+) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let title = brulion_vault.page_title_from_rel(page.norm_path)
+    let parsed = brulion_markdown.parse_note(page.content)
+
+    let page_params: Vec<bsqlite.OwnedVal> = [
+        bsqlite.OwnedVal.text(page.norm_path)
+        bsqlite.OwnedVal.text(page.path_key)
+        bsqlite.OwnedVal.text(title)
+        bsqlite.OwnedVal.text(page.content_hash)
+        bsqlite.OwnedVal.text(page.content)
+        bsqlite.OwnedVal.Int(page.seq)
+    ]
+    let _ = db.exec_params(
+        "INSERT INTO pages(path, path_key, title, content_hash, content, updated_seq) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        page_params.view_of(),
+    )?
+    let rowid = db.last_insert_rowid()
+
+    // Fold Polish/German letters (`ł` -> `l`, etc.) into FTS5 while `unicode61 remove_diacritics 2`
+    // handles general Unicode diacritics; `pages` retains the lossless original title & content.
+    let fts_params: Vec<bsqlite.OwnedVal> = [
+        bsqlite.OwnedVal.Int(rowid)
+        bsqlite.OwnedVal.text(brulion_vault.fold_search(title))
+        bsqlite.OwnedVal.text(brulion_vault.fold_search(page.content))
+    ]
+    let _ = db.exec_params(
+        "INSERT INTO pages_fts(rowid, title, content) VALUES (?1, ?2, ?3)",
+        fts_params.view_of(),
+    )?
+
+    for lnk in parsed.links {
+        let raw_target = lnk.target.trim()
+        if !raw_target.is_empty() {
+            let lp: Vec<bsqlite.OwnedVal> = [
+                bsqlite.OwnedVal.text(page.norm_path)
+                bsqlite.OwnedVal.text(raw_target)
+            ]
+            let _ = db.exec_params("INSERT INTO links(source_path, target_raw) VALUES (?1, ?2)", lp.view_of())?
+        }
+    }
+
+    for tg in parsed.tags {
+        let clean_tag = tg.trim()
+        if !clean_tag.is_empty() {
+            let tp: Vec<bsqlite.OwnedVal> = [
+                bsqlite.OwnedVal.text(page.norm_path)
+                bsqlite.OwnedVal.text(clean_tag)
+            ]
+            let _ = db.exec_params("INSERT INTO tags(source_path, tag) VALUES (?1, ?2)", tp.view_of())?
+        }
+    }
+
+    if !parsed.tasks_ignored {
+        for t in parsed.tasks {
+            let due_str = match t.due {
+                .Some(dt) => match dt.time {
+                    .Some(tm) => format_date_and_time(dt.date.year, dt.date.month, dt.date.day, tm.hour, tm.minute)
+                    .None => format_date_only(dt.date.year, dt.date.month, dt.date.day)
+                }
+                .None => ""
+            }
+            let kp: Vec<bsqlite.OwnedVal> = [
+                bsqlite.OwnedVal.text(page.norm_path)
+                bsqlite.OwnedVal.Int(t.line_idx.to_i64())
+                bsqlite.OwnedVal.text(task_status_str(t.status))
+                bsqlite.OwnedVal.text(priority_str(t.priority))
+                bsqlite.OwnedVal.text(t.text)
+                bsqlite.OwnedVal.text(due_str)
+            ]
+            let _ = db.exec_params(
+                "INSERT INTO tasks(source_path, line_idx, status, priority, text, due_date) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                kp.view_of(),
+            )?
+        }
+    }
+}
+
+priv fn query_count(mut db: bsqlite.Database, sql: str) -> u64 needs { std.sys.Fs } fails { SqliteIndexError } {
+    let rs = db.query(sql) catch {
+        e => fail .Db(e)
+    }
+    if rs.is_empty() {
+        fail .CorruptRow
+    }
+    let n = cell_i64(rs, 0u64, 0u64)?
+    if n < 0i64 {
+        fail .CorruptRow
+    }
+    n.to_u64()
+}
+
+priv fn cell_str(rs: bsqlite.RowSet, row: u64, col: u64) -> str fails { SqliteIndexError } {
+    let .Some(v) = rs.cell(row, col) else {
+        fail .CorruptRow
+    }
+    let .Some(s) = v.as_str() else {
+        fail .CorruptRow
+    }
+    s.clone()
+}
+
+priv fn cell_i64(rs: bsqlite.RowSet, row: u64, col: u64) -> i64 fails { SqliteIndexError } {
+    let .Some(v) = rs.cell(row, col) else {
+        fail .CorruptRow
+    }
+    let .Some(n) = v.as_i64() else {
+        fail .CorruptRow
+    }
+    n
+}
+
+priv fn task_status_str(s: brulion_markdown.TaskStatus) -> str from {} {
+    match s {
+        .Todo => "todo"
+        .Doing => "doing"
+        .Done => "done"
+        .Cancelled => "cancelled"
+        .Deferred => "deferred"
+    }
+}
+
+priv fn priority_str(p: brulion_markdown.Priority) -> str from {} {
+    match p {
+        .None => "none"
+        .Lowest => "lowest"
+        .Low => "low"
+        .Medium => "medium"
+        .High => "high"
+        .Highest => "highest"
+    }
+}
+
+priv fn format_two_digits(v: u8) -> str from {} {
+    let hi = (48u8 + (v / 10u8))
+    let lo = (48u8 + (v % 10u8))
+    let buf = std.bytes.Bytes.with_capacity(2u64)
+    buf.push_byte(hi)
+    buf.push_byte(lo)
+    buf.to_str() ?? "00"
+}
+
+priv fn format_four_digits(y: i64) -> str from {} {
+    let clamped = if y < 0i64 { 0i64 } else if y > 9999i64 { 9999i64 } else { y }
+    let n = clamped.to_u64()
+    let buf = std.bytes.Bytes.with_capacity(4u64)
+    buf.push_byte((48u64 + (n / 1000u64) % 10u64).to_u8())
+    buf.push_byte((48u64 + (n / 100u64) % 10u64).to_u8())
+    buf.push_byte((48u64 + (n / 10u64) % 10u64).to_u8())
+    buf.push_byte((48u64 + n % 10u64).to_u8())
+    buf.to_str() ?? "0000"
+}
+
+priv fn format_date_only(year: i64, month: u8, day: u8) -> str from {} {
+    let y = format_four_digits(year)
+    let m = format_two_digits(month)
+    let d = format_two_digits(day)
+    "${y}-${m}-${d}"
+}
+
+priv fn format_date_and_time(year: i64, month: u8, day: u8, hour: u8, minute: u8) -> str from {} {
+    let date = format_date_only(year, month, day)
+    let hh = format_two_digits(hour)
+    let mm = format_two_digits(minute)
+    "${date} ${hh}:${mm}"
+}
+
+priv fn hex_nibble(n: u64) -> u8 from {} {
+    let d = (n & 0xFu64).to_u8()
+    if d < 10u8 { 48u8 + d } else { 87u8 + d }
+}
+
+priv fn hex_u64(v: u64) -> str from {} {
+    let buf = std.bytes.Bytes.with_capacity(16u64)
+    let shift: u64 = 60u64
+    for _ in 0..16u64 {
+        buf.push_byte(hex_nibble(v >> shift))
+        if shift >= 4u64 {
+            shift = shift - 4u64
+        }
+    }
+    buf.to_str() ?? "0000000000000000"
+}
+
+priv fn is_search_word_byte(b: u8) -> bool from {} {
+    (b >= 97u8 && b <= 122u8) || (b >= 65u8 && b <= 90u8) || (b >= 48u8 && b <= 57u8) || b == 95u8 || b >= 0x80u8
+}
+
+priv fn extract_search_terms(query: str) -> Vec<str> from {} {
+    let folded = brulion_vault.fold_search(query)
+    let bytes: [u8] = folded
+    let out: Vec<str> = []
+    let cur = std.bytes.Bytes.new()
+    for b in bytes {
+        if is_search_word_byte(b) {
+            cur.push_byte(b)
+        } else if cur.len() > 0u64 {
+            if (try cur.to_str()) is .Ok(tok) && !tok.is_empty() {
+                out.push(move tok)
+            }
+            cur = std.bytes.Bytes.new()
+        }
+    }
+    if cur.len() > 0u64 {
+        if (try cur.to_str()) is .Ok(tok) && !tok.is_empty() {
+            out.push(move tok)
+        }
+    }
+    out
+}
+
+priv fn build_fts_match_expr(terms: [str]) -> str from {} {
+    let out = std.bytes.Bytes.new()
+    let i = 0u64
+    for tok in terms {
+        if i > 0u64 {
+            out.push_byte(32u8)
+        }
+        out.push_byte(34u8)
+        let tb: [u8] = tok
+        for b in tb {
+            if b == 34u8 {
+                out.push_byte(34u8)
+                out.push_byte(34u8)
+            } else {
+                out.push_byte(b)
+            }
+        }
+        out.push_byte(34u8)
+        out.push_byte(42u8)
+        i = i + 1u64
+    }
+    out.to_str() ?? ""
+}
+
+priv fn count_occurrences(haystack: str, needle: str) -> u64 from {} {
+    if needle.is_empty() || haystack.len() < needle.len() {
+        return 0u64
+    }
+    let hb: [u8] = haystack
+    let nb: [u8] = needle
+    let count = 0u64
+    let pos = 0u64
+    let limit = hb.len - nb.len
+    while pos <= limit {
+        let ok = for j in 0..nb.len {
+            if hb[pos + j] != nb[j] {
+                break false
+            }
+        } else {
+            true
+        }
+        if ok {
+            count = count + 1u64
+            if count >= 12u64 {
+                return count
+            }
+            pos = pos + nb.len
+        } else {
+            pos = pos + 1u64
+        }
+    }
+    count
+}
+
+priv fn score_fts_hit(title: str, content: str, folded_query: str, terms: [str]) -> u64 from {} {
+    let title_lo = brulion_vault.fold_search(title)
+    let body_lo = brulion_vault.fold_search(content)
+    let score = 0u64
+    if !folded_query.is_empty() && title_lo == folded_query {
+        score = score + 400u64
+    }
+    for term in terms {
+        let title_tf = count_occurrences(title_lo, term)
+        let body_tf = count_occurrences(body_lo, term)
+        if title_tf > 0u64 {
+            score = score + 120u64 + title_tf * 20u64
+        }
+        if body_tf > 0u64 {
+            score = score + 20u64 + body_tf * 10u64
+        }
+    }
+    let len_bonus = 100u64 / (1u64 + content.len() / 512u64)
+    score + len_bonus + 1u64
+}
+
+priv fn first_matching_snippet(title: str, content: str, term_lo: str) -> str from {} {
+    for line in content.lines() {
+        if brulion_vault.fold_search(line).contains(term_lo) {
+            let trimmed = line.trim()
+            if !trimmed.is_empty() {
+                return trimmed
+            }
+        }
+    }
+    for line in content.lines() {
+        let trimmed = line.trim()
+        if !trimmed.is_empty() {
+            return trimmed
+        }
+    }
+    title.clone()
+}
+
+priv fn strip_md_suffix_folded(folded: str) -> str from {} {
+    if folded.ends_with(".md") && folded.len() >= 3u64 {
+        let b: [u8] = folded
+        let out = std.bytes.Bytes.with_capacity(folded.len() - 3u64)
+        out.push_bytes(b[0..(folded.len() - 3u64)])
+        out.to_str() ?? folded.clone()
+    } else {
+        folded.clone()
+    }
+}
+
+priv fn trim_leading_hash(s: str) -> str from {} {
+    if s.starts_with("#") && s.len() >= 1u64 {
+        let b: [u8] = s
+        let out = std.bytes.Bytes.with_capacity(s.len() - 1u64)
+        out.push_bytes(b[1..s.len()])
+        out.to_str() ?? s.clone()
+    } else {
+        s.clone()
+    }
+}

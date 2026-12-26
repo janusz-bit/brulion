@@ -1,0 +1,377 @@
+namespace brulion_query
+
+/// Target item universe of a Brulion §10 query (docs/SYNTAX.md §10).
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum QueryTarget {
+    Tasks
+    Pages
+    Blocks
+}
+
+/// Date field targeted by a date filter predicate.
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum DateField {
+    Due
+    Scheduled
+    Done
+    JournalDate
+}
+
+/// Comparison operator for a resolved date range.
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum DateCmpOp {
+    Before
+    OnOrBefore
+    On
+    OnOrAfter
+    After
+}
+
+/// Comparison operator for task priority predicates.
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum PriorityCmpOp {
+    Is
+    Above
+    Below
+}
+
+/// Comparison operator for property predicates (`prop key ...` and `key::...`).
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum PropCmpOp {
+    Eq
+    NotEq
+    Contains
+    Less
+    LessOrEq
+    Greater
+    GreaterOrEq
+    Any
+    None
+}
+
+/// Sort key supported by `sort by ...` and `sort:...`.
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum SortField {
+    Due
+    Scheduled
+    Priority
+    Path
+    Title
+    Status
+    Date
+}
+
+/// Sort direction (`asc` / `desc`).
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum SortDir {
+    Asc
+    Desc
+}
+
+/// Single sort clause (`field` + `dir`).
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub struct SortSpec {
+    pub field: SortField
+    pub dir: SortDir
+}
+
+/// Grouping key supported by `group by ...` and `group:...`.
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum GroupField {
+    None
+    Path
+    Folder
+    Page
+    Status
+    Priority
+    Due
+    Scheduled
+    Tag
+}
+
+/// Inclusive calendar date interval `[start, end]`.
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub struct DateRangeSpec {
+    pub start: brulion_dates.Date
+    pub end: brulion_dates.Date
+}
+
+/// Atomic query predicate evaluated against a task, page, or block candidate.
+@derive(Eq, Show, std.Json)
+pub enum Predicate {
+    StatusIn(Vec<brulion_markdown.TaskStatus>)
+    TagIncludes(str)
+    PathIncludes(str)
+    PathPrefix(str)
+    FolderIs(str)
+    PageIs(str)
+    PriorityCmp { op: PriorityCmpOp, level: brulion_markdown.Priority }
+    DateRangeCmp { field: DateField, op: DateCmpOp, range: DateRangeSpec }
+    HasDate(DateField)
+    Overdue { field: DateField, today: brulion_dates.Date }
+    HasReminder
+    PropMatch { key: str, op: PropCmpOp, value: str }
+    LinksTo(str)
+    DescriptionIncludes(str)
+    TextIncludes(str)
+}
+
+/// Single node inside a flat arena-backed boolean filter AST.
+@derive(Eq, Show, std.Json)
+pub enum FilterNode {
+    True
+    Pred(Predicate)
+    Not(u64)
+    And(u64, u64)
+    Or(u64, u64)
+}
+
+/// Arena-backed boolean filter expression tree (`NOT > AND > OR`, parentheses).
+@derive(Eq, Show, std.Json)
+pub struct FilterExpr {
+    pub nodes: Vec<FilterNode>
+    pub root: u64
+}
+
+/// Typed parse/validation error for Brulion §10 query blocks.
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum QueryError {
+    UnclosedQuote
+    UnexpectedToken
+    UnbalancedParens
+    UnknownClause
+    InvalidTarget
+    InvalidStatus
+    InvalidPriority
+    InvalidDate
+    InvalidSort
+    InvalidGroup
+    InvalidLimit
+    InvalidProperty
+    TypeConflict
+    RecursionDepth
+    MissingValue
+}
+
+/// Parsed and validated Brulion §10 query specification.
+@derive(Eq, Show, std.Json)
+pub struct QuerySpec {
+    pub target: QueryTarget
+    pub explicit_target: bool
+    pub filter: FilterExpr
+    pub sort_by: Vec<SortSpec>
+    pub group_by: GroupField
+    pub limit: Option<u64>
+    pub today: brulion_dates.Date
+}
+
+/// Single typed output row returned by `eval_query` / `run_query`.
+@derive(Eq, Show, std.Json)
+pub struct QueryRow {
+    pub target: QueryTarget
+    pub path: str
+    pub folder: str
+    pub title: str
+    pub line_idx: u64
+    pub text: str
+    pub status: Option<brulion_markdown.TaskStatus>
+    pub priority: Option<brulion_markdown.Priority>
+    pub due: Option<brulion_dates.DateTime>
+    pub scheduled: Option<brulion_dates.DateTime>
+    pub tags: Vec<str>
+    pub has_reminder: bool
+}
+
+/// Grouped rows when `group by ...` / `group:...` is specified.
+@derive(Eq, Show, std.Json)
+pub struct QueryGroup {
+    pub key: str
+    pub label: str
+    pub rows: Vec<QueryRow>
+}
+
+/// Complete JSON-serializable query execution result.
+@derive(Eq, Show, std.Json)
+pub struct QueryResult {
+    pub target: QueryTarget
+    pub total: u64
+    pub rows: Vec<QueryRow>
+    pub groups: Vec<QueryGroup>
+}
+
+// =============================================================================
+// FilterExpr combinators
+// =============================================================================
+
+/// Constructs the tautological filter that matches every candidate in the target universe.
+pub fn FilterExpr.always_true() -> FilterExpr {
+    FilterExpr {
+        nodes: [.True]
+        root: 0u64
+    }
+}
+
+/// Constructs a single-predicate filter expression.
+pub fn FilterExpr.from_pred(move pred: Predicate) -> FilterExpr {
+    FilterExpr {
+        nodes: [.Pred(move pred)]
+        root: 0u64
+    }
+}
+
+/// Returns logical negation `NOT expr`.
+pub fn FilterExpr.negate(expr: FilterExpr) -> FilterExpr {
+    let nodes: Vec<FilterNode> = []
+    for n in expr.nodes {
+        nodes.push(n.clone())
+    }
+    let root = nodes.len()
+    nodes.push(.Not(expr.root))
+    FilterExpr { nodes, root }
+}
+
+/// Returns logical conjunction `left AND right`.
+pub fn FilterExpr.and_expr(left: FilterExpr, right: FilterExpr) -> FilterExpr {
+    let nodes: Vec<FilterNode> = []
+    for n in left.nodes {
+        nodes.push(n.clone())
+    }
+    let offset = nodes.len()
+    for n in right.nodes {
+        nodes.push(shift_node(n, offset))
+    }
+    let root = nodes.len()
+    nodes.push(.And(left.root, right.root + offset))
+    FilterExpr { nodes, root }
+}
+
+/// Returns logical disjunction `left OR right`.
+pub fn FilterExpr.or_expr(left: FilterExpr, right: FilterExpr) -> FilterExpr {
+    let nodes: Vec<FilterNode> = []
+    for n in left.nodes {
+        nodes.push(n.clone())
+    }
+    let offset = nodes.len()
+    for n in right.nodes {
+        nodes.push(shift_node(n, offset))
+    }
+    let root = nodes.len()
+    nodes.push(.Or(left.root, right.root + offset))
+    FilterExpr { nodes, root }
+}
+
+priv fn shift_node(node: FilterNode, offset: u64) -> FilterNode {
+    match node {
+        .True => .True
+        .Pred(p) => .Pred(p.clone())
+        .Not(a) => .Not(a + offset)
+        .And(a, b) => .And(a + offset, b + offset)
+        .Or(a, b) => .Or(a + offset, b + offset)
+    }
+}
+
+// =============================================================================
+// Canonical ordering & formatting helpers
+// =============================================================================
+
+/// Importance level for `priority is above/below` comparisons:
+/// `Lowest(0) < Low(1) < None/Normal(2) < Medium(3) < High(4) < Highest(5)`.
+pub fn priority_level(p: brulion_markdown.Priority) -> u8 {
+    match p {
+        .Lowest => 0u8
+        .Low => 1u8
+        .None => 2u8
+        .Medium => 3u8
+        .High => 4u8
+        .Highest => 5u8
+    }
+}
+
+/// Sort rank matching Brulion §10 (`queryrun.rs`): Highest first (0) .. Lowest last (5).
+pub fn priority_rank(p: brulion_markdown.Priority) -> u8 {
+    match p {
+        .Highest => 0u8
+        .High => 1u8
+        .Medium => 2u8
+        .None => 3u8
+        .Low => 4u8
+        .Lowest => 5u8
+    }
+}
+
+/// Sort rank matching Brulion §10 (`queryrun.rs`): Doing -> Todo -> Deferred -> Done -> Cancelled.
+pub fn status_rank(s: brulion_markdown.TaskStatus) -> u8 {
+    match s {
+        .Doing => 0u8
+        .Todo => 1u8
+        .Deferred => 2u8
+        .Done => 3u8
+        .Cancelled => 4u8
+    }
+}
+
+pub fn status_key(s: brulion_markdown.TaskStatus) -> str {
+    match s {
+        .Todo => "todo"
+        .Doing => "doing"
+        .Done => "done"
+        .Cancelled => "cancelled"
+        .Deferred => "deferred"
+    }
+}
+
+pub fn status_label(s: brulion_markdown.TaskStatus) -> str {
+    match s {
+        .Todo => "To do"
+        .Doing => "In progress"
+        .Done => "Done"
+        .Cancelled => "Cancelled"
+        .Deferred => "Deferred"
+    }
+}
+
+pub fn priority_key(p: brulion_markdown.Priority) -> str {
+    match p {
+        .Highest => "highest"
+        .High => "high"
+        .Medium => "medium"
+        .None => "none"
+        .Low => "low"
+        .Lowest => "lowest"
+    }
+}
+
+pub fn priority_label(p: brulion_markdown.Priority) -> str {
+    match p {
+        .Highest => "Highest"
+        .High => "High"
+        .Medium => "Medium"
+        .None => "Normal"
+        .Low => "Low"
+        .Lowest => "Lowest"
+    }
+}
+
+/// Folds a property key per docs/SYNTAX.md §10: case- and diacritic-insensitive,
+/// collapsing runs of whitespace and `_` into `-`.
+pub fn fold_prop_key(raw: str) -> str {
+    let folded = brulion_vault.fold_search(raw.trim())
+    let b: [u8] = folded
+    let out = std.bytes.Bytes.with_capacity(b.len())
+    let pending_dash = false
+    for i in 0..b.len() {
+        let ch = b[i]
+        if ch == 32u8 || ch == 9u8 || ch == 95u8 {
+            if out.len() > 0u64 {
+                pending_dash = true
+            }
+        } else {
+            if pending_dash && ch != 45u8 {
+                out.push_byte(45u8)
+            }
+            pending_dash = false
+            out.push_byte(ch)
+        }
+    }
+    out.to_str() ?? folded
+}

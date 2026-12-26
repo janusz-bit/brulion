@@ -1,19 +1,32 @@
 namespace brulion_cli
 
-/// Representative Polish+English Brulion note used across `blood bench` and comparative benchmarks.
+/// Deterministic sample note used across Wave 1 + Wave 2 benchmarks and `blood profile`.
 pub fn sample_note_markdown() -> str {
     """
 ---
-aliases: [Ogród, Plan Wiosenny]
+title: Plan tygodniowy
+tags: [praca, dom]
+status: aktywny
+rating: 5
 ---
-# Plan ogrodu 2026
+# Plan tygodniowy
+status:: aktywny
 
-- [ ] Kupić ziemię do warzywnika 📅 2026-10-20 ⏫ 🔁 co tydzień #ogród [[Sklep/Ogrodniczy|Sklep]]
-- [x] Zamówić nasiona pomidorów ✅ 2026-10-14 ⏰ 2026-10-14 09:00 #ogród
-- DOING Przygotować grządki [#A] ![[szkic-ogrodu.svg]] ((blk101)) ^blk202
-- Alarm podlewania ⏰! 2026-10-15 06:30
-- Medytacja
+> [!tip]+ Przypomnienie tygodnia
+> Pamiętaj o przeglądzie [[Sklep/Ogrodniczy|ogrodniczego]] =={yellow}ważne==!
+
+| Produkt | Ilość | Cena |
+| :--- | :---: | ---: |
+| Kosiarka | 1 | 899 |
+| Grabie | 2 | 45 |
+
+- [ ] Kupić nasiona w [[Sklep/Ogrodniczy|ogrodniczym]] 📅 2026-10-15 ⏰ 2026-10-15 09:00 ⏫ #ogród ^task-nasiona
+- [x] Przegląd projektu [[Projekty/Dom]] ✅ 2026-10-14 #praca
+- [ ] Bieganie #habit
   habit:: codziennie
+
+Wzór: $$E = mc^2$$ oraz inline `= 100 + 23%`[^1].
+[^1]: Notatka testowa.
 
 ```calc
 cena = 12.50
@@ -22,34 +35,29 @@ cena * ilość
 rabat = 15%
 ans - rabat
 5 km to mi
-20% of 150
 sum
 ```
 """
 }
 
-/// Deterministic batch benchmark workload executed identically in Blood and Rust comparisons.
+/// Runs a deterministic mixed core-engine workload (`iterations` passes) suitable for
+/// `blood profile --alloc --heap-live --prove` and headless speed comparisons.
 pub fn run_deterministic_workload(iterations: u64) -> u64 {
-    let checksum = 0u64
     let sample = sample_note_markdown()
+    let calc_src = "netto = 100 zł\nnetto + 23%\n5 km to mi to km\nsum"
     let now = brulion_dates.DateTime {
         date: brulion_dates.Date { year: 2026i64, month: 10u8, day: 14u8 }
         time: .Some(brulion_dates.Time { hour: 10u8, minute: 30u8 })
     }
-    let calc_src = """
-cena = 12.50
-ilość = 4
-cena * ilość
-rabat = 15%
-ans - rabat
-5 km to mi
-20% of 150
-sum
-"""
+    let fsrs_params = brulion_fsrs.default_params()
+    let gym_md = "# 2026-10-14\n\ntrening:: Przysiad 4×5 102,5 kg\ngym:: Bench Press: 3x8 @ 80kg\nwaga:: 78,4 kg\n"
 
+    let checksum = 0u64
     for i in 0..iterations {
         let parsed = brulion_markdown.parse_note(sample)
-        checksum = checksum.wrapping_add(parsed.tasks.len() + parsed.links.len() + parsed.tags.len())
+        checksum = checksum.wrapping_add(
+            parsed.tasks.len() + parsed.links.len() + parsed.tags.len() + parsed.tables.len() + parsed.callouts.len()
+        )
 
         let calc_rows = brulion_calc.eval_block(calc_src)
         checksum = checksum.wrapping_add(calc_rows.len())
@@ -63,6 +71,10 @@ sum
         }
         checksum = checksum.wrapping_add(jail_len)
 
+        let card = brulion_fsrs.new_card()
+        let rev = brulion_fsrs.review_card(card, brulion_fsrs.Grade.Good, now.date, fsrs_params)
+        checksum = checksum.wrapping_add(rev.interval_days.to_u64())
+
         if (i % 50u64) == 0u64 {
             let idx = brulion_index.VaultIndex.new()
             let u1 = match (try idx.upsert("Projekty/Dom.md", sample)) {
@@ -74,7 +86,9 @@ sum
                 .Err(_) => 0u64
             }
             let hits = idx.search("ogród")
-            checksum = checksum.wrapping_add(u1 + u2 + hits.len())
+            let sessions = brulion_gym.parse_workouts_markdown(gym_md, now.date, brulion_gym.WeightUnit.Kg)
+            let vol = brulion_gym.weekly_muscle_volume(sessions)
+            checksum = checksum.wrapping_add(u1 + u2 + hits.len() + vol.len())
         }
     }
     checksum
@@ -85,7 +99,7 @@ pub fn bench_markdown_parse(mut b: std.perf.Bencher) -> u64 {
     let acc = 0u64
     while b.step() {
         let p = brulion_markdown.parse_note(sample)
-        acc = acc.wrapping_add(p.tasks.len() + p.links.len() + p.blocks.len())
+        acc = acc.wrapping_add(p.tasks.len() + p.links.len() + p.blocks.len() + p.tables.len() + p.callouts.len())
     }
     acc
 }
@@ -159,6 +173,96 @@ pub fn bench_index_search_and_rename(mut b: std.perf.Bencher) -> u64 {
             .Err(_) => 0u64
         }
         acc = acc.wrapping_add(u1 + u2 + hits.len() + touched)
+    }
+    acc
+}
+
+pub fn bench_query_eval(mut b: std.perf.Bencher) -> u64 {
+    let idx = brulion_index.VaultIndex.new()
+    let sample = sample_note_markdown()
+    let _ = match (try idx.upsert("Projekty/Dom.md", sample)) {
+        .Ok(p) => p.len()
+        .Err(_) => 0u64
+    }
+    let _ = match (try idx.upsert("Sklep/Ogrodniczy.md", "# Sklep\n- [ ] Kupić żółwia #ogród 📅 2026-10-16 ⏫\n")) {
+        .Ok(p) => p.len()
+        .Err(_) => 0u64
+    }
+    let today = brulion_dates.Date { year: 2026i64, month: 10u8, day: 14u8 }
+    let q = "not done\ntag includes #ogród\npriority is above low\nsort by due asc"
+    let acc = 0u64
+    while b.step() {
+        let n = match (try brulion_query.run_query(idx, q, today)) {
+            .Ok(r) => r.rows.len()
+            .Err(_) => 0u64
+        }
+        acc = acc.wrapping_add(n)
+    }
+    acc
+}
+
+pub fn bench_base_eval(mut b: std.perf.Bencher) -> u64 {
+    let idx = brulion_index.VaultIndex.new()
+    let _ = match (try idx.upsert("Ksiazki/Wiedzmin.md", "---\ntitle: Wiedźmin\ntags: [ksiazki]\nocena: 5\ncena: 49\nstrony: 332\n---\n# Wiedźmin\n")) {
+        .Ok(p) => p.len()
+        .Err(_) => 0u64
+    }
+    let _ = match (try idx.upsert("Ksiazki/Lalka.md", "---\ntitle: Lalka\ntags: [ksiazki]\nocena: 4\ncena: 35\nstrony: 680\n---\n# Lalka\n")) {
+        .Ok(p) => p.len()
+        .Err(_) => 0u64
+    }
+    let spec = """
+filters:
+  and:
+    - file.inFolder("Ksiazki")
+    - file.hasTag("ksiazki")
+formulas:
+  brutto: "cena * 1.05"
+views:
+  - type: table
+    name: Lista
+    order:
+      - file.name
+      - ocena
+      - formula.brutto
+    summaries:
+      cena: Sum
+      ocena: Average
+"""
+    let acc = 0u64
+    while b.step() {
+        let n = match (try brulion_base.run_base(idx, spec, "Lista")) {
+            .Ok(r) => r.rows.len() + r.summaries.len()
+            .Err(_) => 0u64
+        }
+        acc = acc.wrapping_add(n)
+    }
+    acc
+}
+
+pub fn bench_fsrs6_review(mut b: std.perf.Bencher) -> u64 {
+    let params = brulion_fsrs.default_params()
+    let today = brulion_dates.Date { year: 2026i64, month: 10u8, day: 14u8 }
+    let acc = 0u64
+    while b.step() {
+        let c0 = brulion_fsrs.new_card()
+        let o1 = brulion_fsrs.review_card(c0, brulion_fsrs.Grade.Good, today, params)
+        let d2 = brulion_dates.add_days(today, o1.interval_days)
+        let prev = brulion_fsrs.preview_grades(o1.card, d2, params)
+        acc = acc.wrapping_add((prev.again.interval_days + prev.hard.interval_days + prev.good.interval_days + prev.easy.interval_days).to_u64())
+    }
+    acc
+}
+
+pub fn bench_gym_volume(mut b: std.perf.Bencher) -> u64 {
+    let md = "# 2026-10-14\n\ntrening:: Przysiad 4×5 102,5 kg\ngym:: Bench Press: 3x8 @ 80kg\ntrening:: Martwy ciąg 3×5 140 kg\nwaga:: 78,4 kg\n"
+    let d = brulion_dates.Date { year: 2026i64, month: 10u8, day: 14u8 }
+    let acc = 0u64
+    while b.step() {
+        let sessions = brulion_gym.parse_workouts_markdown(md, d, brulion_gym.WeightUnit.Kg)
+        let vol = brulion_gym.weekly_muscle_volume(sessions)
+        let prs = brulion_gym.compute_personal_records(sessions)
+        acc = acc.wrapping_add(vol.len() + prs.len())
     }
     acc
 }

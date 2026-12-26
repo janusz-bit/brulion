@@ -1,0 +1,1504 @@
+namespace brulion_base
+
+/// Parses and strictly validates an Obsidian Bases specification (`.base` file or ```base block,
+/// docs/SYNTAX.md §10) into a typed `BaseSpec`.
+///
+/// Rejects empty specs (`EmptySpec`), malformed YAML or oversized inputs (`InvalidSyntax`),
+/// invalid or regex-bearing filter expressions (`InvalidFilter`), and invalid or cyclic formulas
+/// (`InvalidFormula`).
+pub fn parse_base(src: str) -> BaseSpec fails { BaseError } {
+    let entries = parse_yaml_root(src)?
+    let has_known_section = for e in entries {
+        let k = brulion_vault.fold_case(e.key)
+        if k == "filters" || k == "formulas" || k == "properties" || k == "summaries" || k == "views" {
+            break true
+        }
+    } else {
+        false
+    }
+    if !has_known_section {
+        fail .InvalidSyntax
+    }
+
+    let filters: Option<BaseFilter> = match yaml_map_get(entries, "filters") {
+        .Some(v) => .Some(parse_filter_yaml(v, 0u64)?)
+        .None => .None
+    }
+
+    let formulas: Vec<BaseFormula> = match yaml_map_get(entries, "formulas") {
+        .Some(v) => parse_formulas_yaml(v)?
+        .None => []
+    }
+
+    let properties: Vec<BasePropertyDef> = match yaml_map_get(entries, "properties") {
+        .Some(v) => parse_properties_yaml(v)?
+        .None => []
+    }
+
+    let custom_summaries: Vec<BaseCustomSummary> = match yaml_map_get(entries, "summaries") {
+        .Some(v) => parse_custom_summaries_yaml(v)?
+        .None => []
+    }
+
+    let views: Vec<BaseView> = match yaml_map_get(entries, "views") {
+        .Some(v) => parse_views_yaml(v, custom_summaries)?
+        .None => [default_table_view()]
+    }
+
+    BaseSpec {
+        filters
+        formulas
+        properties
+        summaries: custom_summaries
+        views
+    }
+}
+
+/// Evaluates a named view of a parsed `BaseSpec` against an indexed vault.
+/// When `view_name` is empty (or whitespace-only), evaluates the first view in `spec.views`.
+pub fn eval_base_view(
+    idx: brulion_index.VaultIndex
+    spec: BaseSpec
+    view_name: str
+) -> BaseResult fails { BaseError } {
+    eval_base_view_impl(idx, spec, view_name, false)?
+}
+
+/// Convenience entry point: parses `src` and evaluates `view_name` (or the first view if empty)
+/// against `idx`.
+pub fn run_base(
+    idx: brulion_index.VaultIndex
+    src: str
+    view_name: str
+) -> BaseResult fails { BaseError } {
+    let spec = parse_base(src)?
+    eval_base_view(idx, spec, view_name)?
+}
+
+// =============================================================================
+// YAML -> BaseSpec Parsing & Validation
+// =============================================================================
+
+priv fn default_table_view() -> BaseView {
+    BaseView {
+        view_type: .Table
+        type_name: "table"
+        name: "Table"
+        filters: .None
+        order: []
+        sort: []
+        group_by: .None
+        group_order: []
+        has_group_order: false
+        limit: .None
+        summaries: []
+        image: ""
+        notice: ""
+    }
+}
+
+priv fn parse_filter_yaml(v: YamlValue, depth: u64) -> BaseFilter fails { BaseError } {
+    if depth > MAX_BASE_DEPTH {
+        fail .InvalidFilter
+    }
+    match v {
+        .Map(entries) => {
+            if entries.len() != 1u64 {
+                fail .InvalidFilter
+            }
+            let key = brulion_vault.fold_case(entries[0u64].key.trim())
+            let kind: BaseFilterKind = if key == "and" {
+                .And
+            } else if key == "or" {
+                .Or
+            } else if key == "not" {
+                .Not
+            } else {
+                fail .InvalidFilter
+            }
+            let raw_children: Vec<YamlValue> = match entries[0u64].value {
+                .List(items) => items.clone()
+                .Null => fail .InvalidFilter
+                other => [other.clone()]
+            }
+            if raw_children.is_empty() {
+                fail .InvalidFilter
+            }
+            let children: Vec<BaseFilter> = []
+            for item in raw_children {
+                children.push(parse_filter_yaml(item, depth + 1u64)?)
+            }
+            BaseFilter { kind, expr: "", children }
+        }
+        .Str(expr_str) => {
+            let trimmed = expr_str.trim()
+            if trimmed.is_empty() {
+                fail .InvalidFilter
+            }
+            let _ = compile_expr(trimmed) catch {
+                ExprErr.Invalid | ExprErr.StepBudget => fail .InvalidFilter
+            }
+            BaseFilter { kind: .Expr, expr: trimmed, children: [] }
+        }
+        .Null | .Bool(_) | .List(_) => fail .InvalidFilter
+    }
+}
+
+struct RawFormula {
+    name: str
+    canonical_name: str
+    expr: str
+    deps: Vec<str>
+}
+
+priv fn parse_formulas_yaml(v: YamlValue) -> Vec<BaseFormula> fails { BaseError } {
+    let entries = match v {
+        .Map(m) => m
+        .Null => return []
+        _ => fail .InvalidFormula
+    }
+    let raw: Vec<RawFormula> = []
+    let canon_to_idx = Map.new<str, u64>()
+    for e in entries {
+        let name = e.key.trim()
+        let canon = canonical_formula_key(name)
+        if name.is_empty() || canon.is_empty() {
+            fail .InvalidFormula
+        }
+        let expr_str = match yaml_value_to_text(e.value) {
+            .Some(s) => s.trim()
+            .None => fail .InvalidFormula
+        }
+        if expr_str.is_empty() {
+            fail .InvalidFormula
+        }
+        let prog = compile_expr(expr_str) catch {
+            ExprErr.Invalid | ExprErr.StepBudget => fail .InvalidFormula
+        }
+        let deps = collect_formula_deps(prog)
+        let idx = raw.len()
+        if canon_to_idx.contains(canon) {
+            fail .InvalidFormula
+        }
+        canon_to_idx.insert(canon.clone(), idx)
+        raw.push(RawFormula { name, canonical_name: canon, expr: expr_str, deps })
+    }
+
+    // Topological sort (Kahn's algorithm) — detects all direct and indirect cycles.
+    let n = raw.len()
+    let in_deg: Vec<u64> = []
+    let dependents: Vec<Vec<u64>> = []
+    for _ in 0..n {
+        in_deg.push(0u64)
+        dependents.push([])
+    }
+    for i in 0..n {
+        for dep_key in raw[i].deps {
+            if (try canon_to_idx.get(dep_key)) is .Ok(dep_idx) {
+                if dep_idx == i {
+                    fail .InvalidFormula
+                }
+                in_deg[i] = in_deg[i] + 1u64
+                dependents[dep_idx].push(i)
+            }
+        }
+    }
+
+    let queue: Vec<u64> = []
+    for i in 0..n {
+        if in_deg[i] == 0u64 {
+            queue.push(i)
+        }
+    }
+    let head = 0u64
+    let ordered: Vec<BaseFormula> = []
+    while head < queue.len() {
+        let u = queue[head]
+        head = head + 1u64
+        ordered.push(BaseFormula {
+            name: raw[u].name.clone()
+            canonical_name: raw[u].canonical_name.clone()
+            expr: raw[u].expr.clone()
+        })
+        for v_idx in dependents[u] {
+            in_deg[v_idx] = in_deg[v_idx] - 1u64
+            if in_deg[v_idx] == 0u64 {
+                queue.push(v_idx)
+            }
+        }
+    }
+    if ordered.len() != n {
+        // Cycle detected in formula dependency graph!
+        fail .InvalidFormula
+    }
+    ordered
+}
+
+priv fn parse_properties_yaml(v: YamlValue) -> Vec<BasePropertyDef> fails { BaseError } {
+    let entries = match v {
+        .Map(m) => m
+        .Null => return []
+        _ => fail .InvalidSyntax
+    }
+    let out: Vec<BasePropertyDef> = []
+    for e in entries {
+        let id = normalize_property_id(e.key)
+        match e.value {
+            .Map(sub) => {
+                if yaml_map_get(sub, "displayName") is .Some(dv) {
+                    if yaml_value_to_text(dv) is .Some(label) {
+                        let clean = label.trim()
+                        if !clean.is_empty() {
+                            out.push(BasePropertyDef { id, display_name: clean })
+                        }
+                    }
+                }
+            }
+            .Str(label) => {
+                let clean = label.trim()
+                if !clean.is_empty() {
+                    out.push(BasePropertyDef { id, display_name: clean })
+                }
+            }
+            .Null => ()
+            _ => fail .InvalidSyntax
+        }
+    }
+    out
+}
+
+priv fn parse_custom_summaries_yaml(v: YamlValue) -> Vec<BaseCustomSummary> fails { BaseError } {
+    let entries = match v {
+        .Map(m) => m
+        .Null => return []
+        _ => fail .InvalidFormula
+    }
+    let out: Vec<BaseCustomSummary> = []
+    for e in entries {
+        let name = e.key.trim()
+        if name.is_empty() {
+            fail .InvalidFormula
+        }
+        let expr_str = match yaml_value_to_text(e.value) {
+            .Some(s) => s.trim()
+            .None => fail .InvalidFormula
+        }
+        if expr_str.is_empty() {
+            fail .InvalidFormula
+        }
+        let _ = compile_expr(expr_str) catch {
+            ExprErr.Invalid | ExprErr.StepBudget => fail .InvalidFormula
+        }
+        out.push(BaseCustomSummary { name, expr: expr_str })
+    }
+    out
+}
+
+priv fn parse_views_yaml(v: YamlValue, custom_summaries: Vec<BaseCustomSummary>) -> Vec<BaseView> fails { BaseError } {
+    let items = match v {
+        .List(l) => l
+        .Null => return []
+        _ => fail .InvalidSyntax
+    }
+    let views: Vec<BaseView> = []
+    for item in items {
+        let ventries = match item {
+            .Map(m) => m
+            _ => fail .InvalidSyntax
+        }
+        views.push(parse_single_view(ventries, custom_summaries)?)
+    }
+    views
+}
+
+priv fn parse_single_view(entries: Vec<YamlEntry>, custom_summaries: Vec<BaseCustomSummary>) -> BaseView fails { BaseError } {
+    let type_name = match yaml_map_get(entries, "type") {
+        .Some(tv) => match yaml_value_to_text(tv) {
+            .Some(s) => s.trim()
+            .None => fail .InvalidSyntax
+        }
+        .None => "table"
+    }
+    let tlo = brulion_vault.fold_case(type_name)
+    let view_type: BaseViewType = if tlo == "" || tlo == "table" {
+        .Table
+    } else if tlo == "cards" || tlo == "card" || tlo == "gallery" {
+        .Cards
+    } else if tlo == "list" {
+        .List
+    } else if tlo == "kanban" || tlo == "board" {
+        .Kanban
+    } else if tlo == "map" {
+        .Map
+    } else {
+        .Table
+    }
+    let notice = if tlo == ""
+        || tlo == "table"
+        || tlo == "cards"
+        || tlo == "card"
+        || tlo == "gallery"
+        || tlo == "list"
+        || tlo == "kanban"
+        || tlo == "board"
+        || tlo == "map"
+    {
+        ""
+    } else {
+        "Unsupported view type '${type_name}'; rendered as table"
+    }
+
+    let raw_name = match yaml_map_get(entries, "name") {
+        .Some(nv) => match yaml_value_to_text(nv) {
+            .Some(s) => s.trim()
+            .None => fail .InvalidSyntax
+        }
+        .None => ""
+    }
+    let name = if !raw_name.is_empty() {
+        raw_name
+    } else if type_name.is_empty() {
+        "Table"
+    } else {
+        capitalize_first(type_name)
+    }
+
+    let filters: Option<BaseFilter> = match yaml_map_get(entries, "filters") {
+        .Some(fv) => .Some(parse_filter_yaml(fv, 0u64)?)
+        .None => .None
+    }
+
+    let order: Vec<str> = match yaml_map_get(entries, "order") {
+        .Some(.List(os)) => {
+            let cols: Vec<str> = []
+            for o in os {
+                let s = match yaml_value_to_text(o) {
+                    .Some(t) => t.trim()
+                    .None => fail .InvalidSyntax
+                }
+                if !s.is_empty() {
+                    cols.push(move s)
+                }
+            }
+            cols
+        }
+        .Some(.Str(s)) => {
+            let t = s.trim()
+            if t.is_empty() { [] } else { [t] }
+        }
+        .Some(.Null) | .None => []
+        _ => fail .InvalidSyntax
+    }
+
+    let sort: Vec<BaseSort> = match yaml_map_get(entries, "sort") {
+        .Some(.List(ss)) => {
+            let out: Vec<BaseSort> = []
+            for s in ss {
+                out.push(parse_sort_entry(s)?)
+            }
+            out
+        }
+        .Some(.Null) | .None => []
+        .Some(other) => [parse_sort_entry(other)?]
+    }
+
+    let group_by: Option<BaseGroupBy> = match yaml_map_get(entries, "groupBy") {
+        .Some(.Null) | .None => .None
+        .Some(gv) => {
+            let s = parse_sort_entry(gv)?
+            .Some(BaseGroupBy { property: s.property, direction: s.direction })
+        }
+    }
+
+    let has_group_order = false
+    let group_order: Vec<str> = match yaml_map_get(entries, "groupOrder") {
+        .Some(.List(gs)) => {
+            has_group_order = true
+            let out: Vec<str> = []
+            for g in gs {
+                match g {
+                    .Null => out.push("")
+                    _ => match yaml_value_to_text(g) {
+                        .Some(s) => {
+                            let t = s.trim()
+                            if brulion_vault.fold_case(t) == "null" {
+                                out.push("")
+                            } else {
+                                out.push(move t)
+                            }
+                        }
+                        .None => fail .InvalidSyntax
+                    }
+                }
+            }
+            out
+        }
+        .Some(.Null) | .None => []
+        _ => fail .InvalidSyntax
+    }
+
+    let limit: Option<u64> = match yaml_map_get(entries, "limit") {
+        .Some(.Null) | .None => .None
+        .Some(lv) => {
+            let ls = match yaml_value_to_text(lv) {
+                .Some(s) => s.trim()
+                .None => fail .InvalidSyntax
+            }
+            let n = std.num.parse_u64(ls) catch {
+                std.Malformed { .. } | std.Overflow { .. } => fail .InvalidSyntax
+            }
+            if n == 0u64 {
+                fail .InvalidSyntax
+            }
+            .Some(n)
+        }
+    }
+
+    let summaries: Vec<BaseViewSummary> = match yaml_map_get(entries, "summaries") {
+        .Some(.Map(sm)) => {
+            let out: Vec<BaseViewSummary> = []
+            for e in sm {
+                let prop = normalize_property_id(e.key)
+                let raw_sum = match yaml_value_to_text(e.value) {
+                    .Some(s) => s.trim()
+                    .None => fail .InvalidFormula
+                }
+                let kind = resolve_summary_kind(raw_sum, custom_summaries)?
+                out.push(BaseViewSummary {
+                    property: prop
+                    kind
+                    label: summary_display_label(kind, raw_sum)
+                })
+            }
+            out
+        }
+        .Some(.Null) | .None => []
+        _ => fail .InvalidSyntax
+    }
+
+    let image = match yaml_map_get(entries, "image") {
+        .Some(.Null) | .None => ""
+        .Some(iv) => match yaml_value_to_text(iv) {
+            .Some(s) => s.trim()
+            .None => fail .InvalidSyntax
+        }
+    }
+
+    BaseView {
+        view_type
+        type_name
+        name
+        filters
+        order
+        sort
+        group_by
+        group_order
+        has_group_order
+        limit
+        summaries
+        image
+        notice
+    }
+}
+
+priv fn parse_sort_entry(v: YamlValue) -> BaseSort fails { BaseError } {
+    match v {
+        .Map(m) => {
+            let prop = match yaml_map_get(m, "property") {
+                .Some(pv) => match yaml_value_to_text(pv) {
+                    .Some(s) => s.trim()
+                    .None => fail .InvalidSyntax
+                }
+                .None => fail .InvalidSyntax
+            }
+            if prop.is_empty() {
+                fail .InvalidSyntax
+            }
+            let dir: SortDirection = match yaml_map_get(m, "direction") {
+                .Some(.Null) | .None => .Asc
+                .Some(dv) => {
+                    let ds = match yaml_value_to_text(dv) {
+                        .Some(s) => brulion_vault.fold_case(s.trim())
+                        .None => fail .InvalidSyntax
+                    }
+                    if ds == "asc" || ds == "" {
+                        .Asc
+                    } else if ds == "desc" {
+                        .Desc
+                    } else {
+                        fail .InvalidSyntax
+                    }
+                }
+            }
+            BaseSort { property: prop, direction: dir }
+        }
+        .Str(s) => {
+            let prop = s.trim()
+            if prop.is_empty() {
+                fail .InvalidSyntax
+            }
+            BaseSort { property: prop, direction: .Asc }
+        }
+        _ => fail .InvalidSyntax
+    }
+}
+
+priv fn resolve_summary_kind(name: str, custom_summaries: Vec<BaseCustomSummary>) -> SummaryKind fails { BaseError } {
+    let lo = brulion_vault.fold_case(name.trim())
+    if lo == "sum" { return .Sum }
+    if lo == "average" || lo == "avg" { return .Average }
+    if lo == "min" { return .Min }
+    if lo == "max" { return .Max }
+    if lo == "count" { return .Count }
+    if lo == "empty" { return .Empty }
+    if lo == "filled" { return .Filled }
+    if lo == "range" { return .Range }
+    if lo == "median" { return .Median }
+    if lo == "unique" { return .Unique }
+    let has_custom = for cs in custom_summaries {
+        if brulion_vault.fold_case(cs.name) == lo {
+            break true
+        }
+    } else {
+        false
+    }
+    if has_custom {
+        return .Custom
+    }
+    fail .InvalidFormula
+}
+
+priv fn summary_display_label(kind: SummaryKind, raw_name: str) -> str {
+    match kind {
+        .Sum => "Sum"
+        .Average => "Average"
+        .Min => "Min"
+        .Max => "Max"
+        .Count => "Count"
+        .Empty => "Empty"
+        .Filled => "Filled"
+        .Range => "Range"
+        .Median => "Median"
+        .Unique => "Unique"
+        .Custom => raw_name.trim()
+    }
+}
+
+priv fn capitalize_first(s: str) -> str {
+    let b: [u8] = s
+    if b.is_empty() {
+        return ""
+    }
+    let c0 = b[0u64]
+    if c0 >= 97u8 && c0 <= 122u8 {
+        let out = std.bytes.Bytes.with_capacity(b.len())
+        out.push_byte(c0 - 32u8)
+        if b.len() > 1u64 {
+            out.push_bytes(b[1u64..b.len()])
+        }
+        out.to_str() ?? s.clone()
+    } else {
+        s.clone()
+    }
+}
+
+// =============================================================================
+// Compiled Evaluation Engine
+// =============================================================================
+
+struct CompiledFilter {
+    kind: BaseFilterKind
+    prog: Option<ExprProgram>
+    children: Vec<CompiledFilter>
+}
+
+struct CompiledFormula {
+    canonical_name: str
+    prog: ExprProgram
+}
+
+struct CompiledCustomSummary {
+    name_lo: str
+    prog: ExprProgram
+}
+
+struct CandidateRow {
+    page_key: str
+    path: str
+    title: str
+    folder: str
+    formulas: Map<str, EvalValue>
+    sort_keys: Vec<EvalValue>
+    group_key: str
+}
+
+struct GroupBucket {
+    key: str
+    label: str
+    value: EvalValue
+    members: Vec<u64>
+}
+
+priv fn compile_filter_tree(f: BaseFilter, depth: u64) -> CompiledFilter fails { BaseError } {
+    if depth > MAX_BASE_DEPTH {
+        fail .InvalidFilter
+    }
+    match f.kind {
+        .Expr => {
+            let prog = compile_expr(f.expr) catch {
+                ExprErr.Invalid | ExprErr.StepBudget => fail .InvalidFilter
+            }
+            CompiledFilter { kind: .Expr, prog: .Some(prog), children: [] }
+        }
+        .And | .Or | .Not => {
+            let kids: Vec<CompiledFilter> = []
+            for ch in f.children {
+                kids.push(compile_filter_tree(ch, depth + 1u64)?)
+            }
+            CompiledFilter { kind: f.kind, prog: .None, children: move kids }
+        }
+    }
+}
+
+priv fn eval_compiled_filter(
+    cf: CompiledFilter
+    idx: brulion_index.VaultIndex
+    mut ctx: EvalCtx
+    bug_drop_negation: bool
+) -> bool fails { ExprErr } {
+    match cf.kind {
+        .Expr => match cf.prog {
+            .Some(prog) => is_truthy(eval_program(prog, idx, mut ctx)?)
+            .None => false
+        }
+        .And => {
+            let ok = for ch in cf.children {
+                if !eval_compiled_filter(ch, idx, mut ctx, bug_drop_negation)? {
+                    break false
+                }
+            } else {
+                true
+            }
+            ok
+        }
+        .Or => {
+            let ok = for ch in cf.children {
+                if eval_compiled_filter(ch, idx, mut ctx, bug_drop_negation)? {
+                    break true
+                }
+            } else {
+                false
+            }
+            ok
+        }
+        .Not => {
+            let any_true = for ch in cf.children {
+                if eval_compiled_filter(ch, idx, mut ctx, bug_drop_negation)? {
+                    break true
+                }
+            } else {
+                false
+            }
+            if bug_drop_negation {
+                any_true
+            } else {
+                !any_true
+            }
+        }
+    }
+}
+
+priv fn compile_property_expr(raw_id: str) -> ExprProgram fails { BaseError } {
+    let norm = normalize_property_id(raw_id)
+    let lo = brulion_vault.fold_case(norm)
+    let expr_src = if lo.starts_with("note.") {
+        let rest = slice_from_str(norm, 5u64)
+        let esc = escape_dq(rest)
+        if brulion_vault.fold_case(rest) == "title" && !brulion_vault.fold_case(raw_id.trim()).starts_with("note.") {
+            "title"
+        } else {
+            "note[\"${esc}\"]"
+        }
+    } else if lo.starts_with("formula.") {
+        let rest = slice_from_str(norm, 8u64)
+        let esc = escape_dq(rest)
+        "formula[\"${esc}\"]"
+    } else {
+        norm
+    }
+    compile_expr(expr_src) catch {
+        ExprErr.Invalid | ExprErr.StepBudget => fail .InvalidSyntax
+    }
+}
+
+priv fn escape_dq(s: str) -> str {
+    s.replace("\\", "\\\\").replace("\"", "\\\"")
+}
+
+priv fn eval_base_view_impl(
+    idx: brulion_index.VaultIndex
+    spec: BaseSpec
+    view_name: str
+    bug_drop_negation: bool
+) -> BaseResult fails { BaseError } {
+    if spec.views.is_empty() {
+        fail .UnknownView
+    }
+    let want_view = view_name.trim()
+    let view_idx: u64 = if want_view.is_empty() {
+        0u64
+    } else {
+        let want_lo = brulion_vault.fold_case(want_view)
+        let found: Option<u64> = for i in 0..spec.views.len() {
+            if brulion_vault.fold_case(spec.views[i].name) == want_lo {
+                break .Some(i)
+            }
+        } else {
+            .None
+        }
+        match found {
+            .Some(i) => i
+            .None => fail .UnknownView
+        }
+    }
+    let view = spec.views[view_idx]
+
+    let effective_type = if view.view_type is .Kanban && view.group_by is .None {
+        BaseViewType.Table
+    } else {
+        view.view_type
+    }
+    let notice = if view.view_type is .Kanban && view.group_by is .None {
+        "Kanban view requires groupBy; rendered as table"
+    } else {
+        view.notice.clone()
+    }
+
+    // 1. Compile filters, formulas, sort keys, columns, groupBy, cover image, custom summaries
+    let base_filter: Option<CompiledFilter> = match spec.filters {
+        .Some(f) => .Some(compile_filter_tree(f, 0u64)?)
+        .None => .None
+    }
+    let view_filter: Option<CompiledFilter> = match view.filters {
+        .Some(f) => .Some(compile_filter_tree(f, 0u64)?)
+        .None => .None
+    }
+
+    let compiled_formulas: Vec<CompiledFormula> = []
+    for fm in spec.formulas {
+        let prog = compile_expr(fm.expr) catch {
+            ExprErr.Invalid | ExprErr.StepBudget => fail .InvalidFormula
+        }
+        compiled_formulas.push(CompiledFormula {
+            canonical_name: fm.canonical_name.clone()
+            prog
+        })
+    }
+
+    let sort_progs: Vec<ExprProgram> = []
+    let sort_descs: Vec<bool> = []
+    for s in view.sort {
+        sort_progs.push(compile_property_expr(s.property)?)
+        sort_descs.push(s.direction is .Desc)
+    }
+
+    let raw_order: Vec<str> = if view.order.is_empty() {
+        ["file.name"]
+    } else {
+        view.order.clone()
+    }
+    let columns: Vec<BaseColumn> = []
+    let col_progs: Vec<ExprProgram> = []
+    for written in raw_order {
+        let id = normalize_property_id(written)
+        let label = lookup_column_label(id, written, spec.properties)
+        let is_formula = brulion_vault.fold_case(id).starts_with("formula.")
+        columns.push(BaseColumn { id: id.clone(), label, is_formula })
+        col_progs.push(compile_property_expr(written)?)
+    }
+
+    let compiled_customs: Vec<CompiledCustomSummary> = []
+    for cs in spec.summaries {
+        let prog = compile_expr(cs.expr) catch {
+            ExprErr.Invalid | ExprErr.StepBudget => fail .InvalidFormula
+        }
+        compiled_customs.push(CompiledCustomSummary {
+            name_lo: brulion_vault.fold_case(cs.name)
+            prog
+        })
+    }
+
+    let image_prog: Option<ExprProgram> = if view.image.is_empty() {
+        .None
+    } else {
+        .Some(compile_property_expr(view.image)?)
+    }
+
+    // 2. Iterate every indexed page in deterministic sorted key order
+    let all_keys: Vec<str> = []
+    for k in idx.pages.keys_view() {
+        all_keys.push(k.clone())
+    }
+    all_keys.sort()
+
+    let candidates: Vec<CandidateRow> = []
+    let total_steps = 0u64
+
+    for key in all_keys {
+        let page_info: Option<(str, str, str)> = match idx.pages.get_view(key) {
+            .Some(p) => .Some((p.path.clone(), p.title.clone(), brulion_vault.parent_folder(p.path)))
+            .None => .None
+        }
+        let (path, title, folder) = match page_info {
+            .Some(tup) => tup
+            .None => continue
+        }
+
+        let ctx = EvalCtx {
+            page_key: key.clone()
+            has_page: true
+            formulas: Map.new<str, EvalValue>()
+            values: []
+            has_values: false
+            steps: total_steps
+        }
+
+        // Compute formulas in topological dependency order
+        for cf in compiled_formulas {
+            let fv = eval_program(cf.prog, idx, mut ctx) catch {
+                ExprErr.Invalid | ExprErr.StepBudget => fail .InvalidFormula
+            }
+            ctx.formulas.insert(cf.canonical_name.clone(), move fv)
+        }
+
+        // Apply base-level filters then view-level filters (ANDed per docs/SYNTAX.md §10)
+        if base_filter is .Some(bf) {
+            let pass_base = eval_compiled_filter(bf, idx, mut ctx, bug_drop_negation) catch {
+                ExprErr.Invalid | ExprErr.StepBudget => fail .InvalidFilter
+            }
+            if !pass_base {
+                total_steps = ctx.steps
+                continue
+            }
+        }
+        if view_filter is .Some(vf) {
+            let pass_view = eval_compiled_filter(vf, idx, mut ctx, bug_drop_negation) catch {
+                ExprErr.Invalid | ExprErr.StepBudget => fail .InvalidFilter
+            }
+            if !pass_view {
+                total_steps = ctx.steps
+                continue
+            }
+        }
+
+        let sks: Vec<EvalValue> = []
+        for sp in sort_progs {
+            let sv = eval_program(sp, idx, mut ctx) catch {
+                ExprErr.Invalid | ExprErr.StepBudget => fail .InvalidFormula
+            }
+            sks.push(move sv)
+        }
+        total_steps = ctx.steps
+
+        candidates.push(CandidateRow {
+            page_key: key.clone()
+            path
+            title
+            folder
+            formulas: ctx.formulas
+            sort_keys: move sks
+            group_key: ""
+        })
+    }
+
+    // 3. Deterministic total-order sort (sort keys with Null last, tie-broken by path)
+    let order_indices: Vec<u64> = []
+    for i in 0..candidates.len() {
+        order_indices.push(i)
+    }
+    order_indices.sort_by { (ai: u64, bi: u64) -> Ordering =>
+        let ca = candidates[ai]
+        let cb = candidates[bi]
+        let key_ord: Ordering = for k in 0..sort_descs.len() {
+            let c = sort_cmp_values(ca.sort_keys[k], cb.sort_keys[k], sort_descs[k])
+            if !(c is .Equal) {
+                break c
+            }
+        } else {
+            Ordering.Equal
+        }
+        if !(key_ord is .Equal) {
+            key_ord
+        } else {
+            ca.path.cmp(cb.path)
+        }
+    }
+
+    let total_matched = order_indices.len()
+    let limited = false
+    if view.limit is .Some(lim) && order_indices.len() > lim {
+        let kept: Vec<u64> = []
+        for i in 0..lim {
+            kept.push(order_indices[i])
+        }
+        order_indices = move kept
+        limited = true
+    }
+
+    // 4. Optional grouping (`groupBy` + `groupOrder`)
+    let groups: Vec<BaseGroup> = []
+    if view.group_by is .Some(gb) {
+        let gprog = compile_property_expr(gb.property)?
+        let buckets: Vec<GroupBucket> = []
+        let key_to_bucket = Map.new<str, u64>()
+        for ci in order_indices {
+            let cand = candidates[ci]
+            let gctx = EvalCtx {
+                page_key: cand.page_key.clone()
+                has_page: true
+                formulas: cand.formulas.clone()
+                values: []
+                has_values: false
+                steps: total_steps
+            }
+            let gv = eval_program(gprog, idx, mut gctx) catch {
+                ExprErr.Invalid | ExprErr.StepBudget => fail .InvalidFormula
+            }
+            total_steps = gctx.steps
+            let g_label = format_eval_value(gv).trim()
+            let g_key = if g_label.is_empty() { "" } else { brulion_vault.fold_case(g_label) }
+            if (try key_to_bucket.get(g_key)) is .Ok(bi) {
+                buckets[bi].members.push(ci)
+            } else {
+                let bi = buckets.len()
+                key_to_bucket.insert(g_key.clone(), bi)
+                let norm_val = if g_label.is_empty() { EvalValue.Null } else { gv }
+                buckets.push(GroupBucket {
+                    key: g_key
+                    label: g_label
+                    value: norm_val
+                    members: [ci]
+                })
+            }
+        }
+
+        // Sort buckets by group value (ascending or descending, empty/Null last)
+        let b_desc = gb.direction is .Desc
+        let b_order: Vec<u64> = []
+        for i in 0..buckets.len() {
+            b_order.push(i)
+        }
+        b_order.sort_by { (a: u64, b: u64) -> Ordering =>
+            let c = sort_cmp_values(buckets[a].value, buckets[b].value, b_desc)
+            if !(c is .Equal) { c } else { buckets[a].key.cmp(buckets[b].key) }
+        }
+
+        let final_buckets: Vec<GroupBucket> = []
+        if view.has_group_order {
+            for want_label in view.group_order {
+                let want_key = if want_label.is_empty() { "" } else { brulion_vault.fold_case(want_label) }
+                let found_b: Option<u64> = for bi in b_order {
+                    if buckets[bi].key == want_key {
+                        break .Some(bi)
+                    }
+                } else {
+                    .None
+                }
+                match found_b {
+                    .Some(bi) => final_buckets.push(buckets[bi].clone())
+                    .None => final_buckets.push(GroupBucket {
+                        key: want_key
+                        label: want_label.clone()
+                        value: if want_label.is_empty() { EvalValue.Null } else { EvalValue.Str(want_label.clone()) }
+                        members: []
+                    })
+                }
+            }
+        } else {
+            for bi in b_order {
+                final_buckets.push(buckets[bi].clone())
+            }
+        }
+
+        let new_order: Vec<u64> = []
+        for bkt in final_buckets {
+            let row_indices: Vec<u64> = []
+            for ci in bkt.members {
+                let row_idx = new_order.len()
+                candidates[ci].group_key = bkt.key.clone()
+                new_order.push(ci)
+                row_indices.push(row_idx)
+            }
+            groups.push(BaseGroup {
+                key: bkt.key.clone()
+                label: bkt.label.clone()
+                row_indices
+                summaries: []
+            })
+        }
+        order_indices = move new_order
+    }
+
+    // 5. Materialize rows & raw EvalValues per column (for accurate summaries)
+    let rows: Vec<BaseRow> = []
+    let row_eval_cells: Vec<Vec<EvalValue>> = []
+    for ci in order_indices {
+        let cand = candidates[ci]
+        let rctx = EvalCtx {
+            page_key: cand.page_key.clone()
+            has_page: true
+            formulas: cand.formulas.clone()
+            values: []
+            has_values: false
+            steps: total_steps
+        }
+        let cells: Vec<BaseCell> = []
+        let eval_row: Vec<EvalValue> = []
+        for col_i in 0..columns.len() {
+            let ev = eval_program(col_progs[col_i], idx, mut rctx) catch {
+                ExprErr.Invalid | ExprErr.StepBudget => fail .InvalidFormula
+            }
+            cells.push(eval_value_to_cell(columns[col_i].id, ev))
+            eval_row.push(move ev)
+        }
+        let cover = match image_prog {
+            .Some(ip) => {
+                let iv = eval_program(ip, idx, mut rctx) catch {
+                    ExprErr.Invalid | ExprErr.StepBudget => fail .InvalidFormula
+                }
+                format_eval_value(iv)
+            }
+            .None => ""
+        }
+        total_steps = rctx.steps
+        rows.push(BaseRow {
+            path: cand.path.clone()
+            title: cand.title.clone()
+            folder: cand.folder.clone()
+            cells
+            cover
+            group_key: cand.group_key.clone()
+        })
+        row_eval_cells.push(move eval_row)
+    }
+
+    // 6. Compute summaries (whole view + per-group)
+    let all_row_idxs: Vec<u64> = []
+    for i in 0..rows.len() {
+        all_row_idxs.push(i)
+    }
+
+    let summaries: Vec<BaseSummaryCell> = []
+    for vs in view.summaries {
+        let col_match: Option<u64> = for ci in 0..columns.len() {
+            if brulion_vault.fold_case(columns[ci].id) == brulion_vault.fold_case(vs.property) {
+                break .Some(ci)
+            }
+        } else {
+            .None
+        }
+        // Build column value vector across all rows (even if column wasn't listed in `order`)
+        let col_vals: Vec<EvalValue> = match col_match {
+            .Some(col_i) => {
+                let acc: Vec<EvalValue> = []
+                for ri in 0..rows.len() {
+                    acc.push(row_eval_cells[ri][col_i].clone())
+                }
+                acc
+            }
+            .None => {
+                let sp = compile_property_expr(vs.property)?
+                let acc: Vec<EvalValue> = []
+                for ci in order_indices {
+                    let cand = candidates[ci]
+                    let sctx = EvalCtx {
+                        page_key: cand.page_key.clone()
+                        has_page: true
+                        formulas: cand.formulas.clone()
+                        values: []
+                        has_values: false
+                        steps: total_steps
+                    }
+                    let sv = eval_program(sp, idx, mut sctx) catch {
+                        ExprErr.Invalid | ExprErr.StepBudget => fail .InvalidFormula
+                    }
+                    total_steps = sctx.steps
+                    acc.push(move sv)
+                }
+                acc
+            }
+        }
+
+        let summary_cell = compute_summary_cell(
+            vs.property
+            vs.kind
+            vs.label
+            col_vals
+            all_row_idxs
+            compiled_customs
+        )?
+        summaries.push(move summary_cell)
+
+        // Compute the same summary per group
+        for gi in 0..groups.len() {
+            let gcell = compute_summary_cell(
+                vs.property
+                vs.kind
+                vs.label
+                col_vals
+                groups[gi].row_indices
+                compiled_customs
+            )?
+            groups[gi].summaries.push(move gcell)
+        }
+    }
+
+    BaseResult {
+        view_name: view.name.clone()
+        view_type: effective_type
+        notice
+        total_matched
+        limited
+        columns
+        rows
+        groups
+        summaries
+    }
+}
+
+priv fn lookup_column_label(norm_id: str, written: str, props: Vec<BasePropertyDef>) -> str {
+    let want_lo = brulion_vault.fold_case(norm_id)
+    let want_canon = canonical_formula_key(norm_id)
+    for pr in props {
+        let pid_lo = brulion_vault.fold_case(pr.id)
+        if pid_lo == want_lo || (want_lo.starts_with("formula.") && canonical_formula_key(pr.id) == want_canon) {
+            return pr.display_name.clone()
+        }
+    }
+    if want_lo.starts_with("note.") {
+        slice_from_str(norm_id, 5u64)
+    } else if want_lo.starts_with("formula.") {
+        slice_from_str(norm_id, 8u64)
+    } else {
+        written.trim()
+    }
+}
+
+priv fn eval_value_to_cell(column_id: str, v: EvalValue) -> BaseCell {
+    match v {
+        .Null => BaseCell {
+            column_id: column_id.clone()
+            kind: .Empty
+            display: ""
+            num_value: .None
+            bool_value: .None
+        }
+        .Bool(b) => BaseCell {
+            column_id: column_id.clone()
+            kind: .Bool
+            display: if b { "true" } else { "false" }
+            num_value: .None
+            bool_value: .Some(b)
+        }
+        .Num(n) => BaseCell {
+            column_id: column_id.clone()
+            kind: .Number
+            display: format_number_clean(n)
+            num_value: .Some(n)
+            bool_value: .None
+        }
+        .Str(s) => {
+            if s.is_empty() {
+                BaseCell {
+                    column_id: column_id.clone()
+                    kind: .Empty
+                    display: ""
+                    num_value: .None
+                    bool_value: .None
+                }
+            } else {
+                BaseCell {
+                    column_id: column_id.clone()
+                    kind: .Text
+                    display: s.clone()
+                    num_value: .None
+                    bool_value: .None
+                }
+            }
+        }
+        .List(items) => {
+            if items.is_empty() {
+                BaseCell {
+                    column_id: column_id.clone()
+                    kind: .Empty
+                    display: ""
+                    num_value: .None
+                    bool_value: .None
+                }
+            } else {
+                BaseCell {
+                    column_id: column_id.clone()
+                    kind: .List
+                    display: format_eval_value(.List(items.clone()))
+                    num_value: .None
+                    bool_value: .None
+                }
+            }
+        }
+    }
+}
+
+priv fn compute_summary_cell(
+    column_id: str
+    kind: SummaryKind
+    label: str
+    all_col_vals: Vec<EvalValue>
+    row_indices: Vec<u64>
+    compiled_customs: Vec<CompiledCustomSummary>
+) -> BaseSummaryCell fails { BaseError } {
+    let subset: Vec<EvalValue> = []
+    let nums: Vec<f64> = []
+    let empty_count = 0u64
+    let filled_count = 0u64
+
+    for ri in row_indices {
+        let v = all_col_vals[ri]
+        subset.push(v.clone())
+        if eval_is_empty(v) {
+            empty_count = empty_count + 1u64
+        } else {
+            filled_count = filled_count + 1u64
+        }
+        if v is .Num(n) && n == n {
+            nums.push(n)
+        }
+    }
+
+    match kind {
+        .Count => {
+            let cnt = row_indices.len().to_f64()
+            BaseSummaryCell {
+                column_id: column_id.clone()
+                kind
+                label: label.clone()
+                display: format_number_clean(cnt)
+                num_value: .Some(cnt)
+            }
+        }
+        .Empty => {
+            let cnt = empty_count.to_f64()
+            BaseSummaryCell {
+                column_id: column_id.clone()
+                kind
+                label: label.clone()
+                display: format_number_clean(cnt)
+                num_value: .Some(cnt)
+            }
+        }
+        .Filled => {
+            let cnt = filled_count.to_f64()
+            BaseSummaryCell {
+                column_id: column_id.clone()
+                kind
+                label: label.clone()
+                display: format_number_clean(cnt)
+                num_value: .Some(cnt)
+            }
+        }
+        .Sum => {
+            let acc = 0.0
+            for n in nums {
+                acc = acc + n
+            }
+            BaseSummaryCell {
+                column_id: column_id.clone()
+                kind
+                label: label.clone()
+                display: format_number_clean(acc)
+                num_value: .Some(acc)
+            }
+        }
+        .Average => {
+            if nums.is_empty() {
+                BaseSummaryCell {
+                    column_id: column_id.clone()
+                    kind
+                    label: label.clone()
+                    display: ""
+                    num_value: .None
+                }
+            } else {
+                let acc = 0.0
+                for n in nums {
+                    acc = acc + n
+                }
+                let avg = acc / nums.len().to_f64()
+                BaseSummaryCell {
+                    column_id: column_id.clone()
+                    kind
+                    label: label.clone()
+                    display: format_number_clean(avg)
+                    num_value: .Some(avg)
+                }
+            }
+        }
+        .Min => {
+            if nums.is_empty() {
+                BaseSummaryCell {
+                    column_id: column_id.clone()
+                    kind
+                    label: label.clone()
+                    display: ""
+                    num_value: .None
+                }
+            } else {
+                let best = nums[0u64]
+                for i in 1..nums.len() {
+                    if nums[i] < best {
+                        best = nums[i]
+                    }
+                }
+                BaseSummaryCell {
+                    column_id: column_id.clone()
+                    kind
+                    label: label.clone()
+                    display: format_number_clean(best)
+                    num_value: .Some(best)
+                }
+            }
+        }
+        .Max => {
+            if nums.is_empty() {
+                BaseSummaryCell {
+                    column_id: column_id.clone()
+                    kind
+                    label: label.clone()
+                    display: ""
+                    num_value: .None
+                }
+            } else {
+                let best = nums[0u64]
+                for i in 1..nums.len() {
+                    if nums[i] > best {
+                        best = nums[i]
+                    }
+                }
+                BaseSummaryCell {
+                    column_id: column_id.clone()
+                    kind
+                    label: label.clone()
+                    display: format_number_clean(best)
+                    num_value: .Some(best)
+                }
+            }
+        }
+        .Range => {
+            if nums.is_empty() {
+                BaseSummaryCell {
+                    column_id: column_id.clone()
+                    kind
+                    label: label.clone()
+                    display: ""
+                    num_value: .None
+                }
+            } else {
+                let lo = nums[0u64]
+                let hi = nums[0u64]
+                for i in 1..nums.len() {
+                    if nums[i] < lo { lo = nums[i] }
+                    if nums[i] > hi { hi = nums[i] }
+                }
+                let diff = hi - lo
+                BaseSummaryCell {
+                    column_id: column_id.clone()
+                    kind
+                    label: label.clone()
+                    display: format_number_clean(diff)
+                    num_value: .Some(diff)
+                }
+            }
+        }
+        .Median => {
+            if nums.is_empty() {
+                BaseSummaryCell {
+                    column_id: column_id.clone()
+                    kind
+                    label: label.clone()
+                    display: ""
+                    num_value: .None
+                }
+            } else {
+                nums.sort_by { (a: f64, b: f64) -> Ordering =>
+                    if a < b { .Less } else if a > b { .Greater } else { .Equal }
+                }
+                let mid = nums.len() / 2u64
+                let med = if (nums.len() % 2u64) == 1u64 {
+                    nums[mid]
+                } else {
+                    (nums[mid - 1u64] + nums[mid]) * 0.5
+                }
+                BaseSummaryCell {
+                    column_id: column_id.clone()
+                    kind
+                    label: label.clone()
+                    display: format_number_clean(med)
+                    num_value: .Some(med)
+                }
+            }
+        }
+        .Unique => {
+            let seen = Set.new<str>()
+            for v in subset {
+                if !eval_is_empty(v) {
+                    let k = brulion_vault.fold_case(format_eval_value(v))
+                    let _ = seen.insert(move k)
+                }
+            }
+            let cnt = seen.len().to_f64()
+            BaseSummaryCell {
+                column_id: column_id.clone()
+                kind
+                label: label.clone()
+                display: format_number_clean(cnt)
+                num_value: .Some(cnt)
+            }
+        }
+        .Custom => {
+            let want = brulion_vault.fold_case(label)
+            let prog_opt: Option<ExprProgram> = for cs in compiled_customs {
+                if cs.name_lo == want {
+                    break .Some(cs.prog.clone())
+                }
+            } else {
+                .None
+            }
+            let prog = match prog_opt {
+                .Some(p) => p
+                .None => fail .InvalidFormula
+            }
+            let empty_idx = brulion_index.VaultIndex.new()
+            let sctx = EvalCtx {
+                page_key: ""
+                has_page: false
+                formulas: Map.new<str, EvalValue>()
+                values: move subset
+                has_values: true
+                steps: 0u64
+            }
+            let out_val = eval_program(prog, empty_idx, mut sctx) catch {
+                ExprErr.Invalid | ExprErr.StepBudget => fail .InvalidFormula
+            }
+            let num_val: Option<f64> = match out_val {
+                .Num(n) => .Some(n)
+                _ => .None
+            }
+            BaseSummaryCell {
+                column_id: column_id.clone()
+                kind
+                label: label.clone()
+                display: format_eval_value(out_val)
+                num_value: num_val
+            }
+        }
+    }
+}

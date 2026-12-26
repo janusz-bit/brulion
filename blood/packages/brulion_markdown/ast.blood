@@ -1,0 +1,1794 @@
+namespace brulion_markdown
+
+/// Extracts the full §1–§11 structural and inline AST from a Brulion Markdown note.
+///
+/// Total and panic-free on arbitrary UTF-8 input (`caps: []`, zero ambient authority).
+pub fn parse_ast(source: str) -> MarkdownAst {
+    let note = parse_note(source)
+    MarkdownAst {
+        tables: note.tables
+        callouts: note.callouts
+        headings: note.headings
+        code_fences: note.code_fences
+        block_ids: note.block_ids
+        footnote_refs: note.footnote_refs
+        footnote_defs: note.footnote_defs
+        math_spans: note.math_spans
+        highlights: note.highlights
+        comments: note.comments
+        inline_calcs: note.inline_calcs
+    }
+}
+
+/// Computes a deterministic, diacritic-folded URL-safe heading slug (docs/SYNTAX.md §4, §13).
+///
+/// Examples: `"Plan ogrodu"` -> `"plan-ogrodu"`, `"Zażółć gęślą 2!"` -> `"zazolc-gesla-2"`.
+pub fn heading_slug(text: str) -> str {
+    let folded = brulion_vault.fold_search(text)
+    let out = std.bytes.Bytes.with_capacity(folded.len())
+    let prev_dash = false
+    for cp in folded.chars() {
+        let is_ascii_keep = (cp >= 97u32 && cp <= 122u32) || (cp >= 48u32 && cp <= 57u32)
+        if is_ascii_keep {
+            out.push_byte(cp.to_u8())
+            prev_dash = false
+        } else if cp >= 128u32 && std.text.is_alphanumeric(cp) {
+            brulion_vault.push_codepoint(mut out, cp)
+            prev_dash = false
+        } else if !out.is_empty() && !prev_dash {
+            out.push_byte(45u8)
+            prev_dash = true
+        }
+    }
+    let len = out.len()
+    if len > 0u64 && out.view_of()[len - 1u64] == 45u8 {
+        out.truncate(len - 1u64)
+    }
+    out.to_str() ?? ""
+}
+
+/// Splits a GFM table row into trimmed cells, handling optional outer pipes and escaped `\|`
+/// per markdown-it / docs/SYNTAX.md §4 ("Tables").
+pub fn split_table_row(line: str) -> Vec<str> {
+    let trimmed = line.trim()
+    if trimmed.is_empty() {
+        return []
+    }
+    let b: [u8] = trimmed
+    let n = b.len()
+    let raw_cells: Vec<str> = []
+    let cur = std.bytes.Bytes.with_capacity(n)
+    let escaped = false
+
+    for i in 0..n {
+        let ch = b[i]
+        if ch == 124u8 {
+            if !escaped {
+                raw_cells.push(cur.to_str() ?? "")
+                cur.clear()
+            } else {
+                let clen = cur.len()
+                if clen > 0u64 {
+                    cur.truncate(clen - 1u64)
+                }
+                cur.push_byte(124u8)
+            }
+            escaped = false
+        } else {
+            cur.push_byte(ch)
+            escaped = ch == 92u8
+        }
+    }
+    raw_cells.push(cur.to_str() ?? "")
+
+    let start_idx = if raw_cells.len() > 1u64 && raw_cells[0u64].is_empty() { 1u64 } else { 0u64 }
+    let end_idx = if raw_cells.len() > start_idx + 1u64 && raw_cells[raw_cells.len() - 1u64].is_empty() {
+        raw_cells.len() - 1u64
+    } else {
+        raw_cells.len()
+    }
+
+    let out: Vec<str> = []
+    for j in start_idx..end_idx {
+        out.push(raw_cells[j].trim())
+    }
+    out
+}
+
+/// Parses a GFM table delimiter row (`|---|:---|:---:|---:|`) into column alignments.
+/// Returns `.None` if the line is not a valid GFM table delimiter row.
+pub fn parse_table_delimiter(line: str) -> Option<Vec<TableAlign>> {
+    let t = line.trim()
+    let b: [u8] = t
+    let n = b.len()
+    if n < 2u64 {
+        return .None
+    }
+    let has_pipe = false
+    for i in 0..n {
+        let c = b[i]
+        if c == 124u8 {
+            has_pipe = true
+        } else if c != 45u8 && c != 58u8 && c != 32u8 && c != 9u8 {
+            return .None
+        }
+    }
+    if !has_pipe {
+        return .None
+    }
+
+    let parts = t.split("|")
+    let p_len = parts.len()
+    let start_idx = if p_len > 1u64 && parts[0u64].trim().is_empty() { 1u64 } else { 0u64 }
+    let end_idx = if p_len > start_idx + 1u64 && parts[p_len - 1u64].trim().is_empty() {
+        p_len - 1u64
+    } else {
+        p_len
+    }
+    if start_idx >= end_idx {
+        return .None
+    }
+
+    let aligns: Vec<TableAlign> = []
+    for idx in start_idx..end_idx {
+        let cell = parts[idx].trim()
+        let cb: [u8] = cell
+        let clen = cb.len()
+        if clen == 0u64 {
+            return .None
+        }
+        let left = cb[0u64] == 58u8
+        let right = clen >= 2u64 && cb[clen - 1u64] == 58u8
+        let d_start = if left { 1u64 } else { 0u64 }
+        let d_end = if right { clen - 1u64 } else { clen }
+        if d_start >= d_end {
+            return .None
+        }
+        for k in d_start..d_end {
+            if cb[k] != 45u8 {
+                return .None
+            }
+        }
+        let align = if left && right {
+            TableAlign.Center
+        } else if left {
+            TableAlign.Left
+        } else if right {
+            TableAlign.Right
+        } else {
+            TableAlign.None
+        }
+        aligns.push(align)
+    }
+    if aligns.is_empty() {
+        .None
+    } else {
+        .Some(move aligns)
+    }
+}
+
+// =============================================================================
+// Internal AST data structures and scanners (package-private)
+// =============================================================================
+
+@derive(Copy, Eq)
+priv struct FenceSpec {
+    ch: u8
+    len: u64
+}
+
+@derive(Copy, Eq)
+priv struct ByteSpan {
+    from: u64
+    to: u64
+}
+
+@derive(Copy, Eq)
+priv struct MarkOpenTag {
+    from: u64
+    to: u64
+    color_idx: u8
+}
+
+priv struct RawFootnoteDef {
+    id: str
+    body: str
+    line_idx: u64
+}
+
+priv struct FootnoteCollector {
+    next_index: u64
+    inline_seq: u64
+    id_to_index: Map<str, u64>
+    ref_lines_by_id: Map<str, Vec<u64>>
+    refs: Vec<FootnoteRef>
+    inline_defs: Vec<FootnoteDef>
+}
+
+priv fn new_footnote_collector() -> FootnoteCollector {
+    FootnoteCollector {
+        next_index: 1u64
+        inline_seq: 0u64
+        id_to_index: Map.new()
+        ref_lines_by_id: Map.new()
+        refs: []
+        inline_defs: []
+    }
+}
+
+priv fn strip_trailing_cr(s: str) -> str {
+    let b: [u8] = s
+    let n = b.len()
+    if n > 0u64 && b[n - 1u64] == 13u8 {
+        slice_bytes_ast(s, 0u64, n - 1u64)
+    } else {
+        s.clone()
+    }
+}
+
+priv fn slice_bytes_ast(s: str, start: u64, end: u64) -> str {
+    let b: [u8] = s
+    if start >= end || end > b.len() {
+        return ""
+    }
+    let out = std.bytes.Bytes.with_capacity(end - start)
+    out.push_bytes(b[start..end])
+    out.to_str() ?? ""
+}
+
+priv fn slice_from_ast(s: str, start: u64) -> str {
+    let b: [u8] = s
+    if start >= b.len() {
+        return ""
+    }
+    let out = std.bytes.Bytes.with_capacity(b.len() - start)
+    out.push_bytes(b[start..b.len()])
+    out.to_str() ?? ""
+}
+
+priv fn is_space_or_tab(c: u8) -> bool {
+    c == 32u8 || c == 9u8
+}
+
+priv fn is_ascii_punct(c: u8) -> bool {
+    (c >= 33u8 && c <= 47u8)
+        || (c >= 58u8 && c <= 64u8)
+        || (c >= 91u8 && c <= 96u8)
+        || (c >= 123u8 && c <= 126u8)
+}
+
+priv fn is_ascii_alpha(c: u8) -> bool {
+    (c >= 65u8 && c <= 90u8) || (c >= 97u8 && c <= 122u8)
+}
+
+priv fn is_ascii_digit(c: u8) -> bool {
+    c >= 48u8 && c <= 57u8
+}
+
+priv fn is_ascii_alnum(c: u8) -> bool {
+    is_ascii_alpha(c) || is_ascii_digit(c)
+}
+
+priv fn is_block_id_byte(c: u8) -> bool {
+    is_ascii_alnum(c) || c == 45u8
+}
+
+priv fn is_valid_block_id(id: str) -> bool {
+    let b: [u8] = id
+    if b.is_empty() {
+        return false
+    }
+    for i in 0..b.len() {
+        if !is_block_id_byte(b[i]) {
+            return false
+        }
+    }
+    true
+}
+
+priv fn skip_leading_ws(b: [u8], from: u64) -> u64 {
+    let i = from
+    while i < b.len() && is_space_or_tab(b[i]) {
+        i = i + 1u64
+    }
+    i
+}
+
+priv fn skip_up_to_3_blanks(b: [u8]) -> u64 {
+    let i = 0u64
+    while i < b.len() && i < 3u64 && is_space_or_tab(b[i]) {
+        i = i + 1u64
+    }
+    i
+}
+
+priv fn run_len_byte(b: [u8], from: u64, ch: u8) -> u64 {
+    let i = from
+    while i < b.len() && b[i] == ch {
+        i = i + 1u64
+    }
+    i - from
+}
+
+priv fn apply_byte_masks(s: str, spans: Vec<ByteSpan>) -> str {
+    if spans.is_empty() {
+        return s.clone()
+    }
+    let b: [u8] = s
+    let n = b.len()
+    let out = std.bytes.Bytes.with_capacity(n)
+    let cursor = 0u64
+    for sp in spans {
+        let from = if sp.from > n { n } else { sp.from }
+        let to = if sp.to > n { n } else { sp.to }
+        if from > cursor {
+            out.push_bytes(b[cursor..from])
+        }
+        if to > from {
+            let start = if from < cursor { cursor } else { from }
+            for _ in start..to {
+                out.push_byte(32u8)
+            }
+            if to > cursor {
+                cursor = to
+            }
+        }
+    }
+    if cursor < n {
+        out.push_bytes(b[cursor..n])
+    }
+    out.to_str() ?? s.clone()
+}
+
+priv fn is_char_ws_at(s: str, at: u64) -> bool {
+    if at >= s.len() || !s.is_char_boundary(at) {
+        return true
+    }
+    let dec = std.text.decode_char(s, at)
+    std.text.is_whitespace(dec.c)
+}
+
+priv fn is_char_alnum_at(s: str, at: u64) -> bool {
+    if at >= s.len() || !s.is_char_boundary(at) {
+        return false
+    }
+    let dec = std.text.decode_char(s, at)
+    std.text.is_alphanumeric(dec.c)
+}
+
+priv fn prev_char_start(s: str, before: u64) -> Option<u64> {
+    if before == 0u64 || before > s.len() {
+        return .None
+    }
+    let b: [u8] = s
+    let j = before - 1u64
+    while j > 0u64 && (b[j] & 0xC0u8) == 0x80u8 {
+        j = j - 1u64
+    }
+    if s.is_char_boundary(j) {
+        .Some(j)
+    } else {
+        .None
+    }
+}
+
+priv fn is_char_ws_before(s: str, before: u64) -> bool {
+    match prev_char_start(s, before) {
+        .Some(j) => std.text.is_whitespace(std.text.decode_char(s, j).c)
+        .None => true
+    }
+}
+
+priv fn is_char_alnum_before(s: str, before: u64) -> bool {
+    match prev_char_start(s, before) {
+        .Some(j) => std.text.is_alphanumeric(std.text.decode_char(s, j).c)
+        .None => false
+    }
+}
+
+// =============================================================================
+// Fenced code blocks (` ``` ` and `~~~`)
+// =============================================================================
+
+priv fn parse_fence_open(line: str) -> Option<(FenceSpec, str)> {
+    let b: [u8] = line
+    let start = skip_leading_ws(b, 0u64)
+    if start >= b.len() {
+        return .None
+    }
+    let ch = b[start]
+    if ch != 96u8 && ch != 126u8 {
+        return .None
+    }
+    let len = run_len_byte(b, start, ch)
+    if len < 3u64 {
+        return .None
+    }
+    let info_raw = slice_from_ast(line, start + len)
+    if ch == 96u8 && info_raw.contains("`") {
+        return .None
+    }
+    .Some((FenceSpec { ch, len }, info_raw.trim()))
+}
+
+priv fn is_fence_close(line: str, spec: FenceSpec) -> bool {
+    let b: [u8] = line
+    let start = skip_leading_ws(b, 0u64)
+    if start >= b.len() || b[start] != spec.ch {
+        return false
+    }
+    let len = run_len_byte(b, start, spec.ch)
+    if len < spec.len {
+        return false
+    }
+    let rest_start = start + len
+    for k in rest_start..b.len() {
+        if !is_space_or_tab(b[k]) {
+            return false
+        }
+    }
+    true
+}
+
+priv fn extract_fence_language(info: str) -> str {
+    let trimmed = info.trim()
+    if trimmed.is_empty() {
+        return ""
+    }
+    let b: [u8] = trimmed
+    let end = for i in 0..b.len() {
+        if is_space_or_tab(b[i]) {
+            break i
+        }
+    } else {
+        b.len()
+    }
+    let tok = slice_bytes_ast(trimmed, 0u64, end)
+    let tb: [u8] = tok
+    let unwrapped = if tb.len() >= 2u64 && tb[0u64] == 123u8 && tb[tb.len() - 1u64] == 125u8 {
+        slice_bytes_ast(tok, 1u64, tb.len() - 1u64)
+    } else if tb.len() >= 2u64 && tb[0u64] == 46u8 {
+        slice_from_ast(tok, 1u64)
+    } else {
+        tok
+    }
+    brulion_vault.fold_case(unwrapped)
+}
+
+// =============================================================================
+// Document-level comments (`%%...%%`, single-line and multi-line)
+// =============================================================================
+
+priv fn find_matching_backtick_run(b: [u8], from: u64, want_len: u64) -> Option<u64> {
+    let i = from
+    let n = b.len()
+    while i < n {
+        if b[i] == 96u8 {
+            let rlen = run_len_byte(b, i, 96u8)
+            if rlen == want_len {
+                return .Some(i)
+            }
+            i = i + rlen
+        } else {
+            i = i + 1u64
+        }
+    }
+    .None
+}
+
+priv fn find_double_percent_from(b: [u8], from: u64) -> Option<u64> {
+    let n = b.len()
+    if from + 1u64 >= n {
+        return .None
+    }
+    for i in from..(n - 1u64) {
+        if b[i] == 37u8 && b[i + 1u64] == 37u8 {
+            break .Some(i)
+        }
+    } else {
+        .None
+    }
+}
+
+priv fn extract_comment_body(
+    clean_lines: Vec<str>
+    start_line: u64
+    start_col: u64
+    end_line: u64
+    end_col: u64
+) -> str {
+    if start_line == end_line {
+        return slice_bytes_ast(clean_lines[start_line], start_col + 2u64, end_col)
+    }
+    let buf = std.bytes.Bytes.new()
+    buf.push_str(slice_from_ast(clean_lines[start_line], start_col + 2u64))
+    for ln in (start_line + 1u64)..end_line {
+        buf.push_byte(10u8)
+        buf.push_str(clean_lines[ln])
+    }
+    buf.push_byte(10u8)
+    buf.push_str(slice_bytes_ast(clean_lines[end_line], 0u64, end_col))
+    buf.to_str() ?? ""
+}
+
+/// Scans closed `%%...%%` comments across the document (skipping frontmatter, code fences,
+/// and inline code spans) and returns both the extracted `CommentSpan`s and a map of
+/// comment-masked line strings for affected line indices only.
+priv fn scan_doc_comments(
+    clean_lines: Vec<str>
+    body_start: u64
+) -> (Vec<CommentSpan>, Map<u64, str>) {
+    let comments: Vec<CommentSpan> = []
+    let n = clean_lines.len()
+    let fence: Option<FenceSpec> = .None
+    let open_start_line = 0u64
+    let open_start_col = 0u64
+    let in_comment = false
+
+    for ln in body_start..n {
+        let line = clean_lines[ln]
+        if !in_comment {
+            if fence is .Some(spec) {
+                if is_fence_close(line, spec) {
+                    fence = .None
+                }
+                continue
+            }
+            match parse_fence_open(line) {
+                .Some((spec, _)) => {
+                    fence = .Some(spec)
+                    continue
+                }
+                .None => ()
+            }
+            if !line.contains("%%") {
+                continue
+            }
+        }
+
+        let b: [u8] = line
+        let len = b.len()
+        let i = 0u64
+        while i < len {
+            if in_comment {
+                match find_double_percent_from(b, i) {
+                    .Some(close_col) => {
+                        let text = extract_comment_body(
+                            clean_lines
+                            open_start_line
+                            open_start_col
+                            ln
+                            close_col
+                        )
+                        comments.push(CommentSpan {
+                            text
+                            start_line: open_start_line
+                            end_line: ln
+                            start: open_start_col
+                            end: close_col + 2u64
+                        })
+                        in_comment = false
+                        i = close_col + 2u64
+                    }
+                    .None => {
+                        break
+                    }
+                }
+                continue
+            }
+
+            let c = b[i]
+            if c == 92u8 {
+                if i + 1u64 < len && b[i + 1u64] < 128u8 {
+                    i = i + 2u64
+                } else {
+                    i = i + 1u64
+                }
+                continue
+            }
+            if c == 96u8 {
+                let rlen = run_len_byte(b, i, 96u8)
+                match find_matching_backtick_run(b, i + rlen, rlen) {
+                    .Some(close) => {
+                        i = close + rlen
+                    }
+                    .None => {
+                        i = i + rlen
+                    }
+                }
+                continue
+            }
+            if c == 37u8 && i + 1u64 < len && b[i + 1u64] == 37u8 {
+                in_comment = true
+                open_start_line = ln
+                open_start_col = i
+                i = i + 2u64
+                continue
+            }
+            i = i + 1u64
+        }
+    }
+
+    let masked_lines: Map<u64, str> = Map.new()
+    if comments.is_empty() {
+        return (move comments, move masked_lines)
+    }
+
+    let masks_by_line: Map<u64, Vec<ByteSpan>> = Map.new()
+    for cm in comments {
+        if cm.start_line == cm.end_line {
+            push_mask_for_line(mut masks_by_line, cm.start_line, ByteSpan { from: cm.start, to: cm.end })
+        } else {
+            let s_len = clean_lines[cm.start_line].len()
+            push_mask_for_line(mut masks_by_line, cm.start_line, ByteSpan { from: cm.start, to: s_len })
+            for mid in (cm.start_line + 1u64)..cm.end_line {
+                let m_len = clean_lines[mid].len()
+                push_mask_for_line(mut masks_by_line, mid, ByteSpan { from: 0u64, to: m_len })
+            }
+            push_mask_for_line(mut masks_by_line, cm.end_line, ByteSpan { from: 0u64, to: cm.end })
+        }
+    }
+
+    for (k, spans) in masks_by_line.into_entries() {
+        masked_lines.insert(k, apply_byte_masks(clean_lines[k], spans))
+    }
+
+    (move comments, move masked_lines)
+}
+
+priv fn push_mask_for_line(mut m: Map<u64, Vec<ByteSpan>>, line_idx: u64, span: ByteSpan) {
+    let existing = m.remove(line_idx)
+    let list: Vec<ByteSpan> = match move existing {
+        .Some(v) => v
+        .None => []
+    }
+    list.push(span)
+    m.insert(line_idx, move list)
+}
+
+priv fn masked_line_for(clean_lines: Vec<str>, masked_lines: Map<u64, str>, line_idx: u64) -> str {
+    match masked_lines.get_view(line_idx) {
+        .Some(v) => v.to_owned()
+        .None => clean_lines[line_idx].clone()
+    }
+}
+
+// =============================================================================
+// Inline code spans & inline calculations (`` `= expr` ``)
+// =============================================================================
+
+priv fn scan_inline_code_and_calcs(
+    line_idx: u64
+    orig_line: str
+    masked_line: str
+    mut inline_calcs: Vec<InlineCalcSpan>
+) -> str {
+    if !masked_line.contains("`") {
+        return masked_line.clone()
+    }
+    let b: [u8] = masked_line
+    let n = b.len()
+    let code_spans: Vec<ByteSpan> = []
+    let i = 0u64
+
+    while i < n {
+        let c = b[i]
+        if c == 92u8 {
+            if i + 1u64 < n && b[i + 1u64] < 128u8 {
+                i = i + 2u64
+            } else {
+                i = i + 1u64
+            }
+            continue
+        }
+        if c == 96u8 {
+            let rlen = run_len_byte(b, i, 96u8)
+            match find_matching_backtick_run(b, i + rlen, rlen) {
+                .Some(close) => {
+                    let inner = slice_bytes_ast(orig_line, i + rlen, close).trim()
+                    if inner.starts_with("=") {
+                        let expr = slice_from_ast(inner, 1u64).trim()
+                        if !expr.is_empty() {
+                            inline_calcs.push(InlineCalcSpan {
+                                expr
+                                line_idx
+                                start: i
+                                end: close + rlen
+                            })
+                        }
+                    }
+                    code_spans.push(ByteSpan { from: i, to: close + rlen })
+                    i = close + rlen
+                }
+                .None => {
+                    i = i + rlen
+                }
+            }
+            continue
+        }
+        i = i + 1u64
+    }
+
+    apply_byte_masks(masked_line, code_spans)
+}
+
+// =============================================================================
+// Math spans (`$...$` inline and `$$...$$` display, docs/SYNTAX.md §11)
+// =============================================================================
+
+priv fn find_display_math_close(b: [u8], from: u64) -> Option<u64> {
+    let n = b.len()
+    let j = from
+    while j + 1u64 < n {
+        if b[j] == 92u8 && is_ascii_punct(b[j + 1u64]) {
+            j = j + 2u64
+            continue
+        }
+        if b[j] == 36u8 && b[j + 1u64] == 36u8 {
+            return .Some(j)
+        }
+        j = j + 1u64
+    }
+    .None
+}
+
+/// Scans same-line `$$...$$` and inline `$...$` spans on `no_code` (comments and inline code
+/// already masked to spaces), returning `no_code` with math spans also masked out.
+priv fn scan_line_math(
+    line_idx: u64
+    orig_line: str
+    no_code: str
+    mut math_spans: Vec<MathSpan>
+) -> str {
+    if !no_code.contains("$") {
+        return no_code.clone()
+    }
+    let b: [u8] = no_code
+    let n = b.len()
+    let masks: Vec<ByteSpan> = []
+    let no_display_close = false
+    let i = 0u64
+
+    while i < n {
+        let c = b[i]
+        if c == 92u8 {
+            if i + 1u64 < n && is_ascii_punct(b[i + 1u64]) {
+                i = i + 2u64
+            } else {
+                i = i + 1u64
+            }
+            continue
+        }
+        if c != 36u8 {
+            i = i + 1u64
+            continue
+        }
+
+        // Display math `$$...$$` on a single line
+        if i + 1u64 < n && b[i + 1u64] == 36u8 {
+            let open = i + 2u64
+            if no_display_close {
+                i = open
+                continue
+            }
+            match find_display_math_close(b, open) {
+                .Some(end_pos) => {
+                    let latex = slice_bytes_ast(orig_line, open, end_pos)
+                    if !latex.trim().is_empty() {
+                        math_spans.push(MathSpan {
+                            latex
+                            is_display: true
+                            line_idx
+                            end_line: line_idx
+                            start: i
+                            end: end_pos + 2u64
+                        })
+                        masks.push(ByteSpan { from: i, to: end_pos + 2u64 })
+                    }
+                    i = end_pos + 2u64
+                }
+                .None => {
+                    no_display_close = true
+                    i = open
+                }
+            }
+            continue
+        }
+
+        // Inline math `$...$` (pandoc tex_math_dollars tightened for prices/variables)
+        let open = i + 1u64
+        if open >= n || is_char_ws_at(no_code, open) || is_char_alnum_before(no_code, i) {
+            i = open
+            continue
+        }
+
+        let j = open
+        let matched_end: Option<u64> = .None
+        while j < n {
+            let d = b[j]
+            if d == 92u8 {
+                if j + 1u64 < n && is_ascii_punct(b[j + 1u64]) {
+                    j = j + 2u64
+                } else {
+                    j = j + 1u64
+                }
+                continue
+            }
+            if d == 36u8 {
+                if is_char_ws_before(no_code, j) {
+                    // `$` preceded by whitespace never closes; it may open a later formula.
+                    break
+                }
+                if !is_char_alnum_at(no_code, j + 1u64) {
+                    matched_end = .Some(j)
+                    break
+                }
+            }
+            j = j + 1u64
+        }
+
+        match matched_end {
+            .Some(end_pos) => {
+                let latex = slice_bytes_ast(orig_line, open, end_pos)
+                math_spans.push(MathSpan {
+                    latex
+                    is_display: false
+                    line_idx
+                    end_line: line_idx
+                    start: i
+                    end: end_pos + 1u64
+                })
+                masks.push(ByteSpan { from: i, to: end_pos + 1u64 })
+                i = end_pos + 1u64
+            }
+            .None => {
+                i = j
+            }
+        }
+    }
+
+    apply_byte_masks(no_code, masks)
+}
+
+/// Checks if line `start_line` is a standalone `$$` delimiter that has a matching closing
+/// standalone `$$` line before a blank line or EOF (docs/SYNTAX.md §11).
+priv fn find_multiline_display_math_end(
+    clean_lines: Vec<str>
+    masked_lines: Map<u64, str>
+    start_line: u64
+) -> Option<u64> {
+    let first = masked_line_for(clean_lines, masked_lines, start_line).trim()
+    if first != r"$$" {
+        return .None
+    }
+    let n = clean_lines.len()
+    for j in (start_line + 1u64)..n {
+        let t = masked_line_for(clean_lines, masked_lines, j).trim()
+        if t.is_empty() {
+            break .None
+        }
+        if t == r"$$" {
+            break .Some(j)
+        }
+    } else {
+        .None
+    }
+}
+
+// =============================================================================
+// Highlights (`==text==`, `=={color}text==`, and Highlightr `<mark ...>text</mark>`)
+// =============================================================================
+
+priv fn palette_name_for_idx(idx: u8) -> Option<str> {
+    match idx {
+        1u8 => .Some("red")
+        2u8 => .Some("orange")
+        3u8 => .Some("yellow")
+        4u8 => .Some("green")
+        5u8 => .Some("cyan")
+        6u8 => .Some("blue")
+        7u8 => .Some("purple")
+        8u8 => .Some("pink")
+        9u8 => .Some("grey")
+        _ => .None
+    }
+}
+
+priv fn palette_idx_from_name(raw_name: str) -> u8 {
+    let lo = brulion_vault.fold_case(raw_name.trim())
+    if lo == "red" || lo == "darkred" || lo == "crimson" || lo == "tomato" || lo == "salmon" {
+        1u8
+    } else if lo == "orange" || lo == "darkorange" || lo == "coral" {
+        2u8
+    } else if lo == "yellow" || lo == "gold" || lo == "khaki" || lo == "lightyellow" {
+        3u8
+    } else if lo == "green" || lo == "lime" || lo == "lightgreen" || lo == "darkgreen" {
+        4u8
+    } else if lo == "cyan" || lo == "aqua" || lo == "teal" || lo == "turquoise" {
+        5u8
+    } else if lo == "blue" || lo == "navy" || lo == "lightblue" || lo == "skyblue" {
+        6u8
+    } else if lo == "purple" || lo == "violet" || lo == "indigo" || lo == "lavender" {
+        7u8
+    } else if lo == "pink" || lo == "hotpink" || lo == "magenta" || lo == "fuchsia" {
+        8u8
+    } else if lo == "grey" || lo == "gray" || lo == "silver" || lo == "lightgray" || lo == "lightgrey" {
+        9u8
+    } else {
+        0u8
+    }
+}
+
+priv fn palette_idx_from_hex(hex: str) -> u8 {
+    let lo = brulion_vault.fold_case(hex.trim())
+    if lo == "#ff5582a6" || lo == "#ff5582" {
+        1u8
+    } else if lo == "#ffb86ca6" || lo == "#ffb86c" {
+        2u8
+    } else if lo == "#fff3a3a6" || lo == "#fff3a3" {
+        3u8
+    } else if lo == "#bbfabba6" || lo == "#bbfabb" {
+        4u8
+    } else if lo == "#abf7f7a6" || lo == "#abf7f7" {
+        5u8
+    } else if lo == "#adccffa6" || lo == "#adccff" {
+        6u8
+    } else if lo == "#d2b3ffa6" || lo == "#d2b3ff" {
+        7u8
+    } else if lo == "#ffb8eba6" || lo == "#ffb8eb" {
+        8u8
+    } else if lo == "#cacfd9a6" || lo == "#cacfd9" {
+        9u8
+    } else {
+        0u8
+    }
+}
+
+priv fn palette_idx_from_mark_attrs(attrs: str) -> u8 {
+    let lo = brulion_vault.fold_case(attrs)
+    // Check `hltr-<name>` class tokens
+    let hltr_res = try lo.find("hltr-")
+    if hltr_res is .Ok(pos) {
+        let rest = slice_from_ast(lo, pos + 5u64)
+        let rb: [u8] = rest
+        let end = for k in 0..rb.len() {
+            if !is_ascii_alpha(rb[k]) {
+                break k
+            }
+        } else {
+            rb.len()
+        }
+        let idx = palette_idx_from_name(slice_bytes_ast(rest, 0u64, end))
+        if idx > 0u8 {
+            return idx
+        }
+    }
+    // Check `background` hex or named color inside `style="..."`
+    let bg_res = try lo.find("background")
+    if bg_res is .Ok(bpos) {
+        let after_bg = slice_from_ast(lo, bpos + 10u64)
+        let colon_res = try after_bg.find(":")
+        if colon_res is .Ok(cpos) {
+            let val_all = slice_from_ast(after_bg, cpos + 1u64)
+            let semi_res = try val_all.find(";")
+            let val_part = match semi_res {
+                .Ok(sp) => slice_bytes_ast(val_all, 0u64, sp)
+                .Err(_) => val_all
+            }
+            let quote_res = try val_part.find("\"")
+            let clean_val = match quote_res {
+                .Ok(qp) => slice_bytes_ast(val_part, 0u64, qp).trim()
+                .Err(_) => val_part.trim()
+            }
+            let hash_res = try clean_val.find("#")
+            if hash_res is .Ok(hp) {
+                let hrest = slice_from_ast(clean_val, hp)
+                let hb: [u8] = hrest
+                let hend = for k in 1..hb.len() {
+                    if !is_ascii_alnum(hb[k]) {
+                        break k
+                    }
+                } else {
+                    hb.len()
+                }
+                let hidx = palette_idx_from_hex(slice_bytes_ast(hrest, 0u64, hend))
+                if hidx > 0u8 {
+                    return hidx
+                }
+            }
+            let nidx = palette_idx_from_name(clean_val)
+            if nidx > 0u8 {
+                return nidx
+            }
+        }
+    }
+    0u8
+}
+
+priv fn match_mark_tag_at(s: str, at: u64) -> Option<(bool, u64, u8)> {
+    let b: [u8] = s
+    let n = b.len()
+    if at >= n || b[at] != 60u8 {
+        return .None
+    }
+    let limit = if at + 512u64 < n { at + 512u64 } else { n }
+    let closing = at + 1u64 < limit && b[at + 1u64] == 47u8
+    let name_start = if closing { at + 2u64 } else { at + 1u64 }
+    if name_start + 4u64 > limit {
+        return .None
+    }
+    let name = brulion_vault.fold_case(slice_bytes_ast(s, name_start, name_start + 4u64))
+    if name != "mark" {
+        return .None
+    }
+    let after_name = name_start + 4u64
+    if closing {
+        let j = skip_leading_ws(b, after_name)
+        if j < limit && b[j] == 62u8 {
+            return .Some((true, j + 1u64, 0u8))
+        }
+        return .None
+    }
+    if after_name >= limit {
+        return .None
+    }
+    let next_b = b[after_name]
+    if next_b != 62u8 && !is_space_or_tab(next_b) {
+        return .None
+    }
+    let gt: Option<u64> = for j in after_name..limit {
+        if b[j] == 62u8 {
+            break .Some(j)
+        }
+    } else {
+        .None
+    }
+    match gt {
+        .Some(gt_pos) => {
+            if gt_pos > after_name && b[gt_pos - 1u64] == 47u8 {
+                return .None
+            }
+            let attrs = slice_bytes_ast(s, after_name, gt_pos)
+            let cidx = palette_idx_from_mark_attrs(attrs)
+            .Some((false, gt_pos + 1u64, cidx))
+        }
+        .None => .None
+    }
+}
+
+priv fn split_highlight_color_prefix(inner: str) -> (Option<str>, str) {
+    let b: [u8] = inner
+    let n = b.len()
+    if n < 3u64 || b[0u64] != 123u8 {
+        return (.None, inner.clone())
+    }
+    let close: Option<u64> = for i in 1..n {
+        let c = b[i]
+        if c == 125u8 {
+            break .Some(i)
+        }
+        if !is_ascii_alnum(c) && c != 45u8 && c != 95u8 && c != 35u8 {
+            break .None
+        }
+    } else {
+        .None
+    }
+    match close {
+        .Some(pos) if pos > 1u64 && pos <= 33u64 => {
+            let color_raw = slice_bytes_ast(inner, 1u64, pos)
+            let body = slice_from_ast(inner, pos + 1u64)
+            (.Some(brulion_vault.fold_case(color_raw)), body)
+        }
+        _ => (.None, inner.clone())
+    }
+}
+
+priv fn pos_in_byte_spans(spans: Vec<ByteSpan>, pos: u64) -> bool {
+    for sp in spans {
+        if pos >= sp.from && pos < sp.to {
+            return true
+        }
+    }
+    false
+}
+
+priv fn scan_line_highlights(
+    line_idx: u64
+    orig_line: str
+    no_code_math: str
+    mut highlights: Vec<HighlightSpan>
+) {
+    if !no_code_math.contains("==") && !no_code_math.contains("<") {
+        return
+    }
+    let found_here: Vec<HighlightSpan> = []
+    let tag_spans: Vec<ByteSpan> = []
+
+    // 1. Highlightr `<mark ...>text</mark>` pairs
+    if no_code_math.contains("<") {
+        let open_stack: Vec<MarkOpenTag> = []
+        let b: [u8] = no_code_math
+        let n = b.len()
+        let i = 0u64
+        while i < n {
+            if b[i] == 60u8 {
+                match match_mark_tag_at(no_code_math, i) {
+                    .Some((is_close, end_pos, cidx)) => {
+                        if !is_close {
+                            open_stack.push(MarkOpenTag { from: i, to: end_pos, color_idx: cidx })
+                        } else if !open_stack.is_empty() {
+                            let last_idx = open_stack.len() - 1u64
+                            let opener = open_stack[last_idx]
+                            open_stack.truncate(last_idx)
+                            let text = slice_bytes_ast(orig_line, opener.to, i)
+                            found_here.push(HighlightSpan {
+                                text
+                                color: palette_name_for_idx(opener.color_idx)
+                                line_idx
+                                start: opener.from
+                                end: end_pos
+                            })
+                            tag_spans.push(ByteSpan { from: opener.from, to: opener.to })
+                            tag_spans.push(ByteSpan { from: i, to: end_pos })
+                        }
+                        i = end_pos
+                        continue
+                    }
+                    .None => ()
+                }
+            }
+            i = i + 1u64
+        }
+    }
+
+    // 2. Markdown `==text==` and `=={color}text==`
+    if no_code_math.contains("==") {
+        let b: [u8] = no_code_math
+        let n = b.len()
+        let openers: Vec<u64> = []
+        let i = 0u64
+        while i < n {
+            if b[i] == 92u8 {
+                if i + 1u64 < n && b[i + 1u64] < 128u8 {
+                    i = i + 2u64
+                } else {
+                    i = i + 1u64
+                }
+                continue
+            }
+            if b[i] == 61u8 {
+                let rlen = run_len_byte(b, i, 61u8)
+                if rlen == 2u64 && !pos_in_byte_spans(tag_spans, i) {
+                    let can_close = !openers.is_empty() && !is_char_ws_before(no_code_math, i)
+                    let can_open = i + 2u64 < n && !is_char_ws_at(no_code_math, i + 2u64)
+                    if can_close {
+                        let last_idx = openers.len() - 1u64
+                        let o = openers[last_idx]
+                        openers.truncate(last_idx)
+                        let raw_inner = slice_bytes_ast(orig_line, o + 2u64, i)
+                        if !raw_inner.is_empty() {
+                            let (color, text) = split_highlight_color_prefix(raw_inner)
+                            found_here.push(HighlightSpan {
+                                text
+                                color
+                                line_idx
+                                start: o
+                                end: i + 2u64
+                            })
+                        }
+                    } else if can_open {
+                        openers.push(i)
+                    }
+                }
+                i = i + rlen
+                continue
+            }
+            i = i + 1u64
+        }
+    }
+
+    if found_here.len() > 1u64 {
+        found_here.sort_by { a, b =>
+            if a.start < b.start {
+                Ordering.Less
+            } else if a.start > b.start {
+                Ordering.Greater
+            } else {
+                Ordering.Equal
+            }
+        }
+    }
+    highlights.append_move(move found_here)
+}
+
+// =============================================================================
+// Block IDs (`^block-id`, trailing and standalone, docs/SYNTAX.md §2, §4)
+// =============================================================================
+
+priv fn parse_standalone_block_id(trimmed: str) -> Option<str> {
+    if !trimmed.starts_with("^") {
+        return .None
+    }
+    let id = slice_from_ast(trimmed, 1u64)
+    if is_valid_block_id(id) {
+        .Some(move id)
+    } else {
+        .None
+    }
+}
+
+priv fn extract_trailing_block_id(no_code_math: str) -> Option<str> {
+    if !no_code_math.contains("^") {
+        return .None
+    }
+    let b: [u8] = no_code_math
+    let end = b.len()
+    while end > 0u64 && is_space_or_tab(b[end - 1u64]) {
+        end = end - 1u64
+    }
+    let j = end
+    while j > 0u64 && is_block_id_byte(b[j - 1u64]) {
+        j = j - 1u64
+    }
+    if j == end || j == 0u64 || b[j - 1u64] != 94u8 {
+        return .None
+    }
+    let caret = j - 1u64
+    if caret == 0u64 || !is_space_or_tab(b[caret - 1u64]) {
+        return .None
+    }
+    .Some(slice_bytes_ast(no_code_math, j, end))
+}
+
+priv fn strip_trailing_block_id_text(text: str) -> str {
+    let b: [u8] = text
+    let end = b.len()
+    while end > 0u64 && is_space_or_tab(b[end - 1u64]) {
+        end = end - 1u64
+    }
+    let j = end
+    while j > 0u64 && is_block_id_byte(b[j - 1u64]) {
+        j = j - 1u64
+    }
+    if j == end || j == 0u64 || b[j - 1u64] != 94u8 {
+        return text.clone()
+    }
+    let caret = j - 1u64
+    if caret == 0u64 || !is_space_or_tab(b[caret - 1u64]) {
+        return text.clone()
+    }
+    slice_bytes_ast(text, 0u64, caret).trim()
+}
+
+// =============================================================================
+// Footnotes (`[^id]`, `[^id]: body` multi-line, inline `^[text]`, docs/SYNTAX.md §11)
+// =============================================================================
+
+priv fn is_valid_footnote_id(id: str) -> bool {
+    let b: [u8] = id
+    let n = b.len()
+    if n == 0u64 || n > 64u64 {
+        return false
+    }
+    for i in 0..n {
+        let c = b[i]
+        if c == 32u8
+            || c == 9u8
+            || c == 10u8
+            || c == 13u8
+            || c == 91u8
+            || c == 93u8
+            || c == 94u8
+            || c == 58u8
+        {
+            return false
+        }
+    }
+    true
+}
+
+priv fn match_footnote_def_line(line: str) -> Option<(str, str)> {
+    let b: [u8] = line
+    let n = b.len()
+    let start = skip_up_to_3_blanks(b)
+    if start + 4u64 >= n || b[start] != 91u8 || b[start + 1u64] != 94u8 {
+        return .None
+    }
+    let close: Option<u64> = for j in (start + 2u64)..(n - 1u64) {
+        if b[j] == 93u8 && b[j + 1u64] == 58u8 {
+            break .Some(j)
+        }
+    } else {
+        .None
+    }
+    match close {
+        .Some(pos) => {
+            let id = slice_bytes_ast(line, start + 2u64, pos)
+            if !is_valid_footnote_id(id) {
+                return .None
+            }
+            let body_start = skip_leading_ws(b, pos + 2u64)
+            let body = slice_from_ast(line, body_start)
+            .Some((move id, move body))
+        }
+        .None => .None
+    }
+}
+
+priv fn is_footnote_continuation(line: str) -> bool {
+    line.starts_with("    ") || line.starts_with("\t")
+}
+
+priv fn strip_footnote_continuation_indent(line: str) -> str {
+    if line.starts_with("    ") {
+        slice_from_ast(line, 4u64)
+    } else if line.starts_with("\t") {
+        slice_from_ast(line, 1u64)
+    } else {
+        line.clone()
+    }
+}
+
+/// Pass 1 for footnotes: collects explicit `[^id]: ...` definitions (skipping frontmatter,
+/// fenced code blocks, display `$$` blocks, and comment-masked lines) and returns
+/// `(explicit_defs, def_lines_set)`.
+priv fn collect_explicit_footnote_defs(
+    clean_lines: Vec<str>
+    masked_lines: Map<u64, str>
+    body_start: u64
+) -> (Vec<RawFootnoteDef>, Set<u64>) {
+    let defs: Vec<RawFootnoteDef> = []
+    let seen_ids: Set<str> = Set.new()
+    let def_lines: Set<u64> = Set.new()
+    let n = clean_lines.len()
+    let fence: Option<FenceSpec> = .None
+    let i = body_start
+
+    while i < n {
+        let masked = masked_line_for(clean_lines, masked_lines, i)
+        if fence is .Some(spec) {
+            if is_fence_close(clean_lines[i], spec) {
+                fence = .None
+            }
+            i = i + 1u64
+            continue
+        }
+        match parse_fence_open(masked) {
+            .Some((spec, _)) => {
+                fence = .Some(spec)
+                i = i + 1u64
+                continue
+            }
+            .None => ()
+        }
+        match find_multiline_display_math_end(clean_lines, masked_lines, i) {
+            .Some(end_m) => {
+                i = end_m + 1u64
+                continue
+            }
+            .None => ()
+        }
+
+        match match_footnote_def_line(masked) {
+            .Some((id, _)) => {
+                // Read original body text from `clean_lines[i]`
+                let first_body = match match_footnote_def_line(clean_lines[i]) {
+                    .Some((_, fb)) => fb
+                    .None => ""
+                }
+                let parts: Vec<str> = []
+                if !first_body.is_empty() {
+                    parts.push(move first_body)
+                }
+                let _ = def_lines.insert(i)
+                let def_start = i
+                i = i + 1u64
+                while i < n {
+                    let next_line = clean_lines[i]
+                    if is_footnote_continuation(next_line) {
+                        parts.push(strip_footnote_continuation_indent(next_line))
+                        let _ = def_lines.insert(i)
+                        i = i + 1u64
+                    } else if next_line.trim().is_empty()
+                        && i + 1u64 < n
+                        && is_footnote_continuation(clean_lines[i + 1u64])
+                    {
+                        parts.push("")
+                        let _ = def_lines.insert(i)
+                        i = i + 1u64
+                    } else {
+                        break
+                    }
+                }
+                if !seen_ids.contains(id) {
+                    let _ = seen_ids.insert(id.clone())
+                    let joined = std.text.join(parts, "\n").trim()
+                    defs.push(RawFootnoteDef { id, body: joined, line_idx: def_start })
+                }
+                continue
+            }
+            .None => ()
+        }
+        i = i + 1u64
+    }
+
+    (move defs, move def_lines)
+}
+
+priv fn assign_footnote_index(mut fc: FootnoteCollector, id: str) -> u64 {
+    match fc.id_to_index.get_cloned(id) {
+        .Some(existing) => existing
+        .None => {
+            let assigned = fc.next_index
+            fc.next_index = fc.next_index + 1u64
+            fc.id_to_index.insert(id.clone(), assigned)
+            assigned
+        }
+    }
+}
+
+priv fn push_footnote_ref_line(mut fc: FootnoteCollector, id: str, line_idx: u64) {
+    let existing = fc.ref_lines_by_id.remove(id)
+    let list: Vec<u64> = match move existing {
+        .Some(v) => v
+        .None => []
+    }
+    list.push(line_idx)
+    fc.ref_lines_by_id.insert(id.clone(), move list)
+}
+
+priv fn find_nested_bracket_close(b: [u8], from: u64) -> Option<u64> {
+    let n = b.len()
+    let depth = 1u64
+    let j = from
+    while j < n {
+        if b[j] == 92u8 {
+            if j + 1u64 < n && b[j + 1u64] < 128u8 {
+                j = j + 2u64
+            } else {
+                j = j + 1u64
+            }
+            continue
+        }
+        if b[j] == 91u8 {
+            depth = depth + 1u64
+        } else if b[j] == 93u8 {
+            depth = depth - 1u64
+            if depth == 0u64 {
+                return .Some(j)
+            }
+        }
+        j = j + 1u64
+    }
+    .None
+}
+
+priv fn scan_line_footnote_refs(
+    line_idx: u64
+    orig_line: str
+    no_code_math: str
+    mut fc: FootnoteCollector
+) {
+    if !no_code_math.contains("^") {
+        return
+    }
+    let b: [u8] = no_code_math
+    let n = b.len()
+    let pos = 0u64
+
+    while pos + 2u64 < n {
+        if b[pos] == 92u8 {
+            if pos + 1u64 < n && b[pos + 1u64] < 128u8 {
+                pos = pos + 2u64
+            } else {
+                pos = pos + 1u64
+            }
+            continue
+        }
+
+        // Standard footnote reference `[^id]` (not followed by `:`)
+        if b[pos] == 91u8 && b[pos + 1u64] == 94u8 {
+            let close: Option<u64> = for k in (pos + 2u64)..n {
+                if b[k] == 93u8 {
+                    break .Some(k)
+                }
+            } else {
+                .None
+            }
+            if close is .Some(close_pos) {
+                let is_def = close_pos + 1u64 < n && b[close_pos + 1u64] == 58u8
+                let id = slice_bytes_ast(orig_line, pos + 2u64, close_pos)
+                if !is_def && is_valid_footnote_id(id) {
+                    let idx = assign_footnote_index(mut fc, id)
+                    push_footnote_ref_line(mut fc, id, line_idx)
+                    fc.refs.push(FootnoteRef {
+                        id
+                        index: idx
+                        line_idx
+                        start: pos
+                        end: close_pos + 1u64
+                        inline_text: .None
+                    })
+                    pos = close_pos + 1u64
+                    continue
+                }
+            }
+        }
+
+        // Inline footnote `^[text]` (supports nested `[...]`)
+        if b[pos] == 94u8 && b[pos + 1u64] == 91u8 {
+            match find_nested_bracket_close(b, pos + 2u64) {
+                .Some(close_pos) => {
+                    let inner = slice_bytes_ast(orig_line, pos + 2u64, close_pos).trim()
+                    if !inner.is_empty() {
+                        fc.inline_seq = fc.inline_seq + 1u64
+                        let id = "inline-${fc.inline_seq}"
+                        let idx = fc.next_index
+                        fc.next_index = fc.next_index + 1u64
+                        fc.id_to_index.insert(id.clone(), idx)
+                        fc.inline_defs.push(FootnoteDef {
+                            id: id.clone()
+                            index: idx
+                            body: inner.clone()
+                            line_idx
+                            is_inline: true
+                            ref_lines: [line_idx]
+                        })
+                        fc.refs.push(FootnoteRef {
+                            id
+                            index: idx
+                            line_idx
+                            start: pos
+                            end: close_pos + 1u64
+                            inline_text: .Some(move inner)
+                        })
+                        pos = close_pos + 1u64
+                        continue
+                    }
+                }
+                .None => ()
+            }
+        }
+
+        pos = pos + 1u64
+    }
+}
+
+priv fn finalize_footnotes(
+    move explicit_defs: Vec<RawFootnoteDef>
+    move fc: FootnoteCollector
+) -> (Vec<FootnoteRef>, Vec<FootnoteDef>) {
+    let defs = fc.inline_defs
+    let next_index = fc.next_index
+    let id_to_index = fc.id_to_index
+    let ref_lines_by_id = fc.ref_lines_by_id
+
+    for raw in explicit_defs {
+        let idx = match id_to_index.get_cloned(raw.id) {
+            .Some(existing) => existing
+            .None => {
+                let assigned = next_index
+                next_index = next_index + 1u64
+                id_to_index.insert(raw.id.clone(), assigned)
+                assigned
+            }
+        }
+        let rlines: Vec<u64> = match move ref_lines_by_id.remove(raw.id) {
+            .Some(v) => v
+            .None => []
+        }
+        defs.push(FootnoteDef {
+            id: raw.id.clone()
+            index: idx
+            body: raw.body.clone()
+            line_idx: raw.line_idx
+            is_inline: false
+            ref_lines: move rlines
+        })
+    }
+
+    if defs.len() > 1u64 {
+        defs.sort_by { a, b =>
+            if a.index < b.index {
+                Ordering.Less
+            } else if a.index > b.index {
+                Ordering.Greater
+            } else {
+                Ordering.Equal
+            }
+        }
+    }
+
+    (fc.refs, move defs)
+}
+
+// =============================================================================
+// Headings, Callouts, and GFM Table helpers
+// =============================================================================
+
+priv fn parse_atx_heading(masked_line: str) -> Option<(u8, str)> {
+    let mb: [u8] = masked_line
+    let start = skip_up_to_3_blanks(mb)
+    if start >= mb.len() || mb[start] != 35u8 {
+        return .None
+    }
+    let hashes = run_len_byte(mb, start, 35u8)
+    if hashes < 1u64 || hashes > 6u64 {
+        return .None
+    }
+    let after = start + hashes
+    if after >= mb.len() || !is_space_or_tab(mb[after]) {
+        return .None
+    }
+    let content_start = skip_leading_ws(mb, after)
+    let raw_text = slice_from_ast(masked_line, content_start).trim()
+    let without_id = strip_trailing_block_id_text(raw_text)
+    let cleaned = strip_closing_atx_hashes(without_id)
+    .Some((hashes.to_u8(), cleaned))
+}
+
+priv fn strip_closing_atx_hashes(text: str) -> str {
+    let b: [u8] = text
+    let end = b.len()
+    if end == 0u64 || b[end - 1u64] != 35u8 {
+        return text.clone()
+    }
+    let j = end
+    while j > 0u64 && b[j - 1u64] == 35u8 {
+        j = j - 1u64
+    }
+    if j == 0u64 {
+        return ""
+    }
+    if is_space_or_tab(b[j - 1u64]) {
+        slice_bytes_ast(text, 0u64, j).trim()
+    } else {
+        text.clone()
+    }
+}
+
+priv fn strip_quote_prefix(line: str) -> Option<str> {
+    let b: [u8] = line
+    let start = skip_up_to_3_blanks(b)
+    if start >= b.len() || b[start] != 62u8 {
+        return .None
+    }
+    let after = start + 1u64
+    let content_start = if after < b.len() && is_space_or_tab(b[after]) {
+        after + 1u64
+    } else {
+        after
+    }
+    .Some(slice_from_ast(line, content_start))
+}
+
+priv fn parse_callout_header(after_quote: str) -> Option<(str, CalloutFold, str)> {
+    let b: [u8] = after_quote
+    let n = b.len()
+    if n < 4u64 || b[0u64] != 91u8 || b[1u64] != 33u8 {
+        return .None
+    }
+    let close: Option<u64> = for i in 2..n {
+        let c = b[i]
+        if c == 93u8 {
+            break .Some(i)
+        }
+        if is_space_or_tab(c) || c == 10u8 || c == 13u8 {
+            break .None
+        }
+    } else {
+        .None
+    }
+    match close {
+        .Some(pos) if pos > 2u64 => {
+            let kind = brulion_vault.fold_case(slice_bytes_ast(after_quote, 2u64, pos))
+            let idx = pos + 1u64
+            let fold = if idx < n && b[idx] == 43u8 {
+                idx = idx + 1u64
+                CalloutFold.Expanded
+            } else if idx < n && b[idx] == 45u8 {
+                idx = idx + 1u64
+                CalloutFold.Collapsed
+            } else {
+                CalloutFold.None
+            }
+            let title_start = skip_leading_ws(b, idx)
+            let title = slice_from_ast(after_quote, title_start).trim()
+            .Some((move kind, fold, move title))
+        }
+        _ => .None
+    }
+}
+
+priv fn is_thematic_break(trimmed: str) -> bool {
+    let b: [u8] = trimmed
+    if b.len() < 3u64 {
+        return false
+    }
+    let marker = b[0u64]
+    if marker != 45u8 && marker != 42u8 && marker != 95u8 {
+        return false
+    }
+    let count = 0u64
+    for i in 0..b.len() {
+        let c = b[i]
+        if c == marker {
+            count = count + 1u64
+        } else if !is_space_or_tab(c) {
+            return false
+        }
+    }
+    count >= 3u64
+}
+
+priv fn contains_unescaped_pipe(s: str) -> bool {
+    let b: [u8] = s
+    let escaped = false
+    for i in 0..b.len() {
+        let c = b[i]
+        if c == 124u8 && !escaped {
+            return true
+        }
+        escaped = c == 92u8
+    }
+    false
+}
+
+/// Parses `<!-- TBLFM: formula -->` (case-insensitive `TBLFM:`, docs/SYNTAX.md §9).
+priv fn parse_tblfm_line(trimmed: str) -> Option<str> {
+    if !trimmed.starts_with("<!--") || !trimmed.ends_with("-->") || trimmed.len() < 7u64 {
+        return .None
+    }
+    let inner = slice_bytes_ast(trimmed, 4u64, trimmed.len() - 3u64).trim()
+    let lo = brulion_vault.fold_case(inner)
+    if !lo.starts_with("tblfm:") {
+        return .None
+    }
+    let formula = slice_from_ast(inner, 6u64).trim()
+    if formula.is_empty() {
+        .None
+    } else {
+        .Some(move formula)
+    }
+}
+
+priv fn is_table_row_terminator(masked_line: str) -> bool {
+    let trimmed = masked_line.trim()
+    if trimmed.is_empty() {
+        return true
+    }
+    if parse_fence_open(masked_line) is .Some(_) {
+        return true
+    }
+    if strip_quote_prefix(masked_line) is .Some(_) {
+        return true
+    }
+    if parse_atx_heading(masked_line) is .Some(_) {
+        return true
+    }
+    if is_thematic_break(trimmed) {
+        return true
+    }
+    if parse_tblfm_line(trimmed) is .Some(_) {
+        return true
+    }
+    false
+}
+
+priv fn table_holds_budget(columns: u64, rows: u64, chars: u64) -> bool {
+    let limit = if chars > 65536u64 { chars } else { 65536u64 }
+    let cells = columns.saturating_mul(rows)
+    cells <= limit
+}
+
+priv fn normalize_table_row(move cells: Vec<str>, width: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..width {
+        if i < cells.len() {
+            out.push(cells[i].clone())
+        } else {
+            out.push("")
+        }
+    }
+    out
+}

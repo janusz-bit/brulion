@@ -1,11 +1,15 @@
 namespace brulion_markdown
 
-/// Parses a complete Brulion Markdown note (docs/SYNTAX.md §§2–9) into blocks, frontmatter,
-/// properties, wikilinks, embeds, block refs, tags, tasks, reminders/alarms, habits, and calc blocks.
+/// Parses a complete Brulion Markdown note (docs/SYNTAX.md §§1–11) into blocks, frontmatter,
+/// properties, wikilinks, embeds, block refs, tags, tasks, reminders/alarms, habits, calc blocks,
+/// and full typed AST (tables, callouts, headings, code fences, block IDs, footnotes, math,
+/// highlights, comments, and inline calculations).
 ///
 /// Total and panic-free on arbitrary UTF-8 input.
 pub fn parse_note(source: str) -> ParsedNote {
     let raw_lines = split_lines_exact(source)
+    let clean_lines = [strip_trailing_cr(rl) for rl in raw_lines]
+
     let frontmatter: Vec<Property> = []
     let properties: Vec<Property> = []
     let aliases: Vec<str> = []
@@ -17,15 +21,23 @@ pub fn parse_note(source: str) -> ParsedNote {
     let reminders: Vec<ReminderToken> = []
     let habits: Vec<HabitDef> = []
     let calc_blocks: Vec<str> = []
+    let tables: Vec<TableBlock> = []
+    let callouts: Vec<CalloutBlock> = []
+    let headings: Vec<HeadingItem> = []
+    let code_fences: Vec<CodeFence> = []
+    let block_ids: Vec<BlockIdRef> = []
+    let math_spans: Vec<MathSpan> = []
+    let highlights: Vec<HighlightSpan> = []
+    let inline_calcs: Vec<InlineCalcSpan> = []
     let tasks_ignored = false
 
     let i = 0u64
     let n = raw_lines.len()
 
     // 1. Optional YAML frontmatter (`---` on line 0 ... closing `---`)
-    if n >= 2u64 && raw_lines[0u64].trim() == "---" {
+    if n >= 2u64 && clean_lines[0u64].trim() == "---" {
         let close = for j in 1..n {
-            if raw_lines[j].trim() == "---" {
+            if clean_lines[j].trim() == "---" {
                 break j
             }
         } else {
@@ -33,7 +45,7 @@ pub fn parse_note(source: str) -> ParsedNote {
         }
         if close > 0u64 {
             for j in 1..close {
-                let fl = raw_lines[j].trim()
+                let fl = clean_lines[j].trim()
                 if fl.is_empty() || fl.starts_with("#") {
                     continue
                 }
@@ -50,7 +62,6 @@ pub fn parse_note(source: str) -> ParsedNote {
                     frontmatter.push(move prop)
                 }
             }
-            // Keep raw frontmatter lines as Blank/Paragraph blocks? No, preserve exact source via raw_lines in blocks:
             for j in 0..(close + 1u64) {
                 blocks.push(Block {
                     line_idx: j
@@ -64,46 +75,70 @@ pub fn parse_note(source: str) -> ParsedNote {
         }
     }
 
-    // 2. Parse body lines, tracking fenced code blocks (including ```calc)
-    let in_fence = false
-    let in_calc = false
-    let calc_buf = std.bytes.Bytes.new()
+    let body_start = i
+
+    // 2. Document-level closed `%%...%%` comments and explicit footnote definitions
+    let (comments, masked_lines) = scan_doc_comments(clean_lines, body_start)
+    let (explicit_defs, def_lines) = collect_explicit_footnote_defs(clean_lines, masked_lines, body_start)
+    let fn_collector = new_footnote_collector()
+
+    // 3. Parse body lines, tracking fenced code blocks, display math, callouts, tables, and blocks
+    let open_fence: Option<FenceSpec> = .None
+    let fence_info = ""
+    let fence_lang = ""
+    let fence_start = 0u64
+    let fence_buf = std.bytes.Bytes.new()
     let prev_bullet_text = ""
 
     while i < n {
         let raw = raw_lines[i]
+        let clean = clean_lines[i]
         let indent = count_indent(raw)
-        let trimmed = raw.trim()
 
-        // Code fence toggle
-        if trimmed.starts_with("```") {
-            if !in_fence {
-                in_fence = true
-                let lang = brulion_vault.fold_case(slice_from(trimmed, 3u64).trim())
-                in_calc = lang == "calc"
-                if in_calc {
-                    calc_buf.clear()
+        // Inside an open fenced code block: nothing inside leaks as headings/links/tasks/etc.
+        if open_fence is .Some(spec) {
+            if is_fence_close(clean, spec) {
+                let body = fence_buf.to_str() ?? ""
+                if fence_lang == "calc" {
+                    calc_blocks.push(body.clone())
                 }
+                code_fences.push(CodeFence {
+                    language: fence_lang.clone()
+                    info: fence_info.clone()
+                    body
+                    start_line: fence_start
+                    end_line: i
+                })
+                fence_buf.clear()
+                open_fence = .None
+                fence_info = ""
+                fence_lang = ""
             } else {
-                if in_calc {
-                    calc_blocks.push(calc_buf.to_str() ?? "")
-                    calc_buf.clear()
+                if i > fence_start + 1u64 {
+                    fence_buf.push_byte(10u8)
                 }
-                in_fence = false
-                in_calc = false
+                fence_buf.push_str(clean)
             }
             blocks.push(Block { line_idx: i, indent, kind: .CodeFence, raw: raw.clone(), block_id: "" })
             i = i + 1u64
             continue
         }
 
-        if in_fence {
-            if in_calc {
-                if !calc_buf.is_empty() {
-                    calc_buf.push_byte(10u8)
-                }
-                calc_buf.push_str(raw)
+        let masked = masked_line_for(clean_lines, masked_lines, i)
+        let trimmed = masked.trim()
+
+        // Opening code fence (` ``` ` or `~~~`)
+        if parse_fence_open(masked) is .Some((spec, _)) {
+            let orig_info = match parse_fence_open(clean) {
+                .Some((_, oi)) => oi
+                .None => ""
             }
+            fence_info = orig_info.clone()
+            fence_lang = extract_fence_language(orig_info)
+            fence_start = i
+            fence_buf.clear()
+            open_fence = .Some(spec)
+            prev_bullet_text = ""
             blocks.push(Block { line_idx: i, indent, kind: .CodeFence, raw: raw.clone(), block_id: "" })
             i = i + 1u64
             continue
@@ -116,72 +151,356 @@ pub fn parse_note(source: str) -> ParsedNote {
             continue
         }
 
-        // Check `key:: value` property line
-        let is_prop_line = false
-        match split_double_colon(trimmed) {
-            .Some(prop) => {
-                is_prop_line = true
-                let lk = brulion_vault.fold_case(prop.key)
-                let lv = brulion_vault.fold_case(prop.value)
-                if (lk == "tasks" || lk == "zadania") && (lv == "ignore" || lv == "ignoruj") {
-                    tasks_ignored = true
+        // Multi-line display math block (`$$` line ... closing `$$` line without blank lines)
+        if find_multiline_display_math_end(clean_lines, masked_lines, i) is .Some(end_m) {
+            prev_bullet_text = ""
+            let mbuf = std.bytes.Bytes.new()
+            for k in (i + 1u64)..end_m {
+                if k > i + 1u64 {
+                    mbuf.push_byte(10u8)
                 }
-                if (lk == "habit" || lk == "nawyk") && !prev_bullet_text.is_empty() {
-                    habits.push(HabitDef {
-                        name: prev_bullet_text.clone()
-                        schedule: if prop.value.is_empty() { "every day" } else { prop.value.clone() }
-                        line_idx: i
-                    })
-                }
-                properties.push(move prop)
+                mbuf.push_str(clean_lines[k])
             }
-            .None => ()
+            let latex = (mbuf.to_str() ?? "").trim()
+            if !latex.is_empty() {
+                math_spans.push(MathSpan {
+                    latex
+                    is_display: true
+                    line_idx: i
+                    end_line: end_m
+                    start: 0u64
+                    end: clean_lines[end_m].len()
+                })
+            }
+            for k in i..(end_m + 1u64) {
+                blocks.push(Block {
+                    line_idx: k
+                    indent: count_indent(raw_lines[k])
+                    kind: .Paragraph
+                    raw: raw_lines[k].clone()
+                    block_id: ""
+                })
+            }
+            i = end_m + 1u64
+            continue
         }
 
-        // Extract trailing block id `^abc123`
-        let block_id = extract_block_id(trimmed)
+        // Obsidian callout (`> [!kind][+-]? Optional title` + consecutive `>` lines)
+        let callout_hdr: Option<(str, CalloutFold, str)> = match strip_quote_prefix(masked) {
+            .Some(after_q) => parse_callout_header(after_q)
+            .None => .None
+        }
+        if callout_hdr is .Some((ckind, cfold, _)) {
+            let orig_title = match strip_quote_prefix(clean) {
+                .Some(oq) => match parse_callout_header(oq) {
+                    .Some((_, _, ot)) => ot
+                    .None => ""
+                }
+                .None => ""
+            }
+            prev_bullet_text = ""
+            let hdr_bid = scan_line_ast_and_inlines(
+                i
+                clean
+                masked
+                !def_lines.contains(i)
+                mut links
+                mut block_refs
+                mut tags
+                mut block_ids
+                mut math_spans
+                mut highlights
+                mut inline_calcs
+                mut fn_collector
+            )
+            extract_reminders(i, trimmed, false, mut reminders)
+            blocks.push(Block { line_idx: i, indent, kind: .Quote, raw: raw.clone(), block_id: hdr_bid })
+
+            let body_lines: Vec<str> = []
+            let end_line = i
+            let j = i + 1u64
+            let inner_fence: Option<FenceSpec> = .None
+            while j < n {
+                let bmasked = masked_line_for(clean_lines, masked_lines, j)
+                match strip_quote_prefix(bmasked) {
+                    .Some(after_bq) => {
+                        let borig = strip_quote_prefix(clean_lines[j]) ?? ""
+                        body_lines.push(borig.clone())
+                        let b_bid = if inner_fence is .Some(ispec) {
+                            if is_fence_close(borig, ispec) {
+                                inner_fence = .None
+                            }
+                            ""
+                        } else if parse_fence_open(after_bq) is .Some((ispec, _)) {
+                            inner_fence = .Some(ispec)
+                            ""
+                        } else {
+                            let bid = scan_line_ast_and_inlines(
+                                j
+                                clean_lines[j]
+                                bmasked
+                                !def_lines.contains(j)
+                                mut links
+                                mut block_refs
+                                mut tags
+                                mut block_ids
+                                mut math_spans
+                                mut highlights
+                                mut inline_calcs
+                                mut fn_collector
+                            )
+                            extract_reminders(j, bmasked.trim(), false, mut reminders)
+                            bid
+                        }
+                        blocks.push(Block {
+                            line_idx: j
+                            indent: count_indent(raw_lines[j])
+                            kind: .Quote
+                            raw: raw_lines[j].clone()
+                            block_id: b_bid
+                        })
+                        end_line = j
+                        j = j + 1u64
+                    }
+                    .None => break
+                }
+            }
+            callouts.push(CalloutBlock {
+                kind: ckind
+                fold: cfold
+                title: orig_title
+                body_lines
+                start_line: i
+                end_line
+            })
+            i = j
+            continue
+        }
+
+        // GFM Table (header + delimiter + body rows + optional `<!-- TBLFM: ... -->`)
+        if i + 1u64 < n
+            && !is_table_row_terminator(masked)
+            && contains_unescaped_pipe(masked)
+            && !def_lines.contains(i)
+        {
+            let delim_masked = masked_line_for(clean_lines, masked_lines, i + 1u64)
+            if parse_table_delimiter(delim_masked) is .Some(alignments) {
+                let headers = split_table_row(masked)
+                if !headers.is_empty() && headers.len() == alignments.len() {
+                    prev_bullet_text = ""
+                    let cols = alignments.len()
+                    let h_bid = scan_line_ast_and_inlines(
+                        i
+                        clean
+                        masked
+                        true
+                        mut links
+                        mut block_refs
+                        mut tags
+                        mut block_ids
+                        mut math_spans
+                        mut highlights
+                        mut inline_calcs
+                        mut fn_collector
+                    )
+                    blocks.push(Block { line_idx: i, indent, kind: .Paragraph, raw: raw.clone(), block_id: h_bid })
+                    blocks.push(Block {
+                        line_idx: i + 1u64
+                        indent: count_indent(raw_lines[i + 1u64])
+                        kind: .Paragraph
+                        raw: raw_lines[i + 1u64].clone()
+                        block_id: ""
+                    })
+
+                    let rows: Vec<Vec<str>> = []
+                    let table_chars = clean.trim().len() + clean_lines[i + 1u64].trim().len() + 2u64
+                    let end_line = i + 1u64
+                    let r_idx = i + 2u64
+                    while r_idx < n {
+                        let rmasked = masked_line_for(clean_lines, masked_lines, r_idx)
+                        let r_chars = clean_lines[r_idx].trim().len() + 1u64
+                        if is_table_row_terminator(rmasked)
+                            || !rmasked.contains("|")
+                            || !table_holds_budget(cols, rows.len() + 1u64, table_chars + r_chars)
+                        {
+                            break
+                        }
+                        table_chars = table_chars + r_chars
+                        let cells = normalize_table_row(split_table_row(rmasked), cols)
+                        rows.push(move cells)
+                        let r_bid = scan_line_ast_and_inlines(
+                            r_idx
+                            clean_lines[r_idx]
+                            rmasked
+                            !def_lines.contains(r_idx)
+                            mut links
+                            mut block_refs
+                            mut tags
+                            mut block_ids
+                            mut math_spans
+                            mut highlights
+                            mut inline_calcs
+                            mut fn_collector
+                        )
+                        blocks.push(Block {
+                            line_idx: r_idx
+                            indent: count_indent(raw_lines[r_idx])
+                            kind: .Paragraph
+                            raw: raw_lines[r_idx].clone()
+                            block_id: r_bid
+                        })
+                        end_line = r_idx
+                        r_idx = r_idx + 1u64
+                    }
+
+                    let formulas: Vec<str> = []
+                    while r_idx < n {
+                        match parse_tblfm_line(clean_lines[r_idx].trim()) {
+                            .Some(fm) => {
+                                formulas.push(move fm)
+                                blocks.push(Block {
+                                    line_idx: r_idx
+                                    indent: count_indent(raw_lines[r_idx])
+                                    kind: .Paragraph
+                                    raw: raw_lines[r_idx].clone()
+                                    block_id: ""
+                                })
+                                end_line = r_idx
+                                r_idx = r_idx + 1u64
+                            }
+                            .None => break
+                        }
+                    }
+
+                    tables.push(TableBlock {
+                        headers
+                        alignments
+                        rows
+                        start_line: i
+                        end_line
+                        formulas
+                    })
+                    i = r_idx
+                    continue
+                }
+            }
+        }
+
+        // Standalone `^block-id` line (e.g. after table/code block)
+        if parse_standalone_block_id(trimmed) is .Some(sid) {
+            prev_bullet_text = ""
+            block_ids.push(BlockIdRef { id: sid.clone(), line_idx: i, standalone: true })
+            blocks.push(Block { line_idx: i, indent, kind: .Paragraph, raw: raw.clone(), block_id: sid })
+            i = i + 1u64
+            continue
+        }
+
+        // Check `key:: value` property line (skip footnote definition lines)
+        let is_prop_line = false
+        if !def_lines.contains(i) {
+            match split_double_colon(trimmed) {
+                .Some(prop) => {
+                    is_prop_line = true
+                    let lk = brulion_vault.fold_case(prop.key)
+                    let lv = brulion_vault.fold_case(prop.value)
+                    if (lk == "tasks" || lk == "zadania") && (lv == "ignore" || lv == "ignoruj") {
+                        tasks_ignored = true
+                    }
+                    if (lk == "habit" || lk == "nawyk") && !prev_bullet_text.is_empty() {
+                        habits.push(HabitDef {
+                            name: prev_bullet_text.clone()
+                            schedule: if prop.value.is_empty() { "every day" } else { prop.value.clone() }
+                            line_idx: i
+                        })
+                    }
+                    properties.push(move prop)
+                }
+                .None => ()
+            }
+        }
+
+        // Run inline AST scanners (inline calcs, math, highlights, footnotes, wikilinks, tags, block IDs)
+        let no_code = scan_inline_code_and_calcs(i, clean, masked, mut inline_calcs)
+        let no_code_math = scan_line_math(i, clean, no_code, mut math_spans)
+        scan_line_highlights(i, clean, no_code_math, mut highlights)
+        if !def_lines.contains(i) {
+            scan_line_footnote_refs(i, clean, no_code_math, mut fn_collector)
+        }
+        let block_id = match extract_trailing_block_id(no_code_math) {
+            .Some(bid) => {
+                block_ids.push(BlockIdRef { id: bid.clone(), line_idx: i, standalone: false })
+                bid
+            }
+            .None => ""
+        }
+        let rem_src = no_code_math.trim()
 
         // Classify block kind: heading, task, bullet, quote, or paragraph
-        let heading_level = detect_heading(trimmed)
-        let kind = if heading_level > 0u8 {
-            prev_bullet_text = ""
-            BlockKind.Heading(heading_level)
-        } else {
-            match parse_task_line(i, trimmed) {
-                .Some(task) => {
-                    prev_bullet_text = task.text.clone()
-                    let completed = task.status is .Done | .Cancelled
-                    extract_reminders(i, trimmed, completed, mut reminders)
-                    let st = task.status
-                    tasks.push(move task)
-                    BlockKind.Task(st)
-                }
-                .None => {
-                    if trimmed.starts_with("- ") || trimmed.starts_with("* ") {
-                        prev_bullet_text = slice_from(trimmed, 2u64).trim()
-                        extract_reminders(i, trimmed, false, mut reminders)
-                        BlockKind.Bullet
-                    } else if trimmed.starts_with(">") {
-                        prev_bullet_text = ""
-                        extract_reminders(i, trimmed, false, mut reminders)
-                        BlockKind.Quote
-                    } else {
-                        if !is_prop_line {
-                            prev_bullet_text = trimmed.clone()
+        let kind = match parse_atx_heading(masked) {
+            .Some((hlevel, htext)) => {
+                prev_bullet_text = ""
+                headings.push(HeadingItem {
+                    level: hlevel
+                    slug: heading_slug(htext)
+                    text: htext
+                    line_idx: i
+                })
+                BlockKind.Heading(hlevel)
+            }
+            .None => {
+                match parse_task_line(i, trimmed) {
+                    .Some(task) => {
+                        prev_bullet_text = task.text.clone()
+                        let completed = task.status is .Done | .Cancelled
+                        extract_reminders(i, rem_src, completed, mut reminders)
+                        let st = task.status
+                        tasks.push(move task)
+                        BlockKind.Task(st)
+                    }
+                    .None => {
+                        if trimmed.starts_with("- ") || trimmed.starts_with("* ") {
+                            prev_bullet_text = slice_from(trimmed, 2u64).trim()
+                            extract_reminders(i, rem_src, false, mut reminders)
+                            BlockKind.Bullet
+                        } else if trimmed.starts_with(">") {
+                            prev_bullet_text = ""
+                            extract_reminders(i, rem_src, false, mut reminders)
+                            BlockKind.Quote
+                        } else {
+                            if !is_prop_line {
+                                prev_bullet_text = trimmed.clone()
+                            }
+                            extract_reminders(i, rem_src, false, mut reminders)
+                            BlockKind.Paragraph
                         }
-                        extract_reminders(i, trimmed, false, mut reminders)
-                        BlockKind.Paragraph
                     }
                 }
             }
         }
 
-        // Extract wikilinks, embeds, block refs, and tags outside backtick code spans
-        extract_inlines(i, trimmed, mut links, mut block_refs, mut tags)
+        // Extract wikilinks, embeds, block refs, and tags outside code/comments/math
+        extract_inlines(i, rem_src, mut links, mut block_refs, mut tags)
 
         blocks.push(Block { line_idx: i, indent, kind, raw: raw.clone(), block_id })
         i = i + 1u64
     }
+
+    // Flush an unclosed code fence running to EOF (docs/SYNTAX.md §4)
+    if open_fence is .Some(_) && n > 0u64 {
+        let body = fence_buf.to_str() ?? ""
+        if fence_lang == "calc" {
+            calc_blocks.push(body.clone())
+        }
+        code_fences.push(CodeFence {
+            language: fence_lang
+            info: fence_info
+            body
+            start_line: fence_start
+            end_line: n - 1u64
+        })
+    }
+
+    let (footnote_refs, footnote_defs) = finalize_footnotes(move explicit_defs, move fn_collector)
 
     ParsedNote {
         frontmatter
@@ -196,6 +515,47 @@ pub fn parse_note(source: str) -> ParsedNote {
         habits
         tasks_ignored
         calc_blocks
+        tables
+        callouts
+        headings
+        code_fences
+        block_ids
+        footnote_refs
+        footnote_defs
+        math_spans
+        highlights
+        comments
+        inline_calcs
+    }
+}
+
+priv fn scan_line_ast_and_inlines(
+    line_idx: u64
+    orig_line: str
+    masked_line: str
+    scan_footnotes: bool
+    mut links: Vec<WikiLink>
+    mut block_refs: Vec<str>
+    mut tags: Vec<str>
+    mut block_ids: Vec<BlockIdRef>
+    mut math_spans: Vec<MathSpan>
+    mut highlights: Vec<HighlightSpan>
+    mut inline_calcs: Vec<InlineCalcSpan>
+    mut fn_collector: FootnoteCollector
+) -> str {
+    let no_code = scan_inline_code_and_calcs(line_idx, orig_line, masked_line, mut inline_calcs)
+    let no_code_math = scan_line_math(line_idx, orig_line, no_code, mut math_spans)
+    scan_line_highlights(line_idx, orig_line, no_code_math, mut highlights)
+    if scan_footnotes {
+        scan_line_footnote_refs(line_idx, orig_line, no_code_math, mut fn_collector)
+    }
+    extract_inlines(line_idx, no_code_math.trim(), mut links, mut block_refs, mut tags)
+    match extract_trailing_block_id(no_code_math) {
+        .Some(bid) => {
+            block_ids.push(BlockIdRef { id: bid.clone(), line_idx, standalone: false })
+            bid
+        }
+        .None => ""
     }
 }
 
@@ -230,16 +590,21 @@ pub fn rewrite_wikilinks(source: str, old_target: str, new_target: str) -> str {
         }
         if !in_code && b[i] == 91u8 && i + 1u64 < n && b[i + 1u64] == 91u8 {
             // Find matching `]]` on same line
-            let j = i + 2u64
-            let found_end = false
-            while j + 1u64 < n && b[j] != 10u8 {
-                if b[j] == 93u8 && b[j + 1u64] == 93u8 {
-                    found_end = true
-                    break
+            let close: Option<u64> = if i + 3u64 < n {
+                for j in (i + 2u64)..(n - 1u64) {
+                    if b[j] == 10u8 {
+                        break .None
+                    }
+                    if b[j] == 93u8 && b[j + 1u64] == 93u8 {
+                        break .Some(j)
+                    }
+                } else {
+                    .None
                 }
-                j = j + 1u64
+            } else {
+                .None
             }
-            if found_end {
+            if close is .Some(j) {
                 let inner_buf = std.bytes.Bytes.with_capacity(j - (i + 2u64))
                 inner_buf.push_bytes(b[(i + 2u64)..j])
                 let inner = inner_buf.to_str() ?? ""
@@ -257,7 +622,7 @@ pub fn rewrite_wikilinks(source: str, old_target: str, new_target: str) -> str {
     out.to_str() ?? source.clone()
 }
 
-fn rewrite_single_link_inner(inner: str, old_lo: str, new_target: str) -> str {
+priv fn rewrite_single_link_inner(inner: str, old_lo: str, new_target: str) -> str {
     // Split optional `|alias`, then optional `#heading`
     let b: [u8] = inner
     let split_pos = b.len()
@@ -284,7 +649,7 @@ fn rewrite_single_link_inner(inner: str, old_lo: str, new_target: str) -> str {
 // Internal parsing helpers
 // =============================================================================
 
-fn split_lines_exact(s: str) -> Vec<str> {
+priv fn split_lines_exact(s: str) -> Vec<str> {
     if s.is_empty() {
         return []
     }
@@ -293,21 +658,19 @@ fn split_lines_exact(s: str) -> Vec<str> {
     let start = 0u64
     for i in 0..b.len() {
         if b[i] == 10u8 {
-            let line_end = if i > start && b[i - 1u64] == 13u8 { i - 1u64 } else { i }
-            let buf = std.bytes.Bytes.with_capacity(line_end - start)
-            buf.push_bytes(b[start..line_end])
+            let buf = std.bytes.Bytes.with_capacity(i - start)
+            buf.push_bytes(b[start..i])
             out.push(buf.to_str() ?? "")
             start = i + 1u64
         }
     }
-    let last_end = if b.len() > start && b[b.len() - 1u64] == 13u8 { b.len() - 1u64 } else { b.len() }
-    let buf = std.bytes.Bytes.with_capacity(last_end - start)
-    buf.push_bytes(b[start..last_end])
+    let buf = std.bytes.Bytes.with_capacity(b.len() - start)
+    buf.push_bytes(b[start..b.len()])
     out.push(buf.to_str() ?? "")
     out
 }
 
-fn count_indent(s: str) -> u64 {
+priv fn count_indent(s: str) -> u64 {
     let b: [u8] = s
     let spaces = 0u64
     for i in 0..b.len() {
@@ -322,7 +685,7 @@ fn count_indent(s: str) -> u64 {
     spaces / 2u64
 }
 
-fn slice_from(s: str, start: u64) -> str {
+priv fn slice_from(s: str, start: u64) -> str {
     let b: [u8] = s
     if start >= b.len() {
         return ""
@@ -332,20 +695,7 @@ fn slice_from(s: str, start: u64) -> str {
     out.to_str() ?? ""
 }
 
-fn detect_heading(trimmed: str) -> u8 {
-    let b: [u8] = trimmed
-    let hashes = 0u64
-    while hashes < b.len() && hashes < 6u64 && b[hashes] == 35u8 {
-        hashes = hashes + 1u64
-    }
-    if hashes >= 1u64 && hashes <= 6u64 && hashes < b.len() && b[hashes] == 32u8 {
-        hashes.to_u8()
-    } else {
-        0u8
-    }
-}
-
-fn split_single_colon(line: str) -> Option<Property> {
+priv fn split_single_colon(line: str) -> Option<Property> {
     let idx = try line.find(":")
     match idx {
         .Ok(pos) if pos > 0u64 => {
@@ -363,7 +713,7 @@ fn split_single_colon(line: str) -> Option<Property> {
     }
 }
 
-fn split_double_colon(line: str) -> Option<Property> {
+priv fn split_double_colon(line: str) -> Option<Property> {
     if line.starts_with("- ") || line.starts_with("* ") {
         return .None
     }
@@ -385,7 +735,7 @@ fn split_double_colon(line: str) -> Option<Property> {
     }
 }
 
-fn parse_inline_list(val: str, mut out: Vec<str>) {
+priv fn parse_inline_list(val: str, mut out: Vec<str>) {
     let clean = val.trim()
     let b: [u8] = clean
     let inner = if b.len() >= 2u64 && b[0u64] == 91u8 && b[b.len() - 1u64] == 93u8 {
@@ -403,24 +753,7 @@ fn parse_inline_list(val: str, mut out: Vec<str>) {
     }
 }
 
-fn extract_block_id(trimmed: str) -> str {
-    let b: [u8] = trimmed
-    let i = b.len()
-    while i > 0u64 {
-        i = i - 1u64
-        if b[i] == 32u8 {
-            if i + 2u64 < b.len() && b[i + 1u64] == 94u8 {
-                let buf = std.bytes.Bytes.with_capacity(b.len() - (i + 2u64))
-                buf.push_bytes(b[(i + 2u64)..b.len()])
-                return buf.to_str() ?? ""
-            }
-            return ""
-        }
-    }
-    ""
-}
-
-fn parse_task_line(line_idx: u64, trimmed: str) -> Option<TaskItem> {
+priv fn parse_task_line(line_idx: u64, trimmed: str) -> Option<TaskItem> {
     let status: Option<TaskStatus> = .None
     let body = ""
 
@@ -510,7 +843,7 @@ fn parse_task_line(line_idx: u64, trimmed: str) -> Option<TaskItem> {
     })
 }
 
-fn extract_datetime_after_marker(body: str, marker: str) -> Option<brulion_dates.DateTime> {
+priv fn extract_datetime_after_marker(body: str, marker: str) -> Option<brulion_dates.DateTime> {
     let idx = try body.find(marker)
     match idx {
         .Ok(pos) => {
@@ -535,7 +868,7 @@ fn extract_datetime_after_marker(body: str, marker: str) -> Option<brulion_dates
     }
 }
 
-fn extract_recurrence_after_marker(body: str) -> Option<brulion_dates.RecurrenceRule> {
+priv fn extract_recurrence_after_marker(body: str) -> Option<brulion_dates.RecurrenceRule> {
     let marker = "🔁"
     let idx = try body.find(marker)
     match idx {
@@ -563,7 +896,7 @@ fn extract_recurrence_after_marker(body: str) -> Option<brulion_dates.Recurrence
     }
 }
 
-fn extract_reminders(line_idx: u64, line: str, task_completed: bool, mut out: Vec<ReminderToken>) {
+priv fn extract_reminders(line_idx: u64, line: str, task_completed: bool, mut out: Vec<ReminderToken>) {
     let alarm_marker = "⏰!"
     let rem_marker = "⏰"
     let alarm_idx = try line.find(alarm_marker)
@@ -595,7 +928,7 @@ fn extract_reminders(line_idx: u64, line: str, task_completed: bool, mut out: Ve
     }
 }
 
-fn extract_inlines(
+priv fn extract_inlines(
     line_idx: u64
     line: str
     mut links: Vec<WikiLink>
@@ -623,16 +956,18 @@ fn extract_inlines(
         let is_link = b[i] == 91u8 && i + 1u64 < n && b[i + 1u64] == 91u8
         if is_embed || is_link {
             let start = if is_embed { i + 3u64 } else { i + 2u64 }
-            let j = start
-            let found = false
-            while j + 1u64 < n {
-                if b[j] == 93u8 && b[j + 1u64] == 93u8 {
-                    found = true
-                    break
+            let close: Option<u64> = if start + 1u64 < n {
+                for j in start..(n - 1u64) {
+                    if b[j] == 93u8 && b[j + 1u64] == 93u8 {
+                        break .Some(j)
+                    }
+                } else {
+                    .None
                 }
-                j = j + 1u64
+            } else {
+                .None
             }
-            if found && j > start {
+            if close is .Some(j) && j > start {
                 let inner = slice_bytes(line, start, j)
                 links.push(parse_wikilink_inner(inner, is_embed, line_idx))
                 i = j + 2u64
@@ -643,16 +978,18 @@ fn extract_inlines(
         // Logseq block reference `((abc123))`
         if b[i] == 40u8 && i + 1u64 < n && b[i + 1u64] == 40u8 {
             let start = i + 2u64
-            let j = start
-            let found = false
-            while j + 1u64 < n {
-                if b[j] == 41u8 && b[j + 1u64] == 41u8 {
-                    found = true
-                    break
+            let close: Option<u64> = if start + 1u64 < n {
+                for j in start..(n - 1u64) {
+                    if b[j] == 41u8 && b[j + 1u64] == 41u8 {
+                        break .Some(j)
+                    }
+                } else {
+                    .None
                 }
-                j = j + 1u64
+            } else {
+                .None
             }
-            if found && j > start {
+            if close is .Some(j) && j > start {
                 let ref_id = slice_bytes(line, start, j).trim()
                 if !ref_id.is_empty() && !ref_id.contains(" ") {
                     block_refs.push(move ref_id)
@@ -682,10 +1019,14 @@ fn extract_inlines(
     }
 }
 
-fn parse_wikilink_inner(inner: str, is_embed: bool, line_idx: u64) -> WikiLink {
+priv fn parse_wikilink_inner(inner: str, is_embed: bool, line_idx: u64) -> WikiLink {
     let pipe = try inner.find("|")
+    let ib: [u8] = inner
     let left = match pipe {
-        .Ok(pos) => slice_bytes(inner, 0u64, pos)
+        .Ok(pos) => {
+            let left_end = if pos > 0u64 && ib[pos - 1u64] == 92u8 { pos - 1u64 } else { pos }
+            slice_bytes(inner, 0u64, left_end)
+        }
         .Err(_) => inner.clone()
     }
     let alias = match pipe {
@@ -704,7 +1045,7 @@ fn parse_wikilink_inner(inner: str, is_embed: bool, line_idx: u64) -> WikiLink {
     WikiLink { target, heading, alias, is_embed, line_idx }
 }
 
-fn is_tag_byte(c: u8) -> bool {
+priv fn is_tag_byte(c: u8) -> bool {
     (c >= 65u8 && c <= 90u8)
         || (c >= 97u8 && c <= 122u8)
         || (c >= 48u8 && c <= 57u8)
@@ -714,7 +1055,7 @@ fn is_tag_byte(c: u8) -> bool {
         || c >= 128u8
 }
 
-fn slice_bytes(s: str, start: u64, end: u64) -> str {
+priv fn slice_bytes(s: str, start: u64, end: u64) -> str {
     let b: [u8] = s
     if start >= end || end > b.len() {
         return ""

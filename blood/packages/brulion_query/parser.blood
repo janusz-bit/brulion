@@ -1,0 +1,2192 @@
+namespace brulion_query
+
+// =============================================================================
+// Lexer (multi-line, comments, multilingual quotes, [[wikilinks]], parens)
+// =============================================================================
+
+@derive(Eq, Show)
+enum Tok {
+    Word(str)
+    Quoted(str)
+    LParen
+    RParen
+    Newline
+    Eof
+}
+
+@derive(Copy, Eq, Show)
+enum QuoteKind {
+    None
+    AsciiDouble
+    LowDouble
+    LeftDouble
+    Guillemet
+}
+
+priv fn opening_quote_kind(b: [u8], i: u64) -> QuoteKind {
+    if i >= b.len() {
+        return .None
+    }
+    let ch = b[i]
+    if ch == 34u8 {
+        return .AsciiDouble
+    }
+    if ch == 0xC2u8 && i + 1u64 < b.len() && b[i + 1u64] == 0xABu8 {
+        // «
+        return .Guillemet
+    }
+    if ch == 0xE2u8 && i + 2u64 < b.len() && b[i + 1u64] == 0x80u8 {
+        let c2 = b[i + 2u64]
+        if c2 == 0x9Eu8 {
+            // „
+            return .LowDouble
+        }
+        if c2 == 0x9Cu8 {
+            // “
+            return .LeftDouble
+        }
+    }
+    .None
+}
+
+priv fn opening_quote_len(kind: QuoteKind) -> u64 {
+    match kind {
+        .None => 0u64
+        .AsciiDouble => 1u64
+        .Guillemet => 2u64
+        .LowDouble => 3u64
+        .LeftDouble => 3u64
+    }
+}
+
+priv fn closing_quote_len(b: [u8], i: u64, kind: QuoteKind) -> u64 {
+    if i >= b.len() {
+        return 0u64
+    }
+    let ch = b[i]
+    match kind {
+        .None => 0u64
+        .AsciiDouble => if ch == 34u8 { 1u64 } else { 0u64 }
+        .Guillemet => if ch == 0xC2u8 && i + 1u64 < b.len() && b[i + 1u64] == 0xBBu8 { 2u64 } else { 0u64 }
+        .LowDouble => {
+            if ch == 34u8 {
+                1u64
+            } else if ch == 0xE2u8 && i + 2u64 < b.len() && b[i + 1u64] == 0x80u8
+                && (b[i + 2u64] == 0x9Du8 || b[i + 2u64] == 0x9Cu8)
+            {
+                3u64
+            } else {
+                0u64
+            }
+        }
+        .LeftDouble => {
+            if ch == 34u8 {
+                1u64
+            } else if ch == 0xE2u8 && i + 2u64 < b.len() && b[i + 1u64] == 0x80u8 && b[i + 2u64] == 0x9Du8 {
+                3u64
+            } else {
+                0u64
+            }
+        }
+    }
+}
+
+priv fn is_horiz_ws(ch: u8) -> bool {
+    ch == 32u8 || ch == 9u8 || ch == 13u8
+}
+
+priv fn scan_quoted_end(b: [u8], start: u64, kind: QuoteKind) -> Option<(u64, u64)> {
+    let open_len = opening_quote_len(kind)
+    let j = start + open_len
+    let n = b.len()
+    while j < n {
+        if kind is .AsciiDouble && b[j] == 92u8 && j + 1u64 < n {
+            j = j + 2u64
+            continue
+        }
+        let cl = closing_quote_len(b, j, kind)
+        if cl > 0u64 {
+            return .Some((j, j + cl))
+        }
+        j = j + 1u64
+    }
+    .None
+}
+
+priv fn decode_quoted_inner(b: [u8], inner_start: u64, inner_end: u64, kind: QuoteKind) -> str {
+    let out = std.bytes.Bytes.with_capacity(inner_end - inner_start)
+    let j = inner_start
+    while j < inner_end {
+        if kind is .AsciiDouble && b[j] == 92u8 && j + 1u64 < inner_end {
+            let nxt = b[j + 1u64]
+            if nxt == 34u8 || nxt == 92u8 {
+                out.push_byte(nxt)
+                j = j + 2u64
+                continue
+            }
+        }
+        out.push_byte(b[j])
+        j = j + 1u64
+    }
+    out.to_str() ?? ""
+}
+
+priv fn find_double_rbracket(b: [u8], start: u64) -> Option<u64> {
+    let n = b.len()
+    let j = start
+    while j + 1u64 < n {
+        if b[j] == 10u8 {
+            return .None
+        }
+        if b[j] == 93u8 && b[j + 1u64] == 93u8 {
+            return .Some(j + 2u64)
+        }
+        j = j + 1u64
+    }
+    .None
+}
+
+priv fn lex_query(src: str) -> Vec<Tok> fails { QueryError } {
+    let b: [u8] = src
+    let n = b.len()
+    let i = 0u64
+    let out: Vec<Tok> = []
+    let at_line_start = true
+    let after_ws = true
+
+    while i < n {
+        let ch = b[i]
+
+        if is_horiz_ws(ch) {
+            after_ws = true
+            i = i + 1u64
+            continue
+        }
+
+        if ch == 10u8 {
+            if !out.is_empty() && !(out[out.len() - 1u64] is .Newline) {
+                out.push(.Newline)
+            }
+            at_line_start = true
+            after_ws = true
+            i = i + 1u64
+            continue
+        }
+
+        // Line-start `# ` or lone `#` comment (docs/SYNTAX.md §10)
+        if at_line_start && ch == 35u8 {
+            let is_comment = i + 1u64 >= n || is_horiz_ws(b[i + 1u64]) || b[i + 1u64] == 10u8
+            if is_comment {
+                while i < n && b[i] != 10u8 {
+                    i = i + 1u64
+                }
+                continue
+            }
+        }
+
+        // `//` comment at line start or after whitespace (never inside URLs)
+        if after_ws && ch == 47u8 && i + 1u64 < n && b[i + 1u64] == 47u8 {
+            while i < n && b[i] != 10u8 {
+                i = i + 1u64
+            }
+            continue
+        }
+
+        at_line_start = false
+        after_ws = false
+
+        if ch == 40u8 {
+            out.push(.LParen)
+            i = i + 1u64
+            continue
+        }
+
+        if ch == 41u8 {
+            out.push(.RParen)
+            i = i + 1u64
+            continue
+        }
+
+        // Standalone quoted string (unless immediately followed by `::` for quoted property key)
+        let qk = opening_quote_kind(b, i)
+        if !(qk is .None) {
+            let span = match scan_quoted_end(b, i, qk) {
+                .Some(pair) => pair
+                .None => fail .UnclosedQuote
+            }
+            let after_q = span.1
+            if after_q + 1u64 < n && b[after_q] == 58u8 && b[after_q + 1u64] == 58u8 {
+                // Quoted property filter: `"termin oddania"::2026-11-01`
+                let w_end = scan_word_tail(b, after_q)?
+                out.push(.Word(bytes_slice(b, i, w_end)))
+                i = w_end
+                continue
+            }
+            let open_len = opening_quote_len(qk)
+            let inner = decode_quoted_inner(b, i + open_len, span.0, qk)
+            out.push(.Quoted(move inner))
+            i = after_q
+            continue
+        }
+
+        // Word token (may embed `[[...]]` or quoted value after `:` / `-`)
+        let w_end = scan_word_tail(b, i)?
+        out.push(.Word(bytes_slice(b, i, w_end)))
+        i = w_end
+    }
+
+    if !out.is_empty() && out[out.len() - 1u64] is .Newline {
+        out.truncate(out.len() - 1u64)
+    }
+    out.push(.Eof)
+    out
+}
+
+priv fn scan_word_tail(b: [u8], start: u64) -> u64 fails { QueryError } {
+    let n = b.len()
+    let i = start
+    while i < n {
+        let ch = b[i]
+        if is_horiz_ws(ch) || ch == 10u8 || ch == 40u8 || ch == 41u8 {
+            break
+        }
+        if ch == 91u8 && i + 1u64 < n && b[i + 1u64] == 91u8 {
+            let end_br = match find_double_rbracket(b, i + 2u64) {
+                .Some(e) => e
+                .None => fail .UnexpectedToken
+            }
+            i = end_br
+            continue
+        }
+        let qk = opening_quote_kind(b, i)
+        if !(qk is .None) {
+            let span = match scan_quoted_end(b, i, qk) {
+                .Some(pair) => pair
+                .None => fail .UnclosedQuote
+            }
+            i = span.1
+            continue
+        }
+        i = i + 1u64
+    }
+    i
+}
+
+priv fn bytes_slice(b: [u8], start: u64, end: u64) -> str {
+    if start >= end || end > b.len() {
+        return ""
+    }
+    let out = std.bytes.Bytes.with_capacity(end - start)
+    out.push_bytes(b[start..end])
+    out.to_str() ?? ""
+}
+
+// =============================================================================
+// Date Expression Resolution (ISO, relative, periods, weekdays, ranges, PL/EN/DE)
+// =============================================================================
+
+@derive(Copy, Eq, Show)
+enum DateParsed {
+    Range(DateRangeSpec)
+    None
+    Any
+    Overdue
+}
+
+priv fn resolve_date_expr(raw: str, today: brulion_dates.Date) -> DateParsed fails { QueryError } {
+    let trimmed = raw.trim()
+    if trimmed.is_empty() {
+        fail .InvalidDate
+    }
+    let folded = fold_prop_key(trimmed)
+    if folded == "none" || folded == "brak" || folded == "bez" || folded == "keine" || folded == "kein" || folded == "ohne" {
+        return .None
+    }
+    if folded == "any" || folded == "dowolna" || folded == "beliebig" || folded == "vorhanden" {
+        return .Any
+    }
+    if folded == "overdue" || folded == "zalegle" || folded == "uberfallig" || folded == "ueberfaellig" || folded == "verspatet" || folded == "verspaetet" {
+        return .Overdue
+    }
+
+    // Range `A..B`
+    let dots = try trimmed.find("..")
+    if dots is .Ok(pos) {
+        let b: [u8] = trimmed
+        let left_s = bytes_slice(b, 0u64, pos).trim()
+        let right_s = bytes_slice(b, pos + 2u64, b.len()).trim()
+        if left_s.is_empty() || right_s.is_empty() {
+            fail .InvalidDate
+        }
+        let r1 = resolve_date_range_only(left_s, today)?
+        let r2 = resolve_date_range_only(right_s, today)?
+        if brulion_dates.date_to_epoch_days(r1.start) > brulion_dates.date_to_epoch_days(r2.end) {
+            fail .InvalidDate
+        }
+        return .Range(DateRangeSpec { start: r1.start, end: r2.end })
+    }
+
+    .Range(resolve_date_range_only(trimmed, today)?)
+}
+
+priv fn resolve_date_range_only(raw: str, today: brulion_dates.Date) -> DateRangeSpec fails { QueryError } {
+    let trimmed = raw.trim()
+    // 1. Canonical ISO date `YYYY-MM-DD`
+    let iso = try brulion_dates.parse_iso_date(trimmed)
+    if iso is .Ok(d) {
+        return DateRangeSpec { start: d, end: d }
+    }
+
+    let k = fold_prop_key(trimmed)
+
+    // 2. Named relative days (EN / PL / DE)
+    if k == "today" || k == "dzis" || k == "dzisiaj" || k == "heute" {
+        return DateRangeSpec { start: today, end: today }
+    }
+    if k == "tomorrow" || k == "jutro" || k == "morgen" {
+        let d = brulion_dates.add_days(today, 1i64)
+        return DateRangeSpec { start: d, end: d }
+    }
+    if k == "yesterday" || k == "wczoraj" || k == "gestern" {
+        let d = brulion_dates.add_days(today, -1i64)
+        return DateRangeSpec { start: d, end: d }
+    }
+    if k == "pojutrze" || k == "ubermorgen" || k == "uebermorgen" {
+        let d = brulion_dates.add_days(today, 2i64)
+        return DateRangeSpec { start: d, end: d }
+    }
+    if k == "przedwczoraj" || k == "vorgestern" {
+        let d = brulion_dates.add_days(today, -2i64)
+        return DateRangeSpec { start: d, end: d }
+    }
+
+    // 3. Periods (week / month / year)
+    let wd = brulion_dates.iso_weekday(today).to_i64()
+    let week_mon = brulion_dates.add_days(today, 1i64 - wd)
+    let week_sun = brulion_dates.add_days(week_mon, 6i64)
+    if k == "this-week" || k == "week" || k == "ten-tydzien" || k == "tydzien" || k == "diese-woche" || k == "woche" {
+        return DateRangeSpec { start: week_mon, end: week_sun }
+    }
+    if k == "next-week" || k == "przyszly-tydzien" || k == "nachste-woche" || k == "naechste-woche" {
+        return DateRangeSpec {
+            start: brulion_dates.add_days(week_mon, 7i64)
+            end: brulion_dates.add_days(week_sun, 7i64)
+        }
+    }
+    if k == "last-week" || k == "zeszly-tydzien" || k == "letzte-woche" || k == "vorwoche" {
+        return DateRangeSpec {
+            start: brulion_dates.add_days(week_mon, -7i64)
+            end: brulion_dates.add_days(week_sun, -7i64)
+        }
+    }
+    if k == "this-month" || k == "month" || k == "ten-miesiac" || k == "miesiac" || k == "dieser-monat" || k == "monat" {
+        return month_range(today.year, today.month)
+    }
+    if k == "next-month" || k == "przyszly-miesiac" || k == "nachster-monat" || k == "naechster-monat" || k == "nachsten-monat" || k == "naechsten-monat" {
+        let nm = brulion_dates.add_months(brulion_dates.Date { year: today.year, month: today.month, day: 1u8 }, 1i64)
+        return month_range(nm.year, nm.month)
+    }
+    if k == "last-month" || k == "zeszly-miesiac" || k == "letzter-monat" || k == "vormonat" {
+        let pm = brulion_dates.add_months(brulion_dates.Date { year: today.year, month: today.month, day: 1u8 }, -1i64)
+        return month_range(pm.year, pm.month)
+    }
+    if k == "this-year" || k == "year" || k == "ten-rok" || k == "rok" || k == "dieses-jahr" || k == "jahr" {
+        return year_range(today.year)
+    }
+    if k == "next-year" || k == "przyszly-rok" || k == "nachstes-jahr" || k == "naechstes-jahr" {
+        return year_range(today.year + 1i64)
+    }
+    if k == "last-year" || k == "zeszly-rok" || k == "letztes-jahr" || k == "vorjahr" {
+        return year_range(today.year - 1i64)
+    }
+
+    // 4. Relative offsets (`+7d`, `-2w`, `+1m`, `+1y`, `7d`, `+7`, `+2t`, `+1r`, `+1j`, ...)
+    if parse_date_offset(k, today) is .Some(d) {
+        return DateRangeSpec { start: d, end: d }
+    }
+
+    // 5. Weekdays (bare, `this-`, `next-`, `last-`)
+    if parse_weekday_date(k, today) is .Some(d) {
+        return DateRangeSpec { start: d, end: d }
+    }
+
+    fail .InvalidDate
+}
+
+priv fn month_range(year: i64, month: u8) -> DateRangeSpec {
+    let dim = brulion_dates.days_in_month(year, month)
+    DateRangeSpec {
+        start: brulion_dates.Date { year, month, day: 1u8 }
+        end: brulion_dates.Date { year, month, day: dim }
+    }
+}
+
+priv fn year_range(year: i64) -> DateRangeSpec {
+    DateRangeSpec {
+        start: brulion_dates.Date { year, month: 1u8, day: 1u8 }
+        end: brulion_dates.Date { year, month: 12u8, day: 31u8 }
+    }
+}
+
+priv fn parse_date_offset(k: str, today: brulion_dates.Date) -> Option<brulion_dates.Date> {
+    let b: [u8] = k
+    if b.is_empty() {
+        return .None
+    }
+    let sign = 1i64
+    let idx = 0u64
+    if b[0u64] == 43u8 {
+        idx = 1u64
+    } else if b[0u64] == 45u8 {
+        sign = -1i64
+        idx = 1u64
+    }
+    let digit_start = idx
+    while idx < b.len() && b[idx] >= 48u8 && b[idx] <= 57u8 {
+        idx = idx + 1u64
+    }
+    if idx == digit_start {
+        return .None
+    }
+    let num_s = bytes_slice(b, digit_start, idx)
+    let n_opt: Option<u64> = try std.num.parse_u64(num_s)
+    let n = match n_opt {
+        .Some(v) if v <= 100000u64 => v.to_i64() * sign
+        _ => return .None
+    }
+    let unit = bytes_slice(b, idx, b.len())
+    if unit.is_empty() {
+        // Bare signed integer like `+7` / `-3` means days; unsigned bare number needs a unit.
+        if digit_start == 0u64 {
+            return .None
+        }
+        return .Some(brulion_dates.add_days(today, n))
+    }
+    if unit == "d" || unit == "day" || unit == "days" || unit == "dzien" || unit == "dni" || unit == "tag" || unit == "tage" || unit == "tagen" {
+        return .Some(brulion_dates.add_days(today, n))
+    }
+    if unit == "w" || unit == "week" || unit == "weeks" || unit == "t" || unit == "tyg" || unit == "woche" || unit == "wochen" {
+        return .Some(brulion_dates.add_days(today, n * 7i64))
+    }
+    if unit == "m" || unit == "month" || unit == "months" || unit == "mies" || unit == "miesiac" || unit == "monat" || unit == "monate" {
+        return .Some(brulion_dates.add_months(today, n))
+    }
+    if unit == "y" || unit == "year" || unit == "years" || unit == "r" || unit == "rok" || unit == "j" || unit == "jahr" || unit == "jahre" {
+        return .Some(brulion_dates.add_months(today, n * 12i64))
+    }
+    .None
+}
+
+priv fn parse_weekday_date(k: str, today: brulion_dates.Date) -> Option<brulion_dates.Date> {
+    let mode = 0u8 // 0=bare (strictly after), 1=this (>= today), 2=next (next week), 3=last (< today)
+    let rest = k.clone()
+    if k.starts_with("this-") {
+        mode = 1u8
+        rest = slice_tail(k, 5u64)
+    } else if k.starts_with("ten-") {
+        mode = 1u8
+        rest = slice_tail(k, 4u64)
+    } else if k.starts_with("next-") {
+        mode = 2u8
+        rest = slice_tail(k, 5u64)
+    } else if k.starts_with("przyszly-") {
+        mode = 2u8
+        rest = slice_tail(k, 9u64)
+    } else if k.starts_with("last-") {
+        mode = 3u8
+        rest = slice_tail(k, 5u64)
+    } else if k.starts_with("zeszly-") {
+        mode = 3u8
+        rest = slice_tail(k, 7u64)
+    }
+    let tgt = match weekday_of(rest) {
+        .Some(w) => w.to_i64()
+        .None => return .None
+    }
+    let cur = brulion_dates.iso_weekday(today).to_i64()
+    if mode == 3u8 {
+        let back = ((cur - tgt) % 7i64 + 7i64) % 7i64
+        let delta = if back == 0i64 { -7i64 } else { 0i64 - back }
+        return .Some(brulion_dates.add_days(today, delta))
+    }
+    if mode == 2u8 {
+        let mon_next = brulion_dates.add_days(today, 1i64 - cur + 7i64)
+        return .Some(brulion_dates.add_days(mon_next, tgt - 1i64))
+    }
+    let fwd = ((tgt - cur) % 7i64 + 7i64) % 7i64
+    let delta = if mode == 0u8 && fwd == 0i64 { 7i64 } else { fwd }
+    .Some(brulion_dates.add_days(today, delta))
+}
+
+priv fn weekday_of(w: str) -> Option<u8> {
+    if w == "monday" || w == "poniedzialek" || w == "montag" { return .Some(1u8) }
+    if w == "tuesday" || w == "wtorek" || w == "dienstag" { return .Some(2u8) }
+    if w == "wednesday" || w == "sroda" || w == "mittwoch" { return .Some(3u8) }
+    if w == "thursday" || w == "czwartek" || w == "donnerstag" { return .Some(4u8) }
+    if w == "friday" || w == "piatek" || w == "freitag" { return .Some(5u8) }
+    if w == "saturday" || w == "sobota" || w == "samstag" || w == "sonnabend" { return .Some(6u8) }
+    if w == "sunday" || w == "niedziela" || w == "sonntag" { return .Some(7u8) }
+    .None
+}
+
+// =============================================================================
+// Recursive-Descent Query Parser
+// =============================================================================
+
+struct QParser {
+    toks: Vec<Tok>
+    pos: u64
+    today: brulion_dates.Date
+    depth: u64
+    paren_depth: u64
+    target: QueryTarget
+    explicit_target: bool
+    sort_by: Vec<SortSpec>
+    group_by: GroupField
+    has_group: bool
+    limit: Option<u64>
+    has_limit: bool
+}
+
+priv fn peek_tok(p: QParser) -> Tok {
+    if p.pos < p.toks.len() {
+        p.toks[p.pos].clone()
+    } else {
+        .Eof
+    }
+}
+
+priv fn peek_tok_at(p: QParser, offset: u64) -> Tok {
+    let idx = p.pos + offset
+    if idx < p.toks.len() {
+        p.toks[idx].clone()
+    } else {
+        .Eof
+    }
+}
+
+priv fn advance_tok(mut p: QParser) -> Tok {
+    let t = peek_tok(p)
+    if p.pos < p.toks.len() {
+        p.pos = p.pos + 1u64
+    }
+    t
+}
+
+priv fn skip_newlines(mut p: QParser) {
+    while peek_tok(p) is .Newline {
+        let _ = advance_tok(mut p)
+    }
+}
+
+priv fn word_folded(t: Tok) -> Option<str> {
+    match t {
+        .Word(s) => .Some(brulion_vault.fold_search(s))
+        _ => .None
+    }
+}
+
+priv fn consume_text_arg(mut p: QParser) -> str fails { QueryError } {
+    match peek_tok(p) {
+        .Quoted(s) => {
+            let _ = advance_tok(mut p)
+            s
+        }
+        .Word(s) => {
+            let _ = advance_tok(mut p)
+            s
+        }
+        _ => fail .MissingValue
+    }
+}
+
+/// Parses a Brulion §10 query string relative to `today` into a validated `QuerySpec`.
+pub fn parse_query(src: str, today: brulion_dates.Date) -> QuerySpec fails { QueryError } {
+    let toks = lex_query(src)?
+    let p = QParser {
+        toks: move toks
+        pos: 0u64
+        today
+        depth: 0u64
+        paren_depth: 0u64
+        target: .Tasks
+        explicit_target: false
+        sort_by: []
+        group_by: .None
+        has_group: false
+        limit: .None
+        has_limit: false
+    }
+
+    let combined: Option<FilterExpr> = .None
+
+    while !(peek_tok(p) is .Eof) {
+        skip_newlines(mut p)
+        if peek_tok(p) is .Eof {
+            break
+        }
+        if peek_tok(p) is .RParen {
+            fail .UnbalancedParens
+        }
+        if is_directive_start(p) {
+            parse_directive(mut p)?
+            continue
+        }
+        let expr = parse_or(mut p)?
+        combined = match combined {
+            .None => .Some(move expr)
+            .Some(prev) => .Some(FilterExpr.and_expr(prev, expr))
+        }
+    }
+
+    let filter = match combined {
+        .Some(f) => f
+        .None => FilterExpr.always_true()
+    }
+
+    let spec = QuerySpec {
+        target: p.target
+        explicit_target: p.explicit_target
+        filter
+        sort_by: p.sort_by
+        group_by: p.group_by
+        limit: p.limit
+        today
+    }
+    validate_spec(spec)?
+    spec
+}
+
+priv fn validate_spec(spec: QuerySpec) -> () fails { QueryError } {
+    if spec.explicit_target && spec.target is .Pages {
+        for node in spec.filter.nodes {
+            if node is .Pred(pred) && is_task_only_predicate(pred) {
+                fail .TypeConflict
+            }
+        }
+        for s in spec.sort_by {
+            if s.field is .Due | .Scheduled | .Priority | .Status {
+                fail .TypeConflict
+            }
+        }
+        if spec.group_by is .Due | .Scheduled | .Priority | .Status {
+            fail .TypeConflict
+        }
+    }
+}
+
+priv fn is_task_only_predicate(pred: Predicate) -> bool {
+    match pred {
+        .StatusIn(_) => true
+        .PriorityCmp { .. } => true
+        .DateRangeCmp { field, .. } => !(field is .JournalDate)
+        .HasDate(field) => !(field is .JournalDate)
+        .Overdue { field, .. } => !(field is .JournalDate)
+        _ => false
+    }
+}
+
+// =============================================================================
+// Directives / Modifiers (`type:`, `target`, `sort by`, `sort:`, `group by`, `group:`, `limit`)
+// =============================================================================
+
+priv fn is_directive_start(p: QParser) -> bool {
+    let w = match peek_tok(p) {
+        .Word(s) => s
+        _ => return false
+    }
+    let lo = brulion_vault.fold_search(w)
+
+    // Compact `key:value` directives (including negated `-type:`, `-sort:`, `-group:`, `-limit:` so they error cleanly)
+    if split_single_colon_compact(w) is .Some(pair) {
+        let k = brulion_vault.fold_search(strip_leading_minus(pair.0))
+        if is_type_key(k) || is_sort_key(k) || is_group_key(k) || k == "limit" {
+            return true
+        }
+    }
+
+    // Natural multi-word directives
+    if lo == "target" {
+        return true
+    }
+    if lo == "sort" || lo == "sortuj" || lo == "sortieren" {
+        return true
+    }
+    if lo == "group" || lo == "grupuj" || lo == "gruppieren" {
+        return true
+    }
+    if lo == "limit" {
+        return true
+    }
+    // Standalone target line (`tasks` / `pages` / `blocks`) when sole token on a line
+    if (lo == "tasks" || lo == "pages" || lo == "blocks") && (peek_tok_at(p, 1u64) is .Newline | .Eof) {
+        return true
+    }
+    false
+}
+
+priv fn parse_directive(mut p: QParser) -> () fails { QueryError } {
+    let raw = match advance_tok(mut p) {
+        .Word(s) => s
+        _ => fail .UnexpectedToken
+    }
+
+    // Compact `key:val` directive
+    if split_single_colon_compact(raw) is .Some(pair) {
+        let neg = pair.0.starts_with("-")
+        let k = brulion_vault.fold_search(strip_leading_minus(pair.0))
+        let val = pair.1
+        if is_type_key(k) {
+            if neg || p.explicit_target {
+                fail .InvalidTarget
+            }
+            p.target = parse_target_value(val)?
+            p.explicit_target = true
+            return ()
+        }
+        if is_sort_key(k) {
+            if neg {
+                fail .InvalidSort
+            }
+            parse_compact_sort(mut p, val)?
+            return ()
+        }
+        if is_group_key(k) {
+            if neg || p.has_group {
+                fail .InvalidGroup
+            }
+            p.group_by = parse_group_field(val)?
+            p.has_group = true
+            return ()
+        }
+        if k == "limit" {
+            if neg {
+                fail .InvalidLimit
+            }
+            let lim = parse_limit_value(val)?
+            p.limit = .Some(lim)
+            p.has_limit = true
+            return ()
+        }
+        fail .UnknownClause
+    }
+
+    let lo = brulion_vault.fold_search(raw)
+    if lo == "tasks" || lo == "pages" || lo == "blocks" {
+        if p.explicit_target {
+            fail .InvalidTarget
+        }
+        p.target = parse_target_value(lo)?
+        p.explicit_target = true
+        return ()
+    }
+    if lo == "target" {
+        if p.explicit_target {
+            fail .InvalidTarget
+        }
+        let arg = consume_text_arg(mut p)?
+        p.target = parse_target_value(arg)?
+        p.explicit_target = true
+        return ()
+    }
+    if lo == "sort" || lo == "sortuj" || lo == "sortieren" {
+        // Require `by` (optional in Polish/German `sortuj ...`)
+        if lo == "sort" {
+            if !(word_folded(peek_tok(p)) is .Some(w) && w == "by") {
+                fail .InvalidSort
+            }
+            let _ = advance_tok(mut p)
+        } else if word_folded(peek_tok(p)) is .Some(w) && (w == "by" || w == "po" || w == "nach") {
+            let _ = advance_tok(mut p)
+        }
+        parse_natural_sort_list(mut p)?
+        return ()
+    }
+    if lo == "group" || lo == "grupuj" || lo == "gruppieren" {
+        if p.has_group {
+            fail .InvalidGroup
+        }
+        if lo == "group" {
+            if !(word_folded(peek_tok(p)) is .Some(w) && w == "by") {
+                fail .InvalidGroup
+            }
+            let _ = advance_tok(mut p)
+        } else if word_folded(peek_tok(p)) is .Some(w) && (w == "by" || w == "po" || w == "nach") {
+            let _ = advance_tok(mut p)
+        }
+        let arg = consume_text_arg(mut p)?
+        p.group_by = parse_group_field(arg)?
+        p.has_group = true
+        return ()
+    }
+    if lo == "limit" {
+        let arg = consume_text_arg(mut p)?
+        let lim = parse_limit_value(arg)?
+        p.limit = .Some(lim)
+        p.has_limit = true
+        return ()
+    }
+    fail .UnknownClause
+}
+
+priv fn parse_natural_sort_list(mut p: QParser) -> () fails { QueryError } {
+    let parsed_any = false
+    while true {
+        let raw_field = match peek_tok(p) {
+            .Word(s) => s
+            _ => break
+        }
+        let _ = advance_tok(mut p)
+        let has_comma_after_field = raw_field.ends_with(",")
+        let clean_field = strip_trailing_comma(raw_field)
+        let field = parse_sort_field(clean_field)?
+        let dir = SortDir.Asc
+        let has_comma_after_dir = false
+        if !has_comma_after_field {
+            if peek_tok(p) is .Word(dw) {
+                let d_clean = brulion_vault.fold_search(strip_trailing_comma(dw))
+                if d_clean == "asc" || d_clean == "ascending" || d_clean == "rosnaco" {
+                    let _ = advance_tok(mut p)
+                    dir = .Asc
+                    has_comma_after_dir = dw.ends_with(",")
+                } else if d_clean == "desc" || d_clean == "descending" || d_clean == "reverse" || d_clean == "malejaco" {
+                    let _ = advance_tok(mut p)
+                    dir = .Desc
+                    has_comma_after_dir = dw.ends_with(",")
+                }
+            }
+        }
+        p.sort_by.push(SortSpec { field, dir })
+        parsed_any = true
+        if !(has_comma_after_field || has_comma_after_dir) {
+            break
+        }
+    }
+    if !parsed_any {
+        fail .InvalidSort
+    }
+}
+
+priv fn parse_compact_sort(mut p: QParser, val: str) -> () fails { QueryError } {
+    let parts = split_comma_values(val)
+    if parts.is_empty() {
+        fail .InvalidSort
+    }
+    for part in parts {
+        let trimmed = part.trim()
+        if trimmed.is_empty() {
+            fail .InvalidSort
+        }
+        let dir = if trimmed.starts_with("-") { SortDir.Desc } else { SortDir.Asc }
+        let name = if trimmed.starts_with("-") || trimmed.starts_with("+") {
+            slice_tail(trimmed, 1u64).trim()
+        } else {
+            trimmed
+        }
+        let field = parse_sort_field(name)?
+        p.sort_by.push(SortSpec { field, dir })
+    }
+}
+
+// =============================================================================
+// Boolean Expression Parser (`NOT` > `AND` > `OR`, parentheses)
+// =============================================================================
+
+priv fn parse_or(mut p: QParser) -> FilterExpr fails { QueryError } {
+    if p.depth >= 64u64 {
+        fail .RecursionDepth
+    }
+    p.depth = p.depth + 1u64
+    let left = parse_and(mut p)?
+    while true {
+        if p.paren_depth > 0u64 {
+            skip_newlines(mut p)
+        }
+        if is_or_tok(peek_tok(p)) {
+            let _ = advance_tok(mut p)
+            if p.paren_depth > 0u64 {
+                skip_newlines(mut p)
+            }
+            let right = parse_and(mut p)?
+            left = FilterExpr.or_expr(left, right)
+        } else {
+            break
+        }
+    }
+    p.depth = p.depth - 1u64
+    left
+}
+
+priv fn parse_and(mut p: QParser) -> FilterExpr fails { QueryError } {
+    let left = parse_unary(mut p)?
+    while true {
+        if p.paren_depth > 0u64 {
+            skip_newlines(mut p)
+        }
+        let nxt = peek_tok(p)
+        if is_and_tok(nxt) {
+            let _ = advance_tok(mut p)
+            if p.paren_depth > 0u64 {
+                skip_newlines(mut p)
+            }
+            let right = parse_unary(mut p)?
+            left = FilterExpr.and_expr(left, right)
+        } else if nxt is .Eof | .Newline | .RParen || is_or_tok(nxt) {
+            break
+        } else if p.paren_depth == 0u64 && is_directive_start(p) {
+            break
+        } else {
+            // Implicit AND between adjacent predicates on same line (or lines inside parens)
+            let right = parse_unary(mut p)?
+            left = FilterExpr.and_expr(left, right)
+        }
+    }
+    left
+}
+
+priv fn parse_unary(mut p: QParser) -> FilterExpr fails { QueryError } {
+    if p.depth >= 64u64 {
+        fail .RecursionDepth
+    }
+    if is_not_tok(peek_tok(p)) {
+        let _ = advance_tok(mut p)
+        p.depth = p.depth + 1u64
+        let inner = parse_unary(mut p)?
+        p.depth = p.depth - 1u64
+        return FilterExpr.negate(inner)
+    }
+    parse_primary(mut p)?
+}
+
+priv fn parse_primary(mut p: QParser) -> FilterExpr fails { QueryError } {
+    match peek_tok(p) {
+        .LParen => {
+            let _ = advance_tok(mut p)
+            p.paren_depth = p.paren_depth + 1u64
+            skip_newlines(mut p)
+            if peek_tok(p) is .RParen {
+                fail .UnexpectedToken
+            }
+            let inner = parse_or(mut p)?
+            skip_newlines(mut p)
+            if !(peek_tok(p) is .RParen) {
+                fail .UnbalancedParens
+            }
+            let _ = advance_tok(mut p)
+            p.paren_depth = p.paren_depth - 1u64
+            inner
+        }
+        .Quoted(s) => {
+            let _ = advance_tok(mut p)
+            if s.is_empty() {
+                fail .MissingValue
+            }
+            FilterExpr.from_pred(.TextIncludes(move s))
+        }
+        .Word(_) => parse_atom(mut p)?
+        .RParen => fail .UnbalancedParens
+        _ => fail .UnexpectedToken
+    }
+}
+
+priv fn is_or_tok(t: Tok) -> bool {
+    match t {
+        .Word(s) => {
+            let lo = brulion_vault.fold_search(s)
+            lo == "or" || lo == "||"
+        }
+        _ => false
+    }
+}
+
+priv fn is_and_tok(t: Tok) -> bool {
+    match t {
+        .Word(s) => {
+            let lo = brulion_vault.fold_search(s)
+            lo == "and" || lo == "&&"
+        }
+        _ => false
+    }
+}
+
+priv fn is_not_tok(t: Tok) -> bool {
+    match t {
+        .Word(s) => {
+            let lo = brulion_vault.fold_search(s)
+            lo == "not" || lo == "!"
+        }
+        _ => false
+    }
+}
+
+// =============================================================================
+// Atomic Predicates (Natural Clauses + Compact Brulion §10 Tokens)
+// =============================================================================
+
+priv fn parse_atom(mut p: QParser) -> FilterExpr fails { QueryError } {
+    let raw = match advance_tok(mut p) {
+        .Word(s) => s
+        _ => fail .UnexpectedToken
+    }
+
+    // 1. Negated quoted phrase `-"bez daty"`
+    if raw.starts_with("-") && raw.len() >= 3u64 {
+        let rest = slice_tail(raw, 1u64)
+        let rb: [u8] = rest
+        let qk = opening_quote_kind(rb, 0u64)
+        if !(qk is .None) {
+            if scan_quoted_end(rb, 0u64, qk) is .Some(span) && span.1 == rb.len() {
+                let inner = decode_quoted_inner(rb, opening_quote_len(qk), span.0, qk)
+                if inner.is_empty() {
+                    fail .MissingValue
+                }
+                return FilterExpr.negate(FilterExpr.from_pred(.TextIncludes(move inner)))
+            }
+        }
+    }
+
+    // 2. Shorthand `#tag` / `-#tag`
+    if raw.starts_with("#") {
+        let t = normalize_tag_value(raw)?
+        return FilterExpr.from_pred(.TagIncludes(move t))
+    }
+    if raw.starts_with("-#") {
+        let t = normalize_tag_value(slice_tail(raw, 1u64))?
+        return FilterExpr.negate(FilterExpr.from_pred(.TagIncludes(move t)))
+    }
+
+    // 3. Shorthand `[[Page]]` / `-[[Page]]`
+    if raw.starts_with("[[") && raw.ends_with("]]") {
+        let target = unbracket(raw)
+        if target.is_empty() {
+            fail .MissingValue
+        }
+        return FilterExpr.from_pred(.LinksTo(move target))
+    }
+    if raw.starts_with("-[[") && raw.ends_with("]]") {
+        let target = unbracket(slice_tail(raw, 1u64))
+        if target.is_empty() {
+            fail .MissingValue
+        }
+        return FilterExpr.negate(FilterExpr.from_pred(.LinksTo(move target)))
+    }
+
+    // 4. Compact property filter `key::value` / `-key::value`
+    if split_double_colon_compact(raw) is .Some(pair) {
+        return parse_compact_property(pair.0, pair.1)?
+    }
+
+    // 5. Compact `key:value` / `-key:value` (docs/SYNTAX.md §10)
+    if split_single_colon_compact(raw) is .Some(pair) {
+        return parse_compact_filter(pair.0, pair.1, p.today)?
+    }
+
+    // 6. Natural-language predicates
+    let lo = brulion_vault.fold_search(raw)
+
+    // `done` (status) or `done before|on|after <date>`
+    if lo == "done" {
+        if word_folded(peek_tok(p)) is .Some(nxt) && (nxt == "before" || nxt == "on" || nxt == "after") {
+            return parse_natural_date_clause(mut p, .Done)?
+        }
+        return FilterExpr.from_pred(.StatusIn([.Done]))
+    }
+
+    if lo == "status" || lo == "stan" || lo == "zustand" {
+        return parse_natural_status_clause(mut p)?
+    }
+
+    if lo == "tag" || lo == "tags" || lo == "tagi" {
+        return parse_natural_tag_clause(mut p)?
+    }
+
+    if lo == "path" || lo == "sciezka" || lo == "pfad" {
+        return parse_natural_path_clause(mut p)?
+    }
+
+    if lo == "folder" || lo == "katalog" || lo == "ordner" {
+        return parse_natural_folder_clause(mut p)?
+    }
+
+    if lo == "page" || lo == "strona" || lo == "seite" {
+        return parse_natural_page_clause(mut p)?
+    }
+
+    if lo == "priority" || lo == "priorytet" || lo == "prio" || lo == "prioritat" || lo == "prioritaet" {
+        return parse_natural_priority_clause(mut p)?
+    }
+
+    if lo == "due" || lo == "termin" || lo == "deadline" || lo == "fallig" || lo == "faellig" || lo == "frist" {
+        return parse_natural_date_clause(mut p, .Due)?
+    }
+
+    if lo == "scheduled" || lo == "zaplanowane" || lo == "plan" || lo == "geplant" {
+        return parse_natural_date_clause(mut p, .Scheduled)?
+    }
+
+    if lo == "has" {
+        return parse_has_or_no_clause(mut p, false)?
+    }
+
+    if lo == "no" {
+        return parse_has_or_no_clause(mut p, true)?
+    }
+
+    if lo == "prop" || lo == "property" {
+        return parse_natural_prop_clause(mut p)?
+    }
+
+    if lo == "links" || lo == "link" {
+        return parse_natural_links_clause(mut p)?
+    }
+
+    if lo == "does" {
+        // `does not link to PageName`
+        if word_folded(peek_tok(p)) is .Some(w1) && w1 == "not"
+            && word_folded(peek_tok_at(p, 1u64)) is .Some(w2) && (w2 == "link" || w2 == "links")
+        {
+            let _ = advance_tok(mut p)
+            let _ = advance_tok(mut p)
+            let inner = parse_natural_links_clause(mut p)?
+            return FilterExpr.negate(inner)
+        }
+        fail .UnknownClause
+    }
+
+    if lo == "description" || lo == "opis" {
+        return parse_natural_description_clause(mut p)?
+    }
+
+    if lo == "text" || lo == "tekst" {
+        let needle = consume_text_arg(mut p)?
+        if needle.is_empty() {
+            fail .MissingValue
+        }
+        return FilterExpr.from_pred(.TextIncludes(move needle))
+    }
+
+    // Reject boolean operators / directives used in invalid position
+    if lo == "and" || lo == "or" || lo == "&&" || lo == "||"
+        || lo == "sort" || lo == "group" || lo == "limit" || lo == "target"
+    {
+        fail .UnexpectedToken
+    }
+
+    fail .UnknownClause
+}
+
+priv fn parse_natural_status_clause(mut p: QParser) -> FilterExpr fails { QueryError } {
+    let neg = false
+    match peek_tok(p) {
+        .Word(w) => {
+            let lo = brulion_vault.fold_search(w)
+            if lo == "is" {
+                let _ = advance_tok(mut p)
+                if word_folded(peek_tok(p)) is .Some(nw) && nw == "not" {
+                    let _ = advance_tok(mut p)
+                    neg = true
+                }
+            } else if lo == "=" {
+                let _ = advance_tok(mut p)
+            } else if lo == "!=" {
+                let _ = advance_tok(mut p)
+                neg = true
+            } else {
+                fail .InvalidStatus
+            }
+        }
+        _ => fail .InvalidStatus
+    }
+    let val = consume_text_arg(mut p)?
+    let statuses = parse_status_value(val)?
+    let expr = FilterExpr.from_pred(.StatusIn(move statuses))
+    if neg { FilterExpr.negate(expr) } else { expr }
+}
+
+priv fn parse_natural_tag_clause(mut p: QParser) -> FilterExpr fails { QueryError } {
+    let neg = consume_includes_or_does_not_include(mut p, true)?
+    let raw_tag = consume_text_arg(mut p)?
+    let t = normalize_tag_value(raw_tag)?
+    let expr = FilterExpr.from_pred(.TagIncludes(move t))
+    if neg { FilterExpr.negate(expr) } else { expr }
+}
+
+priv fn parse_natural_path_clause(mut p: QParser) -> FilterExpr fails { QueryError } {
+    let neg = consume_includes_or_does_not_include(mut p, true)?
+    let arg = consume_text_arg(mut p)?
+    if arg.trim().is_empty() {
+        fail .MissingValue
+    }
+    let expr = FilterExpr.from_pred(.PathIncludes(move arg))
+    if neg { FilterExpr.negate(expr) } else { expr }
+}
+
+priv fn parse_natural_folder_clause(mut p: QParser) -> FilterExpr fails { QueryError } {
+    let w = match peek_tok(p) {
+        .Word(s) => brulion_vault.fold_search(s)
+        _ => fail .UnexpectedToken
+    }
+    let neg = false
+    let is_includes = false
+    if w == "is" {
+        let _ = advance_tok(mut p)
+        if word_folded(peek_tok(p)) is .Some(nw) && nw == "not" {
+            let _ = advance_tok(mut p)
+            neg = true
+        }
+    } else if w == "includes" || w == "include" || w == "does" || w == "do" {
+        neg = consume_includes_or_does_not_include(mut p, false)?
+        is_includes = true
+    } else {
+        fail .UnexpectedToken
+    }
+    let arg = consume_text_arg(mut p)?
+    let expr = if is_includes {
+        if arg.trim().is_empty() {
+            fail .MissingValue
+        }
+        FilterExpr.from_pred(.PathIncludes(move arg))
+    } else {
+        FilterExpr.from_pred(.FolderIs(move arg))
+    }
+    if neg { FilterExpr.negate(expr) } else { expr }
+}
+
+priv fn parse_natural_page_clause(mut p: QParser) -> FilterExpr fails { QueryError } {
+    let neg = consume_includes_or_does_not_include(mut p, true)?
+    let arg = consume_text_arg(mut p)?
+    if arg.trim().is_empty() {
+        fail .MissingValue
+    }
+    let expr = FilterExpr.from_pred(.PageIs(move arg))
+    if neg { FilterExpr.negate(expr) } else { expr }
+}
+
+priv fn parse_natural_description_clause(mut p: QParser) -> FilterExpr fails { QueryError } {
+    let neg = consume_includes_or_does_not_include(mut p, false)?
+    let arg = consume_text_arg(mut p)?
+    if arg.is_empty() {
+        fail .MissingValue
+    }
+    let expr = FilterExpr.from_pred(.DescriptionIncludes(move arg))
+    if neg { FilterExpr.negate(expr) } else { expr }
+}
+
+priv fn consume_includes_or_does_not_include(mut p: QParser, allow_is: bool) -> bool fails { QueryError } {
+    let w = match peek_tok(p) {
+        .Word(s) => brulion_vault.fold_search(s)
+        _ => fail .UnexpectedToken
+    }
+    if w == "includes" || w == "include" || w == "contains" {
+        let _ = advance_tok(mut p)
+        return false
+    }
+    if allow_is && w == "is" {
+        let _ = advance_tok(mut p)
+        if word_folded(peek_tok(p)) is .Some(nw) && nw == "not" {
+            let _ = advance_tok(mut p)
+            return true
+        }
+        return false
+    }
+    if (w == "does" || w == "do")
+        && word_folded(peek_tok_at(p, 1u64)) is .Some(w1) && w1 == "not"
+        && word_folded(peek_tok_at(p, 2u64)) is .Some(w2) && (w2 == "include" || w2 == "includes" || w2 == "contain")
+    {
+        let _ = advance_tok(mut p)
+        let _ = advance_tok(mut p)
+        let _ = advance_tok(mut p)
+        return true
+    }
+    fail .UnexpectedToken
+}
+
+priv fn parse_natural_priority_clause(mut p: QParser) -> FilterExpr fails { QueryError } {
+    if !(word_folded(peek_tok(p)) is .Some(w) && w == "is") {
+        fail .InvalidPriority
+    }
+    let _ = advance_tok(mut p)
+    let neg = false
+    let op = PriorityCmpOp.Is
+    if word_folded(peek_tok(p)) is .Some(m) {
+        if m == "not" {
+            let _ = advance_tok(mut p)
+            neg = true
+        } else if m == "above" {
+            let _ = advance_tok(mut p)
+            op = .Above
+        } else if m == "below" {
+            let _ = advance_tok(mut p)
+            op = .Below
+        }
+    }
+    let raw_lvl = consume_text_arg(mut p)?
+    let level = parse_priority_value(raw_lvl)?
+    let expr = FilterExpr.from_pred(.PriorityCmp { op, level })
+    if neg { FilterExpr.negate(expr) } else { expr }
+}
+
+priv fn parse_natural_date_clause(mut p: QParser, field: DateField) -> FilterExpr fails { QueryError } {
+    let w = match peek_tok(p) {
+        .Word(s) => brulion_vault.fold_search(s)
+        _ => fail .InvalidDate
+    }
+    if w == "overdue" || w == "zalegle" {
+        let _ = advance_tok(mut p)
+        return FilterExpr.from_pred(.Overdue { field, today: p.today })
+    }
+
+    let op = DateCmpOp.On
+    let explicit_op = false
+    if w == "before" || w == "<" {
+        let _ = advance_tok(mut p)
+        op = .Before
+        explicit_op = true
+    } else if w == "after" || w == ">" {
+        let _ = advance_tok(mut p)
+        op = .After
+        explicit_op = true
+    } else if w == "<=" {
+        let _ = advance_tok(mut p)
+        op = .OnOrBefore
+        explicit_op = true
+    } else if w == ">=" {
+        let _ = advance_tok(mut p)
+        op = .OnOrAfter
+        explicit_op = true
+    } else if w == "on" {
+        let _ = advance_tok(mut p)
+        if word_folded(peek_tok(p)) is .Some(w1) && w1 == "or"
+            && word_folded(peek_tok_at(p, 1u64)) is .Some(w2) && (w2 == "before" || w2 == "after")
+        {
+            let _ = advance_tok(mut p)
+            let _ = advance_tok(mut p)
+            op = if w2 == "before" { DateCmpOp.OnOrBefore } else { DateCmpOp.OnOrAfter }
+            explicit_op = true
+        } else {
+            op = .On
+        }
+    } else if w == "is" || w == "=" {
+        let _ = advance_tok(mut p)
+        op = .On
+    } else {
+        fail .InvalidDate
+    }
+
+    let expr_str = consume_date_phrase(mut p)?
+    let parsed = resolve_date_expr(expr_str, p.today)?
+    match parsed {
+        .Range(range) => FilterExpr.from_pred(.DateRangeCmp { field, op, range })
+        .None => {
+            if explicit_op {
+                fail .InvalidDate
+            }
+            FilterExpr.negate(FilterExpr.from_pred(.HasDate(field)))
+        }
+        .Any => {
+            if explicit_op {
+                fail .InvalidDate
+            }
+            FilterExpr.from_pred(.HasDate(field))
+        }
+        .Overdue => {
+            if explicit_op {
+                fail .InvalidDate
+            }
+            FilterExpr.from_pred(.Overdue { field, today: p.today })
+        }
+    }
+}
+
+priv fn consume_date_phrase(mut p: QParser) -> str fails { QueryError } {
+    let first = consume_text_arg(mut p)?
+    let flo = brulion_vault.fold_search(first)
+    if (flo == "this" || flo == "next" || flo == "last" || flo == "ten" || flo == "przyszly" || flo == "zeszly" || flo == "diese" || flo == "nachste" || flo == "letzte")
+        && word_folded(peek_tok(p)) is .Some(nxt)
+    {
+        if nxt == "week" || nxt == "month" || nxt == "year"
+            || nxt == "tydzien" || nxt == "miesiac" || nxt == "rok"
+            || nxt == "woche" || nxt == "monat" || nxt == "jahr"
+            || weekday_of(nxt).is_some()
+        {
+            let _ = advance_tok(mut p)
+            return "${first}-${nxt}"
+        }
+    }
+    first
+}
+
+priv fn parse_has_or_no_clause(mut p: QParser, negated: bool) -> FilterExpr fails { QueryError } {
+    let w = match peek_tok(p) {
+        .Word(s) => brulion_vault.fold_search(s)
+        _ => fail .UnknownClause
+    }
+    if w == "due" {
+        let _ = advance_tok(mut p)
+        if word_folded(peek_tok(p)) is .Some(d) && d == "date" {
+            let _ = advance_tok(mut p)
+        }
+        let base = FilterExpr.from_pred(.HasDate(.Due))
+        return if negated { FilterExpr.negate(base) } else { base }
+    }
+    if w == "scheduled" {
+        let _ = advance_tok(mut p)
+        if word_folded(peek_tok(p)) is .Some(d) && d == "date" {
+            let _ = advance_tok(mut p)
+        }
+        let base = FilterExpr.from_pred(.HasDate(.Scheduled))
+        return if negated { FilterExpr.negate(base) } else { base }
+    }
+    if w == "done" {
+        let _ = advance_tok(mut p)
+        if word_folded(peek_tok(p)) is .Some(d) && d == "date" {
+            let _ = advance_tok(mut p)
+        }
+        let base = FilterExpr.from_pred(.HasDate(.Done))
+        return if negated { FilterExpr.negate(base) } else { base }
+    }
+    if w == "reminder" || w == "reminders" || w == "przypomnienie" {
+        let _ = advance_tok(mut p)
+        let base = FilterExpr.from_pred(.HasReminder)
+        return if negated { FilterExpr.negate(base) } else { base }
+    }
+    if w == "prop" || w == "property" {
+        let _ = advance_tok(mut p)
+        let key_raw = consume_text_arg(mut p)?
+        let key = fold_prop_key(key_raw)
+        if key.is_empty() {
+            fail .InvalidProperty
+        }
+        let op = if negated { PropCmpOp.None } else { PropCmpOp.Any }
+        return FilterExpr.from_pred(.PropMatch { key, op, value: "" })
+    }
+    fail .UnknownClause
+}
+
+priv fn parse_natural_prop_clause(mut p: QParser) -> FilterExpr fails { QueryError } {
+    let raw_key = consume_text_arg(mut p)?
+    // Support compact `prop key!=value` or `prop key=value` when no spaces around operator
+    if !(peek_tok(p) is .Word(w) && is_prop_op_word(brulion_vault.fold_search(w))) {
+        let neq_idx = try raw_key.find("!=")
+        if neq_idx is .Ok(pos) {
+            let kb: [u8] = raw_key
+            let k = fold_prop_key(bytes_slice(kb, 0u64, pos))
+            let v = unquote_str(bytes_slice(kb, pos + 2u64, kb.len()))
+            if k.is_empty() || v.is_empty() {
+                fail .InvalidProperty
+            }
+            return FilterExpr.from_pred(.PropMatch { key: k, op: .NotEq, value: v })
+        }
+        let eq_idx = try raw_key.find("=")
+        if eq_idx is .Ok(pos) {
+            let kb: [u8] = raw_key
+            let k = fold_prop_key(bytes_slice(kb, 0u64, pos))
+            let v = unquote_str(bytes_slice(kb, pos + 1u64, kb.len()))
+            if k.is_empty() || v.is_empty() {
+                fail .InvalidProperty
+            }
+            return FilterExpr.from_pred(.PropMatch { key: k, op: .Eq, value: v })
+        }
+    }
+
+    let key = fold_prop_key(raw_key)
+    if key.is_empty() {
+        fail .InvalidProperty
+    }
+    let op_tok = match advance_tok(mut p) {
+        .Word(s) => brulion_vault.fold_search(s)
+        _ => fail .InvalidProperty
+    }
+    let op = if op_tok == "=" || op_tok == "==" || op_tok == "is" {
+        PropCmpOp.Eq
+    } else if op_tok == "!=" {
+        PropCmpOp.NotEq
+    } else if op_tok == "contains" || op_tok == "includes" {
+        PropCmpOp.Contains
+    } else if op_tok == "<" {
+        PropCmpOp.Less
+    } else if op_tok == "<=" {
+        PropCmpOp.LessOrEq
+    } else if op_tok == ">" {
+        PropCmpOp.Greater
+    } else if op_tok == ">=" {
+        PropCmpOp.GreaterOrEq
+    } else {
+        fail .InvalidProperty
+    }
+    let val = consume_text_arg(mut p)?
+    if val.is_empty() {
+        fail .InvalidProperty
+    }
+    FilterExpr.from_pred(.PropMatch { key, op, value: val })
+}
+
+priv fn is_prop_op_word(lo: str) -> bool {
+    lo == "=" || lo == "==" || lo == "!=" || lo == "is" || lo == "contains" || lo == "includes"
+        || lo == "<" || lo == "<=" || lo == ">" || lo == ">="
+}
+
+priv fn parse_natural_links_clause(mut p: QParser) -> FilterExpr fails { QueryError } {
+    if !(word_folded(peek_tok(p)) is .Some(w) && w == "to") {
+        fail .UnexpectedToken
+    }
+    let _ = advance_tok(mut p)
+    let raw_target = consume_text_arg(mut p)?
+    let target = unbracket(raw_target)
+    if target.is_empty() {
+        fail .MissingValue
+    }
+    FilterExpr.from_pred(.LinksTo(move target))
+}
+
+// =============================================================================
+// Compact Brulion §10 `key:value` and `key::value` Parsing
+// =============================================================================
+
+priv fn parse_compact_property(raw_key: str, raw_val: str) -> FilterExpr fails { QueryError } {
+    let neg = raw_key.starts_with("-")
+    let key_clean = unquote_str(strip_leading_minus(raw_key))
+    let key = fold_prop_key(key_clean)
+    if key.is_empty() {
+        fail .InvalidProperty
+    }
+    let parts = split_comma_values_raw(raw_val)
+    if parts.is_empty() {
+        fail .InvalidProperty
+    }
+    let combined: Option<FilterExpr> = .None
+    for part in parts {
+        let trimmed = part.trim()
+        if trimmed.is_empty() {
+            continue
+        }
+        let op = PropCmpOp.Eq
+        let rest = trimmed
+        let explicit_op = false
+        if rest.starts_with("<=") {
+            op = .LessOrEq
+            rest = slice_tail(rest, 2u64).trim()
+            explicit_op = true
+        } else if rest.starts_with(">=") {
+            op = .GreaterOrEq
+            rest = slice_tail(rest, 2u64).trim()
+            explicit_op = true
+        } else if rest.starts_with("!=") {
+            op = .NotEq
+            rest = slice_tail(rest, 2u64).trim()
+            explicit_op = true
+        } else if rest.starts_with("<") {
+            op = .Less
+            rest = slice_tail(rest, 1u64).trim()
+            explicit_op = true
+        } else if rest.starts_with(">") {
+            op = .Greater
+            rest = slice_tail(rest, 1u64).trim()
+            explicit_op = true
+        } else if rest.starts_with("=") {
+            op = .Eq
+            rest = slice_tail(rest, 1u64).trim()
+            explicit_op = true
+        }
+        if rest.is_empty() {
+            fail .InvalidProperty
+        }
+        let was_quoted = is_wrapped_quoted(rest)
+        let val = unquote_str(rest)
+        let pred = if !was_quoted && !explicit_op {
+            let kw = fold_prop_key(val)
+            if kw == "none" || kw == "brak" || kw == "empty" || kw == "puste" || kw == "keine" || kw == "leer" {
+                Predicate.PropMatch { key: key.clone(), op: .None, value: "" }
+            } else if kw == "any" || kw == "dowolna" || kw == "exists" || kw == "beliebig" || kw == "vorhanden" {
+                Predicate.PropMatch { key: key.clone(), op: .Any, value: "" }
+            } else {
+                Predicate.PropMatch { key: key.clone(), op, value: val }
+            }
+        } else {
+            Predicate.PropMatch { key: key.clone(), op, value: val }
+        }
+        let item_expr = FilterExpr.from_pred(move pred)
+        combined = match combined {
+            .None => .Some(move item_expr)
+            .Some(prev) => .Some(FilterExpr.or_expr(prev, item_expr))
+        }
+    }
+    let expr = match combined {
+        .Some(e) => e
+        .None => fail .InvalidProperty
+    }
+    if neg { FilterExpr.negate(expr) } else { expr }
+}
+
+priv fn parse_compact_filter(raw_key: str, raw_val: str, today: brulion_dates.Date) -> FilterExpr fails { QueryError } {
+    let neg = raw_key.starts_with("-")
+    let k = brulion_vault.fold_search(strip_leading_minus(raw_key))
+    let vals = split_comma_values(raw_val)
+    if vals.is_empty() {
+        fail .MissingValue
+    }
+
+    // Status
+    if k == "status" || k == "stan" || k == "zustand" {
+        let statuses: Vec<brulion_markdown.TaskStatus> = []
+        for v in vals {
+            let st_list = parse_status_value(v)?
+            for s in st_list {
+                if !statuses.contains(s) {
+                    statuses.push(s)
+                }
+            }
+        }
+        let expr = FilterExpr.from_pred(.StatusIn(move statuses))
+        return if neg { FilterExpr.negate(expr) } else { expr }
+    }
+
+    // Priority
+    if k == "priority" || k == "priorytet" || k == "prio" || k == "prioritat" || k == "prioritaet" {
+        let combined: Option<FilterExpr> = .None
+        for v in vals {
+            let lvl = parse_priority_value(v)?
+            let item = FilterExpr.from_pred(.PriorityCmp { op: .Is, level: lvl })
+            combined = match combined {
+                .None => .Some(move item)
+                .Some(prev) => .Some(FilterExpr.or_expr(prev, item))
+            }
+        }
+        let expr = match combined {
+            .Some(e) => e
+            .None => fail .InvalidPriority
+        }
+        return if neg { FilterExpr.negate(expr) } else { expr }
+    }
+
+    // Tag
+    if k == "tag" || k == "tags" || k == "tagi" {
+        let combined: Option<FilterExpr> = .None
+        for v in vals {
+            let t = normalize_tag_value(v)?
+            let item = FilterExpr.from_pred(.TagIncludes(move t))
+            combined = match combined {
+                .None => .Some(move item)
+                .Some(prev) => .Some(FilterExpr.or_expr(prev, item))
+            }
+        }
+        let expr = match combined {
+            .Some(e) => e
+            .None => fail .MissingValue
+        }
+        return if neg { FilterExpr.negate(expr) } else { expr }
+    }
+
+    // Path / Folder
+    if k == "path" || k == "sciezka" || k == "folder" || k == "pfad" || k == "ordner" {
+        let combined: Option<FilterExpr> = .None
+        for v in vals {
+            if v.trim().is_empty() {
+                fail .MissingValue
+            }
+            let item = FilterExpr.from_pred(.PathPrefix(v.clone()))
+            combined = match combined {
+                .None => .Some(move item)
+                .Some(prev) => .Some(FilterExpr.or_expr(prev, item))
+            }
+        }
+        let expr = match combined {
+            .Some(e) => e
+            .None => fail .MissingValue
+        }
+        return if neg { FilterExpr.negate(expr) } else { expr }
+    }
+
+    // Page
+    if k == "page" || k == "strona" || k == "seite" {
+        let combined: Option<FilterExpr> = .None
+        for v in vals {
+            if v.trim().is_empty() {
+                fail .MissingValue
+            }
+            let item = FilterExpr.from_pred(.PageIs(v.clone()))
+            combined = match combined {
+                .None => .Some(move item)
+                .Some(prev) => .Some(FilterExpr.or_expr(prev, item))
+            }
+        }
+        let expr = match combined {
+            .Some(e) => e
+            .None => fail .MissingValue
+        }
+        return if neg { FilterExpr.negate(expr) } else { expr }
+    }
+
+    // Ref / Links
+    if k == "ref" || k == "link" || k == "links" || k == "linki" || k == "odnosnik" || k == "verweis" || k == "verweise" {
+        let combined: Option<FilterExpr> = .None
+        for v in vals {
+            let tgt = unbracket(v)
+            if tgt.is_empty() {
+                fail .MissingValue
+            }
+            let item = FilterExpr.from_pred(.LinksTo(move tgt))
+            combined = match combined {
+                .None => .Some(move item)
+                .Some(prev) => .Some(FilterExpr.or_expr(prev, item))
+            }
+        }
+        let expr = match combined {
+            .Some(e) => e
+            .None => fail .MissingValue
+        }
+        return if neg { FilterExpr.negate(expr) } else { expr }
+    }
+
+    // Text
+    if k == "text" || k == "tekst" {
+        let combined: Option<FilterExpr> = .None
+        for v in vals {
+            if v.is_empty() {
+                fail .MissingValue
+            }
+            let item = FilterExpr.from_pred(.TextIncludes(v.clone()))
+            combined = match combined {
+                .None => .Some(move item)
+                .Some(prev) => .Some(FilterExpr.or_expr(prev, item))
+            }
+        }
+        let expr = match combined {
+            .Some(e) => e
+            .None => fail .MissingValue
+        }
+        return if neg { FilterExpr.negate(expr) } else { expr }
+    }
+
+    // Dates (`due:`, `scheduled:`, `done:`, `date:`)
+    let df_opt: Option<DateField> = if k == "due" || k == "termin" || k == "deadline" || k == "fallig" || k == "faellig" || k == "frist" {
+        .Some(.Due)
+    } else if k == "scheduled" || k == "zaplanowane" || k == "plan" || k == "geplant" {
+        .Some(.Scheduled)
+    } else if k == "done" || k == "zrobione" || k == "wykonane" || k == "erledigt" {
+        .Some(.Done)
+    } else if k == "date" || k == "data" || k == "dzien" || k == "datum" {
+        .Some(.JournalDate)
+    } else {
+        .None
+    }
+    if df_opt is .Some(field) {
+        let combined: Option<FilterExpr> = .None
+        for v in vals {
+            let item = parse_compact_date_cond(field, v, today)?
+            combined = match combined {
+                .None => .Some(move item)
+                .Some(prev) => .Some(FilterExpr.or_expr(prev, item))
+            }
+        }
+        let expr = match combined {
+            .Some(e) => e
+            .None => fail .InvalidDate
+        }
+        return if neg { FilterExpr.negate(expr) } else { expr }
+    }
+
+    // Reminder shorthand `remind:any` / `remind:none`
+    if k == "remind" || k == "reminder" || k == "przypomnienie" || k == "erinnerung" {
+        let kw = fold_prop_key(vals[0u64])
+        if kw == "any" || kw == "dowolna" || kw == "vorhanden" {
+            let expr = FilterExpr.from_pred(.HasReminder)
+            return if neg { FilterExpr.negate(expr) } else { expr }
+        }
+        if kw == "none" || kw == "brak" || kw == "keine" {
+            let expr = FilterExpr.negate(FilterExpr.from_pred(.HasReminder))
+            return if neg { FilterExpr.negate(expr) } else { expr }
+        }
+        fail .InvalidDate
+    }
+
+    fail .UnknownClause
+}
+
+priv fn parse_compact_date_cond(field: DateField, raw: str, today: brulion_dates.Date) -> FilterExpr fails { QueryError } {
+    let rest = raw.trim()
+    let op = DateCmpOp.On
+    let explicit_op = false
+    if rest.starts_with("<=") {
+        op = .OnOrBefore
+        rest = slice_tail(rest, 2u64).trim()
+        explicit_op = true
+    } else if rest.starts_with(">=") {
+        op = .OnOrAfter
+        rest = slice_tail(rest, 2u64).trim()
+        explicit_op = true
+    } else if rest.starts_with("<") {
+        op = .Before
+        rest = slice_tail(rest, 1u64).trim()
+        explicit_op = true
+    } else if rest.starts_with(">") {
+        op = .After
+        rest = slice_tail(rest, 1u64).trim()
+        explicit_op = true
+    } else if rest.starts_with("=") {
+        op = .On
+        rest = slice_tail(rest, 1u64).trim()
+    }
+    let parsed = resolve_date_expr(rest, today)?
+    match parsed {
+        .Range(range) => FilterExpr.from_pred(.DateRangeCmp { field, op, range })
+        .None => {
+            if explicit_op { fail .InvalidDate }
+            FilterExpr.negate(FilterExpr.from_pred(.HasDate(field)))
+        }
+        .Any => {
+            if explicit_op { fail .InvalidDate }
+            FilterExpr.from_pred(.HasDate(field))
+        }
+        .Overdue => {
+            if explicit_op { fail .InvalidDate }
+            FilterExpr.from_pred(.Overdue { field, today })
+        }
+    }
+}
+
+// =============================================================================
+// Value Alias Tables & Compact String Splitting Helpers
+// =============================================================================
+
+priv fn is_type_key(k: str) -> bool {
+    k == "type" || k == "typ" || k == "art"
+}
+
+priv fn is_sort_key(k: str) -> bool {
+    k == "sort" || k == "sortuj" || k == "sortieren" || k == "sortierung"
+}
+
+priv fn is_group_key(k: str) -> bool {
+    k == "group" || k == "grupuj" || k == "gruppieren" || k == "gruppierung"
+}
+
+priv fn parse_target_value(raw: str) -> QueryTarget fails { QueryError } {
+    let k = fold_prop_key(raw)
+    if k == "tasks" || k == "task" || k == "zadania" || k == "zadanie" || k == "aufgaben" || k == "aufgabe" {
+        return .Tasks
+    }
+    if k == "pages" || k == "page" || k == "strony" || k == "strona" || k == "notes" || k == "notatki" || k == "seiten" || k == "seite" || k == "notizen" || k == "notiz" {
+        return .Pages
+    }
+    if k == "blocks" || k == "block" || k == "bloki" || k == "blok" || k == "blocke" || k == "bloecke" {
+        return .Blocks
+    }
+    fail .InvalidTarget
+}
+
+priv fn parse_status_value(raw: str) -> Vec<brulion_markdown.TaskStatus> fails { QueryError } {
+    let k = fold_prop_key(raw)
+    if k == "todo" || k == "do-zrobienia" || k == "dozrobienia" || k == "zu-erledigen" || k == "zuerledigen" {
+        return [.Todo]
+    }
+    if k == "doing" || k == "in-progress" || k == "w-toku" || k == "wtoku" || k == "in-arbeit" || k == "inarbeit" {
+        return [.Doing]
+    }
+    if k == "done" || k == "zrobione" || k == "wykonane" || k == "erledigt" || k == "fertig" {
+        return [.Done]
+    }
+    if k == "cancelled" || k == "canceled" || k == "anulowane" || k == "abgebrochen" || k == "storniert" {
+        return [.Cancelled]
+    }
+    if k == "deferred" || k == "waiting" || k == "odlozone" || k == "zuruckgestellt" || k == "zurueckgestellt" || k == "verschoben" || k == "wartet" || k == "wartend" {
+        return [.Deferred]
+    }
+    if k == "open" || k == "otwarte" || k == "offen" {
+        return [.Todo, .Doing]
+    }
+    if k == "closed" || k == "zamkniete" || k == "geschlossen" || k == "abgeschlossen" {
+        return [.Done, .Cancelled]
+    }
+    if k == "all" || k == "any" || k == "wszystkie" || k == "alle" {
+        return [.Todo, .Doing, .Done, .Cancelled, .Deferred]
+    }
+    fail .InvalidStatus
+}
+
+priv fn parse_priority_value(raw: str) -> brulion_markdown.Priority fails { QueryError } {
+    let k = fold_prop_key(raw)
+    if k == "highest" || k == "najwyzszy" || k == "hochste" || k == "hoechste" {
+        return .Highest
+    }
+    if k == "high" || k == "wysoki" || k == "hoch" {
+        return .High
+    }
+    if k == "medium" || k == "sredni" || k == "mittel" {
+        return .Medium
+    }
+    if k == "low" || k == "niski" || k == "niedrig" {
+        return .Low
+    }
+    if k == "lowest" || k == "najnizszy" || k == "niedrigste" {
+        return .Lowest
+    }
+    if k == "none" || k == "normal" || k == "brak" || k == "normalny" || k == "keine" {
+        return .None
+    }
+    fail .InvalidPriority
+}
+
+priv fn parse_sort_field(raw: str) -> SortField fails { QueryError } {
+    let k = fold_prop_key(raw)
+    if k == "due" || k == "termin" || k == "fallig" || k == "faellig" || k == "frist" {
+        return .Due
+    }
+    if k == "scheduled" || k == "zaplanowane" || k == "geplant" {
+        return .Scheduled
+    }
+    if k == "priority" || k == "priorytet" || k == "prio" || k == "prioritat" || k == "prioritaet" {
+        return .Priority
+    }
+    if k == "path" || k == "sciezka" || k == "pfad" {
+        return .Path
+    }
+    if k == "title" || k == "tytul" || k == "page" || k == "strona" || k == "seite" || k == "titel" {
+        return .Title
+    }
+    if k == "status" || k == "stan" || k == "zustand" {
+        return .Status
+    }
+    if k == "date" || k == "data" || k == "datum" {
+        return .Date
+    }
+    fail .InvalidSort
+}
+
+priv fn parse_group_field(raw: str) -> GroupField fails { QueryError } {
+    let k = fold_prop_key(raw)
+    if k == "path" || k == "sciezka" || k == "pfad" {
+        return .Path
+    }
+    if k == "folder" || k == "katalog" || k == "ordner" {
+        return .Folder
+    }
+    if k == "page" || k == "strona" || k == "seite" || k == "title" || k == "tytul" {
+        return .Page
+    }
+    if k == "status" || k == "stan" || k == "zustand" {
+        return .Status
+    }
+    if k == "priority" || k == "priorytet" || k == "prio" || k == "prioritat" || k == "prioritaet" {
+        return .Priority
+    }
+    if k == "due" || k == "termin" || k == "fallig" || k == "faellig" || k == "frist" {
+        return .Due
+    }
+    if k == "scheduled" || k == "zaplanowane" || k == "geplant" {
+        return .Scheduled
+    }
+    if k == "tag" || k == "tags" || k == "tagi" {
+        return .Tag
+    }
+    fail .InvalidGroup
+}
+
+priv fn parse_limit_value(raw: str) -> u64 fails { QueryError } {
+    let clean = raw.trim()
+    if clean.is_empty() {
+        fail .InvalidLimit
+    }
+    let n_opt: Option<u64> = try std.num.parse_u64(clean)
+    match n_opt {
+        .Some(n) if n >= 1u64 && n <= 10000u64 => n
+        _ => fail .InvalidLimit
+    }
+}
+
+priv fn normalize_tag_value(raw: str) -> str fails { QueryError } {
+    let t = raw.trim()
+    if t.starts_with("#") {
+        t = slice_tail(t, 1u64)
+    }
+    t = unbracket(t)
+    let folded = brulion_vault.fold_search(t)
+    if folded.is_empty() {
+        fail .MissingValue
+    }
+    folded
+}
+
+priv fn unbracket(raw: str) -> str {
+    let t = raw.trim()
+    if t.len() >= 4u64 && t.starts_with("[[") && t.ends_with("]]") {
+        let b: [u8] = t
+        let inner = bytes_slice(b, 2u64, b.len() - 2u64).trim()
+        let pipe = try inner.find("|")
+        match pipe {
+            .Ok(pos) => {
+                let ib: [u8] = inner
+                bytes_slice(ib, 0u64, pos).trim()
+            }
+            .Err(_) => inner
+        }
+    } else {
+        t
+    }
+}
+
+priv fn is_wrapped_quoted(raw: str) -> bool {
+    let t = raw.trim()
+    let b: [u8] = t
+    let qk = opening_quote_kind(b, 0u64)
+    if qk is .None {
+        return false
+    }
+    match scan_quoted_end(b, 0u64, qk) {
+        .Some(span) => span.1 == b.len()
+        .None => false
+    }
+}
+
+priv fn unquote_str(raw: str) -> str {
+    let t = raw.trim()
+    let b: [u8] = t
+    let qk = opening_quote_kind(b, 0u64)
+    if qk is .None {
+        return t
+    }
+    match scan_quoted_end(b, 0u64, qk) {
+        .Some(span) if span.1 == b.len() => decode_quoted_inner(b, opening_quote_len(qk), span.0, qk)
+        _ => t
+    }
+}
+
+priv fn split_double_colon_compact(raw: str) -> Option<(str, str)> {
+    let b: [u8] = raw
+    let n = b.len()
+    let i = 0u64
+    if n >= 1u64 && b[0u64] == 45u8 {
+        i = 1u64
+    }
+    // Handle quoted property key: `"termin oddania"::val`
+    let qk = opening_quote_kind(b, i)
+    if !(qk is .None) {
+        if scan_quoted_end(b, i, qk) is .Some(span) {
+            let after = span.1
+            if after + 1u64 < n && b[after] == 58u8 && b[after + 1u64] == 58u8 {
+                return .Some((bytes_slice(b, 0u64, after), bytes_slice(b, after + 2u64, n)))
+            }
+        }
+        return .None
+    }
+    while i + 1u64 < n {
+        if b[i] == 58u8 && b[i + 1u64] == 58u8 {
+            if i == 0u64 || (i == 1u64 && b[0u64] == 45u8) {
+                return .None
+            }
+            return .Some((bytes_slice(b, 0u64, i), bytes_slice(b, i + 2u64, n)))
+        }
+        if b[i] == 58u8 {
+            return .None
+        }
+        i = i + 1u64
+    }
+    .None
+}
+
+priv fn split_single_colon_compact(raw: str) -> Option<(str, str)> {
+    let b: [u8] = raw
+    let n = b.len()
+    let i = 0u64
+    if n >= 1u64 && b[0u64] == 45u8 {
+        i = 1u64
+    }
+    let key_start = i
+    while i < n {
+        if b[i] == 58u8 {
+            if i == key_start {
+                return .None
+            }
+            // Reject `::` and URLs `http://`
+            if i + 1u64 < n && b[i + 1u64] == 58u8 {
+                return .None
+            }
+            if i + 2u64 < n && b[i + 1u64] == 47u8 && b[i + 2u64] == 47u8 {
+                return .None
+            }
+            return .Some((bytes_slice(b, 0u64, i), bytes_slice(b, i + 1u64, n)))
+        }
+        // Only key characters allowed before `:`
+        let ch = b[i]
+        let ok = (ch >= 65u8 && ch <= 90u8) || (ch >= 97u8 && ch <= 122u8)
+            || (ch >= 48u8 && ch <= 57u8) || ch == 95u8 || ch == 45u8 || ch >= 128u8
+        if !ok {
+            return .None
+        }
+        i = i + 1u64
+    }
+    .None
+}
+
+priv fn split_comma_values_raw(val: str) -> Vec<str> {
+    let b: [u8] = val
+    let n = b.len()
+    let out: Vec<str> = []
+    let start = 0u64
+    let i = 0u64
+    while i < n {
+        let qk = opening_quote_kind(b, i)
+        if !(qk is .None) {
+            if scan_quoted_end(b, i, qk) is .Some(span) {
+                i = span.1
+                continue
+            }
+        }
+        if b[i] == 91u8 && i + 1u64 < n && b[i + 1u64] == 91u8 {
+            if find_double_rbracket(b, i + 2u64) is .Some(end_br) {
+                i = end_br
+                continue
+            }
+        }
+        if b[i] == 44u8 {
+            let part = bytes_slice(b, start, i).trim()
+            if !part.is_empty() {
+                out.push(move part)
+            }
+            start = i + 1u64
+        }
+        i = i + 1u64
+    }
+    let tail = bytes_slice(b, start, n).trim()
+    if !tail.is_empty() {
+        out.push(move tail)
+    }
+    out
+}
+
+priv fn split_comma_values(val: str) -> Vec<str> {
+    let raw_parts = split_comma_values_raw(val)
+    let out: Vec<str> = []
+    for p in raw_parts {
+        let clean = unquote_str(p).trim()
+        if !clean.is_empty() {
+            out.push(move clean)
+        }
+    }
+    out
+}
+
+priv fn strip_leading_minus(s: str) -> str {
+    if s.starts_with("-") {
+        slice_tail(s, 1u64)
+    } else {
+        s.clone()
+    }
+}
+
+priv fn strip_trailing_comma(s: str) -> str {
+    if s.ends_with(",") && s.len() >= 1u64 {
+        let b: [u8] = s
+        bytes_slice(b, 0u64, b.len() - 1u64)
+    } else {
+        s.clone()
+    }
+}
+
+priv fn slice_tail(s: str, start: u64) -> str {
+    let b: [u8] = s
+    if start >= b.len() {
+        return ""
+    }
+    bytes_slice(b, start, b.len())
+}

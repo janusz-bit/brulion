@@ -1,0 +1,718 @@
+namespace brulion_fsrs
+
+// =============================================================================
+// FSRS-6 Spaced Repetition Scheduler & Whole-Note OSR Scheduling
+// Exact port of Brulion's shipped FSRS-6 implementation:
+//   - plugins/fiszki/src/fsrs.rs (py-fsrs 6.3.3 + ts-fsrs 6 FNV-1a/Mulberry32)
+//   - rust/crates/brulion-fsrsfit/src/lib.rs
+//   - docs/SYNTAX.md §15
+// Zero ambient authority (`caps: []`).
+// =============================================================================
+
+pub const FSRS6_PARAM_COUNT: u64 = 21u64
+pub const FSRS6_S_MIN: f64 = 0.001
+pub const FSRS6_D_MIN: f64 = 1.0
+pub const FSRS6_D_MAX: f64 = 10.0
+pub const FSRS6_DEFAULT_RETENTION: f64 = 0.9
+pub const FSRS6_DEFAULT_MAX_INTERVAL: i64 = 36500i64
+
+/// Published FSRS-6 default parameters (21 weights, w[0..21]), matching
+/// `plugins/fiszki/src/fsrs.rs::DEFAULT_W` and `brulion-fsrsfit::DEFAULT_WEIGHTS`.
+pub const FSRS6_DEFAULT_WEIGHTS: [f64; 21] = [
+    0.212
+    1.2931
+    2.3065
+    8.2956
+    6.4133
+    0.8334
+    3.0194
+    0.001
+    1.8722
+    0.1666
+    0.796
+    1.4835
+    0.0614
+    0.2629
+    1.6483
+    0.6014
+    1.8729
+    0.5425
+    0.0912
+    0.0658
+    0.1542
+]
+
+/// FSRS card lifecycle state (0 New, 1 Learning, 2 Review, 3 Relearning).
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum CardState {
+    New
+    Learning
+    Review
+    Relearning
+}
+
+/// FSRS review rating (Again = 1, Hard = 2, Good = 3, Easy = 4).
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum Grade {
+    Again
+    Hard
+    Good
+    Easy
+}
+
+/// Persistent FSRS-6 memory and scheduling state for a single flashcard.
+@derive(Eq, Show, std.Json)
+pub struct FsrsCard {
+    pub state: CardState
+    pub stability: f64
+    pub difficulty: f64
+    pub reps: u64
+    pub lapses: u64
+    pub last_review: Option<brulion_dates.Date>
+    pub due: Option<brulion_dates.Date>
+}
+
+/// Tunable FSRS-6 scheduler parameters (21 weights, target retention, interval cap).
+/// `weights` serializes as a 21-element JSON array matching `.brulion/config.json`'s `fsrsWeights`.
+@derive(Eq, Show, std.Json)
+pub struct FsrsParams {
+    pub weights: Vec<f64>
+    pub desired_retention: f64
+    pub max_interval_days: i64
+}
+
+/// Result of applying a single review grade to an `FsrsCard`.
+@derive(Eq, Show, std.Json)
+pub struct ReviewOutcome {
+    pub card: FsrsCard
+    pub grade: Grade
+    pub interval_days: i64
+    pub retrievability: f64
+}
+
+/// Preview of all four possible grade outcomes for UI buttons and CLI commands.
+@derive(Eq, Show, std.Json)
+pub struct GradePreview {
+    pub again: ReviewOutcome
+    pub hard: ReviewOutcome
+    pub good: ReviewOutcome
+    pub easy: ReviewOutcome
+}
+
+/// Stability/difficulty pair reconstructed from an Obsidian Spaced Repetition SM-2 segment.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Sm2Memory {
+    pub stability: f64
+    pub difficulty: f64
+}
+
+/// Parameters for Obsidian Spaced Repetition whole-note `#review` scheduling (docs/SYNTAX.md §15).
+@derive(Copy, Eq, Show, std.Json)
+pub struct OsrNoteParams {
+    pub base_ease: f64 = 250.0
+    pub easy_bonus: f64 = 1.3
+    pub lapses_interval_change: f64 = 0.5
+    pub max_note_interval: i64 = 36525i64
+}
+
+/// Scheduled result for a whole-note `#review` grading action.
+@derive(Copy, Eq, Show, std.Json)
+pub struct OsrNoteOutcome {
+    pub interval: f64
+    pub ease: f64
+    pub due: brulion_dates.Date
+}
+
+// =============================================================================
+// Constructors & enum conversions
+// =============================================================================
+
+/// Returns the 21 published FSRS-6 default weights as a `Vec<f64>`.
+pub fn default_weights_vec() -> Vec<f64> {
+    let out: Vec<f64> = []
+    for i in 0..FSRS6_PARAM_COUNT {
+        out.push(FSRS6_DEFAULT_WEIGHTS[i])
+    }
+    out
+}
+
+/// Validates a `Vec<f64>` of 21 FSRS-6 weights (finite, `w[0..4] > 0`, `0 < w[20] <= 1`),
+/// returning `[f64; 21]` or falling back to `FSRS6_DEFAULT_WEIGHTS` if malformed.
+pub fn weights_to_array(weights: Vec<f64>) -> [f64; 21] {
+    if weights.len() != FSRS6_PARAM_COUNT {
+        return FSRS6_DEFAULT_WEIGHTS
+    }
+    for i in 0..FSRS6_PARAM_COUNT {
+        if !weights[i].is_finite() {
+            return FSRS6_DEFAULT_WEIGHTS
+        }
+    }
+    for i in 0..4u64 {
+        if weights[i] <= 0.0 {
+            return FSRS6_DEFAULT_WEIGHTS
+        }
+    }
+    if weights[20u64] <= 0.0 || weights[20u64] > 1.0 {
+        return FSRS6_DEFAULT_WEIGHTS
+    }
+    [
+        weights[0u64]
+        weights[1u64]
+        weights[2u64]
+        weights[3u64]
+        weights[4u64]
+        weights[5u64]
+        weights[6u64]
+        weights[7u64]
+        weights[8u64]
+        weights[9u64]
+        weights[10u64]
+        weights[11u64]
+        weights[12u64]
+        weights[13u64]
+        weights[14u64]
+        weights[15u64]
+        weights[16u64]
+        weights[17u64]
+        weights[18u64]
+        weights[19u64]
+        weights[20u64]
+    ]
+}
+
+/// Returns default FSRS-6 parameters (published 21 weights, 90% retention, 36,500-day cap).
+pub fn default_params() -> FsrsParams {
+    FsrsParams {
+        weights: default_weights_vec()
+        desired_retention: FSRS6_DEFAULT_RETENTION
+        max_interval_days: FSRS6_DEFAULT_MAX_INTERVAL
+    }
+}
+
+/// Returns default whole-note `#review` parameters matching Obsidian Spaced Repetition 1.15.4.
+pub fn default_osr_note_params() -> OsrNoteParams {
+    OsrNoteParams {}
+}
+
+/// Creates a brand-new unreviewed `FsrsCard`.
+pub fn new_card() -> FsrsCard {
+    FsrsCard {
+        state: .New
+        stability: 0.0
+        difficulty: 0.0
+        reps: 0u64
+        lapses: 0u64
+        last_review: .None
+        due: .None
+    }
+}
+
+/// Numeric FSRS rating: Again = 1, Hard = 2, Good = 3, Easy = 4.
+pub fn grade_rating(g: Grade) -> i64 {
+    match g {
+        .Again => 1i64
+        .Hard => 2i64
+        .Good => 3i64
+        .Easy => 4i64
+    }
+}
+
+/// Parses an integer rating `1..=4` into `Grade`.
+pub fn grade_from_rating(r: i64) -> Option<Grade> {
+    match r {
+        1i64 => .Some(.Again)
+        2i64 => .Some(.Hard)
+        3i64 => .Some(.Good)
+        4i64 => .Some(.Easy)
+        _ => .None
+    }
+}
+
+/// Parses a grade from numeric (`1`..`4`) or EN/PL/DE words (`again`/`znowu`/`nochmal`, etc.).
+pub fn parse_grade(word: str) -> Option<Grade> {
+    let w = brulion_vault.fold_case(word.trim())
+    if w == "1" || w == "again" || w == "znowu" || w == "nochmal" {
+        return .Some(.Again)
+    }
+    if w == "2" || w == "hard" || w == "trudne" || w == "schwer" {
+        return .Some(.Hard)
+    }
+    if w == "3" || w == "good" || w == "dobrze" || w == "gut" {
+        return .Some(.Good)
+    }
+    if w == "4" || w == "easy" || w == "łatwe" || w == "latwe" || w == "einfach" {
+        return .Some(.Easy)
+    }
+    .None
+}
+
+/// Numeric FSRS state code matching ts-fsrs / Obsidian SR: 0 New, 1 Learning, 2 Review, 3 Relearning.
+pub fn state_code(s: CardState) -> i64 {
+    match s {
+        .New => 0i64
+        .Learning => 1i64
+        .Review => 2i64
+        .Relearning => 3i64
+    }
+}
+
+/// Converts a ts-fsrs numeric state code `0..=3` to `CardState` (clamped).
+pub fn state_from_code(c: i64) -> CardState {
+    if c <= 0i64 {
+        .New
+    } else if c == 1i64 {
+        .Learning
+    } else if c == 2i64 {
+        .Review
+    } else {
+        .Relearning
+    }
+}
+
+// =============================================================================
+// Rounding, clamping & deterministic FNV-1a / Mulberry32 helpers
+// =============================================================================
+
+/// Clamps stability to `>= 0.001` (`FSRS6_S_MIN`); non-finite values fall back to `FSRS6_S_MIN`.
+pub fn clamp_s(s: f64) -> f64 {
+    if !s.is_finite() || s < FSRS6_S_MIN {
+        FSRS6_S_MIN
+    } else {
+        s
+    }
+}
+
+/// Clamps difficulty to `[1.0, 10.0]`; non-finite values fall back to `5.0`.
+pub fn clamp_d(d: f64) -> f64 {
+    if !d.is_finite() {
+        5.0
+    } else {
+        std.f64.clamp(d, FSRS6_D_MIN, FSRS6_D_MAX)
+    }
+}
+
+/// Rounds half to even (Python's `round` / IEEE-754 `roundTiesToEven`), matching `py-fsrs`.
+/// Non-finite inputs return `0`.
+pub fn round_even(x: f64) -> i64 {
+    if !x.is_finite() {
+        return 0i64
+    }
+    std.f64.round_ties_even(x).to_i64()
+}
+
+/// JavaScript `Math.round` (`floor(x + 0.5)`), matching `plugins/fiszki/src/fsrs.rs::js_round`.
+pub fn js_round(x: f64) -> i64 {
+    if !x.is_finite() {
+        return 0i64
+    }
+    std.f64.floor(x + 0.5).to_i64()
+}
+
+/// 32-bit FNV-1a hash over UTF-8 bytes, matching `ts-fsrs` / `plugins/fiszki/src/fsrs.rs::fnv1a32`.
+pub fn fnv1a32(s: str) -> u32 {
+    fnv1a32_update(2166136261u32, s)
+}
+
+/// Streaming 32-bit FNV-1a update over a string's UTF-8 bytes.
+@overflow(wrap)
+pub fn fnv1a32_update(seed: u32, s: str) -> u32 {
+    let b: [u8] = s
+    let h = seed
+    for i in 0..b.len() {
+        h = (h ^ b[i].to_u32()) * 16777619u32
+    }
+    h
+}
+
+/// Formats a 32-bit hash as lowercase 8-character hex (matching card IDs in `plugins/fiszki`).
+pub fn hex_u32(n: u32) -> str {
+    let digits: [u8] = "0123456789abcdef"
+    let out = std.bytes.Bytes.with_capacity(8u64)
+    for i in 0..8u64 {
+        let shift = ((7u64 - i) * 4u64).to_u32()
+        let nib = ((n >> shift) & 15u32).to_u64()
+        out.push_byte(digits[nib])
+    }
+    out.to_str() ?? ""
+}
+
+/// First `[0, 1)` output of Mulberry32 seeded with `seed`, matching `ts-fsrs` fuzzing PRNG.
+@overflow(wrap)
+pub fn mulberry32(seed: u32) -> f64 {
+    let t0 = seed + 0x6D2B79F5u32
+    let t1 = (t0 ^ (t0 >> 15u32)) * (t0 | 1u32)
+    let t2 = t1 ^ (t1 + ((t1 ^ (t1 >> 7u32)) * (t1 | 61u32)))
+    let out = t2 ^ (t2 >> 14u32)
+    out.to_f64() / 4294967296.0
+}
+
+// =============================================================================
+// Exact FSRS-6 mathematical formulas (using 1-ULP `std.f64.{pow, exp, ln}`)
+// =============================================================================
+
+/// Power-law forgetting curve factor `0.9^(-1 / w20) - 1` so that `R(S, S) = 0.9`.
+pub fn forgetting_factor(decay_w20: f64) -> f64 {
+    let w20 = if !decay_w20.is_finite() || decay_w20 <= 0.0 {
+        FSRS6_DEFAULT_WEIGHTS[20u64]
+    } else {
+        decay_w20
+    }
+    std.f64.pow(0.9, -1.0 / w20) - 1.0
+}
+
+/// FSRS-6 power forgetting curve: `R(t, S) = (1 + factor * t / S)^(-w20)`.
+/// Negative elapsed times are treated as `0.0` (so `R(0, S) == 1.0`).
+pub fn retrievability(elapsed_days: f64, stability: f64, decay_w20: f64) -> f64 {
+    let w20 = if !decay_w20.is_finite() || decay_w20 <= 0.0 {
+        FSRS6_DEFAULT_WEIGHTS[20u64]
+    } else {
+        decay_w20
+    }
+    let t = if !elapsed_days.is_finite() || elapsed_days <= 0.0 {
+        0.0
+    } else {
+        elapsed_days
+    }
+    if t == 0.0 {
+        return 1.0
+    }
+    let s = clamp_s(stability)
+    let factor = forgetting_factor(w20)
+    let r = std.f64.pow(1.0 + factor * t / s, -w20)
+    if !r.is_finite() {
+        0.0
+    } else {
+        std.f64.clamp(r, 0.0, 1.0)
+    }
+}
+
+/// Inverse of the forgetting curve: interval in days at which recall reaches `desired_retention`,
+/// rounded half-to-even and clamped to `[1, max_interval]`.
+pub fn next_interval(
+    stability: f64
+    desired_retention: f64
+    decay_w20: f64
+    max_interval: i64
+) -> i64 {
+    let cap = if max_interval < 1i64 { 1i64 } else { max_interval }
+    let w20 = if !decay_w20.is_finite() || decay_w20 <= 0.0 {
+        FSRS6_DEFAULT_WEIGHTS[20u64]
+    } else {
+        decay_w20
+    }
+    let ret = if !desired_retention.is_finite() {
+        FSRS6_DEFAULT_RETENTION
+    } else {
+        std.f64.clamp(desired_retention, 0.01, 0.9999)
+    }
+    let s = clamp_s(stability)
+    let factor = forgetting_factor(w20)
+    let raw = s / factor * (std.f64.pow(ret, -1.0 / w20) - 1.0)
+    if !raw.is_finite() || raw <= 1.0 {
+        return 1i64
+    }
+    let cap_f = cap.to_f64()
+    if raw >= cap_f {
+        return cap
+    }
+    let rounded = round_even(raw)
+    std.num.clamp(rounded, 1i64, cap)
+}
+
+/// Initial stability `S0(G) = clamp_s(w[G - 1])`.
+pub fn initial_stability(grade: Grade, weights: [f64; 21]) -> f64 {
+    let idx = (grade_rating(grade) - 1i64).to_u64()
+    clamp_s(weights[idx])
+}
+
+/// Unclamped initial difficulty `D0(G) = w4 - exp(w5 * (G - 1)) + 1`
+/// (used directly as the mean-reversion anchor `D0(Easy)` in `next_difficulty`).
+pub fn initial_difficulty_raw(grade: Grade, weights: [f64; 21]) -> f64 {
+    let g = grade_rating(grade)
+    weights[4u64] - std.f64.exp(weights[5u64] * (g - 1i64).to_f64()) + 1.0
+}
+
+/// Initial difficulty `D0(G)` clamped to `[1.0, 10.0]`.
+pub fn initial_difficulty(grade: Grade, weights: [f64; 21]) -> f64 {
+    clamp_d(initial_difficulty_raw(grade, weights))
+}
+
+/// FSRS-6 same-day (`elapsed_days == 0`) short-term stability update using `w17`, `w18`, `w19`.
+pub fn short_term_stability(stability: f64, grade: Grade, weights: [f64; 21]) -> f64 {
+    let s = clamp_s(stability)
+    let g = grade_rating(grade)
+    let raw_inc = std.f64.exp(weights[17u64] * (g.to_f64() - 3.0 + weights[18u64]))
+        * std.f64.pow(s, -weights[19u64])
+    let inc = if g >= 2i64 {
+        std.f64.max(raw_inc, 1.0)
+    } else {
+        raw_inc
+    }
+    clamp_s(s * inc)
+}
+
+/// FSRS-6 difficulty update with linear damping and mean reversion toward unclamped `D0(Easy)`:
+/// `damped = D + (10 - D) * (-w6 * (G - 3)) / 9`,
+/// `D' = clamp(w7 * D0(Easy) + (1 - w7) * damped, 1.0, 10.0)`.
+pub fn next_difficulty(difficulty: f64, grade: Grade, weights: [f64; 21]) -> f64 {
+    let d = clamp_d(difficulty)
+    let g = grade_rating(grade)
+    let delta = -(weights[6u64] * (g - 3i64).to_f64())
+    let damped = d + (10.0 - d) * delta / 9.0
+    let d0_easy = initial_difficulty_raw(.Easy, weights)
+    clamp_d(weights[7u64] * d0_easy + (1.0 - weights[7u64]) * damped)
+}
+
+/// FSRS-6 post-lapse (forget, grade = Again) stability `S'_f(D, S, R)`.
+pub fn forget_stability(
+    difficulty: f64
+    stability: f64
+    r: f64
+    weights: [f64; 21]
+) -> f64 {
+    let d = clamp_d(difficulty)
+    let s = clamp_s(stability)
+    let long_s = weights[11u64]
+        * std.f64.pow(d, -weights[12u64])
+        * (std.f64.pow(s + 1.0, weights[13u64]) - 1.0)
+        * std.f64.exp((1.0 - r) * weights[14u64])
+    let short_s = s / std.f64.exp(weights[17u64] * weights[18u64])
+    clamp_s(std.f64.min(long_s, short_s))
+}
+
+/// FSRS-6 successful recall stability `S'_r(D, S, R, G)` for Hard/Good/Easy.
+pub fn recall_stability(
+    difficulty: f64
+    stability: f64
+    r: f64
+    grade: Grade
+    weights: [f64; 21]
+) -> f64 {
+    let d = clamp_d(difficulty)
+    let s = clamp_s(stability)
+    let hard = if grade is .Hard { weights[15u64] } else { 1.0 }
+    let easy = if grade is .Easy { weights[16u64] } else { 1.0 }
+    let mult = 1.0
+        + std.f64.exp(weights[8u64])
+            * (11.0 - d)
+            * std.f64.pow(s, -weights[9u64])
+            * (std.f64.exp((1.0 - r) * weights[10u64]) - 1.0)
+            * hard
+            * easy
+    clamp_s(s * mult)
+}
+
+/// Unified next-stability dispatcher (`forget_stability` on Again, `recall_stability` otherwise).
+pub fn next_stability(
+    difficulty: f64
+    stability: f64
+    r: f64
+    grade: Grade
+    weights: [f64; 21]
+) -> f64 {
+    if grade is .Again {
+        forget_stability(difficulty, stability, r, weights)
+    } else {
+        recall_stability(difficulty, stability, r, grade, weights)
+    }
+}
+
+/// `fsrs-rs` `memory_state_from_sm2`: converts an SM-2 `(ease, interval)` pair to FSRS `(S, D)`.
+pub fn memory_from_sm2(ease: f64, interval: f64, weights: [f64; 21]) -> Sm2Memory {
+    let s = clamp_s(interval)
+    let sm2_scale = std.f64.exp(weights[8u64]) * (std.f64.exp((1.0 - 0.9) * weights[10u64]) - 1.0)
+    let d = 11.0 - (ease - 1.0) / (sm2_scale * std.f64.pow(s, -weights[9u64]))
+    Sm2Memory { stability: s, difficulty: clamp_d(d) }
+}
+
+/// Fuzz range `(lo, hi)` in days matching `py-fsrs` `_get_fuzzed_interval`.
+pub fn fuzz_range(days: f64, max_interval: i64) -> (i64, i64) {
+    let cap = if max_interval < 1i64 { 1i64 } else { max_interval }
+    let d1 = 0.15 * std.f64.max(std.f64.min(days, 7.0) - 2.5, 0.0)
+    let d2 = 0.10 * std.f64.max(std.f64.min(days, 20.0) - 7.0, 0.0)
+    let d3 = 0.05 * std.f64.max(days - 20.0, 0.0)
+    let delta = 1.0 + d1 + d2 + d3
+    let lo = std.num.max(round_even(days - delta), 2i64)
+    let hi = std.num.min(round_even(days + delta), cap)
+    (std.num.min(lo, hi), hi)
+}
+
+/// Deterministic fuzzed interval given a PRNG draw in `[0, 1)`.
+pub fn fuzzed_interval(days: i64, max_interval: i64, draw: f64) -> i64 {
+    if days.to_f64() < 2.5 {
+        return days
+    }
+    let cap = if max_interval < 1i64 { 1i64 } else { max_interval }
+    let (lo, hi) = fuzz_range(days.to_f64(), cap)
+    let span = (hi - lo + 1i64).to_f64()
+    let picked = std.f64.floor(draw * span + lo.to_f64()).to_i64()
+    std.num.min(picked, cap)
+}
+
+// =============================================================================
+// Card review & grade preview
+// =============================================================================
+
+/// Applies one FSRS-6 review of `card` with rating `grade` on calendar date `today`.
+///
+/// Lifecycle transitions:
+/// - `New`: `Easy` graduates directly to `Review`; `Again`/`Hard`/`Good` enter `Learning`.
+/// - `Learning`: `Good`/`Easy` graduate to `Review`; `Again`/`Hard` remain in `Learning`.
+/// - `Review`: `Again` increments `lapses` and enters `Relearning`; `Hard`/`Good`/`Easy` remain in `Review`.
+/// - `Relearning`: `Good`/`Easy` return to `Review`; `Again`/`Hard` remain in `Relearning`.
+///
+/// `Review` cards are scheduled `interval_days` days after `today` (`due = today + interval_days`);
+/// intraday `Learning`/`Relearning` cards remain due on `today` (`due = today`), while
+/// `ReviewOutcome.interval_days` always reports the exact FSRS-6 target interval in `[1, max_interval_days]`.
+pub fn review_card(
+    card: FsrsCard
+    grade: Grade
+    today: brulion_dates.Date
+    params: FsrsParams
+) -> ReviewOutcome {
+    let w = weights_to_array(params.weights)
+    let w20 = w[20u64]
+    let fresh = card.state is .New || card.stability <= 0.0 || card.difficulty <= 0.0
+
+    let elapsed_days = match card.last_review {
+        .Some(prev) => {
+            let diff = brulion_dates.date_to_epoch_days(today)
+                - brulion_dates.date_to_epoch_days(prev)
+            if diff < 0i64 { 0i64 } else { diff }
+        }
+        .None => 0i64
+    }
+
+    let r_now = if fresh {
+        1.0
+    } else {
+        retrievability(elapsed_days.to_f64(), card.stability, w20)
+    }
+
+    let next_s = if fresh {
+        initial_stability(grade, w)
+    } else if elapsed_days < 1i64 {
+        short_term_stability(card.stability, grade, w)
+    } else {
+        next_stability(card.difficulty, card.stability, r_now, grade, w)
+    }
+
+    let next_d = if fresh {
+        initial_difficulty(grade, w)
+    } else {
+        next_difficulty(card.difficulty, grade, w)
+    }
+
+    let next_state = match card.state {
+        .New => match grade {
+            .Easy => CardState.Review
+            _ => CardState.Learning
+        }
+        .Learning => match grade {
+            .Good | .Easy => CardState.Review
+            _ => CardState.Learning
+        }
+        .Review => match grade {
+            .Again => CardState.Relearning
+            _ => CardState.Review
+        }
+        .Relearning => match grade {
+            .Good | .Easy => CardState.Review
+            _ => CardState.Relearning
+        }
+    }
+
+    let next_lapses = if card.state is .Review && grade is .Again {
+        card.lapses + 1u64
+    } else {
+        card.lapses
+    }
+
+    let ivl_days = next_interval(next_s, params.desired_retention, w20, params.max_interval_days)
+    let next_due = match next_state {
+        .Review => brulion_dates.add_days(today, ivl_days)
+        _ => today
+    }
+
+    let updated = FsrsCard {
+        state: next_state
+        stability: next_s
+        difficulty: next_d
+        reps: card.reps + 1u64
+        lapses: next_lapses
+        last_review: .Some(today)
+        due: .Some(next_due)
+    }
+
+    ReviewOutcome {
+        card: updated
+        grade
+        interval_days: ivl_days
+        retrievability: r_now
+    }
+}
+
+/// Computes all four possible review outcomes (`Again`, `Hard`, `Good`, `Easy`) for UI/CLI preview.
+pub fn preview_grades(
+    card: FsrsCard
+    today: brulion_dates.Date
+    params: FsrsParams
+) -> GradePreview {
+    GradePreview {
+        again: review_card(card, .Again, today, params)
+        hard: review_card(card, .Hard, today, params)
+        good: review_card(card, .Good, today, params)
+        easy: review_card(card, .Easy, today, params)
+    }
+}
+
+// =============================================================================
+// Whole-note `#review` SM-2 scheduling (Obsidian Spaced Repetition parity)
+// =============================================================================
+
+/// Schedules a whole-note `#review` per `docs/SYNTAX.md §15 "Notes to review"` and
+/// `plugins/fiszki/src/fsrs.rs::osr_schedule` (without histogram load balancing).
+pub fn osr_schedule_note(
+    grade: Grade
+    interval0: f64
+    ease0: f64
+    late_days: i64
+    today: brulion_dates.Date
+    params: OsrNoteParams
+) -> OsrNoteOutcome {
+    let late = if late_days < 0i64 { 0.0 } else { late_days.to_f64() }
+    let base_ivl = std.f64.max(interval0, 1.0)
+    let base_ease = if !ease0.is_finite() || ease0 <= 0.0 {
+        params.base_ease
+    } else {
+        ease0
+    }
+
+    let (raw_ivl, next_ease) = match grade {
+        .Easy => {
+            let e = base_ease + 20.0
+            let ivl = ((base_ivl + late) * e / 100.0) * params.easy_bonus
+            (ivl, e)
+        }
+        .Good => {
+            let ivl = (base_ivl + late / 2.0) * base_ease / 100.0
+            (ivl, base_ease)
+        }
+        .Hard | .Again => {
+            let e = std.f64.max(base_ease - 20.0, 130.0)
+            let ivl = std.f64.max((base_ivl + late / 4.0) * params.lapses_interval_change, 1.0)
+            (ivl, e)
+        }
+    }
+
+    let cap = if params.max_note_interval < 1i64 { 1i64 } else { params.max_note_interval }
+    let capped = std.f64.min(std.f64.max(raw_ivl, 1.0), cap.to_f64())
+    let rounded_tenths = js_round(capped * 10.0).to_f64() / 10.0
+    let whole_days = std.num.max(js_round(rounded_tenths), 1i64)
+    let due = brulion_dates.add_days(today, whole_days)
+    OsrNoteOutcome {
+        interval: rounded_tenths
+        ease: next_ease
+        due
+    }
+}

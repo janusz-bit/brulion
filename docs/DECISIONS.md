@@ -33,15 +33,17 @@ project, add a line here in the same commit.
 
 ## Chosen
 
-* **2026-12-26 — Staged Blood migration prototype (Wave 1, branch `feat/blood-migration`, Draft PR).**
-  Evaluates migrating Brulion's core backend incrementally to [Blood](https://github.com/anomalyco/blood)
-  (`v0.0.23`) without stubs or regressions: six pure-Blood core packages (`blood/packages/*`:
-  vault jail/storage, PL/EN/DE dates & reminder state machine, §9 calculator, Markdown parser,
-  index/search/habits, standalone `brulion-blood` CLI) with `caps: []` zero-ambient-authority
-  sandboxing and machine-checked `pkg/verify` formal proofs, paired with an isolated C11 ABI
-  bridge (`blood/ffi-bridge/`) delegating audited E2EE (`chacha20poly1305` / `argon2`), TLS
-  (`rustls`), and non-Wave-1 RPCs to `libbrulion_platform_ffi.so` over a compile-time `linear`
-  `RustSession` handle. `rust/` and `web/` remain untouched during Wave 1. See
+* **2026-12-26 — Staged Blood migration prototype (Waves 1 & 2, branch `feat/blood-migration`, Draft PR #1095).**
+  Evaluates migrating Brulion's backend incrementally to [Blood](https://github.com/anomalyco/blood)
+  (`v0.0.23`) without stubs or regressions: eleven pure-Blood packages (`blood/packages/*`,
+  `30,598` LOC, `0` `blood lint` findings, `74/74` tests, 11 machine-checked `pkg/verify` theorems
+  with 21 fail-first mutation gates) covering vault jail/storage, PL/EN/DE dates & reminders, §9
+  calculator, full §1–§11 Markdown AST, index/search/habits, §10 Query engine, §10 Obsidian Bases,
+  §15 FSRS-6 flashcards, §5 Gym analytics, 100% pure-Blood SQLite 3 + FTS5 + WAL (`bsqlite`, zero
+  C FFI), and standalone `brulion-blood` CLI (`5.33 MiB` `-Oz --lto=full`), paired with an isolated
+  C11 ABI bridge (`blood/ffi-bridge/`) delegating audited E2EE (`chacha20poly1305` / `argon2`), TLS
+  (`rustls`), and Wave 3–5 RPCs to `libbrulion_platform_ffi.so` over a compile-time `linear`
+  `RustSession` handle. `rust/` and `web/` remain untouched during Waves 1–2. See
   `docs/BLOOD-MIGRATION-REPORT.md`.
 * **2026-12-26 — Prepare Brulion incrementally for native platform UIs (SwiftUI, Jetpack Compose,
   GTK4/Libadwaita, WinUI 3) while keeping Web/WASM and leaving the shipped Tauri v2 GUI untouched

@@ -6,6 +6,11 @@ Workspace {
         "packages/brulion_calc"
         "packages/brulion_markdown"
         "packages/brulion_index"
+        "packages/brulion_query"
+        "packages/brulion_base"
+        "packages/brulion_fsrs"
+        "packages/brulion_gym"
+        "packages/brulion_sqlite"
         "packages/brulion_cli"
     ]
 }

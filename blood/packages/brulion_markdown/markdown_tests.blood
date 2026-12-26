@@ -111,3 +111,989 @@ test "PROVED: rename link rewrite idempotence and fail-first code-span protectio
         verify.breaks("naive_replace_corrupts_code_span", mutant, .{})
     ])
 }
+
+// =============================================================================
+// §1–§11 AST Unit Tests
+// =============================================================================
+
+test "parses GFM tables with alignments, escaped pipes, ragged rows, inline AST, and TBLFM annotations" {
+    let md = r#"Not a table heading
+---
+
+| Produkt | Cena \| Brutto | Ilość | Suma |
+|:---|:---:|---:|---|
+| Ziemia `= 2 + 2` | 12 \| 15 zł | 3 | [[Sklep\|Link]] |
+| Nasiona \\| mix | $x^2$ |
+| Doniczka | =={yellow}promo== | 2 | 40 | extra_col |
+<!-- TBLFM: $4=$2*$3 -->
+<!-- tblfm: @>$4=vsum(@I..@II) -->
+"#
+    let parsed = parse_note(md)
+    let ast = parse_ast(md)
+    assert parsed.tables == ast.tables
+    assert parsed.tables.len() == 1u64
+
+    let tbl = parsed.tables[0u64]
+    assert tbl.headers.len() == 4u64
+    assert tbl.headers[0u64] == "Produkt"
+    assert tbl.headers[1u64] == "Cena | Brutto"
+    assert tbl.headers[2u64] == "Ilość"
+    assert tbl.headers[3u64] == "Suma"
+    assert tbl.alignments.len() == 4u64
+    assert tbl.alignments[0u64] is .Left
+    assert tbl.alignments[1u64] is .Center
+    assert tbl.alignments[2u64] is .Right
+    assert tbl.alignments[3u64] is .None
+
+    assert tbl.rows.len() == 3u64
+    assert tbl.rows[0u64].len() == 4u64
+    assert tbl.rows[0u64][1u64] == "12 | 15 zł"
+    // Short row padded to header width with empty cells
+    assert tbl.rows[1u64].len() == 4u64
+    assert tbl.rows[1u64][0u64] == r"Nasiona \| mix"
+    assert tbl.rows[1u64][2u64] == ""
+    assert tbl.rows[1u64][3u64] == ""
+    // Overlong row truncated to header width
+    assert tbl.rows[2u64].len() == 4u64
+    assert tbl.rows[2u64][3u64] == "40"
+
+    assert tbl.formulas.len() == 2u64
+    assert tbl.formulas[0u64] == r"$4=$2*$3"
+    assert tbl.formulas[1u64] == r"@>$4=vsum(@I..@II)"
+
+    // Inline AST extracted inside table cells
+    assert parsed.inline_calcs.len() == 1u64
+    assert parsed.inline_calcs[0u64].expr == "2 + 2"
+    assert parsed.math_spans.len() == 1u64
+    assert parsed.math_spans[0u64].latex == "x^2"
+    assert parsed.highlights.len() == 1u64
+    assert parsed.highlights[0u64].text == "promo"
+    assert parsed.highlights[0u64].color is .Some(c) && c == "yellow"
+    assert parsed.links.len() == 1u64
+    assert parsed.links[0u64].target == "Sklep"
+    assert parsed.links[0u64].alias == "Link"
+
+    // Lossless round-trip
+    assert render_note(parsed) == md
+}
+
+test "parses Obsidian callouts with fold markers, custom titles, multi-line bodies, and inner fences" {
+    let md = r#"> [!note]
+> Pierwsza linia.
+>
+> Druga linia po pustym cytacie.
+
+> [!WARNING]+ Ważne ostrzeżenie
+> Sprawdź [[Plan]] i #pilne.
+> ```rust
+> // [[NieLink]] #nietag
+> ```
+
+> [!tip]- Zwinięta wskazówka
+> Krótki opis.
+
+> [!info] +10 punktów
+"#
+    let parsed = parse_note(md)
+    assert parsed.callouts.len() == 4u64
+
+    let c0 = parsed.callouts[0u64]
+    assert c0.kind == "note"
+    assert c0.fold is .None
+    assert c0.title == ""
+    assert c0.body_lines.len() == 3u64
+    assert c0.body_lines[0u64] == "Pierwsza linia."
+    assert c0.body_lines[1u64] == ""
+    assert c0.body_lines[2u64] == "Druga linia po pustym cytacie."
+
+    let c1 = parsed.callouts[1u64]
+    assert c1.kind == "warning"
+    assert c1.fold is .Expanded
+    assert c1.title == "Ważne ostrzeżenie"
+    assert c1.body_lines.len() == 4u64
+
+    let c2 = parsed.callouts[2u64]
+    assert c2.kind == "tip"
+    assert c2.fold is .Collapsed
+    assert c2.title == "Zwinięta wskazówka"
+    assert c2.body_lines.len() == 1u64
+
+    let c3 = parsed.callouts[3u64]
+    assert c3.kind == "info"
+    assert c3.fold is .None
+    assert c3.title == "+10 punktów"
+    assert c3.body_lines.is_empty()
+
+    // Inner code fence inside warning callout must not leak links or tags
+    assert parsed.links.len() == 1u64 && parsed.links[0u64].target == "Plan"
+    assert parsed.tags.len() == 1u64 && parsed.tags[0u64] == "pilne"
+    assert render_note(parsed) == md
+}
+
+test "parses headings outline with levels 1..6, deterministic Polish slugs, block IDs, and fence isolation" {
+    let md = r#"# Zażółć gęślą jaźń 2!
+## Sekcja z zamknięciem ##
+### C# ^csharp-sec
+#### Poziom 4 %%ukryty komentarz%%
+##### Poziom 5
+###### Größe & Übersicht
+####### Siedem krzyżyków to nie nagłówek
+#bezspacji
+
+```markdown
+# Nagłówek w kodzie
+```
+
+~~~python
+## Komentarz w tyldzie
+~~~
+
+%%
+# Nagłówek w komentarzu
+%%
+
+$$
+# Nagłówek w matematyce
+$$
+"#
+    let parsed = parse_note(md)
+    assert parsed.headings.len() == 6u64
+    assert parsed.headings[0u64].level == 1u8
+    assert parsed.headings[0u64].text == "Zażółć gęślą jaźń 2!"
+    assert parsed.headings[0u64].slug == "zazolc-gesla-jazn-2"
+    assert parsed.headings[0u64].line_idx == 0u64
+
+    assert parsed.headings[1u64].level == 2u8
+    assert parsed.headings[1u64].text == "Sekcja z zamknięciem"
+    assert parsed.headings[1u64].slug == "sekcja-z-zamknieciem"
+
+    assert parsed.headings[2u64].level == 3u8
+    assert parsed.headings[2u64].text == "C#"
+    assert parsed.headings[2u64].slug == "c"
+
+    assert parsed.headings[3u64].level == 4u8
+    assert parsed.headings[3u64].text == "Poziom 4"
+
+    assert parsed.headings[4u64].level == 5u8
+    assert parsed.headings[5u64].level == 6u8
+    assert parsed.headings[5u64].slug == "grosse-ubersicht"
+
+    assert parsed.block_ids.len() == 1u64
+    assert parsed.block_ids[0u64].id == "csharp-sec"
+    assert !parsed.block_ids[0u64].standalone
+    assert parsed.tags.len() == 1u64 && parsed.tags[0u64] == "bezspacji"
+    assert render_note(parsed) == md
+}
+
+test "parses fenced code blocks across languages, nested fences, tilde fences, and unclosed EOF fence" {
+    let md = r#"```query title=open
+type:tasks status:open
+```
+
+~~~mermaid
+flowchart LR
+    A --> B
+~~~
+
+````markdown
+```calc
+# Fake heading
+- [ ] Fake task [[FakeLink]] #faketag
+```
+````
+
+Inline triple backtick: ```= 7 * 6```
+
+```draw
+unclosed line
+"#
+    let parsed = parse_note(md)
+    assert parsed.code_fences.len() == 4u64
+
+    assert parsed.code_fences[0u64].language == "query"
+    assert parsed.code_fences[0u64].info == "query title=open"
+    assert parsed.code_fences[0u64].body == "type:tasks status:open"
+    assert parsed.code_fences[0u64].start_line == 0u64
+    assert parsed.code_fences[0u64].end_line == 2u64
+
+    assert parsed.code_fences[1u64].language == "mermaid"
+    assert parsed.code_fences[1u64].body == "flowchart LR\n    A --> B"
+
+    assert parsed.code_fences[2u64].language == "markdown"
+    assert parsed.code_fences[2u64].body.contains("```calc")
+
+    // Unclosed fence runs to EOF
+    assert parsed.code_fences[3u64].language == "draw"
+    assert parsed.code_fences[3u64].body == "unclosed line\n"
+
+    // Zero leaks from any code fence
+    assert parsed.headings.is_empty()
+    assert parsed.links.is_empty()
+    assert parsed.tasks.is_empty()
+    assert parsed.tags.is_empty()
+    assert parsed.calc_blocks.is_empty()
+
+    // Inline triple-backtick expression still parsed
+    assert parsed.inline_calcs.len() == 1u64
+    assert parsed.inline_calcs[0u64].expr == "7 * 6"
+    assert render_note(parsed) == md
+}
+
+test "parses trailing and standalone block IDs while ignoring code, comments, and invalid IDs" {
+    let md = r#"Akapit z identyfikatorem ^para-1
+- [ ] Zadanie z id ^task-42
+Kod `tekst ^nie-id` oraz komentarz %% ^ukryty-id %% i potęga 2^3 oraz ^zly!id.
+
+| A | B |
+|---|---|
+| 1 | 2 |
+^tbl-1
+"#
+    let parsed = parse_note(md)
+    assert parsed.block_ids.len() == 3u64
+    assert parsed.block_ids[0u64] == BlockIdRef { id: "para-1", line_idx: 0u64, standalone: false }
+    assert parsed.block_ids[1u64] == BlockIdRef { id: "task-42", line_idx: 1u64, standalone: false }
+    assert parsed.block_ids[2u64] == BlockIdRef { id: "tbl-1", line_idx: 7u64, standalone: true }
+    assert parsed.blocks[7u64].block_id == "tbl-1"
+    assert render_note(parsed) == md
+}
+
+test "parses standard, multi-line indented, repeated, unreferenced, and inline footnotes" {
+    let md = r#"---
+title: Test
+---
+Tekst z przypisem[^pierwszy] i inline^[Uwaga z [linkiem](https://x.pl)].
+
+Drugi[^2], powtórka[^pierwszy] oraz kod `[^nie]` i ucieczka \[^esc].
+
+```
+[^kod]: Nie definicja
+```
+
+[^pierwszy]: Pierwsza linia definicji
+    druga linia z żółcią.
+[^2]: Druga definicja
+[^sierota]: Niepodlinkowany
+"#
+    let parsed = parse_note(md)
+    assert parsed.footnote_refs.len() == 4u64
+    assert parsed.footnote_refs[0u64].id == "pierwszy"
+    assert parsed.footnote_refs[0u64].index == 1u64
+    assert parsed.footnote_refs[0u64].inline_text is .None
+
+    assert parsed.footnote_refs[1u64].id == "inline-1"
+    assert parsed.footnote_refs[1u64].index == 2u64
+    assert parsed.footnote_refs[1u64].inline_text is .Some(itxt) && itxt == "Uwaga z [linkiem](https://x.pl)"
+
+    assert parsed.footnote_refs[2u64].id == "2"
+    assert parsed.footnote_refs[2u64].index == 3u64
+    assert parsed.footnote_refs[3u64].id == "pierwszy"
+    assert parsed.footnote_refs[3u64].index == 1u64
+
+    assert parsed.footnote_defs.len() == 4u64
+    assert parsed.footnote_defs[0u64].id == "pierwszy"
+    assert parsed.footnote_defs[0u64].index == 1u64
+    assert parsed.footnote_defs[0u64].body == "Pierwsza linia definicji\ndruga linia z żółcią."
+    assert parsed.footnote_defs[0u64].ref_lines.len() == 2u64
+    assert !parsed.footnote_defs[0u64].is_inline
+
+    assert parsed.footnote_defs[1u64].id == "inline-1"
+    assert parsed.footnote_defs[1u64].is_inline
+    assert parsed.footnote_defs[2u64].id == "2"
+    assert parsed.footnote_defs[3u64].id == "sierota"
+    assert parsed.footnote_defs[3u64].index == 4u64
+    assert parsed.footnote_defs[3u64].ref_lines.is_empty()
+    assert render_note(parsed) == md
+}
+
+test "parses inline and display math while protecting currencies, env vars, and escapes" {
+    let md = r#"Wzór Einsteina: $E = mc^2$, a w nawiasie ($\alpha + \beta$) oraz blok $$\frac{a}{b}$$.
+Cena: $100
+Ceny: kosztuje $5 i $10
+Po liczbie: Netflix 15$, Spotify 10$
+Stawka: 10$/h, w weekend 15$/h.
+Zmienne: $PATH:$HOME
+Sklejone: Niech$x$ będzie oraz $x$y i $x$5 i $ x $ i $x $
+Ucieczka: \$100 oraz emoji 😀$z$😀
+Mieszane: $5 a wzór $x + 1$.
+Kod `$not_math$` oraz komentarz %% $hidden$ %%.
+
+$$
+\sum_{i=1}^{n} i = \frac{n(n+1)}{2}
+$$
+
+$$
+przerwa nie zamyka
+
+$$
+"#
+    let parsed = parse_note(md)
+    assert parsed.math_spans.len() == 6u64
+    assert !parsed.math_spans[0u64].is_display && parsed.math_spans[0u64].latex == "E = mc^2"
+    assert !parsed.math_spans[1u64].is_display && parsed.math_spans[1u64].latex == r"\alpha + \beta"
+    assert parsed.math_spans[2u64].is_display && parsed.math_spans[2u64].latex == r"\frac{a}{b}"
+    assert !parsed.math_spans[3u64].is_display && parsed.math_spans[3u64].latex == "z"
+    assert !parsed.math_spans[4u64].is_display && parsed.math_spans[4u64].latex == "x + 1"
+    assert parsed.math_spans[5u64].is_display
+    assert parsed.math_spans[5u64].latex == r"\sum_{i=1}^{n} i = \frac{n(n+1)}{2}"
+    assert parsed.math_spans[5u64].line_idx < parsed.math_spans[5u64].end_line
+    assert render_note(parsed) == md
+}
+
+test "parses plain, coloured =={color}text==, and Highlightr <mark> highlights" {
+    let md = r#"To jest ==zwykłe zakreślenie== i =={yellow}żółte== oraz =={RED}alarm==.
+HTML: <mark style="background: #FF5582A6;">czerwone</mark>, <mark class="hltr-blue">niebieskie</mark>, <mark>domyślne</mark>.
+Nie zakreślenia: a == b == c, ===, \==uciekło==, `==kod==`, %% ==komentarz== %%.
+"#
+    let parsed = parse_note(md)
+    assert parsed.highlights.len() == 6u64
+
+    assert parsed.highlights[0u64].text == "zwykłe zakreślenie"
+    assert parsed.highlights[0u64].color is .None
+
+    assert parsed.highlights[1u64].text == "żółte"
+    assert parsed.highlights[1u64].color is .Some(c1) && c1 == "yellow"
+
+    assert parsed.highlights[2u64].text == "alarm"
+    assert parsed.highlights[2u64].color is .Some(c2) && c2 == "red"
+
+    assert parsed.highlights[3u64].text == "czerwone"
+    assert parsed.highlights[3u64].color is .Some(c3) && c3 == "red"
+
+    assert parsed.highlights[4u64].text == "niebieskie"
+    assert parsed.highlights[4u64].color is .Some(c4) && c4 == "blue"
+
+    assert parsed.highlights[5u64].text == "domyślne"
+    assert parsed.highlights[5u64].color is .None
+    assert render_note(parsed) == md
+}
+
+test "parses single-line and multi-line comments, inline calculations, and CRLF lossless round-trip" {
+    let md = r#"Start %%ukryty komentarz%% i wynik `= cena * 2` oraz ``= 10 + 5`` i pusty `=` i `=   `.
+%%
+# Ukryty nagłówek
+[[UkrytyLink]] `= 99`
+%%
+Niezamknięty %% zostaje tekstem.
+"#
+    let parsed = parse_note(md)
+    assert parsed.comments.len() == 2u64
+    assert parsed.comments[0u64].text == "ukryty komentarz"
+    assert parsed.comments[0u64].start_line == parsed.comments[0u64].end_line
+    assert parsed.comments[1u64].start_line < parsed.comments[1u64].end_line
+    assert parsed.comments[1u64].text.contains("Ukryty nagłówek")
+
+    // Commented heading, link, and inline calc must not leak
+    assert parsed.headings.is_empty()
+    assert parsed.links.is_empty()
+    assert parsed.inline_calcs.len() == 2u64
+    assert parsed.inline_calcs[0u64].expr == "cena * 2"
+    assert parsed.inline_calcs[1u64].expr == "10 + 5"
+    assert render_note(parsed) == md
+
+    // CRLF lossless round-trip
+    let crlf = "# Tytuł\r\n| A | B |\r\n|:---|---:|\r\n| 1 | 2 |\r\n"
+    let crlf_parsed = parse_note(crlf)
+    assert crlf_parsed.headings.len() == 1u64
+    assert crlf_parsed.tables.len() == 1u64
+    assert render_note(crlf_parsed) == crlf
+}
+
+// =============================================================================
+// Formal Proof Theorem 6: Full §1–§11 AST Structural Invariants, Fence Isolation,
+//   Lossless Round-Trip, State-Machine Conformance, and Fail-First Mutation Gates
+// =============================================================================
+
+priv fn ast_invariants_hold(md: str, parsed: ParsedNote, ast: MarkdownAst) -> bool {
+    // 1. Lossless round-trip
+    if render_note(parsed) != md {
+        return false
+    }
+    // 2. parse_ast agrees with ParsedNote AST fields
+    if parsed.tables != ast.tables
+        || parsed.callouts != ast.callouts
+        || parsed.headings != ast.headings
+        || parsed.code_fences != ast.code_fences
+        || parsed.block_ids != ast.block_ids
+        || parsed.footnote_refs != ast.footnote_refs
+        || parsed.footnote_defs != ast.footnote_defs
+        || parsed.math_spans != ast.math_spans
+        || parsed.highlights != ast.highlights
+        || parsed.comments != ast.comments
+        || parsed.inline_calcs != ast.inline_calcs
+    {
+        return false
+    }
+    // 3. Every parsed table has non-empty headers matching column alignments and row widths
+    for tbl in parsed.tables {
+        let cols = tbl.alignments.len()
+        if cols == 0u64 || tbl.headers.len() != cols || tbl.start_line >= tbl.end_line {
+            return false
+        }
+        for row in tbl.rows {
+            if row.len() != cols {
+                return false
+            }
+        }
+    }
+    // 4. Every heading has level 1..=6, deterministic slug, and lies outside code fences
+    for h in parsed.headings {
+        if h.level < 1u8 || h.level > 6u8 || h.slug != heading_slug(h.text) {
+            return false
+        }
+        for cf in parsed.code_fences {
+            if h.line_idx >= cf.start_line && h.line_idx <= cf.end_line {
+                return false
+            }
+        }
+    }
+    // 5. Code-fence isolation: links, tasks, highlights, inline calcs, footnotes, block IDs never inside a fence
+    for cf in parsed.code_fences {
+        if cf.start_line > cf.end_line {
+            return false
+        }
+        for lnk in parsed.links {
+            if lnk.line_idx >= cf.start_line && lnk.line_idx <= cf.end_line {
+                return false
+            }
+        }
+        for tsk in parsed.tasks {
+            if tsk.line_idx >= cf.start_line && tsk.line_idx <= cf.end_line {
+                return false
+            }
+        }
+        for hl in parsed.highlights {
+            if hl.line_idx >= cf.start_line && hl.line_idx <= cf.end_line {
+                return false
+            }
+        }
+        for ic in parsed.inline_calcs {
+            if ic.line_idx >= cf.start_line && ic.line_idx <= cf.end_line {
+                return false
+            }
+        }
+        for fr in parsed.footnote_refs {
+            if fr.line_idx >= cf.start_line && fr.line_idx <= cf.end_line {
+                return false
+            }
+        }
+        for bid in parsed.block_ids {
+            if bid.line_idx >= cf.start_line && bid.line_idx <= cf.end_line {
+                return false
+            }
+        }
+    }
+    true
+}
+
+priv fn gen_safe_word(mut t: std.Tape) -> str {
+    let pick = t.pick(8u64)
+    if pick == 0u64 {
+        "Dom"
+    } else if pick == 1u64 {
+        "Żółw"
+    } else if pick == 2u64 {
+        "Plan"
+    } else if pick == 3u64 {
+        "Ogród"
+    } else if pick == 4u64 {
+        "Budżet"
+    } else if pick == 5u64 {
+        "Notatka"
+    } else if pick == 6u64 {
+        "Wykres"
+    } else {
+        "Projekt"
+    }
+}
+
+priv fn gen_align_token(pick: u64) -> str {
+    if pick == 0u64 {
+        "---"
+    } else if pick == 1u64 {
+        ":---"
+    } else if pick == 2u64 {
+        ":---:"
+    } else {
+        "---:"
+    }
+}
+
+priv fn build_generated_ast_doc(mut t: std.Tape) -> (str, Vec<CalloutFold>, Vec<u64>, u64) {
+    let doc = std.bytes.Bytes.new()
+    let expected_folds: Vec<CalloutFold> = []
+    let expected_table_rows: Vec<u64> = []
+    let expected_headings = 0u64
+
+    if t.bool() {
+        doc.push_str("---\naliases: [Alpha, Beta]\n---\n")
+    }
+
+    let section_count = t.uint_span(2u64, 6u64)
+    for sec in 0..section_count {
+        if sec > 0u64 {
+            doc.push_str("\n\n")
+        }
+        let kind = t.pick(8u64)
+        let w = gen_safe_word(mut t)
+
+        if kind == 0u64 {
+            // Heading level 1..=6
+            let lvl = t.uint_span(1u64, 6u64)
+            for _ in 0..lvl {
+                doc.push_byte(35u8)
+            }
+            doc.push_str(" $w $sec ^h-$sec")
+            expected_headings = expected_headings + 1u64
+        } else if kind == 1u64 {
+            // GFM Table (2..4 cols, 1..3 rows, escaped pipe, optional TBLFM)
+            let cols = t.uint_span(2u64, 4u64)
+            let rows = t.uint_span(1u64, 3u64)
+            doc.push_str("|")
+            for c in 0..cols {
+                doc.push_str(" Col$c |")
+            }
+            doc.push_str("\n|")
+            for _ in 0..cols {
+                let atok = gen_align_token(t.pick(4u64))
+                doc.push_str(" $atok |")
+            }
+            for r in 0..rows {
+                doc.push_str("\n|")
+                for c in 0..cols {
+                    if c == 0u64 && r == 0u64 {
+                        doc.push_str(r" a \| b |")
+                    } else {
+                        doc.push_str(" $w$r$c |")
+                    }
+                }
+            }
+            if t.bool() {
+                doc.push_byte(10u8)
+                doc.push_str(r"<!-- TBLFM: $2=$1*2 -->")
+            }
+            expected_table_rows.push(rows)
+        } else if kind == 2u64 {
+            // Obsidian Callout with +, -, or no fold marker
+            let fp = t.pick(3u64)
+            let marker = if fp == 0u64 {
+                expected_folds.push(.None)
+                ""
+            } else if fp == 1u64 {
+                expected_folds.push(.Expanded)
+                "+"
+            } else {
+                expected_folds.push(.Collapsed)
+                "-"
+            }
+            doc.push_str("> [!note]$marker $w\n> Linia pierwsza\n> Linia druga")
+        } else if kind == 3u64 {
+            // Fenced code block deliberately stuffed with fake headings, links, tasks, tags
+            let use_tilde = t.bool()
+            let fence = if use_tilde { "~~~" } else { "```" }
+            let lang = if t.bool() { "mermaid" } else { "calc" }
+            doc.push_str("$fence$lang\n# FakeHeadingInFence\n- [ ] FakeTaskInFence [[FakeLinkInFence]] #faketag\n$fence")
+        } else if kind == 4u64 {
+            // Math + currency protection
+            doc.push_str(r"Cena $100 i $5 lub $10 oraz wzór $$\alpha + \beta$$ i $x^2 + 1$.")
+        } else if kind == 5u64 {
+            // Highlights (plain + coloured) + inline calc
+            doc.push_str("Wynik `= 10 + $sec` oraz ==$w== i =={yellow}ważne==.")
+        } else if kind == 6u64 {
+            // Footnote reference + definition
+            doc.push_str("Przypis[^fn$sec] i inline^[Opis $w].\n\n[^fn$sec]: Treść przypisu $sec")
+        } else {
+            // Comment hiding fake heading/link + standalone block ID
+            doc.push_str("Tekst %% # Ukryty [[Ukryty]] %% przed blokiem.\n^blk-$sec")
+        }
+    }
+
+    (doc.to_str() ?? "", move expected_folds, move expected_table_rows, expected_headings)
+}
+
+/// Mutant parser 1: mistakenly leaks `# heading` lines from inside fenced code blocks.
+priv fn mutant_parse_leaks_fence_heading(md: str) -> ParsedNote {
+    let parsed = parse_note(md)
+    let lines = md.split("\n")
+    for idx in 0..lines.len() {
+        let t = lines[idx].trim()
+        if t.starts_with("# ") {
+            let already = for h in parsed.headings {
+                if h.line_idx == idx {
+                    break true
+                }
+            } else {
+                false
+            }
+            if !already {
+                let txt = t.replace("# ", "")
+                parsed.headings.push(HeadingItem {
+                    level: 1u8
+                    slug: heading_slug(txt)
+                    text: txt
+                    line_idx: idx
+                })
+            }
+        }
+    }
+    parsed
+}
+
+/// Mutant parser 2: mistakenly drops a data row from every parsed table.
+priv fn mutant_parse_drops_table_row(md: str) -> ParsedNote {
+    let parsed = parse_note(md)
+    for tbl in mut parsed.tables {
+        if !tbl.rows.is_empty() {
+            tbl.rows.truncate(tbl.rows.len() - 1u64)
+        }
+    }
+    parsed
+}
+
+// Exhaustive state-machine conformance model for Theorem 6 (`ProofStats.Graph`)
+@derive(Copy, Eq, Hash, Show)
+struct AstDocState {
+    in_fence: bool
+    headings: u8
+    tables: u8
+    callouts: u8
+    fences: u8
+    non_construct_steps: u8
+    steps: u8
+}
+
+@derive(Copy, Eq, Hash, Show)
+enum AstDocAct {
+    AddHeading
+    OpenFence
+    AddPoisonCodeLine
+    CloseFence
+    AddTable
+    AddCalloutExpanded
+    AddCalloutCollapsed
+}
+
+@derive(Copy)
+struct AstDocModel {
+    bug_leak_fence_heading: bool = false
+}
+
+impl verify.Named<AstDocAct> for AstDocModel {
+    fn action_name(_m: AstDocModel, a: AstDocAct) -> str {
+        match a {
+            .AddHeading => "add_heading"
+            .OpenFence => "open_fence"
+            .AddPoisonCodeLine => "add_poison_code_line"
+            .CloseFence => "close_fence"
+            .AddTable => "add_table"
+            .AddCalloutExpanded => "add_callout_expanded"
+            .AddCalloutCollapsed => "add_callout_collapsed"
+        }
+    }
+}
+
+impl verify.Model<AstDocState, AstDocAct> for AstDocModel {
+    fn init(_m: AstDocModel, mut out: Vec<AstDocState>) {
+        out.push(AstDocState {
+            in_fence: false
+            headings: 0u8
+            tables: 0u8
+            callouts: 0u8
+            fences: 0u8
+            non_construct_steps: 0u8
+            steps: 0u8
+        })
+    }
+
+    fn actions(_m: AstDocModel, s: AstDocState, mut out: Vec<AstDocAct>) {
+        if s.steps >= 4u8 {
+            return
+        }
+        if s.in_fence {
+            out.push(.AddPoisonCodeLine)
+            out.push(.CloseFence)
+        } else {
+            out.push(.AddHeading)
+            out.push(.OpenFence)
+            out.push(.AddTable)
+            out.push(.AddCalloutExpanded)
+            out.push(.AddCalloutCollapsed)
+        }
+    }
+
+    fn step(m: AstDocModel, s: AstDocState, a: AstDocAct) -> Option<AstDocState> {
+        if s.steps >= 4u8 {
+            return .None
+        }
+        match a {
+            .AddHeading => {
+                if s.in_fence {
+                    .None
+                } else {
+                    .Some(AstDocState { headings: s.headings + 1u8, steps: s.steps + 1u8, ..s })
+                }
+            }
+            .OpenFence => {
+                if s.in_fence {
+                    .None
+                } else {
+                    .Some(AstDocState { in_fence: true, fences: s.fences + 1u8, steps: s.steps + 1u8, ..s })
+                }
+            }
+            .AddPoisonCodeLine => {
+                if !s.in_fence {
+                    .None
+                } else {
+                    let leaked = if m.bug_leak_fence_heading { 1u8 } else { 0u8 }
+                    .Some(AstDocState {
+                        headings: s.headings + leaked
+                        non_construct_steps: s.non_construct_steps + 1u8
+                        steps: s.steps + 1u8
+                        ..s
+                    })
+                }
+            }
+            .CloseFence => {
+                if !s.in_fence {
+                    .None
+                } else {
+                    .Some(AstDocState {
+                        in_fence: false
+                        non_construct_steps: s.non_construct_steps + 1u8
+                        steps: s.steps + 1u8
+                        ..s
+                    })
+                }
+            }
+            .AddTable => {
+                if s.in_fence {
+                    .None
+                } else {
+                    .Some(AstDocState { tables: s.tables + 1u8, steps: s.steps + 1u8, ..s })
+                }
+            }
+            .AddCalloutExpanded => {
+                if s.in_fence {
+                    .None
+                } else {
+                    .Some(AstDocState { callouts: s.callouts + 1u8, steps: s.steps + 1u8, ..s })
+                }
+            }
+            .AddCalloutCollapsed => {
+                if s.in_fence {
+                    .None
+                } else {
+                    .Some(AstDocState { callouts: s.callouts + 1u8, steps: s.steps + 1u8, ..s })
+                }
+            }
+        }
+    }
+
+    fn check(_m: AstDocModel, s: AstDocState, mut broken: Vec<verify.FailureId>) {
+        // Strict construct-count conservation: poison code lines & closing fences must never leak constructs
+        if s.headings + s.tables + s.callouts + s.fences + s.non_construct_steps != s.steps {
+            broken.push(verify.FailureId.invariant("state", .Custom("fence_leak_exceeds_steps")))
+        }
+    }
+}
+
+struct RealAstSut {
+    buf: std.bytes.Bytes
+    in_fence: bool
+    non_construct_steps: u8
+    steps: u8
+}
+
+impl verify.Sut<AstDocState, AstDocAct> for RealAstSut {
+    fn reset(mut sut: RealAstSut) {
+        sut.buf.clear()
+        sut.in_fence = false
+        sut.non_construct_steps = 0u8
+        sut.steps = 0u8
+    }
+
+    fn observe(sut: RealAstSut) -> AstDocState {
+        let md = sut.buf.to_str() ?? ""
+        let parsed = parse_note(md)
+        let ast = parse_ast(md)
+        assert ast_invariants_hold(md, parsed, ast)
+        AstDocState {
+            in_fence: sut.in_fence
+            headings: parsed.headings.len().to_u8()
+            tables: parsed.tables.len().to_u8()
+            callouts: parsed.callouts.len().to_u8()
+            fences: parsed.code_fences.len().to_u8()
+            non_construct_steps: sut.non_construct_steps
+            steps: sut.steps
+        }
+    }
+
+    fn apply(mut sut: RealAstSut, a: AstDocAct) fails { verify.Refused } {
+        if sut.steps >= 4u8 {
+            fail verify.Refused {}
+        }
+        match a {
+            .AddHeading => {
+                if sut.in_fence {
+                    fail verify.Refused {}
+                }
+                sut.buf.push_str("# Heading ${sut.steps}\n\n")
+                sut.steps = sut.steps + 1u8
+            }
+            .OpenFence => {
+                if sut.in_fence {
+                    fail verify.Refused {}
+                }
+                sut.buf.push_str("```mermaid\n")
+                sut.in_fence = true
+                sut.steps = sut.steps + 1u8
+            }
+            .AddPoisonCodeLine => {
+                if !sut.in_fence {
+                    fail verify.Refused {}
+                }
+                sut.buf.push_str("# FakeHeading\n- [ ] FakeTask [[FakeLink]]\n")
+                sut.non_construct_steps = sut.non_construct_steps + 1u8
+                sut.steps = sut.steps + 1u8
+            }
+            .CloseFence => {
+                if !sut.in_fence {
+                    fail verify.Refused {}
+                }
+                sut.buf.push_str("```\n\n")
+                sut.in_fence = false
+                sut.non_construct_steps = sut.non_construct_steps + 1u8
+                sut.steps = sut.steps + 1u8
+            }
+            .AddTable => {
+                if sut.in_fence {
+                    fail verify.Refused {}
+                }
+                sut.buf.push_str(r"| A | B |")
+                sut.buf.push_byte(10u8)
+                sut.buf.push_str(r"|:---|---:|")
+                sut.buf.push_byte(10u8)
+                sut.buf.push_str(r"| 1 \| 2 | 3 |")
+                sut.buf.push_byte(10u8)
+                sut.buf.push_str(r"<!-- TBLFM: $2=$1*2 -->")
+                sut.buf.push_str("\n\n")
+                sut.steps = sut.steps + 1u8
+            }
+            .AddCalloutExpanded => {
+                if sut.in_fence {
+                    fail verify.Refused {}
+                }
+                sut.buf.push_str("> [!tip]+ Expanded\n> Body\n\n")
+                sut.steps = sut.steps + 1u8
+            }
+            .AddCalloutCollapsed => {
+                if sut.in_fence {
+                    fail verify.Refused {}
+                }
+                sut.buf.push_str("> [!warning]- Collapsed\n> Body\n\n")
+                sut.steps = sut.steps + 1u8
+            }
+        }
+    }
+}
+
+test "PROVED Theorem 6: §1–§11 AST invariants, lossless round-trip, fence isolation, conformance, and fail-first mutation gates" {
+    // Part A: 400-trial property proof over generated multi-construct §1–§11 documents
+    verify.property(seed: 20260606u64, trials: 400u64) { mut t =>
+        let (md, expected_folds, expected_table_rows, expected_headings) = build_generated_ast_doc(mut t)
+        let parsed = parse_note(md)
+        let ast = parse_ast(md)
+        let base_ok = ast_invariants_hold(md, parsed, ast)
+        let heading_count_ok = parsed.headings.len() == expected_headings
+        let folds_match = for idx in 0..expected_folds.len() {
+            if parsed.callouts[idx].fold != expected_folds[idx] {
+                break false
+            }
+        } else {
+            true
+        }
+        let folds_ok = parsed.callouts.len() == expected_folds.len() && folds_match
+        let rows_match = for idx in 0..expected_table_rows.len() {
+            if parsed.tables[idx].rows.len() != expected_table_rows[idx] {
+                break false
+            }
+        } else {
+            true
+        }
+        let rows_ok = parsed.tables.len() == expected_table_rows.len() && rows_match
+        base_ok && heading_count_ok && folds_ok && rows_ok
+    }
+
+    // Record sampled ProofStats via verify.check (400 trials)
+    let prop_proof = verify.check(seed: 20260606u64, trials: 400u64) { mut t =>
+        let (md, expected_folds, expected_table_rows, expected_headings) = build_generated_ast_doc(mut t)
+        let parsed = parse_note(md)
+        let ast = parse_ast(md)
+        ast_invariants_hold(md, parsed, ast)
+            && parsed.headings.len() == expected_headings
+            && parsed.callouts.len() == expected_folds.len()
+            && parsed.tables.len() == expected_table_rows.len()
+    }
+    prop_proof.assert_ok()
+    if prop_proof is .Sampled { accepted, rejected, masked } {
+        assert accepted == 400u64 && rejected == 0u64
+        let _ = dbg("PROOF[Theorem 6 - MarkdownAST property]: accepted=$accepted rejected=$rejected masked=$masked")
+    }
+
+    // Part B: Exhaustive state-machine exploration + real SUT conformance (`ProofStats.Graph`)
+    let sp = verify.spec<AstDocModel, AstDocState, AstDocAct>(AstDocModel {})
+    let explored = sp.try_explore(.{ name: "markdown_ast_explore", deadlock: false })
+    explored.verdict.assert_proved()
+    if explored.verdict is .Proved { stats: .Graph { states, edges, depth, .. } } {
+        assert states > 0u64 && edges > 0u64
+        let _ = dbg("PROOF[Theorem 6 - MarkdownAST explore]: states=$states edges=$edges depth=$depth")
+    }
+
+    let sut = RealAstSut {
+        buf: std.bytes.Bytes.new()
+        in_fence: false
+        non_construct_steps: 0u8
+        steps: 0u8
+    }
+    let conf = sp.try_conform(explored.space, mut sut, .{ name: "markdown_ast_conform" })
+    conf.assert_proved()
+    if conf is .Proved { stats: .Graph { states, edges, depth, .. } } {
+        assert states > 0u64 && edges > 0u64
+        let _ = dbg("PROOF[Theorem 6 - MarkdownAST conform]: states=$states edges=$edges depth=$depth")
+    }
+
+    // Part C: Fail-first mutation gates proving both planted bugs are caught
+    let mutant_fence_leak = verify.check(seed: 20260606u64, trials: 100u64) { mut t =>
+        let (md, _, _, _) = build_generated_ast_doc(mut t)
+        let buggy = mutant_parse_leaks_fence_heading(md)
+        let ast = parse_ast(md)
+        ast_invariants_hold(md, buggy, ast)
+    }
+    let mutant_table_drop = verify.check(seed: 20260606u64, trials: 100u64) { mut t =>
+        let (md, _, expected_table_rows, _) = build_generated_ast_doc(mut t)
+        let buggy = mutant_parse_drops_table_row(md)
+        let rows_match = if buggy.tables.len() == expected_table_rows.len() {
+            for idx in 0..expected_table_rows.len() {
+                if buggy.tables[idx].rows.len() != expected_table_rows[idx] {
+                    break false
+                }
+            } else {
+                true
+            }
+        } else {
+            false
+        }
+        rows_match
+    }
+    let mutant_model_leak = verify.spec<AstDocModel, AstDocState, AstDocAct>(AstDocModel { bug_leak_fence_heading: true })
+        .try_explore(.{ name: "markdown_ast_mut_fence_leak", deadlock: false })
+        .verdict
+
+    verify.assert_all_break([
+        verify.breaks("corrupted_code_fence_heading_leak", mutant_fence_leak, .{})
+        verify.breaks("corrupted_dropped_table_row", mutant_table_drop, .{})
+        verify.breaks("corrupted_model_fence_heading_leak", mutant_model_leak, .{})
+    ])
+}
+
+

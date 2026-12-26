@@ -1,0 +1,2059 @@
+namespace brulion_base
+
+/// Maximum expression evaluation steps per view evaluation (prevents runaway work).
+priv const MAX_EVAL_STEPS: u64 = 200000u64
+
+@derive(Copy, Eq, Hash, Show)
+enum ExprErr {
+    Invalid
+    StepBudget
+}
+
+@derive(Copy, Eq, Hash, Show)
+enum UnaryOp {
+    Not
+    Neg
+    Pos
+}
+
+@derive(Copy, Eq, Hash, Show)
+enum BinaryOp {
+    Or
+    And
+    Eq
+    Ne
+    Lt
+    Le
+    Gt
+    Ge
+    Add
+    Sub
+    Mul
+    Div
+    Mod
+}
+
+@derive(Eq, Show)
+enum ExprNode {
+    NullLit
+    BoolLit(bool)
+    NumLit(f64)
+    StrLit(str)
+    ListLit(Vec<u64>)
+    Ident(str)
+    Unary { op: UnaryOp, arg: u64 }
+    Binary { op: BinaryOp, left: u64, right: u64 }
+    Member { obj: u64, field: str }
+    Index { obj: u64, key: u64 }
+    CallGlobal { name: str, args: Vec<u64> }
+    CallMethod { obj: u64, method: str, args: Vec<u64> }
+}
+
+@derive(Eq, Show)
+struct ExprProgram {
+    nodes: Vec<ExprNode>
+    root: u64
+}
+
+@derive(Eq, Show)
+enum EvalValue {
+    Null
+    Bool(bool)
+    Num(f64)
+    Str(str)
+    List(Vec<EvalValue>)
+}
+
+/// Evaluation context for a single vault page (or summary context when `has_page == false`).
+struct EvalCtx {
+    page_key: str
+    has_page: bool
+    formulas: Map<str, EvalValue>
+    values: Vec<EvalValue>
+    has_values: bool
+    steps: u64
+}
+
+@derive(Eq, Show)
+enum ExprTok {
+    Num(f64)
+    Str(str)
+    Ident(str)
+    LParen
+    RParen
+    LBracket
+    RBracket
+    Dot
+    Comma
+    Bang
+    Plus
+    Minus
+    Star
+    Slash
+    Percent
+    EqEq
+    BangEq
+    Lt
+    Le
+    Gt
+    Ge
+    AndAnd
+    OrOr
+    Eof
+}
+
+struct ExprParser {
+    toks: Vec<ExprTok>
+    pos: u64
+    depth: u64
+    nodes: Vec<ExprNode>
+}
+
+// =============================================================================
+// Public-within-package Entry Points
+// =============================================================================
+
+priv fn compile_expr(src: str) -> ExprProgram fails { ExprErr } {
+    let trimmed = src.trim()
+    if trimmed.is_empty() {
+        fail .Invalid
+    }
+    let toks = lex_expr(trimmed)?
+    if toks.len() <= 1u64 {
+        fail .Invalid
+    }
+    let p = ExprParser { toks: move toks, pos: 0u64, depth: 0u64, nodes: [] }
+    let root = parse_or_expr(mut p)?
+    if !(expr_peek(p) is .Eof) {
+        fail .Invalid
+    }
+    ExprProgram { nodes: p.nodes, root }
+}
+
+/// Extracts all canonical `formula.<name>` references used inside a compiled expression.
+priv fn collect_formula_deps(prog: ExprProgram) -> Vec<str> {
+    let deps: Vec<str> = []
+    let seen = Set.new<str>()
+    for node in prog.nodes {
+        match node {
+            .Member { obj, field } => {
+                if obj < prog.nodes.len() {
+                    if prog.nodes[obj] is .Ident(id) && brulion_vault.fold_case(id) == "formula" {
+                        let key = canonical_formula_key(field)
+                        if !key.is_empty() && seen.insert(key.clone()) {
+                            deps.push(move key)
+                        }
+                    }
+                }
+            }
+            .Index { obj, key } => {
+                if obj < prog.nodes.len() && key < prog.nodes.len() {
+                    if prog.nodes[obj] is .Ident(id) && brulion_vault.fold_case(id) == "formula" {
+                        if prog.nodes[key] is .StrLit(s) {
+                            let fk = canonical_formula_key(s)
+                            if !fk.is_empty() && seen.insert(fk.clone()) {
+                                deps.push(move fk)
+                            }
+                        }
+                    }
+                }
+            }
+            _ => ()
+        }
+    }
+    deps
+}
+
+priv fn canonical_formula_key(raw: str) -> str {
+    let folded = brulion_vault.fold_case(raw.trim())
+    let b: [u8] = folded
+    let out = std.bytes.Bytes.with_capacity(b.len())
+    for i in 0..b.len() {
+        let ch = b[i]
+        if ch == 95u8 {
+            // drop underscores so cena_brutto == cenaBrutto (docs/SYNTAX.md §10)
+            continue
+        } else if ch == 32u8 {
+            out.push_byte(45u8)
+        } else {
+            out.push_byte(ch)
+        }
+    }
+    out.to_str() ?? folded
+}
+
+/// Normalizes a Bases property identifier (`autor` -> `note.autor`; `file.*`, `formula.*`, `note.*` kept).
+priv fn normalize_property_id(raw: str) -> str {
+    let t = raw.trim()
+    let lo = brulion_vault.fold_case(t)
+    if lo.starts_with("note.") || lo.starts_with("file.") || lo.starts_with("formula.") || lo == "file" {
+        t
+    } else {
+        "note.${t}"
+    }
+}
+
+priv fn is_truthy(v: EvalValue) -> bool {
+    match v {
+        .Null => false
+        .Bool(b) => b
+        .Num(n) => n != 0.0 && n == n
+        .Str(s) => !s.is_empty()
+        .List(items) => !items.is_empty()
+    }
+}
+
+priv fn format_eval_value(v: EvalValue) -> str {
+    match v {
+        .Null => ""
+        .Bool(b) => if b { "true" } else { "false" }
+        .Num(n) => format_number_clean(n)
+        .Str(s) => s.clone()
+        .List(items) => {
+            let parts: Vec<str> = []
+            for it in items {
+                parts.push(format_eval_value(it))
+            }
+            std.text.join(parts, ", ")
+        }
+    }
+}
+
+priv fn format_number_clean(x: f64) -> str {
+    if x != x {
+        return ""
+    }
+    if x == 0.0 {
+        return "0"
+    }
+    let fixed = std.text.fmt_f64_fixed(x, 6u64)
+    let dot_pos = match (try fixed.find(".")) {
+        .Ok(pos) => pos
+        .Err(_) => return if fixed == "-0" { "0" } else { fixed }
+    }
+    let b: [u8] = fixed
+    let end = b.len()
+    while end > dot_pos + 1u64 && b[end - 1u64] == 48u8 {
+        end = end - 1u64
+    }
+    if end == dot_pos + 1u64 {
+        end = dot_pos
+    }
+    let trimmed = slice_bytes_str(fixed, 0u64, end)
+    if trimmed == "-0" {
+        "0"
+    } else {
+        trimmed
+    }
+}
+
+// =============================================================================
+// Lexer (with explicit regex `/.../` rejection per docs/SYNTAX.md §10)
+// =============================================================================
+
+priv fn lex_expr(src: str) -> Vec<ExprTok> fails { ExprErr } {
+    let b: [u8] = src
+    let n = b.len()
+    let i = 0u64
+    let out: Vec<ExprTok> = []
+    let expect_value = true
+
+    while i < n {
+        let ch = b[i]
+        if ch == 32u8 || ch == 9u8 || ch == 10u8 || ch == 13u8 {
+            i = i + 1u64
+            continue
+        }
+
+        // String literal ("..." or '...')
+        if ch == 34u8 || ch == 39u8 {
+            let q = ch
+            i = i + 1u64
+            let sbuf = std.bytes.Bytes.new()
+            let closed = false
+            while i < n {
+                let c = b[i]
+                if c == 92u8 {
+                    if i + 1u64 >= n {
+                        fail .Invalid
+                    }
+                    let esc = b[i + 1u64]
+                    if esc == 34u8 {
+                        sbuf.push_byte(34u8)
+                    } else if esc == 39u8 {
+                        sbuf.push_byte(39u8)
+                    } else if esc == 92u8 {
+                        sbuf.push_byte(92u8)
+                    } else if esc == 110u8 {
+                        sbuf.push_byte(10u8)
+                    } else if esc == 114u8 {
+                        sbuf.push_byte(13u8)
+                    } else if esc == 116u8 {
+                        sbuf.push_byte(9u8)
+                    } else {
+                        sbuf.push_byte(esc)
+                    }
+                    i = i + 2u64
+                    continue
+                }
+                if c == q {
+                    closed = true
+                    i = i + 1u64
+                    break
+                }
+                sbuf.push_byte(c)
+                i = i + 1u64
+            }
+            if !closed {
+                fail .Invalid
+            }
+            let s = sbuf.to_str() catch {
+                std.Malformed { .. } => fail .Invalid
+            }
+            out.push(.Str(move s))
+            expect_value = false
+            continue
+        }
+
+        // Number literal (keep `.method` after integer separate from decimal point)
+        if ch >= 48u8 && ch <= 57u8 {
+            let start = i
+            while i < n && b[i] >= 48u8 && b[i] <= 57u8 {
+                i = i + 1u64
+            }
+            if i < n && b[i] == 46u8 && i + 1u64 < n && b[i + 1u64] >= 48u8 && b[i + 1u64] <= 57u8 {
+                i = i + 1u64
+                while i < n && b[i] >= 48u8 && b[i] <= 57u8 {
+                    i = i + 1u64
+                }
+            }
+            let num_s = slice_bytes_str(src, start, i)
+            let val = std.num.parse_f64(num_s) catch {
+                std.Malformed { .. } => fail .Invalid
+            }
+            out.push(.Num(val))
+            expect_value = false
+            continue
+        }
+
+        // Slash: division when after a value, regex literal (REFUSED) when expecting a value!
+        if ch == 47u8 {
+            if expect_value {
+                fail .Invalid
+            }
+            out.push(.Slash)
+            expect_value = true
+            i = i + 1u64
+            continue
+        }
+
+        // Multi-character operators
+        if ch == 61u8 && i + 1u64 < n && b[i + 1u64] == 61u8 {
+            // Accept both == and ===
+            i = i + 2u64
+            if i < n && b[i] == 61u8 {
+                i = i + 1u64
+            }
+            out.push(.EqEq)
+            expect_value = true
+            continue
+        }
+        if ch == 33u8 && i + 1u64 < n && b[i + 1u64] == 61u8 {
+            // Accept both != and !==
+            i = i + 2u64
+            if i < n && b[i] == 61u8 {
+                i = i + 1u64
+            }
+            out.push(.BangEq)
+            expect_value = true
+            continue
+        }
+        if ch == 60u8 && i + 1u64 < n && b[i + 1u64] == 61u8 {
+            out.push(.Le)
+            expect_value = true
+            i = i + 2u64
+            continue
+        }
+        if ch == 62u8 && i + 1u64 < n && b[i + 1u64] == 61u8 {
+            out.push(.Ge)
+            expect_value = true
+            i = i + 2u64
+            continue
+        }
+        if ch == 38u8 && i + 1u64 < n && b[i + 1u64] == 38u8 {
+            out.push(.AndAnd)
+            expect_value = true
+            i = i + 2u64
+            continue
+        }
+        if ch == 124u8 && i + 1u64 < n && b[i + 1u64] == 124u8 {
+            out.push(.OrOr)
+            expect_value = true
+            i = i + 2u64
+            continue
+        }
+
+        // Single-character punctuation & operators
+        if ch == 40u8 { out.push(.LParen); expect_value = true; i = i + 1u64; continue }
+        if ch == 41u8 { out.push(.RParen); expect_value = false; i = i + 1u64; continue }
+        if ch == 91u8 { out.push(.LBracket); expect_value = true; i = i + 1u64; continue }
+        if ch == 93u8 { out.push(.RBracket); expect_value = false; i = i + 1u64; continue }
+        if ch == 46u8 { out.push(.Dot); expect_value = false; i = i + 1u64; continue }
+        if ch == 44u8 { out.push(.Comma); expect_value = true; i = i + 1u64; continue }
+        if ch == 33u8 { out.push(.Bang); expect_value = true; i = i + 1u64; continue }
+        if ch == 43u8 { out.push(.Plus); expect_value = true; i = i + 1u64; continue }
+        if ch == 45u8 { out.push(.Minus); expect_value = true; i = i + 1u64; continue }
+        if ch == 42u8 { out.push(.Star); expect_value = true; i = i + 1u64; continue }
+        if ch == 37u8 { out.push(.Percent); expect_value = true; i = i + 1u64; continue }
+        if ch == 60u8 { out.push(.Lt); expect_value = true; i = i + 1u64; continue }
+        if ch == 62u8 { out.push(.Gt); expect_value = true; i = i + 1u64; continue }
+
+        // Identifier (ASCII or UTF-8 letters, underscore, digits after start)
+        if is_expr_ident_start(ch) {
+            let start = i
+            i = i + 1u64
+            while i < n && is_expr_ident_cont(b[i]) {
+                i = i + 1u64
+            }
+            let id = slice_bytes_str(src, start, i)
+            out.push(.Ident(move id))
+            expect_value = false
+            continue
+        }
+
+        fail .Invalid
+    }
+
+    out.push(.Eof)
+    out
+}
+
+priv fn is_expr_ident_start(c: u8) -> bool {
+    (c >= 65u8 && c <= 90u8) || (c >= 97u8 && c <= 122u8) || c == 95u8 || c >= 128u8
+}
+
+priv fn is_expr_ident_cont(c: u8) -> bool {
+    is_expr_ident_start(c) || (c >= 48u8 && c <= 57u8)
+}
+
+// =============================================================================
+// Recursive-Descent Parser (bounded to MAX_BASE_DEPTH)
+// =============================================================================
+
+priv fn expr_peek(p: ExprParser) -> ExprTok {
+    if p.pos < p.toks.len() {
+        p.toks[p.pos].clone()
+    } else {
+        .Eof
+    }
+}
+
+priv fn expr_advance(mut p: ExprParser) -> ExprTok {
+    let tok = expr_peek(p)
+    if p.pos < p.toks.len() {
+        p.pos = p.pos + 1u64
+    }
+    tok
+}
+
+priv fn push_node(mut p: ExprParser, node: ExprNode) -> u64 {
+    let id = p.nodes.len()
+    p.nodes.push(node.clone())
+    id
+}
+
+priv fn enter_depth(mut p: ExprParser) -> () fails { ExprErr } {
+    p.depth = p.depth + 1u64
+    if p.depth > MAX_BASE_DEPTH {
+        fail .Invalid
+    }
+}
+
+priv fn parse_or_expr(mut p: ExprParser) -> u64 fails { ExprErr } {
+    enter_depth(mut p)?
+    let left = parse_and_expr(mut p)?
+    while expr_peek(p) is .OrOr {
+        let _ = expr_advance(mut p)
+        let right = parse_and_expr(mut p)?
+        left = push_node(mut p, .Binary { op: .Or, left, right })
+    }
+    p.depth = p.depth - 1u64
+    left
+}
+
+priv fn parse_and_expr(mut p: ExprParser) -> u64 fails { ExprErr } {
+    let left = parse_eq_expr(mut p)?
+    while expr_peek(p) is .AndAnd {
+        let _ = expr_advance(mut p)
+        let right = parse_eq_expr(mut p)?
+        left = push_node(mut p, .Binary { op: .And, left, right })
+    }
+    left
+}
+
+priv fn parse_eq_expr(mut p: ExprParser) -> u64 fails { ExprErr } {
+    let left = parse_rel_expr(mut p)?
+    loop {
+        match expr_peek(p) {
+            .EqEq => {
+                let _ = expr_advance(mut p)
+                let right = parse_rel_expr(mut p)?
+                left = push_node(mut p, .Binary { op: .Eq, left, right })
+            }
+            .BangEq => {
+                let _ = expr_advance(mut p)
+                let right = parse_rel_expr(mut p)?
+                left = push_node(mut p, .Binary { op: .Ne, left, right })
+            }
+            _ => break
+        }
+    }
+    left
+}
+
+priv fn parse_rel_expr(mut p: ExprParser) -> u64 fails { ExprErr } {
+    let left = parse_add_expr(mut p)?
+    loop {
+        match expr_peek(p) {
+            .Lt => {
+                let _ = expr_advance(mut p)
+                let right = parse_add_expr(mut p)?
+                left = push_node(mut p, .Binary { op: .Lt, left, right })
+            }
+            .Le => {
+                let _ = expr_advance(mut p)
+                let right = parse_add_expr(mut p)?
+                left = push_node(mut p, .Binary { op: .Le, left, right })
+            }
+            .Gt => {
+                let _ = expr_advance(mut p)
+                let right = parse_add_expr(mut p)?
+                left = push_node(mut p, .Binary { op: .Gt, left, right })
+            }
+            .Ge => {
+                let _ = expr_advance(mut p)
+                let right = parse_add_expr(mut p)?
+                left = push_node(mut p, .Binary { op: .Ge, left, right })
+            }
+            _ => break
+        }
+    }
+    left
+}
+
+priv fn parse_add_expr(mut p: ExprParser) -> u64 fails { ExprErr } {
+    let left = parse_mul_expr(mut p)?
+    loop {
+        match expr_peek(p) {
+            .Plus => {
+                let _ = expr_advance(mut p)
+                let right = parse_mul_expr(mut p)?
+                left = push_node(mut p, .Binary { op: .Add, left, right })
+            }
+            .Minus => {
+                let _ = expr_advance(mut p)
+                let right = parse_mul_expr(mut p)?
+                left = push_node(mut p, .Binary { op: .Sub, left, right })
+            }
+            _ => break
+        }
+    }
+    left
+}
+
+priv fn parse_mul_expr(mut p: ExprParser) -> u64 fails { ExprErr } {
+    let left = parse_unary_expr(mut p)?
+    loop {
+        match expr_peek(p) {
+            .Star => {
+                let _ = expr_advance(mut p)
+                let right = parse_unary_expr(mut p)?
+                left = push_node(mut p, .Binary { op: .Mul, left, right })
+            }
+            .Slash => {
+                let _ = expr_advance(mut p)
+                let right = parse_unary_expr(mut p)?
+                left = push_node(mut p, .Binary { op: .Div, left, right })
+            }
+            .Percent => {
+                let _ = expr_advance(mut p)
+                let right = parse_unary_expr(mut p)?
+                left = push_node(mut p, .Binary { op: .Mod, left, right })
+            }
+            _ => break
+        }
+    }
+    left
+}
+
+priv fn parse_unary_expr(mut p: ExprParser) -> u64 fails { ExprErr } {
+    enter_depth(mut p)?
+    let res = match expr_peek(p) {
+        .Bang => {
+            let _ = expr_advance(mut p)
+            let arg = parse_unary_expr(mut p)?
+            push_node(mut p, .Unary { op: .Not, arg })
+        }
+        .Minus => {
+            let _ = expr_advance(mut p)
+            let arg = parse_unary_expr(mut p)?
+            push_node(mut p, .Unary { op: .Neg, arg })
+        }
+        .Plus => {
+            let _ = expr_advance(mut p)
+            let arg = parse_unary_expr(mut p)?
+            push_node(mut p, .Unary { op: .Pos, arg })
+        }
+        _ => parse_postfix_expr(mut p)?
+    }
+    p.depth = p.depth - 1u64
+    res
+}
+
+priv fn parse_postfix_expr(mut p: ExprParser) -> u64 fails { ExprErr } {
+    let cur = parse_primary_expr(mut p)?
+    loop {
+        match expr_peek(p) {
+            .Dot => {
+                let _ = expr_advance(mut p)
+                let field = match expr_advance(mut p) {
+                    .Ident(id) => id
+                    _ => fail .Invalid
+                }
+                if expr_peek(p) is .LParen {
+                    let args = parse_arg_list(mut p)?
+                    let obj_is_file = cur < p.nodes.len()
+                        && p.nodes[cur] is .Ident(oid)
+                        && brulion_vault.fold_case(oid) == "file"
+                    validate_method_call(obj_is_file, field, args.len())?
+                    cur = push_node(mut p, .CallMethod { obj: cur, method: field, args })
+                } else {
+                    cur = push_node(mut p, .Member { obj: cur, field })
+                }
+            }
+            .LBracket => {
+                let _ = expr_advance(mut p)
+                let key = parse_or_expr(mut p)?
+                if !(expr_advance(mut p) is .RBracket) {
+                    fail .Invalid
+                }
+                cur = push_node(mut p, .Index { obj: cur, key })
+            }
+            _ => break
+        }
+    }
+    cur
+}
+
+priv fn parse_primary_expr(mut p: ExprParser) -> u64 fails { ExprErr } {
+    match expr_advance(mut p) {
+        .Num(v) => push_node(mut p, .NumLit(v))
+        .Str(s) => push_node(mut p, .StrLit(move s))
+        .LParen => {
+            let inner = parse_or_expr(mut p)?
+            if !(expr_advance(mut p) is .RParen) {
+                fail .Invalid
+            }
+            inner
+        }
+        .LBracket => {
+            let items: Vec<u64> = []
+            if !(expr_peek(p) is .RBracket) {
+                loop {
+                    items.push(parse_or_expr(mut p)?)
+                    if expr_peek(p) is .Comma {
+                        let _ = expr_advance(mut p)
+                        if expr_peek(p) is .RBracket {
+                            break
+                        }
+                    } else {
+                        break
+                    }
+                }
+            }
+            if !(expr_advance(mut p) is .RBracket) {
+                fail .Invalid
+            }
+            push_node(mut p, .ListLit(move items))
+        }
+        .Ident(id) => {
+            if expr_peek(p) is .LParen {
+                let args = parse_arg_list(mut p)?
+                validate_global_call(id, args.len())?
+                return push_node(mut p, .CallGlobal { name: id, args })
+            }
+            let lo = brulion_vault.fold_case(id)
+            if lo == "true" {
+                push_node(mut p, .BoolLit(true))
+            } else if lo == "false" {
+                push_node(mut p, .BoolLit(false))
+            } else if lo == "null" {
+                push_node(mut p, .NullLit)
+            } else {
+                push_node(mut p, .Ident(move id))
+            }
+        }
+        _ => fail .Invalid
+    }
+}
+
+priv fn parse_arg_list(mut p: ExprParser) -> Vec<u64> fails { ExprErr } {
+    if !(expr_advance(mut p) is .LParen) {
+        fail .Invalid
+    }
+    let args: Vec<u64> = []
+    if !(expr_peek(p) is .RParen) {
+        loop {
+            args.push(parse_or_expr(mut p)?)
+            if expr_peek(p) is .Comma {
+                let _ = expr_advance(mut p)
+            } else {
+                break
+            }
+        }
+    }
+    if !(expr_advance(mut p) is .RParen) {
+        fail .Invalid
+    }
+    args
+}
+
+priv fn validate_global_call(name: str, argc: u64) -> () fails { ExprErr } {
+    let lo = brulion_vault.fold_case(name)
+    if lo == "if" {
+        if argc != 2u64 && argc != 3u64 {
+            fail .Invalid
+        }
+        return
+    }
+    if lo == "min" || lo == "max" {
+        if argc == 0u64 {
+            fail .Invalid
+        }
+        return
+    }
+    if lo == "list" {
+        return
+    }
+    if lo == "round" {
+        if argc != 1u64 && argc != 2u64 {
+            fail .Invalid
+        }
+        return
+    }
+    if lo == "number"
+        || lo == "tostring"
+        || lo == "str"
+        || lo == "len"
+        || lo == "abs"
+        || lo == "floor"
+        || lo == "ceil"
+        || lo == "lower"
+        || lo == "upper"
+        || lo == "trim"
+        || lo == "isempty"
+        || lo == "empty"
+        || lo == "istruthy"
+    {
+        if argc != 1u64 {
+            fail .Invalid
+        }
+        return
+    }
+    if lo == "contains" {
+        if argc != 2u64 {
+            fail .Invalid
+        }
+        return
+    }
+    // Reject unknown/plugin global functions (e.g. `unknownFunction(1)` in zle.base)
+    fail .Invalid
+}
+
+priv fn validate_method_call(obj_is_file: bool, method: str, argc: u64) -> () fails { ExprErr } {
+    let lo = brulion_vault.fold_case(method)
+    // Explicitly refuse regex matching per docs/SYNTAX.md §10
+    if lo == "matches" {
+        fail .Invalid
+    }
+    if obj_is_file {
+        if lo == "infolder" || lo == "haslink" || lo == "hasproperty" {
+            if argc != 1u64 { fail .Invalid }
+            return
+        }
+        if lo == "hastag" {
+            if argc == 0u64 { fail .Invalid }
+            return
+        }
+        if lo == "aslink" {
+            if argc > 1u64 { fail .Invalid }
+            return
+        }
+        fail .Invalid
+    }
+    if lo == "isempty"
+        || lo == "istruthy"
+        || lo == "tostring"
+        || lo == "lower"
+        || lo == "upper"
+        || lo == "trim"
+        || lo == "abs"
+        || lo == "floor"
+        || lo == "ceil"
+        || lo == "unique"
+        || lo == "reverse"
+        || lo == "sum"
+        || lo == "mean"
+        || lo == "min"
+        || lo == "max"
+        || lo == "median"
+    {
+        if argc != 0u64 { fail .Invalid }
+        return
+    }
+    if lo == "contains" || lo == "startswith" || lo == "endswith" || lo == "split" || lo == "join" || lo == "tofixed" {
+        if argc != 1u64 { fail .Invalid }
+        return
+    }
+    if lo == "round" {
+        if argc > 1u64 { fail .Invalid }
+        return
+    }
+    if lo == "containsany" || lo == "containsall" {
+        if argc == 0u64 { fail .Invalid }
+        return
+    }
+    if lo == "replace" {
+        if argc != 2u64 { fail .Invalid }
+        return
+    }
+    if lo == "slice" {
+        if argc != 1u64 && argc != 2u64 { fail .Invalid }
+        return
+    }
+    fail .Invalid
+}
+
+// =============================================================================
+// Evaluator
+// =============================================================================
+
+priv fn eval_program(prog: ExprProgram, idx: brulion_index.VaultIndex, mut ctx: EvalCtx) -> EvalValue fails { ExprErr } {
+    eval_node(prog, prog.root, idx, mut ctx, 0u64)?
+}
+
+priv fn eval_node(
+    prog: ExprProgram
+    node_id: u64
+    idx: brulion_index.VaultIndex
+    mut ctx: EvalCtx
+    depth: u64
+) -> EvalValue fails { ExprErr } {
+    if depth > MAX_BASE_DEPTH {
+        fail .Invalid
+    }
+    ctx.steps = ctx.steps + 1u64
+    if ctx.steps > MAX_EVAL_STEPS {
+        fail .StepBudget
+    }
+    if node_id >= prog.nodes.len() {
+        return .Null
+    }
+    match prog.nodes[node_id] {
+        .NullLit => .Null
+        .BoolLit(b) => .Bool(b)
+        .NumLit(n) => .Num(n)
+        .StrLit(s) => .Str(s.clone())
+        .ListLit(items) => {
+            let vals: Vec<EvalValue> = []
+            for item_id in items {
+                vals.push(eval_node(prog, item_id, idx, mut ctx, depth + 1u64)?)
+            }
+            .List(move vals)
+        }
+        .Ident(name) => eval_ident(name, idx, ctx)
+        .Unary { op, arg } => {
+            let v = eval_node(prog, arg, idx, mut ctx, depth + 1u64)?
+            match op {
+                .Not => .Bool(!is_truthy(v))
+                .Neg => match to_number_opt(v) {
+                    .Some(n) => .Num(0.0 - n)
+                    .None => .Null
+                }
+                .Pos => match to_number_opt(v) {
+                    .Some(n) => .Num(n)
+                    .None => .Null
+                }
+            }
+        }
+        .Binary { op, left, right } => eval_binary(prog, op, left, right, idx, mut ctx, depth + 1u64)?
+        .Member { obj, field } => eval_member(prog, obj, field, idx, mut ctx, depth + 1u64)?
+        .Index { obj, key } => eval_index(prog, obj, key, idx, mut ctx, depth + 1u64)?
+        .CallGlobal { name, args } => eval_global_call(prog, name, args, idx, mut ctx, depth + 1u64)?
+        .CallMethod { obj, method, args } => eval_method_call(prog, obj, method, args, idx, mut ctx, depth + 1u64)?
+    }
+}
+
+priv fn eval_ident(name: str, idx: brulion_index.VaultIndex, ctx: EvalCtx) -> EvalValue {
+    let lo = brulion_vault.fold_case(name)
+    if lo == "values" && ctx.has_values {
+        return .List(ctx.values.clone())
+    }
+    if !ctx.has_page {
+        return .Null
+    }
+    lookup_note_property(idx, ctx, name, true)
+}
+
+priv fn eval_binary(
+    prog: ExprProgram
+    op: BinaryOp
+    left_id: u64
+    right_id: u64
+    idx: brulion_index.VaultIndex
+    mut ctx: EvalCtx
+    depth: u64
+) -> EvalValue fails { ExprErr } {
+    if op is .Or {
+        let lv = eval_node(prog, left_id, idx, mut ctx, depth)?
+        if is_truthy(lv) {
+            return .Bool(true)
+        }
+        let rv = eval_node(prog, right_id, idx, mut ctx, depth)?
+        return .Bool(is_truthy(rv))
+    }
+    if op is .And {
+        let lv = eval_node(prog, left_id, idx, mut ctx, depth)?
+        if !is_truthy(lv) {
+            return .Bool(false)
+        }
+        let rv = eval_node(prog, right_id, idx, mut ctx, depth)?
+        return .Bool(is_truthy(rv))
+    }
+
+    let lv = eval_node(prog, left_id, idx, mut ctx, depth)?
+    let rv = eval_node(prog, right_id, idx, mut ctx, depth)?
+
+    match op {
+        .Eq => .Bool(eval_values_eq(lv, rv))
+        .Ne => .Bool(!eval_values_eq(lv, rv))
+        .Lt => .Bool(eval_values_cmp(lv, rv) is .Some(.Less))
+        .Le => .Bool(eval_values_cmp(lv, rv) is .Some(.Less | .Equal))
+        .Gt => .Bool(eval_values_cmp(lv, rv) is .Some(.Greater))
+        .Ge => .Bool(eval_values_cmp(lv, rv) is .Some(.Greater | .Equal))
+        .Add => {
+            if lv is .Str(_) || rv is .Str(_) {
+                let ls = format_eval_value(lv)
+                let rs = format_eval_value(rv)
+                return .Str("${ls}${rs}")
+            }
+            match (to_number_opt(lv), to_number_opt(rv)) {
+                (.Some(a), .Some(b)) => .Num(a + b)
+                _ => .Null
+            }
+        }
+        .Sub => match (to_number_opt(lv), to_number_opt(rv)) {
+            (.Some(a), .Some(b)) => .Num(a - b)
+            _ => .Null
+        }
+        .Mul => match (to_number_opt(lv), to_number_opt(rv)) {
+            (.Some(a), .Some(b)) => .Num(a * b)
+            _ => .Null
+        }
+        .Div => match (to_number_opt(lv), to_number_opt(rv)) {
+            (.Some(a), .Some(b)) => if b == 0.0 { .Null } else { .Num(a / b) }
+            _ => .Null
+        }
+        .Mod => match (to_number_opt(lv), to_number_opt(rv)) {
+            (.Some(a), .Some(b)) => if b == 0.0 { .Null } else { .Num(a - brulion_calc.floor_f64(a / b) * b) }
+            _ => .Null
+        }
+        .Or | .And => .Null
+    }
+}
+
+priv fn eval_member(
+    prog: ExprProgram
+    obj_id: u64
+    field: str
+    idx: brulion_index.VaultIndex
+    mut ctx: EvalCtx
+    depth: u64
+) -> EvalValue fails { ExprErr } {
+    if obj_id < prog.nodes.len() {
+        if prog.nodes[obj_id] is .Ident(root_name) {
+            let rlo = brulion_vault.fold_case(root_name)
+            if rlo == "file" {
+                return eval_file_property(idx, ctx, field)
+            }
+            if rlo == "note" {
+                return lookup_note_property(idx, ctx, field, false)
+            }
+            if rlo == "formula" {
+                let fk = canonical_formula_key(field)
+                return match (try ctx.formulas.get(fk)) {
+                    .Ok(v) => v
+                    .Err(_) => .Null
+                }
+            }
+        }
+    }
+    let val = eval_node(prog, obj_id, idx, mut ctx, depth)?
+    let flo = brulion_vault.fold_case(field)
+    if flo == "length" {
+        return match val {
+            .Str(s) => .Num(utf8_char_count(s).to_f64())
+            .List(items) => .Num(items.len().to_f64())
+            _ => .Num(0.0)
+        }
+    }
+    .Null
+}
+
+priv fn eval_index(
+    prog: ExprProgram
+    obj_id: u64
+    key_id: u64
+    idx: brulion_index.VaultIndex
+    mut ctx: EvalCtx
+    depth: u64
+) -> EvalValue fails { ExprErr } {
+    let kv = eval_node(prog, key_id, idx, mut ctx, depth)?
+    if obj_id < prog.nodes.len() {
+        if prog.nodes[obj_id] is .Ident(root_name) {
+            let rlo = brulion_vault.fold_case(root_name)
+            let ks = format_eval_value(kv)
+            if rlo == "note" {
+                return lookup_note_property(idx, ctx, ks, false)
+            }
+            if rlo == "formula" {
+                let fk = canonical_formula_key(ks)
+                return match (try ctx.formulas.get(fk)) {
+                    .Ok(v) => v
+                    .Err(_) => .Null
+                }
+            }
+            if rlo == "file" {
+                return eval_file_property(idx, ctx, ks)
+            }
+        }
+    }
+    let obj_val = eval_node(prog, obj_id, idx, mut ctx, depth)?
+    if obj_val is .List(items) {
+        if to_number_opt(kv) is .Some(n) {
+            let pos = n.to_i64()
+            if pos >= 0i64 && pos.to_u64() < items.len() {
+                return items[pos.to_u64()].clone()
+            }
+        }
+    }
+    .Null
+}
+
+priv fn eval_global_call(
+    prog: ExprProgram
+    name: str
+    args: Vec<u64>
+    idx: brulion_index.VaultIndex
+    mut ctx: EvalCtx
+    depth: u64
+) -> EvalValue fails { ExprErr } {
+    let lo = brulion_vault.fold_case(name)
+    // Short-circuit `if(cond, then_expr, else_expr)`
+    if lo == "if" {
+        let cond = eval_node(prog, args[0u64], idx, mut ctx, depth)?
+        if is_truthy(cond) {
+            return eval_node(prog, args[1u64], idx, mut ctx, depth)?
+        } else if args.len() == 3u64 {
+            return eval_node(prog, args[2u64], idx, mut ctx, depth)?
+        } else {
+            return .Null
+        }
+    }
+
+    let vals: Vec<EvalValue> = []
+    for aid in args {
+        vals.push(eval_node(prog, aid, idx, mut ctx, depth)?)
+    }
+
+    if lo == "list" {
+        return .List(move vals)
+    }
+    if lo == "number" {
+        return match to_number_opt(vals[0u64]) {
+            .Some(n) => .Num(n)
+            .None => .Null
+        }
+    }
+    if lo == "tostring" || lo == "str" {
+        return .Str(format_eval_value(vals[0u64]))
+    }
+    if lo == "len" {
+        return match vals[0u64] {
+            .Str(s) => .Num(utf8_char_count(s).to_f64())
+            .List(items) => .Num(items.len().to_f64())
+            _ => .Num(0.0)
+        }
+    }
+    if lo == "lower" {
+        return .Str(brulion_vault.fold_case(format_eval_value(vals[0u64])))
+    }
+    if lo == "upper" {
+        return .Str(to_upper_str(format_eval_value(vals[0u64])))
+    }
+    if lo == "trim" {
+        return .Str(format_eval_value(vals[0u64]).trim())
+    }
+    if lo == "isempty" || lo == "empty" {
+        return .Bool(eval_is_empty(vals[0u64]))
+    }
+    if lo == "istruthy" {
+        return .Bool(is_truthy(vals[0u64]))
+    }
+    if lo == "abs" {
+        return match to_number_opt(vals[0u64]) {
+            .Some(n) => .Num(if n < 0.0 { 0.0 - n } else { n })
+            .None => .Null
+        }
+    }
+    if lo == "floor" {
+        return match to_number_opt(vals[0u64]) {
+            .Some(n) => .Num(brulion_calc.floor_f64(n))
+            .None => .Null
+        }
+    }
+    if lo == "ceil" {
+        return match to_number_opt(vals[0u64]) {
+            .Some(n) => .Num(brulion_calc.ceil_f64(n))
+            .None => .Null
+        }
+    }
+    if lo == "round" {
+        let places = if vals.len() == 2u64 {
+            match to_number_opt(vals[1u64]) {
+                .Some(p) => p.to_i64()
+                .None => 0i64
+            }
+        } else {
+            0i64
+        }
+        return match to_number_opt(vals[0u64]) {
+            .Some(n) => .Num(brulion_calc.round_half_away(n, places))
+            .None => .Null
+        }
+    }
+    if lo == "contains" {
+        return .Bool(eval_contains(vals[0u64], vals[1u64]))
+    }
+    if lo == "min" || lo == "max" {
+        let nums = flatten_numeric_values(vals)
+        if nums.is_empty() {
+            return .Null
+        }
+        let best = nums[0u64]
+        for j in 1..nums.len() {
+            if lo == "min" && nums[j] < best {
+                best = nums[j]
+            } else if lo == "max" && nums[j] > best {
+                best = nums[j]
+            }
+        }
+        return .Num(best)
+    }
+    .Null
+}
+
+priv fn eval_method_call(
+    prog: ExprProgram
+    obj_id: u64
+    method: str
+    args: Vec<u64>
+    idx: brulion_index.VaultIndex
+    mut ctx: EvalCtx
+    depth: u64
+) -> EvalValue fails { ExprErr } {
+    let mlo = brulion_vault.fold_case(method)
+    let vals: Vec<EvalValue> = []
+    for aid in args {
+        vals.push(eval_node(prog, aid, idx, mut ctx, depth)?)
+    }
+
+    // Special `file.*(...)` methods
+    if obj_id < prog.nodes.len() {
+        if prog.nodes[obj_id] is .Ident(oid) && brulion_vault.fold_case(oid) == "file" {
+            return eval_file_method(idx, ctx, mlo, vals)
+        }
+    }
+
+    let recv = eval_node(prog, obj_id, idx, mut ctx, depth)?
+
+    if mlo == "isempty" {
+        return .Bool(eval_is_empty(recv))
+    }
+    if mlo == "istruthy" {
+        return .Bool(is_truthy(recv))
+    }
+    if mlo == "tostring" {
+        return .Str(format_eval_value(recv))
+    }
+    if mlo == "contains" {
+        return .Bool(eval_contains(recv, vals[0u64]))
+    }
+    if mlo == "containsany" {
+        let matched = for v in vals {
+            if eval_contains(recv, v) {
+                break true
+            }
+        } else {
+            false
+        }
+        return .Bool(matched)
+    }
+    if mlo == "containsall" {
+        let matched = for v in vals {
+            if !eval_contains(recv, v) {
+                break false
+            }
+        } else {
+            true
+        }
+        return .Bool(matched)
+    }
+    if mlo == "startswith" {
+        let s = format_eval_value(recv)
+        let pre = format_eval_value(vals[0u64])
+        return .Bool(s.starts_with(pre))
+    }
+    if mlo == "endswith" {
+        let s = format_eval_value(recv)
+        let suf = format_eval_value(vals[0u64])
+        return .Bool(s.ends_with(suf))
+    }
+    if mlo == "lower" {
+        return .Str(brulion_vault.fold_case(format_eval_value(recv)))
+    }
+    if mlo == "upper" {
+        return .Str(to_upper_str(format_eval_value(recv)))
+    }
+    if mlo == "trim" {
+        return .Str(format_eval_value(recv).trim())
+    }
+    if mlo == "replace" {
+        let s = format_eval_value(recv)
+        let from = format_eval_value(vals[0u64])
+        let to = format_eval_value(vals[1u64])
+        return .Str(s.replace(from, to))
+    }
+    if mlo == "split" {
+        let s = format_eval_value(recv)
+        let sep = format_eval_value(vals[0u64])
+        let out: Vec<EvalValue> = []
+        for part in s.split(sep) {
+            out.push(.Str(part.clone()))
+        }
+        return .List(move out)
+    }
+    if mlo == "slice" {
+        return eval_slice(recv, vals)
+    }
+    if mlo == "tofixed" {
+        let digits = match to_number_opt(vals[0u64]) {
+            .Some(d) => std.num.clamp(d.to_i64(), 0i64, 12i64).to_u64()
+            .None => 0u64
+        }
+        return match to_number_opt(recv) {
+            .Some(n) => .Str(std.text.fmt_f64_fixed(n, digits))
+            .None => .Null
+        }
+    }
+    if mlo == "round" {
+        let places = if vals.len() == 1u64 {
+            match to_number_opt(vals[0u64]) {
+                .Some(d) => d.to_i64()
+                .None => 0i64
+            }
+        } else {
+            0i64
+        }
+        return match to_number_opt(recv) {
+            .Some(n) => .Num(brulion_calc.round_half_away(n, places))
+            .None => .Null
+        }
+    }
+    if mlo == "abs" {
+        return match to_number_opt(recv) {
+            .Some(n) => .Num(if n < 0.0 { 0.0 - n } else { n })
+            .None => .Null
+        }
+    }
+    if mlo == "floor" {
+        return match to_number_opt(recv) {
+            .Some(n) => .Num(brulion_calc.floor_f64(n))
+            .None => .Null
+        }
+    }
+    if mlo == "ceil" {
+        return match to_number_opt(recv) {
+            .Some(n) => .Num(brulion_calc.ceil_f64(n))
+            .None => .Null
+        }
+    }
+    if mlo == "join" {
+        let sep = format_eval_value(vals[0u64])
+        return match recv {
+            .List(items) => {
+                let parts: Vec<str> = []
+                for it in items {
+                    parts.push(format_eval_value(it))
+                }
+                .Str(std.text.join(parts, sep))
+            }
+            _ => .Str(format_eval_value(recv))
+        }
+    }
+    if mlo == "unique" {
+        return match recv {
+            .List(items) => {
+                let out: Vec<EvalValue> = []
+                let seen = Set.new<str>()
+                for it in items {
+                    let k = format_eval_value(it)
+                    if seen.insert(move k) {
+                        out.push(it.clone())
+                    }
+                }
+                .List(move out)
+            }
+            _ => recv
+        }
+    }
+    if mlo == "reverse" {
+        return match recv {
+            .List(items) => {
+                let out: Vec<EvalValue> = []
+                let i = items.len()
+                while i > 0u64 {
+                    i = i - 1u64
+                    out.push(items[i].clone())
+                }
+                .List(move out)
+            }
+            _ => recv
+        }
+    }
+    if mlo == "sum" || mlo == "mean" || mlo == "min" || mlo == "max" || mlo == "median" {
+        return eval_list_stat(recv, mlo)
+    }
+    .Null
+}
+
+priv fn eval_list_stat(recv: EvalValue, op: str) -> EvalValue {
+    let nums: Vec<f64> = []
+    match recv {
+        .List(items) => {
+            for it in items {
+                if to_number_opt(it) is .Some(n) {
+                    nums.push(n)
+                }
+            }
+        }
+        _ => {
+            if to_number_opt(recv) is .Some(n) {
+                nums.push(n)
+            }
+        }
+    }
+    if op == "sum" {
+        let acc = 0.0
+        for n in nums {
+            acc = acc + n
+        }
+        return .Num(acc)
+    }
+    if nums.is_empty() {
+        return .Null
+    }
+    if op == "mean" {
+        let acc = 0.0
+        for n in nums {
+            acc = acc + n
+        }
+        return .Num(acc / nums.len().to_f64())
+    }
+    if op == "min" {
+        let best = nums[0u64]
+        for j in 1..nums.len() {
+            if nums[j] < best {
+                best = nums[j]
+            }
+        }
+        return .Num(best)
+    }
+    if op == "max" {
+        let best = nums[0u64]
+        for j in 1..nums.len() {
+            if nums[j] > best {
+                best = nums[j]
+            }
+        }
+        return .Num(best)
+    }
+    if op == "median" {
+        nums.sort_by { (a: f64, b: f64) -> Ordering =>
+            if a < b { .Less } else if a > b { .Greater } else { .Equal }
+        }
+        let mid = nums.len() / 2u64
+        if (nums.len() % 2u64) == 1u64 {
+            return .Num(nums[mid])
+        } else {
+            return .Num((nums[mid - 1u64] + nums[mid]) * 0.5)
+        }
+    }
+    .Null
+}
+
+priv fn eval_slice(recv: EvalValue, vals: Vec<EvalValue>) -> EvalValue {
+    let start_i = match to_number_opt(vals[0u64]) {
+        .Some(n) => n.to_i64()
+        .None => 0i64
+    }
+    match recv {
+        .List(items) => {
+            let len_i = items.len().to_i64()
+            let s = clamp_slice_idx(start_i, len_i)
+            let e = if vals.len() == 2u64 {
+                match to_number_opt(vals[1u64]) {
+                    .Some(n) => clamp_slice_idx(n.to_i64(), len_i)
+                    .None => items.len()
+                }
+            } else {
+                items.len()
+            }
+            let out: Vec<EvalValue> = []
+            if s < e {
+                for j in s..e {
+                    out.push(items[j].clone())
+                }
+            }
+            .List(move out)
+        }
+        _ => {
+            let text = format_eval_value(recv)
+            let cps: Vec<u32> = []
+            for c: u32 in text.chars() {
+                cps.push(c)
+            }
+            let len_i = cps.len().to_i64()
+            let s = clamp_slice_idx(start_i, len_i)
+            let e = if vals.len() == 2u64 {
+                match to_number_opt(vals[1u64]) {
+                    .Some(n) => clamp_slice_idx(n.to_i64(), len_i)
+                    .None => cps.len()
+                }
+            } else {
+                cps.len()
+            }
+            let buf = std.bytes.Bytes.new()
+            if s < e {
+                for j in s..e {
+                    brulion_vault.push_codepoint(mut buf, cps[j])
+                }
+            }
+            .Str(buf.to_str() ?? "")
+        }
+    }
+}
+
+priv fn clamp_slice_idx(idx: i64, len: i64) -> u64 {
+    let adj = if idx < 0i64 { len + idx } else { idx }
+    if adj < 0i64 {
+        0u64
+    } else if adj > len {
+        len.to_u64()
+    } else {
+        adj.to_u64()
+    }
+}
+
+// =============================================================================
+// File & Note Property Resolution over brulion_index.VaultIndex
+// =============================================================================
+
+priv fn eval_file_property(idx: brulion_index.VaultIndex, ctx: EvalCtx, field: str) -> EvalValue {
+    if !ctx.has_page {
+        return .Null
+    }
+    let page = match idx.pages.get_view(ctx.page_key) {
+        .Some(p) => p
+        .None => return .Null
+    }
+    let flo = brulion_vault.fold_case(field)
+    if flo == "name" {
+        return .Str(path_basename(page.path))
+    }
+    if flo == "basename" || flo == "title" {
+        return .Str(page.title.clone())
+    }
+    if flo == "path" {
+        return .Str(page.path.clone())
+    }
+    if flo == "folder" {
+        return .Str(brulion_vault.parent_folder(page.path))
+    }
+    if flo == "ext" {
+        return .Str(path_extension(page.path))
+    }
+    if flo == "size" {
+        return .Num(page.content.len().to_f64())
+    }
+    if flo == "tags" {
+        let tags = collect_page_tags(page)
+        let out: Vec<EvalValue> = []
+        for tg in tags {
+            out.push(.Str("#${tg}"))
+        }
+        return .List(move out)
+    }
+    if flo == "links" {
+        let links = idx.forward_links(page.path)
+        let out: Vec<EvalValue> = []
+        for l in links {
+            out.push(.Str(l.clone()))
+        }
+        return .List(move out)
+    }
+    if flo == "backlinks" {
+        let bls = idx.backlinks(page.path)
+        let out: Vec<EvalValue> = []
+        for b in bls {
+            out.push(.Str(b.clone()))
+        }
+        return .List(move out)
+    }
+    if flo == "embeds" {
+        let out: Vec<EvalValue> = []
+        for lnk in page.parsed.links {
+            if lnk.is_embed {
+                out.push(.Str(lnk.target.clone()))
+            }
+        }
+        return .List(move out)
+    }
+    .Null
+}
+
+priv fn eval_file_method(idx: brulion_index.VaultIndex, ctx: EvalCtx, mlo: str, vals: Vec<EvalValue>) -> EvalValue {
+    if !ctx.has_page {
+        return .Bool(false)
+    }
+    let page = match idx.pages.get_view(ctx.page_key) {
+        .Some(p) => p
+        .None => return .Bool(false)
+    }
+    if mlo == "infolder" {
+        let want_raw = format_eval_value(vals[0u64]).trim()
+        let want = trim_slashes(brulion_vault.fold_case(want_raw))
+        if want.is_empty() {
+            return .Bool(true)
+        }
+        let folder = trim_slashes(brulion_vault.fold_case(brulion_vault.parent_folder(page.path)))
+        return .Bool(folder == want || folder.starts_with("${want}/"))
+    }
+    if mlo == "hastag" {
+        let page_tags = collect_page_tags(page)
+        let matched = for v in vals {
+            let want = strip_leading_hash(brulion_vault.fold_case(format_eval_value(v).trim()))
+            if want.is_empty() {
+                continue
+            }
+            let hit = for pt in page_tags {
+                let plo = brulion_vault.fold_case(pt)
+                if plo == want || plo.starts_with("${want}/") {
+                    break true
+                }
+            } else {
+                false
+            }
+            if hit {
+                break true
+            }
+        } else {
+            false
+        }
+        return .Bool(matched)
+    }
+    if mlo == "haslink" {
+        let target_raw = format_eval_value(vals[0u64]).trim()
+        if target_raw.is_empty() {
+            return .Bool(false)
+        }
+        let want_lo = brulion_vault.fold_case(target_raw)
+        let resolved_want = idx.resolve_link(target_raw)
+        let hit = for lnk in page.parsed.links {
+            if brulion_vault.fold_case(lnk.target) == want_lo {
+                break true
+            }
+            if idx.resolve_link(lnk.target) is .Some(rp) {
+                if brulion_vault.fold_case(rp) == want_lo {
+                    break true
+                }
+                if resolved_want is .Some(rw) && brulion_vault.fold_case(rp) == brulion_vault.fold_case(rw) {
+                    break true
+                }
+            }
+        } else {
+            false
+        }
+        return .Bool(hit)
+    }
+    if mlo == "hasproperty" {
+        let prop_name = format_eval_value(vals[0u64]).trim()
+        if prop_name.is_empty() {
+            return .Bool(false)
+        }
+        let key_lo = brulion_vault.fold_case(prop_name)
+        let in_fm = for pr in page.parsed.frontmatter {
+            if brulion_vault.fold_case(pr.key.trim()) == key_lo {
+                break true
+            }
+        } else {
+            false
+        }
+        if in_fm {
+            return .Bool(true)
+        }
+        let in_inline = for pr in page.parsed.properties {
+            if brulion_vault.fold_case(pr.key.trim()) == key_lo {
+                break true
+            }
+        } else {
+            false
+        }
+        return .Bool(in_inline)
+    }
+    if mlo == "aslink" {
+        if vals.len() == 1u64 {
+            let alias = format_eval_value(vals[0u64])
+            if !alias.is_empty() {
+                return .Str("[[${page.title}|${alias}]]")
+            }
+        }
+        return .Str("[[${page.title}]]")
+    }
+    .Null
+}
+
+priv fn lookup_note_property(idx: brulion_index.VaultIndex, ctx: EvalCtx, name: str, allow_title_fallback: bool) -> EvalValue {
+    if !ctx.has_page {
+        return .Null
+    }
+    let page = match idx.pages.get_view(ctx.page_key) {
+        .Some(p) => p
+        .None => return .Null
+    }
+    let want = brulion_vault.fold_case(name.trim())
+    // 1. Frontmatter properties take precedence
+    let fm_val: Option<EvalValue> = for pr in page.parsed.frontmatter {
+        if brulion_vault.fold_case(pr.key.trim()) == want {
+            break .Some(parse_property_scalar(pr.value))
+        }
+    } else {
+        .None
+    }
+    if fm_val is .Some(v) {
+        return v
+    }
+    // 2. Inline `key:: value` properties
+    let prop_val: Option<EvalValue> = for pr in page.parsed.properties {
+        if brulion_vault.fold_case(pr.key.trim()) == want {
+            break .Some(parse_property_scalar(pr.value))
+        }
+    } else {
+        .None
+    }
+    if prop_val is .Some(v) {
+        return v
+    }
+    // 3. Bare `title` falls back to indexed page title when no explicit `title` property is set
+    if allow_title_fallback && want == "title" {
+        return .Str(page.title.clone())
+    }
+    .Null
+}
+
+/// Converts a raw frontmatter or inline property string into a typed `EvalValue`.
+priv fn parse_property_scalar(raw: str) -> EvalValue {
+    let s = raw.trim()
+    if s.is_empty() || s == "null" || s == "~" {
+        return .Null
+    }
+    if (s.starts_with("\"") && s.ends_with("\"") && s.len() >= 2u64)
+        || (s.starts_with("'") && s.ends_with("'") && s.len() >= 2u64)
+    {
+        return match (try unquote_yaml_str(s)) {
+            .Ok(unq) => .Str(move unq)
+            .Err(_) => .Str(slice_bytes_str(s, 1u64, s.len() - 1u64))
+        }
+    }
+    if s.starts_with("[") && s.ends_with("]") && s.len() >= 2u64 {
+        let inner = slice_bytes_str(s, 1u64, s.len() - 1u64).trim()
+        let items: Vec<EvalValue> = []
+        if !inner.is_empty() {
+            for part in inner.split(",") {
+                let t = part.trim()
+                if !t.is_empty() {
+                    items.push(parse_property_scalar(t))
+                }
+            }
+        }
+        return .List(move items)
+    }
+    let lo = brulion_vault.fold_case(s)
+    if lo == "true" {
+        return .Bool(true)
+    }
+    if lo == "false" {
+        return .Bool(false)
+    }
+    if parse_strict_finite_f64(s) is .Some(n) {
+        return .Num(n)
+    }
+    .Str(s)
+}
+
+/// Parses a strict finite decimal number (rejecting `nan`/`inf` words so they stay strings).
+priv fn parse_strict_finite_f64(s: str) -> Option<f64> {
+    let b: [u8] = s
+    if b.is_empty() {
+        return .None
+    }
+    let i = 0u64
+    if b[0u64] == 43u8 || b[0u64] == 45u8 {
+        i = 1u64
+    }
+    if i >= b.len() {
+        return .None
+    }
+    let saw_digit = false
+    let saw_dot = false
+    while i < b.len() {
+        let ch = b[i]
+        if ch >= 48u8 && ch <= 57u8 {
+            saw_digit = true
+        } else if ch == 46u8 && !saw_dot {
+            saw_dot = true
+        } else {
+            return .None
+        }
+        i = i + 1u64
+    }
+    if !saw_digit {
+        return .None
+    }
+    match (try std.num.parse_f64(s)) {
+        .Ok(n) => if n == n { .Some(n) } else { .None }
+        .Err(_) => .None
+    }
+}
+
+/// Collects all distinct tags on a page from both inline `#tags` and frontmatter/property `tags:`.
+priv fn collect_page_tags(page: brulion_index.IndexedPage) -> Vec<str> {
+    let out: Vec<str> = []
+    let seen = Set.new<str>()
+    for tg in page.parsed.tags {
+        let clean = strip_leading_hash(tg.trim())
+        if !clean.is_empty() {
+            let lo = brulion_vault.fold_case(clean)
+            if seen.insert(move lo) {
+                out.push(move clean)
+            }
+        }
+    }
+    for pr in page.parsed.frontmatter {
+        let k = brulion_vault.fold_case(pr.key.trim())
+        if k == "tags" || k == "tag" {
+            extract_tag_list_into(pr.value, mut out, mut seen)
+        }
+    }
+    for pr in page.parsed.properties {
+        let k = brulion_vault.fold_case(pr.key.trim())
+        if k == "tags" || k == "tag" {
+            extract_tag_list_into(pr.value, mut out, mut seen)
+        }
+    }
+    out
+}
+
+priv fn extract_tag_list_into(raw: str, mut out: Vec<str>, mut seen: Set<str>) {
+    let s = raw.trim()
+    let inner = if s.starts_with("[") && s.ends_with("]") && s.len() >= 2u64 {
+        slice_bytes_str(s, 1u64, s.len() - 1u64)
+    } else {
+        s
+    }
+    for part in inner.split(",") {
+        let t = part.trim()
+        let unq = if (t.starts_with("\"") && t.ends_with("\"") && t.len() >= 2u64)
+            || (t.starts_with("'") && t.ends_with("'") && t.len() >= 2u64)
+        {
+            slice_bytes_str(t, 1u64, t.len() - 1u64).trim()
+        } else {
+            t
+        }
+        let clean = strip_leading_hash(unq)
+        if !clean.is_empty() {
+            let lo = brulion_vault.fold_case(clean)
+            if seen.insert(move lo) {
+                out.push(move clean)
+            }
+        }
+    }
+}
+
+// =============================================================================
+// Value Comparison, Conversion & Text Utilities
+// =============================================================================
+
+priv fn to_number_opt(v: EvalValue) -> Option<f64> {
+    match v {
+        .Num(n) => if n == n { .Some(n) } else { .None }
+        .Bool(b) => .Some(if b { 1.0 } else { 0.0 })
+        .Str(s) => parse_strict_finite_f64(s.trim())
+        .Null => .None
+        .List(_) => .None
+    }
+}
+
+priv fn eval_is_empty(v: EvalValue) -> bool {
+    match v {
+        .Null => true
+        .Str(s) => s.is_empty()
+        .List(items) => items.is_empty()
+        .Bool(_) => false
+        .Num(_) => false
+    }
+}
+
+priv fn eval_contains(haystack: EvalValue, needle: EvalValue) -> bool {
+    match haystack {
+        .List(items) => for it in items {
+            if eval_values_eq(it, needle) {
+                break true
+            }
+        } else {
+            false
+        }
+        .Null => false
+        _ => {
+            let hs = format_eval_value(haystack)
+            let ns = format_eval_value(needle)
+            hs.contains(ns)
+        }
+    }
+}
+
+priv fn eval_values_eq(a: EvalValue, b: EvalValue) -> bool {
+    match (a, b) {
+        (.Null, .Null) => true
+        (.Bool(x), .Bool(y)) => x == y
+        (.Num(x), .Num(y)) => x == y
+        (.Str(x), .Str(y)) => x == y
+        (.List(xs), .List(ys)) => {
+            if xs.len() != ys.len() {
+                return false
+            }
+            for i in 0..xs.len() {
+                if !eval_values_eq(xs[i], ys[i]) {
+                    break false
+                }
+            } else {
+                true
+            }
+        }
+        _ => false
+    }
+}
+
+priv fn eval_values_cmp(a: EvalValue, b: EvalValue) -> Option<Ordering> {
+    match (a, b) {
+        (.Num(x), .Num(y)) => if x < y { .Some(.Less) } else if x > y { .Some(.Greater) } else { .Some(.Equal) }
+        (.Str(x), .Str(y)) => .Some(x.cmp(y))
+        (.Bool(x), .Bool(y)) => if !x && y { .Some(.Less) } else if x && !y { .Some(.Greater) } else { .Some(.Equal) }
+        _ => .None
+    }
+}
+
+priv fn value_type_rank(v: EvalValue) -> u8 {
+    match v {
+        .Bool(_) => 0u8
+        .Num(_) => 1u8
+        .Str(_) => 2u8
+        .List(_) => 3u8
+        .Null => 4u8
+    }
+}
+
+/// Strict total preorder for sorting rows: Null always sorts last regardless of `desc`.
+priv fn sort_cmp_values(a: EvalValue, b: EvalValue, desc: bool) -> Ordering {
+    let a_null = a is .Null
+    let b_null = b is .Null
+    if a_null && b_null {
+        return .Equal
+    }
+    if a_null {
+        return .Greater
+    }
+    if b_null {
+        return .Less
+    }
+    let ra = value_type_rank(a)
+    let rb = value_type_rank(b)
+    let raw_ord: Ordering = if ra != rb {
+        ra.cmp(rb)
+    } else {
+        match (a, b) {
+            (.Bool(x), .Bool(y)) => if !x && y { Ordering.Less } else if x && !y { Ordering.Greater } else { Ordering.Equal }
+            (.Num(x), .Num(y)) => if x < y { Ordering.Less } else if x > y { Ordering.Greater } else { Ordering.Equal }
+            (.Str(x), .Str(y)) => {
+                let fx = brulion_vault.fold_case(x)
+                let fy = brulion_vault.fold_case(y)
+                let c = fx.cmp(fy)
+                if c is .Equal { x.cmp(y) } else { c }
+            }
+            _ => {
+                let sx = format_eval_value(a)
+                let sy = format_eval_value(b)
+                let c = brulion_vault.fold_case(sx).cmp(brulion_vault.fold_case(sy))
+                if c is .Equal { sx.cmp(sy) } else { c }
+            }
+        }
+    }
+    if desc {
+        match raw_ord {
+            .Less => .Greater
+            .Greater => .Less
+            .Equal => .Equal
+        }
+    } else {
+        raw_ord
+    }
+}
+
+priv fn flatten_numeric_values(vals: Vec<EvalValue>) -> Vec<f64> {
+    let out: Vec<f64> = []
+    for v in vals {
+        match v {
+            .List(items) => {
+                for it in items {
+                    if to_number_opt(it) is .Some(n) {
+                        out.push(n)
+                    }
+                }
+            }
+            _ => {
+                if to_number_opt(v) is .Some(n) {
+                    out.push(n)
+                }
+            }
+        }
+    }
+    out
+}
+
+priv fn path_basename(rel: str) -> str {
+    let b: [u8] = rel
+    let pos: Option<u64> = for i in 0..b.len() {
+        let idx = b.len() - 1u64 - i
+        if b[idx] == 47u8 {
+            break .Some(idx)
+        }
+    } else {
+        .None
+    }
+    match pos {
+        .Some(idx) => slice_from_str(rel, idx + 1u64)
+        .None => rel.clone()
+    }
+}
+
+priv fn path_extension(rel: str) -> str {
+    let base = path_basename(rel)
+    let b: [u8] = base
+    let pos: Option<u64> = for i in 0..b.len() {
+        let idx = b.len() - 1u64 - i
+        if b[idx] == 46u8 {
+            break .Some(idx)
+        }
+    } else {
+        .None
+    }
+    match pos {
+        .Some(idx) if idx > 0u64 && idx + 1u64 < b.len() => slice_from_str(base, idx + 1u64)
+        _ => ""
+    }
+}
+
+priv fn trim_slashes(s: str) -> str {
+    let b: [u8] = s
+    let start = 0u64
+    let end = b.len()
+    while start < end && b[start] == 47u8 {
+        start = start + 1u64
+    }
+    while end > start && b[end - 1u64] == 47u8 {
+        end = end - 1u64
+    }
+    slice_bytes_str(s, start, end)
+}
+
+priv fn strip_leading_hash(s: str) -> str {
+    if s.starts_with("#") {
+        slice_from_str(s, 1u64)
+    } else {
+        s.clone()
+    }
+}
+
+priv fn utf8_char_count(s: str) -> u64 {
+    let count = 0u64
+    for _ in s.chars() {
+        count = count + 1u64
+    }
+    count
+}
+
+priv fn to_upper_str(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    for c in s.chars() {
+        if c >= 97u32 && c <= 122u32 {
+            out.push_byte((c - 32u32).to_u8())
+        } else if c == 0x0105u32 {
+            out.push_str("Ą")
+        } else if c == 0x0107u32 {
+            out.push_str("Ć")
+        } else if c == 0x0119u32 {
+            out.push_str("Ę")
+        } else if c == 0x0142u32 {
+            out.push_str("Ł")
+        } else if c == 0x0144u32 {
+            out.push_str("Ń")
+        } else if c == 0x00F3u32 {
+            out.push_str("Ó")
+        } else if c == 0x015Bu32 {
+            out.push_str("Ś")
+        } else if c == 0x017Au32 {
+            out.push_str("Ź")
+        } else if c == 0x017Cu32 {
+            out.push_str("Ż")
+        } else if c == 0x00E4u32 {
+            out.push_str("Ä")
+        } else if c == 0x00F6u32 {
+            out.push_str("Ö")
+        } else if c == 0x00FCu32 {
+            out.push_str("Ü")
+        } else {
+            brulion_vault.push_codepoint(mut out, c)
+        }
+    }
+    out.to_str() ?? s.clone()
+}

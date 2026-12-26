@@ -1,6 +1,6 @@
 namespace brulion_cli
 
-/// Typed JSON-RPC response envelope aligned with Brulion's `contracts/rpc-contract.v1.json`.
+/// Structured JSON-RPC response matching Brulion's typed RPC envelope (`docs/TAURI.md`).
 @derive(Eq, Show, std.Json)
 pub struct RpcResponse {
     pub ok: bool
@@ -42,6 +42,85 @@ pub fn load_vault_index(root: str) -> brulion_index.VaultIndex needs { std.sys.F
     idx
 }
 
+/// Extracts all flashcards across all Markdown notes in the vault (`docs/SYNTAX.md` §15).
+pub fn collect_vault_cards(root: str) -> Vec<brulion_fsrs.ParsedCard> needs { std.sys.Fs } fails { brulion_vault.JailError, std.sys.IoError, std.Malformed } {
+    let files = brulion_vault.list_markdown_files(root)?
+    let out: Vec<brulion_fsrs.ParsedCard> = []
+    for rel in files {
+        let content = brulion_vault.read_note(root, rel)?
+        let note_cards = brulion_fsrs.parse_cards(rel, content)
+        for c in note_cards {
+            out.push(c.clone())
+        }
+    }
+    out
+}
+
+/// Infers a note's ISO date from its filename (`YYYY-MM-DD` or `YYYY_MM_DD`) or falls back to `fallback`.
+priv fn infer_note_date(rel: str, fallback: brulion_dates.Date) -> brulion_dates.Date {
+    let title = brulion_vault.page_title_from_rel(rel)
+    if title.len() >= 10u64 {
+        let b: [u8] = title
+        let norm = std.bytes.Bytes.with_capacity(10u64)
+        for i in 0..10u64 {
+            let ch = b[i]
+            if ch == 95u8 {
+                norm.push_byte(45u8)
+            } else {
+                norm.push_byte(ch)
+            }
+        }
+        let s = norm.to_str() ?? ""
+        if !s.is_empty() {
+            return match (try brulion_dates.parse_iso_date(s)) {
+                .Ok(d) => d
+                .Err(_) => fallback
+            }
+        }
+    }
+    fallback
+}
+
+/// Extracts all §5 gym workout sessions across the vault.
+pub fn collect_vault_workouts(root: str, fallback: brulion_dates.Date) -> Vec<brulion_gym.WorkoutSession> needs { std.sys.Fs } fails { brulion_vault.JailError, std.sys.IoError, std.Malformed } {
+    let files = brulion_vault.list_markdown_files(root)?
+    let out: Vec<brulion_gym.WorkoutSession> = []
+    for rel in files {
+        let content = brulion_vault.read_note(root, rel)?
+        let d = infer_note_date(rel, fallback)
+        let sessions = brulion_gym.parse_workouts_markdown(content, d, brulion_gym.WeightUnit.Kg)
+        for s in sessions {
+            out.push(s.clone())
+        }
+    }
+    out
+}
+
+/// Extracts all §5 bodyweight log entries across the vault.
+pub fn collect_vault_weights(root: str, fallback: brulion_dates.Date) -> Vec<brulion_gym.WeightEntry> needs { std.sys.Fs } fails { brulion_vault.JailError, std.sys.IoError, std.Malformed } {
+    let files = brulion_vault.list_markdown_files(root)?
+    let out: Vec<brulion_gym.WeightEntry> = []
+    for rel in files {
+        let content = brulion_vault.read_note(root, rel)?
+        let d = infer_note_date(rel, fallback)
+        let entries = brulion_gym.parse_weights_markdown(content, d, brulion_gym.WeightUnit.Kg)
+        for e in entries {
+            out.push(e.clone())
+        }
+    }
+    out
+}
+
+/// Resolves the persistent pure-Blood SQLite index path (`<vault>/.brulion/index.db`).
+pub fn vault_sqlite_path(root: str) -> str {
+    let trimmed = root.trim()
+    if trimmed.ends_with("/") {
+        "${trimmed}.brulion/index.db"
+    } else {
+        "${trimmed}/.brulion/index.db"
+    }
+}
+
 /// Captures a natural-language task/note into today's journal (`journals/YYYY-MM-DD.md`),
 /// matching `brulion-cli --vault <dir> --now "YYYY-MM-DD HH:MM" capture "<text>"`.
 pub fn capture_to_journal(root: str, now: brulion_dates.DateTime, text: str) -> CapturePayload needs { std.sys.Fs } fails { brulion_vault.JailError, std.sys.IoError, std.Malformed } {
@@ -63,8 +142,8 @@ pub fn capture_to_journal(root: str, now: brulion_dates.DateTime, text: str) -> 
     CapturePayload { journal_path: saved, line: cap.formatted_task }
 }
 
-/// Dispatches core typed RPC methods directly over pure Blood packages.
-/// Unsupported methods outside Wave 1 return an explicit `unsupported_in_wave1` error
+/// Dispatches core typed RPC methods directly over pure Blood packages (Wave 1 + Wave 2).
+/// Unsupported methods outside Wave 2 return an explicit `unsupported_in_wave2` error
 /// (never a green stub — callers route those to audited Rust via `brulion_crypto_ffi`).
 pub fn dispatch_rpc(root: str, method: str, arg: str, now: brulion_dates.DateTime) -> RpcResponse needs { std.sys.Fs } {
     if method == "app.bootstrap" {
@@ -92,6 +171,10 @@ pub fn dispatch_rpc(root: str, method: str, arg: str, now: brulion_dates.DateTim
             .Err(_) => return err_resp(method, "invalid_phrase", "Could not parse natural date phrase")
         }
         return ok_resp(method, std.json.encode(parsed))
+    }
+    if method == "markdown.ast" {
+        let ast = brulion_markdown.parse_ast(arg)
+        return ok_resp(method, std.json.encode(ast))
     }
     if method == "search.query" {
         let idx = load_vault_index(root) catch {
@@ -128,7 +211,101 @@ pub fn dispatch_rpc(root: str, method: str, arg: str, now: brulion_dates.DateTim
         }
         return ok_resp(method, std.json.encode(content))
     }
-    err_resp(method, "unsupported_in_wave1", "Method not yet migrated in Blood Wave 1; delegate to brulion-platform-ffi")
+    if method == "query.run" {
+        let idx = load_vault_index(root) catch {
+            std.sys.IoError { .. } => return err_resp(method, "io_error", "Failed to index vault")
+            std.Malformed { .. } => return err_resp(method, "utf8_error", "Note contains invalid UTF-8")
+            brulion_vault.JailError.Empty | brulion_vault.JailError.NullByte | brulion_vault.JailError.AbsolutePath | brulion_vault.JailError.Traversal | brulion_vault.JailError.HiddenSegment | brulion_vault.JailError.IgnoredFolder | brulion_vault.JailError.ReservedName | brulion_vault.JailError.TooLong => return err_resp(method, "jail_error", "Vault path rejected by jail")
+        }
+        let res = match (try brulion_query.run_query(idx, arg, now.date)) {
+            .Ok(r) => r
+            .Err(_) => return err_resp(method, "invalid_query", "Query syntax error")
+        }
+        return ok_resp(method, std.json.encode(res))
+    }
+    if method == "base.eval" {
+        let idx = load_vault_index(root) catch {
+            std.sys.IoError { .. } => return err_resp(method, "io_error", "Failed to index vault")
+            std.Malformed { .. } => return err_resp(method, "utf8_error", "Note contains invalid UTF-8")
+            brulion_vault.JailError.Empty | brulion_vault.JailError.NullByte | brulion_vault.JailError.AbsolutePath | brulion_vault.JailError.Traversal | brulion_vault.JailError.HiddenSegment | brulion_vault.JailError.IgnoredFolder | brulion_vault.JailError.ReservedName | brulion_vault.JailError.TooLong => return err_resp(method, "jail_error", "Vault path rejected by jail")
+        }
+        let res = match (try brulion_base.run_base(idx, arg, "")) {
+            .Ok(r) => r
+            .Err(_) => return err_resp(method, "invalid_base", "Invalid Obsidian Base specification")
+        }
+        return ok_resp(method, std.json.encode(res))
+    }
+    if method == "cards.list" {
+        let cards = collect_vault_cards(root) catch {
+            std.sys.IoError { .. } => return err_resp(method, "io_error", "Failed to scan vault flashcards")
+            std.Malformed { .. } => return err_resp(method, "utf8_error", "Note contains invalid UTF-8")
+            brulion_vault.JailError.Empty | brulion_vault.JailError.NullByte | brulion_vault.JailError.AbsolutePath | brulion_vault.JailError.Traversal | brulion_vault.JailError.HiddenSegment | brulion_vault.JailError.IgnoredFolder | brulion_vault.JailError.ReservedName | brulion_vault.JailError.TooLong => return err_resp(method, "jail_error", "Vault path rejected by jail")
+        }
+        return ok_resp(method, std.json.encode(cards))
+    }
+    if method == "cards.due" {
+        let cards = collect_vault_cards(root) catch {
+            std.sys.IoError { .. } => return err_resp(method, "io_error", "Failed to scan vault flashcards")
+            std.Malformed { .. } => return err_resp(method, "utf8_error", "Note contains invalid UTF-8")
+            brulion_vault.JailError.Empty | brulion_vault.JailError.NullByte | brulion_vault.JailError.AbsolutePath | brulion_vault.JailError.Traversal | brulion_vault.JailError.HiddenSegment | brulion_vault.JailError.IgnoredFolder | brulion_vault.JailError.ReservedName | brulion_vault.JailError.TooLong => return err_resp(method, "jail_error", "Vault path rejected by jail")
+        }
+        return ok_resp(method, std.json.encode(brulion_fsrs.due_cards(cards, now.date)))
+    }
+    if method == "cards.stats" {
+        let cards = collect_vault_cards(root) catch {
+            std.sys.IoError { .. } => return err_resp(method, "io_error", "Failed to scan vault flashcards")
+            std.Malformed { .. } => return err_resp(method, "utf8_error", "Note contains invalid UTF-8")
+            brulion_vault.JailError.Empty | brulion_vault.JailError.NullByte | brulion_vault.JailError.AbsolutePath | brulion_vault.JailError.Traversal | brulion_vault.JailError.HiddenSegment | brulion_vault.JailError.IgnoredFolder | brulion_vault.JailError.ReservedName | brulion_vault.JailError.TooLong => return err_resp(method, "jail_error", "Vault path rejected by jail")
+        }
+        return ok_resp(method, std.json.encode(brulion_fsrs.deck_stats(cards, now.date)))
+    }
+    if method == "gym.volume" {
+        let sessions = collect_vault_workouts(root, now.date) catch {
+            std.sys.IoError { .. } => return err_resp(method, "io_error", "Failed to scan vault workouts")
+            std.Malformed { .. } => return err_resp(method, "utf8_error", "Note contains invalid UTF-8")
+            brulion_vault.JailError.Empty | brulion_vault.JailError.NullByte | brulion_vault.JailError.AbsolutePath | brulion_vault.JailError.Traversal | brulion_vault.JailError.HiddenSegment | brulion_vault.JailError.IgnoredFolder | brulion_vault.JailError.ReservedName | brulion_vault.JailError.TooLong => return err_resp(method, "jail_error", "Vault path rejected by jail")
+        }
+        return ok_resp(method, std.json.encode(brulion_gym.weekly_muscle_volume(sessions)))
+    }
+    if method == "gym.weights" {
+        let entries = collect_vault_weights(root, now.date) catch {
+            std.sys.IoError { .. } => return err_resp(method, "io_error", "Failed to scan vault weights")
+            std.Malformed { .. } => return err_resp(method, "utf8_error", "Note contains invalid UTF-8")
+            brulion_vault.JailError.Empty | brulion_vault.JailError.NullByte | brulion_vault.JailError.AbsolutePath | brulion_vault.JailError.Traversal | brulion_vault.JailError.HiddenSegment | brulion_vault.JailError.IgnoredFolder | brulion_vault.JailError.ReservedName | brulion_vault.JailError.TooLong => return err_resp(method, "jail_error", "Vault path rejected by jail")
+        }
+        return ok_resp(method, std.json.encode(brulion_gym.bodyweight_trend(entries)))
+    }
+    if method == "gym.exercises" {
+        let hits = brulion_gym.search_exercises(arg, .None, .None)
+        return ok_resp(method, std.json.encode(hits))
+    }
+    if method == "sqlite.sync" {
+        let db_path = vault_sqlite_path(root)
+        let db = match (try brulion_sqlite.SqliteVaultIndex.open(db_path)) {
+            .Ok(d) => d
+            .Err(e) => return err_resp(method, "sqlite_open_failed", brulion_sqlite.sqlite_error_text(e))
+        }
+        defer brulion_sqlite.SqliteVaultIndex.close(move db)
+        let stats = match (try db.sync_vault(root)) {
+            .Ok(s) => s
+            .Err(e) => return err_resp(method, "sqlite_sync_failed", brulion_sqlite.sqlite_error_text(e))
+        }
+        return ok_resp(method, std.json.encode(stats))
+    }
+    if method == "sqlite.search" {
+        let db_path = vault_sqlite_path(root)
+        let db = match (try brulion_sqlite.SqliteVaultIndex.open(db_path)) {
+            .Ok(d) => d
+            .Err(e) => return err_resp(method, "sqlite_open_failed", brulion_sqlite.sqlite_error_text(e))
+        }
+        defer brulion_sqlite.SqliteVaultIndex.close(move db)
+        let hits = match (try db.search_fts(arg, 50u64)) {
+            .Ok(h) => h
+            .Err(e) => return err_resp(method, "sqlite_search_failed", brulion_sqlite.sqlite_error_text(e))
+        }
+        return ok_resp(method, std.json.encode(hits))
+    }
+    err_resp(method, "unsupported_in_wave2", "Method not yet migrated in Blood Wave 2; delegate to brulion-platform-ffi")
 }
 
 pub fn build_vault_info(root: str) -> VaultInfoPayload needs { std.sys.Fs } fails { brulion_vault.JailError, std.sys.IoError, std.Malformed } {
@@ -138,7 +315,7 @@ pub fn build_vault_info(root: str) -> VaultInfoPayload needs { std.sys.Fs } fail
     let today = brulion_dates.Date { year: 2026i64, month: 12u8, day: 26u8 }
     let habits = idx.habit_summaries(today)
     VaultInfoPayload {
-        version: "0.55.0-blood-wave1"
+        version: "0.55.0-blood-wave2"
         engine: "blood-0.0.23"
         vault_root: root.clone()
         page_count: idx.page_count()
@@ -148,7 +325,7 @@ pub fn build_vault_info(root: str) -> VaultInfoPayload needs { std.sys.Fs } fail
     }
 }
 
-fn ok_resp(method: str, result_json: str) -> RpcResponse {
+priv fn ok_resp(method: str, result_json: str) -> RpcResponse {
     RpcResponse {
         ok: true
         method: method.clone()
@@ -158,12 +335,12 @@ fn ok_resp(method: str, result_json: str) -> RpcResponse {
     }
 }
 
-fn err_resp(method: str, code: str, message: str) -> RpcResponse {
+priv fn err_resp(method: str, code: str, msg: str) -> RpcResponse {
     RpcResponse {
         ok: false
         method: method.clone()
         result_json: ""
         error_code: code.clone()
-        error_message: message.clone()
+        error_message: msg.clone()
     }
 }

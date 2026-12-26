@@ -91,7 +91,152 @@ pub struct Block {
     pub block_id: str
 }
 
-/// Complete parsed Brulion Markdown note (docs/SYNTAX.md).
+/// Column alignment from a GFM table delimiter row (`---`, `:---`, `:---:`, `---:`, docs/SYNTAX.md §4).
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum TableAlign {
+    None
+    Left
+    Center
+    Right
+}
+
+/// Parsed GFM table block with header cells, column alignments, normalized body rows,
+/// and optional `<!-- TBLFM: ... -->` table formula annotations (docs/SYNTAX.md §4, §9).
+@derive(Eq, Show, std.Json)
+pub struct TableBlock {
+    pub headers: Vec<str>
+    pub alignments: Vec<TableAlign>
+    pub rows: Vec<Vec<str>>
+    pub start_line: u64
+    pub end_line: u64
+    pub formulas: Vec<str>
+}
+
+/// Fold state marker on an Obsidian callout header (`> [!kind]`, `> [!kind]+`, `> [!kind]-`).
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum CalloutFold {
+    None
+    Expanded
+    Collapsed
+}
+
+/// Parsed Obsidian callout block (`> [!kind][+-]? Optional title` + `>` body lines, docs/SYNTAX.md §11).
+@derive(Eq, Show, std.Json)
+pub struct CalloutBlock {
+    pub kind: str
+    pub fold: CalloutFold
+    pub title: str
+    pub body_lines: Vec<str>
+    pub start_line: u64
+    pub end_line: u64
+}
+
+/// Parsed ATX heading entry for document outline navigation (docs/SYNTAX.md §4).
+@derive(Eq, Hash, Show, std.Json)
+pub struct HeadingItem {
+    pub level: u8
+    pub text: str
+    pub slug: str
+    pub line_idx: u64
+}
+
+/// Parsed fenced code block (` ```lang ` or `~~~lang`, docs/SYNTAX.md §4).
+@derive(Eq, Hash, Show, std.Json)
+pub struct CodeFence {
+    pub language: str
+    pub info: str
+    pub body: str
+    pub start_line: u64
+    pub end_line: u64
+}
+
+/// Parsed Obsidian block ID anchor (`^block-id` trailing a line or standalone after a block, docs/SYNTAX.md §2, §4).
+@derive(Eq, Hash, Show, std.Json)
+pub struct BlockIdRef {
+    pub id: str
+    pub line_idx: u64
+    pub standalone: bool
+}
+
+/// Inline footnote reference (`[^id]` or Pandoc/Obsidian inline `^[text]`, docs/SYNTAX.md §11).
+@derive(Eq, Hash, Show, std.Json)
+pub struct FootnoteRef {
+    pub id: str
+    pub index: u64
+    pub line_idx: u64
+    pub start: u64
+    pub end: u64
+    pub inline_text: Option<str>
+}
+
+/// Footnote definition (`[^id]: body` with optional indented continuation lines, or generated from inline `^[text]`).
+@derive(Eq, Show, std.Json)
+pub struct FootnoteDef {
+    pub id: str
+    pub index: u64
+    pub body: str
+    pub line_idx: u64
+    pub is_inline: bool
+    pub ref_lines: Vec<u64>
+}
+
+/// LaTeX math span: inline `$...$` or display `$$...$$` (docs/SYNTAX.md §11).
+@derive(Eq, Hash, Show, std.Json)
+pub struct MathSpan {
+    pub latex: str
+    pub is_display: bool
+    pub line_idx: u64
+    pub end_line: u64
+    pub start: u64
+    pub end: u64
+}
+
+/// Highlight span (`==text==`, `=={color}text==`, or `<mark ...>text</mark>`, docs/SYNTAX.md §11).
+@derive(Eq, Hash, Show, std.Json)
+pub struct HighlightSpan {
+    pub text: str
+    pub color: Option<str>
+    pub line_idx: u64
+    pub start: u64
+    pub end: u64
+}
+
+/// Obsidian hidden comment span (`%%...%%`, single-line or multi-line, docs/SYNTAX.md §11).
+@derive(Eq, Hash, Show, std.Json)
+pub struct CommentSpan {
+    pub text: str
+    pub start_line: u64
+    pub end_line: u64
+    pub start: u64
+    pub end: u64
+}
+
+/// Inline calculation / expression span (`` `= expr` ``, docs/SYNTAX.md §9).
+@derive(Eq, Hash, Show, std.Json)
+pub struct InlineCalcSpan {
+    pub expr: str
+    pub line_idx: u64
+    pub start: u64
+    pub end: u64
+}
+
+/// Complete §1–§11 structural & inline AST extracted from a Brulion Markdown note.
+@derive(Eq, Show, std.Json)
+pub struct MarkdownAst {
+    pub tables: Vec<TableBlock>
+    pub callouts: Vec<CalloutBlock>
+    pub headings: Vec<HeadingItem>
+    pub code_fences: Vec<CodeFence>
+    pub block_ids: Vec<BlockIdRef>
+    pub footnote_refs: Vec<FootnoteRef>
+    pub footnote_defs: Vec<FootnoteDef>
+    pub math_spans: Vec<MathSpan>
+    pub highlights: Vec<HighlightSpan>
+    pub comments: Vec<CommentSpan>
+    pub inline_calcs: Vec<InlineCalcSpan>
+}
+
+/// Complete parsed Brulion Markdown note (docs/SYNTAX.md §§1–11).
 @derive(Eq, Show, std.Json)
 pub struct ParsedNote {
     pub frontmatter: Vec<Property>
@@ -106,4 +251,15 @@ pub struct ParsedNote {
     pub habits: Vec<HabitDef>
     pub tasks_ignored: bool
     pub calc_blocks: Vec<str>
+    pub tables: Vec<TableBlock>
+    pub callouts: Vec<CalloutBlock>
+    pub headings: Vec<HeadingItem>
+    pub code_fences: Vec<CodeFence>
+    pub block_ids: Vec<BlockIdRef>
+    pub footnote_refs: Vec<FootnoteRef>
+    pub footnote_defs: Vec<FootnoteDef>
+    pub math_spans: Vec<MathSpan>
+    pub highlights: Vec<HighlightSpan>
+    pub comments: Vec<CommentSpan>
+    pub inline_calcs: Vec<InlineCalcSpan>
 }

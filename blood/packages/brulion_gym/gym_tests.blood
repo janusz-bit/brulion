@@ -1,0 +1,874 @@
+namespace brulion_gym
+
+// =============================================================================
+// Unit Tests: Trilingual Catalog, Markdown Parser, Analytics, JSON Round-Trip
+// =============================================================================
+
+priv fn approx(a: f64, b: f64, tol: f64) -> bool {
+    let diff = if a >= b { a - b } else { b - a }
+    diff <= tol
+}
+
+test "trilingual exercise catalog resolves PL, EN, DE names, aliases, and diacritics" {
+    // Prompt-required examples: "wyciskanie", "przysiad", "martwy ciag", "bench press", "Kniebeuge"
+    assert resolve_exercise_name("wyciskanie") is .Some(e1) && e1.id == "bench-press"
+    assert resolve_exercise_name("przysiad") is .Some(e2) && e2.id == "back-squat"
+    assert resolve_exercise_name("martwy ciag") is .Some(e3) && e3.id == "deadlift"
+    assert resolve_exercise_name("bench press") is .Some(e4) && e4.id == "bench-press"
+    assert resolve_exercise_name("Kniebeuge") is .Some(e5) && e5.id == "back-squat"
+
+    // Additional PL/EN/DE + wikilink + diacritic checks
+    assert resolve_exercise_name("[[Wyciskanie leżąc|Ławka]]") is .Some(e6) && e6.id == "bench-press"
+    assert resolve_exercise_name("Bankdrücken") is .Some(e7) && e7.id == "bench-press"
+    assert resolve_exercise_name("Bankdruecken") is .Some(e8) && e8.id == "bench-press"
+    assert resolve_exercise_name("Kreuzheben") is .Some(e9) && e9.id == "deadlift"
+    assert resolve_exercise_name("Klimmzüge") is .Some(e10) && e10.id == "pull-up"
+    assert resolve_exercise_name("Podciąganie") is .Some(e11) && e11.id == "pull-up"
+    assert resolve_exercise_name("Wyciskanie żołnierskie") is .Some(e12) && e12.id == "overhead-press"
+    assert resolve_exercise_name("Schulterdrücken") is .Some(e13) && e13.id == "overhead-press"
+    assert resolve_exercise_name("Unterarmstütz") is .Some(e14) && e14.id == "plank"
+    assert resolve_exercise_name("Deska") is .Some(e15) && e15.id == "plank"
+    assert resolve_exercise_name("Laufen") is .Some(e16) && e16.id == "running"
+    assert resolve_exercise_name("nonexistent exercise xyz").is_none()
+
+    // Filtered search
+    let chest_bb = search_exercises("wyciskanie", .Some(.Chest), .Some(.Barbell))
+    assert chest_bb.len() >= 2u64
+    assert chest_bb[0u64].id == "bench-press"
+
+    let squats_de = search_exercises("kniebeuge", .Some(.Quadriceps), .None)
+    assert squats_de.len() >= 3u64
+    assert squats_de[0u64].id == "back-squat"
+
+    // Muscle group parsing in PL/EN/DE
+    assert parse_muscle_group("klatka piersiowa") is .Some(.Chest)
+    assert parse_muscle_group("Brust") is .Some(.Chest)
+    assert parse_muscle_group("czworogłowe uda") is .Some(.Quadriceps)
+    assert parse_muscle_group("quads") is .Some(.Quadriceps)
+    assert parse_muscle_group("Bizeps") is .Some(.Biceps)
+    assert parse_muscle_group("Rücken") is .Some(.MiddleBack)
+    assert parse_muscle_group("unterer Rücken") is .Some(.LowerBack)
+
+    // Verify all 17 muscle groups are represented in the built-in catalog
+    let all_muscles: Vec<MuscleGroup> = [
+        .Abdominals, .Abductors, .Adductors, .Biceps, .Calves, .Chest, .Forearms,
+        .Glutes, .Hamstrings, .Lats, .LowerBack, .MiddleBack, .Neck, .Quadriceps,
+        .Shoulders, .Traps, .Triceps,
+    ]
+    for m in all_muscles {
+        let hits = search_exercises("", .Some(m), .None)
+        assert !hits.is_empty()
+    }
+}
+
+test "workout line parser handles docs/SYNTAX.md §5 formats, lb, comma decimals, RPE, BW, warmups" {
+    // 1. `Bench Press: 3x8 @ 80kg`
+    let .Some(e1) = parse_exercise_line("Bench Press: 3x8 @ 80kg", .Kg) else { assert false; return }
+    assert e1.exercise_id == "bench-press"
+    assert e1.sets.len() == 3u64
+    assert e1.sets[0u64].reps == 8u64 && approx(e1.sets[0u64].weight_kg, 80.0, 1e-9)
+    assert !e1.sets[0u64].is_warmup && !e1.sets[0u64].is_bodyweight
+
+    // 2. `Przysiad 4×6 100 kg` and comma decimal `4×5 102,5 kg`
+    let .Some(e2) = parse_exercise_line("Przysiad 4×6 100 kg", .Kg) else { assert false; return }
+    assert e2.exercise_id == "back-squat"
+    assert e2.sets.len() == 4u64
+    assert e2.sets[0u64].reps == 6u64 && approx(e2.sets[0u64].weight_kg, 100.0, 1e-9)
+
+    let .Some(e3) = parse_exercise_line("[[Przysiad]] 4×5 102,5 kg", .Kg) else { assert false; return }
+    assert e3.linked && e3.sets.len() == 4u64
+    assert e3.sets[3u64].reps == 5u64 && approx(e3.sets[3u64].weight_kg, 102.5, 1e-9)
+
+    // 3. `3x10x60kg RPE 8.5`
+    let .Some(e4) = parse_exercise_line("Bench Press 3x10x60kg RPE 8.5", .Kg) else { assert false; return }
+    assert e4.sets.len() == 3u64
+    assert e4.sets[0u64].reps == 10u64 && approx(e4.sets[0u64].weight_kg, 60.0, 1e-9)
+    assert e4.sets[2u64].rpe is .Some(rpe) && approx(rpe, 8.5, 1e-9)
+
+    // 4. `lb` -> `kg` conversion (`0.45359237`)
+    let .Some(e5) = parse_exercise_line("Deadlift: 3x5 @ 225 lb", .Kg) else { assert false; return }
+    assert e5.exercise_id == "deadlift"
+    assert e5.sets.len() == 3u64
+    assert e5.sets[0u64].unit is .Lb
+    assert approx(e5.sets[0u64].raw_weight, 225.0, 1e-9)
+    assert approx(e5.sets[0u64].weight_kg, 225.0 * 0.45359237, 1e-9)
+
+    // 5. Warmup markers: prefix `W`, trailing `W`, `(W)`, line-level `W:`
+    let .Some(e6) = parse_exercise_line("Bench Press: W 2x10 @ 40kg; 3x5 @ 80kg", .Kg) else { assert false; return }
+    assert e6.sets.len() == 5u64
+    assert e6.sets[0u64].is_warmup && approx(e6.sets[0u64].weight_kg, 40.0, 1e-9)
+    assert e6.sets[1u64].is_warmup && approx(e6.sets[1u64].weight_kg, 40.0, 1e-9)
+    assert !e6.sets[2u64].is_warmup && approx(e6.sets[2u64].weight_kg, 80.0, 1e-9)
+    assert !e6.sets[3u64].is_warmup && approx(e6.sets[3u64].weight_kg, 80.0, 1e-9)
+    assert !e6.sets[4u64].is_warmup && approx(e6.sets[4u64].weight_kg, 80.0, 1e-9)
+
+    let .Some(e7) = parse_exercise_line("Przysiad 60 kg 2x5 W; 100 kg 5x5", .Kg) else { assert false; return }
+    assert e7.sets.len() == 7u64
+    assert e7.sets[0u64].is_warmup && e7.sets[1u64].is_warmup && !e7.sets[2u64].is_warmup
+
+    let .Some(e8) = parse_exercise_line("Bench Press: 40kg 2x10 (W); 80kg 3x5", .Kg) else { assert false; return }
+    assert e8.sets.len() == 5u64
+    assert e8.sets[0u64].is_warmup && !e8.sets[2u64].is_warmup
+
+    // 6. Polish preposition `w` inside exercise name must NOT be treated as warmup marker
+    let .Some(e9) = parse_exercise_line("Unoszenie nóg w zwisie MC × 10, 8", .Kg) else { assert false; return }
+    assert e9.exercise_id == "hanging-leg-raise"
+    assert e9.sets.len() == 2u64
+    assert e9.sets[0u64].is_bodyweight && !e9.sets[0u64].is_warmup
+    assert e9.sets[0u64].reps == 10u64 && e9.sets[1u64].reps == 8u64
+
+    // 7. Bodyweight weighted & assisted
+    let .Some(e10) = parse_exercise_line("- [ ] [[Dipy]] MC+10 kg 3×8", .Kg) else { assert false; return }
+    assert e10.status is .Planned && e10.sets.len() == 3u64
+    assert e10.sets[0u64].is_bodyweight && approx(e10.sets[0u64].weight_kg, 10.0, 1e-9)
+
+    let .Some(e11) = parse_exercise_line("Podciąganie MC-20 kg × 5", .Kg) else { assert false; return }
+    assert e11.sets.len() == 1u64 && e11.sets[0u64].is_bodyweight && approx(e11.sets[0u64].weight_kg, -20.0, 1e-9)
+
+    // 8. Multi-group `@9` RPE, timed sets, distance + clock time
+    let .Some(e12) = parse_exercise_line("- [x] [[Wyciskanie leżąc]] 60 kg × 10; 80 kg × 5, 5, 4 @9", .Kg) else { assert false; return }
+    assert e12.sets.len() == 4u64
+    assert approx(e12.sets[0u64].weight_kg, 60.0, 1e-9) && e12.sets[0u64].rpe.is_none()
+    assert approx(e12.sets[1u64].weight_kg, 80.0, 1e-9) && e12.sets[1u64].reps == 5u64
+    assert e12.sets[3u64].reps == 4u64 && e12.sets[3u64].rpe is .Some(r9) && approx(r9, 9.0, 1e-9)
+
+    let .Some(e13) = parse_exercise_line("- [[Bieg]] 5 km 27:30 #trening", .Kg) else { assert false; return }
+    assert e13.sets.len() == 1u64
+    assert approx(e13.sets[0u64].distance_m, 5000.0, 1e-9)
+    assert approx(e13.sets[0u64].duration_secs, 1650.0, 1e-9)
+}
+
+test "markdown workout parser parses canonical §5 journal, gym::/trening::, and skips code/cancelled" {
+    let day = brulion_dates.make_date(2026i64, 11u8, 4u8)?
+    let md = """
+# 2026-11-04
+waga:: 80,0 kg
+
+- Trening A #trening
+  plan:: [[Trening A]]
+  przerwa:: 3 min
+  - [x] [[Przysiad]] W 60 kg 2×5; 100 kg 5×5
+  - [x] [[Wyciskanie leżąc]] 60 kg × 10; 80 kg × 5, 5, 4 @9
+  - [x] [[Podciąganie]] MC × 10, 8, 6
+  - [ ] [[Dipy]] MC+10 kg 3×8
+  - [[Deska]] 3×60 s
+- [[Bieg]] 5 km 27:30 #trening
+- [-] Odwołany trening #trening
+  - [x] [[Przysiad]] 200 kg 5×5
+
+```markdown
+- Fake #trening
+  - [[Przysiad]] 999 kg 5×5
+```
+
+gym:: Bench Press: 3x8 @ 80kg
+trening:: Martwy ciąg 3×5 140 kg
+"""
+    let sessions = parse_workouts_markdown(md, day, .Kg)
+    assert sessions.len() == 4u64
+    assert sessions[0u64].title == "Trening A"
+    assert sessions[0u64].plan is .Some(p) && p == "Trening A"
+    assert sessions[0u64].rest_secs is .Some(rs) && rs == 180u64
+    assert sessions[0u64].bodyweight_kg is .Some(bw) && approx(bw, 80.0, 1e-9)
+    assert sessions[0u64].exercises.len() == 5u64
+    // Single-exercise tagged workout
+    assert sessions[1u64].exercises.len() == 1u64 && sessions[1u64].exercises[0u64].exercise_id == "running"
+    // `gym::` and `trening::` sessions
+    assert sessions[2u64].exercises[0u64].exercise_id == "bench-press"
+    assert sessions[3u64].exercises[0u64].exercise_id == "deadlift"
+}
+
+test "weekly ISO-week muscle volume excludes warmups and weights primary 1.0 vs secondary 0.5" {
+    let d1 = brulion_dates.make_date(2026i64, 11u8, 2u8)?  // 2026-W45
+    let d2 = brulion_dates.make_date(2027i64, 1u8, 1u8)?   // 2026-W53 (ISO week-year boundary!)
+
+    let s1_md = """
+- Push #gym
+  - [x] Bench Press: W 2x10 @ 40kg; 3x5 @ 100kg
+  - [ ] Overhead Press: 3x8 @ 60kg
+"""
+    let s2_md = """
+trening:: Przysiad 4×5 100 kg
+"""
+    let sessions: Vec<WorkoutSession> = []
+    for s in move parse_workouts_markdown(s1_md, d1, .Kg) {
+        sessions.push(move s)
+    }
+    for s in move parse_workouts_markdown(s2_md, d2, .Kg) {
+        sessions.push(move s)
+    }
+
+    let vols = weekly_muscle_volume(sessions)
+    // Bench Press working sets only: 3 sets x 5 reps x 100 kg = 1500 kg.
+    // Warmup (2x10 @ 40kg) and Planned OHP MUST be excluded!
+    // Primary Chest = 3.0 sets, 1500 kg; Secondary Shoulders & Triceps = 1.5 sets, 750 kg each.
+    let chest_ok = for v in vols {
+        if v.week_label == "2026-W45" && v.muscle is .Chest {
+            break approx(v.effective_sets, 3.0, 1e-9) && approx(v.tonnage_kg, 1500.0, 1e-9)
+        }
+    } else {
+        false
+    }
+    assert chest_ok
+
+    let triceps_ok = for v in vols {
+        if v.week_label == "2026-W45" && v.muscle is .Triceps {
+            break approx(v.effective_sets, 1.5, 1e-9) && approx(v.tonnage_kg, 750.0, 1e-9)
+        }
+    } else {
+        false
+    }
+    assert triceps_ok
+
+    // ISO-week boundary check: 2027-01-01 belongs to 2026-W53!
+    // Back squat: 4x5 @ 100kg = 2000 kg -> Primary Quadriceps = 4.0 sets, 2000 kg; Secondary Glutes = 2.0 sets, 1000 kg.
+    let quads_ok = for v in vols {
+        if v.week_label == "2026-W53" && v.muscle is .Quadriceps {
+            break approx(v.effective_sets, 4.0, 1e-9) && approx(v.tonnage_kg, 2000.0, 1e-9)
+        }
+    } else {
+        false
+    }
+    assert quads_ok
+}
+
+test "personal records detect max weight, Epley 1RM, and set volume across sessions" {
+    let d1 = brulion_dates.make_date(2026i64, 11u8, 2u8)?
+    let d2 = brulion_dates.make_date(2026i64, 11u8, 9u8)?
+
+    let sessions: Vec<WorkoutSession> = []
+    for s in move parse_workouts_markdown("trening:: Przysiad W 150 kg 1x1; 100 kg × 5; 120 kg × 1; 80 kg × 10", d1, .Kg) {
+        sessions.push(move s)
+    }
+    for s in move parse_workouts_markdown("trening:: Kniebeuge 110 kg × 3", d2, .Kg) {
+        sessions.push(move s)
+    }
+
+    let prs = compute_personal_records(sessions)
+    assert prs.len() == 1u64
+    let pr = prs[0u64].clone()
+    assert pr.exercise_key == "back-squat"
+    // Warmup 150 kg must be ignored -> max weight is 120 kg on d1
+    assert approx(pr.max_weight_kg, 120.0, 1e-9)
+    assert pr.max_weight_date == d1
+    // Epley 1RM: 100x5=116.67, 120x1=120, 80x10=106.67, 110x3=121 -> 121 on d2 wins!
+    assert approx(pr.max_e1rm_kg, 121.0, 1e-9)
+    assert pr.max_e1rm_date == d2
+    assert pr.max_e1rm_reps == 3u64
+    // Max single-set volume: 80 * 10 = 800 kg on d1
+    assert approx(pr.max_set_volume_kg, 800.0, 1e-9)
+    assert pr.max_set_volume_date == d1
+
+    // Brzycki spot-check
+    assert approx(estimate_1rm_brzycki(100.0, 1u64), 100.0, 1e-9)
+    assert approx(estimate_1rm_brzycki(100.0, 7u64), 120.0, 1e-9)
+    assert estimate_1rm_brzycki(100.0, 0u64) == 0.0
+    assert estimate_1rm_brzycki(100.0, 37u64) == 0.0
+}
+
+test "bodyweight weigh-in parser and trend summary match docs/SYNTAX.md §5 and Hacker's Diet" {
+    let d1 = brulion_dates.make_date(2026i64, 11u8, 1u8)?
+    let d2 = brulion_dates.make_date(2026i64, 11u8, 2u8)?
+    let d3 = brulion_dates.make_date(2026i64, 11u8, 5u8)?
+
+    // Property & tag variants (PL/EN/DE + lb conversion + invalid rejections)
+    let .Some(w_pl) = parse_weight_line("waga:: 78.4 kg", d1, .Kg) else { assert false; return }
+    assert approx(w_pl.weight_kg, 78.4, 1e-9)
+
+    let .Some(w_en) = parse_weight_line("weight:: 78,4", d1, .Kg) else { assert false; return }
+    assert approx(w_en.weight_kg, 78.4, 1e-9)
+
+    let .Some(w_de) = parse_weight_line("gewicht:: 78.4 kg", d1, .Kg) else { assert false; return }
+    assert approx(w_de.weight_kg, 78.4, 1e-9)
+
+    let .Some(w_lb) = parse_weight_line("weight:: 172 lb", d1, .Kg) else { assert false; return }
+    assert w_lb.unit is .Lb && approx(w_lb.weight_kg, 172.0 * 0.45359237, 1e-9)
+
+    let .Some(w_tag) = parse_weight_line("- 82,5 kg 18,5 % rano #waga", d1, .Kg) else { assert false; return }
+    assert approx(w_tag.weight_kg, 82.5, 1e-9)
+    assert w_tag.body_fat_pct is .Some(bf) && approx(bf, 18.5, 1e-9)
+    assert w_tag.notes == "rano"
+
+    assert parse_weight_line("- 18 % #waga", d1, .Kg).is_none()
+    assert parse_weight_line("- 0 kg #waga", d1, .Kg).is_none()
+    assert parse_weight_line("- Przysiad 100 kg 5×5", d1, .Kg).is_none()
+
+    // Unsorted entries -> sorted by date, Hacker's Diet EWMA + 7d moving avg + deltas
+    let entries: Vec<WeightEntry> = [
+        WeightEntry { date: d3, weight_kg: 79.0, raw_weight: 79.0, unit: .Kg, body_fat_pct: .None, notes: "" }
+        WeightEntry { date: d1, weight_kg: 80.0, raw_weight: 80.0, unit: .Kg, body_fat_pct: .Some(18.0), notes: "" }
+        WeightEntry { date: d2, weight_kg: 81.0, raw_weight: 81.0, unit: .Kg, body_fat_pct: .None, notes: "" }
+    ]
+    let tr = bodyweight_trend(entries)
+    assert tr.count == 3u64
+    assert tr.latest_kg is .Some(lk) && approx(lk, 79.0, 1e-9)
+    assert tr.delta_vs_previous_kg is .Some(dp) && approx(dp, -2.0, 1e-9)
+    assert tr.moving_avg_7d_kg is .Some(ma7) && approx(ma7, 80.0, 1e-9)
+    assert tr.delta_vs_7d_avg_kg is .Some(d7) && approx(d7, -1.0, 1e-9)
+    assert tr.min_kg is .Some(mn) && approx(mn, 79.0, 1e-9)
+    assert tr.max_kg is .Some(mx) && approx(mx, 81.0, 1e-9)
+    assert tr.latest_body_fat_pct is .Some(lbf) && approx(lbf, 18.0, 1e-9)
+    // Hacker's Diet exact check: day1=80.0, day2=80.1, day3 (3-day gap: 1-0.9^3=0.271) = 80.1 + 0.271*(79.0-80.1)
+    let want_ewma = 80.1 + 0.271 * (79.0 - 80.1)
+    assert tr.ewma_trend_kg is .Some(ew) && approx(ew, want_ewma, 1e-9)
+}
+
+test "public DTOs round-trip cleanly via std.json.encode / std.json.decode" {
+    let .Some(ex) = resolve_exercise_name("Kniebeuge") else { assert false; return }
+    let ex_json = std.json.encode(ex)
+    let ex_back = std.json.decode<ExerciseInfo>(ex_json)?
+    assert ex_back.id == "back-squat" && ex_back.name_de == "Kniebeuge"
+
+    let day = brulion_dates.make_date(2026i64, 12u8, 26u8)?
+    let sessions = parse_workouts_markdown("gym:: Bench Press: 3x8 @ 80kg", day, .Kg)
+    let s_json = std.json.encode(sessions)
+    let s_back = std.json.decode<Vec<WorkoutSession>>(s_json)?
+    assert s_back.len() == 1u64 && s_back[0u64].exercises[0u64].sets.len() == 3u64
+
+    let vols = weekly_muscle_volume(sessions)
+    let v_json = std.json.encode(vols)
+    let v_back = std.json.decode<Vec<MuscleVolumeSummary>>(v_json)?
+    assert v_back.len() == vols.len()
+}
+
+test "parser edge cases: compact comma reps, heading #gym, parent trening::, 100-set/2000B caps, BW tonnage, same-day dedup" {
+    let day = brulion_dates.make_date(2026i64, 11u8, 6u8)?
+
+    // Compact comma reps `80 kg × 5,5,4` and `80 kg × 5,5`
+    let .Some(c1) = parse_exercise_line("Bench Press 80 kg × 5,5,4", .Kg) else { assert false; return }
+    assert c1.sets.len() == 3u64 && c1.sets[0u64].reps == 5u64 && c1.sets[1u64].reps == 5u64 && c1.sets[2u64].reps == 4u64
+    assert approx(c1.sets[2u64].weight_kg, 80.0, 1e-9)
+
+    let .Some(c2) = parse_exercise_line("Bench Press 80 kg × 5,5", .Kg) else { assert false; return }
+    assert c2.sets.len() == 2u64 && c2.sets[0u64].reps == 5u64 && c2.sets[1u64].reps == 5u64
+
+    // Set count capped at 100 per docs/SYNTAX.md §5
+    let .Some(capped) = parse_exercise_line("Przysiad 150x5 60 kg", .Kg) else { assert false; return }
+    assert capped.sets.len() == 100u64
+
+    // Lines over 2000 bytes rejected for both exercises and weigh-ins
+    let pad = std.bytes.Bytes.with_capacity(2050u64)
+    pad.push_str("Przysiad 100 kg 5x5 ")
+    for _ in 0u64..2010u64 {
+        pad.push_byte(97u8)
+    }
+    let long_ex = pad.to_str() ?? ""
+    assert parse_exercise_line(long_ex, .Kg).is_none()
+
+    let wpad = std.bytes.Bytes.with_capacity(2050u64)
+    wpad.push_str("waga:: 80 kg ")
+    for _ in 0u64..2010u64 {
+        wpad.push_byte(97u8)
+    }
+    let long_w = wpad.to_str() ?? ""
+    assert parse_weight_line(long_w, day, .Kg).is_none()
+
+    // Heading `#gym` section + parent `trening::` block + bodyweight set tonnage clamping
+    let md = """
+waga:: 80 kg 19 %
+waga:: 79,5 kg
+
+## Push Day #gym
+
+- Bench Press: 3x8 @ 80kg
+- Overhead Press: 3x10x60kg RPE 8.5
+
+trening:: Pull Day
+  plan:: [[Pull]]
+  - [x] [[Podciąganie]] MC+10 kg 2×5; MC-100 kg 1×5
+"""
+    let weighings = parse_weights_markdown(md, day, .Kg)
+    assert weighings.len() == 2u64
+    let wt = bodyweight_trend(weighings)
+    assert wt.count == 1u64
+    assert wt.latest_kg is .Some(lk) && approx(lk, 79.5, 1e-9)
+    assert wt.latest_body_fat_pct is .Some(bf) && approx(bf, 19.0, 1e-9)
+
+    let sessions = parse_workouts_markdown(md, day, .Kg)
+    assert sessions.len() == 2u64
+    assert sessions[0u64].title == "Push Day" && sessions[0u64].exercises.len() == 2u64
+    assert sessions[1u64].title == "Pull Day" && sessions[1u64].plan is .Some(pl) && pl == "Pull"
+    // Pull Day BW tonnage: bw=79.5 kg, 2x5 @ +10 kg = 89.5*10 = 895 kg; 1x5 @ -100 kg clamped to 0 kg!
+    assert approx(session_total_tonnage(sessions[1u64]), 895.0, 1e-9)
+}
+
+test "PROVED [Theorem 10.0]: verify.property lb-to-kg round-trip & non-negative set tonnage over 450 trials" {
+    verify.property(seed: 20261000u64, trials: 450u64) { mut t =>
+        let lb = t.uint_span(1u64, 1000u64).to_f64() * 0.5
+        let kg = lb_to_kg(lb)
+        let back = kg_to_lb(kg)
+        let s = gen_set(mut t)
+        let bw: Option<f64> = if t.pick(2u64) == 0u64 {
+            .Some(t.uint_span(45u64, 130u64).to_f64())
+        } else {
+            .None
+        }
+        let ton = set_working_tonnage(s, bw)
+        let wu_zero = !s.is_warmup || ton == 0.0
+        approx(back, lb, 1e-9) && ton >= 0.0 && wu_zero
+    }
+}
+
+// =============================================================================
+// Formal Proof Theorem 10: Gym Volume Conservation, 1RM Monotonicity,
+//   Bodyweight Moving Average Convexity, Exhaustive State-Space Conformance,
+//   and Fail-First Mutation Gates (`negative_volume_bug`, `non_monotonic_1rm`)
+// =============================================================================
+
+priv fn gen_set(mut t: std.Tape) -> WorkoutSet {
+    let is_bw = t.pick(4u64) == 0u64
+    let is_wu = t.pick(4u64) == 0u64
+    let is_lb = t.pick(3u64) == 0u64
+    let reps = t.uint_span(0u64, 15u64)
+    let raw_w = if is_bw {
+        // Assisted or weighted offset: -120..+60 kg in 0.5 kg steps (tests clamping too!)
+        t.int_span(-240i64, 120i64).to_f64() * 0.5
+    } else {
+        t.uint_span(0u64, 500u64).to_f64() * 0.5
+    }
+    let unit = if is_lb { WeightUnit.Lb } else { WeightUnit.Kg }
+    WorkoutSet {
+        weight_kg: to_kg(raw_w, unit)
+        raw_weight: raw_w
+        unit
+        reps
+        duration_secs: 0.0
+        distance_m: 0.0
+        is_bodyweight: is_bw
+        is_warmup: is_wu
+        rpe: .None
+    }
+}
+
+priv fn make_test_session(
+    date: brulion_dates.Date,
+    sets: Vec<WorkoutSet>,
+    bw_kg: Option<f64>,
+) -> WorkoutSession {
+    WorkoutSession {
+        date
+        title: "ProofSession"
+        plan: .None
+        rest_secs: .None
+        exercises: [
+            ExerciseEntry {
+                raw_name: "Bench Press"
+                label: .None
+                exercise_id: "bench-press"
+                linked: false
+                status: .Done
+                sets: sets.clone()
+                notes: ""
+            }
+        ]
+        bodyweight_kg: bw_kg
+    }
+}
+
+test "PROVED [Theorem 10.1]: Non-negativity & Exact Volume Conservation (Additivity + Warmup Exclusion)" {
+    let proof = verify.check(.{ name: "thm10_volume_conservation", seed: 20261001u64, trials: 450u64 }) { mut t =>
+        let day = brulion_dates.Date { year: 2026i64, month: 11u8, day: 4u8 }
+        let bw_kg: Option<f64> = if t.pick(2u64) == 0u64 {
+            .Some(t.uint_span(50u64, 120u64).to_f64())
+        } else {
+            .None
+        }
+
+        let na = t.uint_span(1u64, 6u64)
+        let nb = t.uint_span(1u64, 6u64)
+        let sets_a: Vec<WorkoutSet> = []
+        let sets_b: Vec<WorkoutSet> = []
+        for _ in 0u64..na {
+            sets_a.push(gen_set(mut t))
+        }
+        for _ in 0u64..nb {
+            sets_b.push(gen_set(mut t))
+        }
+
+        // Extra warmup set must contribute exactly 0.0 working volume
+        let wu_set = WorkoutSet {
+            weight_kg: t.uint_span(20u64, 200u64).to_f64()
+            raw_weight: 60.0
+            unit: .Kg
+            reps: t.uint_span(1u64, 15u64)
+            duration_secs: 0.0
+            distance_m: 0.0
+            is_bodyweight: false
+            is_warmup: true
+            rpe: .None
+        }
+        let sets_a_wu: Vec<WorkoutSet> = []
+        for s in sets_a {
+            sets_a_wu.push(s)
+        }
+        sets_a_wu.push(wu_set)
+
+        let sess_a: Vec<WorkoutSession> = [make_test_session(day, sets_a, bw_kg)]
+        let sess_a_wu: Vec<WorkoutSession> = [make_test_session(day, sets_a_wu, bw_kg)]
+        let sess_b: Vec<WorkoutSession> = [make_test_session(day, sets_b, bw_kg)]
+        let sess_ab: Vec<WorkoutSession> = [sess_a[0u64].clone(), sess_b[0u64].clone()]
+
+        let ta = sessions_total_tonnage(sess_a)
+        let ta_wu = sessions_total_tonnage(sess_a_wu)
+        let tb = sessions_total_tonnage(sess_b)
+        let tab = sessions_total_tonnage(sess_ab)
+
+        // Check weekly_muscle_volume primary Chest additivity too
+        let va = weekly_muscle_volume(sess_a)
+        let vb = weekly_muscle_volume(sess_b)
+        let vab = weekly_muscle_volume(sess_ab)
+        let chest_a = find_chest_tonnage(va)
+        let chest_b = find_chest_tonnage(vb)
+        let chest_ab = find_chest_tonnage(vab)
+
+        ta >= 0.0
+            && tb >= 0.0
+            && tab >= 0.0
+            && approx(tab, ta + tb, 1e-6)
+            && approx(ta_wu, ta, 1e-9)
+            && approx(chest_ab, chest_a + chest_b, 1e-6)
+    }
+    proof.assert_ok()
+    if proof is .Sampled { accepted, rejected, masked } {
+        assert accepted >= 400u64
+        let _ = dbg("PROOF[Theorem 10.1 - Volume Conservation]: accepted=$accepted rejected=$rejected masked=$masked")
+    }
+}
+
+priv fn find_chest_tonnage(vols: Vec<MuscleVolumeSummary>) -> f64 {
+    for v in vols {
+        if v.muscle is .Chest {
+            return v.tonnage_kg
+        }
+    }
+    0.0
+}
+
+test "PROVED [Theorem 10.2]: Epley 1RM Exactness & Bivariate Monotonicity" {
+    let proof = verify.check(.{ name: "thm10_epley_monotonicity", seed: 20261002u64, trials: 450u64 }) { mut t =>
+        let w1 = t.uint_span(1u64, 800u64).to_f64() * 0.5
+        let dw = t.uint_span(0u64, 400u64).to_f64() * 0.5
+        let w2 = w1 + dw
+        let r1 = t.uint_span(1u64, 25u64)
+        let dr = t.uint_span(0u64, 15u64)
+        let r2 = r1 + dr
+
+        let e_one = estimate_1rm_epley(w1, 1u64)
+        let e_zero_r = estimate_1rm_epley(w1, 0u64)
+        let e_zero_w = estimate_1rm_epley(0.0, r1)
+        let e_neg_w = estimate_1rm_epley(0.0 - w1, r1)
+
+        let e11 = estimate_1rm_epley(w1, r1)
+        let e21 = estimate_1rm_epley(w2, r1)
+        let e12 = estimate_1rm_epley(w1, r2)
+        let e22 = estimate_1rm_epley(w2, r2)
+
+        // Also check Brzycki exactness and monotonicity inside its valid domain (1..=30)
+        let br1 = t.uint_span(1u64, 20u64)
+        let br2 = br1 + t.uint_span(0u64, 10u64)
+        let b_one = estimate_1rm_brzycki(w1, 1u64)
+        let b11 = estimate_1rm_brzycki(w1, br1)
+        let b22 = estimate_1rm_brzycki(w2, br2)
+
+        e_one == w1
+            && e_zero_r == 0.0
+            && e_zero_w == 0.0
+            && e_neg_w == 0.0
+            && e11 >= w1
+            && e21 >= e11
+            && e12 >= e11
+            && e22 >= e11
+            && b_one == w1
+            && b11 >= w1
+            && b22 >= b11
+    }
+    proof.assert_ok()
+    if proof is .Sampled { accepted, rejected, masked } {
+        assert accepted >= 400u64
+        let _ = dbg("PROOF[Theorem 10.2 - Epley & Brzycki 1RM Monotonicity]: accepted=$accepted rejected=$rejected masked=$masked")
+    }
+}
+
+test "PROVED [Theorem 10.3]: Bodyweight Moving Average & EWMA Convexity Bound" {
+    let proof = verify.check(.{ name: "thm10_bodyweight_convexity", seed: 20261003u64, trials: 450u64 }) { mut t =>
+        let n = t.uint_span(1u64, 20u64)
+        let entries: Vec<WeightEntry> = []
+        let cur_date = brulion_dates.Date { year: 2026i64, month: 1u8, day: 1u8 }
+        let min_w = 10000.0
+        let max_w = 0.0
+
+        for i in 0u64..n {
+            if i > 0u64 {
+                let gap = t.uint_span(1u64, 4u64).to_i64()
+                cur_date = brulion_dates.add_days(cur_date, gap)
+            }
+            let w = t.uint_span(400u64, 1600u64).to_f64() * 0.1
+            if w < min_w {
+                min_w = w
+            }
+            if w > max_w {
+                max_w = w
+            }
+            entries.push(WeightEntry {
+                date: cur_date
+                weight_kg: w
+                raw_weight: w
+                unit: .Kg
+                body_fat_pct: .None
+                notes: ""
+            })
+        }
+
+        let tr = bodyweight_trend(entries)
+        let summary_ok = tr.count == n
+            && (tr.min_kg is .Some(mn) && approx(mn, min_w, 1e-9))
+            && (tr.max_kg is .Some(mx) && approx(mx, max_w, 1e-9))
+            && (tr.moving_avg_7d_kg is .Some(ma7) && ma7 >= min_w && ma7 <= max_w)
+            && (tr.overall_avg_kg is .Some(oa) && oa >= min_w && oa <= max_w)
+            && (tr.ewma_trend_kg is .Some(ew) && ew >= min_w && ew <= max_w)
+
+        let points_ok = for pt in tr.points {
+            if pt.moving_avg_7d_kg < min_w || pt.moving_avg_7d_kg > max_w
+                || pt.ewma_trend_kg < min_w || pt.ewma_trend_kg > max_w
+            {
+                break false
+            }
+        } else {
+            true
+        }
+
+        summary_ok && points_ok
+    }
+    proof.assert_ok()
+    if proof is .Sampled { accepted, rejected, masked } {
+        assert accepted >= 400u64
+        let _ = dbg("PROOF[Theorem 10.3 - Bodyweight Convexity Bound]: accepted=$accepted rejected=$rejected masked=$masked")
+    }
+}
+
+// =============================================================================
+// Theorem 10.4: Exhaustive State-Space Conformance Proof (`ProofStats.Graph`)
+//   + 2 Fail-First Mutation Gates (`negative_volume_bug`, `non_monotonic_1rm`)
+// =============================================================================
+
+@derive(Copy, Eq, Hash, Show)
+priv struct GymModelState {
+    working_sets: u8
+    tonnage_units: u32
+    best_e1rm_x10: u32
+}
+
+@derive(Copy, Eq, Hash, Show)
+priv enum GymAct {
+    LogWarmup
+    LogWorkLight
+    LogWorkHeavy
+    LogOverAssistedBw
+}
+
+@derive(Copy)
+priv struct GymModel {}
+
+impl verify.Named<GymAct> for GymModel {
+    fn action_name(_m: GymModel, a: GymAct) -> str {
+        match a {
+            .LogWarmup => "log_warmup"
+            .LogWorkLight => "log_work_light"
+            .LogWorkHeavy => "log_work_heavy"
+            .LogOverAssistedBw => "log_over_assisted_bw"
+        }
+    }
+}
+
+impl verify.Model<GymModelState, GymAct> for GymModel {
+    fn init(_m: GymModel, mut out: Vec<GymModelState>) {
+        out.push(GymModelState { working_sets: 0u8, tonnage_units: 0u32, best_e1rm_x10: 0u32 })
+    }
+
+    fn actions(_m: GymModel, s: GymModelState, mut out: Vec<GymAct>) {
+        if s.working_sets < 4u8 {
+            out.push(.LogWarmup)
+            out.push(.LogWorkLight)
+            out.push(.LogWorkHeavy)
+            out.push(.LogOverAssistedBw)
+        }
+    }
+
+    fn step(_m: GymModel, s: GymModelState, a: GymAct) -> Option<GymModelState> {
+        if s.working_sets >= 4u8 {
+            return .None
+        }
+        match a {
+            .LogWarmup => .Some(s)
+            .LogWorkLight => {
+                // 60 kg x 5 reps -> tonnage +300, Epley 1RM = 60 * (1 + 5/30) = 70.0 -> 700
+                let next_e1rm = if s.best_e1rm_x10 < 700u32 { 700u32 } else { s.best_e1rm_x10 }
+                .Some(GymModelState {
+                    working_sets: s.working_sets + 1u8
+                    tonnage_units: s.tonnage_units + 300u32
+                    best_e1rm_x10: next_e1rm
+                })
+            }
+            .LogWorkHeavy => {
+                // 90 kg x 3 reps -> tonnage +270, Epley 1RM = 90 * (1 + 3/30) = 99.0 -> 990
+                let next_e1rm = if s.best_e1rm_x10 < 990u32 { 990u32 } else { s.best_e1rm_x10 }
+                .Some(GymModelState {
+                    working_sets: s.working_sets + 1u8
+                    tonnage_units: s.tonnage_units + 270u32
+                    best_e1rm_x10: next_e1rm
+                })
+            }
+            .LogOverAssistedBw => {
+                // Bodyweight 80 kg with -100 kg assistance -> clamped to 0 tonnage, still 1 working set
+                .Some(GymModelState {
+                    working_sets: s.working_sets + 1u8
+                    tonnage_units: s.tonnage_units
+                    best_e1rm_x10: s.best_e1rm_x10
+                })
+            }
+        }
+    }
+
+    fn check(_m: GymModel, s: GymModelState, mut broken: Vec<verify.FailureId>) {
+        if s.working_sets > 4u8 {
+            broken.push(verify.FailureId.invariant("gym", .Custom("set_bound_exceeded")))
+        }
+        if s.working_sets == 0u8 && s.tonnage_units != 0u32 {
+            broken.push(verify.FailureId.invariant("gym", .Custom("phantom_tonnage")))
+        }
+    }
+}
+
+priv struct RealGymSut {
+    sets: Vec<WorkoutSet>
+}
+
+impl verify.Sut<GymModelState, GymAct> for RealGymSut {
+    fn reset(mut sut: RealGymSut) {
+        sut.sets.clear()
+    }
+
+    fn observe(sut: RealGymSut) -> GymModelState {
+        let day = brulion_dates.Date { year: 2026i64, month: 11u8, day: 4u8 }
+        let sess = make_test_session(day, sut.sets, .Some(80.0))
+        let vols = weekly_muscle_volume([sess.clone()])
+        let ws = for v in vols {
+            if v.muscle is .Chest {
+                break (v.effective_sets + 0.5).to_u8()
+            }
+        } else {
+            0u8
+        }
+        let ton = (session_total_tonnage(sess) + 0.5).to_u32()
+        let prs = compute_personal_records([sess])
+        let e1 = if !prs.is_empty() {
+            (prs[0u64].max_e1rm_kg * 10.0 + 0.5).to_u32()
+        } else {
+            0u32
+        }
+        GymModelState { working_sets: ws, tonnage_units: ton, best_e1rm_x10: e1 }
+    }
+
+    fn apply(mut sut: RealGymSut, a: GymAct) fails { verify.Refused } {
+        let work_cnt = 0u8
+        for s in sut.sets {
+            if !s.is_warmup {
+                work_cnt = work_cnt + 1u8
+            }
+        }
+        if work_cnt >= 4u8 {
+            fail verify.Refused {}
+        }
+        match a {
+            .LogWarmup => {
+                sut.sets.push(WorkoutSet {
+                    weight_kg: 120.0, raw_weight: 120.0, unit: .Kg, reps: 5u64,
+                    duration_secs: 0.0, distance_m: 0.0, is_bodyweight: false, is_warmup: true, rpe: .None,
+                })
+            }
+            .LogWorkLight => {
+                sut.sets.push(WorkoutSet {
+                    weight_kg: 60.0, raw_weight: 60.0, unit: .Kg, reps: 5u64,
+                    duration_secs: 0.0, distance_m: 0.0, is_bodyweight: false, is_warmup: false, rpe: .None,
+                })
+            }
+            .LogWorkHeavy => {
+                sut.sets.push(WorkoutSet {
+                    weight_kg: 90.0, raw_weight: 90.0, unit: .Kg, reps: 3u64,
+                    duration_secs: 0.0, distance_m: 0.0, is_bodyweight: false, is_warmup: false, rpe: .None,
+                })
+            }
+            .LogOverAssistedBw => {
+                sut.sets.push(WorkoutSet {
+                    weight_kg: -100.0, raw_weight: -100.0, unit: .Kg, reps: 5u64,
+                    duration_secs: 0.0, distance_m: 0.0, is_bodyweight: true, is_warmup: false, rpe: .None,
+                })
+            }
+        }
+    }
+}
+
+priv fn buggy_unclamped_set_tonnage(set: WorkoutSet, bw_kg: Option<f64>) -> f64 {
+    if set.is_warmup || set.reps == 0u64 {
+        return 0.0
+    }
+    if set.is_bodyweight {
+        if bw_kg is .Some(bw) {
+            // Planted bug: forgets to clamp negative effective load `(bw + set.weight_kg)`!
+            return (bw + set.weight_kg) * set.reps.to_f64()
+        }
+        return 0.0
+    }
+    set.weight_kg * set.reps.to_f64()
+}
+
+priv fn buggy_non_monotonic_1rm(weight_kg: f64, reps: u64) -> f64 {
+    if reps == 0u64 || weight_kg <= 0.0 {
+        return 0.0
+    }
+    if reps == 1u64 {
+        return weight_kg
+    }
+    // Planted bug: subtracts instead of adding rep progression -> violates monotonicity!
+    weight_kg * (1.0 - reps.to_f64() / 30.0)
+}
+
+test "PROVED [Theorem 10.4]: Exhaustive Gym SUT conformance (ProofStats) + Fail-First Mutation Gates" {
+    let sp = verify.spec<GymModel, GymModelState, GymAct>(GymModel {})
+    let explored = sp.try_explore(.{ name: "thm10_gym_explore", deadlock: false })
+    explored.verdict.assert_proved()
+    if explored.verdict is .Proved { stats: .Graph { states, edges, depth, .. } } {
+        assert states > 0u64 && edges > 0u64
+        let _ = dbg("PROOF[Theorem 10.4 - Gym State-Space Explore]: states=$states edges=$edges depth=$depth")
+    }
+
+    let sut = RealGymSut { sets: [] }
+    let conf = sp.try_conform(explored.space, mut sut, .{ name: "thm10_gym_conform" })
+    conf.assert_proved()
+    if conf is .Proved { stats: .Graph { states, edges, depth, .. } } {
+        assert states > 0u64 && edges > 0u64
+        let _ = dbg("PROOF[Theorem 10.4 - Gym SUT Conform]: states=$states edges=$edges depth=$depth")
+    }
+
+    // Fail-First Mutation Gate 1: `negative_volume_bug` MUST be caught
+    let mut_neg_vol = verify.check(.{ name: "mut_negative_volume_bug", seed: 20261001u64, trials: 120u64 }) { mut t =>
+        let s = gen_set(mut t)
+        let bw: Option<f64> = .Some(70.0)
+        buggy_unclamped_set_tonnage(s, bw) >= 0.0
+    }
+
+    // Fail-First Mutation Gate 2: `non_monotonic_1rm` MUST be caught
+    let mut_1rm = verify.check(.{ name: "mut_non_monotonic_1rm", seed: 20261002u64, trials: 120u64 }) { mut t =>
+        let w1 = t.uint_span(1u64, 400u64).to_f64()
+        let w2 = w1 + t.uint_span(0u64, 200u64).to_f64()
+        let r1 = t.uint_span(1u64, 15u64)
+        let r2 = r1 + t.uint_span(0u64, 10u64)
+        buggy_non_monotonic_1rm(w2, r2) >= buggy_non_monotonic_1rm(w1, r1)
+            && buggy_non_monotonic_1rm(w1, r1) >= w1
+    }
+
+    verify.assert_all_break([
+        verify.breaks("negative_volume_bug", mut_neg_vol, .{})
+        verify.breaks("non_monotonic_1rm", mut_1rm, .{})
+    ])
+}

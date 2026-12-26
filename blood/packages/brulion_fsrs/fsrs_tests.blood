@@ -1,0 +1,895 @@
+namespace brulion_fsrs
+
+// =============================================================================
+// Unit tests: exact py-fsrs 6.3.3 / plugins/fiszki/src/fsrs.rs reference vectors,
+// Markdown card formats (PL/EN/DE), SR comment codec, note-level `#review`,
+// due queue & deck stats, JSON DTO round-trip, and Formal Proof Theorem 9.
+// =============================================================================
+
+priv fn approx_eq(got: f64, want: f64, tol: f64) -> bool {
+    std.f64.abs(got - want) <= tol
+}
+
+// -----------------------------------------------------------------------------
+// 1. Exact FSRS-6 reference vectors (from `plugins/fiszki/src/fsrs.rs`)
+// -----------------------------------------------------------------------------
+
+test "FSRS-6 default weights, initial state, retrievability, and intervals match py-fsrs 6.3.3" {
+    let tol = 1e-9
+    let w = FSRS6_DEFAULT_WEIGHTS
+    let w20 = w[20u64]
+
+    // Initial stabilities S0(G)
+    assert approx_eq(initial_stability(.Again, w), 0.212, tol)
+    assert approx_eq(initial_stability(.Hard, w), 1.2931, tol)
+    assert approx_eq(initial_stability(.Good, w), 2.3065, tol)
+    assert approx_eq(initial_stability(.Easy, w), 8.2956, tol)
+
+    // Initial difficulties D0(G), both unclamped and clamped
+    assert approx_eq(initial_difficulty_raw(.Again, w), 6.4133, tol)
+    assert approx_eq(initial_difficulty_raw(.Easy, w), -4.771630703161737, tol)
+    assert approx_eq(initial_difficulty(.Again, w), 6.4133, tol)
+    assert approx_eq(initial_difficulty(.Hard, w), 5.112170705601056, tol)
+    assert approx_eq(initial_difficulty(.Good, w), 2.118103970459016, tol)
+    assert approx_eq(initial_difficulty(.Easy, w), 1.0, tol)
+
+    // Retrievability R(t, S) exact py-fsrs 6.3.3 vectors
+    assert approx_eq(retrievability(0.0, 1.0, w20), 1.0, tol)
+    assert approx_eq(retrievability(1.0, 1.0, w20), 0.9, tol)
+    assert approx_eq(retrievability(3.0, 2.5, w20), 0.886993023233626, tol)
+    assert approx_eq(retrievability(12.0, 10.0, w20), 0.886993023233626, tol)
+    assert approx_eq(retrievability(365.0, 10.0, w20), 0.5735586746235102, tol)
+    assert approx_eq(retrievability(36500.0, 0.001, w20), 0.06842640193273562, tol)
+    assert approx_eq(retrievability(5.0, 1000000.0, w20), 0.999999244154991, tol)
+
+    // R(S, S) == 0.9 for any positive decay w20
+    let decays = [0.1f64, 0.1542, 0.5, 1.0]
+    for d20 in decays {
+        assert approx_eq(retrievability(7.0, 7.0, d20), 0.9, tol)
+    }
+
+    // next_interval rounding (half-to-even) & clamping exact py-fsrs vectors
+    assert next_interval(0.001, 0.9, w20, 36500i64) == 1i64
+    assert next_interval(0.212, 0.9, w20, 36500i64) == 1i64
+    assert next_interval(1.2931, 0.9, w20, 36500i64) == 1i64
+    assert next_interval(2.5, 0.9, w20, 36500i64) == 2i64
+    assert next_interval(10.0, 0.9, w20, 36500i64) == 10i64
+    assert next_interval(123.456, 0.9, w20, 36500i64) == 123i64
+    assert next_interval(1000000000.0, 0.9, w20, 36500i64) == 36500i64
+    assert next_interval(10.0, 0.8, w20, 36500i64) == 33i64
+    assert next_interval(10.0, 0.95, w20, 36500i64) == 4i64
+    assert next_interval(100.0, 0.99, w20, 36500i64) == 7i64
+    assert next_interval(20.0, 0.7, w20, 30i64) == 30i64
+    assert next_interval(500.0, 0.9, w20, 1i64) == 1i64
+
+    // round_even parity with Python round()
+    assert round_even(0.5) == 0i64
+    assert round_even(1.5) == 2i64
+    assert round_even(2.5) == 2i64
+    assert round_even(3.5) == 4i64
+    assert round_even(-2.5) == -2i64
+}
+
+test "FSRS-6 short-term, recall, forget, review_card, preview_grades, SM-2, and OSR match reference vectors" {
+    let tol = 1e-9
+    let w = FSRS6_DEFAULT_WEIGHTS
+    let params = default_params()
+
+    // Short-term stability (same-day) py-fsrs vectors
+    assert approx_eq(short_term_stability(0.5, .Hard, w), 0.5, tol)
+    assert approx_eq(short_term_stability(5.0, .Hard, w), 5.0, tol)
+    assert approx_eq(short_term_stability(5.0, .Again, w), 1.5968179979869215, tol)
+    assert approx_eq(short_term_stability(0.001, .Again, w), 0.001, tol)
+    assert approx_eq(short_term_stability(100.0, .Good, w), 100.0, tol)
+    assert approx_eq(short_term_stability(0.5, .Easy, w), 0.9459532818568193, tol)
+
+    // Review after 12 days (S=10, D=5) — exact py-fsrs 6.3.3 reference outputs
+    let d0 = brulion_dates.make_date(2026i64, 11i64.to_u8(), 10u8)?
+    let d12 = brulion_dates.add_days(d0, 12i64)
+    let rev_card = FsrsCard {
+        state: .Review
+        stability: 10.0
+        difficulty: 5.0
+        reps: 4u64
+        lapses: 1u64
+        last_review: .Some(d0)
+        due: .Some(d12)
+    }
+    let prev = preview_grades(rev_card, d12, params)
+
+    assert prev.again.card.state is .Relearning
+    assert prev.again.card.lapses == 2u64
+    assert prev.again.card.reps == 5u64
+    assert approx_eq(prev.again.card.stability, 1.4221525486557165, tol)
+    assert approx_eq(prev.again.card.difficulty, 8.341762369296838, tol)
+
+    assert prev.hard.card.state is .Review
+    assert prev.hard.card.lapses == 1u64
+    assert approx_eq(prev.hard.card.stability, 25.048690373648192, tol)
+    assert approx_eq(prev.hard.card.difficulty, 6.665995369296838, tol)
+    assert prev.hard.interval_days == 25i64
+
+    assert prev.good.card.state is .Review
+    assert approx_eq(prev.good.card.stability, 35.02276417300996, tol)
+    assert approx_eq(prev.good.card.difficulty, 4.9902283692968386, tol)
+    assert prev.good.interval_days == 35i64
+
+    assert prev.easy.card.state is .Review
+    assert approx_eq(prev.easy.card.stability, 56.86513501963035, tol)
+    assert approx_eq(prev.easy.card.difficulty, 3.3144613692968385, tol)
+    assert prev.easy.interval_days == 57i64
+
+    // Same-day review (elapsed == 0) uses short-term formula
+    let same = preview_grades(rev_card, d0, params)
+    assert approx_eq(same.again.card.stability, 3.051248935571638, tol)
+    assert approx_eq(same.hard.card.stability, 10.0, tol)
+    assert approx_eq(same.good.card.stability, 10.0, tol)
+    assert approx_eq(same.easy.card.stability, 15.534307947166699, tol)
+    assert same.easy.interval_days == 16i64
+
+    // Overdue 400 days (S=3.7, D=8.9)
+    let overdue_card = FsrsCard {
+        state: .Review
+        stability: 3.7
+        difficulty: 8.9
+        reps: 2u64
+        lapses: 0u64
+        last_review: .Some(d0)
+        due: .Some(brulion_dates.add_days(d0, 4i64))
+    }
+    let ov = preview_grades(overdue_card, brulion_dates.add_days(d0, 400i64), params)
+    assert approx_eq(ov.again.card.stability, 1.518318203082401, tol)
+    assert approx_eq(ov.hard.card.stability, 16.037944312922175, tol)
+    assert approx_eq(ov.good.card.stability, 24.215371321786122, tol)
+    assert approx_eq(ov.easy.card.stability, 42.123238948573224, tol)
+
+    // SM-2 -> FSRS memory conversion reference rows (fsrs-rs parity)
+    let m1 = memory_from_sm2(2.5, 10.0, w)
+    assert approx_eq(m1.stability, 10.0, tol)
+    assert approx_eq(m1.difficulty, 6.914055235771554, tol)
+    assert approx_eq(recall_stability(m1.difficulty, m1.stability, 0.9, .Good, w), 25.0, tol)
+
+    let m2 = memory_from_sm2(3.0, 50.0, w)
+    assert approx_eq(m2.stability, 50.0, tol)
+    assert approx_eq(m2.difficulty, 3.876726317174894, tol)
+
+    // Deterministic FNV-1a + Mulberry32 vectors (ASCII + Polish UTF-8)
+    assert fnv1a32("") == 2166136261u32
+    assert fnv1a32("a") == 0xe40c292cu32
+    assert fnv1a32("foobar") == 0xbf9cf968u32
+    assert fnv1a32("string-card-1") == 2086300423u32
+    assert fnv1a32("ąćęłńóśźż1") == 1231773893u32
+    assert approx_eq(mulberry32(2086300423u32), 0.643895001616329, tol)
+    assert approx_eq(mulberry32(1231773893u32), 0.47084368346259, tol)
+
+    // Whole-note OSR scheduling vectors
+    let np = default_osr_note_params()
+    let o_hard = osr_schedule_note(.Hard, 10.0, 250.0, 0i64, d0, np)
+    assert approx_eq(o_hard.interval, 5.0, tol) && approx_eq(o_hard.ease, 230.0, tol)
+    let o_good = osr_schedule_note(.Good, 10.0, 250.0, 5i64, d0, np)
+    assert approx_eq(o_good.interval, 31.3, tol) && approx_eq(o_good.ease, 250.0, tol)
+    let o_easy = osr_schedule_note(.Easy, 10.0, 250.0, 0i64, d0, np)
+    assert approx_eq(o_easy.interval, 35.1, tol) && approx_eq(o_easy.ease, 270.0, tol)
+
+    // Multilingual grade parsing (PL / EN / DE / numeric)
+    assert parse_grade("znowu") is .Some(.Again)
+    assert parse_grade("trudne") is .Some(.Hard)
+    assert parse_grade("Dobrze") is .Some(.Good)
+    assert parse_grade("łatwe") is .Some(.Easy)
+    assert parse_grade("einfach") is .Some(.Easy)
+    assert parse_grade("3") is .Some(.Good)
+    assert parse_grade("unknown") is .None
+}
+
+// -----------------------------------------------------------------------------
+// 2. Markdown Flashcard Parser (PL / EN / DE), SR Comments, `#review`, Queue & Stats
+// -----------------------------------------------------------------------------
+
+test "Markdown parser handles PL/EN/DE decks, Q::A, Q:::A, ?, ??, clozes, code fences, and properties" {
+    let pl_note = """
+---
+tags: [fiszki/hiszpański]
+---
+# Hiszpański
+
+Każdy wiersz z `::` to fiszka, a <!-- ukryte::komentarz --> i $$f :: A \\to B$$ nie są fiszkami.
+Stolica:: Warszawa
+
+```rust
+let x = std::mem::size_of::<u8>();
+pytanie::odpowiedź
+To ==nie jest== luka {{c1::ani to}}
+```
+
+~~~md
+wewnątrz tyld::nie jest fiszką
+~~~
+
+## Zwierzęta
+el perro::pies <!--SR:!2026-12-10,4,250-->
+la tortuga:::żółw ^blok-12
+- Stolica:: Warszawa
+
+## Zwroty
+¿Cómo estás?
+?
+Jak się masz?
+
+Strona A
+??
+Strona B
+
+Najwyższe są ==Rysy== w ==Tatrach==.
+
+Stolicą Polski jest {{c1::Warszawa::miasto nad Wisłą}}, a rzeką {{C1::Wisła}} oraz {{c2::Odra}}.
+
+## Liczby
+#fiszki/hiszpański/liczby
+
+uno::jeden
+"""
+    let cards = parse_cards("Nauka/Hiszpański.md", pl_note)
+    // Expected:
+    // 0: el perro -> pies (basic, SM-2 scheduled)
+    // 1: la tortuga -> żółw (reversed 1/2)
+    // 2: żółw -> la tortuga (reversed 2/2)
+    // 3: Stolica -> Warszawa (basic from list item, whereas bare `Stolica:: Warszawa` is a property!)
+    // 4: ¿Cómo estás? -> Jak się masz? (multiline)
+    // 5: Strona A -> Strona B (multireversed 1/2)
+    // 6: Strona B -> Strona A (multireversed 2/2)
+    // 7: cloze Rysy (1/2)
+    // 8: cloze Tatrach (2/2)
+    // 9: Anki cloze c1 (Warszawa + Wisła)
+    // 10: Anki cloze c2 (Odra)
+    // 11: uno -> jeden (deck overridden to fiszki/hiszpański/liczby)
+    assert cards.len() == 12u64
+
+    assert cards[0u64].kind is .Basic
+    assert cards[0u64].question == "el perro"
+    assert cards[0u64].answer == "pies"
+    assert cards[0u64].deck == "fiszki/hiszpański"
+    assert cards[0u64].context == "Hiszpański › Zwierzęta"
+    assert cards[0u64].card.state is .Review
+    assert approx_eq(cards[0u64].card.stability, 4.0, 1e-9)
+
+    assert cards[1u64].kind is .Reversed && cards[1u64].sibling == 1u64 && cards[1u64].siblings == 2u64
+    assert cards[1u64].question == "la tortuga" && cards[1u64].answer == "żółw"
+    assert cards[2u64].kind is .Reversed && cards[2u64].sibling == 2u64
+    assert cards[2u64].question == "żółw" && cards[2u64].answer == "la tortuga"
+    assert cards[1u64].id != cards[2u64].id
+
+    assert cards[3u64].question == "Stolica" && cards[3u64].answer == "Warszawa"
+    assert cards[4u64].kind is .Multiline && cards[4u64].question == "¿Cómo estás?" && cards[4u64].answer == "Jak się masz?"
+    assert cards[5u64].kind is .Multireversed && cards[5u64].question == "Strona A" && cards[5u64].answer == "Strona B"
+    assert cards[6u64].kind is .Multireversed && cards[6u64].question == "Strona B" && cards[6u64].answer == "Strona A"
+
+    assert cards[7u64].kind is .Cloze
+    assert cards[7u64].question == "Najwyższe są **[…]** w Tatrach."
+    assert cards[7u64].answer == "Najwyższe są ==Rysy== w Tatrach."
+    assert cards[8u64].question == "Najwyższe są Rysy w **[…]**."
+    assert cards[8u64].answer == "Najwyższe są Rysy w ==Tatrach==."
+
+    assert cards[9u64].question == "Stolicą Polski jest **[miasto nad Wisłą]**, a rzeką **[…]** oraz Odra."
+    assert cards[9u64].answer == "Stolicą Polski jest ==Warszawa==, a rzeką ==Wisła== oraz Odra."
+    assert cards[10u64].question == "Stolicą Polski jest Warszawa, a rzeką Wisła oraz **[…]**."
+    assert cards[10u64].answer == "Stolicą Polski jest Warszawa, a rzeką Wisła oraz ==Odra==."
+
+    assert cards[11u64].question == "uno" && cards[11u64].answer == "jeden"
+    assert cards[11u64].deck == "fiszki/hiszpański/liczby"
+
+    // EN and DE deck notes
+    let en_cards = parse_cards("Geo.md", "#flashcards/geo\nCapital of Peru::Lima\na::b:::c\n")
+    assert en_cards.len() == 3u64
+    assert en_cards[0u64].deck == "flashcards/geo"
+    assert en_cards[1u64].kind is .Reversed && en_cards[1u64].question == "a::b" && en_cards[1u64].answer == "c"
+
+    let de_cards = parse_cards("Bio.md", "#lernkarten/biologie\nDie ==Mitochondrien== sind die Kraftwerke der Zelle.\n")
+    assert de_cards.len() == 1u64
+    assert de_cards[0u64].deck == "lernkarten/biologie"
+    assert de_cards[0u64].answer == "Die ==Mitochondrien== sind die Kraftwerke der Zelle."
+
+    // Mixed numbered + unnumbered clozes in a single paragraph ask only the numbered ones (SYNTAX §15)
+    let mixed_cloze = parse_cards("Mix.md", "#fiszki\n==1;;Kopernik;;astronom== z ==Torunia==, a ==2;;Curie==.\n")
+    assert mixed_cloze.len() == 2u64
+    assert mixed_cloze[0u64].question == "**[astronom]** z Torunia, a Curie."
+    assert mixed_cloze[1u64].question == "Kopernik z Torunia, a **[…]**."
+
+    // Non-deck note MUST yield zero cards even if it contains `::`
+    let plain = parse_cards("Notes.md", "# Normal Note\nkey:: value\nA::B\n==highlight==\n")
+    assert plain.len() == 0u64
+}
+
+test "SR comment serialization round-trip, note-level #review, due_cards queue, deck_stats, and JSON DTOs" {
+    let params = default_params()
+    let today = brulion_dates.make_date(2026i64, 11u8, 20u8)?
+
+    // FSRS segment serialize -> comment -> apply -> parse round-trip
+    let step1 = review_card(new_card(), .Easy, today, params)
+    let seg = format_fsrs_segment(step1.card, step1.interval_days)
+    assert seg.starts_with("fsrs,2026-11-28T00:00:00.000Z,8,8.2956,1,2,1,0,0,2026-11-20T00:00:00.000Z")
+    let comment = format_sr_comment([seg])
+    let line = apply_sr_comment("Stolica Peru::Lima ^blk-7", comment)
+    assert line == "Stolica Peru::Lima <!--SR:!fsrs,2026-11-28T00:00:00.000Z,8,8.2956,1,2,1,0,0,2026-11-20T00:00:00.000Z--> ^blk-7"
+    let parsed_cards = parse_sr_comment(line, params)
+    assert parsed_cards.len() == 1u64
+    assert parsed_cards[0u64].state is .Review
+    assert approx_eq(parsed_cards[0u64].stability, 8.2956, 1e-4)
+    assert approx_eq(parsed_cards[0u64].difficulty, 1.0, 1e-4)
+    assert parsed_cards[0u64].reps == 1u64
+    assert parsed_cards[0u64].due == .Some(brulion_dates.make_date(2026i64, 11u8, 28u8)?)
+
+    // Placeholder-only comment collapses to empty string
+    assert format_sr_comment([SR_NEW_SEGMENT, SR_NEW_SEGMENT]) == ""
+
+    // Note-level `#review` parsing, scheduling, and frontmatter update
+    let review_md = """
+---
+tags: [review]
+sr-due: '19-11-2026' # overdue by 1 day
+sr-interval: 10d
+sr-ease: 250
+---
+# Deep Work Notes
+"""
+    let nr = parse_note_review("Reading/DeepWork.md", review_md, ["review"])
+    assert nr.is_review_note
+    assert nr.state is .Some(_)
+    let scheduled_nr = schedule_note_review(nr, .Good, today, default_osr_note_params())
+    if scheduled_nr.state is .Some(st) {
+        assert approx_eq(st.interval, 26.3, 1e-9)
+        assert approx_eq(st.ease, 250.0, 1e-9)
+        let updated_md = update_note_review_frontmatter(review_md, st)
+        assert updated_md.contains("sr-due: '2026-12-16' # overdue by 1 day")
+        assert updated_md.contains("sr-interval: 26.3")
+        assert updated_md.contains("sr-ease: 250")
+    } else {
+        assert false
+    }
+
+    // Due priority queue & deck_stats
+    let deck_md = """
+#flashcards/test
+future::card <!--SR:!2026-11-25,10,250-->
+overdue2::card <!--SR:!2026-11-18,4,250-->
+overdue1::card <!--SR:!2026-11-20,3,250-->
+learning::card <!--SR:!fsrs,2026-11-20T00:00:00.000Z,0,2.3065,2.1181,1,1,0,0,2026-11-20T00:00:00.000Z-->
+fresh::card
+"""
+    let all = parse_cards("Test.md", deck_md)
+    assert all.len() == 5u64
+    let queue = due_cards(all, today)
+    // Learning due first, then Review most overdue first (Nov 18 then Nov 20), then New; future excluded!
+    assert queue.len() == 4u64
+    assert queue[0u64].question == "learning"
+    assert queue[1u64].question == "overdue2"
+    assert queue[2u64].question == "overdue1"
+    assert queue[3u64].question == "fresh"
+
+    let stats = deck_stats(all, today)
+    assert stats.total == 5u64
+    assert stats.new_count == 1u64
+    assert stats.learning_count == 1u64
+    assert stats.review_count == 3u64
+    assert stats.due_count == 3u64
+    assert stats.avg_stability > 0.0
+    assert stats.avg_difficulty >= 1.0 && stats.avg_difficulty <= 10.0
+    assert stats.avg_retrievability > 0.0 && stats.avg_retrievability <= 1.0
+
+    // Public DTOs derive std.Json cleanly for brulion_cli
+    let encoded_stats = std.json.encode(stats)
+    assert encoded_stats.contains("\"total\":5")
+    let encoded_outcome = std.json.encode(step1)
+    assert encoded_outcome.contains("\"interval_days\":8")
+    let encoded_params = std.json.encode(params)
+    assert encoded_params.contains("\"desired_retention\":0.9")
+}
+
+// =============================================================================
+// Formal Proof Theorem 9: FSRS-6 Mathematical Invariants,
+//   Card Lifecycle State Machine (`Spec.explore` + `Spec.conform` on real FsrsCard SUT),
+//   and 2 Fail-First Mutation Gates (`inverted_grade_order`, `unclamped_difficulty`).
+// =============================================================================
+
+priv fn check_fsrs_math_trial(
+    mut t: std.Tape
+    bug_inverted_grades: bool
+    bug_unclamped_diff: bool
+) -> bool {
+    let s_milli = t.uint_span(1u64, 500000u64)
+    let s = s_milli.to_f64() / 1000.0
+    let d_milli = t.uint_span(1000u64, 10000u64)
+    let d = d_milli.to_f64() / 1000.0
+    let elapsed1 = t.uint_span(1u64, 3650u64)
+    let delta_t = t.uint_span(1u64, 1000u64)
+    let elapsed2 = elapsed1 + delta_t
+    let ret_bp = t.uint_span(7000u64, 9700u64)
+    let retention = ret_bp.to_f64() / 10000.0
+    let max_ivl = t.int_span(1i64, 36500i64)
+
+    let w = FSRS6_DEFAULT_WEIGHTS
+    let w20 = w[20u64]
+
+    // 1. Forgetting curve laws: R(0, S) == 1.0, 0 < R(t, S) <= 1, non-increasing in t
+    let r0 = retrievability(0.0, s, w20)
+    let r1 = retrievability(elapsed1.to_f64(), s, w20)
+    let r2 = retrievability(elapsed2.to_f64(), s, w20)
+    if r0 != 1.0 {
+        return false
+    }
+    if !r1.is_finite() || r1 <= 0.0 || r1 > 1.0 {
+        return false
+    }
+    if !r2.is_finite() || r2 <= 0.0 || r2 > 1.0 || r2 > r1 {
+        return false
+    }
+
+    let base_date = brulion_dates.Date { year: 2026i64, month: 1u8, day: 1u8 }
+    let review_date = brulion_dates.add_days(base_date, elapsed1.to_i64())
+    let params = FsrsParams {
+        weights: default_weights_vec()
+        desired_retention: retention
+        max_interval_days: max_ivl
+    }
+
+    // 2. Evaluate all 4 grades on both a New card and a Review card (elapsed >= 1)
+    let new_c = new_card()
+    let rev_c = FsrsCard {
+        state: .Review
+        stability: s
+        difficulty: d
+        reps: 2u64
+        lapses: 0u64
+        last_review: .Some(base_date)
+        due: .Some(review_date)
+    }
+
+    let new_prev = eval_preview_with_mutants(new_c, review_date, params, bug_inverted_grades, bug_unclamped_diff)
+    let rev_prev = eval_preview_with_mutants(rev_c, review_date, params, bug_inverted_grades, bug_unclamped_diff)
+    let same_prev = eval_preview_with_mutants(rev_c, base_date, params, bug_inverted_grades, bug_unclamped_diff)
+
+    let outcomes = [
+        new_prev.again.clone()
+        new_prev.hard.clone()
+        new_prev.good.clone()
+        new_prev.easy.clone()
+        rev_prev.again.clone()
+        rev_prev.hard.clone()
+        rev_prev.good.clone()
+        rev_prev.easy.clone()
+        same_prev.again.clone()
+        same_prev.hard.clone()
+        same_prev.good.clone()
+        same_prev.easy.clone()
+    ]
+
+    // Every grade outcome satisfies difficulty bounds, finite positive stability, and interval bounds
+    for o in outcomes {
+        if !o.card.difficulty.is_finite() || o.card.difficulty < 1.0 || o.card.difficulty > 10.0 {
+            return false
+        }
+        if !o.card.stability.is_finite() || o.card.stability <= 0.0 {
+            return false
+        }
+        if o.interval_days < 1i64 || o.interval_days > max_ivl {
+            return false
+        }
+    }
+
+    // Grade Monotonicity on New card: Again <= Hard <= Good <= Easy (stability & interval)
+    let new_s_mono = new_prev.again.card.stability <= new_prev.hard.card.stability
+        && new_prev.hard.card.stability <= new_prev.good.card.stability
+        && new_prev.good.card.stability <= new_prev.easy.card.stability
+    let new_i_mono = new_prev.again.interval_days <= new_prev.hard.interval_days
+        && new_prev.hard.interval_days <= new_prev.good.interval_days
+        && new_prev.good.interval_days <= new_prev.easy.interval_days
+    let new_d_mono = new_prev.easy.card.difficulty <= new_prev.good.card.difficulty
+        && new_prev.good.card.difficulty <= new_prev.hard.card.difficulty
+        && new_prev.hard.card.difficulty <= new_prev.again.card.difficulty
+
+    // Grade Monotonicity on Review card (elapsed >= 1): Again <= Hard <= Good <= Easy
+    let rev_s_mono = rev_prev.again.card.stability <= rev_prev.hard.card.stability
+        && rev_prev.hard.card.stability <= rev_prev.good.card.stability
+        && rev_prev.good.card.stability <= rev_prev.easy.card.stability
+    let rev_i_mono = rev_prev.again.interval_days <= rev_prev.hard.interval_days
+        && rev_prev.hard.interval_days <= rev_prev.good.interval_days
+        && rev_prev.good.interval_days <= rev_prev.easy.interval_days
+    let rev_d_mono = rev_prev.easy.card.difficulty <= rev_prev.good.card.difficulty
+        && rev_prev.good.card.difficulty <= rev_prev.hard.card.difficulty
+        && rev_prev.hard.card.difficulty <= rev_prev.again.card.difficulty
+
+    new_s_mono && new_i_mono && new_d_mono && rev_s_mono && rev_i_mono && rev_d_mono
+}
+
+priv fn eval_preview_with_mutants(
+    card: FsrsCard
+    today: brulion_dates.Date
+    params: FsrsParams
+    bug_inverted_grades: bool
+    bug_unclamped_diff: bool
+) -> GradePreview {
+    if !bug_inverted_grades && !bug_unclamped_diff {
+        return preview_grades(card, today, params)
+    }
+    let w = weights_to_array(params.weights)
+    let p = preview_grades(card, today, params)
+    let p1 = if bug_inverted_grades {
+        // Planted mutation: invert Hard and Easy outcomes
+        GradePreview {
+            again: p.again.clone()
+            hard: p.easy.clone()
+            good: p.good.clone()
+            easy: p.hard.clone()
+        }
+    } else {
+        p
+    }
+    if bug_unclamped_diff {
+        // Planted mutation: bypass [1.0, 10.0] difficulty clamp on Easy
+        let raw_d = if card.state is .New {
+            initial_difficulty_raw(.Easy, w)
+        } else {
+            let delta = -(w[6u64] * 1.0)
+            let damped = card.difficulty + (10.0 - card.difficulty) * delta / 9.0
+            w[7u64] * initial_difficulty_raw(.Easy, w) + (1.0 - w[7u64]) * damped
+        }
+        let bad_easy_card = FsrsCard {
+            state: p1.easy.card.state
+            stability: p1.easy.card.stability
+            difficulty: raw_d
+            reps: p1.easy.card.reps
+            lapses: p1.easy.card.lapses
+            last_review: p1.easy.card.last_review
+            due: p1.easy.card.due
+        }
+        let bad_easy = ReviewOutcome {
+            card: bad_easy_card
+            grade: p1.easy.grade
+            interval_days: p1.easy.interval_days
+            retrievability: p1.easy.retrievability
+        }
+        GradePreview {
+            again: p1.again.clone()
+            hard: p1.hard.clone()
+            good: p1.good.clone()
+            easy: bad_easy
+        }
+    } else {
+        p1
+    }
+}
+
+test "edge cases: CRLF+BOM, orphan ?, unclosed clozes, fuzz bounds, deck filtering, weights validation" {
+    // CRLF + BOM + custom multiline end marker `---`
+    let cfg = CardParseConfig {
+        multiline_end_marker: "---"
+        ..default_parse_config()
+    }
+    let crlf_note = "\u{FEFF}#fiszki/gramatyka\r\nPytanie\r\n?\r\nLinia 1\r\n\r\nLinia 2\r\n---\r\n?\r\nBez pytania\r\n---\r\nNiedomknięte ==brak oraz {{c1::   }}\r\n"
+    let cards = parse_cards_in_note("Gramatyka.md", crlf_note, cfg)
+    assert cards.len() == 1u64
+    assert cards[0u64].kind is .Multiline
+    assert cards[0u64].question == "Pytanie"
+    assert cards[0u64].answer == "Linia 1\n\nLinia 2"
+
+    // Deck hierarchy filtering (`fiszki` includes `fiszki/gramatyka`)
+    let today = brulion_dates.make_date(2026i64, 11u8, 20u8)?
+    assert due_cards_in_deck(cards, "fiszki", today).len() == 1u64
+    assert due_cards_in_deck(cards, "fiszki/gramatyka", today).len() == 1u64
+    assert due_cards_in_deck(cards, "fiszki/inne", today).len() == 0u64
+    assert deck_stats_for_deck(cards, "fiszki", today).new_count == 1u64
+
+    // Fuzz range parity with py-fsrs bounds (`plugins/fiszki/src/fsrs.rs`)
+    assert fuzz_range(3.0, 36500i64) == (2i64, 4i64)
+    assert fuzz_range(100.0, 36500i64) == (93i64, 107i64)
+    assert fuzz_range(36500.0, 36500i64) == (34673i64, 36500i64)
+    assert fuzzed_interval(2i64, 36500i64, 0.5) == 2i64
+    assert fuzzed_interval(100i64, 36500i64, 0.0) == 93i64
+
+    // weights_to_array rejects malformed lengths / non-positive w[0..4] / bad w[20]
+    let short_w = weights_to_array([1.0f64, 2.0])
+    assert approx_eq(short_w[0u64], FSRS6_DEFAULT_WEIGHTS[0u64], 1e-12)
+    let bad_w = default_weights_vec()
+    bad_w[20u64] = 0.0
+    assert approx_eq(weights_to_array(bad_w)[20u64], FSRS6_DEFAULT_WEIGHTS[20u64], 1e-12)
+
+    // Note-level `#review` creates frontmatter cleanly when absent
+    let bare_note = "# Review Me #review\nBody text.\n"
+    let nr = parse_note_review("Bare.md", bare_note, ["review"])
+    assert nr.is_review_note && nr.state is .None
+    let sched = schedule_note_review(nr, .Easy, today, default_osr_note_params())
+    if sched.state is .Some(st) {
+        let with_fm = update_note_review_frontmatter(bare_note, st)
+        assert with_fm.starts_with("---\nsr-due: ")
+        let reparsed = parse_note_review("Bare.md", with_fm, ["review"])
+        assert reparsed.state is .Some(_)
+    } else {
+        assert false
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn zero_alloc_fsrs6_kernel(s: f64, d: f64, elapsed: f64) -> i64 {
+    let w = FSRS6_DEFAULT_WEIGHTS
+    let r = retrievability(elapsed, s, w[20u64])
+    let next_s = recall_stability(d, s, r, .Good, w)
+    next_interval(next_s, FSRS6_DEFAULT_RETENTION, w[20u64], FSRS6_DEFAULT_MAX_INTERVAL)
+}
+
+test "PROVED: @budget(max_heap_allocs: 0) on core FSRS-6 scheduling math kernel" {
+    assert zero_alloc_fsrs6_kernel(10.0, 5.0, 12.0) == 35i64
+}
+
+test "PROVED: Theorem 9A - FSRS-6 mathematical invariants over 500 trials + 2 fail-first mutation gates" {
+    let proof = verify.check(
+        .{ name: "theorem9_fsrs6_math", seed: 20261226u64, trials: 500u64, shrink_replays: 128u64 }
+        { mut t => check_fsrs_math_trial(mut t, false, false) }
+    )
+    proof.assert_ok()
+    if proof is .Sampled { accepted, rejected, masked } {
+        assert accepted == 500u64 && rejected == 0u64
+        let _ = dbg("PROOF[Theorem 9A - FSRS-6 Math Property]: accepted=$accepted rejected=$rejected masked=$masked")
+    }
+
+    // Fail-first mutation gate 1: inverted_grade_order MUST be caught
+    let mut_inverted = verify.check(
+        .{ name: "theorem9_mut_inverted_grade", seed: 20261226u64, trials: 100u64, shrink_replays: 64u64 }
+        { mut t => check_fsrs_math_trial(mut t, true, false) }
+    )
+
+    // Fail-first mutation gate 2: unclamped_difficulty MUST be caught
+    let mut_unclamped = verify.check(
+        .{ name: "theorem9_mut_unclamped_diff", seed: 20261226u64, trials: 100u64, shrink_replays: 64u64 }
+        { mut t => check_fsrs_math_trial(mut t, false, true) }
+    )
+
+    verify.assert_all_break([
+        verify.breaks("inverted_grade_order", mut_inverted, .{})
+        verify.breaks("unclamped_difficulty", mut_unclamped, .{})
+    ])
+}
+
+// -----------------------------------------------------------------------------
+// Theorem 9B: Card Lifecycle State Machine (`Spec.explore` + `Spec.conform` on real FsrsCard SUT)
+// -----------------------------------------------------------------------------
+
+@derive(Copy, Eq, Hash, Show)
+struct CardLifeState {
+    phase: CardState
+    reps: u8
+    lapses: u8
+    day_slot: u8
+    ever_reviewed: bool
+    due_ge_today: bool
+    bounds_ok: bool
+    lapses_monotonic: bool
+}
+
+@derive(Copy, Eq, Hash, Show)
+enum CardLifeAct {
+    ReviewAgain
+    ReviewHard
+    ReviewGood
+    ReviewEasy
+    AdvanceDay
+}
+
+@derive(Copy)
+struct CardLifeModel {}
+
+impl verify.Named<CardLifeAct> for CardLifeModel {
+    fn action_name(_m: CardLifeModel, a: CardLifeAct) -> str {
+        match a {
+            .ReviewAgain => "review_again"
+            .ReviewHard => "review_hard"
+            .ReviewGood => "review_good"
+            .ReviewEasy => "review_easy"
+            .AdvanceDay => "advance_day"
+        }
+    }
+}
+
+priv fn act_to_grade(a: CardLifeAct) -> Option<Grade> {
+    match a {
+        .ReviewAgain => .Some(.Again)
+        .ReviewHard => .Some(.Hard)
+        .ReviewGood => .Some(.Good)
+        .ReviewEasy => .Some(.Easy)
+        .AdvanceDay => .None
+    }
+}
+
+impl verify.Model<CardLifeState, CardLifeAct> for CardLifeModel {
+    fn init(_m: CardLifeModel, mut out: Vec<CardLifeState>) {
+        out.push(CardLifeState {
+            phase: .New
+            reps: 0u8
+            lapses: 0u8
+            day_slot: 0u8
+            ever_reviewed: false
+            due_ge_today: true
+            bounds_ok: true
+            lapses_monotonic: true
+        })
+    }
+
+    fn actions(_m: CardLifeModel, s: CardLifeState, mut out: Vec<CardLifeAct>) {
+        if s.reps < 4u8 {
+            out.push(.ReviewAgain)
+            out.push(.ReviewHard)
+            out.push(.ReviewGood)
+            out.push(.ReviewEasy)
+        }
+        if s.ever_reviewed && s.day_slot < 2u8 {
+            out.push(.AdvanceDay)
+        }
+    }
+
+    fn step(_m: CardLifeModel, s: CardLifeState, a: CardLifeAct) -> Option<CardLifeState> {
+        match a {
+            .AdvanceDay => {
+                if !s.ever_reviewed || s.day_slot >= 2u8 {
+                    return .None
+                }
+                .Some(CardLifeState { day_slot: s.day_slot + 1u8, ..s })
+            }
+            _ => {
+                if s.reps >= 4u8 {
+                    return .None
+                }
+                let .Some(g) = act_to_grade(a) else {
+                    return .None
+                }
+                let next_phase = match s.phase {
+                    .New => match g {
+                        .Easy => CardState.Review
+                        _ => CardState.Learning
+                    }
+                    .Learning => match g {
+                        .Good | .Easy => CardState.Review
+                        _ => CardState.Learning
+                    }
+                    .Review => match g {
+                        .Again => CardState.Relearning
+                        _ => CardState.Review
+                    }
+                    .Relearning => match g {
+                        .Good | .Easy => CardState.Review
+                        _ => CardState.Relearning
+                    }
+                }
+                let next_lapses = if s.phase is .Review && g is .Again {
+                    s.lapses + 1u8
+                } else {
+                    s.lapses
+                }
+                .Some(CardLifeState {
+                    phase: next_phase
+                    reps: s.reps + 1u8
+                    lapses: next_lapses
+                    day_slot: s.day_slot
+                    ever_reviewed: true
+                    due_ge_today: s.due_ge_today
+                    bounds_ok: s.bounds_ok
+                    lapses_monotonic: s.lapses_monotonic && next_lapses >= s.lapses
+                })
+            }
+        }
+    }
+
+    fn check(_m: CardLifeModel, s: CardLifeState, mut broken: Vec<verify.FailureId>) {
+        // 1. Never returns to New once reviewed
+        if s.ever_reviewed && s.phase is .New {
+            broken.push(verify.FailureId.invariant("state", .Custom("returned_to_new")))
+        }
+        // 2. Every review schedules due >= today
+        if !s.due_ge_today {
+            broken.push(verify.FailureId.invariant("state", .Custom("due_in_past")))
+        }
+        // 3. Stability, difficulty, and interval bounds hold at every step
+        if !s.bounds_ok {
+            broken.push(verify.FailureId.invariant("state", .Custom("bounds_violation")))
+        }
+        // 4. Lapses monotonically non-decreasing and bounded by reps
+        if !s.lapses_monotonic || s.lapses > s.reps {
+            broken.push(verify.FailureId.invariant("state", .Custom("lapses_violation")))
+        }
+    }
+}
+
+struct RealFsrsSut {
+    card: FsrsCard
+    base_date: brulion_dates.Date
+    day_slot: u8
+    due_ge_today: bool
+    bounds_ok: bool
+    lapses_monotonic: bool
+    params: FsrsParams
+}
+
+impl verify.Sut<CardLifeState, CardLifeAct> for RealFsrsSut {
+    fn reset(mut sut: RealFsrsSut) {
+        sut.card = new_card()
+        sut.day_slot = 0u8
+        sut.due_ge_today = true
+        sut.bounds_ok = true
+        sut.lapses_monotonic = true
+    }
+
+    fn observe(sut: RealFsrsSut) -> CardLifeState {
+        CardLifeState {
+            phase: sut.card.state
+            reps: sut.card.reps.to_u8()
+            lapses: sut.card.lapses.to_u8()
+            day_slot: sut.day_slot
+            ever_reviewed: sut.card.reps > 0u64
+            due_ge_today: sut.due_ge_today
+            bounds_ok: sut.bounds_ok
+            lapses_monotonic: sut.lapses_monotonic
+        }
+    }
+
+    fn apply(mut sut: RealFsrsSut, a: CardLifeAct) fails { verify.Refused } {
+        match a {
+            .AdvanceDay => {
+                if sut.card.reps == 0u64 || sut.day_slot >= 2u8 {
+                    fail verify.Refused {}
+                }
+                sut.day_slot = sut.day_slot + 1u8
+            }
+            _ => {
+                if sut.card.reps >= 4u64 {
+                    fail verify.Refused {}
+                }
+                let .Some(g) = act_to_grade(a) else {
+                    fail verify.Refused {}
+                }
+                let today = brulion_dates.add_days(sut.base_date, sut.day_slot.to_i64() * 3i64)
+                let prev_lapses = sut.card.lapses
+                let outcome = review_card(sut.card, g, today, sut.params)
+                let due_ok = match outcome.card.due {
+                    .Some(d) => brulion_dates.date_to_epoch_days(d)
+                        >= brulion_dates.date_to_epoch_days(today)
+                    .None => false
+                }
+                let b_ok = outcome.card.difficulty.is_finite()
+                    && outcome.card.difficulty >= 1.0
+                    && outcome.card.difficulty <= 10.0
+                    && outcome.card.stability.is_finite()
+                    && outcome.card.stability > 0.0
+                    && outcome.interval_days >= 1i64
+                    && outcome.interval_days <= sut.params.max_interval_days
+                let lapses_ok = outcome.card.lapses >= prev_lapses
+                sut.card = outcome.card
+                sut.due_ge_today = sut.due_ge_today && due_ok
+                sut.bounds_ok = sut.bounds_ok && b_ok
+                sut.lapses_monotonic = sut.lapses_monotonic && lapses_ok
+            }
+        }
+    }
+}
+
+test "PROVED: Theorem 9B - Card Lifecycle Safety (Spec.explore + Spec.conform on real FsrsCard SUT)" {
+    let sp = verify.spec<CardLifeModel, CardLifeState, CardLifeAct>(CardLifeModel {})
+    let explored = sp.try_explore(.{ name: "theorem9_card_lifecycle", deadlock: false })
+    explored.verdict.assert_proved()
+    if explored.verdict is .Proved { stats: .Graph { states, edges, depth, .. } } {
+        assert states > 0u64 && edges > 0u64
+        let _ = dbg("PROOF[Theorem 9B - Card Lifecycle explore]: states=$states edges=$edges depth=$depth")
+    }
+
+    let sut = RealFsrsSut {
+        card: new_card()
+        base_date: brulion_dates.Date { year: 2026i64, month: 11u8, day: 20u8 }
+        day_slot: 0u8
+        due_ge_today: true
+        bounds_ok: true
+        lapses_monotonic: true
+        params: default_params()
+    }
+    let conf = sp.try_conform(explored.space, mut sut, .{ name: "theorem9_card_lifecycle_conform" })
+    conf.assert_proved()
+    if conf is .Proved { stats: .Graph { states, edges, depth, .. } } {
+        assert states > 0u64 && edges > 0u64
+        let _ = dbg("PROOF[Theorem 9B - Card Lifecycle conform]: states=$states edges=$edges depth=$depth")
+    }
+}

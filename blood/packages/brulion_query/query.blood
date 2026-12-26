@@ -1,0 +1,1151 @@
+namespace brulion_query
+
+// =============================================================================
+// Public Entry Points
+// =============================================================================
+
+/// Evaluates a parsed `QuerySpec` deterministically over an in-memory `VaultIndex` (`caps: []`).
+pub fn eval_query(idx: brulion_index.VaultIndex, spec: QuerySpec) -> QueryResult {
+    let candidates = collect_candidates(idx, spec.target)
+    let matched: Vec<EvalCand> = []
+    for cand in move candidates {
+        if eval_filter(idx, cand, spec.filter, spec.filter.root, 0u64) {
+            matched.push(move cand)
+        }
+    }
+
+    matched.sort_by { (a: EvalCand, b: EvalCand) -> Ordering =>
+        compare_candidates(a, b, spec.sort_by, spec.target)
+    }
+
+    let total = matched.len()
+    let take_count = match spec.limit {
+        .Some(lim) => if lim < total { lim } else { total }
+        .None => total
+    }
+
+    let rows: Vec<QueryRow> = []
+    for i in 0..take_count {
+        rows.push(matched[i].row.clone())
+    }
+
+    let groups = build_groups(rows, spec.group_by)
+
+    QueryResult {
+        target: spec.target
+        total
+        rows
+        groups
+    }
+}
+
+/// Parses and immediately evaluates a Brulion §10 query string against `idx` relative to `today`.
+pub fn run_query(
+    idx: brulion_index.VaultIndex
+    src: str
+    today: brulion_dates.Date
+) -> QueryResult fails { QueryError } {
+    let spec = parse_query(src, today)?
+    eval_query(idx, spec)
+}
+
+// =============================================================================
+// Candidate Extraction (Deterministic Ordering)
+// =============================================================================
+
+struct EvalCand {
+    page_key: str
+    row: QueryRow
+    done_date: Option<brulion_dates.Date>
+    journal_date: Option<brulion_dates.Date>
+    page_search_text: str
+}
+
+priv fn collect_candidates(idx: brulion_index.VaultIndex, target: QueryTarget) -> Vec<EvalCand> {
+    let keys: Vec<str> = []
+    for k in idx.pages.keys_view() {
+        keys.push(k.clone())
+    }
+    keys.sort()
+
+    let out: Vec<EvalCand> = []
+    for k in keys {
+        if idx.pages.get_view(k) is .Some(page) {
+            let folder = brulion_vault.parent_folder(page.path)
+            let jdate: Option<brulion_dates.Date> = match (try brulion_dates.parse_iso_date(page.title)) {
+                .Ok(d) => .Some(d)
+                .Err(_) => .None
+            }
+            match target {
+                .Pages => {
+                    let tags = collect_all_page_tags(page)
+                    let has_rem = !page.parsed.reminders.is_empty()
+                    let row = QueryRow {
+                        target: .Pages
+                        path: page.path.clone()
+                        folder
+                        title: page.title.clone()
+                        line_idx: 0u64
+                        text: page.title.clone()
+                        status: .None
+                        priority: .None
+                        due: .None
+                        scheduled: .None
+                        tags
+                        has_reminder: has_rem
+                    }
+                    let combined_text = "${page.title}\n${page.content}"
+                    out.push(EvalCand {
+                        page_key: k.clone()
+                        row
+                        done_date: .None
+                        journal_date: jdate
+                        page_search_text: brulion_vault.fold_search(combined_text)
+                    })
+                }
+                .Tasks => {
+                    if page.parsed.tasks_ignored {
+                        continue
+                    }
+                    let page_level_tags = collect_page_level_tags(page)
+                    for task in page.parsed.tasks {
+                        let tags = effective_tags_for_line(page, page_level_tags, task.line_idx, task.tags)
+                        let has_rem = line_has_reminder(page, task.line_idx)
+                        let row = QueryRow {
+                            target: .Tasks
+                            path: page.path.clone()
+                            folder: folder.clone()
+                            title: page.title.clone()
+                            line_idx: task.line_idx
+                            text: task.text.clone()
+                            status: .Some(task.status)
+                            priority: .Some(task.priority)
+                            due: task.due
+                            scheduled: task.scheduled
+                            tags
+                            has_reminder: has_rem
+                        }
+                        out.push(EvalCand {
+                            page_key: k.clone()
+                            row
+                            done_date: task.done_date
+                            journal_date: jdate
+                            page_search_text: brulion_vault.fold_search(task.text)
+                        })
+                    }
+                }
+                .Blocks => {
+                    let page_level_tags = collect_page_level_tags(page)
+                    for blk in page.parsed.blocks {
+                        if blk.kind is .Blank | .CodeFence {
+                            continue
+                        }
+                        let own_tags = extract_inline_tags(blk.raw)
+                        let tags = effective_tags_for_line(page, page_level_tags, blk.line_idx, own_tags)
+                        let has_rem = line_has_reminder(page, blk.line_idx)
+                        let task_opt = find_task_at_line(page, blk.line_idx)
+                        let st: Option<brulion_markdown.TaskStatus> = .None
+                        let prio: Option<brulion_markdown.Priority> = .None
+                        let due: Option<brulion_dates.DateTime> = .None
+                        let sched: Option<brulion_dates.DateTime> = .None
+                        let done_d: Option<brulion_dates.Date> = .None
+                        if task_opt is .Some(t) {
+                            st = .Some(t.status)
+                            prio = .Some(t.priority)
+                            due = t.due
+                            sched = t.scheduled
+                            done_d = t.done_date
+                        }
+                        let row = QueryRow {
+                            target: .Blocks
+                            path: page.path.clone()
+                            folder: folder.clone()
+                            title: page.title.clone()
+                            line_idx: blk.line_idx
+                            text: blk.raw.clone()
+                            status: st
+                            priority: prio
+                            due
+                            scheduled: sched
+                            tags
+                            has_reminder: has_rem
+                        }
+                        out.push(EvalCand {
+                            page_key: k.clone()
+                            row
+                            done_date: done_d
+                            journal_date: jdate
+                            page_search_text: brulion_vault.fold_search(blk.raw)
+                        })
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+priv fn find_task_at_line(page: brulion_index.IndexedPage, line_idx: u64) -> Option<brulion_markdown.TaskItem> {
+    for t in page.parsed.tasks {
+        if t.line_idx == line_idx {
+            return .Some(t.clone())
+        }
+    }
+    .None
+}
+
+priv fn line_has_reminder(page: brulion_index.IndexedPage, line_idx: u64) -> bool {
+    for r in page.parsed.reminders {
+        if r.line_idx == line_idx {
+            break true
+        }
+    } else {
+        false
+    }
+}
+
+// =============================================================================
+// Tag Extraction & Hierarchy Inheritance
+// =============================================================================
+
+priv fn collect_page_level_tags(page: brulion_index.IndexedPage) -> Vec<str> {
+    let raw_tags: Vec<str> = []
+    for prop in page.parsed.frontmatter {
+        let pk = fold_prop_key(prop.key)
+        if pk == "tags" || pk == "tag" {
+            extract_tag_list_from_prop(prop.value, mut raw_tags)
+        }
+    }
+    for blk in page.parsed.blocks {
+        if blk.indent == 0u64 && !(blk.kind is .Blank | .CodeFence | .Task(_)) {
+            if parse_prop_line_kv(blk.raw.trim()) is .Some(pair) {
+                let pk = fold_prop_key(pair.0)
+                if pk == "tags" || pk == "tag" {
+                    extract_tag_list_from_prop(pair.1, mut raw_tags)
+                }
+            }
+        }
+    }
+    dedup_sort_tags(raw_tags)
+}
+
+priv fn collect_all_page_tags(page: brulion_index.IndexedPage) -> Vec<str> {
+    let raw_tags = collect_page_level_tags(page)
+    for t in page.parsed.tags {
+        raw_tags.push(t.clone())
+    }
+    dedup_sort_tags(raw_tags)
+}
+
+priv fn effective_tags_for_line(
+    page: brulion_index.IndexedPage
+    page_tags: Vec<str>
+    line_idx: u64
+    own_tags: Vec<str>
+) -> Vec<str> {
+    let acc: Vec<str> = []
+    for t in page_tags {
+        acc.push(t.clone())
+    }
+    for t in own_tags {
+        acc.push(t.clone())
+    }
+    let blocks = page.parsed.blocks
+    let pos = find_block_pos(blocks, line_idx)
+    if pos is .Some(start_pos) {
+        let cur_indent = blocks[start_pos].indent
+        let j = start_pos
+        while j > 0u64 && cur_indent > 0u64 {
+            j = j - 1u64
+            let b = blocks[j]
+            if b.kind is .Blank | .CodeFence {
+                continue
+            }
+            if b.indent < cur_indent {
+                let anc_tags = extract_inline_tags(b.raw)
+                for t in move anc_tags {
+                    acc.push(move t)
+                }
+                cur_indent = b.indent
+            }
+        }
+    }
+    dedup_sort_tags(acc)
+}
+
+priv fn find_block_pos(blocks: Vec<brulion_markdown.Block>, line_idx: u64) -> Option<u64> {
+    if line_idx < blocks.len() && blocks[line_idx].line_idx == line_idx {
+        return .Some(line_idx)
+    }
+    for i in 0..blocks.len() {
+        if blocks[i].line_idx == line_idx {
+            break .Some(i)
+        }
+    } else {
+        .None
+    }
+}
+
+priv fn extract_tag_list_from_prop(val: str, mut out: Vec<str>) {
+    let items = expand_prop_list(val)
+    for item in items {
+        for word in item.split(" ") {
+            let clean = unbracket(word.trim())
+            if clean.starts_with("#") {
+                clean = slice_tail(clean, 1u64)
+            }
+            if !clean.is_empty() {
+                out.push(move clean)
+            }
+        }
+    }
+}
+
+priv fn extract_inline_tags(line: str) -> Vec<str> {
+    let b: [u8] = line
+    let n = b.len()
+    let i = 0u64
+    let in_code = false
+    let out: Vec<str> = []
+    while i < n {
+        if b[i] == 96u8 {
+            in_code = !in_code
+            i = i + 1u64
+            continue
+        }
+        if !in_code && b[i] == 35u8
+            && (i == 0u64 || b[i - 1u64] == 32u8 || b[i - 1u64] == 40u8 || b[i - 1u64] == 44u8)
+        {
+            let j = i + 1u64
+            while j < n && is_inline_tag_byte(b[j]) {
+                j = j + 1u64
+            }
+            if j > i + 1u64 {
+                let tag = bytes_slice(b, i + 1u64, j)
+                if !tag.starts_with("#") {
+                    out.push(move tag)
+                }
+                i = j
+                continue
+            }
+        }
+        i = i + 1u64
+    }
+    out
+}
+
+priv fn is_inline_tag_byte(c: u8) -> bool {
+    (c >= 65u8 && c <= 90u8)
+        || (c >= 97u8 && c <= 122u8)
+        || (c >= 48u8 && c <= 57u8)
+        || c == 95u8
+        || c == 45u8
+        || c == 47u8
+        || c >= 128u8
+}
+
+priv fn dedup_sort_tags(raw: Vec<str>) -> Vec<str> {
+    let seen = Set.new<str>()
+    let out: Vec<str> = []
+    for t in raw {
+        let clean = t.trim()
+        if clean.starts_with("#") {
+            clean = slice_tail(clean, 1u64)
+        }
+        let folded = brulion_vault.fold_search(clean)
+        if !folded.is_empty() && seen.insert(move folded) {
+            out.push(brulion_vault.fold_case(clean))
+        }
+    }
+    out.sort()
+    out
+}
+
+// =============================================================================
+// Boolean AST & Predicate Evaluation
+// =============================================================================
+
+priv fn eval_filter(
+    idx: brulion_index.VaultIndex
+    cand: EvalCand
+    expr: FilterExpr
+    node_idx: u64
+    depth: u64
+) -> bool {
+    if depth >= 128u64 || node_idx >= expr.nodes.len() {
+        return false
+    }
+    match expr.nodes[node_idx] {
+        .True => true
+        .Pred(pred) => eval_predicate(idx, cand, pred)
+        .Not(child) => !eval_filter(idx, cand, expr, child, depth + 1u64)
+        .And(lhs, rhs) => eval_filter(idx, cand, expr, lhs, depth + 1u64)
+            && eval_filter(idx, cand, expr, rhs, depth + 1u64)
+        .Or(lhs, rhs) => eval_filter(idx, cand, expr, lhs, depth + 1u64)
+            || eval_filter(idx, cand, expr, rhs, depth + 1u64)
+    }
+}
+
+priv fn eval_predicate(
+    idx: brulion_index.VaultIndex
+    cand: EvalCand
+    pred: Predicate
+) -> bool {
+    match pred {
+        .StatusIn(allowed) => {
+            match cand.row.status {
+                .Some(st) => allowed.contains(st)
+                .None => false
+            }
+        }
+        .TagIncludes(wanted) => {
+            let want_fold = brulion_vault.fold_search(wanted)
+            let prefix = "${want_fold}/"
+            for t in cand.row.tags {
+                let tf = brulion_vault.fold_search(t)
+                if tf == want_fold || tf.starts_with(prefix) {
+                    break true
+                }
+            } else {
+                false
+            }
+        }
+        .PathIncludes(needle) => {
+            let nf = brulion_vault.fold_search(needle.trim())
+            if nf.is_empty() {
+                false
+            } else {
+                brulion_vault.fold_search(cand.row.path).contains(nf)
+            }
+        }
+        .PathPrefix(pat) => {
+            let pf = strip_leading_slashes_and_dot(brulion_vault.fold_search(pat.trim()))
+            let path_f = brulion_vault.fold_search(cand.row.path)
+            if pf.contains("*") {
+                glob_match(path_f, pf, true)
+            } else {
+                path_f.starts_with(pf)
+            }
+        }
+        .FolderIs(want) => {
+            let wf = trim_slashes(brulion_vault.fold_search(want.trim()))
+            let actual = trim_slashes(brulion_vault.fold_search(cand.row.folder))
+            actual == wf
+        }
+        .PageIs(want) => eval_page_is(idx, cand, want)
+        .PriorityCmp { op, level } => {
+            match cand.row.priority {
+                .Some(p) => {
+                    let pl = priority_level(p)
+                    let wl = priority_level(level)
+                    match op {
+                        .Is => pl == wl
+                        .Above => pl > wl
+                        .Below => pl < wl
+                    }
+                }
+                .None => false
+            }
+        }
+        .DateRangeCmp { field, op, range } => {
+            match cand_date_for(cand, field) {
+                .Some(d) => {
+                    let dz = brulion_dates.date_to_epoch_days(d)
+                    let sz = brulion_dates.date_to_epoch_days(range.start)
+                    let ez = brulion_dates.date_to_epoch_days(range.end)
+                    match op {
+                        .Before => dz < sz
+                        .OnOrBefore => dz <= ez
+                        .On => dz >= sz && dz <= ez
+                        .OnOrAfter => dz >= sz
+                        .After => dz > ez
+                    }
+                }
+                .None => false
+            }
+        }
+        .HasDate(field) => cand_date_for(cand, field).is_some()
+        .Overdue { field, today } => {
+            let is_open = match cand.row.status {
+                .Some(st) => !(st is .Done | .Cancelled)
+                .None => true
+            }
+            if !is_open {
+                return false
+            }
+            match cand_date_for(cand, field) {
+                .Some(d) => brulion_dates.date_to_epoch_days(d) < brulion_dates.date_to_epoch_days(today)
+                .None => false
+            }
+        }
+        .HasReminder => cand.row.has_reminder
+        .PropMatch { key, op, value } => eval_prop_match(idx, cand, key, op, value)
+        .LinksTo(target) => eval_links_to(idx, cand, target)
+        .DescriptionIncludes(needle) => {
+            let nf = brulion_vault.fold_search(needle)
+            if cand.row.target is .Pages {
+                cand.page_search_text.contains(nf)
+            } else {
+                brulion_vault.fold_search(cand.row.text).contains(nf)
+            }
+        }
+        .TextIncludes(needle) => {
+            let nf = brulion_vault.fold_search(needle)
+            cand.page_search_text.contains(nf)
+        }
+    }
+}
+
+priv fn cand_date_for(cand: EvalCand, field: DateField) -> Option<brulion_dates.Date> {
+    match field {
+        .Due => match cand.row.due {
+            .Some(dt) => .Some(dt.date)
+            .None => .None
+        }
+        .Scheduled => match cand.row.scheduled {
+            .Some(dt) => .Some(dt.date)
+            .None => .None
+        }
+        .Done => cand.done_date
+        .JournalDate => cand.journal_date
+    }
+}
+
+priv fn eval_page_is(idx: brulion_index.VaultIndex, cand: EvalCand, want: str) -> bool {
+    let trimmed = want.trim()
+    let wf = brulion_vault.fold_search(trimmed)
+    let path_f = brulion_vault.fold_search(cand.row.path)
+    let title_f = brulion_vault.fold_search(cand.row.title)
+    if wf.contains("*") {
+        if glob_match(path_f, wf, false) || glob_match(title_f, wf, false) {
+            return true
+        }
+        if idx.pages.get_view(cand.page_key) is .Some(page) {
+            for al in page.parsed.aliases {
+                let al_s = al.clone()
+                if glob_match(brulion_vault.fold_search(al_s), wf, false) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+    if path_f == wf || title_f == wf {
+        return true
+    }
+    if idx.resolve_link(trimmed) is .Some(res_path) {
+        if brulion_vault.fold_case(res_path) == brulion_vault.fold_case(cand.row.path) {
+            return true
+        }
+    }
+    if idx.pages.get_view(cand.page_key) is .Some(page) {
+        for al in page.parsed.aliases {
+            let al_s = al.clone()
+            if brulion_vault.fold_search(al_s) == wf {
+                return true
+            }
+        }
+    }
+    false
+}
+
+// =============================================================================
+// Property Resolution & Comparison (Case/Diacritic-Aware + Numeric)
+// =============================================================================
+
+priv fn eval_prop_match(
+    idx: brulion_index.VaultIndex
+    cand: EvalCand
+    key: str
+    op: PropCmpOp
+    value: str
+) -> bool {
+    let vals = effective_prop_values(idx, cand, key)
+    match op {
+        .Any => !vals.is_empty()
+        .None => vals.is_empty()
+        .Eq => any_prop_eq(vals, value)
+        .NotEq => !any_prop_eq(vals, value)
+        .Contains => {
+            let nf = brulion_vault.fold_search(value)
+            for v in vals {
+                if brulion_vault.fold_search(v).contains(nf) {
+                    break true
+                }
+            } else {
+                false
+            }
+        }
+        .Less | .LessOrEq | .Greater | .GreaterOrEq => {
+            for v in vals {
+                if compare_prop_ord(v, value, op) {
+                    break true
+                }
+            } else {
+                false
+            }
+        }
+    }
+}
+
+priv fn effective_prop_values(
+    idx: brulion_index.VaultIndex
+    cand: EvalCand
+    folded_key: str
+) -> Vec<str> {
+    let page = match idx.pages.get_view(cand.page_key) {
+        .Some(p) => p
+        .None => return []
+    }
+    // 1. For Tasks / Blocks: check child `key:: value` lines under this block, then ancestors.
+    if !(cand.row.target is .Pages) {
+        let blocks = page.parsed.blocks
+        if find_block_pos(blocks, cand.row.line_idx) is .Some(pos) {
+            let own = child_prop_values_for_block(blocks, pos, folded_key)
+            if !own.is_empty() {
+                return own
+            }
+            let cur_indent = blocks[pos].indent
+            let j = pos
+            while j > 0u64 && cur_indent > 0u64 {
+                j = j - 1u64
+                let b = blocks[j]
+                if b.kind is .Blank | .CodeFence {
+                    continue
+                }
+                if b.indent < cur_indent {
+                    let anc = child_prop_values_for_block(blocks, j, folded_key)
+                    if !anc.is_empty() {
+                        return anc
+                    }
+                    cur_indent = b.indent
+                }
+            }
+        }
+    }
+
+    // 2. Page-level properties (YAML frontmatter + top-level indent-0 `key:: value` lines;
+    //    indented child `key:: value` lines belong only to their enclosing block/task).
+    let out: Vec<str> = []
+    for prop in page.parsed.frontmatter {
+        if fold_prop_key(prop.key) == folded_key && !prop.value.trim().is_empty() {
+            out.push(prop.value.trim())
+        }
+    }
+    for blk in page.parsed.blocks {
+        if blk.indent == 0u64 && blk.kind is .Paragraph {
+            if parse_prop_line_kv(blk.raw.trim()) is .Some(pair) {
+                if fold_prop_key(pair.0) == folded_key && !pair.1.trim().is_empty() {
+                    out.push(pair.1.trim())
+                }
+            }
+        }
+    }
+    out
+}
+
+priv fn child_prop_values_for_block(
+    blocks: Vec<brulion_markdown.Block>
+    pos: u64
+    folded_key: str
+) -> Vec<str> {
+    let base_indent = blocks[pos].indent
+    let out: Vec<str> = []
+    let j = pos + 1u64
+    while j < blocks.len() {
+        let b = blocks[j]
+        if b.kind is .Blank {
+            j = j + 1u64
+            continue
+        }
+        if b.indent <= base_indent {
+            break
+        }
+        if b.kind is .Paragraph {
+            if parse_prop_line_kv(b.raw.trim()) is .Some(pair) {
+                if fold_prop_key(pair.0) == folded_key && !pair.1.trim().is_empty() {
+                    out.push(pair.1.trim())
+                }
+                j = j + 1u64
+                continue
+            }
+        }
+        // Stop descending into child bullets/tasks that have their own properties
+        break
+    }
+    out
+}
+
+priv fn parse_prop_line_kv(trimmed: str) -> Option<(str, str)> {
+    if trimmed.starts_with("- ") || trimmed.starts_with("* ") {
+        return .None
+    }
+    let idx = try trimmed.find("::")
+    match idx {
+        .Ok(pos) if pos > 0u64 => {
+            let b: [u8] = trimmed
+            let k = bytes_slice(b, 0u64, pos).trim()
+            if k.contains(" ") || k.contains("`") {
+                return .None
+            }
+            let v = bytes_slice(b, pos + 2u64, b.len()).trim()
+            .Some((k, v))
+        }
+        _ => .None
+    }
+}
+
+priv fn expand_prop_list(raw: str) -> Vec<str> {
+    let t = raw.trim()
+    let b: [u8] = t
+    if b.len() >= 2u64 && b[0u64] == 91u8 && b[b.len() - 1u64] == 93u8
+        && !(t.starts_with("[[") && t.ends_with("]]"))
+    {
+        let inner = bytes_slice(b, 1u64, b.len() - 1u64)
+        let out: Vec<str> = []
+        for part in inner.split(",") {
+            let clean = unquote_str(part.trim())
+            if !clean.is_empty() {
+                out.push(move clean)
+            }
+        }
+        return out
+    }
+    if t.is_empty() { [] } else { [t] }
+}
+
+priv fn any_prop_eq(vals: Vec<str>, target: str) -> bool {
+    let tgt_clean = unbracket(unquote_str(target.trim()))
+    let tgt_fold = brulion_vault.fold_search(tgt_clean)
+    let tgt_num = parse_prop_f64(tgt_clean)
+    let tgt_bool = parse_prop_bool(tgt_fold)
+    for raw in vals {
+        let items = expand_prop_list(raw)
+        for item in items {
+            let ic = unbracket(unquote_str(item.trim()))
+            let ifold = brulion_vault.fold_search(ic)
+            if ifold == tgt_fold {
+                return true
+            }
+            if tgt_bool is .Some(tb) && parse_prop_bool(ifold) is .Some(ib) && ib == tb {
+                return true
+            }
+            if tgt_num is .Some(tn) && parse_prop_f64(ic) is .Some(xn) && xn == tn {
+                return true
+            }
+        }
+    }
+    false
+}
+
+priv fn compare_prop_ord(raw_item: str, target: str, op: PropCmpOp) -> bool {
+    let tgt_clean = unquote_str(target.trim())
+    let items = expand_prop_list(raw_item)
+    for item in items {
+        let ic = unquote_str(item.trim())
+        let ord_opt: Option<Ordering> = if parse_prop_f64(ic) is .Some(a) && parse_prop_f64(tgt_clean) is .Some(b) {
+            if a < b { .Some(.Less) } else if a > b { .Some(.Greater) } else { .Some(.Equal) }
+        } else {
+            let da = try brulion_dates.parse_iso_date(ic)
+            let db = try brulion_dates.parse_iso_date(tgt_clean)
+            if da is .Ok(d1) && db is .Ok(d2) {
+                let z1 = brulion_dates.date_to_epoch_days(d1)
+                let z2 = brulion_dates.date_to_epoch_days(d2)
+                if z1 < z2 { .Some(.Less) } else if z1 > z2 { .Some(.Greater) } else { .Some(.Equal) }
+            } else {
+                .Some(brulion_vault.fold_search(ic).cmp(brulion_vault.fold_search(tgt_clean)))
+            }
+        }
+        if ord_opt is .Some(ord) {
+            let matched = match op {
+                .Less => ord is .Less
+                .LessOrEq => ord is .Less | .Equal
+                .Greater => ord is .Greater
+                .GreaterOrEq => ord is .Greater | .Equal
+                _ => false
+            }
+            if matched {
+                return true
+            }
+        }
+    }
+    false
+}
+
+priv fn parse_prop_bool(folded: str) -> Option<bool> {
+    if folded == "true" || folded == "yes" || folded == "tak" || folded == "ja" || folded == "wahr" {
+        return .Some(true)
+    }
+    if folded == "false" || folded == "no" || folded == "nie" || folded == "nein" || folded == "falsch" {
+        return .Some(false)
+    }
+    .None
+}
+
+priv fn parse_prop_f64(raw: str) -> Option<f64> {
+    let trimmed = raw.trim()
+    if trimmed.is_empty() {
+        return .None
+    }
+    let normalized = trimmed.replace(" ", "").replace(",", ".")
+    let res: Option<f64> = try std.num.parse_f64(normalized)
+    res
+}
+
+// =============================================================================
+// Wiki-Link Resolution Predicate
+// =============================================================================
+
+priv fn eval_links_to(idx: brulion_index.VaultIndex, cand: EvalCand, wanted: str) -> bool {
+    let page = match idx.pages.get_view(cand.page_key) {
+        .Some(p) => p
+        .None => return false
+    }
+    let resolved_wanted = idx.resolve_link(wanted)
+    let wanted_fold = brulion_vault.fold_search(wanted.trim())
+
+    // Determine eligible line set for Tasks / Blocks (own line + enclosing ancestor lines)
+    let eligible_lines = Set.new<u64>()
+    if !(cand.row.target is .Pages) {
+        let _ = eligible_lines.insert(cand.row.line_idx)
+        let blocks = page.parsed.blocks
+        if find_block_pos(blocks, cand.row.line_idx) is .Some(pos) {
+            let cur_indent = blocks[pos].indent
+            let j = pos
+            while j > 0u64 && cur_indent > 0u64 {
+                j = j - 1u64
+                let b = blocks[j]
+                if b.kind is .Blank | .CodeFence {
+                    continue
+                }
+                if b.indent < cur_indent {
+                    let _ = eligible_lines.insert(b.line_idx)
+                    cur_indent = b.indent
+                }
+            }
+        }
+    }
+
+    for lnk in page.parsed.links {
+        if !(cand.row.target is .Pages) && !eligible_lines.contains(lnk.line_idx) {
+            continue
+        }
+        if brulion_vault.fold_search(lnk.target) == wanted_fold {
+            return true
+        }
+        if resolved_wanted is .Some(rw) {
+            if idx.resolve_link(lnk.target) is .Some(rl) {
+                if brulion_vault.fold_case(rl) == brulion_vault.fold_case(rw) {
+                    return true
+                }
+            }
+            let rw_title = brulion_vault.page_title_from_rel(rw)
+            if brulion_vault.fold_search(lnk.target) == brulion_vault.fold_search(rw_title) {
+                return true
+            }
+        }
+    }
+    false
+}
+
+// =============================================================================
+// Glob Matching (Linear/Two-Pointer, Zero Backtracking Blowup)
+// =============================================================================
+
+priv fn glob_match(text: str, pat: str, prefix_mode: bool) -> bool {
+    let tb: [u8] = text
+    let pb: [u8] = pat
+    let ti = 0u64
+    let pi = 0u64
+    let star_pi: Option<u64> = .None
+    let star_ti = 0u64
+
+    while ti < tb.len() {
+        if pi < pb.len() && pb[pi] == 42u8 {
+            star_pi = .Some(pi)
+            star_ti = ti
+            pi = pi + 1u64
+        } else if pi < pb.len() && pb[pi] == tb[ti] {
+            pi = pi + 1u64
+            ti = ti + 1u64
+        } else if pi == pb.len() && prefix_mode {
+            return true
+        } else if star_pi is .Some(sp) {
+            pi = sp + 1u64
+            star_ti = star_ti + 1u64
+            ti = star_ti
+        } else {
+            return false
+        }
+    }
+    while pi < pb.len() && pb[pi] == 42u8 {
+        pi = pi + 1u64
+    }
+    pi == pb.len()
+}
+
+priv fn strip_leading_slashes_and_dot(s: str) -> str {
+    let cur = s.clone()
+    while cur.starts_with("./") {
+        cur = slice_tail(cur, 2u64)
+    }
+    while cur.starts_with("/") {
+        cur = slice_tail(cur, 1u64)
+    }
+    cur
+}
+
+priv fn trim_slashes(s: str) -> str {
+    let cur = strip_leading_slashes_and_dot(s)
+    while cur.ends_with("/") && cur.len() > 0u64 {
+        let b: [u8] = cur
+        cur = bytes_slice(b, 0u64, b.len() - 1u64)
+    }
+    cur
+}
+
+// =============================================================================
+// Multi-Key Deterministic Sorting (Missing Values Always Sort Last)
+// =============================================================================
+
+priv fn compare_candidates(
+    a: EvalCand
+    b: EvalCand
+    sorts: Vec<SortSpec>
+    target: QueryTarget
+) -> Ordering {
+    for s in sorts {
+        let c = compare_by_field(a, b, s.field, s.dir)
+        if !(c is .Equal) {
+            return c
+        }
+    }
+    // Deterministic default tie-breaker
+    if target is .Pages {
+        let tf = brulion_vault.fold_search(a.row.title).cmp(brulion_vault.fold_search(b.row.title))
+        if !(tf is .Equal) {
+            return tf
+        }
+        return a.row.path.cmp(b.row.path)
+    }
+    let pc = a.row.path.cmp(b.row.path)
+    if !(pc is .Equal) {
+        return pc
+    }
+    a.row.line_idx.cmp(b.row.line_idx)
+}
+
+priv fn compare_by_field(a: EvalCand, b: EvalCand, field: SortField, dir: SortDir) -> Ordering {
+    match field {
+        .Due => compare_opt_dt(a.row.due, b.row.due, dir)
+        .Scheduled => compare_opt_dt(a.row.scheduled, b.row.scheduled, dir)
+        .Date => compare_opt_date(a.journal_date, b.journal_date, dir)
+        .Priority => compare_opt_u8(
+            match a.row.priority { .Some(p) => .Some(priority_rank(p)), .None => .None }
+            match b.row.priority { .Some(p) => .Some(priority_rank(p)), .None => .None }
+            dir
+        )
+        .Status => compare_opt_u8(
+            match a.row.status { .Some(s) => .Some(status_rank(s)), .None => .None }
+            match b.row.status { .Some(s) => .Some(status_rank(s)), .None => .None }
+            dir
+        )
+        .Path => apply_dir(a.row.path.cmp(b.row.path), dir)
+        .Title => apply_dir(
+            brulion_vault.fold_search(a.row.title).cmp(brulion_vault.fold_search(b.row.title))
+            dir
+        )
+    }
+}
+
+priv fn compare_opt_dt(a: Option<brulion_dates.DateTime>, b: Option<brulion_dates.DateTime>, dir: SortDir) -> Ordering {
+    match (a, b) {
+        (.None, .None) => .Equal
+        (.Some(_), .None) => .Less
+        (.None, .Some(_)) => .Greater
+        (.Some(da), .Some(db)) => {
+            let za = brulion_dates.date_to_epoch_days(da.date)
+            let zb = brulion_dates.date_to_epoch_days(db.date)
+            let dc = za.cmp(zb)
+            if !(dc is .Equal) {
+                return apply_dir(dc, dir)
+            }
+            let ma = dt_time_minutes(da.time)
+            let mb = dt_time_minutes(db.time)
+            apply_dir(ma.cmp(mb), dir)
+        }
+    }
+}
+
+priv fn dt_time_minutes(t: Option<brulion_dates.Time>) -> i64 {
+    match t {
+        .Some(v) => v.hour.to_i64() * 60i64 + v.minute.to_i64()
+        .None => -1i64
+    }
+}
+
+priv fn compare_opt_date(a: Option<brulion_dates.Date>, b: Option<brulion_dates.Date>, dir: SortDir) -> Ordering {
+    match (a, b) {
+        (.None, .None) => .Equal
+        (.Some(_), .None) => .Less
+        (.None, .Some(_)) => .Greater
+        (.Some(da), .Some(db)) => apply_dir(
+            brulion_dates.date_to_epoch_days(da).cmp(brulion_dates.date_to_epoch_days(db))
+            dir
+        )
+    }
+}
+
+priv fn compare_opt_u8(a: Option<u8>, b: Option<u8>, dir: SortDir) -> Ordering {
+    match (a, b) {
+        (.None, .None) => .Equal
+        (.Some(_), .None) => .Less
+        (.None, .Some(_)) => .Greater
+        (.Some(x), .Some(y)) => apply_dir(x.cmp(y), dir)
+    }
+}
+
+priv fn apply_dir(ord: Ordering, dir: SortDir) -> Ordering {
+    match dir {
+        .Asc => ord
+        .Desc => match ord {
+            .Less => .Greater
+            .Greater => .Less
+            .Equal => .Equal
+        }
+    }
+}
+
+// =============================================================================
+// Grouping (Deterministic Group Order, Missing Group Last)
+// =============================================================================
+
+struct GroupBucket {
+    rank: u8
+    order_key: str
+    key: str
+    label: str
+    rows: Vec<QueryRow>
+}
+
+priv fn build_groups(rows: Vec<QueryRow>, group_by: GroupField) -> Vec<QueryGroup> {
+    if group_by is .None {
+        return []
+    }
+    let buckets = Map.new<str, GroupBucket>()
+    for row in rows {
+        let entries = group_keys_for_row(row, group_by)
+        for entry in move entries {
+            let k = entry.0
+            let label = entry.1
+            let rank = entry.2
+            let order_key = entry.3
+            if buckets.get_view(k) is .Some(_) {
+                if buckets.remove(k) is .Some(b) {
+                    b.rows.push(row.clone())
+                    buckets.insert(move k, move b)
+                }
+            } else {
+                buckets.insert(k.clone(), GroupBucket {
+                    rank
+                    order_key
+                    key: k
+                    label
+                    rows: [row.clone()]
+                })
+            }
+        }
+    }
+
+    let list: Vec<GroupBucket> = []
+    for k in buckets.keys_view() {
+        if buckets.get_view(k) is .Some(b) {
+            list.push(GroupBucket {
+                rank: b.rank
+                order_key: b.order_key.clone()
+                key: b.key.clone()
+                label: b.label.clone()
+                rows: clone_rows(b.rows)
+            })
+        }
+    }
+    list.sort_by { (a: GroupBucket, b: GroupBucket) -> Ordering =>
+        let rc = a.rank.cmp(b.rank)
+        if !(rc is .Equal) {
+            return rc
+        }
+        let oc = a.order_key.cmp(b.order_key)
+        if !(oc is .Equal) {
+            return oc
+        }
+        a.key.cmp(b.key)
+    }
+
+    let out: Vec<QueryGroup> = []
+    for b in move list {
+        out.push(QueryGroup {
+            key: b.key
+            label: b.label
+            rows: b.rows
+        })
+    }
+    out
+}
+
+priv fn clone_rows(rows: Vec<QueryRow>) -> Vec<QueryRow> {
+    let out: Vec<QueryRow> = []
+    for r in rows {
+        out.push(r.clone())
+    }
+    out
+}
+
+// Returns `(key, label, rank, order_key)` tuples; rank 255 puts missing values last.
+priv fn group_keys_for_row(row: QueryRow, group_by: GroupField) -> Vec<(str, str, u8, str)> {
+    match group_by {
+        .None => []
+        .Path => [(row.path.clone(), row.path.clone(), 0u8, brulion_vault.fold_search(row.path))]
+        .Folder => {
+            if row.folder.is_empty() {
+                [("", "(root)", 255u8, "")]
+            } else {
+                [(row.folder.clone(), row.folder.clone(), 0u8, brulion_vault.fold_search(row.folder))]
+            }
+        }
+        .Page => [(row.path.clone(), row.title.clone(), 0u8, brulion_vault.fold_search(row.title))]
+        .Status => match row.status {
+            .Some(st) => [(status_key(st), status_label(st), status_rank(st), status_key(st))]
+            .None => [("", "No status", 255u8, "")]
+        }
+        .Priority => match row.priority {
+            .Some(p) => [(priority_key(p), priority_label(p), priority_rank(p), priority_key(p))]
+            .None => [("", "No priority", 255u8, "")]
+        }
+        .Due => match row.due {
+            .Some(dt) => {
+                let ds = brulion_dates.format_date(dt.date)
+                [(ds.clone(), ds.clone(), 0u8, ds)]
+            }
+            .None => [("", "No due date", 255u8, "")]
+        }
+        .Scheduled => match row.scheduled {
+            .Some(dt) => {
+                let ds = brulion_dates.format_date(dt.date)
+                [(ds.clone(), ds.clone(), 0u8, ds)]
+            }
+            .None => [("", "No scheduled date", 255u8, "")]
+        }
+        .Tag => {
+            if row.tags.is_empty() {
+                [("", "No tag", 255u8, "")]
+            } else {
+                let out: Vec<(str, str, u8, str)> = []
+                for t in row.tags {
+                    let tf = brulion_vault.fold_search(t)
+                    out.push((t.clone(), "#$t", 0u8, tf))
+                }
+                out
+            }
+        }
+    }
+}
