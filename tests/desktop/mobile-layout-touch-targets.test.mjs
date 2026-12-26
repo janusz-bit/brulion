@@ -516,8 +516,8 @@ test('phone width 360×800 and 412×915 (PL/EN/DE, dark & light): Calendar 7-day
 
 test('phone width 360×800 beside a scroll bar that takes room, as on a Mac with a mouse: nothing of a week lies over anything else', async () => {
   await seedMobileQaFixture(await session.app());
-  // (macOS and Windows show such a bar where their settings say so. On GitHub's Macs it left each day
-  // 90 px, and "+2" was over the reminder beside it.)
+  // (GitHub's Macs show such a bar, too: it left each day 90 px, and "+2" was over the reminder
+  // beside it.)
   const app = await session.restart(['--size', '360x800'], { env: { GTK_OVERLAY_SCROLLING: '0' } });
   await app.control.call('navigate', { route: 'calendar' });
   await app.waitFor({ objectName: 'calendar-grid' });
