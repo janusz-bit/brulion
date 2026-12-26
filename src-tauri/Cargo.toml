@@ -68,6 +68,7 @@ brulion-aireport = { path = "../rust/crates/brulion-aireport" }
 brulion-markdown = { path = "../rust/crates/brulion-markdown" }
 brulion-app-code = { path = "../rust/crates/brulion-app-code" }
 brulion-app-diag = { path = "../rust/crates/brulion-app-diag" }
+brulion-app-host = { path = "../rust/crates/brulion-app-host" }
 brulion-app-notify = { path = "../rust/crates/brulion-app-notify" }
 brulion-app-pdf = { path = "../rust/crates/brulion-app-pdf" }
 brulion-app-scan = { path = "../rust/crates/brulion-app-scan" }

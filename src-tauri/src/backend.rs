@@ -29,9 +29,10 @@ use brulion_extensions::events::Origin;
 use brulion_host::Clock;
 use brulion_reminders::ScheduledNotification;
 use brulion_vault::{StdFs, VaultFs};
-use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use serde_json::{Value, json};
+
+pub(crate) use brulion_app_host::SystemHostClock;
 
 use crate::extensions_vm::VmNotebook;
 use crate::legacy_qt::{LegacyQtSource, apply_legacy_qt_import_if_needed};
@@ -46,33 +47,6 @@ use crate::watch::{FsEventDto, FsEventType};
 /// Maximum time after an RPC write during which a matching watcher event for the exact written
 /// path is treated as an echo of our own atomic save rather than an external modification.
 const OWN_WRITE_ECHO_WINDOW: Duration = Duration::from_millis(1500);
-
-/// OS wall clock and monotonic clock bridging Tauri host time to [`brulion_host::Clock`].
-pub(crate) struct SystemHostClock {
-    started: Instant,
-}
-
-impl SystemHostClock {
-    pub(crate) fn new() -> Self {
-        Self {
-            started: Instant::now(),
-        }
-    }
-}
-
-impl Clock for SystemHostClock {
-    fn now_local(&self) -> jiff::civil::DateTime {
-        TimeZone::system().to_datetime(Timestamp::now())
-    }
-
-    fn now_utc_ms(&self) -> i64 {
-        Timestamp::now().as_millisecond()
-    }
-
-    fn monotonic_ms(&self) -> u64 {
-        u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX)
-    }
-}
 
 /// The most threads opening a notebook borrows: with four the C++ loader was 2.7× as fast as on
 /// one, the merge on the opening thread being what is left (docs/PERFORMANCE.md L1).

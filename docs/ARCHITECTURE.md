@@ -26,25 +26,28 @@ live desktop remote control (`brulion-cli app …`) — see `docs/CLI.md`.
 ```
 ┌──── web/ (React 19, TypeScript, Vite) ─────────────────────────────────────────────────────┐
 │ components · views · shell · rpc · store · styles (Nocny 2 tokens) · i18n/{en,pl,de}.ts    │
-├──── Typed JSON-RPC & ShellEvent contract (brulion-app-shell) ──────────────────────────────┤
-│ 229 RPC methods & events; TypeScript generated into web/src/rpc/protocol.generated.ts      │
-├──── Platform hosts ────────────────────────────────────────────────────────────────────────┤
+├──── Typed JSON-RPC, C11 ABI & Language-Neutral Contracts (contracts/) ─────────────────────┤
+│ 229 RPC methods & ShellEvent · protocol.generated.ts · rpc-contract.v1.json                │
+│ brulion_ffi.h (brulion-platform-ffi) · design-tokens.v1.json · i18n/{en,pl,de}.json        │
+├──── Platform hosts & Tauri-free host layer (brulion-app-host) ─────────────────────────────┤
+│ rust/crates/brulion-app-host (HostRuntime, HostEventSink, keychain, paths, tokens)         │
 │ src-tauri/ (Linux, Windows, macOS, Android + plugins/brulion-android Kotlin plugin)        │
 │ src-wasm/  (brulion-wasm: MemFs + BrowserClock over wasm-bindgen)                          │
 │ rust/crates/brulion-cli (standalone CLI, MCP, ACP, remote-control client)                  │
-├──── Application layer (rust/crates/brulion-app-*, 15 crates) ──────────────────────────────┤
-│ brulion-app-shell · editor · ui · io · attachments · code · widgets · terminal · ...       │
-├──── Core crates (rust/crates/brulion-*, 91 crates total) & plugins/ ───────────────────────┤
+├──── Application layer (rust/crates/brulion-app-*, 16 crates) ──────────────────────────────┤
+│ brulion-app-shell · host · editor · ui · io · attachments · code · widgets · terminal ...  │
+├──── Core crates (rust/crates/brulion-*, 93 crates total) & plugins/ ───────────────────────┤
 │ markdown · dates · calc · vault · index · search · sync · reminders · crypto · encryption  │
 │ · drawing · canvas · dataview · views · extensions (Luau) · wasm-plugins (wasmi) · ...     │
 │ plugins/ (wasm32-unknown-unknown guest SDK + built-in WASM plugins: nawyki, silownia, ...) │
 └────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
-Five Cargo workspaces live in the repository: `rust/` (core, application crates, `brulion-app-shell`,
-`brulion-cli`), `src-tauri/` (desktop and Android shell), `src-wasm/` (browser WASM shell),
-`plugins/` (`wasm32-unknown-unknown` WASM plugins), and `rust/atrament/` (superseded GPU UI crates
-kept as a historical record, `docs/DECISIONS.md`).
+Five Cargo workspaces live in the repository: `rust/` (core, application crates, `brulion-app-host`,
+`brulion-app-shell`, `brulion-platform-ffi`, `brulion-cli`), `src-tauri/` (desktop and Android shell),
+`src-wasm/` (browser WASM shell), `plugins/` (`wasm32-unknown-unknown` WASM plugins), and
+`rust/atrament/` (superseded GPU UI crates kept as a historical record, `docs/DECISIONS.md`).
+See `docs/NATIVE-UI.md` for the preparation plan toward native platform UIs.
 
 ### Principles
 

@@ -1,0 +1,26 @@
+[package]
+name = "brulion-app-host"
+description = "Tauri-independent host runtime, persisted shell state, OS keychain storage, event sinks, and design-token export shared by Tauri v2 and future native platform UIs"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+brulion-app-shell.workspace = true
+brulion-app-ui.workspace = true
+brulion-caldav.workspace = true
+brulion-host.workspace = true
+brulion-schedule.workspace = true
+brulion-sync.workspace = true
+brulion-text.workspace = true
+brulion-vault = { workspace = true, features = ["std-fs"] }
+brulion-webhook.workspace = true
+jiff = { workspace = true, features = ["tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
+log.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

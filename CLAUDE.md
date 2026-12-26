@@ -38,6 +38,8 @@ Read before changing code:
 * `docs/WASM.md` — the standalone browser WebAssembly shell (`src-wasm/`, `brulion-wasm`),
   `window.__BRULION_WASM__`, and IndexedDB snapshot persistence.
 * `docs/ARCHITECTURE.md` — layers, modules, platform strategy.
+* `docs/NATIVE-UI.md` — native platform UI preparation (`brulion-app-host`, `brulion-platform-ffi`,
+  `contracts/` JSON Schema/C11/tokens/i18n, and Blood C-ABI evaluation; shipped GUI unchanged).
 * `DESIGN.md` (the design system "Nocny 2": tokens, type, layout, components and their states;
   normative for every value), `PRODUCT.md` (who Brulion is for, its principles) and
   `docs/REDESIGN.md` (screens and flows).

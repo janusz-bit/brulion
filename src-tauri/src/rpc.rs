@@ -5,10 +5,8 @@
 
 #![forbid(unsafe_code)]
 
+pub use brulion_app_host::SHELL_EVENT_CHANNEL as SHELL_EVENT;
 pub use brulion_app_shell::{RPC_METHODS, RpcError, ShellEvent};
-
-/// Tauri event name on which the backend emits [`ShellEvent`] payloads to the webview.
-pub const SHELL_EVENT: &str = "brulion:event";
 
 #[cfg(test)]
 mod tests {

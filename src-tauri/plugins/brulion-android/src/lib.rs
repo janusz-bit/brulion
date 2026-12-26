@@ -228,9 +228,10 @@ mod contract_tests {
     const MANIFEST: &str = include_str!("../android/src/main/AndroidManifest.xml");
     const PRIVACY_DOC: &str = include_str!("../../../../docs/PRIVACY.md");
     /// Where the app keeps secrets, downloaded models, and per-notebook device state
-    /// (`src-tauri/src` and `brulion-notebook`): the backup rules must name the folders this code
-    /// writes to.
-    const KEYCHAIN_RS: &str = include_str!("../../../src/keychain.rs");
+    /// (`brulion-app-host`, `src-tauri/src`, and `brulion-notebook`): the backup rules must name
+    /// the folders this code writes to.
+    const KEYCHAIN_RS: &str =
+        include_str!("../../../../rust/crates/brulion-app-host/src/keychain.rs");
     const LOCAL_AI_RS: &str = include_str!("../../../src/local_ai.rs");
     const BACKEND_RS: &str = include_str!("../../../src/backend.rs");
     const SHELL_LIB_RS: &str = include_str!("../../../src/lib.rs");

@@ -33,6 +33,16 @@ project, add a line here in the same commit.
 
 ## Chosen
 
+* **2026-12-26 — Prepare Brulion incrementally for native platform UIs (SwiftUI, Jetpack Compose,
+  GTK4/Libadwaita, WinUI 3) while keeping Web/WASM and leaving the shipped Tauri v2 GUI untouched
+  during preparation.** Backend host foundations move out of `src-tauri/` into the Tauri-free
+  `brulion-app-host` crate (`#![forbid(unsafe_code)]`), exposed across a stable C11 ABI
+  (`brulion-platform-ffi` + `contracts/brulion_ffi.h`) alongside language-neutral generated
+  contracts (`contracts/rpc-contract.v1.json`, `contracts/design-tokens.v1.json`,
+  `contracts/i18n/{en,pl,de}.json`). The C ABI and JSON Schema IR are shaped to remain directly
+  consumable from [Blood](https://github.com/anomalyco/blood) (`extern service`, `pkg/abi`,
+  `pkg/jsonrpc`) if adopted later, while audited cryptography and TLS stay in Rust. See
+  `docs/NATIVE-UI.md`.
 * **2026-12-20 — DESIGN.md follows the shipped code where the two disagreed.** Papier 2's Layer 2 is
   `#f0f2f5` (the document's front matter and Layers prose said `#f3f5f7`; `tokens.css` and
   `palette.rs` never held it), and the day heading's token is 25 px (the front matter said 30 px;
