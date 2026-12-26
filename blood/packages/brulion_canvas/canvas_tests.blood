@@ -1,0 +1,1871 @@
+namespace brulion_canvas
+
+// =============================================================================
+// Unit Tests & Formal Verification (Theorem 19) for pure-Blood `brulion_canvas`
+// =============================================================================
+
+priv fn approx_eq(a: f64, b: f64, tol: f64) -> bool {
+    a.is_finite() && b.is_finite() && std.f64.abs(a - b) <= tol
+}
+
+// =============================================================================
+// 1. JSON Canvas 1.0 Unit Tests (`canvas.list`, `canvas.read`, `canvas.save`)
+// =============================================================================
+
+test "JSON Canvas 1.0 parse/render lossless round-trip, BOM handling, and MemFs CRUD" {
+    provide { std.sys.MemFs } {
+        let _ = brulion_vault.init_vault("/notatki")?
+
+        let doc = CanvasDoc {
+            nodes: [
+                CanvasNode {
+                    id: "n-text"
+                    kind: .Text
+                    x: -120.5
+                    y: 42.25
+                    width: 320.0
+                    height: 180.0
+                    color: "1"
+                    text: "# Zażółć gęślą jaźń\nLine 2 with \"quotes\" and \\backslash"
+                }
+                CanvasNode {
+                    id: "n-file"
+                    kind: .File
+                    x: 340.0
+                    y: 40.0
+                    width: 260.0
+                    height: 160.0
+                    color: "#22aa88"
+                    file: "Projekty/Plan.md"
+                    subpath: "#Etap 1"
+                }
+                CanvasNode {
+                    id: "n-link"
+                    kind: .Link
+                    x: 340.0
+                    y: 260.0
+                    width: 280.0
+                    height: 120.0
+                    url: "https://brulion.app/docs?lang=pl#canvas"
+                }
+                CanvasNode {
+                    id: "n-group"
+                    kind: .Group
+                    x: -160.0
+                    y: 0.0
+                    width: 860.0
+                    height: 440.0
+                    color: "4"
+                    label: "Grupa główna — Architektura"
+                    background: "assets/tlo.png"
+                    background_style: "cover"
+                }
+            ]
+            edges: [
+                CanvasEdge {
+                    id: "e-1"
+                    from_node: "n-text"
+                    to_node: "n-file"
+                    from_side: .Some(.Right)
+                    to_side: .Some(.Left)
+                    from_end: "none"
+                    to_end: "arrow"
+                    color: "2"
+                    label: "odsyła do"
+                }
+                CanvasEdge {
+                    id: "e-2"
+                    from_node: "n-file"
+                    to_node: "n-link"
+                    from_side: .Some(.Bottom)
+                    to_side: .Some(.Top)
+                }
+            ]
+        }
+
+        validate_canvas(doc)?
+        let encoded = render_canvas_json(doc)
+        let reparsed = parse_canvas_json(encoded)?
+        assert reparsed == doc
+
+        // UTF-8 BOM prefix must parse cleanly
+        let with_bom = "\u{FEFF}$encoded"
+        assert parse_canvas_json(with_bom)? == doc
+
+        // Save, list, and read over MemFs
+        let saved_rel = canvas_save("/notatki", "Mapy/Architektura.canvas", doc)?
+        assert saved_rel == "Mapy/Architektura.canvas"
+        let _ = canvas_save("/notatki", "Tablica.canvas", empty_canvas())?
+
+        // Non-canvas and ignored files must not appear in canvas_list
+        let _ = brulion_vault.write_note("/notatki", "Notatka.md", "# Note\n")?
+        std.sys.Fs.make_dir_all("/notatki/.trash")?
+        std.sys.write_text("/notatki/.trash/deleted.canvas", "{\"nodes\":[],\"edges\":[]}")?
+
+        let listed = canvas_list("/notatki")?
+        assert listed.len() == 2u64
+        assert listed[0u64] == "Mapy/Architektura.canvas"
+        assert listed[1u64] == "Tablica.canvas"
+
+        let loaded = canvas_read("/notatki", "Mapy/Architektura.canvas")?
+        assert loaded == doc
+
+        // Missing file returns NotFound
+        assert (try canvas_read("/notatki", "Brak.canvas")) is .Err(.NotFound(_))
+    }
+}
+
+test "JSON Canvas 1.0 rejects duplicate IDs, bad dims, NaN, dangling edges, jail escapes, and unsafe URLs" {
+    // 1. Duplicate node ID
+    let dup_doc = CanvasDoc {
+        nodes: [
+            CanvasNode { id: "a", kind: .Text, x: 0.0, y: 0.0, width: 100.0, height: 100.0, text: "1" }
+            CanvasNode { id: "a", kind: .Text, x: 20.0, y: 20.0, width: 100.0, height: 100.0, text: "2" }
+        ]
+        edges: []
+    }
+    assert (try validate_canvas(dup_doc)) is .Err(.DuplicateNodeId(_))
+
+    // 2. Non-positive width / height & NaN / Inf coordinates
+    let zero_w = CanvasDoc {
+        nodes: [CanvasNode { id: "a", kind: .Text, x: 0.0, y: 0.0, width: 0.0, height: 100.0 }]
+        edges: []
+    }
+    assert (try validate_canvas(zero_w)) is .Err(.InvalidDimension(_))
+
+    let neg_h = CanvasDoc {
+        nodes: [CanvasNode { id: "a", kind: .Text, x: 0.0, y: 0.0, width: 50.0, height: -5.0 }]
+        edges: []
+    }
+    assert (try validate_canvas(neg_h)) is .Err(.InvalidDimension(_))
+
+    let nan_coord = CanvasDoc {
+        nodes: [CanvasNode { id: "a", kind: .Text, x: std.f64.NAN, y: 0.0, width: 50.0, height: 50.0 }]
+        edges: []
+    }
+    assert (try validate_canvas(nan_coord)) is .Err(.NonFiniteCoord(_))
+
+    let inf_coord = CanvasDoc {
+        nodes: [CanvasNode { id: "a", kind: .Text, x: 0.0, y: std.f64.INFINITY, width: 50.0, height: 50.0 }]
+        edges: []
+    }
+    assert (try validate_canvas(inf_coord)) is .Err(.NonFiniteCoord(_))
+
+    // 3. Dangling edge (from_node or to_node missing)
+    let dangling_to = CanvasDoc {
+        nodes: [CanvasNode { id: "n1", kind: .Text, x: 0.0, y: 0.0, width: 100.0, height: 80.0 }]
+        edges: [CanvasEdge { id: "e1", from_node: "n1", to_node: "ghost" }]
+    }
+    assert (try validate_canvas(dangling_to)) is .Err(.DanglingEdge(_))
+
+    let dangling_from = CanvasDoc {
+        nodes: [CanvasNode { id: "n1", kind: .Text, x: 0.0, y: 0.0, width: 100.0, height: 80.0 }]
+        edges: [CanvasEdge { id: "e1", from_node: "ghost", to_node: "n1" }]
+    }
+    assert (try validate_canvas(dangling_from)) is .Err(.DanglingEdge(_))
+
+    // 4. File node path jail escapes
+    let bad_file_paths = [
+        "../outside.md"
+        "/etc/passwd"
+        ".brulion/config.json"
+        "CON.md"
+        "a\\b.md"
+        ""
+    ]
+    for i in 0..bad_file_paths.len() {
+        let bad_f = CanvasDoc {
+            nodes: [CanvasNode {
+                id: "f1"
+                kind: .File
+                x: 0.0
+                y: 0.0
+                width: 100.0
+                height: 80.0
+                file: bad_file_paths[i].clone()
+            }]
+            edges: []
+        }
+        assert (try validate_canvas(bad_f)) is .Err(.InvalidPath(_))
+    }
+
+    // 5. Link node unsafe URLs
+    let bad_urls = [
+        "javascript:alert(1)"
+        "  JaVaScRiPt:alert(document.cookie)"
+        "data:text/html,<script>alert(1)</script>"
+        "DATA:image/svg+xml,<svg onload=alert(1)>"
+        "vbscript:msgbox(1)"
+        "file:///etc/passwd"
+        "https://ok.example/\nnewline"
+        ""
+    ]
+    for i in 0..bad_urls.len() {
+        let bad_u = CanvasDoc {
+            nodes: [CanvasNode {
+                id: "u1"
+                kind: .Link
+                x: 0.0
+                y: 0.0
+                width: 120.0
+                height: 80.0
+                url: bad_urls[i].clone()
+            }]
+            edges: []
+        }
+        assert (try validate_canvas(bad_u)) is .Err(.UnsafeUrl(_))
+    }
+    assert is_safe_canvas_url("https://example.com/a?b=1#c")
+    assert is_safe_canvas_url("http://localhost:8080")
+    assert is_safe_canvas_url("mailto:user@example.com")
+
+    // 6. DoS node count limit (> 10000)
+    let many_nodes: Vec<CanvasNode> = Vec.with_capacity(10001u64)
+    for i in 0..10001u64 {
+        many_nodes.push(CanvasNode {
+            id: "n$i"
+            kind: .Text
+            x: 0.0
+            y: 0.0
+            width: 10.0
+            height: 10.0
+        })
+    }
+    assert (try validate_canvas(CanvasDoc { nodes: many_nodes, edges: [] })) is .Err(.LimitExceeded(_))
+
+    // 7. Vault path jail & extension enforcement on canvas_save / canvas_read
+    provide { std.sys.MemFs } {
+        let _ = brulion_vault.init_vault("/notatki")?
+        assert (try canvas_save("/notatki", "../escape.canvas", empty_canvas())) is .Err(.InvalidPath(_))
+        assert (try canvas_save("/notatki", "/etc/evil.canvas", empty_canvas())) is .Err(.InvalidPath(_))
+        assert (try canvas_save("/notatki", "notes/not_canvas.md", empty_canvas())) is .Err(.InvalidExtension(_))
+        assert (try canvas_read("/notatki", "notes/not_canvas.json")) is .Err(.InvalidExtension(_))
+    }
+}
+
+// =============================================================================
+// 2. Vector Drawings, Dark-Mode Ink Palette & Excalidraw v2 Import Unit Tests
+// =============================================================================
+
+test "Dark-mode ink palette helpers match WCAG 2.0 and Excalidraw dark filter exactly" {
+    // Hex color parsing (#rgb, #rrggbb, #rrggbbaa, whitespace, case-insensitivity)
+    assert parse_hex_color("#fff") == .Some(Rgba { r: 255u8, g: 255u8, b: 255u8, a: 255u8 })
+    assert parse_hex_color("  #1F2430 ") == .Some(Rgba { r: 31u8, g: 36u8, b: 48u8, a: 255u8 })
+    assert parse_hex_color("#11223380") == .Some(Rgba { r: 17u8, g: 34u8, b: 51u8, a: 128u8 })
+    assert parse_hex_color("1f2430").is_none()
+    assert parse_hex_color("#12345").is_none()
+    assert parse_hex_color("#gggggg").is_none()
+
+    assert format_hex_color(Rgba { r: 31u8, g: 36u8, b: 48u8, a: 255u8 }) == "#1f2430"
+    assert format_hex_color(Rgba { r: 17u8, g: 34u8, b: 51u8, a: 128u8 }) == "#11223380"
+
+    // WCAG 2.0 luminance and contrast ratio
+    let black = Rgba { r: 0u8, g: 0u8, b: 0u8, a: 255u8 }
+    let white = Rgba { r: 255u8, g: 255u8, b: 255u8, a: 255u8 }
+    assert approx_eq(wcag_luminance(black), 0.0, 1e-9)
+    assert approx_eq(wcag_luminance(white), 1.0, 1e-9)
+    assert approx_eq(wcag_contrast(black, white), 21.0, 1e-6)
+    assert approx_eq(wcag_contrast(white, black), 21.0, 1e-6)
+    assert approx_eq(wcag_contrast(black, black), 1.0, 1e-9)
+
+    // Excalidraw dark filter exact parity: #1f2430 -> #caced8, #ffffff -> #121212
+    let default_ink = Rgba { r: 0x1fu8, g: 0x24u8, b: 0x30u8, a: 255u8 }
+    let inverted_ink = dark_invert_ink(default_ink)
+    assert format_hex_color(inverted_ink) == "#caced8"
+
+    let inverted_paper = dark_invert_ink(white)
+    assert format_hex_color(inverted_paper) == "#121212"
+
+    // Dark-mode contrast between inverted ink and inverted paper must stay strongly readable (>= 10:1)
+    assert wcag_contrast(inverted_ink, inverted_paper) > 10.0
+
+    // Alpha preserved through dark_invert_ink
+    let translucent = Rgba { r: 0x1fu8, g: 0x24u8, b: 0x30u8, a: 120u8 }
+    assert dark_invert_ink(translucent).a == 120u8
+    assert dark_invert_hex("#1f2430", "#ffffff") == "#caced8"
+    assert dark_invert_hex("not-a-color", "#1e1e1e") == "#1e1e1e"
+}
+
+test "Vector drawing parse/render lossless round-trip, validation, and MemFs CRUD" {
+    provide { std.sys.MemFs } {
+        let _ = brulion_vault.init_vault("/notatki")?
+
+        let drawing = DrawingDoc {
+            version: 1u64
+            background: "#fdfdfd"
+            elements: [
+                DrawingElement {
+                    id: "stroke-1"
+                    kind: .Freedraw
+                    x: 10.0
+                    y: 20.0
+                    width: 30.0
+                    height: 15.0
+                    points: [
+                        DrawingPoint { x: 0.0, y: 0.0, pressure: 0.35 }
+                        DrawingPoint { x: 15.0, y: 7.5, pressure: 0.65 }
+                        DrawingPoint { x: 30.0, y: 15.0, pressure: 0.5 }
+                    ]
+                    stroke_color: "#1f2430"
+                    background_color: "transparent"
+                    stroke_width: 2.5
+                    opacity: 90i64
+                }
+                DrawingElement {
+                    id: "rect-1"
+                    kind: .Rectangle
+                    x: 100.0
+                    y: 50.0
+                    width: 200.0
+                    height: 120.0
+                    stroke_color: "#2255aa"
+                    background_color: "#ddeeff"
+                    stroke_width: 2.0
+                    opacity: 100i64
+                    angle: 0.25
+                }
+                DrawingElement {
+                    id: "text-1"
+                    kind: .Text
+                    x: 120.0
+                    y: 80.0
+                    width: 160.0
+                    height: 30.0
+                    stroke_color: "#1e1e1e"
+                    text: "Zażółć gęślą jaźń — Schemat"
+                }
+            ]
+        }
+
+        validate_drawing(drawing)?
+        let json = render_drawing_json(drawing)
+        assert parse_drawing_json(json)? == drawing
+
+        let rel = drawing_save("/notatki", "Rysunki/Schemat.drawing.json", drawing)?
+        assert rel == "Rysunki/Schemat.drawing.json"
+        let _ = drawing_save("/notatki", "Szkic.drawing.json", empty_drawing())?
+
+        let listed = drawing_list("/notatki")?
+        assert listed.len() == 2u64
+        assert listed[0u64] == "Rysunki/Schemat.drawing.json"
+        assert listed[1u64] == "Szkic.drawing.json"
+        assert drawing_read("/notatki", "Rysunki/Schemat.drawing.json")? == drawing
+
+        // Extension and jail rejections
+        assert (try drawing_save("/notatki", "Rysunki/Schemat.json", drawing)) is .Err(.InvalidExtension(_))
+        assert (try drawing_save("/notatki", "../escape.drawing.json", drawing)) is .Err(.InvalidPath(_))
+        assert (try drawing_read("/notatki", "Brak.drawing.json")) is .Err(.NotFound(_))
+    }
+
+    // Invalid drawing element cases
+    let empty_freedraw = DrawingDoc {
+        elements: [DrawingElement { id: "f1", kind: .Freedraw, x: 0.0, y: 0.0 }]
+    }
+    assert (try validate_drawing(empty_freedraw)) is .Err(.ValidationFailed(_))
+
+    let single_pt_arrow = DrawingDoc {
+        elements: [DrawingElement {
+            id: "a1"
+            kind: .Arrow
+            x: 0.0
+            y: 0.0
+            points: [DrawingPoint { x: 0.0, y: 0.0 }]
+        }]
+    }
+    assert (try validate_drawing(single_pt_arrow)) is .Err(.ValidationFailed(_))
+
+    let nan_pt = DrawingDoc {
+        elements: [DrawingElement {
+            id: "f2"
+            kind: .Freedraw
+            x: 0.0
+            y: 0.0
+            points: [DrawingPoint { x: std.f64.NAN, y: 1.0 }]
+        }]
+    }
+    assert (try validate_drawing(nan_pt)) is .Err(.NonFiniteCoord(_))
+}
+
+test "Excalidraw v2 importer maps all 7 element kinds and strictly excludes isDeleted: true" {
+    let scene = """
+{
+  "type": "excalidraw",
+  "version": 2,
+  "appState": { "viewBackgroundColor": "#f8f9fa" },
+  "elements": [
+    {
+      "id": "live-freedraw",
+      "type": "freedraw",
+      "x": 10, "y": 20, "width": 40, "height": 15,
+      "points": [[0, 0], [20, 10], [40, 15]],
+      "pressures": [0.2, 0.7, 0.4],
+      "simulatePressure": false,
+      "strokeColor": "#1f2430",
+      "backgroundColor": "transparent",
+      "strokeWidth": 3,
+      "opacity": 85,
+      "isDeleted": false
+    },
+    {
+      "id": "deleted-secret-rect",
+      "type": "rectangle",
+      "x": 5, "y": 5, "width": 50, "height": 50,
+      "strokeColor": "#ff0000",
+      "backgroundColor": "#000000",
+      "strokeWidth": 2,
+      "opacity": 100,
+      "isDeleted": true
+    },
+    {
+      "id": "live-rect",
+      "type": "rectangle",
+      "x": 100, "y": 100, "width": -40, "height": -20,
+      "strokeColor": "#1971c2",
+      "backgroundColor": "#a5d8ff",
+      "strokeWidth": 2,
+      "opacity": 100
+    },
+    {
+      "id": "live-ellipse",
+      "type": "ellipse",
+      "x": 200, "y": 50, "width": 80, "height": 60,
+      "strokeColor": "#2f9e44",
+      "backgroundColor": "#b2f2bb",
+      "strokeWidth": 1.5,
+      "opacity": 75
+    },
+    {
+      "id": "live-diamond",
+      "type": "diamond",
+      "x": 300, "y": 50, "width": 70, "height": 70,
+      "strokeColor": "#e8590c",
+      "backgroundColor": "transparent",
+      "strokeWidth": 2,
+      "opacity": 100
+    },
+    {
+      "id": "live-line",
+      "type": "line",
+      "x": 10, "y": 200, "width": 90, "height": 0,
+      "points": [[0, 0], [90, 0]],
+      "strokeColor": "#000000",
+      "strokeWidth": 1,
+      "opacity": 100
+    },
+    {
+      "id": "live-arrow",
+      "type": "arrow",
+      "x": 10, "y": 220, "width": 90, "height": 30,
+      "points": [[0, 0], [45, 15], [90, 30]],
+      "strokeColor": "#6741d9",
+      "strokeWidth": 2,
+      "opacity": 95
+    },
+    {
+      "id": "live-text",
+      "type": "text",
+      "x": 150, "y": 240, "width": 120, "height": 28,
+      "strokeColor": "#1e1e1e",
+      "backgroundColor": "transparent",
+      "strokeWidth": 1,
+      "opacity": 100,
+      "text": "Żółw na płótnie"
+    },
+    {
+      "id": "deleted-text",
+      "type": "text",
+      "x": 0, "y": 0, "width": 10, "height": 10,
+      "text": "MUST NOT APPEAR",
+      "isDeleted": true
+    },
+    {
+      "id": "foreign-frame",
+      "type": "frame",
+      "x": 0, "y": 0, "width": 500, "height": 500
+    }
+  ]
+}
+"""
+    let doc = import_excalidraw_json(scene)?
+    assert doc.background == "#f8f9fa"
+    assert doc.elements.len() == 7u64
+
+    // Check freedraw + real pressures
+    assert doc.elements[0u64].id == "live-freedraw"
+    assert doc.elements[0u64].kind == .Freedraw
+    assert doc.elements[0u64].points.len() == 3u64
+    assert approx_eq(doc.elements[0u64].points[1u64].pressure, 0.7, 1e-9)
+    assert doc.elements[0u64].opacity == 85i64
+
+    // Check rectangle negative width/height normalization: (100,100,-40,-20) -> (60,80,40,20)
+    assert doc.elements[1u64].id == "live-rect"
+    assert doc.elements[1u64].kind == .Rectangle
+    assert approx_eq(doc.elements[1u64].x, 60.0, 1e-9)
+    assert approx_eq(doc.elements[1u64].y, 80.0, 1e-9)
+    assert approx_eq(doc.elements[1u64].width, 40.0, 1e-9)
+    assert approx_eq(doc.elements[1u64].height, 20.0, 1e-9)
+    assert doc.elements[1u64].stroke_color == "#1971c2"
+    assert doc.elements[1u64].background_color == "#a5d8ff"
+
+    assert doc.elements[2u64].kind == .Ellipse
+    assert doc.elements[3u64].kind == .Diamond
+    assert doc.elements[4u64].kind == .Line
+    assert doc.elements[5u64].kind == .Arrow
+    assert doc.elements[6u64].kind == .Text
+    assert doc.elements[6u64].text == "Żółw na płótnie"
+
+    // Verify no deleted ID survived
+    for i in 0..doc.elements.len() {
+        assert doc.elements[i].id != "deleted-secret-rect"
+        assert doc.elements[i].id != "deleted-text"
+    }
+
+    // Wrong scene type or broken JSON rejected
+    assert (try import_excalidraw_json("{\"type\":\"other\",\"elements\":[]}")) is .Err(.MalformedJson(_))
+    assert (try import_excalidraw_json("{broken")) is .Err(.MalformedJson(_))
+}
+
+// =============================================================================
+// 3. FSRS-6 Numerical Parameter Optimizer & Image Occlusion Unit Tests
+// =============================================================================
+
+priv fn build_synthetic_high_retention_traces() -> Vec<CardReviewTrace> {
+    // Learner with unusually strong memory: recalls Good/Easy even after 40-120 day gaps.
+    let traces: Vec<CardReviewTrace> = []
+    for i in 0..12u64 {
+        let gap1 = 30.0 + (i % 4u64).to_f64() * 10.0
+        let gap2 = 90.0 + (i % 3u64).to_f64() * 15.0
+        traces.push(CardReviewTrace {
+            reviews: [
+                ReviewObs { elapsed_days: 0.0, grade: .Good }
+                ReviewObs { elapsed_days: gap1, grade: .Good }
+                ReviewObs { elapsed_days: gap2, grade: .Easy }
+            ]
+        })
+    }
+    traces
+}
+
+priv fn build_synthetic_fast_forgetting_traces() -> Vec<CardReviewTrace> {
+    // Learner who lapses frequently even after short 2-5 day gaps.
+    let traces: Vec<CardReviewTrace> = []
+    for i in 0..12u64 {
+        let gap1 = 2.0 + (i % 3u64).to_f64()
+        let gap2 = 3.0 + (i % 2u64).to_f64()
+        traces.push(CardReviewTrace {
+            reviews: [
+                ReviewObs { elapsed_days: 0.0, grade: .Good }
+                ReviewObs { elapsed_days: 0.25, grade: .Good }
+                ReviewObs { elapsed_days: gap1, grade: .Again }
+                ReviewObs { elapsed_days: gap2, grade: .Again }
+            ]
+        })
+    }
+    traces
+}
+
+test "FSRS-6 weight bounds, clip_weights, log_loss, and real numerical optimization" {
+    let bounds = fsrs_weight_bounds()
+    assert bounds.len() == 21u64
+    assert approx_eq(bounds[0u64].min, 0.001, 1e-12)
+    assert approx_eq(bounds[0u64].max, 100.0, 1e-12)
+    assert approx_eq(bounds[4u64].min, 1.0, 1e-12)
+    assert approx_eq(bounds[4u64].max, 10.0, 1e-12)
+    assert approx_eq(bounds[20u64].min, 0.1, 1e-12)
+    assert approx_eq(bounds[20u64].max, 0.8, 1e-12)
+
+    // Default weights are strictly inside bounds
+    let defaults = brulion_fsrs.default_weights_vec()
+    assert weights_within_bounds(defaults)
+
+    // clip_weights repairs NaN, Inf, out-of-range, and truncated vectors
+    let dirty: Vec<f64> = [
+        -5.0, 999.0, std.f64.NAN, std.f64.INFINITY, 0.0
+    ]
+    let clipped = clip_weights(dirty)
+    assert clipped.len() == 21u64
+    assert weights_within_bounds(clipped)
+    assert approx_eq(clipped[0u64], 0.001, 1e-12)
+    assert approx_eq(clipped[1u64], 100.0, 1e-12)
+    assert approx_eq(clipped[2u64], brulion_fsrs.FSRS6_DEFAULT_WEIGHTS[2u64], 1e-12)
+    assert approx_eq(clipped[3u64], brulion_fsrs.FSRS6_DEFAULT_WEIGHTS[3u64], 1e-12)
+    assert approx_eq(clipped[4u64], 1.0, 1e-12)
+
+    // L2 prior is zero at defaults and strictly positive away from defaults
+    let hi_traces = build_synthetic_high_retention_traces()
+    let loss_no_l2 = compute_fsrs_log_loss(hi_traces, defaults, 0.0)
+    let loss_with_l2 = compute_fsrs_log_loss(hi_traces, defaults, 0.5)
+    assert approx_eq(loss_no_l2, loss_with_l2, 1e-12)
+    let shifted = defaults.clone()
+    shifted[2u64] = 10.0
+    assert compute_fsrs_log_loss(hi_traces, shifted, 0.5) > compute_fsrs_log_loss(hi_traces, shifted, 0.0)
+
+    // Real numerical optimization strictly reduces log loss on high-retention traces
+    let fit_hi = fit_fsrs_weights(hi_traces, 20u64)?
+    assert fit_hi.weights.len() == 21u64
+    assert weights_within_bounds(fit_hi.weights)
+    assert fit_hi.sample_count == 24u64
+    assert fit_hi.iterations > 0u64
+    assert fit_hi.final_loss < fit_hi.initial_loss - 0.05
+    assert fit_hi.rmse_bins >= 0.0 && fit_hi.rmse_bins <= 1.0
+
+    // Real numerical optimization strictly reduces log loss on fast-forgetting traces
+    let lo_traces = build_synthetic_fast_forgetting_traces()
+    let fit_lo = fit_fsrs_weights(lo_traces, 20u64)?
+    assert weights_within_bounds(fit_lo.weights)
+    assert fit_lo.sample_count == 24u64
+    assert fit_lo.final_loss < fit_lo.initial_loss - 0.05
+
+    // High-retention learner gets higher Good initial stability w[2] than fast-forgetting learner
+    assert fit_hi.weights[2u64] > fit_lo.weights[2u64]
+
+    // max_iters == 0 returns initial weights cleanly
+    let fit0 = fit_fsrs_weights(hi_traces, 0u64)?
+    assert fit0.iterations == 0u64
+    assert !fit0.converged
+    assert approx_eq(fit0.final_loss, fit0.initial_loss, 1e-12)
+
+    // Error handling: empty traces, same-day-only traces, NaN / negative elapsed_days
+    assert (try fit_fsrs_weights([], 10u64)) is .Err(.InsufficientSamples(_))
+    let same_day_only: Vec<CardReviewTrace> = [CardReviewTrace {
+        reviews: [
+            ReviewObs { elapsed_days: 0.0, grade: .Good }
+            ReviewObs { elapsed_days: 0.5, grade: .Good }
+        ]
+    }]
+    assert (try fit_fsrs_weights(same_day_only, 10u64)) is .Err(.InsufficientSamples(_))
+    let bad_dt: Vec<CardReviewTrace> = [CardReviewTrace {
+        reviews: [
+            ReviewObs { elapsed_days: 0.0, grade: .Good }
+            ReviewObs { elapsed_days: -1.0, grade: .Good }
+        ]
+    }]
+    assert (try fit_fsrs_weights(bad_dt, 10u64)) is .Err(.NonFiniteCoord(_))
+}
+
+test "Image occlusion validation, fence-safe Markdown persistence, and MemFs round-trip" {
+    provide { std.sys.MemFs } {
+        let _ = brulion_vault.init_vault("/notatki")?
+
+        let spec = OcclusionCardSpec {
+            page_path: "Fiszki/Anatomia Serca"
+            image_path: "assets/serce.png"
+            title: "Budowa serca — żółć i krew"
+            masks: [
+                OcclusionMask { id: "m1", x: 0.1, y: 0.15, width: 0.25, height: 0.12, label: "Lewa komora" }
+                OcclusionMask { id: "m2", x: 0.55, y: 0.4, width: 0.3, height: 0.2, label: "Aorta ```breakout``` test" }
+            ]
+        }
+
+        validate_occlusion(spec)?
+        let saved_path = save_occlusion_card("/notatki", spec)?
+        assert saved_path == "Fiszki/Anatomia Serca.md"
+
+        let md = brulion_vault.read_note("/notatki", saved_path)?
+        assert md.contains("# Budowa serca — żółć i krew")
+        assert md.contains("#flashcards")
+        assert md.contains("![[assets/serce.png]]")
+        assert md.contains("%%occlusion 1 ")
+        assert md.contains("```brulion-occlusion\n")
+
+        // Backticks in mask label must be escaped so parse_occlusion_note recovers exact spec!
+        let back = parse_occlusion_note(md)?
+        assert back.page_path == "Fiszki/Anatomia Serca.md"
+        assert back.image_path == "assets/serce.png"
+        assert back.title == "Budowa serca — żółć i krew"
+        assert back.masks == spec.masks
+    }
+
+    // Reject path jail escapes, empty masks, duplicate IDs, and out-of-bounds masks
+    let ok_mask = OcclusionMask { id: "m1", x: 0.1, y: 0.1, width: 0.2, height: 0.2, label: "ok" }
+    assert (try validate_occlusion(OcclusionCardSpec {
+        page_path: "../evil.md", image_path: "assets/a.png", title: "T", masks: [ok_mask.clone()]
+    })) is .Err(.InvalidPath(_))
+    assert (try validate_occlusion(OcclusionCardSpec {
+        page_path: "Fiszki/ok.md", image_path: "/etc/passwd", title: "T", masks: [ok_mask.clone()]
+    })) is .Err(.InvalidPath(_))
+    assert (try validate_occlusion(OcclusionCardSpec {
+        page_path: "Fiszki/ok.md", image_path: "assets/a.png", title: "T", masks: []
+    })) is .Err(.InvalidOcclusion(_))
+    assert (try validate_occlusion(OcclusionCardSpec {
+        page_path: "Fiszki/ok.md"
+        image_path: "assets/a.png"
+        title: "T"
+        masks: [OcclusionMask { id: "m1", x: 0.7, y: 0.1, width: 0.4, height: 0.2, label: "overflow" }]
+    })) is .Err(.InvalidOcclusion(_))
+    assert (try validate_occlusion(OcclusionCardSpec {
+        page_path: "Fiszki/ok.md"
+        image_path: "assets/a.png"
+        title: "T"
+        masks: [OcclusionMask { id: "m1", x: -0.01, y: 0.1, width: 0.2, height: 0.2, label: "neg" }]
+    })) is .Err(.InvalidOcclusion(_))
+    assert (try validate_occlusion(OcclusionCardSpec {
+        page_path: "Fiszki/ok.md"
+        image_path: "assets/a.png"
+        title: "T"
+        masks: [OcclusionMask { id: "m1", x: 0.1, y: 0.1, width: 0.0, height: 0.2, label: "zero_w" }]
+    })) is .Err(.InvalidOcclusion(_))
+    assert (try validate_occlusion(OcclusionCardSpec {
+        page_path: "Fiszki/ok.md"
+        image_path: "assets/a.png"
+        title: "Bad\nHeading"
+        masks: [ok_mask.clone()]
+    })) is .Err(.InvalidOcclusion(_))
+    assert (try validate_occlusion(OcclusionCardSpec {
+        page_path: "Fiszki/ok.md"
+        image_path: "assets/a.png"
+        title: "T"
+        masks: [OcclusionMask { id: "m1", x: 0.1, y: 0.1, width: 0.2, height: 0.2, label: "Line 1\nLine 2" }]
+    })) is .Err(.InvalidOcclusion(_))
+}
+
+test "All public brulion_canvas DTOs round-trip cleanly through std.Json" {
+    let cd = CanvasDoc {
+        nodes: [CanvasNode { id: "n1", kind: .Text, x: 1.5, y: -2.5, width: 100.0, height: 50.0, text: "Hej" }]
+        edges: [CanvasEdge { id: "e1", from_node: "n1", to_node: "n1", from_side: .Some(.Top) }]
+    }
+    assert std.json.decode<CanvasDoc>(std.json.encode(cd))? == cd
+
+    let dd = DrawingDoc {
+        version: 1u64
+        background: "#ffffff"
+        elements: [DrawingElement {
+            id: "d1"
+            kind: .Line
+            x: 1.0
+            y: 2.0
+            points: [DrawingPoint { x: 0.0, y: 0.0 }, DrawingPoint { x: 5.0, y: 5.0 }]
+        }]
+    }
+    assert std.json.decode<DrawingDoc>(std.json.encode(dd))? == dd
+
+    let rgba = Rgba { r: 10u8, g: 20u8, b: 30u8, a: 200u8 }
+    assert std.json.decode<Rgba>(std.json.encode(rgba))? == rgba
+
+    let fit = FsrsFitResult {
+        weights: brulion_fsrs.default_weights_vec()
+        initial_loss: 0.5
+        final_loss: 0.4
+        rmse_bins: 0.05
+        iterations: 5u64
+        sample_count: 10u64
+        converged: true
+    }
+    assert std.json.decode<FsrsFitResult>(std.json.encode(fit))? == fit
+
+    let occ = OcclusionCardSpec {
+        page_path: "Fiszki/Test.md"
+        image_path: "assets/img.png"
+        title: "Test"
+        masks: [OcclusionMask { id: "m1", x: 0.1, y: 0.2, width: 0.3, height: 0.4, label: "L" }]
+    }
+    assert std.json.decode<OcclusionCardSpec>(std.json.encode(occ))? == occ
+}
+
+// =============================================================================
+// FORMAL VERIFICATION — Theorem 19
+// =============================================================================
+
+priv fn pick_text_sample(k: u64) -> str {
+    let idx = k % 6u64
+    if idx == 0u64 {
+        "Zażółć gęślą jaźń"
+    } else if idx == 1u64 {
+        "Line 1\nLine \"2\" \\ esc"
+    } else if idx == 2u64 {
+        "Simple ASCII"
+    } else if idx == 3u64 {
+        "Label with ```fence``` inside"
+    } else if idx == 4u64 {
+        ""
+    } else {
+        "€100 & <xml> ok"
+    }
+}
+
+priv fn pick_coord_q(mut t: std.Tape) -> f64 {
+    let raw = t.pick(2000u64).to_i64() - 1000i64
+    raw.to_f64() * 0.25
+}
+
+priv fn pick_pos_dim(mut t: std.Tape) -> f64 {
+    (t.pick(400u64) + 1u64).to_f64() * 0.5
+}
+
+priv fn pick_opt_side(mut t: std.Tape) -> Option<CanvasSide> {
+    let k = t.pick(5u64)
+    if k == 0u64 {
+        .None
+    } else if k == 1u64 {
+        .Some(.Top)
+    } else if k == 2u64 {
+        .Some(.Right)
+    } else if k == 3u64 {
+        .Some(.Bottom)
+    } else {
+        .Some(.Left)
+    }
+}
+
+priv fn gen_valid_canvas(mut t: std.Tape) -> CanvasDoc {
+    let n_nodes = t.pick(5u64) + 1u64
+    let nodes: Vec<CanvasNode> = []
+    for i in 0..n_nodes {
+        let kind_k = t.pick(4u64)
+        let x = pick_coord_q(mut t)
+        let y = pick_coord_q(mut t)
+        let width = pick_pos_dim(mut t)
+        let height = pick_pos_dim(mut t)
+        let color = if t.pick(2u64) == 0u64 { "" } else { "#1f2430" }
+        if kind_k == 0u64 {
+            nodes.push(CanvasNode {
+                id: "n$i"
+                kind: .Text
+                x
+                y
+                width
+                height
+                color
+                text: pick_text_sample(t.pick(6u64))
+            })
+        } else if kind_k == 1u64 {
+            nodes.push(CanvasNode {
+                id: "n$i"
+                kind: .File
+                x
+                y
+                width
+                height
+                color
+                file: "Folder/Note_$i.md"
+                subpath: if t.pick(2u64) == 0u64 { "" } else { "#Sec" }
+            })
+        } else if kind_k == 2u64 {
+            nodes.push(CanvasNode {
+                id: "n$i"
+                kind: .Link
+                x
+                y
+                width
+                height
+                color
+                url: "https://example.com/item/$i"
+            })
+        } else {
+            nodes.push(CanvasNode {
+                id: "n$i"
+                kind: .Group
+                x
+                y
+                width
+                height
+                color
+                label: pick_text_sample(t.pick(6u64))
+                background: if t.pick(2u64) == 0u64 { "" } else { "assets/bg_$i.png" }
+                background_style: if t.pick(2u64) == 0u64 { "" } else { "cover" }
+            })
+        }
+    }
+
+    let n_edges = t.pick(5u64)
+    let edges: Vec<CanvasEdge> = []
+    for j in 0..n_edges {
+        let from_i = t.pick(n_nodes)
+        let to_i = t.pick(n_nodes)
+        edges.push(CanvasEdge {
+            id: "e$j"
+            from_node: "n$from_i"
+            to_node: "n$to_i"
+            from_side: pick_opt_side(mut t)
+            to_side: pick_opt_side(mut t)
+            from_end: if t.pick(2u64) == 0u64 { "" } else { "none" }
+            to_end: if t.pick(2u64) == 0u64 { "" } else { "arrow" }
+            color: if t.pick(2u64) == 0u64 { "" } else { "3" }
+            label: pick_text_sample(t.pick(6u64))
+        })
+    }
+    CanvasDoc { nodes, edges }
+}
+
+priv fn gen_valid_drawing(mut t: std.Tape) -> DrawingDoc {
+    let n_elems = t.pick(6u64)
+    let elements: Vec<DrawingElement> = []
+    for i in 0..n_elems {
+        let kk = t.pick(7u64)
+        let kind = if kk == 0u64 {
+            DrawingElementKind.Freedraw
+        } else if kk == 1u64 {
+            DrawingElementKind.Rectangle
+        } else if kk == 2u64 {
+            DrawingElementKind.Ellipse
+        } else if kk == 3u64 {
+            DrawingElementKind.Diamond
+        } else if kk == 4u64 {
+            DrawingElementKind.Line
+        } else if kk == 5u64 {
+            DrawingElementKind.Arrow
+        } else {
+            DrawingElementKind.Text
+        }
+        let points: Vec<DrawingPoint> = []
+        if kind is .Freedraw || kind is .Line || kind is .Arrow {
+            let p_cnt = if kind is .Freedraw { t.pick(4u64) + 1u64 } else { t.pick(3u64) + 2u64 }
+            for _p in 0..p_cnt {
+                points.push(DrawingPoint {
+                    x: pick_coord_q(mut t)
+                    y: pick_coord_q(mut t)
+                    pressure: (t.pick(11u64).to_f64()) * 0.1
+                })
+            }
+        }
+        elements.push(DrawingElement {
+            id: "el_$i"
+            kind
+            x: pick_coord_q(mut t)
+            y: pick_coord_q(mut t)
+            width: pick_pos_dim(mut t)
+            height: pick_pos_dim(mut t)
+            points
+            stroke_color: if t.pick(2u64) == 0u64 { "#1f2430" } else { "#1971c2" }
+            background_color: if t.pick(2u64) == 0u64 { "transparent" } else { "#a5d8ff" }
+            stroke_width: (t.pick(8u64) + 1u64).to_f64() * 0.5
+            opacity: (t.pick(101u64)).to_i64()
+            text: if kind is .Text { pick_text_sample(t.pick(6u64)) } else { "" }
+            angle: (t.pick(7u64)).to_f64() * 0.25
+        })
+    }
+    DrawingDoc {
+        version: 1u64
+        background: if t.pick(2u64) == 0u64 { "#ffffff" } else { "#f5f5f5" }
+        elements
+    }
+}
+
+/// Generates a random Excalidraw v2 JSON string containing a guaranteed mix of live elements
+/// and `isDeleted: true` tombstones, returning `(json, expected_live_count)`.
+priv fn gen_excalidraw_scene_with_deleted(mut t: std.Tape) -> (str, u64) {
+    let total = t.pick(6u64) + 2u64
+    let out = std.text.Builder.with_capacity(1024u64)
+    out.push_str("{\"type\":\"excalidraw\",\"version\":2,\"appState\":{\"viewBackgroundColor\":\"#ffffff\"},\"elements\":[")
+    let live_count = 0u64
+    for i in 0..total {
+        if i > 0u64 {
+            out.push_byte(44u8)
+        }
+        // Force at least one deleted tombstone (i == 0) and at least one live element (i == 1)
+        let deleted = if i == 0u64 {
+            true
+        } else if i == 1u64 {
+            false
+        } else {
+            t.pick(2u64) == 0u64
+        }
+        let id = if deleted { "del_$i" } else { "live_$i" }
+        let kind_k = t.pick(4u64)
+        let x = pick_coord_q(mut t)
+        let y = pick_coord_q(mut t)
+        let w = pick_pos_dim(mut t)
+        let h = pick_pos_dim(mut t)
+        let del_str = if deleted { "true" } else { "false" }
+        if !deleted {
+            live_count = live_count + 1u64
+        }
+        if kind_k == 0u64 {
+            out.push_str("{\"id\":\"$id\",\"type\":\"rectangle\",\"x\":")
+            out.push_str(encode_finite_f64(x))
+            out.push_str(",\"y\":")
+            out.push_str(encode_finite_f64(y))
+            out.push_str(",\"width\":")
+            out.push_str(encode_finite_f64(w))
+            out.push_str(",\"height\":")
+            out.push_str(encode_finite_f64(h))
+            out.push_str(",\"strokeColor\":\"#1f2430\",\"backgroundColor\":\"#ddeeff\",\"strokeWidth\":2,\"opacity\":90,\"isDeleted\":$del_str}")
+        } else if kind_k == 1u64 {
+            out.push_str("{\"id\":\"$id\",\"type\":\"freedraw\",\"x\":")
+            out.push_str(encode_finite_f64(x))
+            out.push_str(",\"y\":")
+            out.push_str(encode_finite_f64(y))
+            out.push_str(",\"width\":10,\"height\":10,\"points\":[[0,0],[5,5],[10,10]],\"strokeColor\":\"#1e1e1e\",\"strokeWidth\":1.5,\"opacity\":80,\"isDeleted\":$del_str}")
+        } else if kind_k == 2u64 {
+            out.push_str("{\"id\":\"$id\",\"type\":\"arrow\",\"x\":")
+            out.push_str(encode_finite_f64(x))
+            out.push_str(",\"y\":")
+            out.push_str(encode_finite_f64(y))
+            out.push_str(",\"width\":20,\"height\":10,\"points\":[[0,0],[20,10]],\"strokeColor\":\"#2255aa\",\"strokeWidth\":2,\"opacity\":100,\"isDeleted\":$del_str}")
+        } else {
+            let txt = std.json.encode(pick_text_sample(t.pick(6u64)))
+            out.push_str("{\"id\":\"$id\",\"type\":\"text\",\"x\":")
+            out.push_str(encode_finite_f64(x))
+            out.push_str(",\"y\":")
+            out.push_str(encode_finite_f64(y))
+            out.push_str(",\"width\":")
+            out.push_str(encode_finite_f64(w))
+            out.push_str(",\"height\":")
+            out.push_str(encode_finite_f64(h))
+            out.push_str(",\"strokeColor\":\"#1e1e1e\",\"strokeWidth\":1,\"opacity\":100,\"text\":$txt,\"isDeleted\":$del_str}")
+        }
+    }
+    out.push_str("]}")
+    (out.finish(), live_count)
+}
+
+priv fn pick_occlusion_label_sample(k: u64) -> str {
+    let idx = k % 6u64
+    if idx == 0u64 {
+        "Zażółć gęślą jaźń"
+    } else if idx == 1u64 {
+        "Mask \"quoted\" \\ esc"
+    } else if idx == 2u64 {
+        "Aorta %% ;; test"
+    } else if idx == 3u64 {
+        "Label with ```fence``` inside"
+    } else if idx == 4u64 {
+        ""
+    } else {
+        "€100 & <xml> ok"
+    }
+}
+
+priv fn gen_valid_occlusion(mut t: std.Tape) -> OcclusionCardSpec {
+    let n = t.pick(4u64) + 1u64
+    let masks: Vec<OcclusionMask> = []
+    for i in 0..n {
+        let x_pct = t.pick(80u64)
+        let max_w = 100u64 - x_pct
+        let w_pct = t.pick(max_w) + 1u64
+        let y_pct = t.pick(80u64)
+        let max_h = 100u64 - y_pct
+        let h_pct = t.pick(max_h) + 1u64
+        masks.push(OcclusionMask {
+            id: "mask_$i"
+            x: x_pct.to_f64() / 100.0
+            y: y_pct.to_f64() / 100.0
+            width: w_pct.to_f64() / 100.0
+            height: h_pct.to_f64() / 100.0
+            label: pick_occlusion_label_sample(t.pick(6u64))
+        })
+    }
+    OcclusionCardSpec {
+        page_path: "Fiszki/Karta.md"
+        image_path: "assets/diagram.png"
+        title: "Karta okluzji"
+        masks
+    }
+}
+
+priv fn gen_out_of_bounds_occlusion(mut t: std.Tape) -> OcclusionCardSpec {
+    let mode = t.pick(4u64)
+    let bad = if mode == 0u64 {
+        OcclusionMask { id: "m0", x: 0.7, y: 0.1, width: 0.4, height: 0.2, label: "x_overflow" }
+    } else if mode == 1u64 {
+        OcclusionMask { id: "m0", x: 0.1, y: 0.8, width: 0.2, height: 0.3, label: "y_overflow" }
+    } else if mode == 2u64 {
+        OcclusionMask { id: "m0", x: -0.05, y: 0.1, width: 0.2, height: 0.2, label: "neg_x" }
+    } else {
+        OcclusionMask { id: "m0", x: 0.1, y: 0.1, width: 0.0, height: 0.2, label: "zero_w" }
+    }
+    OcclusionCardSpec {
+        page_path: "Fiszki/Bad.md"
+        image_path: "assets/diagram.png"
+        title: "Bad"
+        masks: [bad]
+    }
+}
+
+priv fn theorem19a_trial(mut t: std.Tape) -> bool {
+    // 1. JSON Canvas 1.0 lossless round-trip
+    let cdoc = gen_valid_canvas(mut t)
+    if (try validate_canvas(cdoc)).is_err() {
+        return false
+    }
+    let c_back = match try parse_canvas_json(render_canvas_json(cdoc)) {
+        .Ok(v) => v
+        .Err(_) => return false
+    }
+    if c_back != cdoc {
+        return false
+    }
+
+    // 2. Vector Drawing lossless round-trip
+    let ddoc = gen_valid_drawing(mut t)
+    if (try validate_drawing(ddoc)).is_err() {
+        return false
+    }
+    let d_back = match try parse_drawing_json(render_drawing_json(ddoc)) {
+        .Ok(v) => v
+        .Err(_) => return false
+    }
+    if d_back != ddoc {
+        return false
+    }
+
+    // 3. Excalidraw v2 `isDeleted: true` exclusion invariant
+    let (ex_json, expected_live) = gen_excalidraw_scene_with_deleted(mut t)
+    let imported = match try import_excalidraw_json(ex_json) {
+        .Ok(v) => v
+        .Err(_) => return false
+    }
+    if imported.elements.len() != expected_live {
+        return false
+    }
+    for i in 0..imported.elements.len() {
+        if imported.elements[i].id.starts_with("del_") {
+            return false
+        }
+    }
+
+    // 4. Occlusion normalized [0, 1] confinement (valid round-trip + invalid rejection)
+    let valid_occ = gen_valid_occlusion(mut t)
+    if (try validate_occlusion(valid_occ)).is_err() {
+        return false
+    }
+    let occ_md = match try render_occlusion_note(valid_occ) {
+        .Ok(s) => s
+        .Err(_) => return false
+    }
+    let occ_back = match try parse_occlusion_note(occ_md) {
+        .Ok(v) => v
+        .Err(_) => return false
+    }
+    if occ_back.masks != valid_occ.masks {
+        return false
+    }
+    let bad_occ = gen_out_of_bounds_occlusion(mut t)
+    if (try validate_occlusion(bad_occ)).is_ok() {
+        return false
+    }
+
+    true
+}
+
+test "PROVED Theorem 19A: 400-trial property verification of Canvas, Drawing, Excalidraw isDeleted, and Occlusion" {
+    verify.property(.{ name: "theorem19a_property", seed: 20261919u64, trials: 400u64, shrink_replays: 128u64 }) { mut t =>
+        theorem19a_trial(mut t)
+    }
+
+    let checked = verify.check(.{ name: "theorem19a_check", seed: 20261920u64, trials: 400u64, shrink_replays: 128u64 }) { mut t =>
+        theorem19a_trial(mut t)
+    }
+    checked.assert_ok()
+    if checked is .Sampled { accepted, rejected, masked } {
+        assert accepted == 400u64 && rejected == 0u64
+        let _ = dbg("PROOF[Theorem 19A - Canvas/Drawing/Excalidraw/Occlusion Property]: accepted=$accepted rejected=$rejected masked=$masked")
+    }
+}
+
+// =============================================================================
+// Theorem 19B: CanvasDoc Lifecycle `Spec.explore` + `Spec.conform` (Real MemFs SUT)
+// =============================================================================
+
+@derive(Copy, Eq, Hash, Show)
+struct CanvasLifeState {
+    node_count: u8
+    edges_01: u8
+    edges_12: u8
+    saved_ok: bool
+    referential_integrity: bool
+    dangling_rejected: bool
+    steps: u8
+}
+
+@derive(Copy, Eq, Hash, Show)
+enum CanvasLifeAct {
+    AddTextNode
+    AddFileNode
+    AddLinkNode
+    ConnectLastTwo
+    RemoveLastNode
+    SaveAndReload
+}
+
+@derive(Copy)
+struct CanvasLifeModel {}
+
+impl verify.Named<CanvasLifeAct> for CanvasLifeModel {
+    fn action_name(_m: CanvasLifeModel, a: CanvasLifeAct) -> str {
+        match a {
+            .AddTextNode => "add_text_node"
+            .AddFileNode => "add_file_node"
+            .AddLinkNode => "add_link_node"
+            .ConnectLastTwo => "connect_last_two"
+            .RemoveLastNode => "remove_last_node"
+            .SaveAndReload => "save_and_reload"
+        }
+    }
+}
+
+impl verify.Model<CanvasLifeState, CanvasLifeAct> for CanvasLifeModel {
+    fn init(_m: CanvasLifeModel, mut out: Vec<CanvasLifeState>) {
+        out.push(CanvasLifeState {
+            node_count: 0u8
+            edges_01: 0u8
+            edges_12: 0u8
+            saved_ok: true
+            referential_integrity: true
+            dangling_rejected: true
+            steps: 0u8
+        })
+    }
+
+    fn actions(_m: CanvasLifeModel, s: CanvasLifeState, mut out: Vec<CanvasLifeAct>) {
+        if s.steps >= 4u8 {
+            return
+        }
+        if s.node_count < 3u8 {
+            out.push(.AddTextNode)
+            out.push(.AddFileNode)
+            out.push(.AddLinkNode)
+        }
+        if s.node_count >= 2u8 && (s.edges_01 + s.edges_12) < 2u8 {
+            out.push(.ConnectLastTwo)
+        }
+        if s.node_count >= 1u8 {
+            out.push(.RemoveLastNode)
+            out.push(.SaveAndReload)
+        }
+    }
+
+    fn step(_m: CanvasLifeModel, s: CanvasLifeState, a: CanvasLifeAct) -> Option<CanvasLifeState> {
+        if s.steps >= 4u8 {
+            return .None
+        }
+        match a {
+            .AddTextNode | .AddFileNode | .AddLinkNode => {
+                if s.node_count >= 3u8 {
+                    return .None
+                }
+                .Some(CanvasLifeState {
+                    node_count: s.node_count + 1u8
+                    steps: s.steps + 1u8
+                    ..s
+                })
+            }
+            .ConnectLastTwo => {
+                if s.node_count < 2u8 || (s.edges_01 + s.edges_12) >= 2u8 {
+                    return .None
+                }
+                if s.node_count == 2u8 {
+                    .Some(CanvasLifeState {
+                        edges_01: s.edges_01 + 1u8
+                        steps: s.steps + 1u8
+                        ..s
+                    })
+                } else {
+                    .Some(CanvasLifeState {
+                        edges_12: s.edges_12 + 1u8
+                        steps: s.steps + 1u8
+                        ..s
+                    })
+                }
+            }
+            .RemoveLastNode => {
+                if s.node_count == 0u8 {
+                    return .None
+                }
+                let next_nodes = s.node_count - 1u8
+                let next_01 = if next_nodes < 2u8 { 0u8 } else { s.edges_01 }
+                let next_12 = if next_nodes < 3u8 { 0u8 } else { s.edges_12 }
+                .Some(CanvasLifeState {
+                    node_count: next_nodes
+                    edges_01: next_01
+                    edges_12: next_12
+                    steps: s.steps + 1u8
+                    ..s
+                })
+            }
+            .SaveAndReload => {
+                if s.node_count == 0u8 {
+                    return .None
+                }
+                .Some(CanvasLifeState {
+                    steps: s.steps + 1u8
+                    ..s
+                })
+            }
+        }
+    }
+
+    fn check(_m: CanvasLifeModel, s: CanvasLifeState, mut broken: Vec<verify.FailureId>) {
+        if !s.referential_integrity {
+            broken.push(verify.FailureId.invariant("canvas", .Custom("dangling_edge_broken_integrity")))
+        }
+        if !s.saved_ok {
+            broken.push(verify.FailureId.invariant("canvas", .Custom("canvas_roundtrip_or_save_failed")))
+        }
+        if !s.dangling_rejected {
+            broken.push(verify.FailureId.invariant("canvas", .Custom("dangling_edge_not_rejected")))
+        }
+        if s.node_count < 2u8 && s.edges_01 > 0u8 {
+            broken.push(verify.FailureId.invariant("canvas", .Custom("edges_01_without_two_nodes")))
+        }
+        if s.node_count < 3u8 && s.edges_12 > 0u8 {
+            broken.push(verify.FailureId.invariant("canvas", .Custom("edges_12_without_three_nodes")))
+        }
+    }
+}
+
+priv fn check_all_edges_resolve(doc: CanvasDoc) -> bool {
+    let ids = Set.new<str>()
+    for i in 0..doc.nodes.len() {
+        let _ = ids.insert(doc.nodes[i].id.clone())
+    }
+    for i in 0..doc.edges.len() {
+        if !ids.contains(doc.edges[i].from_node) || !ids.contains(doc.edges[i].to_node) {
+            return false
+        }
+    }
+    true
+}
+
+priv fn count_edges_between(doc: CanvasDoc, idx_a: u64, idx_b: u64) -> u8 {
+    if doc.nodes.len() <= idx_b {
+        return 0u8
+    }
+    let id_a = doc.nodes[idx_a].id
+    let id_b = doc.nodes[idx_b].id
+    let count = 0u8
+    for i in 0..doc.edges.len() {
+        let e = doc.edges[i]
+        if e.from_node == id_a && e.to_node == id_b {
+            count = count + 1u8
+        }
+    }
+    count
+}
+
+struct RealCanvasLifeSut {
+    doc: CanvasDoc
+    next_id: u64
+    saved_ok: bool
+    referential_integrity: bool
+    dangling_rejected: bool
+    steps: u8
+    bug_keep_dangling_edge: bool
+}
+
+impl verify.Sut<CanvasLifeState, CanvasLifeAct> for RealCanvasLifeSut {
+    fn reset(mut sut: RealCanvasLifeSut) {
+        sut.doc = empty_canvas()
+        sut.next_id = 1u64
+        sut.saved_ok = true
+        sut.referential_integrity = true
+        sut.dangling_rejected = true
+        sut.steps = 0u8
+    }
+
+    fn observe(sut: RealCanvasLifeSut) -> CanvasLifeState {
+        CanvasLifeState {
+            node_count: sut.doc.nodes.len().to_u8()
+            edges_01: count_edges_between(sut.doc, 0u64, 1u64)
+            edges_12: count_edges_between(sut.doc, 1u64, 2u64)
+            saved_ok: sut.saved_ok
+            referential_integrity: sut.referential_integrity
+            dangling_rejected: sut.dangling_rejected
+            steps: sut.steps
+        }
+    }
+
+    fn apply(mut sut: RealCanvasLifeSut, a: CanvasLifeAct) fails { verify.Refused } {
+        if sut.steps >= 4u8 {
+            fail verify.Refused {}
+        }
+        match a {
+            .AddTextNode => {
+                if sut.doc.nodes.len() >= 3u64 {
+                    fail verify.Refused {}
+                }
+                let id = "node_${sut.next_id}"
+                sut.next_id = sut.next_id + 1u64
+                sut.doc.nodes.push(CanvasNode {
+                    id
+                    kind: .Text
+                    x: (sut.next_id * 50u64).to_f64()
+                    y: 20.0
+                    width: 200.0
+                    height: 120.0
+                    text: "Notatka #$id"
+                })
+            }
+            .AddFileNode => {
+                if sut.doc.nodes.len() >= 3u64 {
+                    fail verify.Refused {}
+                }
+                let id = "node_${sut.next_id}"
+                sut.next_id = sut.next_id + 1u64
+                sut.doc.nodes.push(CanvasNode {
+                    id
+                    kind: .File
+                    x: (sut.next_id * 50u64).to_f64()
+                    y: 40.0
+                    width: 220.0
+                    height: 140.0
+                    file: "Projekty/Strona_$id.md"
+                })
+            }
+            .AddLinkNode => {
+                if sut.doc.nodes.len() >= 3u64 {
+                    fail verify.Refused {}
+                }
+                let id = "node_${sut.next_id}"
+                sut.next_id = sut.next_id + 1u64
+                sut.doc.nodes.push(CanvasNode {
+                    id
+                    kind: .Link
+                    x: (sut.next_id * 50u64).to_f64()
+                    y: 60.0
+                    width: 240.0
+                    height: 100.0
+                    url: "https://brulion.app/ref/$id"
+                })
+            }
+            .ConnectLastTwo => {
+                let n = sut.doc.nodes.len()
+                if n < 2u64 || sut.doc.edges.len() >= 2u64 {
+                    fail verify.Refused {}
+                }
+                let eid = "edge_${sut.next_id}"
+                sut.next_id = sut.next_id + 1u64
+                let from_id = sut.doc.nodes[n - 2u64].id.clone()
+                let to_id = sut.doc.nodes[n - 1u64].id.clone()
+                sut.doc.edges.push(CanvasEdge {
+                    id: eid
+                    from_node: from_id
+                    to_node: to_id
+                    from_side: .Some(.Right)
+                    to_side: .Some(.Left)
+                    to_end: "arrow"
+                })
+            }
+            .RemoveLastNode => {
+                if sut.doc.nodes.is_empty() {
+                    fail verify.Refused {}
+                }
+                let removed = sut.doc.nodes.pop() catch {
+                    _ => fail verify.Refused {}
+                }
+                if !sut.bug_keep_dangling_edge {
+                    let kept: Vec<CanvasEdge> = []
+                    for i in 0..sut.doc.edges.len() {
+                        let e = sut.doc.edges[i]
+                        if e.from_node != removed.id && e.to_node != removed.id {
+                            kept.push(e.clone())
+                        }
+                    }
+                    sut.doc.edges = kept
+                }
+            }
+            .SaveAndReload => {
+                if sut.doc.nodes.is_empty() {
+                    fail verify.Refused {}
+                }
+                let rt_ok: bool = provide { std.sys.MemFs } {
+                    let _ = try std.sys.Fs.make_dir_all("/sut_canvas")
+                    match try canvas_save("/sut_canvas", "Live/Board.canvas", sut.doc) {
+                        .Ok(_) => match try canvas_read("/sut_canvas", "Live/Board.canvas") {
+                            .Ok(loaded) => loaded == sut.doc
+                            .Err(_) => false
+                        }
+                        .Err(_) => false
+                    }
+                }
+                sut.saved_ok = sut.saved_ok && rt_ok
+            }
+        }
+
+        let valid_ok = (try validate_canvas(sut.doc)).is_ok()
+        let edges_ok = check_all_edges_resolve(sut.doc)
+        sut.referential_integrity = sut.referential_integrity && valid_ok && edges_ok
+
+        // Probe: injecting a dangling edge MUST always be rejected by validate_canvas
+        let bad_probe = sut.doc.clone()
+        bad_probe.edges.push(CanvasEdge {
+            id: "probe_dangling"
+            from_node: "nonexistent_from"
+            to_node: "nonexistent_to"
+        })
+        let rejected = (try validate_canvas(bad_probe)) is .Err(.DanglingEdge(_))
+        sut.dangling_rejected = sut.dangling_rejected && rejected
+        sut.steps = sut.steps + 1u8
+    }
+}
+
+test "PROVED Theorem 19B: CanvasDoc lifecycle Spec.explore + real MemFs Spec.conform" {
+    let sp = verify.spec<CanvasLifeModel, CanvasLifeState, CanvasLifeAct>(CanvasLifeModel {})
+    let explored = sp.try_explore(.{ name: "theorem19b_canvas_explore", deadlock: false })
+    explored.verdict.assert_proved()
+    if explored.verdict is .Proved { stats: .Graph { states, edges, depth, .. } } {
+        assert states > 0u64 && edges > 0u64
+        let _ = dbg("PROOF[Theorem 19B - CanvasDoc Lifecycle explore]: states=$states edges=$edges depth=$depth")
+    }
+
+    let sut = RealCanvasLifeSut {
+        doc: empty_canvas()
+        next_id: 1u64
+        saved_ok: true
+        referential_integrity: true
+        dangling_rejected: true
+        steps: 0u8
+        bug_keep_dangling_edge: false
+    }
+    let conf = sp.try_conform(explored.space, mut sut, .{ name: "theorem19b_canvas_conform" })
+    conf.assert_proved()
+    if conf is .Proved { stats: .Graph { states, edges, depth, .. } } {
+        assert states > 0u64 && edges > 0u64
+        let _ = dbg("PROOF[Theorem 19B - CanvasDoc Lifecycle conform]: states=$states edges=$edges depth=$depth")
+    }
+}
+
+// =============================================================================
+// Theorem 19C: Real `fit_fsrs_weights` Optimizer `Spec.explore` + `Spec.conform`
+// =============================================================================
+
+@derive(Copy, Eq, Hash, Show)
+struct FsrsFitLifeState {
+    easy_cards: u8
+    lapse_cards: u8
+    mixed_cards: u8
+    fits_run: u8
+    loss_monotone: bool
+    bounds_ok: bool
+    rmse_ok: bool
+    samples_ok: bool
+}
+
+@derive(Copy, Eq, Hash, Show)
+enum FsrsFitLifeAct {
+    AddEasyTrace
+    AddLapseTrace
+    AddMixedTrace
+    RunFitQuick
+    RunFitDeep
+}
+
+@derive(Copy)
+struct FsrsFitLifeModel {}
+
+impl verify.Named<FsrsFitLifeAct> for FsrsFitLifeModel {
+    fn action_name(_m: FsrsFitLifeModel, a: FsrsFitLifeAct) -> str {
+        match a {
+            .AddEasyTrace => "add_easy_trace"
+            .AddLapseTrace => "add_lapse_trace"
+            .AddMixedTrace => "add_mixed_trace"
+            .RunFitQuick => "run_fit_quick"
+            .RunFitDeep => "run_fit_deep"
+        }
+    }
+}
+
+impl verify.Model<FsrsFitLifeState, FsrsFitLifeAct> for FsrsFitLifeModel {
+    fn init(_m: FsrsFitLifeModel, mut out: Vec<FsrsFitLifeState>) {
+        out.push(FsrsFitLifeState {
+            easy_cards: 0u8
+            lapse_cards: 0u8
+            mixed_cards: 0u8
+            fits_run: 0u8
+            loss_monotone: true
+            bounds_ok: true
+            rmse_ok: true
+            samples_ok: true
+        })
+    }
+
+    fn actions(_m: FsrsFitLifeModel, s: FsrsFitLifeState, mut out: Vec<FsrsFitLifeAct>) {
+        let total_cards = s.easy_cards + s.lapse_cards + s.mixed_cards
+        if total_cards < 3u8 {
+            if s.easy_cards < 2u8 {
+                out.push(.AddEasyTrace)
+            }
+            if s.lapse_cards < 2u8 {
+                out.push(.AddLapseTrace)
+            }
+            if s.mixed_cards < 1u8 {
+                out.push(.AddMixedTrace)
+            }
+        }
+        if total_cards >= 1u8 && s.fits_run < 2u8 {
+            out.push(.RunFitQuick)
+            out.push(.RunFitDeep)
+        }
+    }
+
+    fn step(_m: FsrsFitLifeModel, s: FsrsFitLifeState, a: FsrsFitLifeAct) -> Option<FsrsFitLifeState> {
+        let total_cards = s.easy_cards + s.lapse_cards + s.mixed_cards
+        match a {
+            .AddEasyTrace => {
+                if total_cards >= 3u8 || s.easy_cards >= 2u8 { return .None }
+                .Some(FsrsFitLifeState { easy_cards: s.easy_cards + 1u8, ..s })
+            }
+            .AddLapseTrace => {
+                if total_cards >= 3u8 || s.lapse_cards >= 2u8 { return .None }
+                .Some(FsrsFitLifeState { lapse_cards: s.lapse_cards + 1u8, ..s })
+            }
+            .AddMixedTrace => {
+                if total_cards >= 3u8 || s.mixed_cards >= 1u8 { return .None }
+                .Some(FsrsFitLifeState { mixed_cards: s.mixed_cards + 1u8, ..s })
+            }
+            .RunFitQuick | .RunFitDeep => {
+                if total_cards == 0u8 || s.fits_run >= 2u8 { return .None }
+                .Some(FsrsFitLifeState { fits_run: s.fits_run + 1u8, ..s })
+            }
+        }
+    }
+
+    fn check(_m: FsrsFitLifeModel, s: FsrsFitLifeState, mut broken: Vec<verify.FailureId>) {
+        if !s.loss_monotone {
+            broken.push(verify.FailureId.invariant("fsrs_fit", .Custom("final_loss_exceeded_initial_loss")))
+        }
+        if !s.bounds_ok {
+            broken.push(verify.FailureId.invariant("fsrs_fit", .Custom("weight_out_of_domain_bounds")))
+        }
+        if !s.rmse_ok {
+            broken.push(verify.FailureId.invariant("fsrs_fit", .Custom("rmse_bins_out_of_range")))
+        }
+        if !s.samples_ok {
+            broken.push(verify.FailureId.invariant("fsrs_fit", .Custom("sample_count_mismatch")))
+        }
+    }
+}
+
+struct RealFsrsFitSut {
+    traces: Vec<CardReviewTrace>
+    easy_cards: u8
+    lapse_cards: u8
+    mixed_cards: u8
+    fits_run: u8
+    loss_monotone: bool
+    bounds_ok: bool
+    rmse_ok: bool
+    samples_ok: bool
+    bug_violate_fit_invariants: bool
+}
+
+impl verify.Sut<FsrsFitLifeState, FsrsFitLifeAct> for RealFsrsFitSut {
+    fn reset(mut sut: RealFsrsFitSut) {
+        sut.traces.clear()
+        sut.easy_cards = 0u8
+        sut.lapse_cards = 0u8
+        sut.mixed_cards = 0u8
+        sut.fits_run = 0u8
+        sut.loss_monotone = true
+        sut.bounds_ok = true
+        sut.rmse_ok = true
+        sut.samples_ok = true
+    }
+
+    fn observe(sut: RealFsrsFitSut) -> FsrsFitLifeState {
+        FsrsFitLifeState {
+            easy_cards: sut.easy_cards
+            lapse_cards: sut.lapse_cards
+            mixed_cards: sut.mixed_cards
+            fits_run: sut.fits_run
+            loss_monotone: sut.loss_monotone
+            bounds_ok: sut.bounds_ok
+            rmse_ok: sut.rmse_ok
+            samples_ok: sut.samples_ok
+        }
+    }
+
+    fn apply(mut sut: RealFsrsFitSut, a: FsrsFitLifeAct) fails { verify.Refused } {
+        let total_cards = sut.easy_cards + sut.lapse_cards + sut.mixed_cards
+        match a {
+            .AddEasyTrace => {
+                if total_cards >= 3u8 || sut.easy_cards >= 2u8 { fail verify.Refused {} }
+                sut.traces.push(CardReviewTrace {
+                    reviews: [
+                        ReviewObs { elapsed_days: 0.0, grade: .Good }
+                        ReviewObs { elapsed_days: 25.0, grade: .Good }
+                        ReviewObs { elapsed_days: 60.0, grade: .Easy }
+                    ]
+                })
+                sut.easy_cards = sut.easy_cards + 1u8
+            }
+            .AddLapseTrace => {
+                if total_cards >= 3u8 || sut.lapse_cards >= 2u8 { fail verify.Refused {} }
+                sut.traces.push(CardReviewTrace {
+                    reviews: [
+                        ReviewObs { elapsed_days: 0.0, grade: .Good }
+                        ReviewObs { elapsed_days: 2.0, grade: .Again }
+                        ReviewObs { elapsed_days: 4.0, grade: .Again }
+                    ]
+                })
+                sut.lapse_cards = sut.lapse_cards + 1u8
+            }
+            .AddMixedTrace => {
+                if total_cards >= 3u8 || sut.mixed_cards >= 1u8 { fail verify.Refused {} }
+                sut.traces.push(CardReviewTrace {
+                    reviews: [
+                        ReviewObs { elapsed_days: 0.0, grade: .Hard }
+                        ReviewObs { elapsed_days: 0.3, grade: .Good }
+                        ReviewObs { elapsed_days: 5.0, grade: .Good }
+                        ReviewObs { elapsed_days: 14.0, grade: .Again }
+                    ]
+                })
+                sut.mixed_cards = sut.mixed_cards + 1u8
+            }
+            .RunFitQuick | .RunFitDeep => {
+                if total_cards == 0u8 || sut.fits_run >= 2u8 { fail verify.Refused {} }
+                let iters = if a is .RunFitQuick { 3u64 } else { 8u64 }
+                let res = fit_fsrs_weights(sut.traces, iters) catch {
+                    _ => fail verify.Refused {}
+                }
+                let expected_samples = (sut.easy_cards.to_u64() + sut.lapse_cards.to_u64() + sut.mixed_cards.to_u64()) * 2u64
+                if sut.bug_violate_fit_invariants {
+                    // Planted mutation: unclipped out-of-bounds weight and increased loss
+                    let bad_w = res.weights.clone()
+                    bad_w[20u64] = 1.5
+                    let bad_loss = res.initial_loss + 0.25
+                    sut.loss_monotone = sut.loss_monotone && (bad_loss <= res.initial_loss)
+                    sut.bounds_ok = sut.bounds_ok && weights_within_bounds(bad_w)
+                } else {
+                    let recomputed = compute_fsrs_log_loss(sut.traces, res.weights, 0.0)
+                    let mono = res.final_loss.is_finite()
+                        && res.initial_loss.is_finite()
+                        && res.final_loss <= res.initial_loss + 1e-12
+                        && approx_eq(recomputed, res.final_loss, 1e-9)
+                    let b_ok = weights_within_bounds(res.weights)
+                    let r_ok = res.rmse_bins.is_finite() && res.rmse_bins >= 0.0 && res.rmse_bins <= 1.0
+                    let s_ok = res.sample_count == expected_samples
+                    sut.loss_monotone = sut.loss_monotone && mono
+                    sut.bounds_ok = sut.bounds_ok && b_ok
+                    sut.rmse_ok = sut.rmse_ok && r_ok
+                    sut.samples_ok = sut.samples_ok && s_ok
+                }
+                sut.fits_run = sut.fits_run + 1u8
+            }
+        }
+    }
+}
+
+test "PROVED Theorem 19C: real fit_fsrs_weights Spec.explore + Spec.conform" {
+    let sp = verify.spec<FsrsFitLifeModel, FsrsFitLifeState, FsrsFitLifeAct>(FsrsFitLifeModel {})
+    let explored = sp.try_explore(.{ name: "theorem19c_fsrs_fit_explore", deadlock: false })
+    explored.verdict.assert_proved()
+    if explored.verdict is .Proved { stats: .Graph { states, edges, depth, .. } } {
+        assert states > 0u64 && edges > 0u64
+        let _ = dbg("PROOF[Theorem 19C - FSRS-6 Fit explore]: states=$states edges=$edges depth=$depth")
+    }
+
+    let sut = RealFsrsFitSut {
+        traces: []
+        easy_cards: 0u8
+        lapse_cards: 0u8
+        mixed_cards: 0u8
+        fits_run: 0u8
+        loss_monotone: true
+        bounds_ok: true
+        rmse_ok: true
+        samples_ok: true
+        bug_violate_fit_invariants: false
+    }
+    let conf = sp.try_conform(explored.space, mut sut, .{ name: "theorem19c_fsrs_fit_conform" })
+    conf.assert_proved()
+    if conf is .Proved { stats: .Graph { states, edges, depth, .. } } {
+        assert states > 0u64 && edges > 0u64
+        let _ = dbg("PROOF[Theorem 19C - FSRS-6 Fit conform]: states=$states edges=$edges depth=$depth")
+    }
+}
+
+// =============================================================================
+// Theorem 19D: 4 Fail-First Mutation Gates (`verify.assert_all_break`)
+// =============================================================================
+
+/// Mutant 1: buggy canvas validator that fails to reject dangling edges.
+priv fn buggy_validate_canvas_accepts_dangling(doc: CanvasDoc) -> bool {
+    // Intentionally omits edge endpoint lookup!
+    let _ = doc.nodes.len()
+    true
+}
+
+/// Mutant 2: buggy Excalidraw importer that keeps `isDeleted: true` elements.
+priv fn buggy_import_excalidraw_keeps_deleted(excalidraw_json: str) -> Vec<str> {
+    let ids: Vec<str> = []
+    if (try std.json.Value.parse(excalidraw_json)) is .Ok(root) {
+        if root.get_view("elements") is .Some(arr) && arr.is_array() {
+            for i in 0..arr.len() {
+                if arr.at_view(i) is .Some(ev) {
+                    if ev.get_view("id") is .Some(idv) {
+                        if idv.as_str() is .Some(s) {
+                            ids.push(s)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    ids
+}
+
+/// Mutant 4: buggy occlusion validator that ignores `x + width <= 1.0001` & `y + height <= 1.0001`.
+priv fn buggy_validate_occlusion_ignores_overflow(spec: OcclusionCardSpec) -> bool {
+    !spec.masks.is_empty()
+}
+
+test "PROVED Theorem 19D: fail-first mutation gates catch all planted Canvas, Excalidraw, FSRS, and Occlusion bugs" {
+    // Gate 1: `canvas_dangling_edge_accepted` (both real SUT conform AND property check!)
+    let sp_canvas = verify.spec<CanvasLifeModel, CanvasLifeState, CanvasLifeAct>(CanvasLifeModel {})
+    let exp_canvas = sp_canvas.try_explore(.{ name: "t19d_canvas_exp", deadlock: false })
+    let mut_canvas_sut = RealCanvasLifeSut {
+        doc: empty_canvas()
+        next_id: 1u64
+        saved_ok: true
+        referential_integrity: true
+        dangling_rejected: true
+        steps: 0u8
+        bug_keep_dangling_edge: true
+    }
+    let gate_canvas_conform = sp_canvas.try_conform(exp_canvas.space, mut mut_canvas_sut, .{ name: "t19d_mut_canvas_dangling_conform" })
+
+    let gate_canvas_prop = verify.check(.{ name: "t19d_mut_canvas_dangling_prop", seed: 20261921u64, trials: 100u64, shrink_replays: 32u64 }) { mut t =>
+        let base = gen_valid_canvas(mut t)
+        base.edges.push(CanvasEdge { id: "e_bad", from_node: "missing_src", to_node: "missing_dst" })
+        // Invariant requires dangling edge to be rejected (`!accepted`)
+        !buggy_validate_canvas_accepts_dangling(base)
+    }
+
+    // Gate 2: `excalidraw_keeps_deleted_element`
+    let gate_excalidraw = verify.check(.{ name: "t19d_mut_excalidraw_deleted", seed: 20261922u64, trials: 100u64, shrink_replays: 32u64 }) { mut t =>
+        let (ex_json, expected_live) = gen_excalidraw_scene_with_deleted(mut t)
+        let buggy_ids = buggy_import_excalidraw_keeps_deleted(ex_json)
+        let no_deleted = for i in 0..buggy_ids.len() {
+            if buggy_ids[i].starts_with("del_") {
+                break false
+            }
+        } else {
+            true
+        }
+        buggy_ids.len() == expected_live && no_deleted
+    }
+
+    // Gate 3: `fsrs_fit_violates_weight_bounds_or_increases_loss`
+    let sp_fsrs = verify.spec<FsrsFitLifeModel, FsrsFitLifeState, FsrsFitLifeAct>(FsrsFitLifeModel {})
+    let exp_fsrs = sp_fsrs.try_explore(.{ name: "t19d_fsrs_exp", deadlock: false })
+    let mut_fsrs_sut = RealFsrsFitSut {
+        traces: []
+        easy_cards: 0u8
+        lapse_cards: 0u8
+        mixed_cards: 0u8
+        fits_run: 0u8
+        loss_monotone: true
+        bounds_ok: true
+        rmse_ok: true
+        samples_ok: true
+        bug_violate_fit_invariants: true
+    }
+    let gate_fsrs = sp_fsrs.try_conform(exp_fsrs.space, mut mut_fsrs_sut, .{ name: "t19d_mut_fsrs_bounds_loss" })
+
+    // Gate 4: `occlusion_accepts_out_of_bounds_mask`
+    let gate_occlusion = verify.check(.{ name: "t19d_mut_occlusion_bounds", seed: 20261923u64, trials: 100u64, shrink_replays: 32u64 }) { mut t =>
+        let bad_occ = gen_out_of_bounds_occlusion(mut t)
+        !buggy_validate_occlusion_ignores_overflow(bad_occ)
+    }
+
+    verify.assert_all_break([
+        verify.breaks("canvas_dangling_edge_accepted", gate_canvas_prop, .{})
+        verify.breaks("canvas_lifecycle_dangling_edge_conform", gate_canvas_conform, .{})
+        verify.breaks("excalidraw_keeps_deleted_element", gate_excalidraw, .{})
+        verify.breaks("fsrs_fit_violates_weight_bounds_or_increases_loss", gate_fsrs, .{})
+        verify.breaks("occlusion_accepts_out_of_bounds_mask", gate_occlusion, .{})
+    ])
+
+    let _ = dbg("PROOF[Theorem 19D - Mutation Gates]: 5/5 fail-first mutation gates caught (canvas_dangling_edge_accepted, canvas_lifecycle_dangling_edge_conform, excalidraw_keeps_deleted_element, fsrs_fit_violates_weight_bounds_or_increases_loss, occlusion_accepts_out_of_bounds_mask)")
+}

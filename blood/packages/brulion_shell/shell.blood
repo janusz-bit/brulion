@@ -80,7 +80,8 @@ pub struct ReplaceUndoRecord {
 }
 
 /// Stateful pure-Blood Brulion `AppShell` session engine (`caps: []`, works over `MemFs` & `Host`
-/// via `needs { std.sys.Fs }`).
+/// via `needs { std.sys.Fs }`). Implements 217/229 canonical RPCs natively in pure Blood and
+/// enforces fail-closed delegation to audited Rust for the 12 `encryption.*` & `lock.*` TCB RPCs.
 pub struct AppShell {
     pub vault_root: Option<str>
     pub index: brulion_index.VaultIndex
@@ -113,6 +114,10 @@ pub struct AppShell {
     pub replace_undos: Map<str, ReplaceUndoRecord>
     pub next_undo_id: u64
     pub next_unique_seq: u64
+    pub editor_doc: Option<brulion_editor.EditorDocument>
+    pub vim_state: brulion_editor.VimState
+    pub spell_ignored: Vec<str>
+    pub sync_config: brulion_sync.SyncConfig
 }
 
 /// Default Brulion keyboard shortcuts used by `hotkeys.list` and `hotkeys.resetAll`.
@@ -162,6 +167,15 @@ pub fn AppShell.new(now: brulion_dates.DateTime) -> AppShell {
         replace_undos: Map.new<str, ReplaceUndoRecord>()
         next_undo_id: 1u64
         next_unique_seq: 1u64
+        editor_doc: .None
+        vim_state: brulion_editor.VimState.new("")
+        spell_ignored: []
+        sync_config: brulion_sync.SyncConfig {
+            backend: .Syncthing
+            target_path_or_url: ""
+            device_id: "local-blood"
+            enabled: true
+        }
     }
 }
 
@@ -174,9 +188,8 @@ pub fn AppShell.poll_events(mut s: AppShell) -> Vec<HostEvent> {
 /// - Unknown methods fail with `error_code: "method_not_found"`.
 /// - `RustCryptoFfi` methods (`encryption.*`, `lock.*`) fail closed with
 ///   `error_code: "delegate_rust_ffi"` naming `contracts/brulion_ffi.h`.
-/// - `Wave4Deferred` methods fail closed with `error_code: "unsupported_in_wave3"`.
-/// - `NativeBlood` methods validate `params_json` and execute real pure-Blood logic over
-///   `std.sys.Fs` and session state.
+/// - `NativeBlood` methods (all 217 non-crypto RPCs) validate `params_json` and execute real
+///   pure-Blood logic over `std.sys.Fs` and session state.
 pub fn AppShell.call(mut s: AppShell, method: str, params_json: str) -> ShellReply needs { std.sys.Fs } {
     let route = match classify_rpc_method(method) {
         .Some(r) => r
@@ -198,8 +211,8 @@ pub fn AppShell.call(mut s: AppShell, method: str, params_json: str) -> ShellRep
         .Wave4Deferred => return err_reply(
             method
             .Wave4Deferred
-            "unsupported_in_wave3"
-            "Method '$method' is deferred to Wave 4 / coordinator extension wiring"
+            "unsupported_in_wave4"
+            "Method '$method' is deferred"
         )
         .NativeBlood => {}
     }
@@ -218,6 +231,15 @@ pub fn AppShell.call(mut s: AppShell, method: str, params_json: str) -> ShellRep
         return reply
     }
     if dispatch_wave3_methods(mut s, method, params_json) is .Some(reply) {
+        return reply
+    }
+    if dispatch_wave4_editor_canvas(mut s, method, params_json) is .Some(reply) {
+        return reply
+    }
+    if dispatch_wave4_io_tools(mut s, method, params_json) is .Some(reply) {
+        return reply
+    }
+    if dispatch_wave4_sync_code(mut s, method, params_json) is .Some(reply) {
         return reply
     }
 

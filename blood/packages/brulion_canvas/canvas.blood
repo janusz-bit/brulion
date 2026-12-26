@@ -1,0 +1,507 @@
+namespace brulion_canvas
+
+// =============================================================================
+// JSON Canvas 1.0 Implementation (`canvas.list`, `canvas.read`, `canvas.save`)
+// Reference: https://jsoncanvas.org/spec/1.0/ and rust/crates/brulion-canvas/
+// =============================================================================
+
+/// Constructs an empty JSON Canvas 1.0 document.
+pub fn empty_canvas() -> CanvasDoc {
+    CanvasDoc {}
+}
+
+/// Canonical JSON Canvas 1.0 string wire name for `CanvasNodeKind`.
+pub fn canvas_node_kind_str(kind: CanvasNodeKind) -> str {
+    match kind {
+        .Text => "text"
+        .File => "file"
+        .Link => "link"
+        .Group => "group"
+    }
+}
+
+/// Parses a JSON Canvas 1.0 node `type` string.
+pub fn parse_canvas_node_kind(raw: str) -> Option<CanvasNodeKind> {
+    if raw == "text" {
+        .Some(.Text)
+    } else if raw == "file" {
+        .Some(.File)
+    } else if raw == "link" {
+        .Some(.Link)
+    } else if raw == "group" {
+        .Some(.Group)
+    } else {
+        .None
+    }
+}
+
+/// Canonical JSON Canvas 1.0 string wire name for `CanvasSide`.
+pub fn canvas_side_str(side: CanvasSide) -> str {
+    match side {
+        .Top => "top"
+        .Right => "right"
+        .Bottom => "bottom"
+        .Left => "left"
+    }
+}
+
+/// Parses a JSON Canvas 1.0 side string (`top`, `right`, `bottom`, `left`).
+pub fn parse_canvas_side(raw: str) -> Option<CanvasSide> {
+    if raw == "top" {
+        .Some(.Top)
+    } else if raw == "right" {
+        .Some(.Right)
+    } else if raw == "bottom" {
+        .Some(.Bottom)
+    } else if raw == "left" {
+        .Some(.Left)
+    } else {
+        .None
+    }
+}
+
+/// Validates that a Canvas `Link` node URL is non-empty, free of control characters,
+/// and strictly rejects dangerous schemes such as `javascript:`, `data:`, `vbscript:`, `file:`,
+/// `blob:`, and `about:` (allowing only `http:`, `https:`, `mailto:`, or scheme-less URLs).
+pub fn is_safe_canvas_url(url: str) -> bool {
+    let trimmed = url.trim()
+    if trimmed.is_empty() || trimmed.len() > 8192u64 {
+        return false
+    }
+    if contains_control_chars(url) || contains_control_chars(trimmed) {
+        return false
+    }
+    let b: [u8] = trimmed
+    let colon_idx: Option<u64> = .None
+    for i in 0..b.len() {
+        let ch = b[i]
+        if ch == 58u8 {
+            colon_idx = .Some(i)
+            break
+        }
+        if ch == 47u8 || ch == 63u8 || ch == 35u8 {
+            break
+        }
+    }
+    match colon_idx {
+        .None => true
+        .Some(idx) => {
+            if idx == 0u64 {
+                return false
+            }
+            let scheme_bytes = std.bytes.Bytes.with_capacity(idx)
+            for i in 0..idx {
+                let ch = b[i]
+                if ch == 32u8 {
+                    continue
+                }
+                if ch >= 65u8 && ch <= 90u8 {
+                    scheme_bytes.push_byte(ch + 32u8)
+                } else {
+                    scheme_bytes.push_byte(ch)
+                }
+            }
+            let scheme = scheme_bytes.to_str() ?? ""
+            scheme == "http" || scheme == "https" || scheme == "mailto"
+        }
+    }
+}
+
+/// Validates every structural, geometric, referential, path-jail, URL-safety, and DoS invariant
+/// of a JSON Canvas 1.0 document.
+pub fn validate_canvas(doc: CanvasDoc) -> () fails { CanvasError } {
+    if doc.nodes.len() > MAX_CANVAS_NODES {
+        fail .LimitExceeded("canvas exceeds maximum node count (10000)")
+    }
+    if doc.edges.len() > MAX_CANVAS_EDGES {
+        fail .LimitExceeded("canvas exceeds maximum edge count (10000)")
+    }
+
+    let node_ids = Set.new<str>()
+    for i in 0..doc.nodes.len() {
+        let node = doc.nodes[i]
+        if node.id.is_empty() || contains_control_chars(node.id) {
+            fail .ValidationFailed("canvas node id must be non-empty without control chars")
+        }
+        if !node_ids.insert(node.id.clone()) {
+            fail .DuplicateNodeId("duplicate canvas node id: ${node.id}")
+        }
+        if !node.x.is_finite() || !node.y.is_finite()
+            || !node.width.is_finite() || !node.height.is_finite()
+        {
+            fail .NonFiniteCoord("canvas node ${node.id} has non-finite geometry")
+        }
+        if std.f64.abs(node.x) > CANVAS_COORD_LIMIT
+            || std.f64.abs(node.y) > CANVAS_COORD_LIMIT
+            || node.width > CANVAS_COORD_LIMIT
+            || node.height > CANVAS_COORD_LIMIT
+        {
+            fail .NonFiniteCoord("canvas node ${node.id} exceeds coordinate limit")
+        }
+        if node.width <= 0.0 || node.height <= 0.0 {
+            fail .InvalidDimension("canvas node ${node.id} must have positive width and height")
+        }
+
+        match node.kind {
+            .File => {
+                if node.file.is_empty() {
+                    fail .InvalidPath("canvas file node ${node.id} requires non-empty file path")
+                }
+                let _ = brulion_vault.note_rel_path(node.file) catch {
+                    _ => fail .InvalidPath("canvas file node ${node.id} path escapes vault jail: ${node.file}")
+                }
+            }
+            .Link => {
+                if !is_safe_canvas_url(node.url) {
+                    fail .UnsafeUrl("canvas link node ${node.id} has unsafe or empty URL: ${node.url}")
+                }
+            }
+            .Group => {
+                if !node.background.is_empty() {
+                    let _ = brulion_vault.normalize_vault_rel(node.background) catch {
+                        _ => fail .InvalidPath("canvas group ${node.id} background escapes vault jail: ${node.background}")
+                    }
+                }
+                if !node.background_style.is_empty()
+                    && node.background_style != "cover"
+                    && node.background_style != "ratio"
+                    && node.background_style != "repeat"
+                {
+                    fail .ValidationFailed("canvas group ${node.id} has invalid backgroundStyle: ${node.background_style}")
+                }
+            }
+            .Text => {}
+        }
+    }
+
+    let edge_ids = Set.new<str>()
+    for i in 0..doc.edges.len() {
+        let edge = doc.edges[i]
+        if edge.id.is_empty() || contains_control_chars(edge.id) {
+            fail .ValidationFailed("canvas edge id must be non-empty without control chars")
+        }
+        if !edge_ids.insert(edge.id.clone()) {
+            fail .ValidationFailed("duplicate canvas edge id: ${edge.id}")
+        }
+        if !node_ids.contains(edge.from_node) {
+            fail .DanglingEdge("canvas edge ${edge.id} references missing fromNode: ${edge.from_node}")
+        }
+        if !node_ids.contains(edge.to_node) {
+            fail .DanglingEdge("canvas edge ${edge.id} references missing toNode: ${edge.to_node}")
+        }
+        if !edge.from_end.is_empty() && edge.from_end != "none" && edge.from_end != "arrow" {
+            fail .ValidationFailed("canvas edge ${edge.id} has invalid fromEnd: ${edge.from_end}")
+        }
+        if !edge.to_end.is_empty() && edge.to_end != "none" && edge.to_end != "arrow" {
+            fail .ValidationFailed("canvas edge ${edge.id} has invalid toEnd: ${edge.to_end}")
+        }
+    }
+}
+
+/// Parses a JSON Canvas 1.0 text document into a typed `CanvasDoc`.
+pub fn parse_canvas_json(raw: str) -> CanvasDoc fails { CanvasError } {
+    if raw.len() > MAX_CANVAS_BYTES {
+        fail .LimitExceeded("canvas JSON exceeds 16 MiB size limit")
+    }
+    let clean_raw = strip_utf8_bom(raw)
+    let root = std.json.Value.parse(clean_raw) catch {
+        _ => fail .MalformedJson("invalid JSON syntax in canvas document")
+    }
+    if !root.is_object() {
+        fail .MalformedJson("canvas JSON root must be an object")
+    }
+
+    let nodes: Vec<CanvasNode> = []
+    if root.get_view("nodes") is .Some(nodes_val) {
+        if !nodes_val.is_array() {
+            fail .MalformedJson("canvas 'nodes' field must be an array")
+        }
+        let n_count = nodes_val.len()
+        if n_count > MAX_CANVAS_NODES {
+            fail .LimitExceeded("canvas 'nodes' exceeds 10000 limit")
+        }
+        for i in 0..n_count {
+            let .Some(nv) = nodes_val.at_view(i) else {
+                fail .MalformedJson("missing node element")
+            }
+            nodes.push(parse_canvas_node(nv)?)
+        }
+    }
+
+    let edges: Vec<CanvasEdge> = []
+    if root.get_view("edges") is .Some(edges_val) {
+        if !edges_val.is_array() {
+            fail .MalformedJson("canvas 'edges' field must be an array")
+        }
+        let e_count = edges_val.len()
+        if e_count > MAX_CANVAS_EDGES {
+            fail .LimitExceeded("canvas 'edges' exceeds 10000 limit")
+        }
+        for i in 0..e_count {
+            let .Some(ev) = edges_val.at_view(i) else {
+                fail .MalformedJson("missing edge element")
+            }
+            edges.push(parse_canvas_edge(ev)?)
+        }
+    }
+
+    CanvasDoc { nodes, edges }
+}
+
+priv fn parse_canvas_node(obj: std.json.Value) -> CanvasNode fails { CanvasError } {
+    if !obj.is_object() {
+        fail .MalformedJson("canvas node entry must be an object")
+    }
+    let id = req_json_str(obj, "id")?
+    let type_str = req_json_str(obj, "type")?
+    let .Some(kind) = parse_canvas_node_kind(type_str) else {
+        fail .MalformedJson("unknown canvas node type: $type_str")
+    }
+    let x = req_json_f64(obj, "x")?
+    let y = req_json_f64(obj, "y")?
+    let width = req_json_f64(obj, "width")?
+    let height = req_json_f64(obj, "height")?
+
+    let color = opt_json_str(obj, "color")?
+    let text = opt_json_str(obj, "text")?
+    let file = opt_json_str(obj, "file")?
+    let subpath = opt_json_str(obj, "subpath")?
+    let url = opt_json_str(obj, "url")?
+    let label = opt_json_str(obj, "label")?
+    let background = opt_json_str(obj, "background")?
+    let background_style = opt_json_str(obj, "backgroundStyle")?
+
+    CanvasNode {
+        id
+        kind
+        x
+        y
+        width
+        height
+        color
+        text
+        file
+        subpath
+        url
+        label
+        background
+        background_style
+    }
+}
+
+priv fn parse_canvas_edge(obj: std.json.Value) -> CanvasEdge fails { CanvasError } {
+    if !obj.is_object() {
+        fail .MalformedJson("canvas edge entry must be an object")
+    }
+    let id = req_json_str(obj, "id")?
+    let from_node = req_json_str(obj, "fromNode")?
+    let to_node = req_json_str(obj, "toNode")?
+    let from_side = opt_json_side(obj, "fromSide")?
+    let to_side = opt_json_side(obj, "toSide")?
+    let from_end = opt_json_str(obj, "fromEnd")?
+    let to_end = opt_json_str(obj, "toEnd")?
+    let color = opt_json_str(obj, "color")?
+    let label = opt_json_str(obj, "label")?
+
+    CanvasEdge {
+        id
+        from_node
+        to_node
+        from_side
+        to_side
+        from_end
+        to_end
+        color
+        label
+    }
+}
+
+priv fn req_json_str(obj: std.json.Value, key: str) -> str fails { CanvasError } {
+    let .Some(v) = obj.get_view(key) else {
+        fail .MalformedJson("missing required string field '$key'")
+    }
+    let .Some(s) = v.as_str() else {
+        fail .MalformedJson("field '$key' must be a string")
+    }
+    s
+}
+
+priv fn opt_json_str(obj: std.json.Value, key: str) -> str fails { CanvasError } {
+    match obj.get_view(key) {
+        .None => ""
+        .Some(v) => {
+            if v.is_null() {
+                ""
+            } else {
+                let .Some(s) = v.as_str() else {
+                    fail .MalformedJson("optional field '$key' must be a string or null")
+                }
+                s
+            }
+        }
+    }
+}
+
+priv fn req_json_f64(obj: std.json.Value, key: str) -> f64 fails { CanvasError } {
+    let .Some(v) = obj.get_view(key) else {
+        fail .MalformedJson("missing required number field '$key'")
+    }
+    let .Some(n) = v.as_f64() else {
+        fail .MalformedJson("field '$key' must be a finite number")
+    }
+    if !n.is_finite() {
+        fail .NonFiniteCoord("field '$key' must be finite")
+    }
+    if n == 0.0 { 0.0 } else { n }
+}
+
+priv fn opt_json_side(obj: std.json.Value, key: str) -> Option<CanvasSide> fails { CanvasError } {
+    match obj.get_view(key) {
+        .None => .None
+        .Some(v) => {
+            if v.is_null() {
+                .None
+            } else {
+                let .Some(s) = v.as_str() else {
+                    fail .MalformedJson("side field '$key' must be a string")
+                }
+                if s.is_empty() {
+                    .None
+                } else {
+                    let .Some(side) = parse_canvas_side(s) else {
+                        fail .MalformedJson("invalid canvas side for '$key': $s")
+                    }
+                    .Some(side)
+                }
+            }
+        }
+    }
+}
+
+/// Renders a `CanvasDoc` into canonical RFC 8259 JSON Canvas 1.0 format with lossless round-trip.
+pub fn render_canvas_json(doc: CanvasDoc) -> str {
+    let out = std.text.Builder.with_capacity(256u64 + doc.nodes.len() * 128u64 + doc.edges.len() * 96u64)
+    out.push_str("{\"nodes\":[")
+    for i in 0..doc.nodes.len() {
+        if i > 0u64 {
+            out.push_byte(44u8)
+        }
+        render_canvas_node_into(mut out, doc.nodes[i])
+    }
+    out.push_str("],\"edges\":[")
+    for i in 0..doc.edges.len() {
+        if i > 0u64 {
+            out.push_byte(44u8)
+        }
+        render_canvas_edge_into(mut out, doc.edges[i])
+    }
+    out.push_str("]}")
+    out.finish()
+}
+
+priv fn render_canvas_node_into(mut out: std.text.Builder, n: CanvasNode) {
+    out.push_byte(123u8)
+    push_json_field_str(mut out, true, "id", n.id)
+    push_json_field_str(mut out, false, "type", canvas_node_kind_str(n.kind))
+    push_json_field_f64(mut out, false, "x", n.x)
+    push_json_field_f64(mut out, false, "y", n.y)
+    push_json_field_f64(mut out, false, "width", n.width)
+    push_json_field_f64(mut out, false, "height", n.height)
+    if !n.color.is_empty() {
+        push_json_field_str(mut out, false, "color", n.color)
+    }
+    if n.kind is .Text || !n.text.is_empty() {
+        push_json_field_str(mut out, false, "text", n.text)
+    }
+    if n.kind is .File || !n.file.is_empty() {
+        push_json_field_str(mut out, false, "file", n.file)
+    }
+    if !n.subpath.is_empty() {
+        push_json_field_str(mut out, false, "subpath", n.subpath)
+    }
+    if n.kind is .Link || !n.url.is_empty() {
+        push_json_field_str(mut out, false, "url", n.url)
+    }
+    if !n.label.is_empty() {
+        push_json_field_str(mut out, false, "label", n.label)
+    }
+    if !n.background.is_empty() {
+        push_json_field_str(mut out, false, "background", n.background)
+    }
+    if !n.background_style.is_empty() {
+        push_json_field_str(mut out, false, "backgroundStyle", n.background_style)
+    }
+    out.push_byte(125u8)
+}
+
+priv fn render_canvas_edge_into(mut out: std.text.Builder, e: CanvasEdge) {
+    out.push_byte(123u8)
+    push_json_field_str(mut out, true, "id", e.id)
+    push_json_field_str(mut out, false, "fromNode", e.from_node)
+    if e.from_side is .Some(s) {
+        push_json_field_str(mut out, false, "fromSide", canvas_side_str(s))
+    }
+    if !e.from_end.is_empty() {
+        push_json_field_str(mut out, false, "fromEnd", e.from_end)
+    }
+    push_json_field_str(mut out, false, "toNode", e.to_node)
+    if e.to_side is .Some(s) {
+        push_json_field_str(mut out, false, "toSide", canvas_side_str(s))
+    }
+    if !e.to_end.is_empty() {
+        push_json_field_str(mut out, false, "toEnd", e.to_end)
+    }
+    if !e.color.is_empty() {
+        push_json_field_str(mut out, false, "color", e.color)
+    }
+    if !e.label.is_empty() {
+        push_json_field_str(mut out, false, "label", e.label)
+    }
+    out.push_byte(125u8)
+}
+
+/// Lists all `.canvas` files inside a jailed vault, sorted lexicographically.
+pub fn canvas_list(root: str) -> Vec<str>
+    needs { std.sys.Fs }
+    fails { CanvasError }
+{
+    list_vault_files_with_ext(root, ".canvas")?
+}
+
+/// Reads, parses, and validates a `.canvas` document inside a jailed vault.
+pub fn canvas_read(root: str, rel_path: str) -> CanvasDoc
+    needs { std.sys.Fs }
+    fails { CanvasError }
+{
+    let clean_rel = validate_jailed_ext_path(rel_path, ".canvas")?
+    let full = resolve_jailed(root, clean_rel)?
+    let exists = std.sys.Fs.exists(full) catch {
+        e => fail .IoError(std.text.show(e))
+    }
+    if !exists {
+        fail .NotFound("canvas not found: $clean_rel")
+    }
+    let raw = std.sys.Fs.read_text(full) catch {
+        std.sys.IoError { .. } => fail .IoError("failed reading canvas file: $clean_rel")
+        std.Malformed { .. } => fail .MalformedJson("canvas file is not valid UTF-8: $clean_rel")
+    }
+    let doc = parse_canvas_json(raw)?
+    validate_canvas(doc)?
+    doc
+}
+
+/// Validates and persists a `.canvas` document inside a jailed vault, returning the clean rel path.
+pub fn canvas_save(root: str, rel_path: str, doc: CanvasDoc) -> str
+    needs { std.sys.Fs }
+    fails { CanvasError }
+{
+    let clean_rel = validate_jailed_ext_path(rel_path, ".canvas")?
+    validate_canvas(doc)?
+    let full = resolve_jailed(root, clean_rel)?
+    ensure_parent_dir(root, clean_rel)?
+    let encoded = render_canvas_json(doc)
+    std.sys.write_text(full, "$encoded\n") catch {
+        e => fail .IoError(std.text.show(e))
+    }
+    clean_rel
+}

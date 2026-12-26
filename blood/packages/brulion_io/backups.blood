@@ -1,0 +1,535 @@
+namespace brulion_io
+
+/// Returns the default vault backup configuration (enabled, every 24h, keep last 10).
+pub fn default_backup_config() -> BackupConfig {
+    BackupConfig {}
+}
+
+/// Computes the deterministic 4-lane 256-bit FNV-1a tamper-evident checksum over every
+/// manifest field and every file entry (excluding `manifest_checksum` itself).
+pub fn compute_manifest_checksum(manifest: BackupManifest) -> str {
+    let buf = std.text.Builder.with_capacity(256u64 + manifest.total_bytes)
+    buf.push_str("brulion-backup-manifest-v1\n")
+    buf.push_str("id:${manifest.id.len()}:${manifest.id}\n")
+    buf.push_str("created_at:${manifest.created_at.len()}:${manifest.created_at}\n")
+    buf.push_str("note_count:${manifest.note_count}\n")
+    buf.push_str("total_bytes:${manifest.total_bytes}\n")
+    buf.push_str("files:${manifest.files.len()}\n")
+    for f in manifest.files {
+        buf.push_str("entry:${f.rel_path.len()}:${f.rel_path}|${f.size_bytes}|${f.fingerprint.len()}:${f.fingerprint}|${f.content.len()}:${f.content}\n")
+    }
+    fnv256_hex_str(buf.finish())
+}
+
+/// Verifies whole-manifest checksum, note count, total bytes, and every per-file fingerprint.
+/// Fails closed with `IoEngineError.ChecksumMismatch` on any tampering or inconsistency.
+pub fn verify_manifest_integrity(manifest: BackupManifest) -> () fails { IoEngineError } {
+    if manifest.note_count != manifest.files.len() {
+        fail .ChecksumMismatch
+    }
+    let expected_checksum = compute_manifest_checksum(manifest)
+    if manifest.manifest_checksum != expected_checksum {
+        fail .ChecksumMismatch
+    }
+    let sum_bytes = 0u64
+    for f in manifest.files {
+        if f.size_bytes != f.content.len() {
+            fail .ChecksumMismatch
+        }
+        let expected_fp = fnv256_hex_str(f.content)
+        if f.fingerprint != expected_fp {
+            fail .ChecksumMismatch
+        }
+        sum_bytes = sum_bytes + f.size_bytes
+    }
+    if sum_bytes != manifest.total_bytes {
+        fail .ChecksumMismatch
+    }
+}
+
+/// Loads `.brulion/backup-config.json`, returning `default_backup_config()` if absent.
+pub fn backup_load_config(root: str) -> BackupConfig
+    needs { std.sys.Fs }
+    fails { IoEngineError }
+{
+    let clean_root = validate_vault_root(root)?
+    let cfg_full = join_confined(clean_root, ".brulion/backup-config.json")?
+    let exists = std.sys.Fs.exists(cfg_full) catch {
+        e => fail map_io_err(e)
+    }
+    if !exists {
+        return default_backup_config()
+    }
+    let raw = std.sys.Fs.read_text(cfg_full) catch {
+        std.sys.IoError { kind, path } => fail map_io_err(std.sys.IoError { kind, path })
+        std.Malformed { .. } => fail .MalformedData("invalid UTF-8 in .brulion/backup-config.json")
+    }
+    std.json.decode<BackupConfig>(raw) catch {
+        _ => fail .MalformedData("invalid JSON in .brulion/backup-config.json")
+    }
+}
+
+/// Persists `config` into `.brulion/backup-config.json` and returns the saved config.
+pub fn backup_save_config(root: str, config: BackupConfig) -> BackupConfig
+    needs { std.sys.Fs }
+    fails { IoEngineError }
+{
+    let clean_root = validate_vault_root(root)?
+    let brulion_dir = join_confined(clean_root, ".brulion")?
+    std.sys.Fs.make_dir_all(brulion_dir) catch {
+        e => fail map_io_err(e)
+    }
+    let cfg_full = join_confined(clean_root, ".brulion/backup-config.json")?
+    let json = std.json.encode(config)
+    std.sys.write_text(cfg_full, "${json}\n") catch {
+        e => fail map_io_err(e)
+    }
+    config
+}
+
+/// Lists all backup manifests stored in `.brulion/backups/*.json`, sorted newest-first.
+pub fn backup_list(root: str) -> Vec<BackupSummary>
+    needs { std.sys.Fs }
+    fails { IoEngineError }
+{
+    let clean_root = validate_vault_root(root)?
+    let backups_dir = join_confined(clean_root, ".brulion/backups")?
+    let exists = std.sys.Fs.exists(backups_dir) catch {
+        e => fail map_io_err(e)
+    }
+    if !exists {
+        return []
+    }
+    let entries = std.sys.Fs.list(backups_dir) catch {
+        e => fail map_io_err(e)
+    }
+    let out: Vec<BackupSummary> = []
+    for entry in entries {
+        if !(entry.kind is .File) {
+            continue
+        }
+        let stem = match (try entry.name.strip_suffix(".json")) {
+            .Ok(s) => s
+            .Err(_) => continue
+        }
+        let clean_id = validate_backup_id(stem)?
+        let rel_file = ".brulion/backups/${clean_id}.json"
+        let full_path = join_confined(clean_root, rel_file)?
+        let raw = std.sys.Fs.read_text(full_path) catch {
+            std.sys.IoError { kind, path } => fail map_io_err(std.sys.IoError { kind, path })
+            std.Malformed { .. } => fail .MalformedData("invalid UTF-8 in backup ${clean_id}")
+        }
+        let manifest = std.json.decode<BackupManifest>(raw) catch {
+            _ => fail .MalformedData("invalid JSON in backup ${clean_id}")
+        }
+        out.push(BackupSummary {
+            id: manifest.id
+            created_at: manifest.created_at
+            note_count: manifest.note_count
+            total_bytes: manifest.total_bytes
+            manifest_checksum: manifest.manifest_checksum
+            file_path: rel_file
+        })
+    }
+    out.sort_by { (a: BackupSummary, b: BackupSummary) -> Ordering =>
+        let ts_cmp = b.created_at.cmp(a.created_at)
+        if !(ts_cmp is .Equal) {
+            ts_cmp
+        } else {
+            b.id.cmp(a.id)
+        }
+    }
+    out
+}
+
+/// Reads and decodes a stored backup manifest by validated single-segment `backup_id`.
+pub fn backup_read(root: str, backup_id: str) -> BackupManifest
+    needs { std.sys.Fs }
+    fails { IoEngineError }
+{
+    let clean_root = validate_vault_root(root)?
+    let clean_id = validate_backup_id(backup_id)?
+    let full_path = join_confined(clean_root, ".brulion/backups/${clean_id}.json")?
+    let exists = std.sys.Fs.exists(full_path) catch {
+        e => fail map_io_err(e)
+    }
+    if !exists {
+        fail .NotFound
+    }
+    let raw = std.sys.Fs.read_text(full_path) catch {
+        std.sys.IoError { kind, path } => fail map_io_err(std.sys.IoError { kind, path })
+        std.Malformed { .. } => fail .MalformedData("invalid UTF-8 in backup ${clean_id}")
+    }
+    std.json.decode<BackupManifest>(raw) catch {
+        _ => fail .MalformedData("invalid JSON in backup ${clean_id}")
+    }
+}
+
+/// Creates a tamper-evident backup snapshot capturing all jailed `.md` notes under `root`.
+pub fn backup_create(root: str, now_iso: str) -> BackupManifest
+    needs { std.sys.Fs }
+    fails { IoEngineError }
+{
+    let clean_root = validate_vault_root(root)?
+    create_snapshot_with_prefix(clean_root, "backup", now_iso)?
+}
+
+/// Deletes a backup snapshot by strict single-segment ID (rejects `/`, `\`, `..`, NUL, etc.).
+pub fn backup_delete(root: str, backup_id: str) -> ()
+    needs { std.sys.Fs }
+    fails { IoEngineError }
+{
+    let clean_root = validate_vault_root(root)?
+    let clean_id = validate_backup_id(backup_id)?
+    let full_path = join_confined(clean_root, ".brulion/backups/${clean_id}.json")?
+    let exists = std.sys.Fs.exists(full_path) catch {
+        e => fail map_io_err(e)
+    }
+    if !exists {
+        fail .NotFound
+    }
+    std.sys.Fs.remove(full_path) catch {
+        e => fail map_io_err(e)
+    }
+}
+
+/// Restores a stored backup snapshot from `.brulion/backups/<backup_id>.json`.
+/// Verifies checksums and jails every entry BEFORE writing, and snapshots the current
+/// vault into `pre-restore-...` before overwriting any existing notes.
+pub fn backup_restore(root: str, backup_id: str, now_iso: str) -> BackupRestoreResult
+    needs { std.sys.Fs }
+    fails { IoEngineError }
+{
+    let clean_root = validate_vault_root(root)?
+    let clean_id = validate_backup_id(backup_id)?
+    let full_path = join_confined(clean_root, ".brulion/backups/${clean_id}.json")?
+    let exists = std.sys.Fs.exists(full_path) catch {
+        e => fail map_io_err(e)
+    }
+    if !exists {
+        fail .NotFound
+    }
+    let raw = std.sys.Fs.read_text(full_path) catch {
+        std.sys.IoError { kind, path } => fail map_io_err(std.sys.IoError { kind, path })
+        std.Malformed { .. } => fail .MalformedData("invalid UTF-8 in backup ${clean_id}")
+    }
+    backup_restore_from_manifest(clean_root, raw, now_iso)?
+}
+
+/// Restores a vault from a serialized `BackupManifest` JSON string (`backups.restoreFromFile`).
+///
+/// Security & Zero-Data-Loss Protocol:
+/// 1. Decodes JSON and validates manifest ID.
+/// 2. Verifies `manifest_checksum`, counts, total bytes, and every per-file fingerprint FIRST.
+/// 3. Validates EVERY `entry.rel_path` through `brulion_vault.note_rel_path` and
+///    `brulion_vault.resolve_in_vault` BEFORE writing ANY file (atomic pre-flight jail check).
+/// 4. Captures an automatic `pre-restore-...` safety backup snapshot of the current vault.
+/// 5. Moves extra live notes not present in the backup safely to `.trash/` and restores exact bytes.
+pub fn backup_restore_from_manifest(
+    root: str,
+    manifest_json: str,
+    now_iso: str,
+) -> BackupRestoreResult
+    needs { std.sys.Fs }
+    fails { IoEngineError }
+{
+    let clean_root = validate_vault_root(root)?
+    let manifest = std.json.decode<BackupManifest>(manifest_json) catch {
+        _ => fail .MalformedData("invalid BackupManifest JSON")
+    }
+    let restored_id = validate_backup_id(manifest.id)?
+
+    // 1. Fail-closed checksum & per-file fingerprint verification FIRST.
+    verify_manifest_integrity(manifest)?
+
+    // 2. Atomic pre-flight jail check across EVERY entry before any disk mutation.
+    let validated: Vec<(str, str)> = []
+    let desired_by_key = Map.new<str, str>()
+    for entry in manifest.files {
+        if !brulion_vault.fold_case(entry.rel_path).ends_with(".md") {
+            fail .InvalidPath
+        }
+        let clean_rel = brulion_vault.note_rel_path(entry.rel_path) catch {
+            _ => fail .InvalidPath
+        }
+        let _ = brulion_vault.resolve_in_vault(clean_root, clean_rel) catch {
+            _ => fail .InvalidPath
+        }
+        let folded = brulion_vault.fold_case(clean_rel)
+        if desired_by_key.contains(folded) {
+            fail .InvalidPath
+        }
+        desired_by_key.insert(move folded, clean_rel.clone())
+        validated.push((clean_rel, entry.content.clone()))
+    }
+
+    // 3. Automatic pre-restore safety backup snapshot BEFORE overwriting or removing any note.
+    let safety = create_snapshot_with_prefix(clean_root, "pre-restore", now_iso)?
+
+    // 4. Move extra live notes not present in the restored manifest safely to `.trash/`.
+    let current_notes = brulion_vault.list_markdown_files(clean_root) catch {
+        std.sys.IoError { kind, path } => fail map_io_err(std.sys.IoError { kind, path })
+        _ => fail .InvalidPath
+    }
+    let trashed_extra = 0u64
+    for cur_rel in current_notes {
+        let cur_key = brulion_vault.fold_case(cur_rel)
+        match desired_by_key.get_view(cur_key) {
+            .None => {
+                let _ = brulion_history.trash_move(clean_root, cur_rel, now_iso) catch {
+                    e => fail .IoError("pre-restore trash move failed: ${std.text.show(e)}")
+                }
+                trashed_extra = trashed_extra + 1u64
+            }
+            .Some(target_rel) => {
+                if target_rel != cur_rel {
+                    let _ = brulion_history.trash_move(clean_root, cur_rel, now_iso) catch {
+                        e => fail .IoError("pre-restore case-rename trash move failed: ${std.text.show(e)}")
+                    }
+                }
+            }
+        }
+    }
+
+    // 5. Write every verified entry back to its jailed path.
+    let restored_bytes = 0u64
+    for pair in validated {
+        let _ = brulion_vault.write_note(clean_root, pair.0, pair.1) catch {
+            std.sys.IoError { kind, path } => fail map_io_err(std.sys.IoError { kind, path })
+            _ => fail .InvalidPath
+        }
+        restored_bytes = restored_bytes + pair.1.len()
+    }
+
+    BackupRestoreResult {
+        restored_backup_id: restored_id
+        safety_backup_id: safety.id
+        restored_notes: validated.len()
+        restored_bytes
+        trashed_extra_notes: trashed_extra
+    }
+}
+
+/// Checks backup schedule (`interval_hours`), creates a backup when due, and prunes
+/// oldest backups beyond `keep_last` (always keeping at least 1 backup).
+pub fn backup_run_scheduled(
+    root: str,
+    now_epoch_secs: u64,
+    now_iso: str,
+) -> BackupRunResult
+    needs { std.sys.Fs }
+    fails { IoEngineError }
+{
+    let clean_root = validate_vault_root(root)?
+    let cfg = backup_load_config(clean_root)?
+    let state = load_schedule_state(clean_root)?
+
+    if !cfg.enabled {
+        let existing = backup_list(clean_root)?
+        return BackupRunResult {
+            created: false
+            backup_id: .None
+            pruned_count: 0u64
+            total_backups: existing.len()
+            last_run_epoch_secs: state.last_run_epoch_secs
+        }
+    }
+
+    let eff_hours = if cfg.interval_hours < 1u64 {
+        1u64
+    } else if cfg.interval_hours > 1000000u64 {
+        1000000u64
+    } else {
+        cfg.interval_hours
+    }
+    let interval_secs = eff_hours * 3600u64
+    let is_due = !state.has_run
+        || (now_epoch_secs >= state.last_run_epoch_secs
+            && (now_epoch_secs - state.last_run_epoch_secs) >= interval_secs)
+
+    let created = false
+    let backup_id: Option<str> = .None
+    let last_run = state.last_run_epoch_secs
+    if is_due {
+        let manifest = create_snapshot_with_prefix(clean_root, "backup", now_iso)?
+        created = true
+        backup_id = .Some(manifest.id.clone())
+        last_run = now_epoch_secs
+        save_schedule_state(
+            clean_root,
+            BackupScheduleState {
+                has_run: true
+                last_run_epoch_secs: now_epoch_secs
+                last_backup_id: manifest.id
+            },
+        )?
+    }
+
+    let eff_keep = if cfg.keep_last < 1u64 { 1u64 } else { cfg.keep_last }
+    let all = backup_list(clean_root)?
+    let pruned = 0u64
+    if all.len() > eff_keep {
+        for i in eff_keep..all.len() {
+            backup_delete(clean_root, all[i].id)?
+            pruned = pruned + 1u64
+        }
+    }
+
+    BackupRunResult {
+        created
+        backup_id
+        pruned_count: pruned
+        total_backups: all.len() - pruned
+        last_run_epoch_secs: last_run
+    }
+}
+
+priv fn create_snapshot_with_prefix(
+    clean_root: str,
+    prefix: str,
+    now_iso: str,
+) -> BackupManifest
+    needs { std.sys.Fs }
+    fails { IoEngineError }
+{
+    let rel_paths = brulion_vault.list_markdown_files(clean_root) catch {
+        std.sys.IoError { kind, path } => fail map_io_err(std.sys.IoError { kind, path })
+        _ => fail .InvalidPath
+    }
+    let files: Vec<BackupFileEntry> = []
+    let total_bytes = 0u64
+    let hash_seed = std.text.Builder.with_capacity(256u64)
+    for rel in rel_paths {
+        let clean_rel = brulion_vault.note_rel_path(rel) catch {
+            _ => fail .InvalidPath
+        }
+        let content = brulion_vault.read_note(clean_root, clean_rel) catch {
+            std.sys.IoError { kind, path } => fail map_io_err(std.sys.IoError { kind, path })
+            std.Malformed { .. } => fail .MalformedData("invalid UTF-8 in note ${clean_rel}")
+            _ => fail .InvalidPath
+        }
+        let fp = fnv256_hex_str(content)
+        let sz = content.len()
+        hash_seed.push_str("${clean_rel}:${fp}\n")
+        total_bytes = total_bytes + sz
+        files.push(BackupFileEntry {
+            rel_path: clean_rel
+            content
+            fingerprint: fp
+            size_bytes: sz
+        })
+    }
+
+    let backups_dir = join_confined(clean_root, ".brulion/backups")?
+    std.sys.Fs.make_dir_all(backups_dir) catch {
+        e => fail map_io_err(e)
+    }
+
+    let digest = fnv256_hex_str(hash_seed.finish())
+    let h8 = slice_bytes_str(digest, 0u64, 8u64)
+    let id = allocate_unique_backup_id(
+        clean_root,
+        BackupIdSeed {
+            prefix: prefix.clone()
+            now_iso: now_iso.clone()
+            hash_prefix: h8
+        },
+    )?
+    let draft = BackupManifest {
+        id: id.clone()
+        created_at: now_iso.clone()
+        note_count: files.len()
+        total_bytes
+        manifest_checksum: ""
+        files
+    }
+    let checksum = compute_manifest_checksum(draft)
+    let signed = BackupManifest {
+        manifest_checksum: checksum
+        ..draft
+    }
+
+    let full_path = join_confined(clean_root, ".brulion/backups/${id}.json")?
+    let json = std.json.encode(signed)
+    std.sys.write_text(full_path, "${json}\n") catch {
+        e => fail map_io_err(e)
+    }
+    signed
+}
+
+priv struct BackupIdSeed {
+    pub prefix: str
+    pub now_iso: str
+    pub hash_prefix: str
+}
+
+priv fn allocate_unique_backup_id(
+    clean_root: str,
+    seed: BackupIdSeed,
+) -> str
+    needs { std.sys.Fs }
+    fails { IoEngineError }
+{
+    let backups_dir = join_confined(clean_root, ".brulion/backups")?
+    let existing = std.sys.Fs.list(backups_dir) catch {
+        e => fail map_io_err(e)
+    }
+    let ts_slug = if seed.now_iso.is_empty() {
+        "0"
+    } else {
+        sanitize_ascii_slug(seed.now_iso, 24u64)
+    }
+    let seq = existing.len() + 1u64
+    let tries = 0u64
+    loop {
+        let seq_pad = zero_pad_u64(seq, 4u64)
+        let cand = validate_backup_id("${seed.prefix}-${ts_slug}-${seq_pad}-${seed.hash_prefix}")?
+        let full = join_confined(clean_root, ".brulion/backups/${cand}.json")?
+        let exists = std.sys.Fs.exists(full) catch {
+            e => fail map_io_err(e)
+        }
+        if !exists {
+            return cand
+        }
+        seq = seq + 1u64
+        tries = tries + 1u64
+        if tries > 10000u64 {
+            fail .IoError("backup id space exhausted")
+        }
+    }
+}
+
+priv fn load_schedule_state(clean_root: str) -> BackupScheduleState
+    needs { std.sys.Fs }
+    fails { IoEngineError }
+{
+    let full = join_confined(clean_root, ".brulion/backup-state.json")?
+    let exists = std.sys.Fs.exists(full) catch {
+        e => fail map_io_err(e)
+    }
+    if !exists {
+        return BackupScheduleState {}
+    }
+    let raw = std.sys.Fs.read_text(full) catch {
+        std.sys.IoError { kind, path } => fail map_io_err(std.sys.IoError { kind, path })
+        std.Malformed { .. } => fail .MalformedData("invalid UTF-8 in .brulion/backup-state.json")
+    }
+    std.json.decode<BackupScheduleState>(raw) catch {
+        _ => fail .MalformedData("invalid JSON in .brulion/backup-state.json")
+    }
+}
+
+priv fn save_schedule_state(clean_root: str, state: BackupScheduleState) -> ()
+    needs { std.sys.Fs }
+    fails { IoEngineError }
+{
+    let brulion_dir = join_confined(clean_root, ".brulion")?
+    std.sys.Fs.make_dir_all(brulion_dir) catch {
+        e => fail map_io_err(e)
+    }
+    let full = join_confined(clean_root, ".brulion/backup-state.json")?
+    let json = std.json.encode(state)
+    std.sys.write_text(full, "${json}\n") catch {
+        e => fail map_io_err(e)
+    }
+}

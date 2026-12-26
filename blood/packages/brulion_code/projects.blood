@@ -1,0 +1,378 @@
+namespace brulion_code
+
+/// Maximum number of Code Mode projects stored per device (docs/CODE.md).
+pub const MAX_CODE_PROJECTS: u64 = 100u64
+
+/// Maximum byte length of a generated project slug.
+priv const MAX_SLUG_BYTES: u64 = 64u64
+
+/// Device-local Code Mode project descriptor persisted in `.brulion/projects.json`.
+@derive(Eq, Show, std.Json)
+pub struct CodeProject {
+    pub id: str
+    pub name: str
+    pub path: str
+    pub pinned: bool
+    pub icon: str
+    pub default_agent: str
+    pub env_mode: str
+    pub remote: bool
+}
+
+/// Input parameters for registering a new local Code Mode project via `projects_add`.
+@derive(Eq, Show, std.Json)
+pub struct NewProjectInput {
+    pub name: str
+    pub path: str
+    pub default_agent: str = ""
+    pub env_mode: str = "local"
+    pub pinned: bool = false
+    pub icon: str = ""
+}
+
+@derive(Eq, Show, std.Json)
+priv struct ProjectsStoreFile {
+    pub projects: Vec<CodeProject>
+}
+
+/// Converts any human-readable project name into a Polish/German diacritic-free,
+/// lowercase ASCII `[a-z0-9-]`, path-safe single-segment slug.
+///
+/// Example: `"Projekt żółwia"` -> `"projekt-zolwia"`.
+pub fn project_slug(name: str) -> str {
+    let folded = brulion_vault.fold_search(name)
+    let b: [u8] = folded
+    let out = std.text.Builder.with_capacity(MAX_SLUG_BYTES)
+    let prev_dash = true
+    let count = 0u64
+    for i in 0..b.len() {
+        if count >= MAX_SLUG_BYTES {
+            break
+        }
+        let ch = b[i]
+        if (ch >= 97u8 && ch <= 122u8) || (ch >= 48u8 && ch <= 57u8) {
+            out.push_byte(ch)
+            count = count + 1u64
+            prev_dash = false
+        } else if !prev_dash && count + 1u64 < MAX_SLUG_BYTES {
+            out.push_byte(45u8)
+            count = count + 1u64
+            prev_dash = true
+        }
+    }
+    let raw_slug = trim_edge_dashes(out.finish())
+    let base = if raw_slug.is_empty() {
+        "project"
+    } else {
+        raw_slug
+    }
+    if brulion_vault.is_windows_reserved(base) {
+        "${base}-project"
+    } else {
+        base
+    }
+}
+
+/// Lists Code Mode projects from `.brulion/projects.json`.
+///
+/// Ordering: pinned projects first, local before remote within each partition,
+/// preserving user order for ties. A local project ID hides any remote project with the same ID.
+pub fn projects_list(root: str) -> Vec<CodeProject>
+    needs { std.sys.Fs }
+    fails { CodeError }
+{
+    let clean_root = validate_vault_root(root)?
+    let raw_list = load_projects_raw(clean_root)?
+    order_and_dedup_projects(raw_list)
+}
+
+/// Replaces the persisted `.brulion/projects.json` list after validating every project ID and path,
+/// returning the canonical ordered list.
+pub fn projects_save(root: str, projects: Vec<CodeProject>) -> Vec<CodeProject>
+    needs { std.sys.Fs }
+    fails { CodeError }
+{
+    let clean_root = validate_vault_root(root)?
+    if projects.len() > MAX_CODE_PROJECTS {
+        fail .InvalidInput
+    }
+    let validated: Vec<CodeProject> = []
+    for p in projects {
+        let clean_id = validate_safe_id(p.id)?
+        let clean_name = p.name.trim()
+        if clean_name.is_empty() {
+            fail .InvalidName
+        }
+        if !p.remote && !is_valid_project_path(p.path) {
+            fail .InvalidPath
+        }
+        let env = normalize_env_mode(p.env_mode)?
+        validated.push(CodeProject {
+            id: clean_id
+            name: clean_name
+            path: p.path.trim()
+            pinned: p.pinned
+            icon: p.icon.clone()
+            default_agent: p.default_agent.trim()
+            env_mode: env
+            remote: p.remote
+        })
+    }
+    let ordered = order_and_dedup_projects(validated)
+    let payload = std.json.encode(ProjectsStoreFile { projects: ordered.clone() })
+    write_confined_text(clean_root, ".brulion/projects.json", "${payload}\n")?
+    ordered
+}
+
+/// Registers a local Code Mode project in `.brulion/projects.json` with a collision-free slug ID.
+pub fn projects_add(root: str, input: NewProjectInput) -> CodeProject
+    needs { std.sys.Fs }
+    fails { CodeError }
+{
+    let clean_root = validate_vault_root(root)?
+    let clean_name = input.name.trim()
+    if clean_name.is_empty() {
+        fail .InvalidName
+    }
+    let clean_path = input.path.trim()
+    if !is_valid_project_path(clean_path) {
+        fail .InvalidPath
+    }
+    let clean_env = normalize_env_mode(input.env_mode)?
+
+    let existing = load_projects_raw(clean_root)?
+    // Adding an already-registered local folder returns the existing project (docs/CODE.md).
+    for p in existing {
+        if !p.remote && p.path == clean_path {
+            return p.clone()
+        }
+    }
+    if existing.len() >= MAX_CODE_PROJECTS {
+        fail .InvalidInput
+    }
+
+    let base_slug = project_slug(clean_name)
+    let unique_id = allocate_unique_project_id(base_slug, existing)
+    let created = CodeProject {
+        id: unique_id
+        name: clean_name
+        path: clean_path
+        pinned: input.pinned
+        icon: input.icon.clone()
+        default_agent: input.default_agent.trim()
+        env_mode: clean_env
+        remote: false
+    }
+    let next = existing
+    next.push(created.clone())
+    let _ = projects_save(clean_root, next)?
+    created
+}
+
+/// Updates a project's pinned flag in `.brulion/projects.json`.
+pub fn projects_set_pinned(root: str, project_id: str, pinned: bool) -> CodeProject
+    needs { std.sys.Fs }
+    fails { CodeError }
+{
+    let clean_root = validate_vault_root(root)?
+    let clean_id = validate_safe_id(project_id)?
+    let list = load_projects_raw(clean_root)?
+    let next: Vec<CodeProject> = []
+    let found: Option<CodeProject> = .None
+    for p in list {
+        if p.id == clean_id {
+            let upd = CodeProject { pinned, ..p.clone() }
+            found = .Some(upd.clone())
+            next.push(upd)
+        } else {
+            next.push(p.clone())
+        }
+    }
+    match found {
+        .None => fail .NotFound
+        .Some(updated) => {
+            let _ = projects_save(clean_root, next)?
+            updated
+        }
+    }
+}
+
+/// Renames a project in `.brulion/projects.json` while keeping its ID and path intact.
+pub fn projects_rename(root: str, project_id: str, new_name: str) -> CodeProject
+    needs { std.sys.Fs }
+    fails { CodeError }
+{
+    let clean_root = validate_vault_root(root)?
+    let clean_id = validate_safe_id(project_id)?
+    let clean_name = new_name.trim()
+    if clean_name.is_empty() {
+        fail .InvalidName
+    }
+    let list = load_projects_raw(clean_root)?
+    let next: Vec<CodeProject> = []
+    let found: Option<CodeProject> = .None
+    for p in list {
+        if p.id == clean_id {
+            let upd = CodeProject { name: clean_name.clone(), ..p.clone() }
+            found = .Some(upd.clone())
+            next.push(upd)
+        } else {
+            next.push(p.clone())
+        }
+    }
+    match found {
+        .None => fail .NotFound
+        .Some(updated) => {
+            let _ = projects_save(clean_root, next)?
+            updated
+        }
+    }
+}
+
+/// Removes a project by ID from `.brulion/projects.json` (its folder and threads remain untouched).
+pub fn projects_remove(root: str, project_id: str) -> bool
+    needs { std.sys.Fs }
+    fails { CodeError }
+{
+    let clean_root = validate_vault_root(root)?
+    let clean_id = validate_safe_id(project_id)?
+    let list = load_projects_raw(clean_root)?
+    let next: Vec<CodeProject> = []
+    let removed = false
+    for p in list {
+        if p.id == clean_id {
+            removed = true
+        } else {
+            next.push(p.clone())
+        }
+    }
+    if removed {
+        let _ = projects_save(clean_root, next)?
+    }
+    removed
+}
+
+priv fn load_projects_raw(clean_root: str) -> Vec<CodeProject>
+    needs { std.sys.Fs }
+    fails { CodeError }
+{
+    let maybe_raw = read_optional_confined_text(clean_root, ".brulion/projects.json")?
+    match maybe_raw {
+        .None => []
+        .Some(raw) => {
+            let parsed = std.json.decode<ProjectsStoreFile>(raw) catch {
+                _ => fail .MalformedData
+            }
+            parsed.projects
+        }
+    }
+}
+
+/// Orders projects: pinned first, local before remote, preserving user order inside each bucket.
+/// Local project IDs hide duplicate remote project IDs.
+priv fn order_and_dedup_projects(projects: Vec<CodeProject>) -> Vec<CodeProject> {
+    let local_ids = Set.new<str>()
+    for p in projects {
+        if !p.remote {
+            let _ = local_ids.insert(p.id.clone())
+        }
+    }
+    let seen_remote = Set.new<str>()
+    let pinned_local: Vec<CodeProject> = []
+    let pinned_remote: Vec<CodeProject> = []
+    let unpinned_local: Vec<CodeProject> = []
+    let unpinned_remote: Vec<CodeProject> = []
+
+    for p in projects {
+        if p.remote {
+            if local_ids.contains(p.id) || !seen_remote.insert(p.id.clone()) {
+                continue
+            }
+            if p.pinned {
+                pinned_remote.push(p.clone())
+            } else {
+                unpinned_remote.push(p.clone())
+            }
+        } else {
+            if p.pinned {
+                pinned_local.push(p.clone())
+            } else {
+                unpinned_local.push(p.clone())
+            }
+        }
+    }
+
+    let out: Vec<CodeProject> = []
+    for p in pinned_local {
+        out.push(p.clone())
+    }
+    for p in pinned_remote {
+        out.push(p.clone())
+    }
+    for p in unpinned_local {
+        out.push(p.clone())
+    }
+    for p in unpinned_remote {
+        out.push(p.clone())
+    }
+    out
+}
+
+priv fn allocate_unique_project_id(base_slug: str, existing: Vec<CodeProject>) -> str {
+    let taken = Set.new<str>()
+    for p in existing {
+        let _ = taken.insert(p.id.clone())
+    }
+    if !taken.contains(base_slug) {
+        return base_slug.clone()
+    }
+    let n = 2u64
+    loop {
+        let cand = "${base_slug}-${n}"
+        if !taken.contains(cand) {
+            return cand
+        }
+        n = n + 1u64
+    }
+}
+
+priv fn is_valid_project_path(path: str) -> bool {
+    let b: [u8] = path
+    if b.len() == 0u64 {
+        return false
+    }
+    for i in 0..b.len() {
+        if b[i] == 0u8 || b[i] == 10u8 || b[i] == 13u8 {
+            return false
+        }
+    }
+    true
+}
+
+priv fn normalize_env_mode(raw: str) -> str fails { CodeError } {
+    let lo = brulion_vault.fold_case(raw.trim())
+    if lo.is_empty() || lo == "local" || lo == "worktree" {
+        lo
+    } else {
+        fail .InvalidInput
+    }
+}
+
+priv fn trim_edge_dashes(s: str) -> str {
+    let b: [u8] = s
+    let start = 0u64
+    let end = b.len()
+    while start < end && b[start] == 45u8 {
+        start = start + 1u64
+    }
+    while end > start && b[end - 1u64] == 45u8 {
+        end = end - 1u64
+    }
+    if start >= end {
+        ""
+    } else if start == 0u64 && end == b.len() {
+        s.clone()
+    } else {
+        slice_bytes_str(s, start, end)
+    }
+}

@@ -1,0 +1,818 @@
+namespace brulion_canvas
+
+// =============================================================================
+// Vector Drawings, Dark-Mode Ink Palette & Excalidraw v2 Importer
+// Covers: `drawing.list`, `drawing.read`, `drawing.save`, `drawing.importExcalidraw`
+// Reference: rust/crates/brulion-drawing/src/{palette,model,excalidraw}.rs
+// =============================================================================
+
+pub const DARK_INVERT_FACTOR: f64 = 0.93
+pub const DRAWING_FALLBACK_INK: str = "#1e1e1e"
+pub const DRAWING_DEFAULT_PAPER: str = "#ffffff"
+
+priv const PI_F64: f64 = 3.14159265358979323846
+
+/// Constructs an empty vector drawing document with white paper background.
+pub fn empty_drawing() -> DrawingDoc {
+    DrawingDoc {}
+}
+
+/// Canonical wire name for a `DrawingElementKind`.
+pub fn drawing_element_kind_str(kind: DrawingElementKind) -> str {
+    match kind {
+        .Freedraw => "freedraw"
+        .Rectangle => "rectangle"
+        .Ellipse => "ellipse"
+        .Diamond => "diamond"
+        .Line => "line"
+        .Arrow => "arrow"
+        .Text => "text"
+    }
+}
+
+/// Parses a drawing / Excalidraw element `type` string into `DrawingElementKind`.
+pub fn parse_drawing_element_kind(raw: str) -> Option<DrawingElementKind> {
+    if raw == "freedraw" {
+        .Some(.Freedraw)
+    } else if raw == "rectangle" {
+        .Some(.Rectangle)
+    } else if raw == "ellipse" {
+        .Some(.Ellipse)
+    } else if raw == "diamond" {
+        .Some(.Diamond)
+    } else if raw == "line" {
+        .Some(.Line)
+    } else if raw == "arrow" {
+        .Some(.Arrow)
+    } else if raw == "text" {
+        .Some(.Text)
+    } else {
+        .None
+    }
+}
+
+// =============================================================================
+// Dark-Mode Ink Palette Helpers (WCAG 2.0 & Excalidraw Dark Filter)
+// =============================================================================
+
+priv fn hex_nibble(b: u8) -> Option<u8> {
+    if b >= 48u8 && b <= 57u8 {
+        .Some(b - 48u8)
+    } else if b >= 65u8 && b <= 70u8 {
+        .Some(b - 55u8)
+    } else if b >= 97u8 && b <= 102u8 {
+        .Some(b - 87u8)
+    } else {
+        .None
+    }
+}
+
+/// Parses `#rgb`, `#rrggbb`, or `#rrggbbaa` hex color strings (trimmed, case-insensitive).
+pub fn parse_hex_color(hex: str) -> Option<Rgba> {
+    let trimmed = hex.trim()
+    let b: [u8] = trimmed
+    if b.len() < 4u64 || b[0u64] != 35u8 {
+        return .None
+    }
+    let hex_len = b.len() - 1u64
+    if hex_len != 3u64 && hex_len != 6u64 && hex_len != 8u64 {
+        return .None
+    }
+    let digits: Vec<u8> = Vec.with_capacity(hex_len)
+    for i in 1..b.len() {
+        let .Some(d) = hex_nibble(b[i]) else {
+            return .None
+        }
+        digits.push(d)
+    }
+    if hex_len == 3u64 {
+        .Some(Rgba {
+            r: digits[0u64] * 17u8
+            g: digits[1u64] * 17u8
+            b: digits[2u64] * 17u8
+            a: 255u8
+        })
+    } else {
+        let r = digits[0u64] * 16u8 + digits[1u64]
+        let g = digits[2u64] * 16u8 + digits[3u64]
+        let bl = digits[4u64] * 16u8 + digits[5u64]
+        let a = if hex_len == 8u64 {
+            digits[6u64] * 16u8 + digits[7u64]
+        } else {
+            255u8
+        }
+        .Some(Rgba { r, g, b: bl, a })
+    }
+}
+
+/// Formats `Rgba` as lowercase `#rrggbb` (opaque) or `#rrggbbaa` (translucent).
+pub fn format_hex_color(c: Rgba) -> str {
+    let hex_chars: [u8] = "0123456789abcdef"
+    let cap = if c.a < 255u8 { 9u64 } else { 7u64 }
+    let out = std.bytes.Bytes.with_capacity(cap)
+    out.push_byte(35u8)
+    out.push_byte(hex_chars[(c.r >> 4u8).to_u64()])
+    out.push_byte(hex_chars[(c.r & 15u8).to_u64()])
+    out.push_byte(hex_chars[(c.g >> 4u8).to_u64()])
+    out.push_byte(hex_chars[(c.g & 15u8).to_u64()])
+    out.push_byte(hex_chars[(c.b >> 4u8).to_u64()])
+    out.push_byte(hex_chars[(c.b & 15u8).to_u64()])
+    if c.a < 255u8 {
+        out.push_byte(hex_chars[(c.a >> 4u8).to_u64()])
+        out.push_byte(hex_chars[(c.a & 15u8).to_u64()])
+    }
+    out.to_str() ?? DRAWING_FALLBACK_INK
+}
+
+priv fn srgb_channel_to_linear(v: u8) -> f64 {
+    let s = v.to_f64() / 255.0
+    if s <= 0.03928 {
+        s / 12.92
+    } else {
+        std.f64.pow((s + 0.055) / 1.055, 2.4)
+    }
+}
+
+/// WCAG 2.0 relative luminance in `[0.0, 1.0]` of an opaque color.
+pub fn wcag_luminance(c: Rgba) -> f64 {
+    0.2126 * srgb_channel_to_linear(c.r)
+        + 0.7152 * srgb_channel_to_linear(c.g)
+        + 0.0722 * srgb_channel_to_linear(c.b)
+}
+
+/// WCAG 2.0 contrast ratio in `[1.0, 21.0]` between two colors.
+pub fn wcag_contrast(a: Rgba, b: Rgba) -> f64 {
+    let la = wcag_luminance(a)
+    let lb = wcag_luminance(b)
+    (std.f64.max(la, lb) + 0.05) / (std.f64.min(la, lb) + 0.05)
+}
+
+priv fn js_round_u8(v: f64) -> u8 {
+    let clamped = std.f64.clamp(std.f64.floor(v + 0.5), 0.0, 255.0)
+    clamped.to_i64().to_u8()
+}
+
+priv fn dark_invert_channel_f64(v: u8) -> f64 {
+    let vf = v.to_f64()
+    let inv = vf * (1.0 - DARK_INVERT_FACTOR) + (255.0 - vf) * DARK_INVERT_FACTOR
+    js_round_u8(inv).to_f64() / 255.0
+}
+
+/// Excalidraw dark-mode ink transform (`invert(93%)` followed by `hue-rotate(180deg)`),
+/// preserving the original alpha channel (`#1f2430` -> `#caced8`, `#ffffff` -> `#121212`).
+pub fn dark_invert_ink(c: Rgba) -> Rgba {
+    let cs = std.f64.cos(PI_F64)
+    let sn = std.f64.sin(PI_F64)
+
+    let m0 = 0.213 + cs * 0.787 - sn * 0.213
+    let m1 = 0.715 - cs * 0.715 - sn * 0.715
+    let m2 = 0.072 - cs * 0.072 + sn * 0.928
+
+    let m3 = 0.213 - cs * 0.213 + sn * 0.143
+    let m4 = 0.715 + cs * 0.285 + sn * 0.14
+    let m5 = 0.072 - cs * 0.072 - sn * 0.283
+
+    let m6 = 0.213 - cs * 0.213 - sn * 0.787
+    let m7 = 0.715 - cs * 0.715 + sn * 0.715
+    let m8 = 0.072 + cs * 0.928 + sn * 0.072
+
+    let r = dark_invert_channel_f64(c.r)
+    let g = dark_invert_channel_f64(c.g)
+    let b = dark_invert_channel_f64(c.b)
+
+    let out_r = js_round_u8(std.f64.clamp(r * m0 + g * m1 + b * m2, 0.0, 1.0) * 255.0)
+    let out_g = js_round_u8(std.f64.clamp(r * m3 + g * m4 + b * m5, 0.0, 1.0) * 255.0)
+    let out_b = js_round_u8(std.f64.clamp(r * m6 + g * m7 + b * m8, 0.0, 1.0) * 255.0)
+
+    Rgba { r: out_r, g: out_g, b: out_b, a: c.a }
+}
+
+/// Applies `dark_invert_ink` to a hex color string, returning `fallback` if malformed.
+pub fn dark_invert_hex(hex: str, fallback: str) -> str {
+    match parse_hex_color(hex) {
+        .Some(c) => format_hex_color(dark_invert_ink(c))
+        .None => fallback.clone()
+    }
+}
+
+// =============================================================================
+// Drawing Validation, JSON Serialization & Vault CRUD
+// =============================================================================
+
+/// Validates a `DrawingDoc` against finite coordinates, dimensions, unique IDs, and DoS limits.
+pub fn validate_drawing(doc: DrawingDoc) -> () fails { CanvasError } {
+    if doc.elements.len() > MAX_DRAWING_ELEMENTS {
+        fail .LimitExceeded("drawing exceeds maximum element count (10000)")
+    }
+    if contains_control_chars(doc.background) || doc.background.len() > 64u64 {
+        fail .ValidationFailed("drawing background color is invalid")
+    }
+
+    let seen_ids = Set.new<str>()
+    let total_points = 0u64
+
+    for i in 0..doc.elements.len() {
+        let elem = doc.elements[i]
+        if elem.id.is_empty() || contains_control_chars(elem.id) {
+            fail .ValidationFailed("drawing element id must be non-empty without control chars")
+        }
+        if !seen_ids.insert(elem.id.clone()) {
+            fail .DuplicateNodeId("duplicate drawing element id: ${elem.id}")
+        }
+        if !elem.x.is_finite() || !elem.y.is_finite()
+            || !elem.width.is_finite() || !elem.height.is_finite()
+            || !elem.stroke_width.is_finite() || !elem.angle.is_finite()
+        {
+            fail .NonFiniteCoord("drawing element ${elem.id} has non-finite numeric field")
+        }
+        if std.f64.abs(elem.x) > DRAWING_COORD_LIMIT
+            || std.f64.abs(elem.y) > DRAWING_COORD_LIMIT
+            || elem.width < 0.0 || elem.width > DRAWING_COORD_LIMIT
+            || elem.height < 0.0 || elem.height > DRAWING_COORD_LIMIT
+        {
+            fail .NonFiniteCoord("drawing element ${elem.id} coordinates out of bounds")
+        }
+        if elem.stroke_width <= 0.0 || elem.stroke_width > 200.0 {
+            fail .InvalidDimension("drawing element ${elem.id} stroke_width must be in (0, 200]")
+        }
+        if elem.opacity < 0i64 || elem.opacity > 100i64 {
+            fail .ValidationFailed("drawing element ${elem.id} opacity must be in 0..=100")
+        }
+        if contains_control_chars(elem.stroke_color) || contains_control_chars(elem.background_color) {
+            fail .ValidationFailed("drawing element ${elem.id} color contains control chars")
+        }
+        if elem.points.len() > MAX_POINTS_PER_ELEMENT {
+            fail .LimitExceeded("drawing element ${elem.id} exceeds per-element point limit")
+        }
+        total_points = total_points + elem.points.len()
+        if total_points > MAX_TOTAL_DRAWING_POINTS {
+            fail .LimitExceeded("drawing exceeds total point limit")
+        }
+
+        for p_idx in 0..elem.points.len() {
+            let pt = elem.points[p_idx]
+            if !pt.x.is_finite() || !pt.y.is_finite() || !pt.pressure.is_finite() {
+                fail .NonFiniteCoord("drawing element ${elem.id} contains non-finite point")
+            }
+            if std.f64.abs(pt.x) > DRAWING_COORD_LIMIT || std.f64.abs(pt.y) > DRAWING_COORD_LIMIT {
+                fail .NonFiniteCoord("drawing element ${elem.id} point exceeds coordinate limit")
+            }
+            if pt.pressure < 0.0 || pt.pressure > 1.0 {
+                fail .ValidationFailed("drawing element ${elem.id} point pressure must be in [0, 1]")
+            }
+        }
+
+        match elem.kind {
+            .Freedraw => {
+                if elem.points.is_empty() {
+                    fail .ValidationFailed("freedraw element ${elem.id} requires at least 1 point")
+                }
+            }
+            .Line | .Arrow => {
+                if elem.points.len() < 2u64 {
+                    fail .ValidationFailed("linear element ${elem.id} requires at least 2 points")
+                }
+            }
+            .Rectangle | .Ellipse | .Diamond | .Text => {}
+        }
+    }
+}
+
+/// Renders a `DrawingDoc` into canonical `.drawing.json` RFC 8259 JSON with lossless round-trip.
+pub fn render_drawing_json(doc: DrawingDoc) -> str {
+    let out = std.text.Builder.with_capacity(256u64 + doc.elements.len() * 192u64)
+    out.push_byte(123u8)
+    push_json_field_raw(mut out, true, "version", std.json.encode(doc.version))
+    push_json_field_str(mut out, false, "background", doc.background)
+    out.push_str(",\"elements\":[")
+    for i in 0..doc.elements.len() {
+        if i > 0u64 {
+            out.push_byte(44u8)
+        }
+        render_drawing_element_into(mut out, doc.elements[i])
+    }
+    out.push_str("]}")
+    out.finish()
+}
+
+priv fn render_drawing_element_into(mut out: std.text.Builder, e: DrawingElement) {
+    out.push_byte(123u8)
+    push_json_field_str(mut out, true, "id", e.id)
+    push_json_field_str(mut out, false, "type", drawing_element_kind_str(e.kind))
+    push_json_field_f64(mut out, false, "x", e.x)
+    push_json_field_f64(mut out, false, "y", e.y)
+    push_json_field_f64(mut out, false, "width", e.width)
+    push_json_field_f64(mut out, false, "height", e.height)
+    out.push_str(",\"points\":[")
+    for i in 0..e.points.len() {
+        if i > 0u64 {
+            out.push_byte(44u8)
+        }
+        let pt = e.points[i]
+        out.push_byte(123u8)
+        push_json_field_f64(mut out, true, "x", pt.x)
+        push_json_field_f64(mut out, false, "y", pt.y)
+        push_json_field_f64(mut out, false, "pressure", pt.pressure)
+        out.push_byte(125u8)
+    }
+    out.push_byte(93u8)
+    push_json_field_str(mut out, false, "strokeColor", e.stroke_color)
+    push_json_field_str(mut out, false, "backgroundColor", e.background_color)
+    push_json_field_f64(mut out, false, "strokeWidth", e.stroke_width)
+    push_json_field_raw(mut out, false, "opacity", std.json.encode(e.opacity))
+    push_json_field_str(mut out, false, "text", e.text)
+    push_json_field_f64(mut out, false, "angle", e.angle)
+    out.push_byte(125u8)
+}
+
+/// Parses a `.drawing.json` text document into a typed `DrawingDoc`.
+pub fn parse_drawing_json(raw: str) -> DrawingDoc fails { CanvasError } {
+    if raw.len() > MAX_DRAWING_BYTES {
+        fail .LimitExceeded("drawing JSON exceeds 16 MiB size limit")
+    }
+    let clean_raw = strip_utf8_bom(raw)
+    let root = std.json.Value.parse(clean_raw) catch {
+        _ => fail .MalformedJson("invalid JSON syntax in drawing document")
+    }
+    if !root.is_object() {
+        fail .MalformedJson("drawing JSON root must be an object")
+    }
+
+    let version = match root.get_view("version") {
+        .None => 1u64
+        .Some(vv) => {
+            let .Some(vn) = vv.as_u64() else {
+                fail .MalformedJson("drawing 'version' must be a non-negative integer")
+            }
+            vn
+        }
+    }
+    let background = match root.get_view("background") {
+        .None => DRAWING_DEFAULT_PAPER
+        .Some(bv) => {
+            let .Some(bs) = bv.as_str() else {
+                fail .MalformedJson("drawing 'background' must be a string")
+            }
+            bs
+        }
+    }
+
+    let elements: Vec<DrawingElement> = []
+    if root.get_view("elements") is .Some(elems_val) {
+        if !elems_val.is_array() {
+            fail .MalformedJson("drawing 'elements' must be an array")
+        }
+        let n = elems_val.len()
+        if n > MAX_DRAWING_ELEMENTS {
+            fail .LimitExceeded("drawing exceeds 10000 element limit")
+        }
+        for i in 0..n {
+            let .Some(ev) = elems_val.at_view(i) else {
+                fail .MalformedJson("missing drawing element")
+            }
+            elements.push(parse_drawing_element_json(ev)?)
+        }
+    }
+
+    DrawingDoc { version, background, elements }
+}
+
+priv fn parse_drawing_element_json(obj: std.json.Value) -> DrawingElement fails { CanvasError } {
+    if !obj.is_object() {
+        fail .MalformedJson("drawing element must be a JSON object")
+    }
+    let id = req_json_str(obj, "id")?
+    let type_str = req_json_str(obj, "type")?
+    let .Some(kind) = parse_drawing_element_kind(type_str) else {
+        fail .MalformedJson("unknown drawing element type: $type_str")
+    }
+    let x = req_json_f64(obj, "x")?
+    let y = req_json_f64(obj, "y")?
+    let width = opt_json_f64(obj, "width", 0.0)?
+    let height = opt_json_f64(obj, "height", 0.0)?
+    let stroke_color = opt_json_str_default(obj, "strokeColor", DRAWING_FALLBACK_INK)?
+    let background_color = opt_json_str_default(obj, "backgroundColor", "transparent")?
+    let stroke_width = opt_json_f64(obj, "strokeWidth", 1.0)?
+    let opacity = opt_json_i64(obj, "opacity", 100i64)?
+    let text = opt_json_str_default(obj, "text", "")?
+    let angle = opt_json_f64(obj, "angle", 0.0)?
+
+    let points: Vec<DrawingPoint> = []
+    if obj.get_view("points") is .Some(pv) {
+        if !pv.is_array() {
+            fail .MalformedJson("drawing element 'points' must be an array")
+        }
+        let plen = pv.len()
+        if plen > MAX_POINTS_PER_ELEMENT {
+            fail .LimitExceeded("drawing element points exceed limit")
+        }
+        for i in 0..plen {
+            let .Some(item) = pv.at_view(i) else {
+                fail .MalformedJson("missing point element")
+            }
+            points.push(parse_drawing_point_value(item)?)
+        }
+    }
+
+    DrawingElement {
+        id
+        kind
+        x
+        y
+        width
+        height
+        points
+        stroke_color
+        background_color
+        stroke_width
+        opacity
+        text
+        angle
+    }
+}
+
+priv fn parse_drawing_point_value(val: std.json.Value) -> DrawingPoint fails { CanvasError } {
+    if val.is_object() {
+        let px = req_json_f64(val, "x")?
+        let py = req_json_f64(val, "y")?
+        let pressure = opt_json_f64(val, "pressure", 0.5)?
+        DrawingPoint { x: px, y: py, pressure }
+    } else if val.is_array() {
+        if val.len() < 2u64 {
+            fail .MalformedJson("point tuple must have at least 2 coordinates")
+        }
+        let .Some(vx) = val.at_view(0u64) else { fail .MalformedJson("missing point x") }
+        let .Some(vy) = val.at_view(1u64) else { fail .MalformedJson("missing point y") }
+        let .Some(px) = vx.as_f64() else { fail .MalformedJson("point x must be numeric") }
+        let .Some(py) = vy.as_f64() else { fail .MalformedJson("point y must be numeric") }
+        if !px.is_finite() || !py.is_finite() {
+            fail .NonFiniteCoord("point coordinate must be finite")
+        }
+        let pressure = if val.len() >= 3u64 {
+            match val.at_view(2u64) {
+                .Some(vp) => {
+                    let .Some(pr) = vp.as_f64() else {
+                        fail .MalformedJson("point pressure must be numeric")
+                    }
+                    if !pr.is_finite() {
+                        fail .NonFiniteCoord("point pressure must be finite")
+                    }
+                    pr
+                }
+                .None => 0.5
+            }
+        } else {
+            0.5
+        }
+        DrawingPoint {
+            x: if px == 0.0 { 0.0 } else { px }
+            y: if py == 0.0 { 0.0 } else { py }
+            pressure
+        }
+    } else {
+        fail .MalformedJson("drawing point must be an object or [x, y] array")
+    }
+}
+
+priv fn opt_json_f64(obj: std.json.Value, key: str, fallback: f64) -> f64 fails { CanvasError } {
+    match obj.get_view(key) {
+        .None => fallback
+        .Some(v) => {
+            if v.is_null() {
+                fallback
+            } else {
+                let .Some(n) = v.as_f64() else {
+                    fail .MalformedJson("field '$key' must be numeric")
+                }
+                if !n.is_finite() {
+                    fail .NonFiniteCoord("field '$key' must be finite")
+                }
+                if n == 0.0 { 0.0 } else { n }
+            }
+        }
+    }
+}
+
+priv fn opt_json_i64(obj: std.json.Value, key: str, fallback: i64) -> i64 fails { CanvasError } {
+    match obj.get_view(key) {
+        .None => fallback
+        .Some(v) => {
+            if v.is_null() {
+                fallback
+            } else {
+                match v.as_i64() {
+                    .Some(n) => n
+                    .None => {
+                        let .Some(nf) = v.as_f64() else {
+                            fail .MalformedJson("field '$key' must be numeric")
+                        }
+                        if !nf.is_finite() {
+                            fail .NonFiniteCoord("field '$key' must be finite")
+                        }
+                        std.f64.floor(nf + 0.5).to_i64()
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn opt_json_str_default(obj: std.json.Value, key: str, fallback: str) -> str fails { CanvasError } {
+    match obj.get_view(key) {
+        .None => fallback.clone()
+        .Some(v) => {
+            if v.is_null() {
+                fallback.clone()
+            } else {
+                let .Some(s) = v.as_str() else {
+                    fail .MalformedJson("field '$key' must be a string or null")
+                }
+                s
+            }
+        }
+    }
+}
+
+/// Lists all `.drawing.json` files inside a jailed vault, sorted lexicographically.
+pub fn drawing_list(root: str) -> Vec<str>
+    needs { std.sys.Fs }
+    fails { CanvasError }
+{
+    list_vault_files_with_ext(root, ".drawing.json")?
+}
+
+/// Reads, parses, and validates a `.drawing.json` file inside a jailed vault.
+pub fn drawing_read(root: str, rel_path: str) -> DrawingDoc
+    needs { std.sys.Fs }
+    fails { CanvasError }
+{
+    let clean_rel = validate_jailed_ext_path(rel_path, ".drawing.json")?
+    let full = resolve_jailed(root, clean_rel)?
+    let exists = std.sys.Fs.exists(full) catch {
+        e => fail .IoError(std.text.show(e))
+    }
+    if !exists {
+        fail .NotFound("drawing not found: $clean_rel")
+    }
+    let raw = std.sys.Fs.read_text(full) catch {
+        std.sys.IoError { .. } => fail .IoError("failed reading drawing file: $clean_rel")
+        std.Malformed { .. } => fail .MalformedJson("drawing file is not valid UTF-8: $clean_rel")
+    }
+    let doc = parse_drawing_json(raw)?
+    validate_drawing(doc)?
+    doc
+}
+
+/// Validates and persists a `.drawing.json` file inside a jailed vault, returning clean rel path.
+pub fn drawing_save(root: str, rel_path: str, doc: DrawingDoc) -> str
+    needs { std.sys.Fs }
+    fails { CanvasError }
+{
+    let clean_rel = validate_jailed_ext_path(rel_path, ".drawing.json")?
+    validate_drawing(doc)?
+    let full = resolve_jailed(root, clean_rel)?
+    ensure_parent_dir(root, clean_rel)?
+    let encoded = render_drawing_json(doc)
+    std.sys.write_text(full, "$encoded\n") catch {
+        e => fail .IoError(std.text.show(e))
+    }
+    clean_rel
+}
+
+// =============================================================================
+// Excalidraw v2 JSON Importer (`drawing.importExcalidraw`)
+// =============================================================================
+
+/// Imports an Excalidraw v2 JSON scene into a validated `DrawingDoc`.
+///
+/// Maps `freedraw`, `rectangle`, `ellipse`, `diamond`, `line`, `arrow`, and `text`, preserving
+/// `x`, `y`, `width`, `height`, `points`, `strokeColor`, `backgroundColor`, `strokeWidth`,
+/// `opacity`, `text`, and `angle`, while **strictly excluding every `isDeleted: true` element**.
+pub fn import_excalidraw_json(excalidraw_json: str) -> DrawingDoc fails { CanvasError } {
+    if excalidraw_json.len() > MAX_DRAWING_BYTES {
+        fail .LimitExceeded("Excalidraw JSON exceeds 16 MiB size limit")
+    }
+    let clean_raw = strip_utf8_bom(excalidraw_json)
+    let root = std.json.Value.parse(clean_raw) catch {
+        _ => fail .MalformedJson("invalid JSON syntax in Excalidraw scene")
+    }
+    if !root.is_object() {
+        fail .MalformedJson("Excalidraw scene root must be a JSON object")
+    }
+
+    // Validate Excalidraw scene type header when present (or reject non-excalidraw scenes).
+    match root.get_view("type") {
+        .Some(tv) => {
+            if tv.as_str() != .Some("excalidraw") {
+                fail .MalformedJson("Excalidraw scene 'type' must be 'excalidraw'")
+            }
+        }
+        .None => fail .MalformedJson("Excalidraw scene missing required 'type': 'excalidraw'")
+    }
+
+    let background = extract_excalidraw_background(root)
+    let elements: Vec<DrawingElement> = []
+    let used_ids = Set.new<str>()
+
+    if root.get_view("elements") is .Some(elems_val) {
+        if !elems_val.is_array() {
+            fail .MalformedJson("Excalidraw 'elements' must be a JSON array")
+        }
+        let raw_len = elems_val.len()
+        if raw_len > MAX_DRAWING_RAW_ELEMENTS {
+            fail .LimitExceeded("Excalidraw scene exceeds maximum raw element count")
+        }
+        for i in 0..raw_len {
+            let .Some(ev) = elems_val.at_view(i) else {
+                continue
+            }
+            if !ev.is_object() {
+                fail .MalformedJson("Excalidraw element at index $i must be an object")
+            }
+            // Strictly exclude deleted Excalidraw tombstones (`isDeleted: true`).
+            if is_excalidraw_deleted(ev) {
+                continue
+            }
+            let type_str = match ev.get_view("type") {
+                .Some(tv) => tv.as_str() ?? ""
+                .None => ""
+            }
+            let .Some(kind) = parse_drawing_element_kind(type_str) else {
+                // Unsupported Excalidraw foreign types (frames, images, etc.) are skipped safely.
+                continue
+            }
+            if elements.len() >= MAX_DRAWING_ELEMENTS {
+                fail .LimitExceeded("imported Excalidraw scene exceeds 10000 live elements")
+            }
+            let elem = parse_excalidraw_element(ev, kind, i, mut used_ids)?
+            elements.push(move elem)
+        }
+    }
+
+    let doc = DrawingDoc {
+        version: 1u64
+        background
+        elements
+    }
+    validate_drawing(doc)?
+    doc
+}
+
+priv fn is_excalidraw_deleted(ev: std.json.Value) -> bool {
+    match ev.get_view("isDeleted") {
+        .Some(v) => v.as_bool() ?? false
+        .None => false
+    }
+}
+
+priv fn extract_excalidraw_background(root: std.json.Value) -> str {
+    match root.get_view("appState") {
+        .Some(app_state) => {
+            if app_state.is_object() {
+                match app_state.get_view("viewBackgroundColor") {
+                    .Some(bg) => {
+                        let s = bg.as_str() ?? DRAWING_DEFAULT_PAPER
+                        if s.is_empty() || contains_control_chars(s) || s.len() > 64u64 {
+                            DRAWING_DEFAULT_PAPER
+                        } else {
+                            s
+                        }
+                    }
+                    .None => DRAWING_DEFAULT_PAPER
+                }
+            } else {
+                DRAWING_DEFAULT_PAPER
+            }
+        }
+        .None => DRAWING_DEFAULT_PAPER
+    }
+}
+
+priv fn allocate_excalidraw_id(ev: std.json.Value, idx: u64, mut used: Set<str>) -> str {
+    let raw_id = match ev.get_view("id") {
+        .Some(v) => v.as_str() ?? ""
+        .None => ""
+    }
+    let base = if raw_id.is_empty() || contains_control_chars(raw_id) {
+        "excal_$idx"
+    } else {
+        raw_id
+    }
+    if used.insert(base.clone()) {
+        return base
+    }
+    let suffix = 1u64
+    loop {
+        let candidate = "${base}_$suffix"
+        if used.insert(candidate.clone()) {
+            return candidate
+        }
+        suffix = suffix + 1u64
+    }
+}
+
+priv fn parse_excalidraw_element(
+    ev: std.json.Value
+    kind: DrawingElementKind
+    idx: u64
+    mut used_ids: Set<str>
+) -> DrawingElement fails { CanvasError } {
+    let id = allocate_excalidraw_id(ev, idx, mut used_ids)
+    let raw_x = req_json_f64(ev, "x")?
+    let raw_y = req_json_f64(ev, "y")?
+    let raw_w = opt_json_f64(ev, "width", 0.0)?
+    let raw_h = opt_json_f64(ev, "height", 0.0)?
+
+    let x = if raw_w < 0.0 { raw_x + raw_w } else { raw_x }
+    let width = if raw_w < 0.0 { -raw_w } else { raw_w }
+    let y = if raw_h < 0.0 { raw_y + raw_h } else { raw_y }
+    let height = if raw_h < 0.0 { -raw_h } else { raw_h }
+
+    let angle = opt_json_f64(ev, "angle", 0.0)?
+    let stroke_color = opt_json_str_default(ev, "strokeColor", DRAWING_FALLBACK_INK)?
+    let background_color = opt_json_str_default(ev, "backgroundColor", "transparent")?
+    let raw_sw = opt_json_f64(ev, "strokeWidth", 1.0)?
+    let stroke_width = std.f64.clamp(raw_sw, 0.05, 200.0)
+    let raw_op = opt_json_i64(ev, "opacity", 100i64)?
+    let opacity = std.num.clamp(raw_op, 0i64, 100i64)
+    let text = opt_json_str_default(ev, "text", "")?
+
+    let points = parse_excalidraw_points(ev, kind)?
+
+    DrawingElement {
+        id
+        kind
+        x: if x == 0.0 { 0.0 } else { x }
+        y: if y == 0.0 { 0.0 } else { y }
+        width: if width == 0.0 { 0.0 } else { width }
+        height: if height == 0.0 { 0.0 } else { height }
+        points
+        stroke_color
+        background_color
+        stroke_width
+        opacity
+        text
+        angle
+    }
+}
+
+priv fn parse_excalidraw_points(ev: std.json.Value, kind: DrawingElementKind) -> Vec<DrawingPoint>
+    fails { CanvasError }
+{
+    let needs_pts = kind is .Freedraw || kind is .Line || kind is .Arrow
+    let pv_opt = ev.get_view("points")
+    let points: Vec<DrawingPoint> = []
+
+    if pv_opt is .Some(pv) && !pv.is_null() {
+        if !pv.is_array() {
+            fail .MalformedJson("Excalidraw element 'points' must be an array")
+        }
+        let plen = pv.len()
+        if plen > MAX_POINTS_PER_ELEMENT {
+            fail .LimitExceeded("Excalidraw element points exceed limit")
+        }
+        let sim_pressure = match ev.get_view("simulatePressure") {
+            .Some(sp) => sp.as_bool() ?? true
+            .None => true
+        }
+        let use_pressures = !sim_pressure && match ev.get_view("pressures") {
+            .Some(pr_arr) => pr_arr.is_array() && pr_arr.len() == plen
+            .None => false
+        }
+        for i in 0..plen {
+            let .Some(item) = pv.at_view(i) else {
+                fail .MalformedJson("missing Excalidraw point")
+            }
+            let base_pt = parse_drawing_point_value(item)?
+            let pressure = if use_pressures {
+                match ev.get_view("pressures") {
+                    .Some(pr_arr) => match pr_arr.at_view(i) {
+                        .Some(pr_v) => {
+                            let p_raw = pr_v.as_f64() ?? 0.5
+                            if p_raw.is_finite() {
+                                std.f64.clamp(p_raw, 0.0, 1.0)
+                            } else {
+                                0.5
+                            }
+                        }
+                        .None => 0.5
+                    }
+                    .None => 0.5
+                }
+            } else {
+                std.f64.clamp(base_pt.pressure, 0.0, 1.0)
+            }
+            points.push(DrawingPoint { x: base_pt.x, y: base_pt.y, pressure })
+        }
+    }
+
+    if needs_pts {
+        if kind is .Freedraw && points.is_empty() {
+            fail .ValidationFailed("Excalidraw freedraw element missing points")
+        }
+        if (kind is .Line || kind is .Arrow) && points.len() < 2u64 {
+            fail .ValidationFailed("Excalidraw linear element requires at least 2 points")
+        }
+    }
+    points
+}

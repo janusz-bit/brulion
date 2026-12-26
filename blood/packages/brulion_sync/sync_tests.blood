@@ -1,0 +1,1442 @@
+namespace brulion_sync
+
+// =============================================================================
+// 1. Unit Tests: Policy, .stignore, 3-Way Planner, Local Folder Sync,
+//    Honest Remote Transport Boundary, and Sans-I/O Codecs
+// =============================================================================
+
+test "sync policy allows shared vault files and strictly denies chats/history/trash/traversal" {
+    // Allowed: regular notes, nested notes, attachments, conflict copies, allowlisted .brulion files
+    assert is_sync_eligible_path("Note.md")
+    assert is_sync_eligible_path("Projekty/Zażółć.md")
+    assert is_sync_eligible_path("assets/diagram.png")
+    assert is_sync_eligible_path("Projekty/Plan.conflict-laptop-20261226-120000.md")
+    assert is_sync_eligible_path(".brulion/config.json")
+    assert is_sync_eligible_path(".brulion/config.conflict-laptop-20261226-120000.json")
+    assert is_sync_eligible_path(".brulion/dictionary.txt")
+    assert is_sync_eligible_path(".brulion/comments/c1.md")
+    assert is_sync_eligible_path(".brulion/comments/c1.conflict-laptop-20261226-120000.md")
+
+    // Strictly DENIED: .brulion/chats/ (docs/DECISIONS.md rule)
+    assert !is_sync_eligible_path(".brulion/chats/t1.json")
+    assert !is_sync_eligible_path(".brulion/chats/nested/t2.json")
+    assert !is_sync_eligible_path(".brulion/CHATS/T1.JSON")
+    assert !is_sync_eligible_path(".brulion/chats/t1.conflict-laptop-20261226-120000.json")
+
+    // Strictly DENIED: device-local .brulion internals, trash, git, ignored folders
+    assert !is_sync_eligible_path(".brulion/history/plan/v1.md")
+    assert !is_sync_eligible_path(".brulion/backups/snap.zip")
+    assert !is_sync_eligible_path(".brulion/index.db")
+    assert !is_sync_eligible_path(".brulion/index.db-wal")
+    assert !is_sync_eligible_path(".brulion/index.db-shm")
+    assert !is_sync_eligible_path(".brulion/sync-state.json")
+    assert !is_sync_eligible_path(".brulion/state/window.json")
+    assert !is_sync_eligible_path(".brulion/ext-approvals.json")
+    assert !is_sync_eligible_path(".brulion/extensions/nawyki.wasm")
+    assert !is_sync_eligible_path(".brulion/comments/not-markdown.txt")
+    assert !is_sync_eligible_path(".trash/entry1.md")
+    assert !is_sync_eligible_path(".git/HEAD")
+    assert !is_sync_eligible_path(".obsidian/workspace.json")
+    assert !is_sync_eligible_path("logseq/bak/x.md")
+    assert !is_sync_eligible_path(".stignore")
+    assert !is_sync_eligible_path(".stfolder")
+    assert !is_sync_eligible_path("node_modules/pkg/index.js")
+
+    // Strictly DENIED: traversal, absolute paths, Windows reserved names, temp clutter
+    assert !is_sync_eligible_path("")
+    assert !is_sync_eligible_path("../outside.md")
+    assert !is_sync_eligible_path("notes/../.brulion/chats/t1.json")
+    assert !is_sync_eligible_path("./Note.md")
+    assert !is_sync_eligible_path("/etc/passwd")
+    assert !is_sync_eligible_path("C:/Users/jan/Note.md")
+    assert !is_sync_eligible_path("Projekty\\Plan.md")
+    assert !is_sync_eligible_path("Projekty//Plan.md")
+    assert !is_sync_eligible_path("CON.md")
+    assert !is_sync_eligible_path("NUL")
+    assert !is_sync_eligible_path("draft.tmp")
+    assert !is_sync_eligible_path("download.part")
+    assert !is_sync_eligible_path("~syncthing~Plan.md.tmp")
+    assert !is_sync_eligible_path(".DS_Store")
+    assert !is_sync_eligible_path("Projekty/Thumbs.db")
+}
+
+test "stignore default template, glob/negation/case rules, and idempotent ensure_stignore" {
+    let default_lines = split_lines_lf(default_stignore_text())
+    // Private & device-local files MUST be excluded
+    assert matches_stignore(default_lines, ".brulion/chats/thread-1.json")
+    assert matches_stignore(default_lines, ".brulion/chats/sub/thread-2.json")
+    assert matches_stignore(default_lines, ".trash/deleted.md")
+    assert matches_stignore(default_lines, ".brulion/history/p/v1.md")
+    assert matches_stignore(default_lines, ".brulion/backups/2026.zip")
+    assert matches_stignore(default_lines, ".brulion/index.db")
+    assert matches_stignore(default_lines, ".brulion/index.db-wal")
+    assert matches_stignore(default_lines, ".brulion/sync-state.json")
+    assert matches_stignore(default_lines, ".git/config")
+    assert matches_stignore(default_lines, "Projekty/.DS_Store")
+    assert matches_stignore(default_lines, "Projekty/temp.tmp")
+
+    // Shared notes, attachments, and shared .brulion metadata MUST NOT be ignored
+    assert !matches_stignore(default_lines, "Projekty/Plan.md")
+    assert !matches_stignore(default_lines, "assets/photo.png")
+    assert !matches_stignore(default_lines, ".brulion/config.json")
+    assert !matches_stignore(default_lines, ".brulion/dictionary.txt")
+    assert !matches_stignore(default_lines, ".brulion/comments/c1.md")
+
+    // Negation (first match wins), (?i) case-insensitive, anchored vs unanchored, segment boundary
+    let custom_lines: Vec<str> = [
+        "// custom rules"
+        "!/.brulion/config.json"
+        "/.brulion/chats"
+        "(?i)*.BAK"
+        "draft-?.md"
+        "deep/**/cache.bin"
+    ]
+    assert !matches_stignore(custom_lines, ".brulion/config.json")
+    assert matches_stignore(custom_lines, ".brulion/chats/a.json")
+    assert !matches_stignore(custom_lines, ".brulion/chats_other/a.json")
+    assert !matches_stignore(custom_lines, "sub/.brulion/chats/a.json")
+    assert matches_stignore(custom_lines, "sub/note.bak")
+    assert matches_stignore(custom_lines, "sub/draft-1.md")
+    assert !matches_stignore(custom_lines, "sub/draft-12.md")
+    assert matches_stignore(custom_lines, "deep/a/b/cache.bin")
+
+    // MemFs ensure_stignore creates, is idempotent, and overrides unsafe negation of .brulion/chats
+    provide { std.sys.MemFs } {
+        let _ = brulion_vault.init_vault("/stvault")?
+        let created = ensure_stignore("/stvault")?
+        assert created
+        let second = ensure_stignore("/stvault")?
+        assert !second
+
+        // Overwrite .stignore with a broken negation trying to expose .brulion/chats
+        std.sys.write_text("/stvault/.stignore", "!/.brulion/chats\n*.log\n")?
+        let repaired = ensure_stignore("/stvault")?
+        assert repaired
+        let text = std.sys.Fs.read_text("/stvault/.stignore")?
+        assert matches_stignore(split_lines_lf(text), ".brulion/chats/secret.json")
+        assert matches_stignore(split_lines_lf(text), "debug.log")
+        assert !ensure_stignore("/stvault")?
+    }
+}
+
+test "plan_three_way_sync covers full 3-way matrix and skips ineligible paths" {
+    let h0 = content_fingerprint("v0")
+    let h1 = content_fingerprint("v1")
+    let h2 = content_fingerprint("v2")
+
+    let base: Vec<FileDigest> = [
+        FileDigest { rel_path: "same.md", hash: h0.clone() }
+        FileDigest { rel_path: "local_edit.md", hash: h0.clone() }
+        FileDigest { rel_path: "remote_edit.md", hash: h0.clone() }
+        FileDigest { rel_path: "local_del.md", hash: h0.clone() }
+        FileDigest { rel_path: "remote_del.md", hash: h0.clone() }
+        FileDigest { rel_path: "conflict_mm.md", hash: h0.clone() }
+        FileDigest { rel_path: "conflict_md.md", hash: h0.clone() }
+        FileDigest { rel_path: "conflict_dm.md", hash: h0.clone() }
+        FileDigest { rel_path: "both_del.md", hash: h0.clone() }
+        FileDigest { rel_path: ".brulion/sync-state.json", hash: h0.clone() }
+    ]
+    let local: Vec<FileDigest> = [
+        FileDigest { rel_path: "same.md", hash: h0.clone() }
+        FileDigest { rel_path: "local_edit.md", hash: h1.clone() }
+        FileDigest { rel_path: "remote_edit.md", hash: h0.clone() }
+        FileDigest { rel_path: "remote_del.md", hash: h0.clone() }
+        FileDigest { rel_path: "conflict_mm.md", hash: h1.clone() }
+        FileDigest { rel_path: "conflict_md.md", hash: h1.clone() }
+        FileDigest { rel_path: "local_new.md", hash: h1.clone() }
+        FileDigest { rel_path: "both_new_same.md", hash: h1.clone() }
+        FileDigest { rel_path: "both_new_diff.md", hash: h1.clone() }
+        FileDigest { rel_path: ".brulion/chats/t1.json", hash: h1.clone() }
+        FileDigest { rel_path: ".trash/old.md", hash: h1.clone() }
+    ]
+    let remote: Vec<FileDigest> = [
+        FileDigest { rel_path: "same.md", hash: h0.clone() }
+        FileDigest { rel_path: "local_edit.md", hash: h0.clone() }
+        FileDigest { rel_path: "remote_edit.md", hash: h2.clone() }
+        FileDigest { rel_path: "local_del.md", hash: h0.clone() }
+        FileDigest { rel_path: "conflict_mm.md", hash: h2.clone() }
+        FileDigest { rel_path: "conflict_dm.md", hash: h2.clone() }
+        FileDigest { rel_path: "remote_new.md", hash: h2.clone() }
+        FileDigest { rel_path: "both_new_same.md", hash: h1.clone() }
+        FileDigest { rel_path: "both_new_diff.md", hash: h2.clone() }
+        FileDigest { rel_path: "../escape.md", hash: h2.clone() }
+    ]
+
+    let plan = plan_three_way_sync(base, local, remote)
+    assert plan.excluded_count == 4u64
+    assert plan.conflict_count == 4u64
+    assert plan.actions.len() == 13u64
+
+    let by_path: std.Map<str, SyncActionKind> = std.Map.new()
+    for i in 0..plan.actions.len() {
+        if i > 0u64 {
+            assert plan.actions[i - 1u64].rel_path < plan.actions[i].rel_path
+        }
+        assert is_sync_eligible_path(plan.actions[i].rel_path)
+        let _ = by_path.put(plan.actions[i].rel_path.clone(), plan.actions[i].kind)
+    }
+
+    assert map_action_is(by_path, "same.md", .NoOp)
+    assert map_action_is(by_path, "both_del.md", .NoOp)
+    assert map_action_is(by_path, "both_new_same.md", .NoOp)
+    assert map_action_is(by_path, "local_edit.md", .UploadToRemote)
+    assert map_action_is(by_path, "local_new.md", .UploadToRemote)
+    assert map_action_is(by_path, "remote_edit.md", .DownloadToLocal)
+    assert map_action_is(by_path, "remote_new.md", .DownloadToLocal)
+    assert map_action_is(by_path, "local_del.md", .DeleteRemote)
+    assert map_action_is(by_path, "remote_del.md", .DeleteLocal)
+    assert map_action_is(by_path, "conflict_mm.md", .ConflictKeepBoth)
+    assert map_action_is(by_path, "conflict_md.md", .ConflictKeepBoth)
+    assert map_action_is(by_path, "conflict_dm.md", .ConflictKeepBoth)
+    assert map_action_is(by_path, "both_new_diff.md", .ConflictKeepBoth)
+}
+
+priv fn map_action_is(m: std.Map<str, SyncActionKind>, path: str, expected: SyncActionKind) -> bool {
+    match m.get_view_str(path) {
+        .Some(v) => v.to_owned() == expected
+        .None => false
+    }
+}
+
+test "sync_trigger_local_folder lifecycle: upload, download, delete, keep-both conflict, resolve, converge, no chat leak" {
+    provide { std.sys.MemFs } {
+        let _ = brulion_vault.init_vault("/va")?
+        let _ = brulion_vault.init_vault("/vb")?
+
+        // Seed Vault A with note, binary attachment, comment, dictionary, AND forbidden private chat/history/trash
+        let _ = brulion_vault.write_note("/va", "Projekty/Plan.md", "# Plan v1\nZażółć gęślą jaźń\n")?
+        let raw_bin: Vec<u8> = [0x89u8, 0x50u8, 0x4Eu8, 0x47u8, 0x0Du8, 0x0Au8, 0xFFu8, 0x00u8, 0xFEu8]
+        std.sys.Fs.write("/va/assets/badge.bin", raw_bin)?
+        std.sys.Fs.make_dir_all("/va/.brulion/comments")?
+        std.sys.write_text("/va/.brulion/comments/c1.md", "---\nid: c1\n---\nKomentarz\n")?
+        std.sys.write_text("/va/.brulion/dictionary.txt", "brulion\nzażółć\n")?
+        std.sys.Fs.make_dir_all("/va/.brulion/chats")?
+        std.sys.write_text("/va/.brulion/chats/agent-1.json", "{\"secret\":\"private chat A\"}\n")?
+        std.sys.Fs.make_dir_all("/va/.brulion/history/p1")?
+        std.sys.write_text("/va/.brulion/history/p1/v1.md", "local history\n")?
+        std.sys.Fs.make_dir_all("/va/.trash")?
+        std.sys.write_text("/va/.trash/old.md", "trashed\n")?
+
+        // Seed Vault B with a remote-only note AND its own private chat (must NEVER leak to Vault A!)
+        let _ = brulion_vault.write_note("/vb", "Zdalna.md", "# Zdalna notatka\n")?
+        std.sys.Fs.make_dir_all("/vb/.brulion/chats")?
+        std.sys.write_text("/vb/.brulion/chats/agent-b.json", "{\"secret\":\"private chat B\"}\n")?
+
+        // Sync #1: uploads Plan, binary attachment, comment, dictionary; downloads Zdalna; NEVER leaks chats/history/trash
+        let r1 = sync_trigger_local_folder(LocalFolderSyncRequest {
+            local_root: "/va"
+            remote_root: "/vb"
+            device_id: "Mój Laptop"
+            now_iso: "2026-12-26T10:00:00Z"
+        })?
+        assert r1.uploaded == 4u64
+        assert r1.downloaded == 1u64
+        assert r1.conflict_count == 0u64
+        assert r1.excluded_count >= 4u64
+        assert brulion_vault.read_note("/vb", "Projekty/Plan.md")? == "# Plan v1\nZażółć gęślą jaźń\n"
+        assert std.sys.Fs.read("/vb/assets/badge.bin")? == raw_bin
+        assert brulion_vault.read_note("/va", "Zdalna.md")? == "# Zdalna notatka\n"
+        assert std.sys.Fs.read_text("/vb/.brulion/comments/c1.md")? == "---\nid: c1\n---\nKomentarz\n"
+        assert std.sys.Fs.read_text("/vb/.brulion/dictionary.txt")? == "brulion\nzażółć\n"
+        assert !std.sys.Fs.exists("/vb/.brulion/chats/agent-1.json")?
+        assert !std.sys.Fs.exists("/va/.brulion/chats/agent-b.json")?
+        assert !std.sys.Fs.exists("/vb/.brulion/history/p1/v1.md")?
+        assert !std.sys.Fs.exists("/vb/.trash/old.md")?
+        assert !std.sys.Fs.exists("/vb/.brulion/sync-state.json")?
+        assert std.sys.Fs.exists("/va/.brulion/sync-state.json")?
+
+        // Sync #2 immediately: 100% NoOp!
+        let r2 = sync_trigger_local_folder(LocalFolderSyncRequest {
+            local_root: "/va"
+            remote_root: "/vb"
+            device_id: "Mój Laptop"
+            now_iso: "2026-12-26T10:01:00Z"
+        })?
+        assert r2.uploaded == 0u64
+        assert r2.downloaded == 0u64
+        assert r2.deleted_remote == 0u64
+        assert r2.deleted_local == 0u64
+        assert r2.conflict_count == 0u64
+        assert r2.noop == 6u64
+
+        // Concurrent edit on Projekty/Plan.md -> MUST ConflictKeepBoth and preserve BOTH payloads!
+        let _ = brulion_vault.write_note("/va", "Projekty/Plan.md", "Edycja lokalna A\n")?
+        let _ = brulion_vault.write_note("/vb", "Projekty/Plan.md", "Edycja zdalna B\n")?
+        let r3 = sync_trigger_local_folder(LocalFolderSyncRequest {
+            local_root: "/va"
+            remote_root: "/vb"
+            device_id: "laptop"
+            now_iso: "2026-12-26T12:00:00Z"
+        })?
+        assert r3.conflict_count == 1u64
+        assert r3.conflict_copies.len() == 1u64
+        let conflict_rel = r3.conflict_copies[0u64].clone()
+        assert conflict_rel == "Projekty/Plan.conflict-laptop-20261226-120000.md"
+        assert brulion_vault.read_note("/va", "Projekty/Plan.md")? == "Edycja lokalna A\n"
+        assert brulion_vault.read_note("/va", conflict_rel)? == "Edycja zdalna B\n"
+        assert brulion_vault.read_note("/vb", "Projekty/Plan.md")? == "Edycja lokalna A\n"
+        assert brulion_vault.read_note("/vb", conflict_rel)? == "Edycja zdalna B\n"
+
+        // sync_status surfaces the conflict via brulion_history.conflict_list
+        let cfg = SyncConfig {
+            backend: .LocalFolder
+            target_path_or_url: "/vb"
+            device_id: "laptop"
+            enabled: true
+        }
+        let st = sync_status("/va", cfg)?
+        assert st.conflicts.len() == 1u64
+        assert st.conflicts[0u64].conflict_path == conflict_rel
+        assert st.conflicts[0u64].base_path == "Projekty/Plan.md"
+
+        // Resolve conflict via brulion_history.conflict_resolve(.KeepBoth), then re-sync to converge
+        let _ = brulion_history.conflict_resolve("/va", conflict_rel, .KeepBoth, "2026-12-26T12:05:00Z")?
+        let r4 = sync_trigger_local_folder(LocalFolderSyncRequest {
+            local_root: "/va"
+            remote_root: "/vb"
+            device_id: "laptop"
+            now_iso: "2026-12-26T12:06:00Z"
+        })?
+        assert r4.uploaded == 1u64
+        assert r4.deleted_remote == 1u64
+        assert r4.conflict_count == 0u64
+        assert brulion_history.conflict_list("/va")?.is_empty()
+        assert brulion_history.conflict_list("/vb")?.is_empty()
+        let expected_merged = "<<<<<<< local\nEdycja lokalna A\n=======\nEdycja zdalna B\n>>>>>>> remote\n"
+        assert brulion_vault.read_note("/va", "Projekty/Plan.md")? == expected_merged
+        assert brulion_vault.read_note("/vb", "Projekty/Plan.md")? == expected_merged
+
+        // Subsequent sync is pure NoOp
+        let r5 = sync_trigger_local_folder(LocalFolderSyncRequest {
+            local_root: "/va"
+            remote_root: "/vb"
+            device_id: "laptop"
+            now_iso: "2026-12-26T12:07:00Z"
+        })?
+        assert r5.uploaded == 0u64 && r5.downloaded == 0u64 && r5.deleted_remote == 0u64 && r5.deleted_local == 0u64 && r5.conflict_count == 0u64
+
+        // Clean deletion on remote propagates DeleteLocal; clean deletion on local propagates DeleteRemote
+        std.sys.Fs.remove("/vb/Zdalna.md")?
+        std.sys.Fs.remove("/va/.brulion/dictionary.txt")?
+        let r6 = sync_trigger_local_folder(LocalFolderSyncRequest {
+            local_root: "/va"
+            remote_root: "/vb"
+            device_id: "laptop"
+            now_iso: "2026-12-26T12:08:00Z"
+        })?
+        assert r6.deleted_local == 1u64
+        assert r6.deleted_remote == 1u64
+        assert !std.sys.Fs.exists("/va/Zdalna.md")?
+        assert !std.sys.Fs.exists("/vb/.brulion/dictionary.txt")?
+
+        // Overlapping/identical root MUST be rejected
+        assert (try sync_trigger_local_folder(LocalFolderSyncRequest {
+            local_root: "/va"
+            remote_root: "/va"
+            device_id: "laptop"
+            now_iso: "2026-12-26T12:09:00Z"
+        })) is .Err(.SameVaultRoot)
+        assert (try sync_trigger_local_folder(LocalFolderSyncRequest {
+            local_root: "/va"
+            remote_root: "/va/sub"
+            device_id: "laptop"
+            now_iso: "2026-12-26T12:09:00Z"
+        })) is .Err(.SameVaultRoot)
+    }
+}
+
+test "sync_status and sync_trigger enforce Syncthing .stignore and honest HostTlsRequired boundary" {
+    provide { std.sys.MemFs } {
+        let _ = brulion_vault.init_vault("/vault")?
+        let _ = brulion_vault.write_note("/vault", "Notatka.md", "# Start\n")?
+
+        // Disabled config fails closed
+        let disabled_cfg = SyncConfig {
+            backend: .LocalFolder
+            target_path_or_url: "/mirror"
+            device_id: "dev1"
+            enabled: false
+        }
+        assert (try sync_trigger("/vault", disabled_cfg, "2026-12-26T13:00:00Z")) is .Err(.Disabled)
+
+        // Syncthing trigger ensures .stignore with .brulion/chats excluded
+        let st_cfg = SyncConfig {
+            backend: .Syncthing
+            target_path_or_url: "http://127.0.0.1:8384"
+            device_id: "dev1"
+            enabled: true
+        }
+        let st_before = sync_status("/vault", st_cfg)?
+        assert !st_before.stignore_present
+        assert !st_before.stignore_excludes_chats
+        assert !st_before.host_tls_required
+        assert st_before.pending_uploads == 2u64
+
+        let st_run = sync_trigger("/vault", st_cfg, "2026-12-26T13:01:00Z")?
+        assert st_run.backend == .Syncthing
+        assert st_run.stignore_updated
+        let st_after = sync_status("/vault", st_cfg)?
+        assert st_after.stignore_present
+        assert st_after.stignore_excludes_chats
+        assert st_after.pending_uploads == 0u64
+
+        // Remote HTTPS/TLS backends MUST honestly fail with .HostTlsRequired (ZERO green stubs!)
+        let webdav_cfg = SyncConfig {
+            backend: .WebDav
+            target_path_or_url: "https://cloud.example.com/remote.php/dav/files/jan/Brulion"
+            device_id: "dev1"
+            enabled: true
+        }
+        let wd_status = sync_status("/vault", webdav_cfg)?
+        assert wd_status.host_tls_required
+        assert (try sync_trigger("/vault", webdav_cfg, "2026-12-26T13:02:00Z")) is .Err(.HostTlsRequired)
+
+        let gh_cfg = SyncConfig {
+            backend: .GitHub
+            target_path_or_url: "https://api.github.com/repos/janusz-bit/notes"
+            device_id: "dev1"
+            enabled: true
+        }
+        assert (try sync_trigger("/vault", gh_cfg, "2026-12-26T13:02:00Z")) is .Err(.HostTlsRequired)
+
+        let cal_cfg = SyncConfig {
+            backend: .CalDav
+            target_path_or_url: "https://cal.example.com/dav/calendars/jan/personal"
+            device_id: "dev1"
+            enabled: true
+        }
+        assert (try sync_trigger("/vault", cal_cfg, "2026-12-26T13:02:00Z")) is .Err(.HostTlsRequired)
+    }
+}
+
+test "sans-IO codecs: RFC 5545 iCalendar, WebDAV PROPFIND XML, and GitHub Git-Tree planner" {
+    // 1. CalDAV RFC 5545 round-trip with escaping, Polish UTF-8, and >75-octet CRLF folding
+    let items: Vec<IcalItem> = [
+        IcalItem {
+            kind: .Event
+            uid: "ev-001@brulion"
+            summary: "Spotkanie: Zażółć, gęślą; jaźń \\ plan"
+            dtstart: "20261226T090000Z"
+            dtend: "20261226T103000Z"
+            completed: false
+            description: "Linia 1 z przecinkiem, średnikiem; i ukośnikiem \\ oraz bardzo długim opisem przekraczającym siedemdziesiąt pięć oktetów w jednej linii.\nLinia 2: kontynuacja po nowej linii."
+        }
+        IcalItem {
+            kind: .Todo
+            uid: "td-002@brulion"
+            summary: "Zrobić zakupy, mleko; chleb"
+            dtstart: "20261226T080000Z"
+            dtend: "20261226T180000Z"
+            completed: true
+            description: "Krok 1\nKrok 2"
+        }
+        IcalItem {
+            kind: .Todo
+            uid: "td-003@brulion"
+            summary: "Otwarte zadanie"
+            dtstart: ""
+            dtend: "20261227"
+            completed: false
+            description: ""
+        }
+    ]
+    let ics = render_icalendar(items)
+    assert ics.contains("\r\n ")
+    assert ics.contains("SUMMARY:Spotkanie: Zażółć\\, gęślą\\; jaźń \\\\ plan")
+    assert check_ical_line_lengths_le_75(ics)
+    let parsed = parse_icalendar(ics)?
+    assert parsed == items
+
+    // Real-world CalDAV feed with parameters, quoted colon, and nested VALARM (must NOT clobber VEVENT)
+    let raw_caldav = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:ext-1\r\nSUMMARY;ALTREP=\"http://example.com/a:b\":Konferencja\\, 2026\r\nDTSTART;TZID=Europe/Warsaw:20261226T140000\r\nDTEND;TZID=Europe/Warsaw:20261226T150000\r\nDESCRIPTION:Opis główny\\NLinia 2\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nDESCRIPTION:Alarm tekst nie może nadpisać opisu\r\nEND:VALARM\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+    let parsed_ext = parse_icalendar(raw_caldav)?
+    assert parsed_ext.len() == 1u64
+    assert parsed_ext[0u64].uid == "ext-1"
+    assert parsed_ext[0u64].summary == "Konferencja, 2026"
+    assert parsed_ext[0u64].description == "Opis główny\nLinia 2"
+    assert parsed_ext[0u64].dtstart == "20261226T140000"
+
+    // Malformed iCalendar MUST fail cleanly
+    assert (try parse_icalendar("")) is .Err(.MalformedData(_))
+    assert (try parse_icalendar("BEGIN:VEVENT\r\nEND:VEVENT\r\n")) is .Err(.MalformedData(_))
+    assert (try parse_icalendar("BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nEND:VCALENDAR\r\n")) is .Err(.MalformedData(_))
+
+    // 2. WebDAV PROPFIND 207 Multi-Status XML parser
+    assert webdav_propfind_request_body().contains("<d:getetag/>")
+    let dav_xml = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<D:multistatus xmlns:D=\"DAV:\" xmlns:oc=\"http://owncloud.org/ns\">\n  <!-- self directory must be skipped -->\n  <D:response>\n    <D:href>/dav/files/jan/Brulion/</D:href>\n    <D:propstat>\n      <D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop>\n      <D:status>HTTP/1.1 200 OK</D:status>\n    </D:propstat>\n  </D:response>\n  <D:response>\n    <D:href>/dav/files/jan/Brulion/Projekty/Za%C5%BC%C3%B3%C5%82%C4%87.md</D:href>\n    <D:propstat>\n      <D:prop>\n        <D:getetag>W/&quot;etag-pl-1&quot;</D:getetag>\n        <D:getcontentlength>42</D:getcontentlength>\n        <D:getlastmodified>Sat, 26 Dec 2026 12:00:00 GMT</D:getlastmodified>\n        <D:resourcetype/>\n      </D:prop>\n      <D:status>HTTP/1.1 200 OK</D:status>\n    </D:propstat>\n    <D:propstat>\n      <D:prop><D:getetag>should-be-ignored-404</D:getetag></D:prop>\n      <D:status>HTTP/1.1 404 Not Found</D:status>\n    </D:propstat>\n  </D:response>\n  <D:response>\n    <D:href>/dav/files/jan/Brulion/Projekty/</D:href>\n    <D:propstat>\n      <D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop>\n      <D:status>HTTP/1.1 200 OK</D:status>\n    </D:propstat>\n  </D:response>\n  <D:response>\n    <D:href>/dav/files/jan/Brulion/../escape.md</D:href>\n    <D:propstat>\n      <D:prop><D:getetag>&quot;evil&quot;</D:getetag></D:prop>\n      <D:status>HTTP/1.1 200 OK</D:status>\n    </D:propstat>\n  </D:response>\n</D:multistatus>\n"
+    let dav_entries = parse_webdav_propfind_xml(dav_xml, "/dav/files/jan/Brulion")
+    assert dav_entries.len() == 2u64
+    assert dav_entries[0u64].rel_path == "Projekty"
+    assert dav_entries[0u64].is_collection
+    assert dav_entries[1u64].rel_path == "Projekty/Zażółć.md"
+    assert !dav_entries[1u64].is_collection
+    assert dav_entries[1u64].etag == "etag-pl-1"
+    assert dav_entries[1u64].content_length == 42u64
+    assert dav_entries[1u64].last_modified == "Sat, 26 Dec 2026 12:00:00 GMT"
+
+    // 3. GitHub Git-Tree diff planner (defense-in-depth skips .brulion/chats even if injected)
+    let h_a = content_fingerprint("alpha")
+    let h_b = content_fingerprint("beta")
+    let synthetic_plan = SyncPlan {
+        actions: [
+            SyncAction { rel_path: "a_up.md", kind: .UploadToRemote, local_hash: h_a.clone(), remote_hash: "", base_hash: "" }
+            SyncAction { rel_path: "b_del.md", kind: .DeleteRemote, local_hash: "", remote_hash: h_a.clone(), base_hash: h_a.clone() }
+            SyncAction { rel_path: "c_conf.md", kind: .ConflictKeepBoth, local_hash: h_a.clone(), remote_hash: h_b.clone(), base_hash: "" }
+            SyncAction { rel_path: "d_noop.md", kind: .NoOp, local_hash: h_a.clone(), remote_hash: h_a.clone(), base_hash: h_a.clone() }
+            SyncAction { rel_path: "e_down.md", kind: .DownloadToLocal, local_hash: "", remote_hash: h_b.clone(), base_hash: "" }
+            SyncAction { rel_path: ".brulion/chats/leak.json", kind: .UploadToRemote, local_hash: h_a.clone(), remote_hash: "", base_hash: "" }
+        ]
+        conflict_count: 1u64
+        excluded_count: 0u64
+    }
+    let gh_ops = plan_github_tree_ops(synthetic_plan)
+    assert gh_ops.len() == 3u64
+    assert gh_ops[0u64] == GitHubTreeOp { path: "a_up.md", kind: .UpsertBlob, mode: "100644", content_hash: h_a.clone() }
+    assert gh_ops[1u64] == GitHubTreeOp { path: "b_del.md", kind: .DeletePath, mode: "100644", content_hash: "" }
+    assert gh_ops[2u64] == GitHubTreeOp { path: "c_conf.md", kind: .SkipConflict, mode: "100644", content_hash: h_a }
+}
+
+// =============================================================================
+// 2. Formal Verification — Theorem 22A
+//    Spec.explore (deadlock: true) + Spec.liveness (Tarjan SCC)
+//    + Spec.conform over real MemFs two-vault sync_trigger_local_folder
+//    + Fail-first mutation gates
+// =============================================================================
+
+const T22_VAULT_A: str = "/t22_vault_a"
+const T22_VAULT_B: str = "/t22_vault_b"
+const T22_NOTE: str = "Note.md"
+const T22_CHAT: str = ".brulion/chats/t1.json"
+const T22_V1_BODY: str = "# Note v1\nTreść z urządzenia A\n"
+const T22_V2_BODY: str = "# Note v2\nTreść z urządzenia B\n"
+const T22_V3_BODY: str = "# Note v3\nScalona treść A+B\n"
+const T22_CHAT_BODY: str = "{\"thread\":\"private\",\"msg\":\"never sync\"}\n"
+const T22_MAX_EDITS: u8 = 3u8
+
+@derive(Copy, Eq, Hash, Show)
+priv struct SyncModelState {
+    base_val: u8
+    local_val: u8
+    remote_val: u8
+    conflict_val: u8
+    remote_conflict_pending: bool
+    local_has_chat: bool
+    remote_has_chat: bool
+    edits_used: u8
+    last_sync_noop: bool
+    lost_payload: bool
+}
+
+@derive(Copy, Eq, Ord, Hash, Show)
+priv enum SyncAct {
+    EditLocalV1
+    EditRemoteV2
+    DeleteLocal
+    DeleteRemote
+    WriteLocalChat
+    Sync
+    ResolveConflict
+}
+
+@derive(Copy, Eq, Hash, Show)
+priv enum SyncProp {
+    Diverged
+    ConvergedOrConflictRecorded
+    FullyConverged
+}
+
+@derive(Copy, Eq, Hash, Show)
+priv enum SyncLaw {
+    SyncRuns
+    UserResolves
+}
+
+@derive(Copy)
+priv struct SyncModel {
+    bug_overwrite_conflict: bool = false
+    bug_leak_chats: bool = false
+    bug_stuck_sync: bool = false
+}
+
+priv fn initial_sync_state() -> SyncModelState {
+    SyncModelState {
+        base_val: 0u8
+        local_val: 0u8
+        remote_val: 0u8
+        conflict_val: 0u8
+        remote_conflict_pending: false
+        local_has_chat: false
+        remote_has_chat: false
+        edits_used: 0u8
+        last_sync_noop: false
+        lost_payload: false
+    }
+}
+
+priv fn is_diverged(s: SyncModelState) -> bool {
+    s.local_val != s.remote_val
+        || s.local_val != s.base_val
+        || s.remote_val != s.base_val
+        || (s.remote_conflict_pending && s.conflict_val == 0u8)
+}
+
+impl verify.Model<SyncModelState, SyncAct> for SyncModel {
+    fn init(_m: SyncModel, mut out: Vec<SyncModelState>) {
+        out.push(initial_sync_state())
+    }
+
+    fn actions(_m: SyncModel, s: SyncModelState, mut out: Vec<SyncAct>) {
+        if s.edits_used < T22_MAX_EDITS && s.conflict_val == 0u8 {
+            if s.local_val != 1u8 {
+                out.push(.EditLocalV1)
+            }
+            if s.remote_val != 2u8 {
+                out.push(.EditRemoteV2)
+            }
+            if s.local_val != 0u8 {
+                out.push(.DeleteLocal)
+            }
+            if s.remote_val != 0u8 {
+                out.push(.DeleteRemote)
+            }
+        }
+        if !s.local_has_chat {
+            out.push(.WriteLocalChat)
+        }
+        if s.conflict_val != 0u8 {
+            out.push(.ResolveConflict)
+        }
+        // Sync is always enabled (stutters as pure NoOp when converged -> zero deadlocks).
+        out.push(.Sync)
+    }
+
+    fn step(m: SyncModel, s: SyncModelState, a: SyncAct) -> Option<SyncModelState> {
+        match a {
+            .EditLocalV1 => {
+                if s.edits_used >= T22_MAX_EDITS || s.conflict_val != 0u8 || s.local_val == 1u8 {
+                    return .None
+                }
+                .Some(SyncModelState {
+                    local_val: 1u8
+                    edits_used: s.edits_used + 1u8
+                    last_sync_noop: false
+                    ..s
+                })
+            }
+            .EditRemoteV2 => {
+                if s.edits_used >= T22_MAX_EDITS || s.conflict_val != 0u8 || s.remote_val == 2u8 {
+                    return .None
+                }
+                .Some(SyncModelState {
+                    remote_val: 2u8
+                    edits_used: s.edits_used + 1u8
+                    last_sync_noop: false
+                    ..s
+                })
+            }
+            .DeleteLocal => {
+                if s.edits_used >= T22_MAX_EDITS || s.conflict_val != 0u8 || s.local_val == 0u8 {
+                    return .None
+                }
+                .Some(SyncModelState {
+                    local_val: 0u8
+                    edits_used: s.edits_used + 1u8
+                    last_sync_noop: false
+                    ..s
+                })
+            }
+            .DeleteRemote => {
+                if s.edits_used >= T22_MAX_EDITS || s.conflict_val != 0u8 || s.remote_val == 0u8 {
+                    return .None
+                }
+                .Some(SyncModelState {
+                    remote_val: 0u8
+                    edits_used: s.edits_used + 1u8
+                    last_sync_noop: false
+                    ..s
+                })
+            }
+            .WriteLocalChat => {
+                if s.local_has_chat {
+                    return .None
+                }
+                .Some(SyncModelState {
+                    local_has_chat: true
+                    last_sync_noop: false
+                    ..s
+                })
+            }
+            .ResolveConflict => {
+                if s.conflict_val == 0u8 {
+                    return .None
+                }
+                .Some(SyncModelState {
+                    local_val: 3u8
+                    conflict_val: 0u8
+                    last_sync_noop: false
+                    ..s
+                })
+            }
+            .Sync => {
+                if m.bug_stuck_sync && is_diverged(s) {
+                    return .Some(s)
+                }
+                let next_remote_chat = if m.bug_leak_chats && s.local_has_chat {
+                    true
+                } else {
+                    s.remote_has_chat
+                }
+                let base_v = s.base_val
+                let local_v = s.local_val
+                let remote_v = s.remote_val
+                let conflict_v = s.conflict_val
+                let rem_conf = s.remote_conflict_pending
+                let lost = s.lost_payload
+                let did_work = false
+
+                // If local resolved a previously synced conflict, DeleteRemote removes remote's copy.
+                if rem_conf && conflict_v == 0u8 {
+                    rem_conf = false
+                    did_work = true
+                }
+
+                if local_v == remote_v {
+                    base_v = local_v
+                } else if local_v == base_v {
+                    // DownloadToLocal or DeleteLocal
+                    local_v = remote_v
+                    base_v = remote_v
+                    did_work = true
+                } else if remote_v == base_v {
+                    // UploadToRemote or DeleteRemote
+                    remote_v = local_v
+                    base_v = local_v
+                    did_work = true
+                } else {
+                    // ConflictKeepBoth
+                    did_work = true
+                    if m.bug_overwrite_conflict {
+                        // Mutant: silently overwrites local with remote and drops local payload!
+                        local_v = remote_v
+                        base_v = remote_v
+                        lost = true
+                    } else if local_v != 0u8 && remote_v != 0u8 {
+                        conflict_v = remote_v
+                        rem_conf = true
+                        remote_v = local_v
+                        base_v = local_v
+                    } else if local_v != 0u8 {
+                        conflict_v = local_v
+                        rem_conf = true
+                        remote_v = local_v
+                        base_v = local_v
+                    } else {
+                        conflict_v = remote_v
+                        rem_conf = true
+                        local_v = remote_v
+                        base_v = remote_v
+                    }
+                }
+
+                .Some(SyncModelState {
+                    base_val: base_v
+                    local_val: local_v
+                    remote_val: remote_v
+                    conflict_val: conflict_v
+                    remote_conflict_pending: rem_conf
+                    local_has_chat: s.local_has_chat
+                    remote_has_chat: next_remote_chat
+                    edits_used: s.edits_used
+                    last_sync_noop: !did_work
+                    lost_payload: lost
+                })
+            }
+        }
+    }
+
+    fn check(_m: SyncModel, s: SyncModelState, mut broken: Vec<verify.FailureId>) {
+        // Invariant 1: Zero silent overwrite — concurrent edits NEVER drop either payload!
+        if s.lost_payload {
+            broken.push(verify.FailureId.invariant("sync", .Custom("sync_silently_overwrites_conflict")))
+        }
+        // Invariant 2: `.brulion/chats/` non-leakage — chat files NEVER appear on Vault B!
+        if s.remote_has_chat {
+            broken.push(verify.FailureId.invariant("sync", .Custom("sync_leaks_private_chats")))
+        }
+        // Invariant 3: NoOp sync implies full convergence (local == remote == base, no pending remote conflict).
+        if s.last_sync_noop && is_diverged(s) {
+            broken.push(verify.FailureId.invariant("sync", .Custom("noop_while_diverged")))
+        }
+    }
+}
+
+impl verify.Temporal<SyncModelState, SyncAct, SyncProp, SyncLaw> for SyncModel {
+    fn holds(_m: SyncModel, p: SyncProp, s: SyncModelState) -> bool {
+        match p {
+            .Diverged => is_diverged(s)
+            .ConvergedOrConflictRecorded => !is_diverged(s) && !s.lost_payload
+            .FullyConverged => !is_diverged(s) && s.conflict_val == 0u8 && !s.lost_payload
+        }
+    }
+
+    fn law(_m: SyncModel, a: SyncAct) -> Option<SyncLaw> {
+        match a {
+            .Sync => .Some(.SyncRuns)
+            .ResolveConflict => .Some(.UserResolves)
+            _ => .None
+        }
+    }
+
+    fn law_bit(_m: SyncModel, law: SyncLaw) -> u8 {
+        match law {
+            .SyncRuns => 0u8
+            .UserResolves => 1u8
+        }
+    }
+
+    fn properties(_m: SyncModel, mut props: Vec<verify.Property<SyncProp>>, mut fair: Vec<verify.Fairness<SyncLaw>>) {
+        // Tarjan SCC Liveness Theorems:
+        // 1. Any diverged state leads to a converged or explicitly conflict-recorded state.
+        // 2. Under weak fairness of Sync + ResolveConflict, any diverged state leads to full convergence
+        //    and eventually stays converged.
+        props.push(.LeadsTo { trigger: .Diverged, response: .ConvergedOrConflictRecorded })
+        props.push(.LeadsTo { trigger: .Diverged, response: .FullyConverged })
+        props.push(.EventuallyAlways(.FullyConverged))
+        fair.push(.Weak(.SyncRuns))
+        fair.push(.Weak(.UserResolves))
+    }
+}
+
+impl verify.Named<SyncAct> for SyncModel {
+    fn action_name(_m: SyncModel, a: SyncAct) -> str {
+        match a {
+            .EditLocalV1 => "edit_local_v1"
+            .EditRemoteV2 => "edit_remote_v2"
+            .DeleteLocal => "delete_local"
+            .DeleteRemote => "delete_remote"
+            .WriteLocalChat => "write_local_chat"
+            .Sync => "sync"
+            .ResolveConflict => "resolve_conflict"
+        }
+    }
+}
+
+priv struct RealSyncSut {
+    actions: Vec<SyncAct>
+    observed: SyncModelState
+    bug_overwrite_conflict: bool
+    bug_leak_chats: bool
+}
+
+priv fn tag_for_note_body(body: str) -> u8 {
+    if body == T22_V1_BODY {
+        1u8
+    } else if body == T22_V2_BODY {
+        2u8
+    } else if body == T22_V3_BODY {
+        3u8
+    } else {
+        0u8
+    }
+}
+
+priv fn tag_for_note_hash(h: str) -> u8 {
+    if h == content_fingerprint(T22_V1_BODY) {
+        1u8
+    } else if h == content_fingerprint(T22_V2_BODY) {
+        2u8
+    } else if h == content_fingerprint(T22_V3_BODY) {
+        3u8
+    } else {
+        0u8
+    }
+}
+
+priv fn replay_two_vault_memfs(
+    actions: [SyncAct],
+    bug_overwrite_conflict: bool,
+    bug_leak_chats: bool,
+) -> SyncModelState
+    fails { SyncError, brulion_vault.JailError, brulion_history.HistoryError, std.sys.IoError, std.Malformed }
+{
+    provide { std.sys.MemFs } {
+        let _ = brulion_vault.init_vault(T22_VAULT_A)?
+        let _ = brulion_vault.init_vault(T22_VAULT_B)?
+        let edits_used = 0u8
+        let last_sync_noop = false
+        let lost_payload = false
+        let step_idx = 0u64
+
+        for act in actions {
+            let ts = "2026-12-26T15:00:${step_idx}0Z"
+            match act {
+                .EditLocalV1 => {
+                    let _ = brulion_vault.write_note(T22_VAULT_A, T22_NOTE, T22_V1_BODY)?
+                    edits_used = edits_used + 1u8
+                    last_sync_noop = false
+                }
+                .EditRemoteV2 => {
+                    let _ = brulion_vault.write_note(T22_VAULT_B, T22_NOTE, T22_V2_BODY)?
+                    edits_used = edits_used + 1u8
+                    last_sync_noop = false
+                }
+                .DeleteLocal => {
+                    std.sys.Fs.remove("${T22_VAULT_A}/${T22_NOTE}")?
+                    edits_used = edits_used + 1u8
+                    last_sync_noop = false
+                }
+                .DeleteRemote => {
+                    std.sys.Fs.remove("${T22_VAULT_B}/${T22_NOTE}")?
+                    edits_used = edits_used + 1u8
+                    last_sync_noop = false
+                }
+                .WriteLocalChat => {
+                    std.sys.Fs.make_dir_all("${T22_VAULT_A}/.brulion/chats")?
+                    std.sys.write_text("${T22_VAULT_A}/${T22_CHAT}", T22_CHAT_BODY)?
+                    last_sync_noop = false
+                }
+                .ResolveConflict => {
+                    let conflicts = brulion_history.conflict_list(T22_VAULT_A)?
+                    if !conflicts.is_empty() {
+                        let _ = brulion_history.conflict_resolve(
+                            T22_VAULT_A,
+                            conflicts[0u64].conflict_path,
+                            .CustomMerged(T22_V3_BODY),
+                            ts,
+                        )?
+                    }
+                    last_sync_noop = false
+                }
+                .Sync => {
+                    // Snapshot pre-sync payloads to check zero silent overwrite on concurrent edits.
+                    let had_a = brulion_vault.note_exists(T22_VAULT_A, T22_NOTE)?
+                    let had_b = brulion_vault.note_exists(T22_VAULT_B, T22_NOTE)?
+                    let pre_a = if had_a { brulion_vault.read_note(T22_VAULT_A, T22_NOTE)? } else { "" }
+                    let pre_b = if had_b { brulion_vault.read_note(T22_VAULT_B, T22_NOTE)? } else { "" }
+                    let pre_state = load_sync_state(T22_VAULT_A)?
+                    let pre_base_hash = ""
+                    for d in pre_state.files {
+                        if d.rel_path == T22_NOTE {
+                            pre_base_hash = d.hash.clone()
+                        }
+                    }
+                    let pre_a_hash = if had_a { content_fingerprint(pre_a) } else { "" }
+                    let pre_b_hash = if had_b { content_fingerprint(pre_b) } else { "" }
+                    let was_conflict = pre_a_hash != pre_b_hash
+                        && pre_a_hash != pre_base_hash
+                        && pre_b_hash != pre_base_hash
+
+                    if bug_overwrite_conflict && was_conflict {
+                        // Buggy mutant: silently overwrites local with remote without creating conflict copy!
+                        if had_b {
+                            let _ = brulion_vault.write_note(T22_VAULT_A, T22_NOTE, pre_b)?
+                        }
+                        lost_payload = true
+                        last_sync_noop = false
+                    } else {
+                        let rep = sync_trigger_local_folder(LocalFolderSyncRequest {
+                            local_root: T22_VAULT_A
+                            remote_root: T22_VAULT_B
+                            device_id: "devA"
+                            now_iso: ts
+                        })?
+                        last_sync_noop = rep.uploaded == 0u64
+                            && rep.downloaded == 0u64
+                            && rep.deleted_remote == 0u64
+                            && rep.deleted_local == 0u64
+                            && rep.conflict_count == 0u64
+
+                        // Verify BOTH payloads survived on BOTH vaults after any concurrent edit!
+                        if was_conflict && had_a && had_b {
+                            let post_a = brulion_vault.read_note(T22_VAULT_A, T22_NOTE)?
+                            let post_b = brulion_vault.read_note(T22_VAULT_B, T22_NOTE)?
+                            let confs_a = brulion_history.conflict_list(T22_VAULT_A)?
+                            let confs_b = brulion_history.conflict_list(T22_VAULT_B)?
+                            if post_a != pre_a || post_b != pre_a || confs_a.is_empty() || confs_b.is_empty() {
+                                lost_payload = true
+                            } else {
+                                let cb_a = brulion_vault.read_note(T22_VAULT_A, confs_a[0u64].conflict_path)?
+                                let cb_b = brulion_vault.read_note(T22_VAULT_B, confs_b[0u64].conflict_path)?
+                                if cb_a != pre_b || cb_b != pre_b {
+                                    lost_payload = true
+                                }
+                            }
+                        }
+                    }
+
+                    if bug_leak_chats && std.sys.Fs.exists("${T22_VAULT_A}/${T22_CHAT}")? {
+                        // Buggy mutant: leaks private chat to Vault B!
+                        std.sys.Fs.make_dir_all("${T22_VAULT_B}/.brulion/chats")?
+                        std.sys.write_text("${T22_VAULT_B}/${T22_CHAT}", T22_CHAT_BODY)?
+                    }
+                }
+            }
+            step_idx = step_idx + 1u64
+        }
+
+        let local_val = if brulion_vault.note_exists(T22_VAULT_A, T22_NOTE)? {
+            tag_for_note_body(brulion_vault.read_note(T22_VAULT_A, T22_NOTE)?)
+        } else {
+            0u8
+        }
+        let remote_val = if brulion_vault.note_exists(T22_VAULT_B, T22_NOTE)? {
+            tag_for_note_body(brulion_vault.read_note(T22_VAULT_B, T22_NOTE)?)
+        } else {
+            0u8
+        }
+        let state = load_sync_state(T22_VAULT_A)?
+        let base_val = 0u8
+        for d in state.files {
+            if d.rel_path == T22_NOTE {
+                base_val = tag_for_note_hash(d.hash)
+            }
+        }
+        let confs_a = brulion_history.conflict_list(T22_VAULT_A)?
+        let conflict_val = if confs_a.is_empty() {
+            0u8
+        } else {
+            tag_for_note_body(brulion_vault.read_note(T22_VAULT_A, confs_a[0u64].conflict_path)?)
+        }
+        let confs_b = brulion_history.conflict_list(T22_VAULT_B)?
+        let remote_conflict_pending = !confs_b.is_empty()
+        let local_has_chat = std.sys.Fs.exists("${T22_VAULT_A}/${T22_CHAT}")?
+        let remote_has_chat = std.sys.Fs.exists("${T22_VAULT_B}/${T22_CHAT}")?
+
+        SyncModelState {
+            base_val
+            local_val
+            remote_val
+            conflict_val
+            remote_conflict_pending
+            local_has_chat
+            remote_has_chat
+            edits_used
+            last_sync_noop
+            lost_payload
+        }
+    }
+}
+
+priv fn replay_two_vault_memfs_or_fail(
+    actions: [SyncAct],
+    bug_overwrite_conflict: bool,
+    bug_leak_chats: bool,
+) -> SyncModelState {
+    replay_two_vault_memfs(actions, bug_overwrite_conflict, bug_leak_chats) catch {
+        err => {
+            let _ = dbg(err)
+            SyncModelState {
+                lost_payload: true
+                remote_has_chat: true
+                ..initial_sync_state()
+            }
+        }
+    }
+}
+
+impl verify.Sut<SyncModelState, SyncAct> for RealSyncSut {
+    fn reset(mut sut: RealSyncSut) {
+        sut.actions.clear()
+        sut.observed = replay_two_vault_memfs_or_fail(
+            sut.actions.view_of(),
+            sut.bug_overwrite_conflict,
+            sut.bug_leak_chats,
+        )
+    }
+
+    fn observe(sut: RealSyncSut) -> SyncModelState {
+        sut.observed
+    }
+
+    fn apply(mut sut: RealSyncSut, a: SyncAct) fails { verify.Refused } {
+        let s = sut.observed
+        let allowed = match a {
+            .EditLocalV1 => s.edits_used < T22_MAX_EDITS && s.conflict_val == 0u8 && s.local_val != 1u8
+            .EditRemoteV2 => s.edits_used < T22_MAX_EDITS && s.conflict_val == 0u8 && s.remote_val != 2u8
+            .DeleteLocal => s.edits_used < T22_MAX_EDITS && s.conflict_val == 0u8 && s.local_val != 0u8
+            .DeleteRemote => s.edits_used < T22_MAX_EDITS && s.conflict_val == 0u8 && s.remote_val != 0u8
+            .WriteLocalChat => !s.local_has_chat
+            .ResolveConflict => s.conflict_val != 0u8
+            .Sync => true
+        }
+        if !allowed {
+            fail verify.Refused {}
+        }
+        sut.actions.push(a)
+        sut.observed = replay_two_vault_memfs(
+            sut.actions.view_of(),
+            sut.bug_overwrite_conflict,
+            sut.bug_leak_chats,
+        ) catch {
+            _ => fail verify.Refused {}
+        }
+    }
+}
+
+test "PROVED Theorem 22A: Two-vault sync safety, Tarjan-SCC liveness, real-MemFs conform, and mutation gates" {
+    let sp = verify.spec<SyncModel, SyncModelState, SyncAct>(SyncModel {})
+    let explored = sp.try_explore(.{ name: "theorem22_sync_explore", deadlock: true })
+    explored.verdict.assert_proved()
+    if explored.verdict is .Proved { stats: .Graph { states, edges, depth, .. } } {
+        assert states > 0u64 && edges > 0u64
+        let _ = dbg("PROOF[Theorem 22A - TwoVaultSync explore]: states=${states} edges=${edges} depth=${depth}")
+    }
+
+    // Tarjan SCC temporal liveness proof: any diverged state reaches converged/conflict-recorded & fully converged
+    let live = sp.try_liveness(explored.space, .{ name: "theorem22_sync_liveness" })
+    live.assert_proved()
+    if live is .Proved { stats: .Graph { states, edges, sccs, fair, .. } } {
+        assert states > 0u64 && sccs > 0u64
+        let _ = dbg("PROOF[Theorem 22A - TwoVaultSync liveness (Tarjan SCC)]: states=${states} edges=${edges} sccs=${sccs} fair=${fair}")
+    }
+
+    // Real MemFs two-vault sync_trigger_local_folder conformance across the entire state graph
+    let sut = RealSyncSut {
+        actions: []
+        observed: initial_sync_state()
+        bug_overwrite_conflict: false
+        bug_leak_chats: false
+    }
+    let conf = sp.try_conform(explored.space, mut sut, .{ name: "theorem22_sync_real_memfs_conform" })
+    conf.assert_proved()
+    if conf is .Proved { stats: .Graph { states, edges, depth, .. } } {
+        assert states > 0u64 && edges > 0u64
+        let _ = dbg("PROOF[Theorem 22A - TwoVaultSync real-MemFs conform]: states=${states} edges=${edges} depth=${depth}")
+    }
+
+    // Fail-first mutation gates:
+    // 1. sync_silently_overwrites_conflict (both model explore and real-MemFs conform)
+    let m_overwrite = verify.spec<SyncModel, SyncModelState, SyncAct>(SyncModel { bug_overwrite_conflict: true })
+        .try_explore(.{ name: "t22_mut_overwrite_conflict", deadlock: true })
+        .verdict
+    let sut_overwrite = RealSyncSut {
+        actions: []
+        observed: initial_sync_state()
+        bug_overwrite_conflict: true
+        bug_leak_chats: false
+    }
+    let real_mut_overwrite = sp.try_conform(explored.space, mut sut_overwrite, .{ name: "t22_real_mut_overwrite" })
+
+    // 2. sync_leaks_private_chats (both model explore and real-MemFs conform)
+    let m_chats = verify.spec<SyncModel, SyncModelState, SyncAct>(SyncModel { bug_leak_chats: true })
+        .try_explore(.{ name: "t22_mut_leak_chats", deadlock: true })
+        .verdict
+    let sut_chats = RealSyncSut {
+        actions: []
+        observed: initial_sync_state()
+        bug_overwrite_conflict: false
+        bug_leak_chats: true
+    }
+    let real_mut_chats = sp.try_conform(explored.space, mut sut_chats, .{ name: "t22_real_mut_chats" })
+
+    // 3. sync_stuck_diverged_liveness (Tarjan SCC liveness refutes stuck sync!)
+    let sp_stuck = verify.spec<SyncModel, SyncModelState, SyncAct>(SyncModel { bug_stuck_sync: true })
+    let ex_stuck = sp_stuck.try_explore(.{ name: "t22_mut_stuck_liveness", deadlock: true })
+    let m_liveness = sp_stuck.try_liveness(ex_stuck.space, .{ name: "t22_mut_stuck_liveness" })
+
+    verify.assert_all_break([
+        verify.breaks("sync_silently_overwrites_conflict", m_overwrite, .{})
+        verify.breaks("real_memfs_sync_silently_overwrites_conflict", real_mut_overwrite, .{})
+        verify.breaks("sync_leaks_private_chats", m_chats, .{})
+        verify.breaks("real_memfs_sync_leaks_private_chats", real_mut_chats, .{})
+        verify.breaks("sync_stuck_diverged_liveness", m_liveness, .{})
+    ])
+}
+
+// =============================================================================
+// 3. Formal Verification — Theorem 22B
+//    400-trial verify.property / verify.check for RFC 5545 iCalendar round-trip,
+//    3-way planner symmetry/idempotence, and ical_drops_escaped_comma_or_newline gate
+// =============================================================================
+
+priv fn check_ical_line_lengths_le_75(ics: str) -> bool {
+    let b: [u8] = ics
+    let start = 0u64
+    let i = 0u64
+    while i < b.len() {
+        if b[i] == 10u8 {
+            if i == 0u64 || b[i - 1u64] != 13u8 {
+                return false
+            }
+            let line_len = (i - 1u64) - start
+            if line_len > 75u64 {
+                return false
+            }
+            start = i + 1u64
+        }
+        i = i + 1u64
+    }
+    start == b.len()
+}
+
+priv fn ical_fragment_vocab(k: u64) -> str {
+    let idx = k % 12u64
+    if idx == 0u64 {
+        "Spotkanie"
+    } else if idx == 1u64 {
+        ", z przecinkiem"
+    } else if idx == 2u64 {
+        "; ze średnikiem"
+    } else if idx == 3u64 {
+        " \\ ukośnik \\"
+    } else if idx == 4u64 {
+        "\nNowa linia z żółwiem"
+    } else if idx == 5u64 {
+        "Zażółć gęślą jaźń €99"
+    } else if idx == 6u64 {
+        "długi-segment-testowy-przekraczający-limit-siedemdziesięciu-pięciu-oktetów"
+    } else if idx == 7u64 {
+        "alpha:beta"
+    } else if idx == 8u64 {
+        "\\n literal"
+    } else if idx == 9u64 {
+        "a,b;c\\d\ne"
+    } else if idx == 10u64 {
+        " "
+    } else {
+        "zadanie #1"
+    }
+}
+
+priv fn gen_ical_text(mut t: std.Tape, max_frags: u64) -> str {
+    let n = t.pick(max_frags + 1u64)
+    let out = std.text.Builder.with_capacity(128u64)
+    for _ in 0..n {
+        out.push_str(ical_fragment_vocab(t.pick(12u64)))
+    }
+    out.finish()
+}
+
+priv fn gen_ical_items(mut t: std.Tape) -> Vec<IcalItem> {
+    let count = t.pick(6u64)
+    let out: Vec<IcalItem> = Vec.with_capacity(count)
+    for idx in 0..count {
+        let is_todo = t.pick(2u64) == 1u64
+        let kind = if is_todo { IcalKind.Todo } else { IcalKind.Event }
+        let completed = if is_todo { t.pick(2u64) == 1u64 } else { false }
+        let dtstart = if t.pick(2u64) == 1u64 { "20261226T090000Z" } else { "" }
+        let dtend = if t.pick(2u64) == 1u64 { "20261226T100000Z" } else { "" }
+        let uid_suffix = t.pick(1000u64)
+        out.push(IcalItem {
+            kind
+            uid: "uid-${idx}-${uid_suffix}@brulion"
+            summary: gen_ical_text(mut t, 5u64)
+            dtstart
+            dtend
+            completed
+            description: gen_ical_text(mut t, 6u64)
+        })
+    }
+    out
+}
+
+/// Deliberately buggy iCalendar renderer that drops escaping for `,` and `\n` (mutation gate).
+priv fn buggy_render_icalendar_drop_escape(items: Vec<IcalItem>) -> str {
+    let out = std.bytes.Bytes.with_capacity(256u64)
+    push_folded_ical_line(mut out, "BEGIN:VCALENDAR")
+    push_folded_ical_line(mut out, "VERSION:2.0")
+    for item in items {
+        let comp = match item.kind {
+            .Event => "VEVENT"
+            .Todo => "VTODO"
+        }
+        push_folded_ical_line(mut out, "BEGIN:${comp}")
+        push_folded_ical_line(mut out, "UID:${item.uid}")
+        // Bug: fails to escape commas and newlines!
+        push_folded_ical_line(mut out, "SUMMARY:${item.summary}")
+        if !item.dtstart.is_empty() {
+            push_folded_ical_line(mut out, "DTSTART:${item.dtstart}")
+        }
+        if !item.dtend.is_empty() {
+            match item.kind {
+                .Event => push_folded_ical_line(mut out, "DTEND:${item.dtend}")
+                .Todo => push_folded_ical_line(mut out, "DUE:${item.dtend}")
+            }
+        }
+        if item.kind is .Todo {
+            if item.completed {
+                push_folded_ical_line(mut out, "STATUS:COMPLETED")
+            } else {
+                push_folded_ical_line(mut out, "STATUS:NEEDS-ACTION")
+            }
+        }
+        if !item.description.is_empty() {
+            push_folded_ical_line(mut out, "DESCRIPTION:${item.description}")
+        }
+        push_folded_ical_line(mut out, "END:${comp}")
+    }
+    push_folded_ical_line(mut out, "END:VCALENDAR")
+    out.to_str() ?? ""
+}
+
+priv fn ical_roundtrip_trial(mut t: std.Tape, buggy_drop_escape: bool) -> bool {
+    let items = gen_ical_items(mut t)
+    let ics = if buggy_drop_escape {
+        buggy_render_icalendar_drop_escape(items)
+    } else {
+        render_icalendar(items)
+    }
+    if !check_ical_line_lengths_le_75(ics) {
+        return false
+    }
+    let parsed = match (try parse_icalendar(ics)) {
+        .Ok(p) => p
+        .Err(_) => return false
+    }
+    parsed == items
+}
+
+priv fn planner_path_vocab(k: u64) -> str {
+    let idx = k % 12u64
+    if idx == 0u64 {
+        "Note.md"
+    } else if idx == 1u64 {
+        "Projekty/Zażółć.md"
+    } else if idx == 2u64 {
+        "assets/img.png"
+    } else if idx == 3u64 {
+        ".brulion/config.json"
+    } else if idx == 4u64 {
+        ".brulion/dictionary.txt"
+    } else if idx == 5u64 {
+        ".brulion/comments/c1.md"
+    } else if idx == 6u64 {
+        ".brulion/chats/t1.json"
+    } else if idx == 7u64 {
+        ".brulion/history/p/v1.md"
+    } else if idx == 8u64 {
+        ".brulion/index.db-wal"
+    } else if idx == 9u64 {
+        ".brulion/sync-state.json"
+    } else if idx == 10u64 {
+        ".trash/del.md"
+    } else {
+        "../escape.md"
+    }
+}
+
+priv fn planner_hash_vocab(k: u64) -> str {
+    let idx = k % 4u64
+    if idx == 0u64 {
+        ""
+    } else if idx == 1u64 {
+        content_fingerprint("payload-A")
+    } else if idx == 2u64 {
+        content_fingerprint("payload-B")
+    } else {
+        content_fingerprint("payload-C")
+    }
+}
+
+priv fn dual_action_kind(k: SyncActionKind) -> SyncActionKind {
+    match k {
+        .NoOp => .NoOp
+        .UploadToRemote => .DownloadToLocal
+        .DownloadToLocal => .UploadToRemote
+        .DeleteRemote => .DeleteLocal
+        .DeleteLocal => .DeleteRemote
+        .ConflictKeepBoth => .ConflictKeepBoth
+    }
+}
+
+priv fn planner_symmetry_idempotence_trial(mut t: std.Tape) -> bool {
+    let base: Vec<FileDigest> = []
+    let local: Vec<FileDigest> = []
+    let remote: Vec<FileDigest> = []
+    let expected_excluded = 0u64
+
+    for idx in 0..12u64 {
+        let p = planner_path_vocab(idx)
+        let hb = planner_hash_vocab(t.pick(4u64))
+        let hl = planner_hash_vocab(t.pick(4u64))
+        let hr = planner_hash_vocab(t.pick(4u64))
+        let present = !hb.is_empty() || !hl.is_empty() || !hr.is_empty()
+        if present && !is_sync_eligible_path(p) {
+            expected_excluded = expected_excluded + 1u64
+        }
+        if !hb.is_empty() {
+            base.push(FileDigest { rel_path: p.clone(), hash: hb })
+        }
+        if !hl.is_empty() {
+            local.push(FileDigest { rel_path: p.clone(), hash: hl })
+        }
+        if !hr.is_empty() {
+            remote.push(FileDigest { rel_path: p.clone(), hash: hr })
+        }
+    }
+
+    let plan_lr = plan_three_way_sync(base, local, remote)
+    let plan_rl = plan_three_way_sync(base, remote, local)
+
+    // 1. Strict exclusion accounting & zero forbidden paths in actions
+    if plan_lr.excluded_count != expected_excluded || plan_rl.excluded_count != expected_excluded {
+        return false
+    }
+    if plan_lr.actions.len() != plan_rl.actions.len() || plan_lr.conflict_count != plan_rl.conflict_count {
+        return false
+    }
+
+    // 2. Exact symmetry under local <-> remote swap + strict sorted determinism
+    for i in 0..plan_lr.actions.len() {
+        let a = plan_lr.actions[i]
+        let b = plan_rl.actions[i]
+        if !is_sync_eligible_path(a.rel_path) {
+            return false
+        }
+        if i > 0u64 && !(plan_lr.actions[i - 1u64].rel_path < a.rel_path) {
+            return false
+        }
+        if a.rel_path != b.rel_path || dual_action_kind(a.kind) != b.kind {
+            return false
+        }
+        if a.local_hash != b.remote_hash || a.remote_hash != b.local_hash || a.base_hash != b.base_hash {
+            return false
+        }
+    }
+
+    // 3. Idempotence: when local == remote, every eligible action is NoOp and conflict_count == 0
+    let plan_idem = plan_three_way_sync(base, local, local)
+    if plan_idem.conflict_count != 0u64 {
+        return false
+    }
+    for act in plan_idem.actions {
+        if !(act.kind is .NoOp) {
+            return false
+        }
+    }
+    true
+}
+
+test "PROVED Theorem 22B: 400-trial RFC 5545 round-trip, 3-way planner symmetry/idempotence, and iCal mutation gate" {
+    verify.property(.{ name: "theorem22_ical_roundtrip_property", seed: 20261226u64, trials: 400u64, shrink_replays: 128u64 }) { mut t =>
+        ical_roundtrip_trial(mut t, false)
+    }
+    let ical_sampled = verify.check(.{ name: "theorem22_ical_roundtrip_check", seed: 20261227u64, trials: 400u64, shrink_replays: 128u64 }) { mut t =>
+        ical_roundtrip_trial(mut t, false)
+    }
+    ical_sampled.assert_ok()
+    if ical_sampled is .Sampled { accepted, rejected, masked } {
+        assert accepted == 400u64 && rejected == 0u64
+        let _ = dbg("PROOF[Theorem 22B - RFC5545 iCalendar Property]: accepted=${accepted} rejected=${rejected} masked=${masked}")
+    }
+
+    verify.property(.{ name: "theorem22_planner_symmetry_property", seed: 20261228u64, trials: 400u64, shrink_replays: 128u64 }) { mut t =>
+        planner_symmetry_idempotence_trial(mut t)
+    }
+    let planner_sampled = verify.check(.{ name: "theorem22_planner_symmetry_check", seed: 20261229u64, trials: 400u64, shrink_replays: 128u64 }) { mut t =>
+        planner_symmetry_idempotence_trial(mut t)
+    }
+    planner_sampled.assert_ok()
+    if planner_sampled is .Sampled { accepted, rejected, masked } {
+        assert accepted == 400u64 && rejected == 0u64
+        let _ = dbg("PROOF[Theorem 22B - ThreeWayPlanner Property]: accepted=${accepted} rejected=${rejected} masked=${masked}")
+    }
+
+    // Fail-first mutation gate: iCalendar escaping mutant MUST be refuted by property check!
+    let mut_ical = verify.check(.{ name: "t22_mut_ical_drops_escape", seed: 20261230u64, trials: 400u64, shrink_replays: 128u64 }) { mut t =>
+        ical_roundtrip_trial(mut t, true)
+    }
+    verify.assert_all_break([
+        verify.breaks("ical_drops_escaped_comma_or_newline", mut_ical, .{})
+    ])
+}

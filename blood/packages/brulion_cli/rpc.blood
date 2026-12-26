@@ -305,7 +305,7 @@ pub fn dispatch_rpc(root: str, method: str, arg: str, now: brulion_dates.DateTim
         }
         return ok_resp(method, std.json.encode(hits))
     }
-    err_resp(method, "unsupported_in_wave3", "Method not yet migrated in Blood Wave 3; delegate to brulion-platform-ffi")
+    err_resp(method, "unsupported_in_wave4", "Method requires audited Rust crypto/TLS or host runtime via brulion-platform-ffi")
 }
 
 pub fn build_vault_info(root: str) -> VaultInfoPayload needs { std.sys.Fs } fails { brulion_vault.JailError, std.sys.IoError, std.Malformed } {
@@ -315,7 +315,7 @@ pub fn build_vault_info(root: str) -> VaultInfoPayload needs { std.sys.Fs } fail
     let today = brulion_dates.Date { year: 2026i64, month: 12u8, day: 26u8 }
     let habits = idx.habit_summaries(today)
     VaultInfoPayload {
-        version: "0.55.0-blood-wave3"
+        version: "0.55.0-blood-wave4"
         engine: "blood-0.0.23"
         vault_root: root.clone()
         page_count: idx.page_count()

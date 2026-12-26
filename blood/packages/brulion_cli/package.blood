@@ -19,6 +19,12 @@ Package {
         Dep { name: "brulion_templates", source: .Path { path: "../brulion_templates" } }
         Dep { name: "brulion_ipc", source: .Path { path: "../brulion_ipc" } }
         Dep { name: "brulion_mcp", source: .Path { path: "../brulion_mcp" } }
+        Dep { name: "brulion_editor", source: .Path { path: "../brulion_editor" } }
+        Dep { name: "brulion_canvas", source: .Path { path: "../brulion_canvas" } }
+        Dep { name: "brulion_io", source: .Path { path: "../brulion_io" } }
+        Dep { name: "brulion_tools", source: .Path { path: "../brulion_tools" } }
+        Dep { name: "brulion_sync", source: .Path { path: "../brulion_sync" } }
+        Dep { name: "brulion_code", source: .Path { path: "../brulion_code" } }
         Dep { name: "brulion_shell", source: .Path { path: "../brulion_shell" } }
     ]
     test_deps: [

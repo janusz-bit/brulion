@@ -1,0 +1,1010 @@
+namespace brulion_tools
+
+/// Maximum UTF-8 byte payload supported by pure-Blood QR Versions 1–10 (Version 10 Level L).
+pub const MAX_QR_BYTES_V10_L: u64 = 271u64
+
+/// Maximum UTF-8 byte payload supported by pure-Blood QR Versions 1–10 Level M (Version 10 Level M).
+pub const MAX_QR_BYTES_V10_M: u64 = 213u64
+
+/// Maximum incoming payload size accepted by `qr_receive` (64 KiB fail-closed bound).
+pub const MAX_QR_RECEIVE_BYTES: u64 = 65536u64
+
+/// ISO/IEC 18004 Error Correction Level supported by `brulion_tools`.
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum QrEcc {
+    Low
+    Medium
+}
+
+/// Encoded ISO/IEC 18004 QR Code matrix (Versions 1–10, Byte mode) together with a standalone SVG.
+@derive(Eq, Show, std.Json)
+pub struct QrMatrix {
+    pub version: u8
+    pub size: u64
+    pub mask: u8
+    pub modules: Vec<bool>
+    pub svg: str
+}
+
+/// Validated action decoded from a scanned QR code payload (`qr.receive`).
+@derive(Eq, Show, std.Json)
+pub enum QrReceiveAction {
+    OpenPage { rel_path: str }
+    CaptureText { text: str }
+    PlainNote { text: str }
+}
+
+/// Precomputed GF(256) log / antilog tables for primitive polynomial `x^8 + x^4 + x^3 + x^2 + 1` (`0x11d`).
+priv struct Gf256Tables {
+    exp: Vec<u8>
+    log: Vec<u8>
+}
+
+/// Per-(version, ecc) ISO/IEC 18004 codeword and Reed-Solomon block specification.
+@derive(Copy, Eq, Show)
+priv struct QrVersionSpec {
+    version: u8
+    total_cw: u64
+    ec_per_block: u64
+    num_blocks: u64
+    data_cw: u64
+    byte_cap: u64
+}
+
+/// Zero-allocation GF(256) multiplication modulo `0x11d` (used for verification and low-level checks).
+@budget(max_heap_allocs: 0)
+pub fn gf256_mul_pure(a: u8, b: u8) -> u8 {
+    let x = a.to_u64()
+    let y = b.to_u64()
+    let acc = 0u64
+    for _ in 0..8u64 {
+        if (y & 1u64) != 0u64 {
+            acc = acc ^ x
+        }
+        let hi = x & 0x80u64
+        x = (x << 1u64) & 0xFFu64
+        if hi != 0u64 {
+            x = x ^ 0x1Du64
+        }
+        y = y >> 1u64
+    }
+    acc.to_u8()
+}
+
+priv fn build_gf256_tables() -> Gf256Tables {
+    let exp: Vec<u8> = []
+    for _ in 0..512u64 {
+        exp.push(0u8)
+    }
+    let log: Vec<u8> = []
+    for _ in 0..256u64 {
+        log.push(0u8)
+    }
+    let x = 1u64
+    for i in 0..255u64 {
+        exp[i] = x.to_u8()
+        exp[i + 255u64] = x.to_u8()
+        log[x] = i.to_u8()
+        x = x << 1u64
+        if x >= 256u64 {
+            x = x ^ 0x11Du64
+        }
+    }
+    exp[510u64] = exp[0u64]
+    exp[511u64] = exp[1u64]
+    Gf256Tables { exp: move exp, log: move log }
+}
+
+priv fn gf_mul(t: Gf256Tables, a: u8, b: u8) -> u8 {
+    if a == 0u8 || b == 0u8 {
+        return 0u8
+    }
+    let idx = t.log[a.to_u64()].to_u64() + t.log[b.to_u64()].to_u64()
+    t.exp[idx]
+}
+
+/// Computes the monic Reed-Solomon generator polynomial of degree `degree` over GF(256):
+/// `prod_{i=0}^{degree-1} (x + alpha^i)` returned highest-degree first (`gen[0] == 1`).
+priv fn rs_generator_poly(t: Gf256Tables, degree: u64) -> Vec<u8> {
+    let poly: Vec<u8> = [1u8]
+    for i in 0..degree {
+        let root = t.exp[i]
+        let next: Vec<u8> = []
+        for _ in 0..(poly.len() + 1u64) {
+            next.push(0u8)
+        }
+        for j in 0..poly.len() {
+            next[j] = next[j] ^ poly[j]
+            next[j + 1u64] = next[j + 1u64] ^ gf_mul(t, poly[j], root)
+        }
+        poly = move next
+    }
+    poly
+}
+
+/// Computes the `degree`-byte Reed-Solomon error-correction remainder for `data` given `gen`.
+priv fn rs_compute_remainder(t: Gf256Tables, data: [u8], gen: [u8], degree: u64) -> Vec<u8> {
+    let rem: Vec<u8> = []
+    for _ in 0..degree {
+        rem.push(0u8)
+    }
+    for i in 0..data.len() {
+        let factor = data[i] ^ rem[0u64]
+        for j in 0..(degree - 1u64) {
+            rem[j] = rem[j + 1u64]
+        }
+        rem[degree - 1u64] = 0u8
+        if factor != 0u8 {
+            for j in 0..degree {
+                rem[j] = rem[j] ^ gf_mul(t, gen[j + 1u64], factor)
+            }
+        }
+    }
+    rem
+}
+
+/// Evaluates polynomial `coeffs` (highest-degree first) at `x` in GF(256) using Horner's rule.
+pub fn rs_poly_eval_gf256(coeffs: [u8], x: u8) -> u8 {
+    let acc = 0u8
+    for i in 0..coeffs.len() {
+        acc = gf256_mul_pure(acc, x) ^ coeffs[i]
+    }
+    acc
+}
+
+/// Exact ISO/IEC 18004 Table 9 specification for Versions 1–10 (Levels L & M).
+priv fn qr_version_spec(version: u8, ecc: QrEcc) -> QrVersionSpec {
+    let total_cw = match version {
+        1u8 => 26u64
+        2u8 => 44u64
+        3u8 => 70u64
+        4u8 => 100u64
+        5u8 => 134u64
+        6u8 => 172u64
+        7u8 => 196u64
+        8u8 => 242u64
+        9u8 => 292u64
+        _ => 346u64
+    }
+    let (ec_per_block, num_blocks) = match ecc {
+        .Low => match version {
+            1u8 => (7u64, 1u64)
+            2u8 => (10u64, 1u64)
+            3u8 => (15u64, 1u64)
+            4u8 => (20u64, 1u64)
+            5u8 => (26u64, 1u64)
+            6u8 => (18u64, 2u64)
+            7u8 => (20u64, 2u64)
+            8u8 => (24u64, 2u64)
+            9u8 => (30u64, 2u64)
+            _ => (18u64, 4u64)
+        }
+        .Medium => match version {
+            1u8 => (10u64, 1u64)
+            2u8 => (16u64, 1u64)
+            3u8 => (26u64, 1u64)
+            4u8 => (18u64, 2u64)
+            5u8 => (24u64, 2u64)
+            6u8 => (16u64, 4u64)
+            7u8 => (18u64, 4u64)
+            8u8 => (22u64, 4u64)
+            9u8 => (22u64, 5u64)
+            _ => (26u64, 5u64)
+        }
+    }
+    let data_cw = total_cw - ec_per_block * num_blocks
+    let header_bits = if version >= 10u8 { 20u64 } else { 12u64 }
+    let byte_cap = (data_cw * 8u64 - header_bits) / 8u64
+    QrVersionSpec {
+        version
+        total_cw
+        ec_per_block
+        num_blocks
+        data_cw
+        byte_cap
+    }
+}
+
+/// ISO/IEC 18004 Annex E alignment pattern center coordinates for Versions 1–10.
+priv fn alignment_centers(version: u8) -> Vec<u64> {
+    match version {
+        1u8 => []
+        2u8 => [6u64, 18u64]
+        3u8 => [6u64, 22u64]
+        4u8 => [6u64, 26u64]
+        5u8 => [6u64, 30u64]
+        6u8 => [6u64, 34u64]
+        7u8 => [6u64, 22u64, 38u64]
+        8u8 => [6u64, 24u64, 42u64]
+        9u8 => [6u64, 26u64, 46u64]
+        _ => [6u64, 28u64, 50u64]
+    }
+}
+
+/// Computes the 15-bit BCH(15,5) format information word masked with `0x5412` (ISO/IEC 18004 Annex C).
+pub fn qr_format_bits(ecc: QrEcc, mask: u8) -> u32 {
+    let ecc_bits = match ecc {
+        .Low => 1u32    // 0b01
+        .Medium => 0u32 // 0b00
+    }
+    let data5 = (ecc_bits << 3u32) | (mask.to_u32() & 7u32)
+    let shifted = data5 << 10u32
+    let rem = shifted
+    let bit = 14u32
+    while bit >= 10u32 {
+        if ((rem >> bit) & 1u32) != 0u32 {
+            rem = rem ^ (0x537u32 << (bit - 10u32))
+        }
+        bit = bit - 1u32
+    }
+    (shifted | rem) ^ 0x5412u32
+}
+
+/// Computes the 18-bit BCH(18,6) version information word for Versions 7–10 (ISO/IEC 18004 Annex D).
+pub fn qr_version_bits(version: u8) -> u32 {
+    let shifted = version.to_u32() << 12u32
+    let rem = shifted
+    let bit = 17u32
+    while bit >= 12u32 {
+        if ((rem >> bit) & 1u32) != 0u32 {
+            rem = rem ^ (0x1F25u32 << (bit - 12u32))
+        }
+        bit = bit - 1u32
+    }
+    shifted | rem
+}
+
+/// Encodes Byte-mode bit stream, terminator, byte padding, and alternating `0xEC` / `0x11` pad codewords.
+priv fn build_data_codewords(payload: [u8], spec: QrVersionSpec) -> Vec<u8> {
+    let bits: Vec<bool> = []
+    // Mode indicator: Byte mode = 0100
+    bits.push(false)
+    bits.push(true)
+    bits.push(false)
+    bits.push(false)
+
+    // Character count indicator: 8 bits for v1..9, 16 bits for v10
+    let count_bits = if spec.version >= 10u8 { 16u64 } else { 8u64 }
+    let n = payload.len()
+    let k = count_bits
+    while k > 0u64 {
+        k = k - 1u64
+        bits.push(((n >> k) & 1u64) != 0u64)
+    }
+
+    // Raw UTF-8 payload bytes (MSB first)
+    for i in 0..payload.len() {
+        let byte_val = payload[i].to_u64()
+        let b_idx = 8u64
+        while b_idx > 0u64 {
+            b_idx = b_idx - 1u64
+            bits.push(((byte_val >> b_idx) & 1u64) != 0u64)
+        }
+    }
+
+    // Up to 4 zero terminator bits
+    let cap_bits = spec.data_cw * 8u64
+    let term_avail = cap_bits - bits.len()
+    let term_count = if term_avail < 4u64 { term_avail } else { 4u64 }
+    for _ in 0..term_count {
+        bits.push(false)
+    }
+
+    // Zero pad to next 8-bit boundary
+    while (bits.len() % 8u64) != 0u64 {
+        bits.push(false)
+    }
+
+    // Pack bits into bytes
+    let out: Vec<u8> = []
+    let num_bytes = bits.len() / 8u64
+    for i in 0..num_bytes {
+        let acc = 0u8
+        for j in 0..8u64 {
+            acc = (acc << 1u8) | (if bits[i * 8u64 + j] { 1u8 } else { 0u8 })
+        }
+        out.push(acc)
+    }
+
+    // Pad with alternating 0xEC and 0x11 codewords
+    let pad_toggle = false
+    while out.len() < spec.data_cw {
+        if pad_toggle {
+            out.push(0x11u8)
+        } else {
+            out.push(0xECu8)
+        }
+        pad_toggle = !pad_toggle
+    }
+    out
+}
+
+/// Splits data codewords into ISO/IEC 18004 Group 1 & Group 2 blocks, computes Reed-Solomon parity,
+/// and interleaves data codewords followed by EC codewords.
+priv fn interleave_with_ec(data_cw: [u8], spec: QrVersionSpec) -> Vec<u8> {
+    let tables = build_gf256_tables()
+    let gen = rs_generator_poly(tables, spec.ec_per_block)
+
+    let num_blocks = spec.num_blocks
+    let num_short_blocks = num_blocks - (spec.total_cw % num_blocks)
+    let short_block_total = spec.total_cw / num_blocks
+    let short_block_data = short_block_total - spec.ec_per_block
+
+    let data_blocks: Vec<Vec<u8>> = []
+    let ec_blocks: Vec<Vec<u8>> = []
+    let offset = 0u64
+    for b in 0..num_blocks {
+        let blk_len = if b < num_short_blocks {
+            short_block_data
+        } else {
+            short_block_data + 1u64
+        }
+        let blk: Vec<u8> = []
+        for j in 0..blk_len {
+            blk.push(data_cw[offset + j])
+        }
+        offset = offset + blk_len
+        let ec = rs_compute_remainder(tables, blk.view_of(), gen.view_of(), spec.ec_per_block)
+        data_blocks.push(move blk)
+        ec_blocks.push(move ec)
+    }
+
+    let max_data_len = if num_short_blocks == num_blocks {
+        short_block_data
+    } else {
+        short_block_data + 1u64
+    }
+
+    let out: Vec<u8> = []
+    for i in 0..max_data_len {
+        for b in 0..num_blocks {
+            if i < data_blocks[b].len() {
+                out.push(data_blocks[b][i])
+            }
+        }
+    }
+    for i in 0..spec.ec_per_block {
+        for b in 0..num_blocks {
+            out.push(ec_blocks[b][i])
+        }
+    }
+    out
+}
+
+priv fn set_func_module(mut modules: Vec<bool>, mut is_func: Vec<bool>, size: u64, x: u64, y: u64, dark: bool) {
+    let idx = y * size + x
+    modules[idx] = dark
+    is_func[idx] = true
+}
+
+priv fn draw_finder_pattern(mut modules: Vec<bool>, mut is_func: Vec<bool>, size: u64, cx: i64, cy: i64) {
+    let size_i = size.to_i64()
+    for dy in -4i64..5i64 {
+        for dx in -4i64..5i64 {
+            let xx = cx + dx
+            let yy = cy + dy
+            if xx >= 0i64 && xx < size_i && yy >= 0i64 && yy < size_i {
+                let adx = if dx < 0i64 { -dx } else { dx }
+                let ady = if dy < 0i64 { -dy } else { dy }
+                let dist = if adx > ady { adx } else { ady }
+                let dark = dist != 2i64 && dist != 4i64
+                set_func_module(mut modules, mut is_func, size, xx.to_u64(), yy.to_u64(), dark)
+            }
+        }
+    }
+}
+
+priv fn draw_alignment_pattern(mut modules: Vec<bool>, mut is_func: Vec<bool>, size: u64, cx: u64, cy: u64) {
+    let cx_i = cx.to_i64()
+    let cy_i = cy.to_i64()
+    for dy in -2i64..3i64 {
+        for dx in -2i64..3i64 {
+            let adx = if dx < 0i64 { -dx } else { dx }
+            let ady = if dy < 0i64 { -dy } else { dy }
+            let dist = if adx > ady { adx } else { ady }
+            let dark = dist != 1i64
+            set_func_module(mut modules, mut is_func, size, (cx_i + dx).to_u64(), (cy_i + dy).to_u64(), dark)
+        }
+    }
+}
+
+priv fn draw_format_bits(mut modules: Vec<bool>, mut is_func: Vec<bool>, size: u64, ecc: QrEcc, mask: u8) {
+    let bits = qr_format_bits(ecc, mask)
+
+    // Copy 1: around top-left finder
+    for i in 0..6u64 {
+        let dark = ((bits >> i.to_u32()) & 1u32) != 0u32
+        set_func_module(mut modules, mut is_func, size, 8u64, i, dark)
+    }
+    set_func_module(mut modules, mut is_func, size, 8u64, 7u64, ((bits >> 6u32) & 1u32) != 0u32)
+    set_func_module(mut modules, mut is_func, size, 8u64, 8u64, ((bits >> 7u32) & 1u32) != 0u32)
+    set_func_module(mut modules, mut is_func, size, 7u64, 8u64, ((bits >> 8u32) & 1u32) != 0u32)
+    for i in 9..15u64 {
+        let dark = ((bits >> i.to_u32()) & 1u32) != 0u32
+        set_func_module(mut modules, mut is_func, size, 14u64 - i, 8u64, dark)
+    }
+
+    // Copy 2: top-right horizontal & bottom-left vertical
+    for i in 0..8u64 {
+        let dark = ((bits >> i.to_u32()) & 1u32) != 0u32
+        set_func_module(mut modules, mut is_func, size, size - 1u64 - i, 8u64, dark)
+    }
+    for i in 8..15u64 {
+        let dark = ((bits >> i.to_u32()) & 1u32) != 0u32
+        set_func_module(mut modules, mut is_func, size, 8u64, size - 15u64 + i, dark)
+    }
+
+    // Always-dark module at (8, size - 8)
+    set_func_module(mut modules, mut is_func, size, 8u64, size - 8u64, true)
+}
+
+priv fn draw_version_bits(mut modules: Vec<bool>, mut is_func: Vec<bool>, size: u64, version: u8) {
+    if version < 7u8 {
+        return
+    }
+    let bits = qr_version_bits(version)
+    for i in 0..18u64 {
+        let dark = ((bits >> i.to_u32()) & 1u32) != 0u32
+        let a = size - 11u64 + (i % 3u64)
+        let b = i / 3u64
+        set_func_module(mut modules, mut is_func, size, a, b, dark)
+        set_func_module(mut modules, mut is_func, size, b, a, dark)
+    }
+}
+
+priv fn draw_function_patterns(mut modules: Vec<bool>, mut is_func: Vec<bool>, size: u64, version: u8, ecc: QrEcc) {
+    // 1. Timing patterns on row 6 and column 6 (between finder separators)
+    for i in 8..(size - 8u64) {
+        let dark = (i % 2u64) == 0u64
+        set_func_module(mut modules, mut is_func, size, i, 6u64, dark)
+        set_func_module(mut modules, mut is_func, size, 6u64, i, dark)
+    }
+
+    // 2. Three 7x7 finder patterns with 1-module white separators
+    let last_finder = (size - 4u64).to_i64()
+    draw_finder_pattern(mut modules, mut is_func, size, 3i64, 3i64)
+    draw_finder_pattern(mut modules, mut is_func, size, last_finder, 3i64)
+    draw_finder_pattern(mut modules, mut is_func, size, 3i64, last_finder)
+
+    // 3. Alignment patterns for versions 2..=10
+    let centers = alignment_centers(version)
+    let num_c = centers.len()
+    for i in 0..num_c {
+        for j in 0..num_c {
+            let overlaps_tl = i == 0u64 && j == 0u64
+            let overlaps_tr = i == 0u64 && j + 1u64 == num_c
+            let overlaps_bl = i + 1u64 == num_c && j == 0u64
+            if !overlaps_tl && !overlaps_tr && !overlaps_bl {
+                draw_alignment_pattern(mut modules, mut is_func, size, centers[j], centers[i])
+            }
+        }
+    }
+
+    // 4. Reserve format information modules (dummy mask 0, overwritten per mask) & version info
+    draw_format_bits(mut modules, mut is_func, size, ecc, 0u8)
+    draw_version_bits(mut modules, mut is_func, size, version)
+}
+
+/// Places interleaved data + EC bits in ISO/IEC 18004 upward/downward 2-column zigzag order.
+priv fn draw_codewords(mut modules: Vec<bool>, is_func: [bool], size: u64, codewords: [u8]) {
+    let bit_idx = 0u64
+    let total_bits = codewords.len() * 8u64
+    let right = size - 1u64
+    let upward = true
+
+    while right >= 1u64 {
+        if right == 6u64 {
+            right = 5u64
+        }
+        for step in 0..size {
+            let y = if upward { size - 1u64 - step } else { step }
+            for col_off in 0..2u64 {
+                let x = right - col_off
+                let idx = y * size + x
+                if !is_func[idx] {
+                    let dark = if bit_idx < total_bits {
+                        let byte_val = codewords[bit_idx / 8u64]
+                        let shift = (7u64 - (bit_idx % 8u64)).to_u8()
+                        ((byte_val >> shift) & 1u8) != 0u8
+                    } else {
+                        false
+                    }
+                    modules[idx] = dark
+                    bit_idx = bit_idx + 1u64
+                }
+            }
+        }
+        upward = !upward
+        if right < 2u64 {
+            break
+        }
+        right = right - 2u64
+    }
+}
+
+/// Evaluates ISO/IEC 18004 Table 10 mask condition `0..=7` at coordinates `(x, y)`.
+priv fn mask_invert(mask: u8, x: u64, y: u64) -> bool {
+    match mask {
+        0u8 => ((y + x) % 2u64) == 0u64
+        1u8 => (y % 2u64) == 0u64
+        2u8 => (x % 3u64) == 0u64
+        3u8 => ((y + x) % 3u64) == 0u64
+        4u8 => (((y / 2u64) + (x / 3u64)) % 2u64) == 0u64
+        5u8 => (((y * x) % 2u64) + ((y * x) % 3u64)) == 0u64
+        6u8 => ((((y * x) % 2u64) + ((y * x) % 3u64)) % 2u64) == 0u64
+        _ => ((((y + x) % 2u64) + ((y * x) % 3u64)) % 2u64) == 0u64
+    }
+}
+
+priv fn apply_mask(base_modules: [bool], is_func: [bool], size: u64, mask: u8) -> Vec<bool> {
+    let out: Vec<bool> = []
+    for y in 0..size {
+        for x in 0..size {
+            let idx = y * size + x
+            let val = base_modules[idx]
+            if !is_func[idx] && mask_invert(mask, x, y) {
+                out.push(!val)
+            } else {
+                out.push(val)
+            }
+        }
+    }
+    out
+}
+
+priv fn is_finder_like_11(line: [bool], start: u64) -> bool {
+    // 10111010000 (dark,light,dark,dark,dark,light,dark,light,light,light,light)
+    let pat_a = line[start]
+        && !line[start + 1u64]
+        && line[start + 2u64]
+        && line[start + 3u64]
+        && line[start + 4u64]
+        && !line[start + 5u64]
+        && line[start + 6u64]
+        && !line[start + 7u64]
+        && !line[start + 8u64]
+        && !line[start + 9u64]
+        && !line[start + 10u64]
+    if pat_a {
+        return true
+    }
+    // 00001011101 (light,light,light,light,dark,light,dark,dark,dark,light,dark)
+    !line[start]
+        && !line[start + 1u64]
+        && !line[start + 2u64]
+        && !line[start + 3u64]
+        && line[start + 4u64]
+        && !line[start + 5u64]
+        && line[start + 6u64]
+        && line[start + 7u64]
+        && line[start + 8u64]
+        && !line[start + 9u64]
+        && line[start + 10u64]
+}
+
+priv fn score_line_runs_and_finder(line: [bool]) -> u64 {
+    let penalty = 0u64
+    let n = line.len()
+    if n == 0u64 {
+        return 0u64
+    }
+    // Rule 1: runs of >= 5 same-colored modules -> 3 + (len - 5)
+    let run_color = line[0u64]
+    let run_len = 1u64
+    for i in 1..n {
+        if line[i] == run_color {
+            run_len = run_len + 1u64
+        } else {
+            if run_len >= 5u64 {
+                penalty = penalty + 3u64 + (run_len - 5u64)
+            }
+            run_color = line[i]
+            run_len = 1u64
+        }
+    }
+    if run_len >= 5u64 {
+        penalty = penalty + 3u64 + (run_len - 5u64)
+    }
+
+    // Rule 3: 1:1:3:1:1 finder-like pattern with 4 light modules on either side -> 40 each
+    if n >= 11u64 {
+        for i in 0..(n - 10u64) {
+            if is_finder_like_11(line, i) {
+                penalty = penalty + 40u64
+            }
+        }
+    }
+    penalty
+}
+
+/// Computes ISO/IEC 18004 §7.8.3.1 total mask evaluation penalty (Rules 1, 2, 3, and 4).
+priv fn evaluate_penalty(modules: [bool], size: u64) -> u64 {
+    let penalty = 0u64
+
+    // Rows (Rule 1 + Rule 3)
+    let line: Vec<bool> = []
+    for _ in 0..size {
+        line.push(false)
+    }
+    for y in 0..size {
+        for x in 0..size {
+            line[x] = modules[y * size + x]
+        }
+        penalty = penalty + score_line_runs_and_finder(line.view_of())
+    }
+
+    // Columns (Rule 1 + Rule 3)
+    for x in 0..size {
+        for y in 0..size {
+            line[y] = modules[y * size + x]
+        }
+        penalty = penalty + score_line_runs_and_finder(line.view_of())
+    }
+
+    // Rule 2: 2x2 blocks of identical color -> 3 each
+    for y in 0..(size - 1u64) {
+        for x in 0..(size - 1u64) {
+            let c = modules[y * size + x]
+            if c == modules[y * size + x + 1u64]
+                && c == modules[(y + 1u64) * size + x]
+                && c == modules[(y + 1u64) * size + x + 1u64]
+            {
+                penalty = penalty + 3u64
+            }
+        }
+    }
+
+    // Rule 4: proportion of dark modules away from 50% in steps of 5% -> 10 * k
+    let dark = 0u64
+    let total = size * size
+    for i in 0..total {
+        if modules[i] {
+            dark = dark + 1u64
+        }
+    }
+    let lhs = dark * 20u64
+    let rhs = total * 10u64
+    let diff = if lhs >= rhs { lhs - rhs } else { rhs - lhs }
+    let steps = (diff + total - 1u64) / total
+    if steps > 1u64 {
+        penalty = penalty + (steps - 1u64) * 10u64
+    }
+    penalty
+}
+
+/// Renders a QR matrix into a compact standalone SVG with a 4-module ISO/IEC 18004 quiet zone.
+pub fn render_qr_svg(size: u64, modules: [bool]) -> str {
+    let quiet = 4u64
+    let view = size + 2u64 * quiet
+    let out = std.text.Builder.with_capacity(size * size * 2u64 + 160u64)
+    out.push_str("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 ")
+    out.push_str("$view")
+    out.push_str(" ")
+    out.push_str("$view")
+    out.push_str("\" shape-rendering=\"crispEdges\"><rect width=\"100%\" height=\"100%\" fill=\"#ffffff\"/><path fill=\"#000000\" d=\"")
+
+    for y in 0..size {
+        let x = 0u64
+        while x < size {
+            if modules[y * size + x] {
+                let run = 1u64
+                while x + run < size && modules[y * size + x + run] {
+                    run = run + 1u64
+                }
+                let qx = x + quiet
+                let qy = y + quiet
+                out.push_str("M${qx} ${qy}h${run}v1h-${run}z")
+                x = x + run
+            } else {
+                x = x + 1u64
+            }
+        }
+    }
+    out.push_str("\"/></svg>")
+    out.finish()
+}
+
+/// Encodes `data` (UTF-8 byte mode) into an ISO/IEC 18004 QR Code (Versions 1–10) at explicit `ecc`.
+/// Rejects empty or oversized payloads fail-closed.
+pub fn qr_encode_ecc(data: str, ecc: QrEcc) -> QrMatrix fails { ToolsError } {
+    let bytes: [u8] = data
+    let n = bytes.len()
+    if n == 0u64 {
+        fail .InvalidInput("QR payload must not be empty")
+    }
+    let max_bytes = match ecc {
+        .Low => MAX_QR_BYTES_V10_L
+        .Medium => MAX_QR_BYTES_V10_M
+    }
+    if n > max_bytes {
+        fail .PayloadTooLarge
+    }
+
+    // Select smallest version 1..=10 fitting `n` bytes at `ecc`
+    let chosen_ver = 10u8
+    let v = 1u8
+    while v <= 10u8 {
+        let sp = qr_version_spec(v, ecc)
+        if n <= sp.byte_cap {
+            chosen_ver = v
+            break
+        }
+        v = v + 1u8
+    }
+
+    let spec = qr_version_spec(chosen_ver, ecc)
+    let size = 17u64 + 4u64 * chosen_ver.to_u64()
+    let data_cw = build_data_codewords(bytes, spec)
+    let final_cw = interleave_with_ec(data_cw.view_of(), spec)
+
+    let base_modules: Vec<bool> = []
+    let is_func: Vec<bool> = []
+    for _ in 0..(size * size) {
+        base_modules.push(false)
+        is_func.push(false)
+    }
+
+    draw_function_patterns(mut base_modules, mut is_func, size, chosen_ver, ecc)
+    draw_codewords(mut base_modules, is_func.view_of(), size, final_cw.view_of())
+
+    // Try all 8 standard masks and pick the penalty-minimizing mask (0..=7)
+    let best_mask = 0u8
+    let best_penalty = 18446744073709551615u64
+    let best_modules: Vec<bool> = []
+    for m in 0u8..8u8 {
+        let cand = apply_mask(base_modules.view_of(), is_func.view_of(), size, m)
+        let func_copy = is_func.clone()
+        draw_format_bits(mut cand, mut func_copy, size, ecc, m)
+        let pen = evaluate_penalty(cand.view_of(), size)
+        if pen < best_penalty {
+            best_penalty = pen
+            best_mask = m
+            best_modules = move cand
+        }
+    }
+
+    let svg = render_qr_svg(size, best_modules.view_of())
+    QrMatrix {
+        version: chosen_ver
+        size
+        mask: best_mask
+        modules: move best_modules
+        svg
+    }
+}
+
+/// Encodes `data` into an ISO/IEC 18004 QR Code (Versions 1–10, UTF-8 byte mode, bounded `<= 271` bytes).
+/// Selects the smallest version in `1..=10` that holds `data` at Level L and upgrades to Level M
+/// whenever the same minimal version supports Level M (higher scan resilience at identical symbol size).
+pub fn qr_encode(data: str) -> QrMatrix fails { ToolsError } {
+    let bytes: [u8] = data
+    let n = bytes.len()
+    if n == 0u64 {
+        fail .InvalidInput("QR payload must not be empty")
+    }
+    if n > MAX_QR_BYTES_V10_L {
+        fail .PayloadTooLarge
+    }
+
+    let min_ver = 10u8
+    let v = 1u8
+    while v <= 10u8 {
+        if n <= qr_version_spec(v, .Low).byte_cap {
+            min_ver = v
+            break
+        }
+        v = v + 1u8
+    }
+
+    let eff_ecc = if n <= qr_version_spec(min_ver, .Medium).byte_cap {
+        QrEcc.Medium
+    } else {
+        QrEcc.Low
+    }
+    qr_encode_ecc(data, eff_ecc)?
+}
+
+/// RFC 3986 percent-encoding for UTF-8 URI query parameter values (`A-Za-z0-9-_.~` unencoded).
+pub fn url_encode_component(raw: str) -> str {
+    let hex: [u8] = "0123456789ABCDEF"
+    let b: [u8] = raw
+    let out = std.bytes.Bytes.with_capacity(b.len() * 3u64)
+    for i in 0..b.len() {
+        let ch = b[i]
+        let unreserved = (ch >= 65u8 && ch <= 90u8)
+            || (ch >= 97u8 && ch <= 122u8)
+            || (ch >= 48u8 && ch <= 57u8)
+            || ch == 45u8
+            || ch == 46u8
+            || ch == 95u8
+            || ch == 126u8
+        if unreserved {
+            out.push_byte(ch)
+        } else {
+            out.push_byte(37u8) // '%'
+            out.push_byte(hex[(ch >> 4u8).to_u64()])
+            out.push_byte(hex[(ch & 15u8).to_u64()])
+        }
+    }
+    out.to_str() ?? ""
+}
+
+priv fn hex_nibble(ch: u8) -> Option<u8> {
+    if ch >= 48u8 && ch <= 57u8 {
+        .Some(ch - 48u8)
+    } else if ch >= 65u8 && ch <= 70u8 {
+        .Some(ch - 55u8)
+    } else if ch >= 97u8 && ch <= 102u8 {
+        .Some(ch - 87u8)
+    } else {
+        .None
+    }
+}
+
+/// Strict RFC 3986 percent-decoding into UTF-8 (rejects truncated/non-hex `%` escapes and invalid UTF-8).
+pub fn url_decode_component(raw: str) -> str fails { ToolsError } {
+    let b: [u8] = raw
+    let out = std.bytes.Bytes.with_capacity(b.len())
+    let i = 0u64
+    while i < b.len() {
+        if b[i] == 37u8 {
+            if i + 2u64 >= b.len() {
+                fail .InvalidInput("Truncated percent-encoding sequence")
+            }
+            let hi = match hex_nibble(b[i + 1u64]) {
+                .Some(v) => v
+                .None => fail .InvalidInput("Invalid hex digit in percent-encoding")
+            }
+            let lo = match hex_nibble(b[i + 2u64]) {
+                .Some(v) => v
+                .None => fail .InvalidInput("Invalid hex digit in percent-encoding")
+            }
+            out.push_byte((hi << 4u8) | lo)
+            i = i + 3u64
+        } else {
+            out.push_byte(b[i])
+            i = i + 1u64
+        }
+    }
+    out.to_str() catch {
+        _ => fail .InvalidInput("Percent-decoded payload is not valid UTF-8")
+    }
+}
+
+/// Generates a QR Code deep-link (`brulion://open?page=<encoded>`) for a vault-jailed note path (`page.qr`).
+pub fn page_qr(rel_path: str) -> QrMatrix fails { ToolsError } {
+    let clean_rel = brulion_vault.note_rel_path(rel_path) catch {
+        _ => fail .InvalidPath
+    }
+    let encoded = url_encode_component(clean_rel)
+    let uri = "brulion://open?page=${encoded}"
+    qr_encode(uri)?
+}
+
+priv fn reject_dangerous_scheme(s: str) -> () fails { ToolsError } {
+    let trimmed = s.trim()
+    let lo = brulion_vault.fold_case(trimmed)
+    if lo.starts_with("javascript:") {
+        fail .UnsafePayload("javascript: URI scheme is forbidden")
+    }
+    if lo.starts_with("file://") || lo.starts_with("file:") {
+        fail .UnsafePayload("file: URI scheme is forbidden")
+    }
+    if lo.starts_with("data:") {
+        fail .UnsafePayload("data: URI scheme is forbidden")
+    }
+    if lo.starts_with("vbscript:") {
+        fail .UnsafePayload("vbscript: URI scheme is forbidden")
+    }
+    if lo.starts_with("blob:") {
+        fail .UnsafePayload("blob: URI scheme is forbidden")
+    }
+}
+
+priv fn extract_query_param(query: str, target_key: str) -> Option<str> fails { ToolsError } {
+    if query.is_empty() {
+        return .None
+    }
+    for pair in query.split("&") {
+        if pair.is_empty() {
+            continue
+        }
+        let b: [u8] = pair
+        let eq = for i in 0..b.len() {
+            if b[i] == 61u8 {
+                break i
+            }
+        } else {
+            b.len()
+        }
+        if eq < b.len() {
+            let k = slice_utf8_bytes(b, 0u64, eq)
+            if k == target_key {
+                let raw_val = slice_utf8_bytes(b, eq + 1u64, b.len())
+                return .Some(url_decode_component(raw_val)?)
+            }
+        }
+    }
+    .None
+}
+
+/// Parses and validates a scanned QR payload (`qr.receive`):
+/// - `brulion://open?page=<encoded>` -> jails path strictly via `brulion_vault.note_rel_path`
+/// - `brulion://capture?text=<encoded>` -> validated capture text
+/// - Plain UTF-8 note text -> `.PlainNote { text }`
+///
+/// Rejects `javascript:`, `file://`, `data:`, `vbscript:`, `blob:`, traversal/hidden/absolute page
+/// paths, unknown `brulion://` routes, and forbidden control characters fail-closed.
+pub fn qr_receive(payload: str) -> QrReceiveAction fails { ToolsError } {
+    if payload.len() > MAX_QR_RECEIVE_BYTES {
+        fail .PayloadTooLarge
+    }
+    if has_forbidden_control_byte(payload) {
+        fail .UnsafePayload("Control characters are forbidden in QR payloads")
+    }
+    let trimmed = payload.trim()
+    if trimmed.is_empty() {
+        fail .InvalidInput("QR payload must not be empty")
+    }
+
+    reject_dangerous_scheme(trimmed)?
+
+    let lo = brulion_vault.fold_case(trimmed)
+    if lo.starts_with("brulion://") {
+        if has_any_control_byte(trimmed) {
+            fail .UnsafePayload("Control characters are forbidden in brulion:// deep links")
+        }
+        let b: [u8] = trimmed
+        let rest = slice_utf8_bytes(b, 10u64, b.len())
+        let rb: [u8] = rest
+        let qpos = for i in 0..rb.len() {
+            if rb[i] == 63u8 {
+                break i
+            }
+        } else {
+            rb.len()
+        }
+        let route = brulion_vault.fold_case(slice_utf8_bytes(rb, 0u64, qpos))
+        let query = if qpos + 1u64 < rb.len() {
+            slice_utf8_bytes(rb, qpos + 1u64, rb.len())
+        } else {
+            ""
+        }
+
+        if route == "open" {
+            let page_opt = extract_query_param(query, "page")?
+            let raw_page = match page_opt {
+                .Some(p) => p
+                .None => fail .InvalidInput("Missing page query parameter in brulion://open link")
+            }
+            if has_any_control_byte(raw_page) {
+                fail .UnsafePayload("Control characters are forbidden in page path")
+            }
+            reject_dangerous_scheme(raw_page)?
+            let jailed = brulion_vault.note_rel_path(raw_page) catch {
+                _ => fail .InvalidPath
+            }
+            return .OpenPage { rel_path: jailed }
+        }
+
+        if route == "capture" {
+            let text_opt = extract_query_param(query, "text")?
+            let raw_text = match text_opt {
+                .Some(t) => t
+                .None => fail .InvalidInput("Missing text query parameter in brulion://capture link")
+            }
+            if has_forbidden_control_byte(raw_text) {
+                fail .UnsafePayload("Control characters are forbidden in capture text")
+            }
+            reject_dangerous_scheme(raw_text)?
+            if raw_text.trim().is_empty() {
+                fail .InvalidInput("Capture text must not be empty")
+            }
+            return .CaptureText { text: raw_text }
+        }
+
+        fail .UnsafePayload("Unsupported brulion:// deep-link route")
+    }
+
+    .PlainNote { text: payload.clone() }
+}

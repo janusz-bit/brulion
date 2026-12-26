@@ -1,0 +1,496 @@
+namespace brulion_editor
+
+// =============================================================================
+// Error & Block Outliner Types
+// =============================================================================
+
+/// Error returned by block outliner commands when a block index or operation is invalid.
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum EditorError {
+    BlockNotFound
+    OutOfBounds
+    InvalidCommand
+    EmptyDocument
+}
+
+/// Structural classification of a single line/block in the Brulion block outliner.
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum BlockKind {
+    Heading
+    Task
+    Bullet
+    Numbered
+    Quote
+    CodeFence
+    Paragraph
+    Blank
+}
+
+/// One block in an open Brulion document, carrying exact raw bytes for lossless round-trip.
+@derive(Eq, Show, std.Json)
+pub struct EditorBlock {
+    pub id: str
+    pub line_idx: u64
+    pub kind: BlockKind
+    pub indent: u64
+    pub raw: str
+    pub text: str
+    pub heading_level: u8
+    pub task_done: bool
+    pub collapsed: bool
+    pub block_id: str
+}
+
+/// Open outliner document with lossless newline fidelity and exact snapshot undo stack.
+@derive(Eq, Show, std.Json)
+pub struct EditorDocument {
+    pub path: str
+    pub blocks: Vec<EditorBlock>
+    pub trailing_newline: bool
+    pub dirty: bool
+    pub undo_stack: Vec<Vec<EditorBlock>>
+    pub next_block_seq: u64
+}
+
+/// Command dispatched by `editor.command` against an `EditorDocument`.
+@derive(Eq, Show, std.Json)
+pub enum EditorCommand {
+    Indent(u64)
+    Outdent(u64)
+    MoveUp(u64)
+    MoveDown(u64)
+    ToggleCollapse(u64)
+    ToggleTask(u64)
+    InsertBelow { index: u64, text: str }
+    DeleteBlock(u64)
+    UpdateText { index: u64, raw: str }
+}
+
+/// Syntax kind of a block reference or anchor extracted from Markdown.
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum BlockRefKind {
+    ParenRef
+    WikiBlockRef
+    WikiBlockEmbed
+    AnchorDef
+}
+
+/// A parsed (and optionally vault-resolved) block reference (`((^id))`, `[[Page#^id]]`, `^id`).
+@derive(Eq, Show, std.Json)
+pub struct BlockRefMatch {
+    pub kind: BlockRefKind
+    pub raw: str
+    pub block_id: str
+    pub target_page: str
+    pub alias: str
+    pub line_idx: u64
+    pub resolved: bool
+    pub resolved_path: str
+    pub resolved_line_idx: u64
+    pub resolved_text: str
+}
+
+/// Outline heading item returned by `editor.headings` (fenced-code aware).
+@derive(Eq, Show, std.Json)
+pub struct HeadingOutlineItem {
+    pub level: u8
+    pub text: str
+    pub slug: str
+    pub line_idx: u64
+    pub block_id: str
+}
+
+/// Result of evaluating live input rules on a single edited line (`editor.inputRule`).
+@derive(Eq, Show, std.Json)
+pub struct InputRuleResult {
+    pub matched: bool
+    pub rule_name: str
+    pub line: str
+    pub cursor_col: u64
+    pub block_kind: Option<BlockKind>
+    pub heading_level: u8
+}
+
+/// Result of converting untrusted clipboard HTML into sanitized Markdown (`editor.pasteHtml`).
+@derive(Eq, Show, std.Json)
+pub struct PasteHtmlResult {
+    pub markdown: str
+    pub stripped_unsafe: u64
+    pub had_structure: bool
+}
+
+// =============================================================================
+// Modal Vim Engine Types
+// =============================================================================
+
+/// Active modal state of the pure-Blood Vim state machine.
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum VimMode {
+    Normal
+    Insert
+    Visual
+    VisualLine
+    Command
+}
+
+/// Exact buffer + cursor snapshot stored on the Vim undo stack.
+@derive(Eq, Show, std.Json)
+pub struct VimSnapshot {
+    pub lines: Vec<str>
+    pub cursor_line: u64
+    pub cursor_col: u64
+}
+
+/// Named register entry (`"a`..`"z`, `""`, `"0`) with linewise flag.
+@derive(Eq, Show, std.Json)
+pub struct VimNamedRegister {
+    pub name: str
+    pub text: str
+    pub linewise: bool
+}
+
+/// Full pure-Blood Vim session state supporting motions, counts, operators, visual, Ex, undo, registers.
+@derive(Eq, Show, std.Json)
+pub struct VimState {
+    pub mode: VimMode
+    pub lines: Vec<str>
+    pub cursor_line: u64
+    pub cursor_col: u64
+    pub visual_anchor_line: u64
+    pub visual_anchor_col: u64
+    pub register: str
+    pub register_linewise: bool
+    pub registers: Vec<VimNamedRegister>
+    pub pending_count: u64
+    pub pending_op: str
+    pub pending_register: str
+    pub command_buf: str
+    pub command_out: str
+    pub dirty: bool
+    pub quit_requested: bool
+    pub undo_stack: Vec<VimSnapshot>
+}
+
+/// Typed snapshot returned by `vim.feed` after processing a key sequence.
+@derive(Eq, Show, std.Json)
+pub struct VimFeedResult {
+    pub mode: VimMode
+    pub lines: Vec<str>
+    pub cursor_line: u64
+    pub cursor_col: u64
+    pub register: str
+    pub dirty: bool
+    pub command_out: str
+    pub pending_count: u64
+    pub pending_op: str
+}
+
+// =============================================================================
+// Writing Assistant Types
+// =============================================================================
+
+/// Localized writing-assistant preset definition returned by `writing.presets`.
+@derive(Eq, Show, std.Json)
+pub struct WritingPreset {
+    pub id: str
+    pub label: str
+    pub description: str
+    pub instruction: str
+    pub offline_deterministic: bool
+}
+
+/// Classification of one word-level diff span in `writing.diff`.
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum DiffSpanKind {
+    Unchanged
+    Removed
+    Added
+}
+
+/// One coalesced span of unchanged, removed, or added tokens in `writing.diff`.
+@derive(Eq, Show, std.Json)
+pub struct DiffSpan {
+    pub kind: DiffSpanKind
+    pub text: str
+}
+
+/// Combined unified diff + word-level diff result returned by `writing.diff`.
+@derive(Eq, Show, std.Json)
+pub struct WritingDiffResult {
+    pub changed: bool
+    pub unified_diff: str
+    pub spans: Vec<DiffSpan>
+    pub added_words: u64
+    pub removed_words: u64
+}
+
+/// Request session payload passed to `writing_request`.
+@derive(Eq, Show, std.Json)
+pub struct WritingSession {
+    pub session_id: str
+    pub preset_id: str
+    pub lang: str
+    pub original: str
+    pub custom_instruction: str
+    pub page_title: str
+    pub context_before: str
+    pub context_after: str
+}
+
+/// Result of `writing.request`: either an offline deterministic transform (`"completed"`) or an
+/// honest `"awaiting_host_llm"` prompt-injection-guarded envelope (never a fake AI rewrite).
+@derive(Eq, Show, std.Json)
+pub struct WritingRequestResult {
+    pub session_id: str
+    pub preset_id: str
+    pub status: str
+    pub offline: bool
+    pub revised: str
+    pub system_prompt: str
+    pub user_envelope: str
+    pub diff: Option<WritingDiffResult>
+    pub error_message: str
+}
+
+/// Outcome of accepting or rejecting a writing revision (`writing.finish`).
+@derive(Eq, Show, std.Json)
+pub struct WritingFinishResult {
+    pub accepted: bool
+    pub final_text: str
+    pub changed: bool
+    pub diff: WritingDiffResult
+}
+
+// =============================================================================
+// Shared Low-Level Pure UTF-8 & String Helpers (`caps: []`)
+// =============================================================================
+
+priv struct LosslessLines {
+    lines: Vec<str>
+    trailing_newline: bool
+}
+
+/// Copies byte slice `b[start..end]` into an owned `str` (empty on invalid range).
+priv fn slice_bytes_to_str(b: [u8], start: u64, end: u64) -> str {
+    if start >= end || end > b.len() {
+        return ""
+    }
+    let out = std.bytes.Bytes.with_capacity(end - start)
+    out.push_bytes(b[start..end])
+    out.to_str() ?? ""
+}
+
+/// Bijective line splitter: `join(lines, "\n") + (trailing_newline ? "\n" : "") == text` for ALL strings.
+priv fn split_lines_lossless(text: str) -> LosslessLines {
+    let b: [u8] = text
+    let n = b.len()
+    if n == 0u64 {
+        return LosslessLines { lines: [], trailing_newline: false }
+    }
+    let out: Vec<str> = []
+    let start = 0u64
+    let i = 0u64
+    while i < n {
+        if b[i] == 10u8 {
+            out.push(slice_bytes_to_str(b, start, i))
+            start = i + 1u64
+        }
+        i = i + 1u64
+    }
+    let trailing_newline = b[n - 1u64] == 10u8
+    if !trailing_newline {
+        out.push(slice_bytes_to_str(b, start, n))
+    }
+    LosslessLines { lines: move out, trailing_newline }
+}
+
+priv fn is_ascii_alpha(c: u8) -> bool {
+    (c >= 65u8 && c <= 90u8) || (c >= 97u8 && c <= 122u8)
+}
+
+priv fn is_ascii_digit(c: u8) -> bool {
+    c >= 48u8 && c <= 57u8
+}
+
+priv fn is_ascii_alnum(c: u8) -> bool {
+    is_ascii_alpha(c) || is_ascii_digit(c)
+}
+
+priv fn is_ascii_ws(c: u8) -> bool {
+    c == 32u8 || c == 9u8 || c == 10u8 || c == 13u8 || c == 12u8
+}
+
+priv fn to_ascii_lower_byte(c: u8) -> u8 {
+    if c >= 65u8 && c <= 90u8 {
+        c + 32u8
+    } else {
+        c
+    }
+}
+
+priv fn to_ascii_lower(s: str) -> str {
+    let b: [u8] = s
+    let out = std.bytes.Bytes.with_capacity(b.len())
+    for i in 0..b.len() {
+        out.push_byte(to_ascii_lower_byte(b[i]))
+    }
+    out.to_str() ?? s.clone()
+}
+
+priv fn has_trailing_cr(s: str) -> bool {
+    let b: [u8] = s
+    b.len() > 0u64 && b[b.len() - 1u64] == 13u8
+}
+
+priv fn strip_trailing_cr(s: str) -> str {
+    let b: [u8] = s
+    if b.len() > 0u64 && b[b.len() - 1u64] == 13u8 {
+        slice_bytes_to_str(b, 0u64, b.len() - 1u64)
+    } else {
+        s.clone()
+    }
+}
+
+/// Collects all Unicode scalar values of `s` into a `Vec<u32>`.
+priv fn collect_codepoints(s: str) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for cp: u32 in s.chars() {
+        out.push(cp)
+    }
+    out
+}
+
+/// Encodes `cps[start..end]` back into a UTF-8 `str`.
+priv fn codepoints_to_str(cps: [u32], start: u64, end: u64) -> str {
+    if start >= end || end > cps.len() {
+        return ""
+    }
+    let out = std.bytes.Bytes.with_capacity((end - start) * 2u64)
+    for i in start..end {
+        brulion_vault.push_codepoint(mut out, cps[i])
+    }
+    out.to_str() ?? ""
+}
+
+priv fn is_space_cp(cp: u32) -> bool {
+    cp == 32u32 || cp == 9u32 || cp == 10u32 || cp == 13u32 || cp == 0x00A0u32
+}
+
+priv fn is_word_cp(cp: u32) -> bool {
+    if cp == 95u32
+        || (cp >= 48u32 && cp <= 57u32)
+        || (cp >= 65u32 && cp <= 90u32)
+        || (cp >= 97u32 && cp <= 122u32)
+    {
+        return true
+    }
+    if cp >= 128u32 {
+        match std.text.Char.check(cp) {
+            .Some(ch) => std.text.is_alphanumeric(ch)
+            .None => false
+        }
+    } else {
+        false
+    }
+}
+
+/// Uppercases ASCII and Polish/German Latin letters for deterministic title casing.
+priv fn uppercase_cp(cp: u32) -> u32 {
+    if cp >= 97u32 && cp <= 122u32 {
+        cp - 32u32
+    } else if cp == 0x0105u32 {
+        0x0104u32 // ą -> Ą
+    } else if cp == 0x0107u32 {
+        0x0106u32 // ć -> Ć
+    } else if cp == 0x0119u32 {
+        0x0118u32 // ę -> Ę
+    } else if cp == 0x0142u32 {
+        0x0141u32 // ł -> Ł
+    } else if cp == 0x0144u32 {
+        0x0143u32 // ń -> Ń
+    } else if cp == 0x00F3u32 {
+        0x00D3u32 // ó -> Ó
+    } else if cp == 0x015Bu32 {
+        0x015Au32 // ś -> Ś
+    } else if cp == 0x017Au32 {
+        0x0179u32 // ź -> Ź
+    } else if cp == 0x017Cu32 {
+        0x017Bu32 // ż -> Ż
+    } else if cp == 0x00E4u32 {
+        0x00C4u32 // ä -> Ä
+    } else if cp == 0x00F6u32 {
+        0x00D6u32 // ö -> Ö
+    } else if cp == 0x00FCu32 {
+        0x00DCu32 // ü -> Ü
+    } else {
+        cp
+    }
+}
+
+/// Lowercases ASCII and Polish/German Latin letters.
+priv fn lowercase_cp(cp: u32) -> u32 {
+    if cp >= 65u32 && cp <= 90u32 {
+        cp + 32u32
+    } else if cp == 0x0104u32 {
+        0x0105u32 // Ą -> ą
+    } else if cp == 0x0106u32 {
+        0x0107u32 // Ć -> ć
+    } else if cp == 0x0118u32 {
+        0x0119u32 // Ę -> ę
+    } else if cp == 0x0141u32 {
+        0x0142u32 // Ł -> ł
+    } else if cp == 0x0143u32 {
+        0x0144u32 // Ń -> ń
+    } else if cp == 0x00D3u32 {
+        0x00F3u32 // Ó -> ó
+    } else if cp == 0x015Au32 {
+        0x015Bu32 // Ś -> ś
+    } else if cp == 0x0179u32 {
+        0x017Au32 // Ź -> ź
+    } else if cp == 0x017Bu32 {
+        0x017Cu32 // Ż -> ż
+    } else if cp == 0x00C4u32 {
+        0x00E4u32 // Ä -> ä
+    } else if cp == 0x00D6u32 {
+        0x00F6u32 // Ö -> ö
+    } else if cp == 0x00DCu32 {
+        0x00FCu32 // Ü -> ü
+    } else {
+        cp
+    }
+}
+
+/// Checks if byte slice `b` matches ASCII lowercase `needle` at offset `pos` (case-insensitive).
+priv fn matches_ascii_ci(b: [u8], pos: u64, needle: str) -> bool {
+    let nb: [u8] = needle
+    let nlen = nb.len()
+    if pos + nlen > b.len() {
+        return false
+    }
+    for i in 0..nlen {
+        if to_ascii_lower_byte(b[pos + i]) != to_ascii_lower_byte(nb[i]) {
+            return false
+        }
+    }
+    true
+}
+
+/// Returns true if `haystack` contains ASCII `needle` ignoring ASCII case.
+priv fn contains_ascii_ci(haystack: str, needle: str) -> bool {
+    let b: [u8] = haystack
+    let nb: [u8] = needle
+    let nlen = nb.len()
+    if nlen == 0u64 {
+        return true
+    }
+    if nlen > b.len() {
+        return false
+    }
+    let limit = b.len() - nlen + 1u64
+    for i in 0..limit {
+        if matches_ascii_ci(b, i, needle) {
+            return true
+        }
+    }
+    false
+}

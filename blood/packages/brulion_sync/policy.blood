@@ -1,0 +1,432 @@
+namespace brulion_sync
+
+/// Returns `true` when `s` starts with a Windows drive prefix (`C:...`).
+priv fn has_drive_prefix(s: str) -> bool {
+    let b: [u8] = s
+    if b.len() < 2u64 {
+        return false
+    }
+    let c0 = b[0u64]
+    let alpha = (c0 >= 65u8 && c0 <= 90u8) || (c0 >= 97u8 && c0 <= 122u8)
+    alpha && b[1u64] == 58u8
+}
+
+/// Returns `true` for OS clutter or temporary write/sync files that must never be synced.
+priv fn is_temp_or_os_clutter(name: str) -> bool {
+    let lo = brulion_vault.fold_case(name)
+    lo == ".ds_store"
+        || lo == "thumbs.db"
+        || lo == "desktop.ini"
+        || lo.starts_with("~syncthing~")
+        || lo.starts_with(".syncthing.")
+        || lo.starts_with(".~lock.")
+        || lo.starts_with(".brulion-tmp-")
+        || lo.ends_with(".tmp")
+        || lo.ends_with(".part")
+}
+
+/// Returns `true` for vault-relative paths permitted to synchronize across devices.
+///
+/// Enforces `docs/DECISIONS.md` and `docs/THREAT_MODEL.md`:
+/// - Allows jailed Markdown notes, attachments, `.brulion/config.json`, `.brulion/dictionary.txt`,
+///   and `.brulion/comments/*.md` (plus Brulion `.conflict-*` copies of those allowlisted files).
+/// - STRICTLY DENIES `.brulion/chats/` (AI chats & agent threads sync ONLY via live Tailscale/ACP),
+///   `.brulion/history/`, `.brulion/backups/`, `.brulion/index.db*`, `.brulion/sync-state.json`,
+///   `.brulion/state/`, `.brulion/extensions*`, `.trash/`, `.git/`, `.obsidian/`, `logseq/`,
+///   `.stfolder/`, `.stversions/`, `.stignore`, `node_modules/`, hidden segments, temp files,
+///   traversal segments (`.`/`..`), backslashes, NUL bytes, Windows reserved names, and absolute paths.
+pub fn is_sync_eligible_path(rel_path: str) -> bool {
+    let b: [u8] = rel_path
+    if b.len() == 0u64 {
+        return false
+    }
+    if b[0u64] == 47u8 || has_drive_prefix(rel_path) {
+        return false
+    }
+    for i in 0..b.len() {
+        let ch = b[i]
+        if ch == 0u8 || ch == 92u8 {
+            return false
+        }
+    }
+
+    let parts = rel_path.split("/")
+    if parts.is_empty() {
+        return false
+    }
+
+    // Validate every segment for empty, traversal, length, and Windows reserved names.
+    for i in 0..parts.len() {
+        let seg = parts[i]
+        if seg.is_empty() || seg == "." || seg == ".." || seg.len() > 255u64 {
+            return false
+        }
+        if brulion_vault.is_windows_reserved(seg) {
+            return false
+        }
+    }
+
+    let first_lo = brulion_vault.fold_case(parts[0u64])
+
+    // Strict allowlist for `.brulion/` internal metadata files:
+    // EVERYTHING else under `.brulion/` — especially `.brulion/chats/`, `.brulion/history/`,
+    // `.brulion/backups/`, `.brulion/index.db*`, `.brulion/sync-state.json`, `.brulion/state/` —
+    // is STRICTLY DENIED.
+    if first_lo == ".brulion" {
+        if parts.len() == 2u64 {
+            let file_lo = brulion_vault.fold_case(parts[1u64])
+            if parts[1u64].starts_with(".") || is_temp_or_os_clutter(parts[1u64]) {
+                return false
+            }
+            let is_cfg = file_lo == "config.json"
+                || (file_lo.starts_with("config.conflict-") && file_lo.ends_with(".json"))
+            let is_dict = file_lo == "dictionary.txt"
+                || (file_lo.starts_with("dictionary.conflict-") && file_lo.ends_with(".txt"))
+            return is_cfg || is_dict
+        }
+        if parts.len() == 3u64 {
+            let sub_lo = brulion_vault.fold_case(parts[1u64])
+            if sub_lo != "comments" {
+                return false
+            }
+            let leaf = parts[2u64]
+            if leaf.starts_with(".") || is_temp_or_os_clutter(leaf) {
+                return false
+            }
+            let leaf_lo = brulion_vault.fold_case(leaf)
+            return leaf_lo.ends_with(".md") && leaf_lo.len() > 3u64
+        }
+        return false
+    }
+
+    // Regular vault files: reject all hidden segments, ignored folders, and temp/OS clutter.
+    for i in 0..parts.len() {
+        let seg = parts[i]
+        if seg.starts_with(".") || brulion_vault.is_ignored_folder(seg) {
+            return false
+        }
+    }
+    let leaf = parts[parts.len() - 1u64]
+    if is_temp_or_os_clutter(leaf) {
+        return false
+    }
+    true
+}
+
+/// Recommended Syncthing `.stignore` template for a Brulion vault.
+/// Explicitly excludes `/.brulion/chats` (`docs/DECISIONS.md`), local history/backups/index/state,
+/// `.trash`, `.git`, editor workspaces, and temporary files.
+pub fn default_stignore_text() -> str {
+    "// Brulion — recommended .stignore for Syncthing vaults.\n// Syncthing does not sync .stignore itself; keep it on every device.\n\n// Private AI chats and Code/Agent threads (sync ONLY via Tailscale/ACP).\n/.brulion/chats\n\n// Device-local Brulion trash, version history, backups, index, and sync state.\n/.trash\n/.brulion/history\n/.brulion/backups\n/.brulion/index.db*\n/.brulion/sync-state.json\n/.brulion/state\n/.brulion/ext-approvals.json\n/.brulion/extensions-approvals.json\n/.brulion/extensions\n/.git\n\n// OS metadata and temporary write files.\n(?d).DS_Store\n(?d)Thumbs.db\n/.obsidian/workspace*.json\n/logseq/bak\n/logseq/.recycle\n*.tmp\n*.part\n(?d).brulion-tmp-*\n"
+}
+
+/// Splits `.stignore` content into individual lines (stripping `\r` on CRLF lines).
+priv fn split_lines_lf(text: str) -> Vec<str> {
+    let raw_lines = text.split("\n")
+    let out: Vec<str> = []
+    for line in raw_lines {
+        let trimmed = match (try line.strip_suffix("\r")) {
+            .Ok(s) => s
+            .Err(_) => line.clone()
+        }
+        out.push(move trimmed)
+    }
+    out
+}
+
+/// Normalizes a relative path for `.stignore` matching (`\` -> `/`, trims leading/trailing `/`).
+priv fn normalize_stignore_target(rel_path: str) -> str {
+    let b: [u8] = rel_path
+    let buf = std.bytes.Bytes.with_capacity(b.len())
+    for i in 0..b.len() {
+        if b[i] == 92u8 {
+            buf.push_byte(47u8)
+        } else {
+            buf.push_byte(b[i])
+        }
+    }
+    let replaced = buf.to_str() ?? rel_path.clone()
+    let rb: [u8] = replaced
+    let start = 0u64
+    let end = rb.len()
+    while start < end && rb[start] == 47u8 {
+        start = start + 1u64
+    }
+    while end > start && rb[end - 1u64] == 47u8 {
+        end = end - 1u64
+    }
+    if start >= end {
+        ""
+    } else {
+        let out = std.bytes.Bytes.with_capacity(end - start)
+        out.push_bytes(rb[start..end])
+        out.to_str() ?? ""
+    }
+}
+
+/// Evaluates Syncthing `.stignore` pattern lines against `rel_path` (first matching rule wins).
+///
+/// Supports:
+/// - `//` comments and blank lines
+/// - `!` negation (un-ignore)
+/// - `(?i)` case-insensitive flag and `(?d)` deletable flag in any prefix order
+/// - leading `/` root anchoring vs unanchored suffix matching at path segment boundaries
+/// - `*` (within segment), `**` (across segments), and `?` (single non-slash byte) wildcards
+/// - directory prefix matching (a rule matching `dir` ignores `dir/file`)
+pub fn matches_stignore(pattern_lines: Vec<str>, rel_path: str) -> bool {
+    let target = normalize_stignore_target(rel_path)
+    if target.is_empty() {
+        return false
+    }
+    let target_folded = brulion_vault.fold_case(target)
+
+    for raw_line in pattern_lines {
+        let trimmed = raw_line.trim_view().to_owned()
+        if trimmed.is_empty() || trimmed.starts_with("//") || trimmed.starts_with("#include ") {
+            continue
+        }
+
+        let negated = false
+        let case_insensitive = false
+        let rest = trimmed
+        loop {
+            if rest.starts_with("!") {
+                negated = !negated
+                rest = slice_from_byte(rest, 1u64)
+            } else if rest.starts_with("(?i)") || rest.starts_with("(?I)") {
+                case_insensitive = true
+                rest = slice_from_byte(rest, 4u64)
+            } else if rest.starts_with("(?d)") || rest.starts_with("(?D)") {
+                rest = slice_from_byte(rest, 4u64)
+            } else {
+                break
+            }
+        }
+        if rest.is_empty() {
+            continue
+        }
+
+        let anchored = rest.starts_with("/")
+        let pat_raw = if anchored {
+            slice_from_byte(rest, 1u64)
+        } else {
+            rest
+        }
+        // Strip trailing `/` from directory patterns so `/.brulion/chats/` and `/.brulion/chats`
+        // both match `.brulion/chats` and `.brulion/chats/t1.json`.
+        let pat_clean = strip_trailing_slash_only(pat_raw)
+        if pat_clean.is_empty() {
+            continue
+        }
+
+        let matched = if case_insensitive {
+            stignore_pattern_matches_path(brulion_vault.fold_case(pat_clean), target_folded, anchored)
+        } else {
+            stignore_pattern_matches_path(pat_clean, target, anchored)
+        }
+        if matched {
+            return !negated
+        }
+    }
+    false
+}
+
+/// Checks whether `pat` matches `path` or any ancestor directory prefix of `path`.
+priv fn stignore_pattern_matches_path(pat: str, path: str, anchored: bool) -> bool {
+    if stignore_match_candidate(pat, path, anchored) {
+        return true
+    }
+    let pb: [u8] = path
+    for i in 0..pb.len() {
+        if pb[i] == 47u8 && i > 0u64 {
+            let prefix_b = std.bytes.Bytes.with_capacity(i)
+            prefix_b.push_bytes(pb[0..i])
+            let prefix = prefix_b.to_str() ?? ""
+            if stignore_match_candidate(pat, prefix, anchored) {
+                return true
+            }
+        }
+    }
+    false
+}
+
+/// Matches a single path or ancestor prefix against an anchored or unanchored Syncthing pattern.
+priv fn stignore_match_candidate(pat: str, candidate: str, anchored: bool) -> bool {
+    if glob_match_bytes(pat, candidate) {
+        return true
+    }
+    if anchored {
+        return false
+    }
+    // Unanchored pattern also matches any trailing segment-aligned suffix of `candidate`.
+    let cb: [u8] = candidate
+    for i in 0..cb.len() {
+        if cb[i] == 47u8 && i + 1u64 < cb.len() {
+            let suffix = slice_from_byte(candidate, i + 1u64)
+            if glob_match_bytes(pat, suffix) {
+                return true
+            }
+        }
+    }
+    false
+}
+
+/// Iterative glob matcher supporting `*` (non-`/`), `**` (any bytes including `/`), and `?` (one non-`/`).
+priv fn glob_match_bytes(pat: str, text: str) -> bool {
+    let p: [u8] = pat
+    let s: [u8] = text
+    let plen = p.len()
+    let slen = s.len()
+    let dp_cols = slen + 1u64
+    let prev: Vec<bool> = Vec.with_capacity(dp_cols)
+    for _ in 0..dp_cols {
+        prev.push(false)
+    }
+    prev[0u64] = true
+
+    let pi = 0u64
+    while pi < plen {
+        let next: Vec<bool> = Vec.with_capacity(dp_cols)
+        for _ in 0..dp_cols {
+            next.push(false)
+        }
+        let is_double_star = p[pi] == 42u8 && pi + 1u64 < plen && p[pi + 1u64] == 42u8
+        if is_double_star {
+            let seen = false
+            for si in 0..dp_cols {
+                if prev[si] {
+                    seen = true
+                }
+                next[si] = seen
+            }
+            pi = pi + 2u64
+        } else if p[pi] == 42u8 {
+            // Single `*` matches 0 or more non-`/` bytes.
+            let active = false
+            for si in 0..dp_cols {
+                if si > 0u64 && s[si - 1u64] == 47u8 {
+                    active = false
+                }
+                if prev[si] {
+                    active = true
+                }
+                next[si] = active
+            }
+            pi = pi + 1u64
+        } else if p[pi] == 63u8 {
+            // `?` matches exactly one non-`/` byte.
+            for si in 1..dp_cols {
+                if prev[si - 1u64] && s[si - 1u64] != 47u8 {
+                    next[si] = true
+                }
+            }
+            pi = pi + 1u64
+        } else {
+            let ch = p[pi]
+            for si in 1..dp_cols {
+                if prev[si - 1u64] && s[si - 1u64] == ch {
+                    next[si] = true
+                }
+            }
+            pi = pi + 1u64
+        }
+        prev = move next
+    }
+    prev[slen]
+}
+
+priv fn slice_from_byte(s: str, start: u64) -> str {
+    let b: [u8] = s
+    if start >= b.len() {
+        return ""
+    }
+    let out = std.bytes.Bytes.with_capacity(b.len() - start)
+    out.push_bytes(b[start..b.len()])
+    out.to_str() ?? ""
+}
+
+priv fn strip_trailing_slash_only(s: str) -> str {
+    let b: [u8] = s
+    let end = b.len()
+    while end > 0u64 && b[end - 1u64] == 47u8 {
+        end = end - 1u64
+    }
+    if end == b.len() {
+        s.clone()
+    } else if end == 0u64 {
+        ""
+    } else {
+        let out = std.bytes.Bytes.with_capacity(end)
+        out.push_bytes(b[0..end])
+        out.to_str() ?? ""
+    }
+}
+
+/// Ensures `<root>/.stignore` exists and strictly excludes `.brulion/chats` and all other
+/// device-local Brulion directories/files (`.trash`, `.brulion/history`, `.brulion/backups`,
+/// `.brulion/index.db*`, `.brulion/sync-state.json`).
+///
+/// Returns `true` if `.stignore` was created or updated, and `false` if it was already compliant.
+pub fn ensure_stignore(root: str) -> bool
+    needs { std.sys.Fs }
+    fails { SyncError }
+{
+    let clean_root = validate_root(root)?
+    let stignore_full = join_confined(clean_root, ".stignore")?
+    let exists = std.sys.Fs.exists(stignore_full) catch {
+        e => fail map_io_err(e)
+    }
+    if !exists {
+        std.sys.Fs.make_dir_all(clean_root) catch {
+            e => fail map_io_err(e)
+        }
+        std.sys.write_text(stignore_full, default_stignore_text()) catch {
+            e => fail map_io_err(e)
+        }
+        return true
+    }
+
+    let current = std.sys.Fs.read_text(stignore_full) catch {
+        std.sys.IoError { kind, path } => fail map_io_err(std.sys.IoError { kind, path })
+        std.Malformed { .. } => fail .MalformedData("invalid UTF-8 in .stignore")
+    }
+    let lines = split_lines_lf(current)
+    let required_probes: Vec<(str, str)> = [
+        (".brulion/chats/probe.json", "/.brulion/chats")
+        (".trash/probe.md", "/.trash")
+        (".brulion/history/probe.md", "/.brulion/history")
+        (".brulion/backups/probe.zip", "/.brulion/backups")
+        (".brulion/index.db", "/.brulion/index.db*")
+        (".brulion/sync-state.json", "/.brulion/sync-state.json")
+    ]
+
+    let missing_rules: Vec<str> = []
+    for pair in required_probes {
+        if !matches_stignore(lines, pair.0) {
+            missing_rules.push(pair.1.clone())
+        }
+    }
+    if missing_rules.is_empty() {
+        return false
+    }
+
+    // Prepend missing critical rules so even a prior negation (`!/.brulion/chats`) cannot
+    // override Brulion's non-negotiable exclusion policy (`docs/DECISIONS.md`).
+    let out = std.text.Builder.with_capacity(current.len() + 256u64)
+    out.push_str("// Brulion required device-local exclusions (enforced)\n")
+    for rule in missing_rules {
+        out.push_str(rule)
+        out.push_byte(10u8)
+    }
+    if !current.is_empty() {
+        out.push_byte(10u8)
+        out.push_str(current)
+        if !current.ends_with("\n") {
+            out.push_byte(10u8)
+        }
+    }
+    std.sys.write_text(stignore_full, out.finish()) catch {
+        e => fail map_io_err(e)
+    }
+    true
+}

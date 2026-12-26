@@ -1,0 +1,454 @@
+namespace brulion_code
+
+/// Hard upper bound on macro expansion nesting depth (enforced strictly `<= 16`).
+pub const MAX_MACRO_DEPTH: u64 = 16u64
+
+/// Hard upper bound on total macro expansions per call to prevent exponential blowup DoS.
+priv const MAX_MACRO_EXPANSIONS: u64 = 4096u64
+
+/// Hard upper bound on expanded output size (1 MiB) to prevent memory exhaustion.
+priv const MAX_MACRO_OUTPUT_BYTES: u64 = 1048576u64
+
+/// User-defined reusable Markdown macro persisted in `.brulion/macros.json`.
+@derive(Eq, Show, std.Json)
+pub struct MacroDef {
+    pub name: str
+    pub body: str
+    pub description: str
+}
+
+/// Result of expanding `{{name}}` and `{{name arg1|arg2}}` macro invocations.
+@derive(Eq, Show, std.Json)
+pub struct MacroExpandResult {
+    pub output: str
+    pub expanded_count: u64
+    pub max_depth_reached: u64
+    pub used_macros: Vec<str>
+}
+
+@derive(Eq, Show, std.Json)
+priv struct MacrosStoreFile {
+    pub macros: Vec<MacroDef>
+}
+
+priv struct ExpandState {
+    pub expanded_count: u64
+    pub max_depth_reached: u64
+    pub used_macros: Vec<str>
+    pub used_keys: Set<str>
+}
+
+/// Validates a macro name: non-empty, `<= 64` bytes, starts with ASCII letter or `_`,
+/// followed only by ASCII `[A-Za-z0-9_-]`.
+pub fn validate_macro_name(raw: str) -> str fails { CodeError } {
+    let trimmed = raw.trim()
+    let b: [u8] = trimmed
+    if b.len() == 0u64 || b.len() > 64u64 {
+        fail .InvalidName
+    }
+    let first = b[0u64]
+    let valid_first = (first >= 65u8 && first <= 90u8)
+        || (first >= 97u8 && first <= 122u8)
+        || first == 95u8
+    if !valid_first {
+        fail .InvalidName
+    }
+    for i in 1..b.len() {
+        let ch = b[i]
+        let ok = (ch >= 65u8 && ch <= 90u8)
+            || (ch >= 97u8 && ch <= 122u8)
+            || (ch >= 48u8 && ch <= 57u8)
+            || ch == 95u8
+            || ch == 45u8
+        if !ok {
+            fail .InvalidName
+        }
+    }
+    trimmed
+}
+
+/// Lists all persisted macros from `.brulion/macros.json`, sorted deterministically by name.
+pub fn macro_list(root: str) -> Vec<MacroDef>
+    needs { std.sys.Fs }
+    fails { CodeError }
+{
+    let clean_root = validate_vault_root(root)?
+    let maybe_raw = read_optional_confined_text(clean_root, ".brulion/macros.json")?
+    let store = match maybe_raw {
+        .None => MacrosStoreFile { macros: [] }
+        .Some(raw) => std.json.decode<MacrosStoreFile>(raw) catch {
+            _ => fail .MalformedData
+        }
+    }
+    let out = store.macros
+    sort_macros(mut out)
+    out
+}
+
+/// Creates or updates a macro in `.brulion/macros.json` (case-insensitive name uniqueness).
+/// Rejects empty or syntactically invalid macro names with `.InvalidName`.
+pub fn macro_save(root: str, def: MacroDef) -> MacroDef
+    needs { std.sys.Fs }
+    fails { CodeError }
+{
+    let clean_root = validate_vault_root(root)?
+    let clean_name = validate_macro_name(def.name)?
+    let saved = MacroDef {
+        name: clean_name.clone()
+        body: def.body.clone()
+        description: def.description.clone()
+    }
+    let target_key = brulion_vault.fold_case(clean_name)
+    let list = macro_list(clean_root)?
+    let next: Vec<MacroDef> = []
+    let replaced = false
+    for existing in list {
+        if brulion_vault.fold_case(existing.name) == target_key {
+            next.push(saved.clone())
+            replaced = true
+        } else {
+            next.push(existing.clone())
+        }
+    }
+    if !replaced {
+        next.push(saved.clone())
+    }
+    sort_macros(mut next)
+    let payload = std.json.encode(MacrosStoreFile { macros: next })
+    write_confined_text(clean_root, ".brulion/macros.json", "${payload}\n")?
+    saved
+}
+
+/// Deletes a macro by name from `.brulion/macros.json`. Returns `true` when deleted, `false` when absent.
+pub fn macro_delete(root: str, name: str) -> bool
+    needs { std.sys.Fs }
+    fails { CodeError }
+{
+    let clean_root = validate_vault_root(root)?
+    let clean_name = validate_macro_name(name)?
+    let target_key = brulion_vault.fold_case(clean_name)
+    let list = macro_list(clean_root)?
+    let next: Vec<MacroDef> = []
+    let deleted = false
+    for existing in list {
+        if brulion_vault.fold_case(existing.name) == target_key {
+            deleted = true
+        } else {
+            next.push(existing.clone())
+        }
+    }
+    if deleted {
+        sort_macros(mut next)
+        let payload = std.json.encode(MacrosStoreFile { macros: next })
+        write_confined_text(clean_root, ".brulion/macros.json", "${payload}\n")?
+    }
+    deleted
+}
+
+/// Expands `{{name}}` and `{{name arg1|arg2}}` macro calls (substituting positional `$$1`, `$$2`, ...)
+/// with strict cycle detection and bounded expansion depth (`<= 16`).
+///
+/// Fails closed with `.MacroCycleOrDepthLimit` on any direct or indirect recursive cycle,
+/// depth exceeding `min(max_depth, 16)`, or expansion blowup. Unknown `{{placeholder}}` tokens
+/// are preserved verbatim so template variables remain intact.
+pub fn macro_expand(
+    macros: Vec<MacroDef>,
+    input: str,
+    max_depth: u64 = 16u64,
+) -> MacroExpandResult fails { CodeError } {
+    let effective_max = if max_depth > MAX_MACRO_DEPTH {
+        MAX_MACRO_DEPTH
+    } else {
+        max_depth
+    }
+    let table = Map.new<str, MacroDef>()
+    for m in macros {
+        let key = brulion_vault.fold_case(m.name.trim())
+        if !key.is_empty() {
+            table.insert(move key, m.clone())
+        }
+    }
+    let state = ExpandState {
+        expanded_count: 0u64
+        max_depth_reached: 0u64
+        used_macros: []
+        used_keys: Set.new<str>()
+    }
+    let call_stack: Vec<str> = []
+    let output = expand_rec(
+        table,
+        input,
+        0u64,
+        effective_max,
+        mut call_stack,
+        mut state,
+    )?
+    MacroExpandResult {
+        output
+        expanded_count: state.expanded_count
+        max_depth_reached: state.max_depth_reached
+        used_macros: state.used_macros
+    }
+}
+
+priv fn expand_rec(
+    table: Map<str, MacroDef>,
+    text: str,
+    depth: u64,
+    effective_max: u64,
+    mut call_stack: Vec<str>,
+    mut state: ExpandState,
+) -> str fails { CodeError } {
+    let b: [u8] = text
+    let n = b.len()
+    let out = std.bytes.Bytes.with_capacity(n)
+    let i = 0u64
+    while i < n {
+        if b[i] == 123u8 && i + 1u64 < n && b[i + 1u64] == 123u8 {
+            // Preserve extra leading `{` in triple-brace sequences `{{{macro}}}`.
+            if i + 2u64 < n && b[i + 2u64] == 123u8 {
+                out.push_byte(123u8)
+                i = i + 1u64
+                continue
+            }
+            let close_opt = find_matching_double_close(b, i + 2u64)
+            match close_opt {
+                .None => {
+                    out.push_str("{{")
+                    i = i + 2u64
+                }
+                .Some(close_pos) => {
+                    let inner = slice_bytes_str(text, i + 2u64, close_pos)
+                    let parsed = split_macro_call(inner)
+                    let call_name = parsed.0
+                    let raw_args = parsed.1
+                    let key = brulion_vault.fold_case(call_name)
+                    match table.get_view(key) {
+                        .None => {
+                            // Unknown placeholder: preserve `{{...}}` verbatim, expanding any nested known macros inside.
+                            if inner.contains("{{") {
+                                let inner_exp = expand_rec(
+                                    table,
+                                    inner,
+                                    depth,
+                                    effective_max,
+                                    mut call_stack,
+                                    mut state,
+                                )?
+                                out.push_str("{{")
+                                out.push_str(inner_exp)
+                                out.push_str("}}")
+                            } else {
+                                out.push_str("{{")
+                                out.push_str(inner)
+                                out.push_str("}}")
+                            }
+                        }
+                        .Some(def_view) => {
+                            let def_name = def_view.name.clone()
+                            let def_body = def_view.body.clone()
+                            if depth >= effective_max {
+                                fail .MacroCycleOrDepthLimit
+                            }
+                            if stack_contains(call_stack, key) {
+                                fail .MacroCycleOrDepthLimit
+                            }
+                            if state.expanded_count >= MAX_MACRO_EXPANSIONS {
+                                fail .MacroCycleOrDepthLimit
+                            }
+
+                            // Split & expand arguments before pushing onto call stack so valid nested
+                            // invocations like `{{wrap {{wrap hi}}}}` succeed up to max_depth.
+                            let raw_arg_list = if raw_args.is_empty() {
+                                []
+                            } else {
+                                split_args_pipe_balanced(raw_args)
+                            }
+                            let expanded_args: Vec<str> = []
+                            for a in raw_arg_list {
+                                let ea = expand_rec(
+                                    table,
+                                    a.trim(),
+                                    depth + 1u64,
+                                    effective_max,
+                                    mut call_stack,
+                                    mut state,
+                                )?
+                                expanded_args.push(move ea)
+                            }
+
+                            let substituted = substitute_positional_params(def_body, expanded_args)
+                            state.expanded_count = state.expanded_count + 1u64
+                            let next_depth = depth + 1u64
+                            if next_depth > state.max_depth_reached {
+                                state.max_depth_reached = next_depth
+                            }
+                            if state.used_keys.insert(key.clone()) {
+                                state.used_macros.push(def_name)
+                            }
+
+                            call_stack.push(key.clone())
+                            let expanded_res = try expand_rec(
+                                table,
+                                substituted,
+                                next_depth,
+                                effective_max,
+                                mut call_stack,
+                                mut state,
+                            )
+                            let _ = call_stack.pop() catch {
+                                std.NotFound { .. } => fail .MalformedData
+                            }
+                            let expanded_body = expanded_res?
+                            out.push_str(expanded_body)
+                        }
+                    }
+                    if out.len() > MAX_MACRO_OUTPUT_BYTES {
+                        fail .MacroCycleOrDepthLimit
+                    }
+                    i = close_pos + 2u64
+                }
+            }
+        } else {
+            out.push_byte(b[i])
+            if out.len() > MAX_MACRO_OUTPUT_BYTES {
+                fail .MacroCycleOrDepthLimit
+            }
+            i = i + 1u64
+        }
+    }
+    out.to_str() catch {
+        _ => fail .MalformedData
+    }
+}
+
+/// Finds the byte index of the matching `}}` starting at `start` (right after `{{`),
+/// properly balancing nested `{{ ... }}` calls.
+priv fn find_matching_double_close(b: [u8], start: u64) -> Option<u64> {
+    let n = b.len()
+    let depth = 1u64
+    let i = start
+    while i + 1u64 < n {
+        if b[i] == 123u8 && b[i + 1u64] == 123u8 {
+            depth = depth + 1u64
+            i = i + 2u64
+        } else if b[i] == 125u8 && b[i + 1u64] == 125u8 {
+            depth = depth - 1u64
+            if depth == 0u64 {
+                return .Some(i)
+            }
+            i = i + 2u64
+        } else {
+            i = i + 1u64
+        }
+    }
+    .None
+}
+
+/// Splits the interior of `{{...}}` into `(macro_name, raw_args)`.
+priv fn split_macro_call(inner: str) -> (str, str) {
+    let trimmed = inner.trim()
+    let b: [u8] = trimmed
+    let n = b.len()
+    let split_pos = n
+    for i in 0..n {
+        let ch = b[i]
+        if ch == 32u8 || ch == 9u8 || ch == 10u8 || ch == 13u8 {
+            split_pos = i
+            break
+        }
+    }
+    if split_pos == n {
+        (trimmed, "")
+    } else {
+        let name = slice_bytes_str(trimmed, 0u64, split_pos)
+        let args = slice_bytes_str(trimmed, split_pos + 1u64, n).trim()
+        (name, args)
+    }
+}
+
+/// Splits macro arguments on `|` only at `{{...}}` nesting depth 0.
+priv fn split_args_pipe_balanced(raw_args: str) -> Vec<str> {
+    let b: [u8] = raw_args
+    let n = b.len()
+    let out: Vec<str> = []
+    let seg_start = 0u64
+    let depth = 0u64
+    let i = 0u64
+    while i < n {
+        if i + 1u64 < n && b[i] == 123u8 && b[i + 1u64] == 123u8 {
+            depth = depth + 1u64
+            i = i + 2u64
+        } else if i + 1u64 < n && b[i] == 125u8 && b[i + 1u64] == 125u8 {
+            if depth > 0u64 {
+                depth = depth - 1u64
+            }
+            i = i + 2u64
+        } else if depth == 0u64 && b[i] == 124u8 {
+            out.push(slice_bytes_str(raw_args, seg_start, i))
+            seg_start = i + 1u64
+            i = i + 1u64
+        } else {
+            i = i + 1u64
+        }
+    }
+    out.push(slice_bytes_str(raw_args, seg_start, n))
+    out
+}
+
+/// Single-pass positional parameter substitution (`$$1`, `$$2`, ..., `$$10`, ...; `$$$$` -> `$$`).
+/// Substituted argument text is never re-scanned for positional placeholders.
+priv fn substitute_positional_params(body: str, args: Vec<str>) -> str {
+    let b: [u8] = body
+    let n = b.len()
+    let out = std.bytes.Bytes.with_capacity(n)
+    let i = 0u64
+    while i < n {
+        if b[i] == 36u8 && i + 1u64 < n {
+            let next = b[i + 1u64]
+            if next == 36u8 {
+                // Escaped `$$` -> single literal `$`
+                out.push_byte(36u8)
+                i = i + 2u64
+                continue
+            }
+            if next >= 49u8 && next <= 57u8 {
+                // Parse 1-based positive decimal parameter index ($1 .. $N)
+                let idx = (next - 48u8).to_u64()
+                let j = i + 2u64
+                while j < n && b[j] >= 48u8 && b[j] <= 57u8 && idx < 10000u64 {
+                    idx = idx * 10u64 + (b[j] - 48u8).to_u64()
+                    j = j + 1u64
+                }
+                if idx >= 1u64 && idx <= args.len() {
+                    out.push_str(args[idx - 1u64])
+                }
+                i = j
+                continue
+            }
+        }
+        out.push_byte(b[i])
+        i = i + 1u64
+    }
+    out.to_str() ?? body.clone()
+}
+
+priv fn stack_contains(stack: Vec<str>, key: str) -> bool {
+    for item in stack {
+        if item == key {
+            return true
+        }
+    }
+    false
+}
+
+priv fn sort_macros(mut list: Vec<MacroDef>) {
+    list.sort_by { (a: MacroDef, b: MacroDef) -> Ordering =>
+        let ka = brulion_vault.fold_case(a.name)
+        let kb = brulion_vault.fold_case(b.name)
+        match ka.cmp(kb) {
+            .Equal => a.name.cmp(b.name)
+            ord => ord
+        }
+    }
+}

@@ -1,0 +1,763 @@
+namespace brulion_sync
+
+priv struct VaultScan {
+    pub files: Vec<FileDigest>
+    pub excluded_count: u64
+}
+
+/// Loads `.brulion/sync-state.json` from `clean_root`, returning an empty `SyncState` when absent.
+pub fn load_sync_state(root: str) -> SyncState
+    needs { std.sys.Fs }
+    fails { SyncError }
+{
+    let clean_root = validate_root(root)?
+    load_sync_state_clean(clean_root)?
+}
+
+priv fn load_sync_state_clean(clean_root: str) -> SyncState
+    needs { std.sys.Fs }
+    fails { SyncError }
+{
+    let state_full = join_confined(clean_root, ".brulion/sync-state.json")?
+    let exists = std.sys.Fs.exists(state_full) catch {
+        e => fail map_io_err(e)
+    }
+    if !exists {
+        return SyncState {}
+    }
+    let raw = std.sys.Fs.read_text(state_full) catch {
+        std.sys.IoError { kind, path } => fail map_io_err(std.sys.IoError { kind, path })
+        std.Malformed { .. } => fail .MalformedData("invalid UTF-8 in .brulion/sync-state.json")
+    }
+    std.json.decode<SyncState>(raw) catch {
+        _ => fail .MalformedData("invalid JSON in .brulion/sync-state.json")
+    }
+}
+
+/// Persists device-local sync state to `.brulion/sync-state.json`.
+priv fn save_sync_state_clean(clean_root: str, state: SyncState) -> ()
+    needs { std.sys.Fs }
+    fails { SyncError }
+{
+    let brulion_dir = join_confined(clean_root, ".brulion")?
+    std.sys.Fs.make_dir_all(brulion_dir) catch {
+        e => fail map_io_err(e)
+    }
+    let state_full = join_confined(clean_root, ".brulion/sync-state.json")?
+    let json = std.json.encode(state)
+    std.sys.write_text(state_full, "${json}\n") catch {
+        e => fail map_io_err(e)
+    }
+}
+
+/// Counts files inside an excluded subtree (or counts 1 for an empty excluded directory)
+/// without ever adding any path to the sync manifest.
+priv fn count_excluded_tree(dir_full: str) -> u64
+    needs { std.sys.Fs }
+    fails { SyncError }
+{
+    let entries = std.sys.Fs.list(dir_full) catch {
+        e => fail map_io_err(e)
+    }
+    let count = 0u64
+    for entry in entries {
+        if entry.name.is_empty() {
+            continue
+        }
+        if entry.kind is .Dir {
+            count = count + count_excluded_tree("${dir_full}/${entry.name}")?
+        } else if entry.kind is .File {
+            count = count + 1u64
+        }
+    }
+    count
+}
+
+/// Scans `.brulion/` strictly through `is_sync_eligible_path`, allowing ONLY shared notebook
+/// metadata (`config.json`, `dictionary.txt`, `comments/*.md`) and counting everything else
+/// (especially `.brulion/chats/`, `history/`, `backups/`, `index.db*`, `sync-state.json`) as excluded.
+priv fn scan_dot_brulion(
+    clean_root: str,
+    mut files: Vec<FileDigest>,
+    mut excluded: u64,
+) -> u64
+    needs { std.sys.Fs }
+    fails { SyncError }
+{
+    let dir_full = join_confined(clean_root, ".brulion")?
+    let exists = std.sys.Fs.exists(dir_full) catch {
+        e => fail map_io_err(e)
+    }
+    if !exists {
+        return excluded
+    }
+    let entries = std.sys.Fs.list(dir_full) catch {
+        e => fail map_io_err(e)
+    }
+    for entry in entries {
+        if entry.name.is_empty() {
+            continue
+        }
+        let rel = ".brulion/${entry.name}"
+        let full = join_confined(clean_root, rel)?
+        if entry.kind is .Dir {
+            if brulion_vault.fold_case(entry.name) == "comments" {
+                let c_entries = std.sys.Fs.list(full) catch {
+                    e => fail map_io_err(e)
+                }
+                for ce in c_entries {
+                    if ce.name.is_empty() {
+                        continue
+                    }
+                    let c_rel = ".brulion/${entry.name}/${ce.name}"
+                    let c_full = join_confined(clean_root, c_rel)?
+                    if ce.kind is .File && is_sync_eligible_path(c_rel) {
+                        let raw = std.sys.Fs.read(c_full) catch {
+                            e => fail map_io_err(e)
+                        }
+                        files.push(digest_from_bytes(c_rel, raw.view_of()))
+                    } else if ce.kind is .Dir {
+                        excluded = excluded + count_excluded_tree(c_full)?
+                    } else if ce.kind is .File {
+                        excluded = excluded + 1u64
+                    }
+                }
+            } else {
+                // `.brulion/chats/`, `.brulion/history/`, `.brulion/backups/`, `.brulion/state/`, etc.
+                excluded = excluded + count_excluded_tree(full)?
+            }
+        } else if entry.kind is .File {
+            if is_sync_eligible_path(rel) {
+                let raw = std.sys.Fs.read(full) catch {
+                    e => fail map_io_err(e)
+                }
+                files.push(digest_from_bytes(rel, raw.view_of()))
+            } else {
+                excluded = excluded + 1u64
+            }
+        }
+    }
+    excluded
+}
+
+priv fn scan_regular_dir(
+    clean_root: str,
+    prefix: str,
+    mut files: Vec<FileDigest>,
+    mut excluded: u64,
+) -> u64
+    needs { std.sys.Fs }
+    fails { SyncError }
+{
+    let dir_full = if prefix.is_empty() {
+        clean_root.clone()
+    } else {
+        join_confined(clean_root, prefix)?
+    }
+    let exists = std.sys.Fs.exists(dir_full) catch {
+        e => fail map_io_err(e)
+    }
+    if !exists {
+        return excluded
+    }
+    let entries = std.sys.Fs.list(dir_full) catch {
+        e => fail map_io_err(e)
+    }
+    for entry in entries {
+        let name = entry.name
+        if name.is_empty() {
+            continue
+        }
+        let rel = if prefix.is_empty() {
+            name.clone()
+        } else {
+            "${prefix}/${name}"
+        }
+        let full = join_confined(clean_root, rel)?
+
+        if prefix.is_empty() && brulion_vault.fold_case(name) == ".brulion" && entry.kind is .Dir {
+            excluded = scan_dot_brulion(clean_root, mut files, mut excluded)?
+            continue
+        }
+
+        if name.starts_with(".") || brulion_vault.is_ignored_folder(name) {
+            if entry.kind is .Dir {
+                excluded = excluded + count_excluded_tree(full)?
+            } else if entry.kind is .File {
+                excluded = excluded + 1u64
+            }
+            continue
+        }
+
+        if entry.kind is .Dir {
+            excluded = scan_regular_dir(clean_root, rel, mut files, mut excluded)?
+        } else if entry.kind is .File {
+            if is_sync_eligible_path(rel) {
+                let raw = std.sys.Fs.read(full) catch {
+                    e => fail map_io_err(e)
+                }
+                files.push(digest_from_bytes(rel, raw.view_of()))
+            } else {
+                excluded = excluded + 1u64
+            }
+        }
+    }
+    excluded
+}
+
+/// Scans `clean_root` for all sync-eligible files (sorted deterministically by `rel_path`)
+/// and returns the count of excluded files encountered.
+priv fn scan_vault_manifest(clean_root: str) -> VaultScan
+    needs { std.sys.Fs }
+    fails { SyncError }
+{
+    let files: Vec<FileDigest> = []
+    let excluded = scan_regular_dir(clean_root, "", mut files, mut 0u64)?
+    files.sort_by { (a: FileDigest, b: FileDigest) -> Ordering =>
+        a.rel_path.cmp(b.rel_path)
+    }
+    VaultScan {
+        files
+        excluded_count: excluded
+    }
+}
+
+/// Scans a vault and returns its deterministic sorted list of sync-eligible `FileDigest`s.
+pub fn scan_local_manifest(root: str) -> Vec<FileDigest>
+    needs { std.sys.Fs }
+    fails { SyncError }
+{
+    let clean_root = validate_root(root)?
+    let exists = std.sys.Fs.exists(clean_root) catch {
+        e => fail map_io_err(e)
+    }
+    if !exists {
+        fail .NotFound
+    }
+    scan_vault_manifest(clean_root)?.files
+}
+
+/// Inspects sync status (`sync.status` RPC):
+/// reads `.brulion/sync-state.json`, scans the local vault, computes pending local changes,
+/// verifies `.stignore` presence and `.brulion/chats` exclusion, and lists open conflicts via
+/// `brulion_history.conflict_list`.
+pub fn sync_status(root: str, cfg: SyncConfig) -> SyncStatusReport
+    needs { std.sys.Fs }
+    fails { SyncError }
+{
+    let clean_root = validate_root(root)?
+    let exists = std.sys.Fs.exists(clean_root) catch {
+        e => fail map_io_err(e)
+    }
+    if !exists {
+        fail .NotFound
+    }
+
+    let state = load_sync_state_clean(clean_root)?
+    let scan = scan_vault_manifest(clean_root)?
+
+    let base_map: std.Map<str, str> = std.Map.with_capacity(state.files.len())
+    for d in state.files {
+        if is_sync_eligible_path(d.rel_path) {
+            let _ = base_map.put(d.rel_path.clone(), d.hash.clone())
+        }
+    }
+    let local_map: std.Map<str, str> = std.Map.with_capacity(scan.files.len())
+    let pending_uploads = 0u64
+    for d in scan.files {
+        let _ = local_map.put(d.rel_path.clone(), d.hash.clone())
+        match base_map.get_view_str(d.rel_path) {
+            .Some(base_hash) => {
+                if base_hash.to_owned() != d.hash {
+                    pending_uploads = pending_uploads + 1u64
+                }
+            }
+            .None => {
+                pending_uploads = pending_uploads + 1u64
+            }
+        }
+    }
+    let pending_deletes = 0u64
+    for d in state.files {
+        if is_sync_eligible_path(d.rel_path) && !local_map.contains_str(d.rel_path) {
+            pending_deletes = pending_deletes + 1u64
+        }
+    }
+
+    let stignore_full = join_confined(clean_root, ".stignore")?
+    let stignore_present = std.sys.Fs.exists(stignore_full) catch {
+        e => fail map_io_err(e)
+    }
+    let stignore_excludes_chats = if stignore_present {
+        let raw = std.sys.Fs.read_text(stignore_full) catch {
+            std.sys.IoError { kind, path } => fail map_io_err(std.sys.IoError { kind, path })
+            std.Malformed { .. } => fail .MalformedData("invalid UTF-8 in .stignore")
+        }
+        matches_stignore(split_lines_lf(raw), ".brulion/chats/probe.json")
+    } else {
+        false
+    }
+
+    let conflicts = brulion_history.conflict_list(clean_root) catch {
+        e => fail map_history_err(e)
+    }
+
+    let host_tls_required = match cfg.backend {
+        .WebDav | .GitHub | .CalDav => true
+        .LocalFolder | .Syncthing => false
+    }
+
+    SyncStatusReport {
+        backend: cfg.backend
+        enabled: cfg.enabled
+        target_path_or_url: cfg.target_path_or_url.clone()
+        device_id: cfg.device_id.clone()
+        last_sync_at: state.last_sync_at
+        tracked_files: base_map.len()
+        local_files: scan.files.len()
+        pending_uploads
+        pending_deletes
+        excluded_files: scan.excluded_count
+        stignore_present
+        stignore_excludes_chats
+        conflicts
+        host_tls_required
+    }
+}
+
+/// Ensures the parent folder of `rel_path` inside `clean_root` exists through confinement checks.
+priv fn ensure_parent_dir(clean_root: str, rel_path: str) -> ()
+    needs { std.sys.Fs }
+    fails { SyncError }
+{
+    let parent = brulion_vault.parent_folder(rel_path)
+    if !parent.is_empty() {
+        let parent_full = join_confined(clean_root, parent)?
+        std.sys.Fs.make_dir_all(parent_full) catch {
+            e => fail map_io_err(e)
+        }
+    }
+}
+
+/// Writes exact bytes to `clean_root / rel_path`, enforcing sync eligibility and root confinement.
+priv fn write_synced_file(clean_root: str, rel_path: str, data: Vec<u8>) -> ()
+    needs { std.sys.Fs }
+    fails { SyncError }
+{
+    if !is_sync_eligible_path(rel_path) {
+        fail .InvalidPath
+    }
+    ensure_parent_dir(clean_root, rel_path)?
+    let full = join_confined(clean_root, rel_path)?
+    std.sys.Fs.write(full, data) catch {
+        e => fail map_io_err(e)
+    }
+}
+
+/// Removes `clean_root / rel_path` if present, enforcing sync eligibility and root confinement.
+priv fn remove_synced_file(clean_root: str, rel_path: str) -> ()
+    needs { std.sys.Fs }
+    fails { SyncError }
+{
+    if !is_sync_eligible_path(rel_path) {
+        fail .InvalidPath
+    }
+    let full = join_confined(clean_root, rel_path)?
+    let exists = std.sys.Fs.exists(full) catch {
+        e => fail map_io_err(e)
+    }
+    if exists {
+        std.sys.Fs.remove(full) catch {
+            e => fail map_io_err(e)
+        }
+    }
+}
+
+/// Allocates a collision-free conflict path `<stem>.conflict-<device>-<ts>[-<n>]<ext>` that
+/// does not overwrite any existing file in either `clean_local` or `clean_remote`.
+priv fn allocate_conflict_path(
+    req: LocalFolderSyncRequest,
+    rel_path: str,
+) -> str
+    needs { std.sys.Fs }
+    fails { SyncError }
+{
+    let seq = 1u64
+    loop {
+        let candidate = make_conflict_path(rel_path, req.device_id, req.now_iso, seq)
+        if !is_sync_eligible_path(candidate) {
+            fail .InvalidPath
+        }
+        let local_full = join_confined(req.local_root, candidate)?
+        let remote_full = join_confined(req.remote_root, candidate)?
+        let in_local = std.sys.Fs.exists(local_full) catch {
+            e => fail map_io_err(e)
+        }
+        let in_remote = std.sys.Fs.exists(remote_full) catch {
+            e => fail map_io_err(e)
+        }
+        if !in_local && !in_remote {
+            return candidate
+        }
+        seq = seq + 1u64
+        if seq > 10000u64 {
+            fail .IoError("conflict filename space exhausted for ${rel_path}")
+        }
+    }
+}
+
+/// Executes a genuine, deterministic 3-way sync between `req.local_root` and `req.remote_root`
+/// over `std.sys.Fs` (works on both `MemFs` and host `Fs`):
+/// - Uploads local creations/modifications to `remote_root`
+/// - Downloads remote creations/modifications to `local_root`
+/// - Propagates clean deletions when the other side is unchanged relative to `base`
+/// - Materializes `<stem>.conflict-<device>-<ts><ext>` on concurrent edits (NEVER silently
+///   overwriting either payload, preserving BOTH payloads on both vaults)
+/// - Strictly excludes `.brulion/chats/` and all device-local/ignored paths
+/// - Persists the converged base manifest to `local_root/.brulion/sync-state.json`
+pub fn sync_trigger_local_folder(req: LocalFolderSyncRequest) -> SyncRunReport
+    needs { std.sys.Fs }
+    fails { SyncError }
+{
+    let clean_local = validate_root(req.local_root)?
+    let clean_remote = validate_root(req.remote_root)?
+    if roots_overlap(clean_local, clean_remote) {
+        fail .SameVaultRoot
+    }
+    let local_exists = std.sys.Fs.exists(clean_local) catch {
+        e => fail map_io_err(e)
+    }
+    if !local_exists {
+        fail .NotFound
+    }
+    std.sys.Fs.make_dir_all(clean_remote) catch {
+        e => fail map_io_err(e)
+    }
+
+    let clean_req = LocalFolderSyncRequest {
+        local_root: clean_local.clone()
+        remote_root: clean_remote.clone()
+        device_id: req.device_id.clone()
+        now_iso: req.now_iso.clone()
+    }
+
+    let state = load_sync_state_clean(clean_local)?
+    let local_scan = scan_vault_manifest(clean_local)?
+    let remote_scan = scan_vault_manifest(clean_remote)?
+
+    // Map known file sizes so NoOp digests preserve exact byte counts in sync-state.json.
+    let size_map: std.Map<str, u64> = std.Map.with_capacity(local_scan.files.len() + remote_scan.files.len())
+    for d in local_scan.files {
+        let _ = size_map.put(d.rel_path.clone(), d.size_bytes)
+    }
+    for d in remote_scan.files {
+        if !size_map.contains_str(d.rel_path) {
+            let _ = size_map.put(d.rel_path.clone(), d.size_bytes)
+        }
+    }
+
+    let plan = plan_three_way_sync(state.files, local_scan.files, remote_scan.files)
+
+    let next_base_map: std.Map<str, FileDigest> = std.Map.with_capacity(plan.actions.len() + plan.conflict_count)
+    let uploaded = 0u64
+    let downloaded = 0u64
+    let deleted_remote = 0u64
+    let deleted_local = 0u64
+    let noop = 0u64
+    let conflict_count = 0u64
+    let conflict_copies: Vec<str> = []
+
+    for action in plan.actions {
+        if !is_sync_eligible_path(action.rel_path) {
+            continue
+        }
+        match action.kind {
+            .NoOp => {
+                noop = noop + 1u64
+                if !action.local_hash.is_empty() {
+                    let sz = match size_map.get_view_str(action.rel_path) {
+                        .Some(v) => v.to_owned()
+                        .None => 0u64
+                    }
+                    let _ = next_base_map.put(
+                        action.rel_path.clone(),
+                        FileDigest {
+                            rel_path: action.rel_path.clone()
+                            hash: action.local_hash.clone()
+                            size_bytes: sz
+                        },
+                    )
+                }
+            }
+            .UploadToRemote => {
+                let src_full = join_confined(clean_local, action.rel_path)?
+                let raw = std.sys.Fs.read(src_full) catch {
+                    e => fail map_io_err(e)
+                }
+                let sz = raw.len()
+                let digest = content_fingerprint_bytes(raw.view_of())
+                write_synced_file(clean_remote, action.rel_path, raw)?
+                uploaded = uploaded + 1u64
+                let _ = next_base_map.put(
+                    action.rel_path.clone(),
+                    FileDigest {
+                        rel_path: action.rel_path.clone()
+                        hash: digest
+                        size_bytes: sz
+                    },
+                )
+            }
+            .DownloadToLocal => {
+                let src_full = join_confined(clean_remote, action.rel_path)?
+                let raw = std.sys.Fs.read(src_full) catch {
+                    e => fail map_io_err(e)
+                }
+                let sz = raw.len()
+                let digest = content_fingerprint_bytes(raw.view_of())
+                write_synced_file(clean_local, action.rel_path, raw)?
+                downloaded = downloaded + 1u64
+                let _ = next_base_map.put(
+                    action.rel_path.clone(),
+                    FileDigest {
+                        rel_path: action.rel_path.clone()
+                        hash: digest
+                        size_bytes: sz
+                    },
+                )
+            }
+            .DeleteRemote => {
+                remove_synced_file(clean_remote, action.rel_path)?
+                deleted_remote = deleted_remote + 1u64
+            }
+            .DeleteLocal => {
+                remove_synced_file(clean_local, action.rel_path)?
+                deleted_local = deleted_local + 1u64
+            }
+            .ConflictKeepBoth => {
+                conflict_count = conflict_count + 1u64
+                let conflict_rel = allocate_conflict_path(clean_req, action.rel_path)?
+
+                if !action.local_hash.is_empty() && !action.remote_hash.is_empty() {
+                    // Concurrent edit on both sides: preserve BOTH payloads without dropping bytes.
+                    // 1. Read both payloads first.
+                    let local_full = join_confined(clean_local, action.rel_path)?
+                    let remote_full = join_confined(clean_remote, action.rel_path)?
+                    let local_bytes = std.sys.Fs.read(local_full) catch {
+                        e => fail map_io_err(e)
+                    }
+                    let remote_bytes = std.sys.Fs.read(remote_full) catch {
+                        e => fail map_io_err(e)
+                    }
+                    let local_sz = local_bytes.len()
+                    let remote_sz = remote_bytes.len()
+                    let local_fp = content_fingerprint_bytes(local_bytes.view_of())
+                    let remote_fp = content_fingerprint_bytes(remote_bytes.view_of())
+
+                    // 2. Materialize conflict copy (remote payload) on BOTH local and remote FIRST.
+                    write_synced_file(clean_local, conflict_rel, remote_bytes)?
+                    write_synced_file(clean_remote, conflict_rel, remote_bytes)?
+
+                    // 3. Synchronize original path to local payload (remote payload is already safely preserved).
+                    write_synced_file(clean_remote, action.rel_path, local_bytes)?
+
+                    let _ = next_base_map.put(
+                        action.rel_path.clone(),
+                        FileDigest {
+                            rel_path: action.rel_path.clone()
+                            hash: local_fp
+                            size_bytes: local_sz
+                        },
+                    )
+                    let _ = next_base_map.put(
+                        conflict_rel.clone(),
+                        FileDigest {
+                            rel_path: conflict_rel.clone()
+                            hash: remote_fp
+                            size_bytes: remote_sz
+                        },
+                    )
+                    conflict_copies.push(move conflict_rel)
+                } else if !action.local_hash.is_empty() {
+                    // Local modified while remote deleted: preserve local payload on both sides
+                    // and materialize a conflict copy so the user sees the modify/delete conflict.
+                    let local_full = join_confined(clean_local, action.rel_path)?
+                    let local_bytes = std.sys.Fs.read(local_full) catch {
+                        e => fail map_io_err(e)
+                    }
+                    let local_sz = local_bytes.len()
+                    let local_fp = content_fingerprint_bytes(local_bytes.view_of())
+
+                    write_synced_file(clean_local, conflict_rel, local_bytes)?
+                    write_synced_file(clean_remote, conflict_rel, local_bytes)?
+                    write_synced_file(clean_remote, action.rel_path, local_bytes)?
+
+                    let _ = next_base_map.put(
+                        action.rel_path.clone(),
+                        FileDigest {
+                            rel_path: action.rel_path.clone()
+                            hash: local_fp.clone()
+                            size_bytes: local_sz
+                        },
+                    )
+                    let _ = next_base_map.put(
+                        conflict_rel.clone(),
+                        FileDigest {
+                            rel_path: conflict_rel.clone()
+                            hash: local_fp
+                            size_bytes: local_sz
+                        },
+                    )
+                    conflict_copies.push(move conflict_rel)
+                } else if !action.remote_hash.is_empty() {
+                    // Local deleted while remote modified: resurrect remote payload locally and
+                    // materialize a conflict copy so zero bytes are lost.
+                    let remote_full = join_confined(clean_remote, action.rel_path)?
+                    let remote_bytes = std.sys.Fs.read(remote_full) catch {
+                        e => fail map_io_err(e)
+                    }
+                    let remote_sz = remote_bytes.len()
+                    let remote_fp = content_fingerprint_bytes(remote_bytes.view_of())
+
+                    write_synced_file(clean_local, action.rel_path, remote_bytes)?
+                    write_synced_file(clean_local, conflict_rel, remote_bytes)?
+                    write_synced_file(clean_remote, conflict_rel, remote_bytes)?
+
+                    let _ = next_base_map.put(
+                        action.rel_path.clone(),
+                        FileDigest {
+                            rel_path: action.rel_path.clone()
+                            hash: remote_fp.clone()
+                            size_bytes: remote_sz
+                        },
+                    )
+                    let _ = next_base_map.put(
+                        conflict_rel.clone(),
+                        FileDigest {
+                            rel_path: conflict_rel.clone()
+                            hash: remote_fp
+                            size_bytes: remote_sz
+                        },
+                    )
+                    conflict_copies.push(move conflict_rel)
+                }
+            }
+        }
+    }
+
+    let next_files: Vec<FileDigest> = Vec.with_capacity(next_base_map.len())
+    next_base_map.for_each { _k, v =>
+        next_files.push(v.clone())
+    }
+    next_files.sort_by { (a: FileDigest, b: FileDigest) -> Ordering =>
+        a.rel_path.cmp(b.rel_path)
+    }
+
+    let new_state = SyncState {
+        version: 1u64
+        backend: .LocalFolder
+        target: clean_remote
+        device_id: req.device_id.clone()
+        last_sync_at: req.now_iso.clone()
+        files: move next_files
+    }
+    save_sync_state_clean(clean_local, new_state)?
+
+    SyncRunReport {
+        backend: .LocalFolder
+        synced_at: req.now_iso.clone()
+        uploaded
+        downloaded
+        deleted_remote
+        deleted_local
+        noop
+        conflict_count
+        excluded_count: local_scan.excluded_count + remote_scan.excluded_count + plan.excluded_count
+        stignore_updated: false
+        conflict_copies
+        actions: plan.actions
+    }
+}
+
+/// Unified sync trigger (`sync.trigger` RPC):
+/// - `.LocalFolder` -> executes genuine 3-way folder sync via `sync_trigger_local_folder`
+/// - `.Syncthing` -> ensures `.stignore` excludes `.brulion/chats` and refreshes local sync/conflict state
+/// - `.WebDav`, `.GitHub`, `.CalDav` -> computes/validates local manifest and honestly fails with
+///   `.HostTlsRequired` because remote HTTPS/TLS remains in audited Rust (`rustls`) — ZERO green stubs!
+pub fn sync_trigger(root: str, cfg: SyncConfig, now_iso: str) -> SyncRunReport
+    needs { std.sys.Fs }
+    fails { SyncError }
+{
+    if !cfg.enabled {
+        fail .Disabled
+    }
+    let clean_root = validate_root(root)?
+
+    match cfg.backend {
+        .LocalFolder => {
+            if cfg.target_path_or_url.trim_view().is_empty() {
+                fail .InvalidConfig("LocalFolder sync requires a non-empty target folder path")
+            }
+            sync_trigger_local_folder(LocalFolderSyncRequest {
+                local_root: clean_root
+                remote_root: cfg.target_path_or_url.clone()
+                device_id: cfg.device_id.clone()
+                now_iso: now_iso.clone()
+            })?
+        }
+        .Syncthing => {
+            let exists = std.sys.Fs.exists(clean_root) catch {
+                e => fail map_io_err(e)
+            }
+            if !exists {
+                fail .NotFound
+            }
+            let stignore_updated = ensure_stignore(clean_root)?
+            let scan = scan_vault_manifest(clean_root)?
+            let conflicts = brulion_history.conflict_list(clean_root) catch {
+                e => fail map_history_err(e)
+            }
+            let conflict_copies: Vec<str> = Vec.with_capacity(conflicts.len())
+            for c in conflicts {
+                conflict_copies.push(c.conflict_path.clone())
+            }
+            let tracked = scan.files.len()
+            let new_state = SyncState {
+                version: 1u64
+                backend: .Syncthing
+                target: cfg.target_path_or_url.clone()
+                device_id: cfg.device_id.clone()
+                last_sync_at: now_iso.clone()
+                files: scan.files
+            }
+            save_sync_state_clean(clean_root, new_state)?
+            SyncRunReport {
+                backend: .Syncthing
+                synced_at: now_iso.clone()
+                uploaded: 0u64
+                downloaded: 0u64
+                deleted_remote: 0u64
+                deleted_local: 0u64
+                noop: tracked
+                conflict_count: conflict_copies.len()
+                excluded_count: scan.excluded_count
+                stignore_updated
+                conflict_copies
+                actions: []
+            }
+        }
+        .WebDav | .GitHub | .CalDav => {
+            let exists = std.sys.Fs.exists(clean_root) catch {
+                e => fail map_io_err(e)
+            }
+            if !exists {
+                fail .NotFound
+            }
+            if cfg.target_path_or_url.trim_view().is_empty() {
+                fail .InvalidConfig("remote sync backend requires a non-empty target URL")
+            }
+            // Genuinely scan local vault manifest first so path/IO errors are never masked.
+            let _ = scan_vault_manifest(clean_root)?
+            fail .HostTlsRequired
+        }
+    }
+}

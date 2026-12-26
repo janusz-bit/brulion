@@ -33,22 +33,26 @@ project, add a line here in the same commit.
 
 ## Chosen
 
-* **2026-12-26 — Staged Blood migration prototype (Waves 1–3, branch `feat/blood-migration`, Draft PR #1095).**
+* **2026-12-26 — Staged Blood migration prototype (Waves 1–4, branch `feat/blood-migration`, Draft PR #1095).**
   Evaluates migrating Brulion's backend incrementally to [Blood](https://github.com/anomalyco/blood)
-  (`v0.0.23`) without stubs or regressions: sixteen pure-Blood packages (`blood/packages/*`,
-  `50,792` LOC incl. isolated bridge, `0` `blood lint` findings, `113/113` tests, 17 machine-checked
-  `pkg/verify` theorems with 40 fail-first mutation gates, `caps: []` on 14/16 packages, zero
-  `std.crypto` imports) covering vault jail/storage, PL/EN/DE dates & reminders, §9 calculator,
-  full §1–§11 Markdown AST, index/search/habits, §10 Query engine, §10 Obsidian Bases, §15 FSRS-6
-  flashcards, §5 Gym analytics, 100% pure-Blood SQLite 3 + FTS5 + WAL (`bsqlite`, zero C FFI),
-  version history/trash/LCS diff/conflicts/cleanup, §12 templates/settings/comments, IPC remote
-  control with LIFO `app.revert`, sans-I/O MCP server & ACP device pairing/grants (`pkg/mcp` +
-  `pkg/jsonrpc`), canonical 229-method `AppShell` (139 `NativeBlood` + 12 `RustCryptoFfi` + 78
-  `Wave4Deferred`), and standalone `brulion-blood` CLI (`6.37 MiB` `-Oz --lto=full`), paired with
-  an isolated C11 ABI bridge (`blood/ffi-bridge/`) delegating audited E2EE (`chacha20poly1305` /
-  `argon2`, memory + disk `.mdenc`), TLS (`rustls`), and Wave 4–5 RPCs to
-  `libbrulion_platform_ffi.so` over a compile-time `linear` `RustSession` handle. `rust/` and
-  `web/` remain untouched during Waves 1–3. See `docs/BLOOD-MIGRATION-REPORT.md`.
+  (`v0.0.23`) without stubs or regressions: twenty-two pure-Blood packages (`blood/packages/*`,
+  `81,521` LOC incl. isolated bridge, `0` `blood lint` findings, `177/177` tests, 23 machine-checked
+  `pkg/verify` theorems with 73 fail-first mutation gates, `caps: []` on 20/22 packages, zero
+  `std.crypto` imports) covering **all 229 canonical RPCs** (**217 `NativeBlood` + 12 `RustCryptoFfi`
+  + 0 `Wave4Deferred`**): vault jail/storage, PL/EN/DE dates & reminders, §9 calculator, full §1–§11
+  Markdown AST, index/search/habits, §10 Query, §10 Bases, §15 FSRS-6 + 21-param FSRS-6 optimizer +
+  occlusion, §5 Gym, 100% pure-Blood SQLite 3 + FTS5 + WAL (`bsqlite`, zero C FFI), version
+  history/trash/LCS diff/conflicts/cleanup, §12 templates/settings/comments, IPC + LIFO `app.revert`,
+  sans-I/O MCP + ACP (`pkg/mcp` + `pkg/jsonrpc`), Block Outliner/Vim/Writing/HTML-paste, JSON Canvas
+  1.0/Drawings/Excalidraw, FNV-256 Backups/CSV/HTML export/Attachments, ISO/IEC 18004 QR+GF(256) RS,
+  trilingual Damerau-Levenshtein spellcheck, idempotent widgets, 3-way sync/`.stignore`/CalDAV RFC
+  5545/WebDAV XML/GitHub planner (strict `.brulion/chats/` exclusion), Extensions governance/TOCTOU
+  approval/4 built-ins, cycle-guarded macros, Code Mode projects, device-local AI agent threads, and
+  standalone `brulion-blood` CLI (`7.31 MiB` `-Oz --lto=full`, 34 commands, 20 `blood bench`
+  kernels), paired with an isolated C11 ABI bridge (`blood/ffi-bridge/`) delegating audited E2EE
+  (`chacha20poly1305` / `argon2`, memory + disk `.mdenc`), TLS (`rustls`), and external Luau/WASM/LLM
+  runtimes to `libbrulion_platform_ffi.so` over a compile-time `linear` `RustSession` handle. `rust/`
+  and `web/` remain untouched during Waves 1–4. See `docs/BLOOD-MIGRATION-REPORT.md`.
 * **2026-12-26 — Prepare Brulion incrementally for native platform UIs (SwiftUI, Jetpack Compose,
   GTK4/Libadwaita, WinUI 3) while keeping Web/WASM and leaving the shipped Tauri v2 GUI untouched
   during preparation.** Backend host foundations move out of `src-tauri/` into the Tauri-free

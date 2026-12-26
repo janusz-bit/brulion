@@ -15,6 +15,12 @@ Workspace {
         "packages/brulion_templates"
         "packages/brulion_ipc"
         "packages/brulion_mcp"
+        "packages/brulion_editor"
+        "packages/brulion_canvas"
+        "packages/brulion_io"
+        "packages/brulion_tools"
+        "packages/brulion_sync"
+        "packages/brulion_code"
         "packages/brulion_shell"
         "packages/brulion_cli"
     ]

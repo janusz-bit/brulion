@@ -1,0 +1,1976 @@
+namespace brulion_code
+
+/// Origin / runtime class of a Brulion extension.
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum ExtensionKind {
+    BuiltIn
+    LuauNote
+    WasmPlugin
+}
+
+/// Metadata and live governance status for a built-in or notebook extension.
+@derive(Eq, Show, std.Json)
+pub struct ExtensionInfo {
+    pub id: str
+    pub name: str
+    pub description: str
+    pub path: str
+    pub kind: ExtensionKind
+    pub enabled: bool
+    pub approved: bool
+    pub overridden: bool
+    pub source_fingerprint: str
+    pub declared_permissions: Vec<str>
+}
+
+/// Source payload returned by `extensions_get_source`.
+@derive(Eq, Show, std.Json)
+pub struct ExtensionSource {
+    pub id: str
+    pub path: str
+    pub source: str
+    pub source_fingerprint: str
+    pub is_builtin: bool
+    pub is_overridden: bool
+}
+
+/// Device-local Version Approval Gate review payload (`extensions.approvalReview` / `approveVersion`).
+@derive(Eq, Show, std.Json)
+pub struct ExtensionApprovalReview {
+    pub id: str
+    pub source_fingerprint: str
+    pub approved_fingerprint: str
+    pub approved: bool
+    pub declared_permissions: Vec<str>
+    pub diff_summary: str
+}
+
+/// Single command or view contributed by an enabled AND approved extension.
+@derive(Eq, Show, std.Json)
+pub struct ExtensionContribution {
+    pub ext_id: str
+    pub kind: str
+    pub id: str
+    pub label: str
+}
+
+/// Interactive extension prompt persisted in `.brulion/extensions-questions.json`.
+@derive(Eq, Show, std.Json)
+pub struct ExtensionQuestion {
+    pub id: str
+    pub ext_id: str
+    pub prompt: str
+    pub choices: Vec<str>
+    pub answer: Option<str>
+    pub answered: bool
+}
+
+/// Single setting row with current and default values.
+@derive(Eq, Show, std.Json)
+pub struct ExtensionSettingEntry {
+    pub key: str
+    pub value: str
+    pub default_value: str
+}
+
+/// Resolved settings bag for an extension (`extensions.getSettings` / `setSetting` / `resetSettings`).
+@derive(Eq, Show, std.Json)
+pub struct ExtensionSettings {
+    pub ext_id: str
+    pub values: Map<str, str>
+    pub entries: Vec<ExtensionSettingEntry>
+}
+
+/// Output returned by `extensions_run_command` and `extensions_activate_contribution`.
+@derive(Eq, Show, std.Json)
+pub struct ExtensionRunResult {
+    pub ext_id: str
+    pub command_id: str
+    pub summary: str
+    pub data_json: str
+}
+
+/// Key-value metric displayed inside a declarative extension view.
+@derive(Eq, Show, std.Json)
+pub struct ExtensionViewStat {
+    pub label: str
+    pub value: str
+}
+
+/// Declarative view rendered by `extensions_sandbox_render_view`.
+@derive(Eq, Show, std.Json)
+pub struct ExtensionViewResult {
+    pub ext_id: str
+    pub view_id: str
+    pub title: str
+    pub stats: Vec<ExtensionViewStat>
+    pub rows: Vec<str>
+}
+
+/// Read-only sandbox console evaluation output (`extensions.sandboxEvalConsole`).
+@derive(Eq, Show, std.Json)
+pub struct ConsoleEvalResult {
+    pub expr: str
+    pub output: str
+    pub data_json: str
+}
+
+/// Input parameters for updating a single extension setting via `extensions_set_setting`.
+@derive(Eq, Show, std.Json)
+pub struct ExtensionSettingInput {
+    pub ext_id: str
+    pub key: str
+    pub value: str
+}
+
+/// Input parameters for executing an extension command via `extensions_run_command`.
+@derive(Eq, Show, std.Json)
+pub struct ExtensionCommandRequest {
+    pub ext_id: str
+    pub command_id: str
+    pub args: str = ""
+}
+
+/// Target descriptor for `extensions_activate_contribution`.
+@derive(Eq, Show, std.Json)
+pub struct ContributionTarget {
+    pub ext_id: str
+    pub kind: str
+    pub contrib_id: str
+}
+
+/// Input parameters for queuing an interactive prompt via `extensions_ask_question`.
+@derive(Eq, Show, std.Json)
+pub struct ExtensionQuestionRequest {
+    pub ext_id: str
+    pub question_id: str
+    pub prompt: str
+    pub choices: Vec<str> = []
+}
+
+// =============================================================================
+// Internal persistence models (`.brulion/extensions-*.json`)
+// =============================================================================
+
+@derive(Eq, Show, std.Json)
+priv struct ApprovalRecord {
+    pub fingerprint: str
+    pub approved_source: str
+    pub declared_permissions: Vec<str>
+}
+
+@derive(Eq, Show, std.Json)
+priv struct ApprovalsStoreFile {
+    pub approvals: Map<str, ApprovalRecord>
+}
+
+@derive(Eq, Show, std.Json)
+priv struct ExtensionStateFile {
+    pub enabled: Map<str, bool>
+}
+
+@derive(Eq, Show, std.Json)
+priv struct ExtensionSettingsFile {
+    pub settings: Map<str, Map<str, str>>
+}
+
+@derive(Eq, Show, std.Json)
+priv struct ExtensionQuestionsFile {
+    pub questions: Vec<ExtensionQuestion>
+}
+
+priv struct ResolvedExtension {
+    pub info: ExtensionInfo
+    pub source: str
+    pub builtin_source: str
+}
+
+@derive(Eq, Show, std.Json)
+priv struct GymCommandData {
+    pub sessions: u64
+    pub total_tonnage_kg: f64
+    pub weekly_muscle_groups: u64
+    pub pr_count: u64
+    pub prs: Vec<brulion_gym.ExercisePR>
+}
+
+@derive(Copy, Eq, Show, std.Json)
+priv struct VaultSummaryData {
+    pub page_count: u64
+    pub open_tasks: u64
+    pub total_tasks: u64
+    pub unique_tags: u64
+    pub total_links: u64
+}
+
+// =============================================================================
+// Built-in catalog (`nawyki`, `silownia`, `fiszki`, `asystent`)
+// =============================================================================
+
+priv fn builtin_ids() -> Vec<str> {
+    ["nawyki", "silownia", "fiszki", "asystent"]
+}
+
+priv fn is_builtin_id(id: str) -> bool {
+    id == "nawyki" || id == "silownia" || id == "fiszki" || id == "asystent"
+}
+
+priv fn builtin_display_name(id: str) -> str {
+    if id == "nawyki" {
+        "Nawyki (Habits)"
+    } else if id == "silownia" {
+        "Siłownia (Gym)"
+    } else if id == "fiszki" {
+        "Fiszki (Flashcards)"
+    } else if id == "asystent" {
+        "Asystent (Assistant)"
+    } else {
+        ""
+    }
+}
+
+priv fn builtin_description(id: str) -> str {
+    if id == "nawyki" {
+        "Habit tracking and consecutive-day streak summaries across daily journals."
+    } else if id == "silownia" {
+        "Strength training tonnage, ISO-week muscle volume, and personal records."
+    } else if id == "fiszki" {
+        "FSRS-6 spaced-repetition flashcards, due queues, and deck statistics."
+    } else if id == "asystent" {
+        "Read-only notebook overview and vault index summary."
+    } else {
+        ""
+    }
+}
+
+priv fn builtin_canonical_source(id: str) -> str {
+    if id == "nawyki" {
+        """
+-- Built-in Brulion extension: nawyki (Habits)
+brulion.command("nawyki.summary", function(ctx) return "builtin:nawyki" end, { label = "Habit streak summary" })
+brulion.view("nawyki.streaks", function(ctx) return "builtin:nawyki" end, { label = "Habit Streaks" })
+"""
+    } else if id == "silownia" {
+        """
+-- Built-in Brulion extension: silownia (Gym)
+brulion.command("silownia.summary", function(ctx) return "builtin:silownia" end, { label = "Gym volume & PR summary" })
+brulion.view("silownia.analytics", function(ctx) return "builtin:silownia" end, { label = "Gym Analytics" })
+"""
+    } else if id == "fiszki" {
+        """
+-- Built-in Brulion extension: fiszki (Flashcards)
+brulion.command("fiszki.due", function(ctx) return "builtin:fiszki" end, { label = "Flashcards due & deck stats" })
+brulion.view("fiszki.decks", function(ctx) return "builtin:fiszki" end, { label = "Flashcard Decks" })
+"""
+    } else if id == "asystent" {
+        """
+-- Built-in Brulion extension: asystent (Assistant)
+brulion.command("asystent.summary", function(ctx) return "builtin:asystent" end, { label = "Vault summary" })
+brulion.view("asystent.overview", function(ctx) return "builtin:asystent" end, { label = "Vault Overview" })
+"""
+    } else {
+        ""
+    }
+}
+
+priv fn builtin_contributions(id: str) -> Vec<ExtensionContribution> {
+    if id == "nawyki" {
+        [
+            ExtensionContribution { ext_id: "nawyki", kind: "command", id: "nawyki.summary", label: "Habit streak summary" }
+            ExtensionContribution { ext_id: "nawyki", kind: "view", id: "nawyki.streaks", label: "Habit Streaks" }
+        ]
+    } else if id == "silownia" {
+        [
+            ExtensionContribution { ext_id: "silownia", kind: "command", id: "silownia.summary", label: "Gym volume & PR summary" }
+            ExtensionContribution { ext_id: "silownia", kind: "view", id: "silownia.analytics", label: "Gym Analytics" }
+        ]
+    } else if id == "fiszki" {
+        [
+            ExtensionContribution { ext_id: "fiszki", kind: "command", id: "fiszki.due", label: "Flashcards due & deck stats" }
+            ExtensionContribution { ext_id: "fiszki", kind: "view", id: "fiszki.decks", label: "Flashcard Decks" }
+        ]
+    } else if id == "asystent" {
+        [
+            ExtensionContribution { ext_id: "asystent", kind: "command", id: "asystent.summary", label: "Vault summary" }
+            ExtensionContribution { ext_id: "asystent", kind: "view", id: "asystent.overview", label: "Vault Overview" }
+        ]
+    } else {
+        []
+    }
+}
+
+priv fn builtin_default_settings(id: str) -> Vec<(str, str)> {
+    if id == "nawyki" {
+        [("week_starts_on", "1"), ("show_archived", "false")]
+    } else if id == "silownia" {
+        [("default_unit", "kg"), ("rest_secs", "90")]
+    } else if id == "fiszki" {
+        [("daily_limit", "50"), ("desired_retention", "0.9")]
+    } else if id == "asystent" {
+        [("max_search_hits", "20"), ("include_journals", "true")]
+    } else {
+        []
+    }
+}
+
+// =============================================================================
+// Public Extensions Governance API (16 RPCs)
+// =============================================================================
+
+/// Lists all 4 built-in extensions plus discovered notebook Luau extensions (`#extension` /
+/// `#rozszerzenie` with ```` ```luau ```` blocks) and WASM plugin notes in
+/// `Plugins/` / `Wtyczki/` / `Erweiterungen/`.
+pub fn extensions_list(root: str) -> Vec<ExtensionInfo>
+    needs { std.sys.Fs }
+    fails { CodeError }
+{
+    let clean_root = validate_vault_root(root)?
+    let approvals = load_approvals_store(clean_root)?
+    let states = load_state_store(clean_root)?
+    let out: Vec<ExtensionInfo> = []
+
+    for bid in builtin_ids() {
+        let res = resolve_builtin(clean_root, bid, approvals, states)?
+        out.push(res.info)
+    }
+
+    let discovered: Vec<ExtensionInfo> = []
+    let md_files = brulion_vault.list_markdown_files(clean_root) catch {
+        std.sys.IoError { .. } => fail .IoError
+        _ => fail .InvalidPath
+    }
+    for rel in md_files {
+        let body = brulion_vault.read_note(clean_root, rel) catch {
+            std.sys.IoError { .. } => fail .IoError
+            std.Malformed { .. } => fail .MalformedData
+            _ => fail .InvalidPath
+        }
+        let maybe_ext = classify_notebook_note(clean_root, rel, body, approvals, states)?
+        if maybe_ext is .Some(resolved) {
+            discovered.push(resolved.info)
+        }
+    }
+    discovered.sort_by { (a: ExtensionInfo, b: ExtensionInfo) -> Ordering =>
+        a.id.cmp(b.id)
+    }
+    for info in discovered {
+        out.push(info.clone())
+    }
+    out
+}
+
+/// Enables or disables an extension on this device (`.brulion/extensions-state.json`).
+pub fn extensions_toggle(root: str, ext_id: str, enabled: bool) -> ExtensionInfo
+    needs { std.sys.Fs }
+    fails { CodeError }
+{
+    let clean_root = validate_vault_root(root)?
+    let approvals = load_approvals_store(clean_root)?
+    let states = load_state_store(clean_root)?
+    let resolved = resolve_extension_by_id(clean_root, ext_id, approvals, states)?
+    states.enabled.insert(resolved.info.id.clone(), enabled)
+    save_state_store(clean_root, states)?
+    let refreshed = resolve_extension_by_id(clean_root, resolved.info.id, approvals, states)?
+    refreshed.info
+}
+
+/// Reads the live source text and fingerprint of a built-in or notebook extension.
+pub fn extensions_get_source(root: str, ext_id: str) -> ExtensionSource
+    needs { std.sys.Fs }
+    fails { CodeError }
+{
+    let clean_root = validate_vault_root(root)?
+    let approvals = load_approvals_store(clean_root)?
+    let states = load_state_store(clean_root)?
+    let resolved = resolve_extension_by_id(clean_root, ext_id, approvals, states)?
+    ExtensionSource {
+        id: resolved.info.id
+        path: resolved.info.path
+        source: resolved.source
+        source_fingerprint: resolved.info.source_fingerprint
+        is_builtin: resolved.info.kind is .BuiltIn
+        is_overridden: resolved.info.overridden
+    }
+}
+
+/// Saves modified extension source on disk.
+///
+/// SECURITY INVARIANT: Saving modified source NEVER auto-approves the new version.
+/// Because the content fingerprint changes immediately, any prior approval in
+/// `.brulion/extensions-approvals.json` no longer matches and `approved` becomes `false`
+/// until explicitly re-approved via `extensions_approve_version`.
+pub fn extensions_save_source(root: str, ext_id: str, new_source: str) -> ExtensionInfo
+    needs { std.sys.Fs }
+    fails { CodeError }
+{
+    let clean_root = validate_vault_root(root)?
+    let trimmed_id = ext_id.trim()
+    if trimmed_id.is_empty() {
+        fail .InvalidName
+    }
+    let approvals = load_approvals_store(clean_root)?
+    let states = load_state_store(clean_root)?
+
+    if is_builtin_id(trimmed_id) {
+        let override_rel = ".brulion/extensions/${trimmed_id}.luau"
+        write_confined_text(clean_root, override_rel, new_source)?
+        let refreshed = resolve_builtin(clean_root, trimmed_id, approvals, states)?
+        return refreshed.info
+    }
+
+    let parsed_id = parse_notebook_ext_id(trimmed_id)?
+    let kind_prefix = parsed_id.0
+    let rel_raw = parsed_id.1
+    let clean_rel = brulion_vault.note_rel_path(rel_raw) catch {
+        _ => fail .InvalidPath
+    }
+    if kind_prefix == "wasm" && !is_in_wasm_plugin_folder(clean_rel) {
+        fail .InvalidPath
+    }
+    let _ = brulion_vault.write_note(clean_root, clean_rel, new_source) catch {
+        std.sys.IoError { .. } => fail .IoError
+        _ => fail .InvalidPath
+    }
+
+    let canonical_id = "${kind_prefix}:${clean_rel}"
+    let refreshed = resolve_extension_by_id(clean_root, canonical_id, approvals, states)?
+    refreshed.info
+}
+
+/// Removes any local override for a built-in extension (`.brulion/extensions/<id>.luau`)
+/// and clears any override approval record, restoring the stock pure-Blood built-in.
+pub fn extensions_restore_builtin(root: str, ext_id: str) -> ExtensionInfo
+    needs { std.sys.Fs }
+    fails { CodeError }
+{
+    let clean_root = validate_vault_root(root)?
+    let trimmed_id = ext_id.trim()
+    if !is_builtin_id(trimmed_id) {
+        fail .NotFound
+    }
+    let override_rel = ".brulion/extensions/${trimmed_id}.luau"
+    let override_full = join_confined(clean_root, override_rel)?
+    let ex = std.sys.Fs.exists(override_full) catch {
+        _ => fail .IoError
+    }
+    if ex {
+        std.sys.Fs.remove(override_full) catch {
+            _ => fail .IoError
+        }
+    }
+    let approvals = load_approvals_store(clean_root)?
+    if approvals.approvals.contains(trimmed_id) {
+        let _ = approvals.approvals.remove(trimmed_id)
+        save_approvals_store(clean_root, approvals)?
+    }
+    let states = load_state_store(clean_root)?
+    let restored = resolve_builtin(clean_root, trimmed_id, approvals, states)?
+    restored.info
+}
+
+/// Builds a device-local Version Approval Gate review comparing the live source fingerprint
+/// against the last approved version (with a genuine unified diff via `brulion_history`).
+pub fn extensions_approval_review(root: str, ext_id: str) -> ExtensionApprovalReview
+    needs { std.sys.Fs }
+    fails { CodeError }
+{
+    let clean_root = validate_vault_root(root)?
+    let approvals = load_approvals_store(clean_root)?
+    let states = load_state_store(clean_root)?
+    let resolved = resolve_extension_by_id(clean_root, ext_id, approvals, states)?
+    build_approval_review(resolved, approvals)
+}
+
+/// Approves the exact current version of `ext_id` in `.brulion/extensions-approvals.json`.
+///
+/// TOCTOU PROTECTION: Re-computes the live fingerprint from disk and rejects with
+/// `.FingerprintMismatch` if `expected_fingerprint` does not match byte-for-byte.
+pub fn extensions_approve_version(
+    root: str,
+    ext_id: str,
+    expected_fingerprint: str,
+) -> ExtensionApprovalReview
+    needs { std.sys.Fs }
+    fails { CodeError }
+{
+    let clean_root = validate_vault_root(root)?
+    let expected = expected_fingerprint.trim()
+    if expected.is_empty() {
+        fail .FingerprintMismatch
+    }
+    let approvals = load_approvals_store(clean_root)?
+    let states = load_state_store(clean_root)?
+    let resolved = resolve_extension_by_id(clean_root, ext_id, approvals, states)?
+
+    if resolved.info.source_fingerprint != expected {
+        fail .FingerprintMismatch
+    }
+
+    let rec = ApprovalRecord {
+        fingerprint: resolved.info.source_fingerprint.clone()
+        approved_source: resolved.source.clone()
+        declared_permissions: resolved.info.declared_permissions.clone()
+    }
+    approvals.approvals.insert(resolved.info.id.clone(), rec)
+    save_approvals_store(clean_root, approvals)?
+
+    let updated = resolve_extension_by_id(clean_root, resolved.info.id, approvals, states)?
+    build_approval_review(updated, approvals)
+}
+
+/// Returns effective settings (defaults merged with `.brulion/extensions-settings.json` overrides).
+pub fn extensions_get_settings(root: str, ext_id: str) -> ExtensionSettings
+    needs { std.sys.Fs }
+    fails { CodeError }
+{
+    let clean_root = validate_vault_root(root)?
+    let approvals = load_approvals_store(clean_root)?
+    let states = load_state_store(clean_root)?
+    let resolved = resolve_extension_by_id(clean_root, ext_id, approvals, states)?
+    let store = load_settings_store(clean_root)?
+    build_extension_settings(resolved.info.id, store)
+}
+
+/// Sets a single device-local setting key for `ext_id` in `.brulion/extensions-settings.json`.
+pub fn extensions_set_setting(root: str, input: ExtensionSettingInput) -> ExtensionSettings
+    needs { std.sys.Fs }
+    fails { CodeError }
+{
+    let clean_root = validate_vault_root(root)?
+    let clean_key = validate_setting_key(input.key)?
+    let approvals = load_approvals_store(clean_root)?
+    let states = load_state_store(clean_root)?
+    let resolved = resolve_extension_by_id(clean_root, input.ext_id, approvals, states)?
+
+    let store = load_settings_store(clean_root)?
+    let bag = match store.settings.get_view(resolved.info.id) {
+        .Some(existing) => clone_str_map(existing)
+        .None => Map.new<str, str>()
+    }
+    bag.insert(clean_key, input.value.clone())
+    store.settings.insert(resolved.info.id.clone(), move bag)
+    save_settings_store(clean_root, store)?
+    build_extension_settings(resolved.info.id, store)
+}
+
+/// Resets all customized settings for `ext_id` back to built-in/empty defaults.
+pub fn extensions_reset_settings(root: str, ext_id: str) -> ExtensionSettings
+    needs { std.sys.Fs }
+    fails { CodeError }
+{
+    let clean_root = validate_vault_root(root)?
+    let approvals = load_approvals_store(clean_root)?
+    let states = load_state_store(clean_root)?
+    let resolved = resolve_extension_by_id(clean_root, ext_id, approvals, states)?
+
+    let store = load_settings_store(clean_root)?
+    if store.settings.contains(resolved.info.id) {
+        let _ = store.settings.remove(resolved.info.id)
+        save_settings_store(clean_root, store)?
+    }
+    build_extension_settings(resolved.info.id, store)
+}
+
+/// Lists all command/view contributions across the vault.
+///
+/// SECURITY INVARIANT: ONLY extensions that are BOTH `enabled` AND `approved`
+/// (with exact live fingerprint match) appear in contributions.
+pub fn extensions_contributions(root: str) -> Vec<ExtensionContribution>
+    needs { std.sys.Fs }
+    fails { CodeError }
+{
+    let clean_root = validate_vault_root(root)?
+    let approvals = load_approvals_store(clean_root)?
+    let states = load_state_store(clean_root)?
+    let list = extensions_list(clean_root)?
+    let out: Vec<ExtensionContribution> = []
+    for info in list {
+        if !info.enabled || !info.approved {
+            continue
+        }
+        let resolved = resolve_extension_by_id(clean_root, info.id, approvals, states)?
+        let contribs = contributions_for_resolved(resolved)
+        for c in contribs {
+            out.push(c.clone())
+        }
+    }
+    out
+}
+
+/// Activates a contributed command or view after enforcing the enabled + approved gate.
+pub fn extensions_activate_contribution(
+    root: str,
+    target: ContributionTarget,
+    today: brulion_dates.Date,
+) -> ExtensionRunResult
+    needs { std.sys.Fs }
+    fails { CodeError }
+{
+    let clean_root = validate_vault_root(root)?
+    let approvals = load_approvals_store(clean_root)?
+    let states = load_state_store(clean_root)?
+    let resolved = resolve_extension_by_id(clean_root, target.ext_id, approvals, states)?
+    enforce_execution_gate(resolved.info)?
+
+    let clean_kind = brulion_vault.fold_case(target.kind.trim())
+    let contribs = contributions_for_resolved(resolved)
+    let matched = for c in contribs {
+        if c.kind == clean_kind && c.id == target.contrib_id {
+            break true
+        }
+    } else {
+        false
+    }
+    if !matched {
+        fail .NotFound
+    }
+
+    if clean_kind == "command" {
+        extensions_run_command(
+            clean_root,
+            ExtensionCommandRequest {
+                ext_id: resolved.info.id
+                command_id: target.contrib_id.clone()
+                args: ""
+            },
+            today,
+        )?
+    } else if clean_kind == "view" {
+        let view = extensions_sandbox_render_view(clean_root, resolved.info.id, target.contrib_id, today)?
+        let json = std.json.encode(view)
+        ExtensionRunResult {
+            ext_id: resolved.info.id
+            command_id: target.contrib_id.clone()
+            summary: "${view.title} (${view.stats.len()} stats, ${view.rows.len()} rows)"
+            data_json: json
+        }
+    } else {
+        fail .InvalidInput
+    }
+}
+
+/// Queues a pending interactive extension question in `.brulion/extensions-questions.json`.
+pub fn extensions_ask_question(root: str, req: ExtensionQuestionRequest) -> ExtensionQuestion
+    needs { std.sys.Fs }
+    fails { CodeError }
+{
+    let clean_root = validate_vault_root(root)?
+    let clean_qid = validate_safe_id(req.question_id)?
+    let clean_prompt = req.prompt.trim()
+    if clean_prompt.is_empty() {
+        fail .InvalidInput
+    }
+    let approvals = load_approvals_store(clean_root)?
+    let states = load_state_store(clean_root)?
+    let resolved = resolve_extension_by_id(clean_root, req.ext_id, approvals, states)?
+    enforce_execution_gate(resolved.info)?
+
+    let store = load_questions_store(clean_root)?
+    for q in store.questions {
+        if q.id == clean_qid {
+            fail .AlreadyExists
+        }
+    }
+    let created = ExtensionQuestion {
+        id: clean_qid
+        ext_id: resolved.info.id
+        prompt: clean_prompt
+        choices: req.choices.clone()
+        answer: .None
+        answered: false
+    }
+    store.questions.push(created.clone())
+    save_questions_store(clean_root, store)?
+    created
+}
+
+/// Answers a pending extension question stored in `.brulion/extensions-questions.json`.
+pub fn extensions_answer_question(
+    root: str,
+    question_id: str,
+    answer: str,
+) -> ExtensionQuestion
+    needs { std.sys.Fs }
+    fails { CodeError }
+{
+    let clean_root = validate_vault_root(root)?
+    let clean_qid = validate_safe_id(question_id)?
+    let store = load_questions_store(clean_root)?
+    let next: Vec<ExtensionQuestion> = []
+    let updated_opt: Option<ExtensionQuestion> = .None
+
+    for q in store.questions {
+        if q.id == clean_qid {
+            if q.answered {
+                fail .InvalidInput
+            }
+            if !q.choices.is_empty() {
+                let valid_choice = for c in q.choices {
+                    if c == answer {
+                        break true
+                    }
+                } else {
+                    false
+                }
+                if !valid_choice {
+                    fail .InvalidInput
+                }
+            }
+            let answered_q = ExtensionQuestion {
+                answer: .Some(answer.clone())
+                answered: true
+                ..q.clone()
+            }
+            updated_opt = .Some(answered_q.clone())
+            next.push(answered_q)
+        } else {
+            next.push(q.clone())
+        }
+    }
+
+    match updated_opt {
+        .None => fail .NotFound
+        .Some(res) => {
+            save_questions_store(clean_root, ExtensionQuestionsFile { questions: next })?
+            res
+        }
+    }
+}
+
+/// Executes an extension command with strict governance enforcement and an honest VM boundary:
+///
+/// 1. Enforces `enabled` (`.Disabled`) and exact-fingerprint `approved` (`.NotApproved`) FIRST.
+/// 2. Unmodified built-ins (`nawyki`, `silownia`, `fiszki`, `asystent`) execute 100% genuinely
+///    in pure Blood over `brulion_index`, `brulion_gym`, and `brulion_fsrs`.
+/// 3. Overridden built-ins, Luau extension notes, and WASM plugin notes fail closed honestly
+///    with `.HostSandboxVmRequired` (delegatable to Rust `mlua`/`wasmi` over `blood/ffi-bridge/`).
+pub fn extensions_run_command(
+    root: str,
+    req: ExtensionCommandRequest,
+    today: brulion_dates.Date,
+) -> ExtensionRunResult
+    needs { std.sys.Fs }
+    fails { CodeError }
+{
+    let _ = req.args
+    let clean_root = validate_vault_root(root)?
+    let approvals = load_approvals_store(clean_root)?
+    let states = load_state_store(clean_root)?
+    let resolved = resolve_extension_by_id(clean_root, req.ext_id, approvals, states)?
+    enforce_execution_gate(resolved.info)?
+
+    // Honest execution boundary: custom Luau/WASM code requires host VM (mlua / wasmi).
+    if !(resolved.info.kind is .BuiltIn) || resolved.info.overridden {
+        fail .HostSandboxVmRequired
+    }
+
+    let id = resolved.info.id
+    let cmd = req.command_id.trim()
+    if id == "nawyki" {
+        if cmd != "nawyki.summary" && cmd != "summary" && cmd != "streaks" {
+            fail .NotFound
+        }
+        return run_builtin_nawyki_command(clean_root, cmd, today)?
+    }
+    if id == "silownia" {
+        if cmd != "silownia.summary" && cmd != "summary" && cmd != "prs" && cmd != "volume" {
+            fail .NotFound
+        }
+        return run_builtin_silownia_command(clean_root, cmd, today)?
+    }
+    if id == "fiszki" {
+        if cmd != "fiszki.due" && cmd != "due" && cmd != "stats" && cmd != "summary" {
+            fail .NotFound
+        }
+        return run_builtin_fiszki_command(clean_root, cmd, today)?
+    }
+    if id == "asystent" {
+        if cmd != "asystent.summary" && cmd != "summary" && cmd != "overview" {
+            fail .NotFound
+        }
+        return run_builtin_asystent_command(clean_root, cmd)?
+    }
+    fail .NotFound
+}
+
+/// Renders an extension view with strict governance enforcement and an honest VM boundary.
+/// Unmodified built-ins render genuinely in pure Blood; Luau/WASM extensions fail closed
+/// with `.HostSandboxVmRequired`.
+pub fn extensions_sandbox_render_view(
+    root: str,
+    ext_id: str,
+    view_id: str,
+    today: brulion_dates.Date,
+) -> ExtensionViewResult
+    needs { std.sys.Fs }
+    fails { CodeError }
+{
+    let clean_root = validate_vault_root(root)?
+    let approvals = load_approvals_store(clean_root)?
+    let states = load_state_store(clean_root)?
+    let resolved = resolve_extension_by_id(clean_root, ext_id, approvals, states)?
+    enforce_execution_gate(resolved.info)?
+
+    if !(resolved.info.kind is .BuiltIn) || resolved.info.overridden {
+        fail .HostSandboxVmRequired
+    }
+
+    let id = resolved.info.id
+    let vid = view_id.trim()
+    if id == "nawyki" {
+        if vid != "nawyki.streaks" && vid != "streaks" && vid != "overview" {
+            fail .NotFound
+        }
+        return render_builtin_nawyki_view(clean_root, vid, today)?
+    }
+    if id == "silownia" {
+        if vid != "silownia.analytics" && vid != "analytics" && vid != "overview" {
+            fail .NotFound
+        }
+        return render_builtin_silownia_view(clean_root, vid, today)?
+    }
+    if id == "fiszki" {
+        if vid != "fiszki.decks" && vid != "decks" && vid != "overview" {
+            fail .NotFound
+        }
+        return render_builtin_fiszki_view(clean_root, vid, today)?
+    }
+    if id == "asystent" {
+        if vid != "asystent.overview" && vid != "overview" {
+            fail .NotFound
+        }
+        return render_builtin_asystent_view(clean_root, vid)?
+    }
+    fail .NotFound
+}
+
+/// Evaluates safe read-only `brulion.*` console inspection expressions genuinely in pure Blood:
+/// - `brulion.today()`
+/// - `brulion.version()`
+/// - `brulion.pages()` / `#brulion.pages()`
+/// - `brulion.search("...")` / `brulion.search('...')`
+///
+/// Any arbitrary Luau code fails closed honestly with `.HostSandboxVmRequired`.
+pub fn extensions_sandbox_eval_console(
+    root: str,
+    expr: str,
+    today: brulion_dates.Date,
+) -> ConsoleEvalResult
+    needs { std.sys.Fs }
+    fails { CodeError }
+{
+    let clean_root = validate_vault_root(root)?
+    let trimmed = expr.trim()
+    if trimmed.is_empty() {
+        fail .InvalidInput
+    }
+
+    if trimmed == "brulion.today()" {
+        let d = brulion_dates.format_date(today)
+        return ConsoleEvalResult {
+            expr: trimmed
+            output: d.clone()
+            data_json: std.json.encode(d)
+        }
+    }
+
+    if trimmed == "brulion.version()" {
+        let v = "0.55.0"
+        return ConsoleEvalResult {
+            expr: trimmed
+            output: v.clone()
+            data_json: std.json.encode(v)
+        }
+    }
+
+    if trimmed == "brulion.pages()" || trimmed == "#brulion.pages()" {
+        let files = brulion_vault.list_markdown_files(clean_root) catch {
+            std.sys.IoError { .. } => fail .IoError
+            _ => fail .InvalidPath
+        }
+        if trimmed == "#brulion.pages()" {
+            let count = files.len()
+            return ConsoleEvalResult {
+                expr: trimmed
+                output: "$count"
+                data_json: "$count"
+            }
+        }
+        let titles: Vec<str> = []
+        for rel in files {
+            titles.push(brulion_vault.page_title_from_rel(rel))
+        }
+        let out_text = join_with_comma(titles)
+        return ConsoleEvalResult {
+            expr: trimmed
+            output: out_text
+            data_json: std.json.encode(titles)
+        }
+    }
+
+    if trimmed.starts_with("brulion.search(") && trimmed.ends_with(")") {
+        let inner = slice_bytes_str(trimmed, 15u64, trimmed.len() - 1u64).trim()
+        let query = parse_single_quoted_arg(inner)?
+        let idx = build_vault_index(clean_root)?
+        let hits = idx.search(query)
+        let titles: Vec<str> = []
+        for h in hits {
+            titles.push("${h.title} (${h.path})")
+        }
+        let summary = if hits.is_empty() {
+            "0 matches"
+        } else {
+            "${hits.len()} matches: ${join_with_comma(titles)}"
+        }
+        return ConsoleEvalResult {
+            expr: trimmed
+            output: summary
+            data_json: std.json.encode(hits)
+        }
+    }
+
+    // Honest fail-closed boundary: arbitrary Luau statements/scripts require host mlua VM.
+    fail .HostSandboxVmRequired
+}
+
+// =============================================================================
+// Native pure-Blood built-in implementations
+// =============================================================================
+
+priv fn run_builtin_nawyki_command(
+    clean_root: str,
+    cmd: str,
+    today: brulion_dates.Date,
+) -> ExtensionRunResult
+    needs { std.sys.Fs }
+    fails { CodeError }
+{
+    let idx = build_vault_index(clean_root)?
+    let summaries = idx.habit_summaries(today)
+    let active = 0u64
+    let checks = 0u64
+    for s in summaries {
+        if s.current_streak > 0u64 {
+            active = active + 1u64
+        }
+        checks = checks + s.total_checks
+    }
+    let summary = "Habits: ${summaries.len()} tracked, ${active} active streaks, ${checks} total check-ins."
+    ExtensionRunResult {
+        ext_id: "nawyki"
+        command_id: cmd.clone()
+        summary
+        data_json: std.json.encode(summaries)
+    }
+}
+
+priv fn render_builtin_nawyki_view(
+    clean_root: str,
+    vid: str,
+    today: brulion_dates.Date,
+) -> ExtensionViewResult
+    needs { std.sys.Fs }
+    fails { CodeError }
+{
+    let idx = build_vault_index(clean_root)?
+    let summaries = idx.habit_summaries(today)
+    let active = 0u64
+    let checks = 0u64
+    let rows: Vec<str> = []
+    for s in summaries {
+        if s.current_streak > 0u64 {
+            active = active + 1u64
+        }
+        checks = checks + s.total_checks
+        rows.push("${s.name} [${s.schedule}]: streak ${s.current_streak}d (best ${s.longest_streak}d, total ${s.total_checks})")
+    }
+    ExtensionViewResult {
+        ext_id: "nawyki"
+        view_id: vid.clone()
+        title: "Habit Streaks"
+        stats: [
+            ExtensionViewStat { label: "Habits", value: "${summaries.len()}" }
+            ExtensionViewStat { label: "Active streaks", value: "$active" }
+            ExtensionViewStat { label: "Total check-ins", value: "$checks" }
+        ]
+        rows
+    }
+}
+
+priv fn collect_vault_workouts(
+    clean_root: str,
+    today: brulion_dates.Date,
+) -> Vec<brulion_gym.WorkoutSession>
+    needs { std.sys.Fs }
+    fails { CodeError }
+{
+    let settings = load_settings_store(clean_root)?
+    let unit_str = match settings.settings.get_view("silownia") {
+        .Some(bag) => match bag.get_view("default_unit") {
+            .Some(u) => u.to_owned()
+            .None => "kg"
+        }
+        .None => "kg"
+    }
+    let unit = if brulion_vault.fold_case(unit_str) == "lb" {
+        brulion_gym.WeightUnit.Lb
+    } else {
+        brulion_gym.WeightUnit.Kg
+    }
+    let files = brulion_vault.list_markdown_files(clean_root) catch {
+        std.sys.IoError { .. } => fail .IoError
+        _ => fail .InvalidPath
+    }
+    let all_sessions: Vec<brulion_gym.WorkoutSession> = []
+    for rel in files {
+        let body = brulion_vault.read_note(clean_root, rel) catch {
+            std.sys.IoError { .. } => fail .IoError
+            std.Malformed { .. } => fail .MalformedData
+            _ => fail .InvalidPath
+        }
+        let title = brulion_vault.page_title_from_rel(rel)
+        let note_date = match (try brulion_dates.parse_iso_date(title)) {
+            .Ok(d) => d
+            .Err(_) => today
+        }
+        let parsed = brulion_gym.parse_workouts_markdown(body, note_date, unit)
+        for sess in parsed {
+            all_sessions.push(sess.clone())
+        }
+    }
+    all_sessions
+}
+
+priv fn run_builtin_silownia_command(
+    clean_root: str,
+    cmd: str,
+    today: brulion_dates.Date,
+) -> ExtensionRunResult
+    needs { std.sys.Fs }
+    fails { CodeError }
+{
+    let sessions = collect_vault_workouts(clean_root, today)?
+    let tonnage = brulion_gym.sessions_total_tonnage(sessions)
+    let weekly = brulion_gym.weekly_muscle_volume(sessions)
+    let prs = brulion_gym.compute_personal_records(sessions)
+    let ton_s = format_f64_1dp(tonnage)
+    let data = GymCommandData {
+        sessions: sessions.len()
+        total_tonnage_kg: tonnage
+        weekly_muscle_groups: weekly.len()
+        pr_count: prs.len()
+        prs
+    }
+    let summary = "Gym: ${sessions.len()} sessions, ${ton_s} kg total tonnage, ${data.pr_count} exercise PRs, ${weekly.len()} weekly muscle-group records."
+    ExtensionRunResult {
+        ext_id: "silownia"
+        command_id: cmd.clone()
+        summary
+        data_json: std.json.encode(data)
+    }
+}
+
+priv fn render_builtin_silownia_view(
+    clean_root: str,
+    vid: str,
+    today: brulion_dates.Date,
+) -> ExtensionViewResult
+    needs { std.sys.Fs }
+    fails { CodeError }
+{
+    let sessions = collect_vault_workouts(clean_root, today)?
+    let tonnage = brulion_gym.sessions_total_tonnage(sessions)
+    let prs = brulion_gym.compute_personal_records(sessions)
+    let rows: Vec<str> = []
+    for pr in prs {
+        let w = format_f64_1dp(pr.max_weight_kg)
+        let e1 = format_f64_1dp(pr.max_e1rm_kg)
+        rows.push("${pr.exercise_name}: max ${w} kg, e1RM ${e1} kg")
+    }
+    ExtensionViewResult {
+        ext_id: "silownia"
+        view_id: vid.clone()
+        title: "Gym Analytics"
+        stats: [
+            ExtensionViewStat { label: "Sessions", value: "${sessions.len()}" }
+            ExtensionViewStat { label: "Tonnage (kg)", value: format_f64_1dp(tonnage) }
+            ExtensionViewStat { label: "Exercise PRs", value: "${prs.len()}" }
+        ]
+        rows
+    }
+}
+
+priv fn collect_vault_cards(clean_root: str) -> Vec<brulion_fsrs.ParsedCard>
+    needs { std.sys.Fs }
+    fails { CodeError }
+{
+    let files = brulion_vault.list_markdown_files(clean_root) catch {
+        std.sys.IoError { .. } => fail .IoError
+        _ => fail .InvalidPath
+    }
+    let all_cards: Vec<brulion_fsrs.ParsedCard> = []
+    for rel in files {
+        let body = brulion_vault.read_note(clean_root, rel) catch {
+            std.sys.IoError { .. } => fail .IoError
+            std.Malformed { .. } => fail .MalformedData
+            _ => fail .InvalidPath
+        }
+        let parsed = brulion_fsrs.parse_cards(rel, body)
+        for c in parsed {
+            all_cards.push(c.clone())
+        }
+    }
+    all_cards
+}
+
+priv fn run_builtin_fiszki_command(
+    clean_root: str,
+    cmd: str,
+    today: brulion_dates.Date,
+) -> ExtensionRunResult
+    needs { std.sys.Fs }
+    fails { CodeError }
+{
+    let cards = collect_vault_cards(clean_root)?
+    let stats = brulion_fsrs.deck_stats(cards, today)
+    let due = brulion_fsrs.due_cards(cards, today)
+    let summary = "Flashcards (FSRS-6): ${stats.total} total, ${due.len()} due today (${stats.new_count} new, ${stats.learning_count} learning, ${stats.review_count} review)."
+    ExtensionRunResult {
+        ext_id: "fiszki"
+        command_id: cmd.clone()
+        summary
+        data_json: std.json.encode(stats)
+    }
+}
+
+priv fn render_builtin_fiszki_view(
+    clean_root: str,
+    vid: str,
+    today: brulion_dates.Date,
+) -> ExtensionViewResult
+    needs { std.sys.Fs }
+    fails { CodeError }
+{
+    let cards = collect_vault_cards(clean_root)?
+    let stats = brulion_fsrs.deck_stats(cards, today)
+    let due = brulion_fsrs.due_cards(cards, today)
+    let rows: Vec<str> = []
+    for c in due {
+        rows.push("[${c.deck}] ${c.question} (${c.path})")
+    }
+    ExtensionViewResult {
+        ext_id: "fiszki"
+        view_id: vid.clone()
+        title: "Flashcard Decks (FSRS-6)"
+        stats: [
+            ExtensionViewStat { label: "Total cards", value: "${stats.total}" }
+            ExtensionViewStat { label: "Due today", value: "${due.len()}" }
+            ExtensionViewStat { label: "Avg stability", value: format_f64_1dp(stats.avg_stability) }
+        ]
+        rows
+    }
+}
+
+priv fn compute_vault_summary(clean_root: str) -> VaultSummaryData
+    needs { std.sys.Fs }
+    fails { CodeError }
+{
+    let idx = build_vault_index(clean_root)?
+    let open_tasks = idx.all_tasks(false)
+    let all_tasks = idx.all_tasks(true)
+    let tags = Set.new<str>()
+    let links = 0u64
+    for k in idx.pages.keys_view() {
+        if idx.pages.get_view(k) is .Some(p) {
+            links = links + p.parsed.links.len()
+            for tg in p.parsed.tags {
+                let tg_s = tg.clone()
+                let _ = tags.insert(brulion_vault.fold_case(tg_s))
+            }
+        }
+    }
+    VaultSummaryData {
+        page_count: idx.page_count()
+        open_tasks: open_tasks.len()
+        total_tasks: all_tasks.len()
+        unique_tags: tags.len()
+        total_links: links
+    }
+}
+
+priv fn run_builtin_asystent_command(clean_root: str, cmd: str) -> ExtensionRunResult
+    needs { std.sys.Fs }
+    fails { CodeError }
+{
+    let data = compute_vault_summary(clean_root)?
+    let summary = "Assistant vault summary: ${data.page_count} pages, ${data.open_tasks} open tasks (${data.total_tasks} total), ${data.unique_tags} tags, ${data.total_links} links."
+    ExtensionRunResult {
+        ext_id: "asystent"
+        command_id: cmd.clone()
+        summary
+        data_json: std.json.encode(data)
+    }
+}
+
+priv fn render_builtin_asystent_view(clean_root: str, vid: str) -> ExtensionViewResult
+    needs { std.sys.Fs }
+    fails { CodeError }
+{
+    let data = compute_vault_summary(clean_root)?
+    ExtensionViewResult {
+        ext_id: "asystent"
+        view_id: vid.clone()
+        title: "Vault Overview"
+        stats: [
+            ExtensionViewStat { label: "Pages", value: "${data.page_count}" }
+            ExtensionViewStat { label: "Open tasks", value: "${data.open_tasks}" }
+            ExtensionViewStat { label: "Unique tags", value: "${data.unique_tags}" }
+            ExtensionViewStat { label: "Wiki links", value: "${data.total_links}" }
+        ]
+        rows: [
+            "Total tasks: ${data.total_tasks} (${data.open_tasks} open)"
+            "Resolved & unresolved links: ${data.total_links}"
+        ]
+    }
+}
+
+// =============================================================================
+// Resolution, Discovery, Approval Gate, and Persistence Helpers
+// =============================================================================
+
+priv fn enforce_execution_gate(info: ExtensionInfo) -> () fails { CodeError } {
+    if !info.enabled {
+        fail .Disabled
+    }
+    if !info.approved {
+        fail .NotApproved
+    }
+}
+
+priv fn resolve_extension_by_id(
+    clean_root: str,
+    ext_id: str,
+    approvals: ApprovalsStoreFile,
+    states: ExtensionStateFile,
+) -> ResolvedExtension
+    needs { std.sys.Fs }
+    fails { CodeError }
+{
+    let trimmed = ext_id.trim()
+    if trimmed.is_empty() {
+        fail .NotFound
+    }
+    if is_builtin_id(trimmed) {
+        return resolve_builtin(clean_root, trimmed, approvals, states)?
+    }
+    let parsed_id = parse_notebook_ext_id(trimmed)?
+    let prefix = parsed_id.0
+    let rel_raw = parsed_id.1
+    let clean_rel = brulion_vault.note_rel_path(rel_raw) catch {
+        _ => fail .InvalidPath
+    }
+    let exists = brulion_vault.note_exists(clean_root, clean_rel) catch {
+        std.sys.IoError { .. } => fail .IoError
+        _ => fail .InvalidPath
+    }
+    if !exists {
+        fail .NotFound
+    }
+    let body = brulion_vault.read_note(clean_root, clean_rel) catch {
+        std.sys.IoError { .. } => fail .IoError
+        std.Malformed { .. } => fail .MalformedData
+        _ => fail .InvalidPath
+    }
+    let maybe = classify_notebook_note(clean_root, clean_rel, body, approvals, states)?
+    match maybe {
+        .None => fail .NotFound
+        .Some(resolved) => {
+            if prefix == "wasm" && !(resolved.info.kind is .WasmPlugin) {
+                fail .NotFound
+            }
+            if prefix == "page" && !(resolved.info.kind is .LuauNote) {
+                fail .NotFound
+            }
+            resolved
+        }
+    }
+}
+
+priv fn lookup_enabled_state(states: ExtensionStateFile, id: str) -> bool {
+    if states.enabled.get_view(id) is .Some(flag) {
+        flag == true
+    } else {
+        true
+    }
+}
+
+priv fn resolve_builtin(
+    clean_root: str,
+    id: str,
+    approvals: ApprovalsStoreFile,
+    states: ExtensionStateFile,
+) -> ResolvedExtension
+    needs { std.sys.Fs }
+    fails { CodeError }
+{
+    let canonical = builtin_canonical_source(id)
+    let override_rel = ".brulion/extensions/${id}.luau"
+    let maybe_override = read_optional_confined_text(clean_root, override_rel)?
+    let (source, overridden) = match maybe_override {
+        .Some(ovr) => {
+            let is_diff = ovr != canonical
+            (ovr, is_diff)
+        }
+        .None => (canonical.clone(), false)
+    }
+    let fp = content_fingerprint(source)
+    let enabled = lookup_enabled_state(states, id)
+    let approved = if !overridden {
+        true
+    } else {
+        match approvals.approvals.get_view(id) {
+            .Some(rec) => rec.fingerprint == fp
+            .None => false
+        }
+    }
+    let perms = parse_declared_permissions(source)
+    ResolvedExtension {
+        info: ExtensionInfo {
+            id: id.clone()
+            name: builtin_display_name(id)
+            description: builtin_description(id)
+            path: if overridden { override_rel } else { "builtin:${id}" }
+            kind: .BuiltIn
+            enabled
+            approved
+            overridden
+            source_fingerprint: fp
+            declared_permissions: perms
+        }
+        source
+        builtin_source: canonical
+    }
+}
+
+priv fn classify_notebook_note(
+    clean_root: str,
+    rel_path: str,
+    body: str,
+    approvals: ApprovalsStoreFile,
+    states: ExtensionStateFile,
+) -> Option<ResolvedExtension>
+    needs { std.sys.Fs }
+    fails { CodeError }
+{
+    let parsed = brulion_markdown.parse_note(body)
+    let in_plugin_dir = is_in_wasm_plugin_folder(rel_path)
+
+    // 1. Check WASM plugin notes inside Plugins/ / Wtyczki/ / Erweiterungen/
+    if in_plugin_dir {
+        let has_wasm_fence = has_code_fence_lang(parsed, ["wasm", "wasm+gzip", "wasm-gzip", "wasm-base64", "wasm+deflate"])
+        let companion_name = extract_property_value(parsed, ["wasm"])
+        if has_wasm_fence || companion_name.is_some() {
+            let companion_bytes: Option<Vec<u8>> = match companion_name {
+                .Some(cname) => read_companion_wasm(clean_root, rel_path, cname)?
+                .None => .None
+            }
+            let fp = content_fingerprint_with_companion(body, companion_bytes)
+            let ext_id = "wasm:${rel_path}"
+            let enabled = lookup_enabled_state(states, ext_id)
+            let approved = match approvals.approvals.get_view(ext_id) {
+                .Some(rec) => rec.fingerprint == fp
+                .None => false
+            }
+            let desc = extract_property_value(parsed, ["description", "opis"]) ?? "WASM plugin note"
+            let perms = parse_declared_permissions_from_note(parsed, body)
+            return .Some(ResolvedExtension {
+                info: ExtensionInfo {
+                    id: ext_id
+                    name: brulion_vault.page_title_from_rel(rel_path)
+                    description: desc
+                    path: rel_path.clone()
+                    kind: .WasmPlugin
+                    enabled
+                    approved
+                    overridden: false
+                    source_fingerprint: fp
+                    declared_permissions: perms
+                }
+                source: body.clone()
+                builtin_source: ""
+            })
+        }
+    }
+
+    // 2. Check Luau notebook extension pages (#extension / #rozszerzenie + ```luau block)
+    let has_ext_tag = note_has_extension_tag(parsed)
+    let has_luau = has_code_fence_lang(parsed, ["luau", "lua"])
+    if has_ext_tag && has_luau {
+        let fp = content_fingerprint(body)
+        let ext_id = "page:${rel_path}"
+        let enabled = lookup_enabled_state(states, ext_id)
+        let approved = match approvals.approvals.get_view(ext_id) {
+            .Some(rec) => rec.fingerprint == fp
+            .None => false
+        }
+        let desc = extract_property_value(parsed, ["description", "opis"]) ?? "Notebook Luau extension"
+        let perms = parse_declared_permissions_from_note(parsed, body)
+        return .Some(ResolvedExtension {
+            info: ExtensionInfo {
+                id: ext_id
+                name: brulion_vault.page_title_from_rel(rel_path)
+                description: desc
+                path: rel_path.clone()
+                kind: .LuauNote
+                enabled
+                approved
+                overridden: false
+                source_fingerprint: fp
+                declared_permissions: perms
+            }
+            source: body.clone()
+            builtin_source: ""
+        })
+    }
+
+    .None
+}
+
+priv fn build_approval_review(
+    resolved: ResolvedExtension,
+    approvals: ApprovalsStoreFile,
+) -> ExtensionApprovalReview {
+    let id = resolved.info.id.clone()
+    let current_fp = resolved.info.source_fingerprint.clone()
+    let maybe_rec = approvals.approvals.get_view(id)
+
+    let (approved_fp, base_src, approved) = match maybe_rec {
+        .Some(rec) => {
+            let is_match = rec.fingerprint == current_fp
+            (rec.fingerprint.clone(), rec.approved_source.clone(), is_match)
+        }
+        .None => {
+            if (resolved.info.kind is .BuiltIn) && !resolved.info.overridden {
+                (current_fp.clone(), resolved.builtin_source.clone(), true)
+            } else if (resolved.info.kind is .BuiltIn) && resolved.info.overridden {
+                (content_fingerprint(resolved.builtin_source), resolved.builtin_source.clone(), false)
+            } else {
+                ("", "", false)
+            }
+        }
+    }
+
+    let diff_summary = if approved {
+        ""
+    } else {
+        brulion_history.compute_unified_diff(
+            brulion_history.DiffInput { label: "approved:${id}", text: base_src },
+            brulion_history.DiffInput { label: "current:${id}", text: resolved.source.clone() },
+        )
+    }
+
+    ExtensionApprovalReview {
+        id
+        source_fingerprint: current_fp
+        approved_fingerprint: approved_fp
+        approved
+        declared_permissions: resolved.info.declared_permissions.clone()
+        diff_summary
+    }
+}
+
+priv fn contributions_for_resolved(resolved: ResolvedExtension) -> Vec<ExtensionContribution> {
+    if (resolved.info.kind is .BuiltIn) && !resolved.info.overridden {
+        return builtin_contributions(resolved.info.id)
+    }
+    let out: Vec<ExtensionContribution> = []
+    if (resolved.info.kind is .LuauNote) || resolved.info.overridden {
+        let parsed_cmds = extract_luau_registrations(resolved.source, resolved.info.id, "command")
+        for c in parsed_cmds {
+            out.push(c.clone())
+        }
+        let parsed_views = extract_luau_registrations(resolved.source, resolved.info.id, "view")
+        for v in parsed_views {
+            out.push(v.clone())
+        }
+    } else if resolved.info.kind is .WasmPlugin {
+        out.push(ExtensionContribution {
+            ext_id: resolved.info.id.clone()
+            kind: "command"
+            id: "run"
+            label: "${resolved.info.name}: Run plugin"
+        })
+    }
+    out
+}
+
+/// Scans Luau source lines for `brulion.command("id", ...)` or `brulion.view("id", ...)`.
+priv fn extract_luau_registrations(
+    source: str,
+    ext_id: str,
+    kind: str,
+) -> Vec<ExtensionContribution> {
+    let needle = if kind == "command" { "brulion.command(" } else { "brulion.view(" }
+    let out: Vec<ExtensionContribution> = []
+    let seen = Set.new<str>()
+    for line in source.lines() {
+        let trimmed = line.trim()
+        if trimmed.starts_with("--") {
+            continue
+        }
+        let idx = match (try trimmed.find(needle)) {
+            .Ok(pos) => pos
+            .Err(_) => continue
+        }
+        let after = slice_bytes_str(trimmed, idx + needle.len(), trimmed.len()).trim()
+        let maybe_name = extract_leading_quoted_string(after)
+        if maybe_name is .Some(cid) && !cid.is_empty() && seen.insert(cid.clone()) {
+            let label = extract_label_field(trimmed) ?? cid.clone()
+            out.push(ExtensionContribution {
+                ext_id: ext_id.clone()
+                kind: kind.clone()
+                id: cid
+                label
+            })
+        }
+    }
+    out
+}
+
+priv fn extract_leading_quoted_string(s: str) -> Option<str> {
+    let b: [u8] = s
+    if b.len() < 2u64 {
+        return .None
+    }
+    let quote = b[0u64]
+    if quote != 34u8 && quote != 39u8 {
+        return .None
+    }
+    for i in 1..b.len() {
+        if b[i] == quote {
+            return .Some(slice_bytes_str(s, 1u64, i))
+        }
+    }
+    .None
+}
+
+priv fn extract_label_field(line: str) -> Option<str> {
+    let idx = match (try line.find("label")) {
+        .Ok(pos) => pos
+        .Err(_) => return .None
+    }
+    let rest = slice_bytes_str(line, idx + 5u64, line.len()).trim()
+    if !rest.starts_with("=") {
+        return .None
+    }
+    let after_eq = slice_bytes_str(rest, 1u64, rest.len()).trim()
+    extract_leading_quoted_string(after_eq)
+}
+
+priv fn parse_notebook_ext_id(ext_id: str) -> (str, str) fails { CodeError } {
+    if ext_id.starts_with("page:") {
+        let rel = slice_bytes_str(ext_id, 5u64, ext_id.len())
+        if rel.is_empty() {
+            fail .InvalidPath
+        }
+        ("page", rel)
+    } else if ext_id.starts_with("wasm:") {
+        let rel = slice_bytes_str(ext_id, 5u64, ext_id.len())
+        if rel.is_empty() {
+            fail .InvalidPath
+        }
+        ("wasm", rel)
+    } else {
+        fail .NotFound
+    }
+}
+
+priv fn is_in_wasm_plugin_folder(rel_path: str) -> bool {
+    let parts = rel_path.split("/")
+    if parts.len() < 2u64 {
+        return false
+    }
+    let top = brulion_vault.fold_case(parts[0u64])
+    top == "plugins" || top == "wtyczki" || top == "erweiterungen"
+}
+
+priv fn read_companion_wasm(
+    clean_root: str,
+    note_rel: str,
+    raw_companion: str,
+) -> Option<Vec<u8>>
+    needs { std.sys.Fs }
+    fails { CodeError }
+{
+    let cname = raw_companion.trim()
+    let b: [u8] = cname
+    if b.len() == 0u64 || b[0u64] == 46u8 {
+        fail .InvalidPath
+    }
+    for i in 0..b.len() {
+        let ch = b[i]
+        if ch == 0u8 || ch == 47u8 || ch == 92u8 {
+            fail .InvalidPath
+        }
+    }
+    if !brulion_vault.fold_case(cname).ends_with(".wasm") {
+        fail .InvalidPath
+    }
+    let folder = brulion_vault.parent_folder(note_rel)
+    if folder.is_empty() {
+        fail .InvalidPath
+    }
+    let companion_rel = "${folder}/${cname}"
+    let full = join_confined(clean_root, companion_rel)?
+    let ex = std.sys.Fs.exists(full) catch {
+        _ => fail .IoError
+    }
+    if !ex {
+        return .None
+    }
+    let bytes = std.sys.Fs.read(full) catch {
+        _ => fail .IoError
+    }
+    .Some(bytes)
+}
+
+priv fn note_has_extension_tag(parsed: brulion_markdown.ParsedNote) -> bool {
+    for tg in parsed.tags {
+        let lo = strip_leading_hash(brulion_vault.fold_case(tg.trim()))
+        if lo == "extension" || lo == "rozszerzenie" {
+            return true
+        }
+    }
+    for prop in parsed.frontmatter {
+        let k = brulion_vault.fold_case(prop.key.trim())
+        if k == "tags" || k == "tag" {
+            for item in split_yaml_list(prop.value) {
+                let lo = strip_leading_hash(brulion_vault.fold_case(item))
+                if lo == "extension" || lo == "rozszerzenie" {
+                    return true
+                }
+            }
+        }
+    }
+    for prop in parsed.properties {
+        let k = brulion_vault.fold_case(prop.key.trim())
+        if k == "tags" || k == "tag" {
+            for item in split_yaml_list(prop.value) {
+                let lo = strip_leading_hash(brulion_vault.fold_case(item))
+                if lo == "extension" || lo == "rozszerzenie" {
+                    return true
+                }
+            }
+        }
+    }
+    false
+}
+
+priv fn has_code_fence_lang(parsed: brulion_markdown.ParsedNote, langs: Vec<str>) -> bool {
+    for fence in parsed.code_fences {
+        let fl = brulion_vault.fold_case(fence.language.trim())
+        for want in langs {
+            if fl == want {
+                return true
+            }
+        }
+    }
+    false
+}
+
+priv fn extract_property_value(
+    parsed: brulion_markdown.ParsedNote,
+    keys: Vec<str>,
+) -> Option<str> {
+    for prop in parsed.frontmatter {
+        let pk = brulion_vault.fold_case(prop.key.trim())
+        for k in keys {
+            if pk == k {
+                let v = prop.value.trim()
+                if !v.is_empty() {
+                    return .Some(v)
+                }
+            }
+        }
+    }
+    for prop in parsed.properties {
+        let pk = brulion_vault.fold_case(prop.key.trim())
+        for k in keys {
+            if pk == k {
+                let v = prop.value.trim()
+                if !v.is_empty() {
+                    return .Some(v)
+                }
+            }
+        }
+    }
+    .None
+}
+
+priv fn parse_declared_permissions(source: str) -> Vec<str> {
+    let parsed = brulion_markdown.parse_note(source)
+    parse_declared_permissions_from_note(parsed, source)
+}
+
+priv fn parse_declared_permissions_from_note(
+    parsed: brulion_markdown.ParsedNote,
+    _source: str,
+) -> Vec<str> {
+    let seen = Set.new<str>()
+    let out: Vec<str> = []
+    let raw_vals: Vec<str> = []
+    for prop in parsed.frontmatter {
+        let k = brulion_vault.fold_case(prop.key.trim())
+        if k == "permissions" || k == "uprawnienia" {
+            raw_vals.push(prop.value.clone())
+        }
+    }
+    for prop in parsed.properties {
+        let k = brulion_vault.fold_case(prop.key.trim())
+        if k == "permissions" || k == "uprawnienia" {
+            raw_vals.push(prop.value.clone())
+        }
+    }
+    for rv in raw_vals {
+        for token in split_yaml_list(rv) {
+            let lo = brulion_vault.fold_case(token)
+            if (lo == "write" || lo == "ai" || lo == "app") && seen.insert(lo.clone()) {
+                out.push(lo)
+            }
+        }
+    }
+    out.sort()
+    out
+}
+
+priv fn split_yaml_list(raw: str) -> Vec<str> {
+    let trimmed = raw.trim()
+    let inner = if trimmed.starts_with("[") && trimmed.ends_with("]") && trimmed.len() >= 2u64 {
+        slice_bytes_str(trimmed, 1u64, trimmed.len() - 1u64)
+    } else {
+        trimmed
+    }
+    let out: Vec<str> = []
+    for part in inner.split(",") {
+        let cleaned = strip_quotes(part.trim())
+        if !cleaned.is_empty() {
+            out.push(cleaned)
+        }
+    }
+    out
+}
+
+priv fn strip_quotes(s: str) -> str {
+    let b: [u8] = s
+    if b.len() >= 2u64 && ((b[0u64] == 34u8 && b[b.len() - 1u64] == 34u8)
+        || (b[0u64] == 39u8 && b[b.len() - 1u64] == 39u8))
+    {
+        slice_bytes_str(s, 1u64, b.len() - 1u64).trim()
+    } else {
+        s.clone()
+    }
+}
+
+priv fn strip_leading_hash(s: str) -> str {
+    if s.starts_with("#") && s.len() > 1u64 {
+        slice_bytes_str(s, 1u64, s.len())
+    } else {
+        s.clone()
+    }
+}
+
+priv fn parse_single_quoted_arg(raw: str) -> str fails { CodeError } {
+    let b: [u8] = raw
+    if b.len() < 2u64 {
+        fail .HostSandboxVmRequired
+    }
+    let quote = b[0u64]
+    if (quote != 34u8 && quote != 39u8) || b[b.len() - 1u64] != quote {
+        fail .HostSandboxVmRequired
+    }
+    // Disallow unescaped inner quotes so compound expressions fall back cleanly to HostSandboxVmRequired.
+    for i in 1..(b.len() - 1u64) {
+        if b[i] == quote {
+            fail .HostSandboxVmRequired
+        }
+    }
+    slice_bytes_str(raw, 1u64, b.len() - 1u64)
+}
+
+priv fn join_with_comma(items: Vec<str>) -> str {
+    let out = std.text.Builder.with_capacity(128u64)
+    for i in 0..items.len() {
+        if i > 0u64 {
+            out.push_str(", ")
+        }
+        out.push_str(items[i])
+    }
+    out.finish()
+}
+
+priv fn validate_setting_key(raw: str) -> str fails { CodeError } {
+    let trimmed = raw.trim()
+    let b: [u8] = trimmed
+    if b.len() == 0u64 || b.len() > 64u64 {
+        fail .InvalidName
+    }
+    for i in 0..b.len() {
+        let ch = b[i]
+        let ok = (ch >= 48u8 && ch <= 57u8)
+            || (ch >= 65u8 && ch <= 90u8)
+            || (ch >= 97u8 && ch <= 122u8)
+            || ch == 95u8
+            || ch == 45u8
+            || ch == 46u8
+        if !ok {
+            fail .InvalidName
+        }
+    }
+    trimmed
+}
+
+priv fn clone_str_map(m: Map<str, str>) -> Map<str, str> {
+    let out = Map.new<str, str>()
+    for k in m.keys_view() {
+        if m.get_view(k) is .Some(v) {
+            out.insert(k.clone(), v.to_owned())
+        }
+    }
+    out
+}
+
+priv fn build_extension_settings(ext_id: str, store: ExtensionSettingsFile) -> ExtensionSettings {
+    let defaults = builtin_default_settings(ext_id)
+    let saved_map = match store.settings.get_view(ext_id) {
+        .Some(m) => clone_str_map(m)
+        .None => Map.new<str, str>()
+    }
+    let values = Map.new<str, str>()
+    let entries: Vec<ExtensionSettingEntry> = []
+    let seen = Set.new<str>()
+
+    for pair in defaults {
+        let k = pair.0.clone()
+        let def_v = pair.1.clone()
+        let cur_v = match saved_map.get_view(k) {
+            .Some(v) => v.to_owned()
+            .None => def_v.clone()
+        }
+        values.insert(k.clone(), cur_v.clone())
+        let _ = seen.insert(k.clone())
+        entries.push(ExtensionSettingEntry {
+            key: k
+            value: cur_v
+            default_value: def_v
+        })
+    }
+
+    let extra_keys: Vec<str> = []
+    for k in saved_map.keys_view() {
+        if !seen.contains(k) {
+            extra_keys.push(k.clone())
+        }
+    }
+    extra_keys.sort()
+    for k in extra_keys {
+        if saved_map.get_view(k) is .Some(v) {
+            let owned_v = v.to_owned()
+            values.insert(k.clone(), owned_v.clone())
+            entries.push(ExtensionSettingEntry {
+                key: k.clone()
+                value: owned_v
+                default_value: ""
+            })
+        }
+    }
+
+    ExtensionSettings {
+        ext_id: ext_id.clone()
+        values
+        entries
+    }
+}
+
+priv fn load_approvals_store(clean_root: str) -> ApprovalsStoreFile
+    needs { std.sys.Fs }
+    fails { CodeError }
+{
+    let maybe = read_optional_confined_text(clean_root, ".brulion/extensions-approvals.json")?
+    match maybe {
+        .None => ApprovalsStoreFile { approvals: Map.new<str, ApprovalRecord>() }
+        .Some(raw) => std.json.decode<ApprovalsStoreFile>(raw) catch {
+            _ => fail .MalformedData
+        }
+    }
+}
+
+priv fn save_approvals_store(clean_root: str, store: ApprovalsStoreFile) -> ()
+    needs { std.sys.Fs }
+    fails { CodeError }
+{
+    let payload = std.json.encode(store)
+    write_confined_text(clean_root, ".brulion/extensions-approvals.json", "${payload}\n")?
+}
+
+priv fn load_state_store(clean_root: str) -> ExtensionStateFile
+    needs { std.sys.Fs }
+    fails { CodeError }
+{
+    let maybe = read_optional_confined_text(clean_root, ".brulion/extensions-state.json")?
+    match maybe {
+        .None => ExtensionStateFile { enabled: Map.new<str, bool>() }
+        .Some(raw) => std.json.decode<ExtensionStateFile>(raw) catch {
+            _ => fail .MalformedData
+        }
+    }
+}
+
+priv fn save_state_store(clean_root: str, store: ExtensionStateFile) -> ()
+    needs { std.sys.Fs }
+    fails { CodeError }
+{
+    let payload = std.json.encode(store)
+    write_confined_text(clean_root, ".brulion/extensions-state.json", "${payload}\n")?
+}
+
+priv fn load_settings_store(clean_root: str) -> ExtensionSettingsFile
+    needs { std.sys.Fs }
+    fails { CodeError }
+{
+    let maybe = read_optional_confined_text(clean_root, ".brulion/extensions-settings.json")?
+    match maybe {
+        .None => ExtensionSettingsFile { settings: Map.new<str, Map<str, str>>() }
+        .Some(raw) => std.json.decode<ExtensionSettingsFile>(raw) catch {
+            _ => fail .MalformedData
+        }
+    }
+}
+
+priv fn save_settings_store(clean_root: str, store: ExtensionSettingsFile) -> ()
+    needs { std.sys.Fs }
+    fails { CodeError }
+{
+    let payload = std.json.encode(store)
+    write_confined_text(clean_root, ".brulion/extensions-settings.json", "${payload}\n")?
+}
+
+priv fn load_questions_store(clean_root: str) -> ExtensionQuestionsFile
+    needs { std.sys.Fs }
+    fails { CodeError }
+{
+    let maybe = read_optional_confined_text(clean_root, ".brulion/extensions-questions.json")?
+    match maybe {
+        .None => ExtensionQuestionsFile { questions: [] }
+        .Some(raw) => std.json.decode<ExtensionQuestionsFile>(raw) catch {
+            _ => fail .MalformedData
+        }
+    }
+}
+
+priv fn save_questions_store(clean_root: str, store: ExtensionQuestionsFile) -> ()
+    needs { std.sys.Fs }
+    fails { CodeError }
+{
+    let payload = std.json.encode(store)
+    write_confined_text(clean_root, ".brulion/extensions-questions.json", "${payload}\n")?
+}

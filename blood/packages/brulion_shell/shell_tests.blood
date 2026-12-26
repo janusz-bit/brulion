@@ -18,6 +18,9 @@ priv fn call_tracked(
     params_json: str
 ) -> ShellReply needs { std.sys.Fs } {
     let reply = shell.call(method, params_json)
+    if !reply.ok {
+        let _ = dbg("FAIL ${method}: ${reply.error_code} ${reply.error_message}")
+    }
     assert reply.ok
     assert reply.route == .NativeBlood
     assert reply.method == method
@@ -62,9 +65,9 @@ test "canonical 229-method contract registry has exact count, zero duplicates, a
     assert native_count == count_methods_by_route(.NativeBlood)
     assert crypto_count == count_methods_by_route(.RustCryptoFfi)
     assert deferred_count == count_methods_by_route(.Wave4Deferred)
-    assert native_count == 139u64
+    assert native_count == 217u64
     assert crypto_count == 12u64
-    assert deferred_count == 78u64
+    assert deferred_count == 0u64
     assert native_count + crypto_count + deferred_count == 229u64
     assert classify_rpc_method("unknown.method").is_none()
 
@@ -85,7 +88,7 @@ test "canonical 229-method contract registry has exact count, zero duplicates, a
                     let rep = shell.call(item.name, "{}")
                     assert !rep.ok
                     assert rep.route == .Wave4Deferred
-                    assert rep.error_code == "unsupported_in_wave3"
+                    assert rep.error_code == "unsupported_in_wave4"
                 }
                 .NativeBlood => {}
             }
@@ -139,10 +142,10 @@ test "EventQueue enforces strict monotonic seq starting at 1 across multiple FIF
 }
 
 // =============================================================================
-// 3. Complete 120/120 NativeBlood Genuine Execution Coverage over MemFs
+// 3. Complete 217/217 NativeBlood Genuine Execution Coverage over MemFs
 // =============================================================================
 
-test "every single one of the 139 NativeBlood methods executes genuinely over MemFs" {
+test "every single one of the 217 NativeBlood methods executes genuinely over MemFs" {
     provide { std.sys.MemFs } {
         let shell = AppShell.new(fixed_now())
         let exercised = Set.new<str>()
@@ -600,7 +603,210 @@ test "every single one of the 139 NativeBlood methods executes genuinely over Me
         let cdel = call_tracked(mut shell, mut exercised, "comments.delete", "{\"threadId\":\"${cthread.id}\"}")
         assert (std.json.decode<CommentDeleteDto>(cdel.result_json)?).thread_id == cthread.id
 
-        // Mathematical guarantee: EVERY single NativeBlood method in canonical_rpc_methods() was genuinely tested!
+        // =========================================================================
+        // Wave 4 Genuine Execution Coverage (all 78 promoted NativeBlood methods)
+        // =========================================================================
+
+        // --- Editor Outliner (7), Vim (2), Writing (4) ---
+        let _ = brulion_vault.write_note(w3_root, "Outliner.md", "# Tytuł\n- [ ] Punkt 1 ^blk1\n- Punkt 2 ((^blk1))\n")?
+        let _ = call_tracked(mut shell, mut exercised, "editor.open", "{\"path\":\"Outliner.md\"}")
+        let eblks = call_tracked(mut shell, mut exercised, "editor.blocks", "{}")
+        assert eblks.result_json.contains("Punkt 1")
+        let _ = call_tracked(mut shell, mut exercised, "editor.command", "{\"command\":\"toggleTask\",\"index\":1}")
+        let erefs = call_tracked(mut shell, mut exercised, "editor.blockRefs", "{\"path\":\"Outliner.md\"}")
+        assert erefs.result_json.contains("blk1")
+        let eheads = call_tracked(mut shell, mut exercised, "editor.headings", "{\"path\":\"Outliner.md\"}")
+        assert eheads.result_json.contains("Tytuł")
+        let eir = call_tracked(mut shell, mut exercised, "editor.inputRule", "{\"line\":\"a ->\",\"cursorCol\":4}")
+        assert eir.result_json.contains("→")
+        let epaste = call_tracked(mut shell, mut exercised, "editor.pasteHtml", "{\"html\":\"<h1>Hi</h1><script>alert(1)</script><p>Ok</p>\"}")
+        assert epaste.result_json.contains("# Hi") && !epaste.result_json.contains("alert(1)")
+
+        let vfeed = call_tracked(mut shell, mut exercised, "vim.feed", "{\"text\":\"Linia 1\\nLinia 2\",\"keys\":\"jdd\"}")
+        assert vfeed.result_json.contains("Linia 1")
+        let vres = call_tracked(mut shell, mut exercised, "vim.reset", "{}")
+        assert vres.result_json.contains("Normal")
+
+        let wpre = call_tracked(mut shell, mut exercised, "writing.presets", "{\"lang\":\"pl\"}")
+        assert wpre.result_json.contains("polish_typography")
+        let wdif = call_tracked(mut shell, mut exercised, "writing.diff", "{\"original\":\"Ala ma kota\",\"revised\":\"Ala ma psa\"}")
+        assert wdif.result_json.contains("changed")
+        let wreq = call_tracked(mut shell, mut exercised, "writing.request", "{\"presetId\":\"polish_typography\",\"original\":\"A -- B\"}")
+        assert wreq.result_json.contains("completed")
+        let wfin = call_tracked(mut shell, mut exercised, "writing.finish", "{\"original\":\"old\",\"revised\":\"new\",\"accept\":true}")
+        assert wfin.result_json.contains("new")
+
+        // --- Canvas (3), Drawing (4), FSRS Fit & Occlusion (2) ---
+        let csav = call_tracked(mut shell, mut exercised, "canvas.save", "{\"path\":\"Board.canvas\",\"json\":\"{\\\"nodes\\\":[{\\\"id\\\":\\\"n1\\\",\\\"type\\\":\\\"text\\\",\\\"x\\\":0,\\\"y\\\":0,\\\"width\\\":200,\\\"height\\\":100,\\\"text\\\":\\\"Hello\\\"}],\\\"edges\\\":[]}\"}")
+        assert csav.result_json.contains("Board.canvas")
+        let clst = call_tracked(mut shell, mut exercised, "canvas.list", "{}")
+        assert clst.result_json.contains("Board.canvas")
+        let crd = call_tracked(mut shell, mut exercised, "canvas.read", "{\"path\":\"Board.canvas\"}")
+        assert crd.result_json.contains("Hello")
+
+        let dsav = call_tracked(mut shell, mut exercised, "drawing.save", "{\"path\":\"Sketch.drawing.json\",\"json\":\"{\\\"version\\\":1,\\\"background\\\":\\\"#ffffff\\\",\\\"elements\\\":[{\\\"id\\\":\\\"e1\\\",\\\"type\\\":\\\"rectangle\\\",\\\"x\\\":10,\\\"y\\\":20,\\\"width\\\":80,\\\"height\\\":40}]}\"}")
+        assert dsav.result_json.contains("Sketch.drawing.json")
+        let dlst = call_tracked(mut shell, mut exercised, "drawing.list", "{}")
+        assert dlst.result_json.contains("Sketch.drawing.json")
+        let drd = call_tracked(mut shell, mut exercised, "drawing.read", "{\"path\":\"Sketch.drawing.json\"}")
+        assert drd.result_json.contains("Rectangle")
+        let dimp = call_tracked(mut shell, mut exercised, "drawing.importExcalidraw", "{\"json\":\"{\\\"type\\\":\\\"excalidraw\\\",\\\"version\\\":2,\\\"elements\\\":[{\\\"id\\\":\\\"r1\\\",\\\"type\\\":\\\"rectangle\\\",\\\"x\\\":0,\\\"y\\\":0,\\\"width\\\":50,\\\"height\\\":30,\\\"isDeleted\\\":false},{\\\"id\\\":\\\"del1\\\",\\\"type\\\":\\\"ellipse\\\",\\\"x\\\":0,\\\"y\\\":0,\\\"width\\\":10,\\\"height\\\":10,\\\"isDeleted\\\":true}]}\"}")
+        assert dimp.result_json.contains("r1") && !dimp.result_json.contains("del1")
+
+        let fit_traces: Vec<brulion_canvas.CardReviewTrace> = [
+            brulion_canvas.CardReviewTrace {
+                reviews: [
+                    brulion_canvas.ReviewObs { elapsed_days: 0.0, grade: .Good }
+                    brulion_canvas.ReviewObs { elapsed_days: 3.0, grade: .Good }
+                    brulion_canvas.ReviewObs { elapsed_days: 10.0, grade: .Hard }
+                ]
+            }
+        ]
+        let ffit = call_tracked(mut shell, mut exercised, "flashcards.fitFsrs", "{\"traces\":${std.json.encode(fit_traces)},\"maxIters\":3}")
+        assert ffit.result_json.contains("final_loss")
+        let occ_spec = brulion_canvas.OcclusionCardSpec {
+            page_path: "Fiszki/Anatomia.md"
+            image_path: "attachments/serce.png"
+            title: "Serce"
+            masks: [brulion_canvas.OcclusionMask { id: "m1", x: 0.1, y: 0.2, width: 0.3, height: 0.2, label: "Aorta" }]
+        }
+        let focc = call_tracked(mut shell, mut exercised, "flashcards.saveOcclusion", std.json.encode(occ_spec))
+        assert focc.result_json.contains("Anatomia.md")
+
+        // --- Backups (7), IO (5), Attachments (2) ---
+        let _ = call_tracked(mut shell, mut exercised, "backups.saveConfig", "{\"enabled\":true,\"intervalHours\":12,\"keepLast\":5}")
+        let bcr = call_tracked(mut shell, mut exercised, "backups.create", "{}")
+        let bman = std.json.decode<brulion_io.BackupManifest>(bcr.result_json)?
+        let blst = call_tracked(mut shell, mut exercised, "backups.list", "{}")
+        assert blst.result_json.contains(bman.id)
+        let brun = call_tracked(mut shell, mut exercised, "backups.runScheduled", "{\"nowEpochSecs\":1800000000}")
+        assert brun.result_json.contains("total_backups")
+        let brest = call_tracked(mut shell, mut exercised, "backups.restore", "{\"backupId\":\"${bman.id}\"}")
+        assert brest.result_json.contains(bman.id)
+        let brestf = call_tracked(mut shell, mut exercised, "backups.restoreFromFile", "{\"manifestJson\":${std.json.encode(bcr.result_json)}}")
+        assert brestf.result_json.contains(bman.id)
+        let bdel = call_tracked(mut shell, mut exercised, "backups.delete", "{\"backupId\":\"${bman.id}\"}")
+        assert bdel.result_json.contains("\"deleted\":true")
+
+        let iof = call_tracked(mut shell, mut exercised, "io.formats", "{}")
+        assert iof.result_json.contains("markdown")
+        let iocsv = call_tracked(mut shell, mut exercised, "io.analyzeCsv", "{\"csv\":\"name,score\\nJan,95\\nAnna,88\\n\"}")
+        assert iocsv.result_json.contains("score")
+        let ioimp = call_tracked(mut shell, mut exercised, "io.importFiles", "{\"format\":\"markdown\",\"items\":[{\"file_name\":\"Imported.md\",\"content\":\"# Imported\\nHello\\n\",\"target_folder\":\"Import\"}]}")
+        assert ioimp.result_json.contains("Imported")
+        let ioplan = call_tracked(mut shell, mut exercised, "io.exportPlan", "{\"format\":\"html\",\"pages\":[\"Outliner.md\"]}")
+        assert ioplan.result_json.contains("Outliner")
+        let ioexp = call_tracked(mut shell, mut exercised, "io.exportPage", "{\"path\":\"Outliner.md\",\"format\":\"html\"}")
+        assert ioexp.result_json.contains("<html")
+        let satt = call_tracked(mut shell, mut exercised, "page.saveAttachment", "{\"fileName\":\"diagram.svg\",\"content\":\"<svg></svg>\"}")
+        assert satt.result_json.contains("attachments/diagram.svg")
+        let alst = call_tracked(mut shell, mut exercised, "attachments.list", "{}")
+        assert alst.result_json.contains("diagram.svg")
+
+        // --- QR (3), Spell (6), Widgets (2), Media (2) ---
+        let qre = call_tracked(mut shell, mut exercised, "qr.encode", "{\"data\":\"Brulion Wave 4\"}")
+        assert qre.result_json.contains("<svg")
+        let pqr = call_tracked(mut shell, mut exercised, "page.qr", "{\"path\":\"Outliner.md\"}")
+        assert pqr.result_json.contains("<svg")
+        let qrr = call_tracked(mut shell, mut exercised, "qr.receive", "{\"payload\":\"brulion://open?page=Outliner.md\"}")
+        assert qrr.result_json.contains("Outliner.md")
+
+        let _ = call_tracked(mut shell, mut exercised, "spell.setConfig", "{\"enabled\":true,\"languages\":[\"pl\",\"en\"]}")
+        let scfg = call_tracked(mut shell, mut exercised, "spell.getConfig", "{}")
+        assert scfg.result_json.contains("pl")
+        let _ = call_tracked(mut shell, mut exercised, "spell.addWord", "{\"word\":\"Brulionek\"}")
+        let _ = call_tracked(mut shell, mut exercised, "spell.ignoreWord", "{\"word\":\"XyzTemp\"}")
+        let schk = call_tracked(mut shell, mut exercised, "spell.check", "{\"markdown\":\"Brulionek XyzTemp notatkaa\"}")
+        assert schk.result_json.contains("notatkaa") && !schk.result_json.contains("Brulionek")
+        let ssug = call_tracked(mut shell, mut exercised, "spell.suggest", "{\"word\":\"notatkaa\",\"maxResults\":3}")
+        assert ssug.result_json.contains("notatka")
+
+        let wsnap = call_tracked(mut shell, mut exercised, "widgets.snapshot", "{}")
+        assert wsnap.result_json.contains("today_date")
+        let winb = call_tracked(mut shell, mut exercised, "widgets.applyInbox", "{\"items\":[{\"id\":\"w-1\",\"text\":\"Kupić kawę\",\"created_at\":\"2026-12-26 10:30\"}]}")
+        assert winb.result_json.contains("\"applied_count\":1")
+
+        let mstat = call_tracked(mut shell, mut exercised, "media.modelsStatus", "{}")
+        assert mstat.result_json.contains("whisper")
+        std.sys.Fs.make_dir_all("${w3_root}/.brulion/models")?
+        std.sys.write_text("${w3_root}/.brulion/models/whisper-tiny.bin", "model-bytes")?
+        let mact = call_tracked(mut shell, mut exercised, "media.modelAction", "{\"modelId\":\"whisper-tiny.bin\",\"action\":\"verify\"}")
+        assert mact.result_json.contains("whisper-tiny.bin")
+        // Honest fail-closed TLS boundary for network download:
+        let mdown = shell.call("media.modelAction", "{\"modelId\":\"whisper-tiny.bin\",\"action\":\"download\"}")
+        assert !mdown.ok && mdown.error_code == "host_tls_required"
+
+        // --- Sync (2), Macros (4), Extensions (16), Projects (1), Agents (6) ---
+        let sync_st = call_tracked(mut shell, mut exercised, "sync.status", "{\"backend\":\"syncthing\"}")
+        assert sync_st.result_json.contains("Syncthing")
+        let sync_tr = call_tracked(mut shell, mut exercised, "sync.trigger", "{\"backend\":\"syncthing\"}")
+        assert sync_tr.result_json.contains("Syncthing")
+        // Honest fail-closed TLS boundary for remote WebDAV sync:
+        let sync_tls = shell.call("sync.trigger", "{\"backend\":\"webdav\",\"target\":\"https://cloud.example/dav\"}")
+        assert !sync_tls.ok && sync_tls.error_code == "host_tls_required"
+
+        let _ = call_tracked(mut shell, mut exercised, "macros.save", "{\"name\":\"hello\",\"body\":\"Cześć $$1!\"}")
+        let mlst = call_tracked(mut shell, mut exercised, "macros.list", "{}")
+        assert mlst.result_json.contains("hello")
+        let mexp = call_tracked(mut shell, mut exercised, "macros.expand", "{\"input\":\"{{hello Świecie}}\"}")
+        assert mexp.result_json.contains("Cześć Świecie!")
+        let mdel = call_tracked(mut shell, mut exercised, "macros.delete", "{\"name\":\"hello\"}")
+        assert mdel.result_json.contains("\"deleted\":true")
+
+        let exlst = call_tracked(mut shell, mut exercised, "extensions.list", "{}")
+        assert exlst.result_json.contains("nawyki")
+        let exsrc = call_tracked(mut shell, mut exercised, "extensions.getSource", "{\"extId\":\"nawyki\"}")
+        assert exsrc.result_json.contains("nawyki")
+        let exrev = call_tracked(mut shell, mut exercised, "extensions.approvalReview", "{\"extId\":\"nawyki\"}")
+        let rev_dto = std.json.decode<brulion_code.ExtensionApprovalReview>(exrev.result_json)?
+        let _ = call_tracked(mut shell, mut exercised, "extensions.approveVersion", "{\"extId\":\"nawyki\",\"expectedFingerprint\":\"${rev_dto.source_fingerprint}\"}")
+        let _ = call_tracked(mut shell, mut exercised, "extensions.toggle", "{\"extId\":\"nawyki\",\"enabled\":true}")
+        let _ = call_tracked(mut shell, mut exercised, "extensions.setSetting", "{\"extId\":\"nawyki\",\"key\":\"goal\",\"value\":\"7\"}")
+        let exgst = call_tracked(mut shell, mut exercised, "extensions.getSettings", "{\"extId\":\"nawyki\"}")
+        assert exgst.result_json.contains("goal")
+        let _ = call_tracked(mut shell, mut exercised, "extensions.resetSettings", "{\"extId\":\"nawyki\"}")
+        let excon = call_tracked(mut shell, mut exercised, "extensions.contributions", "{}")
+        assert excon.result_json.contains("nawyki")
+        let exrun = call_tracked(mut shell, mut exercised, "extensions.runCommand", "{\"extId\":\"nawyki\",\"commandId\":\"nawyki.summary\"}")
+        assert exrun.result_json.contains("nawyki")
+        let exact = call_tracked(mut shell, mut exercised, "extensions.activateContribution", "{\"extId\":\"nawyki\",\"kind\":\"command\",\"contribId\":\"nawyki.summary\"}")
+        assert exact.result_json.contains("nawyki")
+        let exview = call_tracked(mut shell, mut exercised, "extensions.sandboxRenderView", "{\"extId\":\"nawyki\",\"viewId\":\"overview\"}")
+        assert exview.result_json.contains("nawyki")
+        let exev = call_tracked(mut shell, mut exercised, "extensions.sandboxEvalConsole", "{\"expr\":\"brulion.today()\"}")
+        assert exev.result_json.contains("2026-12-26")
+        // Honest fail-closed VM boundary for arbitrary Luau:
+        let exvm = shell.call("extensions.sandboxEvalConsole", "{\"expr\":\"return 1 + 1\"}")
+        assert !exvm.ok && exvm.error_code == "host_sandbox_vm_required"
+        let _ = brulion_code.extensions_ask_question(w3_root, brulion_code.ExtensionQuestionRequest {
+            ext_id: "nawyki"
+            question_id: "q1"
+            prompt: "Confirm?"
+            choices: ["yes", "no"]
+        })?
+        let exans = call_tracked(mut shell, mut exercised, "extensions.answerQuestion", "{\"questionId\":\"q1\",\"answer\":\"yes\"}")
+        assert exans.result_json.contains("\"answered\":true")
+        let _ = call_tracked(mut shell, mut exercised, "extensions.saveSource", "{\"extId\":\"nawyki\",\"source\":\"---\\ntags: [extension]\\n---\\n```luau\\n-- edited\\n```\\n\"}")
+        let _ = call_tracked(mut shell, mut exercised, "extensions.restoreBuiltIn", "{\"extId\":\"nawyki\"}")
+
+        let _ = call_tracked(mut shell, mut exercised, "projects.list", "{}")
+        let aturn = call_tracked(mut shell, mut exercised, "agents.recordTurn", "{\"threadId\":\"thr1\",\"role\":\"user\",\"content\":\"Cześć\"}")
+        assert aturn.result_json.contains("thr1")
+        let asend = call_tracked(mut shell, mut exercised, "agents.send", "{\"threadId\":\"thr1\",\"prompt\":\"/info\",\"provider\":\"brulion-local\"}")
+        assert asend.result_json.contains("thr1")
+        // Honest fail-closed provider boundary for external LLM:
+        let aext = shell.call("agents.send", "{\"threadId\":\"thr1\",\"prompt\":\"Hello\",\"provider\":\"claude\"}")
+        assert !aext.ok && aext.error_code == "host_llm_provider_required"
+        let alst2 = call_tracked(mut shell, mut exercised, "agents.list", "{}")
+        assert alst2.result_json.contains("thr1")
+        let afork = call_tracked(mut shell, mut exercised, "agents.fork", "{\"threadId\":\"thr1\",\"upToTurnIdx\":0,\"newTitle\":\"Gałąź 1\"}")
+        let forked_thr = std.json.decode<brulion_code.AgentThread>(afork.result_json)?
+        let aren = call_tracked(mut shell, mut exercised, "agents.rename", "{\"threadId\":\"${forked_thr.id}\",\"newTitle\":\"Gałąź 2\"}")
+        assert aren.result_json.contains("Gałąź 2")
+        let adel = call_tracked(mut shell, mut exercised, "agents.delete", "{\"threadId\":\"${forked_thr.id}\"}")
+        assert adel.result_json.contains("\"deleted\":true")
+
+        // Mathematical guarantee: EVERY single NativeBlood method in canonical_rpc_methods() (217/217) was genuinely tested!
         let missing: Vec<str> = []
         for item in canonical_rpc_methods() {
             if item.route == .NativeBlood && !exercised.contains(item.name) {
@@ -608,11 +814,11 @@ test "every single one of the 139 NativeBlood methods executes genuinely over Me
             }
         }
         assert missing.is_empty()
-        assert exercised.len() == 139u64
+        assert exercised.len() == 217u64
 
-        // Verify all drained HostEvents across the entire 139-method run are strictly monotonic starting at 1!
+        // Verify all drained HostEvents across the entire 217-method run are strictly monotonic starting at 1!
         let all_events = shell.poll_events()
-        assert all_events.len() > 20u64
+        assert all_events.len() > 25u64
         for i in 0..all_events.len() {
             assert all_events[i].seq == i + 1u64
         }

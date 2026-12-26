@@ -1,0 +1,416 @@
+namespace brulion_io
+
+/// Parses and analyzes an RFC 4180 CSV/TSV string with auto-delimiter detection (`,`, `;`, `\t`),
+/// quoted fields with embedded commas/newlines and `""` escapes, header extraction,
+/// column type inference (`Number`/`Date`/`Bool`/`Text`), row count, and sample rows.
+pub fn analyze_csv(csv_src: str) -> CsvAnalysis {
+    let b: [u8] = csv_src
+    let start = skip_utf8_bom(b)
+    if start >= b.len() {
+        return CsvAnalysis {
+            delimiter: ","
+            headers: []
+            columns: []
+            row_count: 0u64
+            sample_rows: []
+            rows: []
+        }
+    }
+
+    let delim_byte = detect_csv_delimiter(b, start)
+    let delim_str = delimiter_byte_to_str(delim_byte)
+    let records = parse_csv_records(b, start, delim_byte)
+    if records.is_empty() {
+        return CsvAnalysis {
+            delimiter: delim_str
+            headers: []
+            columns: []
+            row_count: 0u64
+            sample_rows: []
+            rows: []
+        }
+    }
+
+    let headers = records[0u64].clone()
+    let data_rows: Vec<Vec<str>> = []
+    for i in 1..records.len() {
+        data_rows.push(records[i].clone())
+    }
+
+    let columns: Vec<CsvColumnInfo> = []
+    for col_idx in 0..headers.len() {
+        let stats = infer_column_stats(data_rows.view_of(), col_idx)
+        columns.push(CsvColumnInfo {
+            index: col_idx
+            name: headers[col_idx].clone()
+            inferred_type: stats.0
+            non_empty_count: stats.1
+        })
+    }
+
+    let sample_limit = if data_rows.len() < 5u64 { data_rows.len() } else { 5u64 }
+    let sample_rows: Vec<Vec<str>> = []
+    for i in 0..sample_limit {
+        sample_rows.push(data_rows[i].clone())
+    }
+
+    CsvAnalysis {
+        delimiter: delim_str
+        headers
+        columns
+        row_count: data_rows.len()
+        sample_rows
+        rows: data_rows
+    }
+}
+
+/// Renders `headers` and `rows` into canonical RFC 4180 comma-separated CSV text.
+/// Quotes any cell containing `,`, `;`, `\t`, `"`, `\n`, or `\r` (and single-column empty cells)
+/// so round-tripping through `analyze_csv(render_csv(headers, rows))` preserves every cell verbatim.
+pub fn render_csv(headers: Vec<str>, rows: Vec<Vec<str>>) -> str {
+    if headers.is_empty() && rows.is_empty() {
+        return ""
+    }
+    let out = std.bytes.Bytes.with_capacity(256u64)
+    if !headers.is_empty() {
+        write_csv_record(mut out, headers.view_of())
+        out.push_byte(10u8)
+    }
+    for row in rows {
+        write_csv_record(mut out, row.view_of())
+        out.push_byte(10u8)
+    }
+    out.to_str() ?? ""
+}
+
+priv fn write_csv_record(mut out: std.bytes.Bytes, cells: [str]) {
+    let single_col = cells.len() == 1u64
+    for i in 0..cells.len() {
+        if i > 0u64 {
+            out.push_byte(44u8)
+        }
+        write_csv_cell(mut out, cells[i], single_col)
+    }
+}
+
+priv fn write_csv_cell(mut out: std.bytes.Bytes, cell: str, single_col: bool) {
+    let b: [u8] = cell
+    let must_quote = single_col && b.len() == 0u64
+    if !must_quote {
+        for i in 0..b.len() {
+            let ch = b[i]
+            if ch == 44u8 || ch == 59u8 || ch == 9u8 || ch == 34u8 || ch == 10u8 || ch == 13u8 {
+                must_quote = true
+                break
+            }
+        }
+    }
+    if !must_quote {
+        out.push_str(cell)
+        return
+    }
+    out.push_byte(34u8)
+    for i in 0..b.len() {
+        let ch = b[i]
+        if ch == 34u8 {
+            out.push_byte(34u8)
+            out.push_byte(34u8)
+        } else {
+            out.push_byte(ch)
+        }
+    }
+    out.push_byte(34u8)
+}
+
+priv fn skip_utf8_bom(b: [u8]) -> u64 {
+    if b.len() >= 3u64 && b[0u64] == 0xEFu8 && b[1u64] == 0xBBu8 && b[2u64] == 0xBFu8 {
+        3u64
+    } else {
+        0u64
+    }
+}
+
+priv fn delimiter_byte_to_str(d: u8) -> str {
+    if d == 59u8 {
+        ";"
+    } else if d == 9u8 {
+        "\t"
+    } else {
+        ","
+    }
+}
+
+/// Auto-detects the delimiter among `,`, `;`, `\t` by sampling up to 10 logical RFC 4180 records
+/// while strictly ignoring delimiters and newlines inside double-quoted fields.
+priv fn detect_csv_delimiter(b: [u8], start: u64) -> u8 {
+    let comma_counts: Vec<u64> = []
+    let semi_counts: Vec<u64> = []
+    let tab_counts: Vec<u64> = []
+
+    let i = start
+    let in_quotes = false
+    let cur_comma = 0u64
+    let cur_semi = 0u64
+    let cur_tab = 0u64
+    let saw_any = false
+
+    while i < b.len() && comma_counts.len() < 10u64 {
+        let ch = b[i]
+        if in_quotes {
+            if ch == 34u8 {
+                if i + 1u64 < b.len() && b[i + 1u64] == 34u8 {
+                    i = i + 2u64
+                    continue
+                } else {
+                    in_quotes = false
+                }
+            }
+            i = i + 1u64
+        } else {
+            if ch == 34u8 {
+                in_quotes = true
+                saw_any = true
+                i = i + 1u64
+            } else if ch == 10u8 || ch == 13u8 {
+                if saw_any {
+                    comma_counts.push(cur_comma)
+                    semi_counts.push(cur_semi)
+                    tab_counts.push(cur_tab)
+                    cur_comma = 0u64
+                    cur_semi = 0u64
+                    cur_tab = 0u64
+                    saw_any = false
+                }
+                if ch == 13u8 && i + 1u64 < b.len() && b[i + 1u64] == 10u8 {
+                    i = i + 2u64
+                } else {
+                    i = i + 1u64
+                }
+            } else {
+                saw_any = true
+                if ch == 44u8 {
+                    cur_comma = cur_comma + 1u64
+                } else if ch == 59u8 {
+                    cur_semi = cur_semi + 1u64
+                } else if ch == 9u8 {
+                    cur_tab = cur_tab + 1u64
+                }
+                i = i + 1u64
+            }
+        }
+    }
+    if saw_any && comma_counts.len() < 10u64 {
+        comma_counts.push(cur_comma)
+        semi_counts.push(cur_semi)
+        tab_counts.push(cur_tab)
+    }
+
+    let s_comma = score_delimiter_counts(comma_counts.view_of())
+    let s_semi = score_delimiter_counts(semi_counts.view_of())
+    let s_tab = score_delimiter_counts(tab_counts.view_of())
+
+    let best_delim = 44u8
+    let best_score = s_comma
+    if s_semi > best_score {
+        best_delim = 59u8
+        best_score = s_semi
+    }
+    if s_tab > best_score {
+        best_delim = 9u8
+    }
+    best_delim
+}
+
+priv fn score_delimiter_counts(counts: [u64]) -> u64 {
+    if counts.is_empty() {
+        return 0u64
+    }
+    let first = counts[0u64]
+    if first == 0u64 {
+        return 0u64
+    }
+    if counts.len() == 1u64 {
+        return first * 100u64
+    }
+    let consistent = 0u64
+    let total = first
+    for i in 1..counts.len() {
+        let c = counts[i]
+        total = total + c
+        if c == first {
+            consistent = consistent + 1u64
+        }
+    }
+    if consistent == counts.len() - 1u64 {
+        100000u64 + consistent * 1000u64 + first * 10u64
+    } else {
+        consistent * 1000u64 + total
+    }
+}
+
+/// Parses all logical RFC 4180 records from `b[start..]` using `delim`.
+priv fn parse_csv_records(b: [u8], start: u64, delim: u8) -> Vec<Vec<str>> {
+    let records: Vec<Vec<str>> = []
+    let i = start
+    while i < b.len() {
+        // Skip empty unquoted blank lines (quoted single empty cell starts with `"`, not `\r`/`\n`).
+        if b[i] == 10u8 {
+            i = i + 1u64
+            continue
+        }
+        if b[i] == 13u8 {
+            if i + 1u64 < b.len() && b[i + 1u64] == 10u8 {
+                i = i + 2u64
+            } else {
+                i = i + 1u64
+            }
+            continue
+        }
+
+        let row: Vec<str> = []
+        loop {
+            if i < b.len() && b[i] == 34u8 {
+                // RFC 4180 quoted field
+                i = i + 1u64
+                let cell_buf = std.bytes.Bytes.with_capacity(32u64)
+                while i < b.len() {
+                    if b[i] == 34u8 {
+                        if i + 1u64 < b.len() && b[i + 1u64] == 34u8 {
+                            cell_buf.push_byte(34u8)
+                            i = i + 2u64
+                        } else {
+                            i = i + 1u64
+                            break
+                        }
+                    } else {
+                        cell_buf.push_byte(b[i])
+                        i = i + 1u64
+                    }
+                }
+                row.push(cell_buf.to_str() ?? "")
+                // Advance to delimiter or line break if trailing whitespace exists after closing quote.
+                while i < b.len() && b[i] != delim && b[i] != 10u8 && b[i] != 13u8 {
+                    i = i + 1u64
+                }
+            } else {
+                // Unquoted field
+                let f_start = i
+                while i < b.len() && b[i] != delim && b[i] != 10u8 && b[i] != 13u8 {
+                    i = i + 1u64
+                }
+                if i == f_start {
+                    row.push("")
+                } else {
+                    let cell_buf = std.bytes.Bytes.with_capacity(i - f_start)
+                    cell_buf.push_bytes(b[f_start..i])
+                    row.push(cell_buf.to_str() ?? "")
+                }
+            }
+
+            if i < b.len() && b[i] == delim {
+                i = i + 1u64
+                continue
+            }
+            if i < b.len() && b[i] == 13u8 {
+                i = i + 1u64
+                if i < b.len() && b[i] == 10u8 {
+                    i = i + 1u64
+                }
+            } else if i < b.len() && b[i] == 10u8 {
+                i = i + 1u64
+            }
+            break
+        }
+        records.push(move row)
+    }
+    records
+}
+
+priv fn infer_column_stats(rows: [Vec<str>], col_idx: u64) -> (CsvColumnType, u64) {
+    let non_empty = 0u64
+    let all_bool = true
+    let all_num = true
+    let all_date = true
+
+    for r in rows {
+        if col_idx >= r.len() {
+            continue
+        }
+        let val = r[col_idx].trim()
+        if val.is_empty() {
+            continue
+        }
+        non_empty = non_empty + 1u64
+        if all_bool && !is_csv_bool(val) {
+            all_bool = false
+        }
+        if all_num && !is_csv_number(val) {
+            all_num = false
+        }
+        if all_date && !is_csv_date(val) {
+            all_date = false
+        }
+    }
+
+    if non_empty == 0u64 {
+        (.Text, 0u64)
+    } else if all_bool {
+        (.Bool, non_empty)
+    } else if all_num {
+        (.Number, non_empty)
+    } else if all_date {
+        (.Date, non_empty)
+    } else {
+        (.Text, non_empty)
+    }
+}
+
+priv fn is_csv_bool(val: str) -> bool {
+    let lo = brulion_vault.fold_case(val)
+    lo == "true"
+        || lo == "false"
+        || lo == "yes"
+        || lo == "no"
+        || lo == "tak"
+        || lo == "nie"
+        || lo == "ja"
+        || lo == "nein"
+}
+
+priv fn is_csv_number(val: str) -> bool {
+    let b: [u8] = val
+    if b.len() == 0u64 {
+        return false
+    }
+    let idx = 0u64
+    if b[0u64] == 43u8 || b[0u64] == 45u8 {
+        idx = 1u64
+    }
+    if idx >= b.len() {
+        return false
+    }
+    let digits = 0u64
+    let dots = 0u64
+    while idx < b.len() {
+        let ch = b[idx]
+        if ch >= 48u8 && ch <= 57u8 {
+            digits = digits + 1u64
+        } else if ch == 46u8 {
+            dots = dots + 1u64
+            if dots > 1u64 {
+                return false
+            }
+        } else {
+            return false
+        }
+        idx = idx + 1u64
+    }
+    digits > 0u64
+}
+
+priv fn is_csv_date(val: str) -> bool {
+    if (try brulion_dates.parse_iso_date(val)) is .Ok(_) {
+        return true
+    }
+    (try brulion_dates.parse_iso_datetime(val)) is .Ok(_)
+}

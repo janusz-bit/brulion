@@ -1,0 +1,245 @@
+namespace brulion_tools
+
+/// Local on-disk media/speech/OCR/TTS model descriptor (`media.modelsStatus`).
+@derive(Eq, Show, std.Json)
+pub struct MediaModelInfo {
+    pub id: str
+    pub kind: str
+    pub installed: bool
+    pub size_bytes: u64
+    pub rel_path: str
+}
+
+/// Outcome of a local media model lifecycle action (`media.modelAction`).
+@derive(Eq, Show, std.Json)
+pub struct MediaActionResult {
+    pub model_id: str
+    pub action: str
+    pub ok: bool
+    pub size_bytes: u64
+    pub detail: str
+}
+
+/// Built-in known local model entry.
+priv struct KnownMediaModel {
+    id: str
+    kind: str
+}
+
+priv fn known_media_models() -> Vec<KnownMediaModel> {
+    [
+        KnownMediaModel { id: "whisper-tiny.bin", kind: "whisper" }
+        KnownMediaModel { id: "whisper-base.bin", kind: "whisper" }
+        KnownMediaModel { id: "whisper-small.bin", kind: "whisper" }
+        KnownMediaModel { id: "ocr-latin.traineddata", kind: "ocr" }
+        KnownMediaModel { id: "ocr-pol.traineddata", kind: "ocr" }
+        KnownMediaModel { id: "tts-pl-medium.onnx", kind: "tts" }
+        KnownMediaModel { id: "tts-en-medium.onnx", kind: "tts" }
+    ]
+}
+
+priv fn infer_model_kind(id: str) -> str {
+    let lo = brulion_vault.fold_case(id)
+    if lo.contains("whisper") || lo.contains("ggml") {
+        "whisper"
+    } else if lo.contains("ocr") || lo.ends_with(".traineddata") {
+        "ocr"
+    } else if lo.contains("tts") || lo.contains("piper") || lo.ends_with(".onnx") {
+        "tts"
+    } else {
+        "custom"
+    }
+}
+
+/// Strict single-segment model ID validation:
+/// non-empty, `<= 128` bytes, ASCII `[A-Za-z0-9._-]`, no leading/trailing `.`, no `..`,
+/// no path separators, no NUL, and no Windows reserved device stem.
+pub fn validate_model_id(raw: str) -> str fails { ToolsError } {
+    let b: [u8] = raw
+    if b.len() == 0u64 || b.len() > 128u64 {
+        fail .InvalidPath
+    }
+    if b[0u64] == 46u8 || b[b.len() - 1u64] == 46u8 {
+        fail .InvalidPath
+    }
+    let prev_dot = false
+    for i in 0..b.len() {
+        let ch = b[i]
+        let ok = (ch >= 48u8 && ch <= 57u8)
+            || (ch >= 65u8 && ch <= 90u8)
+            || (ch >= 97u8 && ch <= 122u8)
+            || ch == 45u8
+            || ch == 95u8
+            || ch == 46u8
+        if !ok {
+            fail .InvalidPath
+        }
+        if ch == 46u8 {
+            if prev_dot {
+                fail .InvalidPath
+            }
+            prev_dot = true
+        } else {
+            prev_dot = false
+        }
+    }
+    if brulion_vault.is_windows_reserved(raw) {
+        fail .InvalidPath
+    }
+    raw.clone()
+}
+
+/// Non-cryptographic FNV-1a 64-bit checksum for local file readability & sanity verification
+/// (pure arithmetic, zero cryptographic claims).
+priv fn fnv1a_64(bytes: [u8]) -> u64 {
+    let h = 14695981039346656037u64
+    let prime = 1099511628211u64
+    for i in 0..bytes.len() {
+        h = (h ^ bytes[i].to_u64()).wrapping_mul(prime)
+    }
+    h
+}
+
+/// Inspects `.brulion/models/` inside `root` for installed Whisper / OCR / TTS model files
+/// (`media.modelsStatus`). Returns known catalog models plus any additional valid model files
+/// discovered on disk, sorted deterministically by `id`.
+pub fn media_models_status(root: str) -> Vec<MediaModelInfo> needs { std.sys.Fs } fails { ToolsError } {
+    let clean_root = validate_vault_root(root)?
+    let models_dir = join_confined(clean_root, ".brulion/models")?
+
+    let installed_sizes = Map.new<str, u64>()
+    let extra_ids: Vec<str> = []
+    let dir_exists = std.sys.Fs.exists(models_dir) catch {
+        err => fail map_io_err(err)
+    }
+
+    if dir_exists {
+        let entries = std.sys.Fs.list(models_dir) catch {
+            err => fail map_io_err(err)
+        }
+        for entry in entries {
+            if entry.kind is .Dir {
+                continue
+            }
+            let safe = match (try validate_model_id(entry.name)) {
+                .Ok(id) => id
+                .Err(_) => continue
+            }
+            let full = join_confined(clean_root, ".brulion/models/${safe}")?
+            let data = std.sys.Fs.read(full) catch {
+                err => fail map_io_err(err)
+            }
+            installed_sizes.insert(safe.clone(), data.len())
+            extra_ids.push(move safe)
+        }
+    }
+
+    let seen = Set.new<str>()
+    let out: Vec<MediaModelInfo> = []
+    for k in known_media_models() {
+        let _ = seen.insert(k.id.clone())
+        let rel_path = ".brulion/models/${k.id}"
+        match (try installed_sizes.get(k.id)) {
+            .Ok(sz) => out.push(MediaModelInfo {
+                id: k.id.clone()
+                kind: k.kind.clone()
+                installed: true
+                size_bytes: sz
+                rel_path
+            })
+            .Err(_) => out.push(MediaModelInfo {
+                id: k.id.clone()
+                kind: k.kind.clone()
+                installed: false
+                size_bytes: 0u64
+                rel_path
+            })
+        }
+    }
+
+    for eid in extra_ids {
+        if seen.insert(eid.clone()) {
+            let sz = installed_sizes.get(eid) ?? 0u64
+            let kind = infer_model_kind(eid)
+            let rel_path = ".brulion/models/${eid}"
+            out.push(MediaModelInfo {
+                id: eid.clone()
+                kind
+                installed: true
+                size_bytes: sz
+                rel_path
+            })
+        }
+    }
+
+    out.sort_by { (a: MediaModelInfo, b: MediaModelInfo) -> Ordering =>
+        a.id.cmp(b.id)
+    }
+    out
+}
+
+/// Executes a local model lifecycle action on `.brulion/models/<safe-id>` (`media.modelAction`):
+/// - `"delete"`: genuinely removes the installed model file from `.brulion/models/<safe-id>`.
+/// - `"verify"`: genuinely reads the installed model file, rejects empty files, and reports size + FNV-1a checksum.
+/// - `"download"`: honestly fails closed with `.HostTlsRequired` (audited HTTPS/TLS download stays in Rust `rustls`).
+pub fn media_model_action(
+    root: str,
+    model_id: str,
+    action: str,
+) -> MediaActionResult needs { std.sys.Fs } fails { ToolsError } {
+    let clean_root = validate_vault_root(root)?
+    let safe_id = validate_model_id(model_id)?
+    let act = brulion_vault.fold_case(action.trim())
+
+    if act == "download" {
+        fail .HostTlsRequired
+    }
+
+    let rel = ".brulion/models/${safe_id}"
+    let full = join_confined(clean_root, rel)?
+
+    if act == "delete" {
+        let exists = std.sys.Fs.exists(full) catch {
+            err => fail map_io_err(err)
+        }
+        if !exists {
+            fail .NotFound
+        }
+        std.sys.Fs.remove(full) catch {
+            err => fail map_io_err(err)
+        }
+        return MediaActionResult {
+            model_id: safe_id
+            action: "delete"
+            ok: true
+            size_bytes: 0u64
+            detail: "deleted ${rel}"
+        }
+    }
+
+    if act == "verify" {
+        let exists = std.sys.Fs.exists(full) catch {
+            err => fail map_io_err(err)
+        }
+        if !exists {
+            fail .NotFound
+        }
+        let bytes = std.sys.Fs.read(full) catch {
+            err => fail map_io_err(err)
+        }
+        if bytes.is_empty() {
+            fail .MalformedData("Model file ${rel} is empty")
+        }
+        let checksum = hex_u64(fnv1a_64(bytes.view_of()))
+        let sz = bytes.len()
+        return MediaActionResult {
+            model_id: safe_id
+            action: "verify"
+            ok: true
+            size_bytes: sz
+            detail: "verified ${sz} bytes (fnv1a64=${checksum})"
+        }
+    }
+
+    fail .UnsupportedAction(action.clone())
+}

@@ -1,0 +1,424 @@
+namespace brulion_sync
+
+/// Error returned by Brulion sync policy, local-folder sync, status, and codec operations.
+@derive(Eq, Show, std.Json)
+pub enum SyncError {
+    InvalidPath
+    InvalidConfig(str)
+    NotFound
+    Disabled
+    SameVaultRoot
+    HostTlsRequired
+    IoError(str)
+    MalformedData(str)
+}
+
+/// Configured synchronization backend kind.
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum SyncBackendKind {
+    LocalFolder
+    Syncthing
+    WebDav
+    GitHub
+    CalDav
+}
+
+/// User/vault synchronization configuration passed to `sync_status` and `sync_trigger`.
+@derive(Eq, Show, std.Json)
+pub struct SyncConfig {
+    pub backend: SyncBackendKind
+    pub target_path_or_url: str
+    pub device_id: str
+    pub enabled: bool
+}
+
+/// Typed parameters for `sync_trigger_local_folder`, preventing parameter transposition.
+@derive(Eq, Show, std.Json)
+pub struct LocalFolderSyncRequest {
+    pub local_root: str
+    pub remote_root: str
+    pub device_id: str
+    pub now_iso: str
+}
+
+/// Deterministic content digest of one sync-eligible vault file.
+@derive(Eq, Show, std.Json)
+pub struct FileDigest {
+    pub rel_path: str
+    pub hash: str
+    pub size_bytes: u64 = 0u64
+}
+
+/// Deterministic 3-way sync action kind for a single vault-relative path.
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum SyncActionKind {
+    NoOp
+    UploadToRemote
+    DownloadToLocal
+    DeleteRemote
+    DeleteLocal
+    ConflictKeepBoth
+}
+
+/// Planned 3-way sync action for a single vault-relative path.
+@derive(Eq, Show, std.Json)
+pub struct SyncAction {
+    pub rel_path: str
+    pub kind: SyncActionKind
+    pub local_hash: str
+    pub remote_hash: str
+    pub base_hash: str
+}
+
+/// Output of `plan_three_way_sync`, sorted deterministically by `rel_path`.
+@derive(Eq, Show, std.Json)
+pub struct SyncPlan {
+    pub actions: Vec<SyncAction>
+    pub conflict_count: u64
+    pub excluded_count: u64
+}
+
+/// Device-local persisted sync state stored in `.brulion/sync-state.json` (never synced).
+@derive(Eq, Show, std.Json)
+pub struct SyncState {
+    pub version: u64 = 1u64
+    pub backend: SyncBackendKind = .LocalFolder
+    pub target: str = ""
+    pub device_id: str = ""
+    pub last_sync_at: str = ""
+    pub files: Vec<FileDigest> = []
+}
+
+/// Result of `sync_status` (`sync.status` RPC).
+@derive(Eq, Show, std.Json)
+pub struct SyncStatusReport {
+    pub backend: SyncBackendKind
+    pub enabled: bool
+    pub target_path_or_url: str
+    pub device_id: str
+    pub last_sync_at: str
+    pub tracked_files: u64
+    pub local_files: u64
+    pub pending_uploads: u64
+    pub pending_deletes: u64
+    pub excluded_files: u64
+    pub stignore_present: bool
+    pub stignore_excludes_chats: bool
+    pub conflicts: Vec<brulion_history.ConflictItem>
+    pub host_tls_required: bool
+}
+
+/// Result of `sync_trigger` / `sync_trigger_local_folder` (`sync.trigger` RPC).
+@derive(Eq, Show, std.Json)
+pub struct SyncRunReport {
+    pub backend: SyncBackendKind
+    pub synced_at: str
+    pub uploaded: u64
+    pub downloaded: u64
+    pub deleted_remote: u64
+    pub deleted_local: u64
+    pub noop: u64
+    pub conflict_count: u64
+    pub excluded_count: u64
+    pub stignore_updated: bool
+    pub conflict_copies: Vec<str>
+    pub actions: Vec<SyncAction>
+}
+
+/// RFC 5545 iCalendar component kind (`VEVENT` or `VTODO`).
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum IcalKind {
+    Event
+    Todo
+}
+
+/// One RFC 5545 `VEVENT` or `VTODO` item handled by the sans-I/O CalDAV codec.
+@derive(Eq, Show, std.Json)
+pub struct IcalItem {
+    pub kind: IcalKind
+    pub uid: str
+    pub summary: str
+    pub dtstart: str
+    pub dtend: str
+    pub completed: bool
+    pub description: str
+}
+
+/// One remote resource entry parsed from a WebDAV `207 Multi-Status` PROPFIND XML body.
+@derive(Eq, Show, std.Json)
+pub struct RemoteEntry {
+    pub rel_path: str
+    pub href: str
+    pub is_collection: bool
+    pub etag: str
+    pub content_length: u64
+    pub last_modified: str
+}
+
+/// Planned GitHub Git Data Trees API operation kind derived from a `SyncPlan`.
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum GitHubTreeOpKind {
+    UpsertBlob
+    DeletePath
+    SkipConflict
+}
+
+/// One GitHub Git-Tree operation produced by `plan_github_tree_ops`.
+@derive(Eq, Show, std.Json)
+pub struct GitHubTreeOp {
+    pub path: str
+    pub kind: GitHubTreeOpKind
+    pub mode: str
+    pub content_hash: str
+}
+
+/// Computes a deterministic 64-character lowercase hex 256-bit content fingerprint using
+/// 4 independent 64-bit FNV-1a lanes (zero dependency on unaudited `std.crypto`).
+pub fn content_fingerprint_bytes(data: [u8]) -> str
+    ensures { r => r.len() == 64u64 }
+{
+    let h0 = 0xcbf29ce484222325u64
+    let h1 = 0x84222325cbf29ce4u64
+    let h2 = 0x9e3779b97f4a7c15u64
+    let h3 = 0x517cc1b727220a95u64
+    let p0 = 0x100000001b3u64
+    let p1 = 0x100000001b5u64
+    for i in 0..data.len() {
+        let b = data[i].to_u64()
+        h0 = (h0 ^ b).wrapping_mul(p0)
+        h1 = (h1 ^ (b.wrapping_add(i))).wrapping_mul(p1)
+        h2 = (h2 ^ (b.wrapping_mul(31u64))).wrapping_mul(p0)
+        h3 = (h3 ^ (b ^ (i.wrapping_mul(17u64)))).wrapping_mul(p1)
+    }
+    let len_tag = data.len()
+    h0 = (h0 ^ len_tag).wrapping_mul(p0)
+    h1 = (h1 ^ len_tag.wrapping_mul(3u64)).wrapping_mul(p1)
+    h2 = (h2 ^ len_tag.wrapping_mul(7u64)).wrapping_mul(p0)
+    h3 = (h3 ^ len_tag.wrapping_mul(13u64)).wrapping_mul(p1)
+    let out = std.text.Builder.with_capacity(64u64)
+    out.push_hex(h0, 16u64, std.enc.Case.Lower)
+    out.push_hex(h1, 16u64, std.enc.Case.Lower)
+    out.push_hex(h2, 16u64, std.enc.Case.Lower)
+    out.push_hex(h3, 16u64, std.enc.Case.Lower)
+    out.finish()
+}
+
+/// Computes a deterministic 64-character lowercase hex 256-bit fingerprint of UTF-8 text.
+pub fn content_fingerprint(text: str) -> str
+    ensures { r => r.len() == 64u64 }
+{
+    let b: [u8] = text
+    content_fingerprint_bytes(b)
+}
+
+/// Builds a `FileDigest` for a vault-relative path and raw byte payload.
+pub fn digest_from_bytes(rel_path: str, data: [u8]) -> FileDigest {
+    FileDigest {
+        rel_path: rel_path.clone()
+        hash: content_fingerprint_bytes(data)
+        size_bytes: data.len()
+    }
+}
+
+/// Builds a `FileDigest` for a vault-relative path and UTF-8 text payload.
+pub fn digest_from_text(rel_path: str, text: str) -> FileDigest {
+    let b: [u8] = text
+    FileDigest {
+        rel_path: rel_path.clone()
+        hash: content_fingerprint_bytes(b)
+        size_bytes: b.len()
+    }
+}
+
+/// Validates and normalizes a vault root path (non-empty, no NUL bytes, trailing slashes stripped).
+priv fn validate_root(root: str) -> str fails { SyncError } {
+    let b: [u8] = root
+    if b.len() == 0u64 {
+        fail .InvalidPath
+    }
+    for i in 0..b.len() {
+        if b[i] == 0u8 {
+            fail .InvalidPath
+        }
+    }
+    let end = b.len()
+    while end > 1u64 && b[end - 1u64] == 47u8 {
+        end = end - 1u64
+    }
+    if end == b.len() {
+        root.clone()
+    } else {
+        let out = std.bytes.Bytes.with_capacity(end)
+        out.push_bytes(b[0..end])
+        out.to_str() catch {
+            _ => fail .InvalidPath
+        }
+    }
+}
+
+/// Joins a relative path inside `clean_root` and enforces strict vault-root confinement.
+priv fn join_confined(clean_root: str, rel: str) -> str fails { SyncError } {
+    if rel.is_empty() {
+        fail .InvalidPath
+    }
+    let full = if clean_root == "/" {
+        "/${rel}"
+    } else {
+        "${clean_root}/${rel}"
+    }
+    if !brulion_vault.is_confined_to(clean_root, full) {
+        fail .InvalidPath
+    }
+    full
+}
+
+/// Returns `true` when `a` and `b` are equal or one is nested directly inside the other.
+priv fn roots_overlap(a: str, b: str) -> bool {
+    if a == b {
+        return true
+    }
+    if a == "/" || b == "/" {
+        return true
+    }
+    let a_prefix = "${a}/"
+    let b_prefix = "${b}/"
+    b.starts_with(a_prefix) || a.starts_with(b_prefix)
+}
+
+/// Maps `std.sys.IoError` to `SyncError`, preserving `NotFound`.
+priv fn map_io_err(e: std.sys.IoError) -> SyncError {
+    match e.kind {
+        .NotFound => .NotFound
+        _ => .IoError("${std.text.show(e.kind)}: ${e.path}")
+    }
+}
+
+/// Maps `brulion_history.HistoryError` to `SyncError`.
+priv fn map_history_err(e: brulion_history.HistoryError) -> SyncError {
+    match e {
+        .InvalidPath => .InvalidPath
+        .NotFound => .NotFound
+        .IoError(msg) => .IoError(msg.clone())
+        .MalformedData(msg) => .MalformedData(msg.clone())
+        _ => .MalformedData(std.text.show(e))
+    }
+}
+
+/// Splits a vault-relative path into `(path_without_ext, ext_including_dot)`.
+/// Only inspects the final path segment so dots in parent folder names are untouched.
+priv fn split_path_stem_ext(rel: str) -> (str, str) {
+    let slash_idx: Option<u64> = match (try rel.rfind("/")) {
+        .Ok(i) => .Some(i)
+        .Err(_) => .None
+    }
+    let seg_start = match slash_idx {
+        .Some(i) => i + 1u64
+        .None => 0u64
+    }
+    let dot_idx: Option<u64> = match (try rel.rfind(".")) {
+        .Ok(i) => .Some(i)
+        .Err(_) => .None
+    }
+    if dot_idx is .Some(d) && d > seg_start {
+        let b: [u8] = rel
+        let stem_b = std.bytes.Bytes.with_capacity(d)
+        stem_b.push_bytes(b[0..d])
+        let ext_b = std.bytes.Bytes.with_capacity(b.len() - d)
+        ext_b.push_bytes(b[d..b.len()])
+        (stem_b.to_str() ?? rel.clone(), ext_b.to_str() ?? "")
+    } else {
+        (rel.clone(), "")
+    }
+}
+
+/// Sanitizes a device identifier into a bounded ASCII `[a-z0-9-]` slug with no dots or slashes,
+/// so `brulion_history.parse_conflict_path` always extracts the exact file extension.
+priv fn sanitize_conflict_token(raw: str, fallback: str, max_len: u64) -> str {
+    let out = std.text.Builder.with_capacity(max_len)
+    let prev_dash = true
+    let count = 0u64
+    let b: [u8] = raw
+    for i in 0..b.len() {
+        if count >= max_len {
+            break
+        }
+        let ch = b[i]
+        if ch >= 65u8 && ch <= 90u8 {
+            out.push_byte(ch + 32u8)
+            count = count + 1u64
+            prev_dash = false
+        } else if (ch >= 97u8 && ch <= 122u8) || (ch >= 48u8 && ch <= 57u8) {
+            out.push_byte(ch)
+            count = count + 1u64
+            prev_dash = false
+        } else if !prev_dash {
+            out.push_byte(45u8)
+            count = count + 1u64
+            prev_dash = true
+        }
+    }
+    let s = out.finish()
+    let trimmed = trim_edge_dashes(s)
+    if trimmed.is_empty() {
+        fallback.clone()
+    } else {
+        trimmed
+    }
+}
+
+priv fn trim_edge_dashes(s: str) -> str {
+    let b: [u8] = s
+    let start = 0u64
+    let end = b.len()
+    while start < end && b[start] == 45u8 {
+        start = start + 1u64
+    }
+    while end > start && b[end - 1u64] == 45u8 {
+        end = end - 1u64
+    }
+    if start >= end {
+        ""
+    } else if start == 0u64 && end == b.len() {
+        s.clone()
+    } else {
+        let out = std.bytes.Bytes.with_capacity(end - start)
+        out.push_bytes(b[start..end])
+        out.to_str() ?? ""
+    }
+}
+
+/// Formats an ISO-8601 timestamp into a compact filename-safe conflict stamp (`yyyyMMdd-HHmmss`
+/// when >= 14 digits are present, else sanitized ASCII digits/letters).
+priv fn format_conflict_stamp(now_iso: str) -> str {
+    let digits = std.text.Builder.with_capacity(16u64)
+    let b: [u8] = now_iso
+    for i in 0..b.len() {
+        let ch = b[i]
+        if ch >= 48u8 && ch <= 57u8 && digits.len() < 14u64 {
+            digits.push_byte(ch)
+        }
+    }
+    let d = digits.finish()
+    if d.len() == 14u64 {
+        let day: view str = d[0..8]
+        let tod: view str = d[8..14]
+        "${day}-${tod}"
+    } else {
+        sanitize_conflict_token(now_iso, "00000000-000000", 24u64)
+    }
+}
+
+/// Builds the canonical Brulion conflict copy path `<stem>.conflict-<device>-<ts><ext>`
+/// (with optional collision counter `seq >= 2` appended as `-<seq>` before `<ext>`).
+pub fn make_conflict_path(rel_path: str, device_id: str, now_iso: str, seq: u64 = 1u64) -> str {
+    let parts = split_path_stem_ext(rel_path)
+    let stem = parts.0
+    let ext = parts.1
+    let dev = sanitize_conflict_token(device_id, "device", 32u64)
+    let ts = format_conflict_stamp(now_iso)
+    if seq <= 1u64 {
+        "${stem}.conflict-${dev}-${ts}${ext}"
+    } else {
+        "${stem}.conflict-${dev}-${ts}-${seq}${ext}"
+    }
+}

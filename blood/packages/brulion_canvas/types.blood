@@ -1,0 +1,398 @@
+namespace brulion_canvas
+
+// =============================================================================
+// Shared types, constants, and path/error helpers for pure-Blood brulion_canvas
+// Covers:
+//   1. JSON Canvas 1.0 (canvas.list, canvas.read, canvas.save)
+//   2. Vector Drawings & Excalidraw v2 Import (drawing.list/read/save/importExcalidraw)
+//   3. FSRS-6 Numerical Parameter Optimizer (flashcards.fitFsrs)
+//   4. Image Occlusion Flashcards (flashcards.saveOcclusion)
+// Zero ambient authority (`caps: []`), zero `std.crypto`.
+// =============================================================================
+
+pub const MAX_CANVAS_BYTES: u64 = 16777216u64
+pub const MAX_CANVAS_NODES: u64 = 10000u64
+pub const MAX_CANVAS_EDGES: u64 = 10000u64
+pub const CANVAS_COORD_LIMIT: f64 = 10000000.0
+
+pub const MAX_DRAWING_BYTES: u64 = 16777216u64
+pub const MAX_DRAWING_ELEMENTS: u64 = 10000u64
+pub const MAX_DRAWING_RAW_ELEMENTS: u64 = 50000u64
+pub const MAX_POINTS_PER_ELEMENT: u64 = 20000u64
+pub const MAX_TOTAL_DRAWING_POINTS: u64 = 200000u64
+pub const DRAWING_COORD_LIMIT: f64 = 1000000.0
+
+pub const MAX_OCCLUSION_MASKS: u64 = 1000u64
+pub const MAX_FSRS_FIT_SAMPLES: u64 = 200000u64
+pub const FSRS_PARAM_COUNT: u64 = 21u64
+
+/// Domain error returned by all `brulion_canvas` validation, parsing, optimization, and storage ops.
+@derive(Eq, Show, std.Json)
+pub enum CanvasError {
+    InvalidPath(str)
+    InvalidExtension(str)
+    NotFound(str)
+    IoError(str)
+    MalformedJson(str)
+    DuplicateNodeId(str)
+    DanglingEdge(str)
+    UnsafeUrl(str)
+    NonFiniteCoord(str)
+    InvalidDimension(str)
+    LimitExceeded(str)
+    InvalidOcclusion(str)
+    InsufficientSamples(str)
+    ValidationFailed(str)
+}
+
+// =============================================================================
+// 1. JSON Canvas 1.0 Data Model
+// =============================================================================
+
+/// JSON Canvas 1.0 node kind (`text`, `file`, `link`, `group`).
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum CanvasNodeKind {
+    Text
+    File
+    Link
+    Group
+}
+
+/// JSON Canvas 1.0 edge anchor side (`top`, `right`, `bottom`, `left`).
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum CanvasSide {
+    Top
+    Right
+    Bottom
+    Left
+}
+
+/// One node in a JSON Canvas 1.0 document.
+@derive(Eq, Show, std.Json)
+pub struct CanvasNode {
+    pub id: str
+    pub kind: CanvasNodeKind
+    pub x: f64
+    pub y: f64
+    pub width: f64
+    pub height: f64
+    pub color: str = ""
+    pub text: str = ""
+    pub file: str = ""
+    pub subpath: str = ""
+    pub url: str = ""
+    pub label: str = ""
+    pub background: str = ""
+    pub background_style: str = ""
+}
+
+/// One directed/undirected edge connecting two nodes in a JSON Canvas 1.0 document.
+@derive(Eq, Show, std.Json)
+pub struct CanvasEdge {
+    pub id: str
+    pub from_node: str
+    pub to_node: str
+    pub from_side: Option<CanvasSide> = .None
+    pub to_side: Option<CanvasSide> = .None
+    pub from_end: str = ""
+    pub to_end: str = ""
+    pub color: str = ""
+    pub label: str = ""
+}
+
+/// A JSON Canvas 1.0 document containing ordered nodes and edges.
+@derive(Eq, Show, std.Json)
+pub struct CanvasDoc {
+    pub nodes: Vec<CanvasNode> = []
+    pub edges: Vec<CanvasEdge> = []
+}
+
+// =============================================================================
+// 2. Vector Drawing & Ink Palette Data Model
+// =============================================================================
+
+/// Supported vector drawing element kinds (Brulion drawing & Excalidraw v2).
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum DrawingElementKind {
+    Freedraw
+    Rectangle
+    Ellipse
+    Diamond
+    Line
+    Arrow
+    Text
+}
+
+/// One 2D stroke/polyline point with optional stylus pressure in `[0.0, 1.0]`.
+@derive(Copy, Eq, Show, std.Json)
+pub struct DrawingPoint {
+    pub x: f64
+    pub y: f64
+    pub pressure: f64 = 0.5
+}
+
+/// One vector drawing element stored in `.drawing.json` or imported from Excalidraw v2.
+@derive(Eq, Show, std.Json)
+pub struct DrawingElement {
+    pub id: str
+    pub kind: DrawingElementKind
+    pub x: f64
+    pub y: f64
+    pub width: f64 = 0.0
+    pub height: f64 = 0.0
+    pub points: Vec<DrawingPoint> = []
+    pub stroke_color: str = "#1e1e1e"
+    pub background_color: str = "transparent"
+    pub stroke_width: f64 = 1.0
+    pub opacity: i64 = 100i64
+    pub text: str = ""
+    pub angle: f64 = 0.0
+}
+
+/// Complete vector drawing document persisted as `.drawing.json`.
+@derive(Eq, Show, std.Json)
+pub struct DrawingDoc {
+    pub version: u64 = 1u64
+    pub background: str = "#ffffff"
+    pub elements: Vec<DrawingElement> = []
+}
+
+/// 8-bit sRGBA color channel tuple (alpha 255 = fully opaque).
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub struct Rgba {
+    pub r: u8
+    pub g: u8
+    pub b: u8
+    pub a: u8 = 255u8
+}
+
+// =============================================================================
+// 3. FSRS-6 Optimizer & Image Occlusion Data Model
+// =============================================================================
+
+/// One observed review event in a card's chronological history.
+@derive(Copy, Eq, Show, std.Json)
+pub struct ReviewObs {
+    pub elapsed_days: f64
+    pub grade: brulion_fsrs.Grade
+}
+
+/// Chronological review trace for a single flashcard starting from its initial review.
+@derive(Eq, Show, std.Json)
+pub struct CardReviewTrace {
+    pub reviews: Vec<ReviewObs>
+}
+
+/// Inclusive lower and upper domain bound `[min, max]` for one FSRS-6 parameter.
+@derive(Copy, Eq, Show, std.Json)
+pub struct WeightBound {
+    pub min: f64
+    pub max: f64
+}
+
+/// Result of fitting the 21 FSRS-6 parameters to observed card review traces.
+@derive(Eq, Show, std.Json)
+pub struct FsrsFitResult {
+    pub weights: Vec<f64>
+    pub initial_loss: f64
+    pub final_loss: f64
+    pub rmse_bins: f64
+    pub iterations: u64
+    pub sample_count: u64
+    pub converged: bool
+}
+
+/// One rectangular occlusion mask over normalized `[0.0, 1.0]` image coordinates.
+@derive(Eq, Show, std.Json)
+pub struct OcclusionMask {
+    pub id: str
+    pub x: f64
+    pub y: f64
+    pub width: f64
+    pub height: f64
+    pub label: str
+}
+
+/// Image occlusion flashcard note specification.
+@derive(Eq, Show, std.Json)
+pub struct OcclusionCardSpec {
+    pub page_path: str
+    pub image_path: str
+    pub title: str
+    pub masks: Vec<OcclusionMask>
+}
+
+// =============================================================================
+// Internal shared path, UTF-8, and filesystem helpers
+// =============================================================================
+
+/// Validates a vault root path (non-empty, zero NUL bytes) and strips trailing slashes.
+priv fn validate_vault_root(root: str) -> str fails { CanvasError } {
+    let b: [u8] = root
+    if b.len() == 0u64 {
+        fail .InvalidPath("vault root must not be empty")
+    }
+    for i in 0..b.len() {
+        if b[i] == 0u8 {
+            fail .InvalidPath("vault root contains NUL byte")
+        }
+    }
+    let end = b.len()
+    while end > 1u64 && b[end - 1u64] == 47u8 {
+        end = end - 1u64
+    }
+    if end == b.len() {
+        root.clone()
+    } else {
+        let out = std.bytes.Bytes.with_capacity(end)
+        out.push_bytes(b[0..end])
+        out.to_str() ?? root.clone()
+    }
+}
+
+/// Validates a vault-relative path with strict path jail and required case-insensitive extension.
+priv fn validate_jailed_ext_path(rel_path: str, ext: str) -> str fails { CanvasError } {
+    let clean = brulion_vault.normalize_vault_rel(rel_path) catch {
+        _ => fail .InvalidPath("path escapes or violates vault jail: $rel_path")
+    }
+    let lo = brulion_vault.fold_case(clean)
+    let lo_ext = brulion_vault.fold_case(ext)
+    if !lo.ends_with(lo_ext) || clean.len() <= ext.len() {
+        fail .InvalidExtension("path must end with $ext: $clean")
+    }
+    clean
+}
+
+/// Resolves an already-jailed relative path under `root`, guaranteeing vault confinement.
+priv fn resolve_jailed(root: str, clean_rel: str) -> str fails { CanvasError } {
+    let clean_root = validate_vault_root(root)?
+    brulion_vault.resolve_in_vault(clean_root, clean_rel) catch {
+        _ => fail .InvalidPath("cannot confine path inside vault: $clean_rel")
+    }
+}
+
+/// Recursively lists all files inside jailed vault matching `ext` (case-insensitive), sorted.
+priv fn list_vault_files_with_ext(root: str, ext: str) -> Vec<str>
+    needs { std.sys.Fs }
+    fails { CanvasError }
+{
+    let clean_root = validate_vault_root(root)?
+    let exists = std.sys.Fs.exists(clean_root) catch {
+        e => fail .IoError(std.text.show(e))
+    }
+    if !exists {
+        return []
+    }
+    let lo_ext = brulion_vault.fold_case(ext)
+    let out: Vec<str> = []
+    collect_files_recursive(clean_root, "", lo_ext, mut out)?
+    out.sort()
+    out
+}
+
+priv fn collect_files_recursive(
+    root: str
+    prefix: str
+    lo_ext: str
+    mut out: Vec<str>
+) -> ()
+    needs { std.sys.Fs }
+    fails { CanvasError }
+{
+    let dir_path = if prefix.is_empty() {
+        root.clone()
+    } else {
+        "$root/$prefix"
+    }
+    let entries = std.sys.Fs.list(dir_path) catch {
+        e => fail .IoError(std.text.show(e))
+    }
+    for entry in entries {
+        let name = entry.name
+        if name.is_empty()
+            || name.starts_with(".")
+            || brulion_vault.is_ignored_folder(name)
+            || brulion_vault.is_temp_or_conflict_name(name)
+        {
+            continue
+        }
+        let rel = if prefix.is_empty() {
+            name.clone()
+        } else {
+            "$prefix/$name"
+        }
+        if entry.kind is .Dir {
+            collect_files_recursive(root, rel, lo_ext, mut out)?
+        } else if brulion_vault.fold_case(name).ends_with(lo_ext) {
+            if (try brulion_vault.normalize_vault_rel(rel)) is .Ok(clean) {
+                out.push(move clean)
+            }
+        }
+    }
+}
+
+/// Ensures parent directories exist inside the vault before writing `clean_rel`.
+priv fn ensure_parent_dir(root: str, clean_rel: str) -> ()
+    needs { std.sys.Fs }
+    fails { CanvasError }
+{
+    let parent = brulion_vault.parent_folder(clean_rel)
+    if !parent.is_empty() {
+        let parent_full = resolve_jailed(root, parent)?
+        std.sys.Fs.make_dir_all(parent_full) catch {
+            e => fail .IoError(std.text.show(e))
+        }
+    }
+}
+
+/// Strips an optional UTF-8 BOM (`0xEF 0xBB 0xBF`) from the start of a text document.
+priv fn strip_utf8_bom(raw: str) -> str {
+    let b: [u8] = raw
+    if b.len() >= 3u64 && b[0u64] == 0xEFu8 && b[1u64] == 0xBBu8 && b[2u64] == 0xBFu8 {
+        let out = std.bytes.Bytes.with_capacity(b.len() - 3u64)
+        out.push_bytes(b[3..b.len()])
+        out.to_str() ?? raw.clone()
+    } else {
+        raw.clone()
+    }
+}
+
+/// Checks whether a string contains ASCII control characters (`0x00..=0x1F` or `0x7F`).
+priv fn contains_control_chars(s: str) -> bool {
+    let b: [u8] = s
+    for i in 0..b.len() {
+        if b[i] < 32u8 || b[i] == 127u8 {
+            return true
+        }
+    }
+    false
+}
+
+/// Formats a finite `f64` as RFC 8259 JSON, normalizing `-0.0` to `0.0`.
+priv fn encode_finite_f64(x: f64) -> str {
+    if !x.is_finite() || x == 0.0 {
+        "0"
+    } else {
+        std.json.encode(x)
+    }
+}
+
+/// Pushes a JSON `"key":value` field with optional leading comma.
+priv fn push_json_field_raw(mut out: std.text.Builder, first: bool, key: str, raw_val: str) {
+    if !first {
+        out.push_byte(44u8)
+    }
+    out.push_str(std.json.encode(key))
+    out.push_byte(58u8)
+    out.push_str(raw_val)
+}
+
+/// Pushes a JSON `"key":"str"` field with optional leading comma.
+priv fn push_json_field_str(mut out: std.text.Builder, first: bool, key: str, val: str) {
+    push_json_field_raw(mut out, first, key, std.json.encode(val))
+}
+
+/// Pushes a JSON `"key":num` field with optional leading comma.
+priv fn push_json_field_f64(mut out: std.text.Builder, first: bool, key: str, val: f64) {
+    push_json_field_raw(mut out, first, key, encode_finite_f64(val))
+}

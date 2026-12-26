@@ -65,9 +65,25 @@ test "end-to-end Waves 1-3 CLI, 229-method AppShell, MCP stdio, IPC, history/tra
         let ipc_req = brulion_ipc.encode_ndjson_request(7i64, "secret-tok", "app.state", "{}")?
         assert run_cli(["ipc", "secret-tok", ipc_req])? == 0u8
 
+        // Wave 4 CLI commands: backup, export, qr, spell, sync, ext, macro, agent, vim
+        assert run_cli(["--vault", "/vault", "backup", "create"])? == 0u8
+        assert run_cli(["--vault", "/vault", "backup", "list"])? == 0u8
+        assert run_cli(["--vault", "/vault", "export", "Projekty/Plan.md", "html"])? == 0u8
+        assert run_cli(["qr", "encode", "Brulion Wave 4"])? == 0u8
+        assert run_cli(["qr", "receive", "brulion://open?page=Projekty/Plan.md"])? == 0u8
+        assert run_cli(["--vault", "/vault", "spell", "suggest", "notatkaa"])? == 0u8
+        assert run_cli(["--vault", "/vault", "sync", "status", "syncthing"])? == 0u8
+        assert run_cli(["--vault", "/vault", "ext", "list"])? == 0u8
+        assert run_cli(["--vault", "/vault", "ext", "eval", "brulion.today()"])? == 0u8
+        assert run_cli(["--vault", "/vault", "macro", "save", "hi", "Witaj $$1"])? == 0u8
+        assert run_cli(["--vault", "/vault", "macro", "expand", "{{hi Janusz}}"])? == 0u8
+        assert run_cli(["--vault", "/vault", "agent", "send", "cli-thr", "/info"])? == 0u8
+        assert run_cli(["--vault", "/vault", "agent", "list"])? == 0u8
+        assert run_cli(["vim", "A\nB", "jdd"])? == 0u8
+
         let now = brulion_dates.parse_iso_datetime("2026-10-14 10:30")?
 
-        // Wave 2 + Wave 3 RPC verification
+        // Wave 2 + Wave 3 + Wave 4 RPC verification
         let ast_resp = dispatch_rpc("/vault", "markdown.ast", sample_note_markdown(), now)
         assert ast_resp.ok
         assert ast_resp.result_json.contains("Kosiarka")
@@ -90,10 +106,10 @@ test "end-to-end Waves 1-3 CLI, 229-method AppShell, MCP stdio, IPC, history/tra
         assert g_resp.result_json.contains("Quadriceps")
         assert g_resp.result_json.contains("2000")
 
-        // Unsupported Wave 4 RPC method MUST return explicit error, never a fake ok:true stub
-        let resp = dispatch_rpc("/vault", "sync.runNow", "", now)
+        // Unmigrated/host-only legacy RPC method MUST return explicit error, never a fake ok:true stub
+        let resp = dispatch_rpc("/vault", "encryption.encryptNote", "", now)
         assert !resp.ok
-        assert resp.error_code == "unsupported_in_wave3"
+        assert resp.error_code == "unsupported_in_wave4"
 
         // Deterministic benchmark workload sanity
         assert run_deterministic_workload(10u64) > 0u64
