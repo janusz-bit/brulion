@@ -1,0 +1,1629 @@
+namespace brulion_tui
+
+// =============================================================================
+// Pure-Blood Interactive Brulion TUI Application (`caps: []`)
+// Wraps a real `brulion_shell.AppShell` over `needs { std.sys.Fs }` (MemFs or
+// Host FS), implements adaptive Nocny 2 / Papier 2 Desktop (3-pane, >= 80 cols)
+// and Compact (1-pane + bottom tab bar, < 80 cols) layouts, sanitizes every
+// vault string through `draw_text_safe`, and emits minimal ANSI frame diffs.
+// =============================================================================
+
+/// Minimum safe viewport columns enforced by `TuiApp.open` and `TuiApp.resize`.
+pub const MIN_TUI_COLS: u64 = 20u64
+
+/// Minimum safe viewport rows enforced by `TuiApp.open` and `TuiApp.resize`.
+pub const MIN_TUI_ROWS: u64 = 8u64
+
+/// Viewport width threshold separating Compact (< 80) and Desktop (>= 80) layouts.
+pub const COMPACT_BREAKPOINT_COLS: u64 = 80u64
+
+/// Viewport width threshold enabling the right Inspector pane on Desktop.
+pub const INSPECTOR_BREAKPOINT_COLS: u64 = 110u64
+
+/// Focusable workspace panes cycled by `Tab` / `BackTab`.
+@derive(Copy, Eq, Hash, Show)
+pub enum TuiPane {
+    Rail
+    Tree
+    Editor
+    Inspector
+}
+
+/// Primary Brulion TUI destinations and modal overlays.
+@derive(Copy, Eq, Hash, Show)
+pub enum TuiView {
+    Notes
+    Journal
+    Tasks
+    Habits
+    Flashcards
+    Gym
+    Search
+    CommandPalette
+    Settings
+}
+
+/// Decoded task row loaded from `tasks.list`.
+@derive(Eq, Show)
+pub struct TuiTaskItem {
+    pub path: str
+    pub line_idx: u64
+    pub completed: bool
+    pub status_label: str
+    pub text: str
+    pub due_label: str
+}
+
+/// Decoded habit streak row loaded from `habits.summary`.
+@derive(Eq, Show)
+pub struct TuiHabitItem {
+    pub name: str
+    pub schedule: str
+    pub total_checks: u64
+    pub current_streak: u64
+    pub longest_streak: u64
+}
+
+/// Decoded due flashcard loaded from `flashcards.due`.
+@derive(Eq, Show)
+pub struct TuiFlashcardItem {
+    pub id: str
+    pub question: str
+    pub answer: str
+    pub deck: str
+    pub path: str
+}
+
+/// Decoded full-text search hit loaded from `search.query`.
+@derive(Eq, Show)
+pub struct TuiSearchHit {
+    pub path: str
+    pub title: str
+    pub score: u64
+    pub snippet: str
+}
+
+/// Decoded gym summary loaded from `gym.summary`.
+@derive(Eq, Show)
+pub struct TuiGymSummary {
+    pub session_count: u64
+    pub total_tonnage_kg: f64
+    pub pr_labels: Vec<str>
+}
+
+/// Decoded command palette entry loaded from `commands.list`.
+@derive(Eq, Show)
+pub struct TuiCommandItem {
+    pub id: str
+    pub label: str
+    pub hotkey: str
+}
+
+/// Stateful pure-Blood Brulion TUI controller backed by a real `brulion_shell.AppShell`.
+pub struct TuiApp {
+    pub shell: brulion_shell.AppShell
+    pub vault_path: str
+    pub vault_open: bool
+    pub cols: u64
+    pub rows: u64
+    pub theme: TuiTheme
+    pub active_pane: TuiPane
+    pub active_view: TuiView
+    pub prev_view: TuiView
+    pub quit_requested: bool
+    pub status_message: str
+    pub folders: Vec<str>
+    pub pages: Vec<str>
+    pub selected_tree_idx: u64
+    pub active_page_path: str
+    pub active_page_title: str
+    pub active_page_content: str
+    pub editor_scroll: u64
+    pub tasks: Vec<TuiTaskItem>
+    pub selected_task_idx: u64
+    pub habits: Vec<TuiHabitItem>
+    pub selected_habit_idx: u64
+    pub flashcards: Vec<TuiFlashcardItem>
+    pub selected_card_idx: u64
+    pub show_card_answer: bool
+    pub reviewed_cards_count: u64
+    pub gym: TuiGymSummary
+    pub search_query: str
+    pub search_hits: Vec<TuiSearchHit>
+    pub selected_search_idx: u64
+    pub commands: Vec<TuiCommandItem>
+    pub palette_query: str
+    pub selected_command_idx: u64
+    pub prev_frame: Option<CellGrid>
+}
+
+// =============================================================================
+// Viewport & String Helpers
+// =============================================================================
+
+/// Clamps terminal columns to the safe minimum (`>= 20`).
+pub fn clamp_tui_cols(cols: u64) -> u64 {
+    if cols < MIN_TUI_COLS { MIN_TUI_COLS } else { cols }
+}
+
+/// Clamps terminal rows to the safe minimum (`>= 8`).
+pub fn clamp_tui_rows(rows: u64) -> u64 {
+    if rows < MIN_TUI_ROWS { MIN_TUI_ROWS } else { rows }
+}
+
+/// Returns `true` when `app` is in Compact phone/narrow layout (`cols < 80`).
+pub fn TuiApp.is_compact(app: TuiApp) -> bool {
+    app.cols < COMPACT_BREAKPOINT_COLS
+}
+
+/// Cycles `TuiPane` forward (`Rail -> Tree -> Editor -> Inspector -> Rail`).
+pub fn next_pane(pane: TuiPane) -> TuiPane {
+    match pane {
+        .Rail => .Tree
+        .Tree => .Editor
+        .Editor => .Inspector
+        .Inspector => .Rail
+    }
+}
+
+/// Cycles `TuiPane` backward (`Rail -> Inspector -> Editor -> Tree -> Rail`).
+pub fn prev_pane(pane: TuiPane) -> TuiPane {
+    match pane {
+        .Rail => .Inspector
+        .Tree => .Rail
+        .Editor => .Tree
+        .Inspector => .Editor
+    }
+}
+
+/// Human-readable label for a `TuiPane`.
+pub fn pane_label(pane: TuiPane) -> str {
+    match pane {
+        .Rail => "Rail"
+        .Tree => "Tree"
+        .Editor => "Editor"
+        .Inspector => "Inspector"
+    }
+}
+
+/// Human-readable label for a `TuiView`.
+pub fn view_label(view: TuiView) -> str {
+    match view {
+        .Notes => "Notes"
+        .Journal => "Journal"
+        .Tasks => "Tasks"
+        .Habits => "Habits"
+        .Flashcards => "Flashcards"
+        .Gym => "Gym"
+        .Search => "Search"
+        .CommandPalette => "Command Palette"
+        .Settings => "Settings"
+    }
+}
+
+priv fn next_rail_view(view: TuiView) -> TuiView {
+    match view {
+        .Notes => .Journal
+        .Journal => .Tasks
+        .Tasks => .Habits
+        .Habits => .Flashcards
+        .Flashcards => .Gym
+        .Gym => .Search
+        .Search => .Settings
+        .Settings => .Notes
+        .CommandPalette => .Notes
+    }
+}
+
+priv fn prev_rail_view(view: TuiView) -> TuiView {
+    match view {
+        .Notes => .Settings
+        .Journal => .Notes
+        .Tasks => .Journal
+        .Habits => .Tasks
+        .Flashcards => .Habits
+        .Gym => .Flashcards
+        .Search => .Gym
+        .Settings => .Search
+        .CommandPalette => .Notes
+    }
+}
+
+/// Removes the last Unicode scalar value from a UTF-8 string safely.
+priv fn pop_last_char(s: str) -> str {
+    if s.is_empty() {
+        return ""
+    }
+    let cps: Vec<u32> = []
+    for cp: u32 in s.chars() {
+        cps.push(cp)
+    }
+    if cps.len() <= 1u64 {
+        return ""
+    }
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0u64..(cps.len() - 1u64) {
+        brulion_vault.push_codepoint(mut out, cps[i])
+    }
+    out.to_str() ?? ""
+}
+
+/// Splits text into lines on `\n` (stripping trailing `\r`).
+priv fn split_lines_clean(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    if s.is_empty() {
+        return out
+    }
+    let b: [u8] = s
+    let start = 0u64
+    for i in 0u64..b.len() {
+        if b[i] == 10u8 {
+            let end = if i > start && b[i - 1u64] == 13u8 { i - 1u64 } else { i }
+            let buf = std.bytes.Bytes.with_capacity(end - start)
+            buf.push_bytes(b[start..end])
+            out.push(buf.to_str() ?? "")
+            start = i + 1u64
+        }
+    }
+    if start < b.len() {
+        let end = if b.len() > start && b[b.len() - 1u64] == 13u8 { b.len() - 1u64 } else { b.len() }
+        let buf = std.bytes.Bytes.with_capacity(end - start)
+        buf.push_bytes(b[start..end])
+        out.push(buf.to_str() ?? "")
+    }
+    out
+}
+
+priv fn clamp_index(idx: u64, len: u64) -> u64 {
+    if len == 0u64 {
+        0u64
+    } else if idx >= len {
+        len - 1u64
+    } else {
+        idx
+    }
+}
+
+priv fn step_index_up(idx: u64, step: u64) -> u64 {
+    if idx > step { idx - step } else { 0u64 }
+}
+
+priv fn step_index_down(idx: u64, step: u64, len: u64) -> u64 {
+    if len == 0u64 {
+        return 0u64
+    }
+    let last = len - 1u64
+    if idx + step > last { last } else { idx + step }
+}
+
+// =============================================================================
+// Resilient JSON Cursor Decoders for AppShell RPC Replies
+// =============================================================================
+
+priv fn cursor_raw_str(cur: std.json.Cursor) -> str {
+    match (try cur.raw()) {
+        .Ok(bytes) => (try std.text.from_utf8_slice(bytes)).ok() ?? ""
+        .Err(_) => ""
+    }
+}
+
+priv fn decode_page_fields(json: str) -> (str, str, str) {
+    let cur = std.json.Cursor.new(json)
+    let path = ((try cur.opt_str("path")).ok() ?? .None) ?? ""
+    let title = ((try cur.opt_str("title")).ok() ?? .None) ?? ""
+    let content = ((try cur.opt_str("content")).ok() ?? .None) ?? ""
+    (path, title, content)
+}
+
+priv fn decode_tasks_json(json: str) -> Vec<TuiTaskItem> {
+    let out: Vec<TuiTaskItem> = []
+    let cur = std.json.Cursor.new(json)
+    loop {
+        let next_el = match (try cur.next_elem()) {
+            .Ok(.Some(el)) => el
+            _ => break
+        }
+        let path = ((try next_el.opt_str("path")).ok() ?? .None) ?? ""
+        let line_idx = ((try next_el.opt_u64("line_idx")).ok() ?? .None) ?? 0u64
+        let text = ((try next_el.opt_str("text")).ok() ?? .None) ?? ""
+        let status_raw = match ((try next_el.opt_field("status")).ok() ?? .None) {
+            .Some(sc) => cursor_raw_str(sc)
+            .None => ""
+        }
+        let completed = status_raw.contains("Done")
+        let status_label = if completed {
+            "[x]"
+        } else if status_raw.contains("Doing") {
+            "[/]"
+        } else if status_raw.contains("Cancelled") {
+            "[-]"
+        } else {
+            "[ ]"
+        }
+        let due_label = match ((try next_el.opt_field("due")).ok() ?? .None) {
+            .Some(dc) => {
+                let d_raw = cursor_raw_str(dc)
+                if d_raw == "null" || d_raw.is_empty() {
+                    ""
+                } else {
+                    match ((try dc.opt_field("date")).ok() ?? .None) {
+                        .Some(date_c) => {
+                            let y = ((try date_c.opt_i64("year")).ok() ?? .None) ?? 0i64
+                            let m = ((try date_c.opt_u64("month")).ok() ?? .None) ?? 0u64
+                            let d = ((try date_c.opt_u64("day")).ok() ?? .None) ?? 0u64
+                            if y > 0i64 && m > 0u64 && d > 0u64 {
+                                let ms = if m < 10u64 { "0${m}" } else { "${m}" }
+                                let ds = if d < 10u64 { "0${d}" } else { "${d}" }
+                                "${y}-${ms}-${ds}"
+                            } else {
+                                ""
+                            }
+                        }
+                        .None => ""
+                    }
+                }
+            }
+            .None => ""
+        }
+        out.push(TuiTaskItem { path, line_idx, completed, status_label, text, due_label })
+    }
+    out
+}
+
+priv fn decode_habits_json(json: str) -> Vec<TuiHabitItem> {
+    let out: Vec<TuiHabitItem> = []
+    let cur = std.json.Cursor.new(json)
+    loop {
+        let next_el = match (try cur.next_elem()) {
+            .Ok(.Some(el)) => el
+            _ => break
+        }
+        let name = ((try next_el.opt_str("name")).ok() ?? .None) ?? ""
+        let schedule = ((try next_el.opt_str("schedule")).ok() ?? .None) ?? "daily"
+        let total_checks = ((try next_el.opt_u64("total_checks")).ok() ?? .None) ?? 0u64
+        let current_streak = ((try next_el.opt_u64("current_streak")).ok() ?? .None) ?? 0u64
+        let longest_streak = ((try next_el.opt_u64("longest_streak")).ok() ?? .None) ?? 0u64
+        out.push(TuiHabitItem { name, schedule, total_checks, current_streak, longest_streak })
+    }
+    out
+}
+
+priv fn decode_flashcards_json(json: str) -> Vec<TuiFlashcardItem> {
+    let out: Vec<TuiFlashcardItem> = []
+    let cur = std.json.Cursor.new(json)
+    loop {
+        let next_el = match (try cur.next_elem()) {
+            .Ok(.Some(el)) => el
+            _ => break
+        }
+        let id = ((try next_el.opt_str("id")).ok() ?? .None) ?? ""
+        let question = ((try next_el.opt_str("question")).ok() ?? .None) ?? ""
+        let answer = ((try next_el.opt_str("answer")).ok() ?? .None) ?? ""
+        let deck = ((try next_el.opt_str("deck")).ok() ?? .None) ?? ""
+        let path = ((try next_el.opt_str("path")).ok() ?? .None) ?? ""
+        out.push(TuiFlashcardItem { id, question, answer, deck, path })
+    }
+    out
+}
+
+priv fn decode_search_hits_json(json: str) -> Vec<TuiSearchHit> {
+    let out: Vec<TuiSearchHit> = []
+    let cur = std.json.Cursor.new(json)
+    loop {
+        let next_el = match (try cur.next_elem()) {
+            .Ok(.Some(el)) => el
+            _ => break
+        }
+        let path = ((try next_el.opt_str("path")).ok() ?? .None) ?? ""
+        let title = ((try next_el.opt_str("title")).ok() ?? .None) ?? ""
+        let score = ((try next_el.opt_u64("score")).ok() ?? .None) ?? 0u64
+        let snippet = ((try next_el.opt_str("snippet")).ok() ?? .None) ?? ""
+        out.push(TuiSearchHit { path, title, score, snippet })
+    }
+    out
+}
+
+priv fn decode_gym_json(json: str) -> TuiGymSummary {
+    let cur = std.json.Cursor.new(json)
+    let session_count = ((try cur.opt_u64("session_count")).ok() ?? .None) ?? 0u64
+    let total_tonnage_kg = ((try cur.opt_f64("total_tonnage_kg")).ok() ?? .None) ?? 0.0
+    let pr_labels: Vec<str> = []
+    if ((try cur.opt_field("personal_records")).ok() ?? .None) is .Some(prs_c) {
+        let iter = prs_c
+        loop {
+            let next_el = match (try iter.next_elem()) {
+                .Ok(.Some(el)) => el
+                _ => break
+            }
+            let name = ((try next_el.opt_str("exercise_name")).ok() ?? .None) ?? ""
+            let wt = ((try next_el.opt_f64("max_weight_kg")).ok() ?? .None) ?? 0.0
+            let wt_i = wt.to_i64()
+            if !name.is_empty() {
+                pr_labels.push("${name}: ${wt_i} kg")
+            }
+        }
+    }
+    TuiGymSummary { session_count, total_tonnage_kg, pr_labels }
+}
+
+priv fn decode_commands_json(json: str) -> Vec<TuiCommandItem> {
+    let out: Vec<TuiCommandItem> = []
+    let cur = std.json.Cursor.new(json)
+    loop {
+        let next_el = match (try cur.next_elem()) {
+            .Ok(.Some(el)) => el
+            _ => break
+        }
+        let id = ((try next_el.opt_str("id")).ok() ?? .None) ?? ""
+        let label = ((try next_el.opt_str("label")).ok() ?? .None) ?? ""
+        let hotkey = ((try next_el.opt_str("hotkey")).ok() ?? .None) ?? ""
+        out.push(TuiCommandItem { id, label, hotkey })
+    }
+    out
+}
+
+// =============================================================================
+// AppShell Data Loaders
+// =============================================================================
+
+priv fn load_tree(mut app: TuiApp) needs { std.sys.Fs } {
+    let rep = app.shell.call("tree.list", "{}")
+    if rep.ok {
+        match (try std.json.decode<brulion_shell.TreeListDto>(rep.result_json)) {
+            .Ok(dto) => {
+                app.folders = dto.folders
+                app.pages = dto.pages
+                app.selected_tree_idx = clamp_index(app.selected_tree_idx, app.pages.len())
+            }
+            .Err(_) => {}
+        }
+    }
+}
+
+priv fn load_page(mut app: TuiApp, page_path: str) needs { std.sys.Fs } {
+    if page_path.is_empty() {
+        return
+    }
+    let params = "{\"pageId\":${std.json.encode(page_path)}}"
+    let rep = app.shell.call("page.read", params)
+    if rep.ok {
+        let (path, title, content) = decode_page_fields(rep.result_json)
+        app.active_page_path = path
+        app.active_page_title = title
+        app.active_page_content = content
+        app.editor_scroll = 0u64
+        let _ = app.shell.call("tabs.open", "{\"path\":${std.json.encode(app.active_page_path)}}")
+    } else {
+        app.status_message = rep.error_message
+    }
+}
+
+priv fn load_tasks(mut app: TuiApp) needs { std.sys.Fs } {
+    let rep = app.shell.call("tasks.list", "{\"includeDone\":true}")
+    if rep.ok {
+        app.tasks = decode_tasks_json(rep.result_json)
+        app.selected_task_idx = clamp_index(app.selected_task_idx, app.tasks.len())
+    }
+}
+
+priv fn load_habits(mut app: TuiApp) needs { std.sys.Fs } {
+    let rep = app.shell.call("habits.summary", "{}")
+    if rep.ok {
+        app.habits = decode_habits_json(rep.result_json)
+        app.selected_habit_idx = clamp_index(app.selected_habit_idx, app.habits.len())
+    }
+}
+
+priv fn load_flashcards(mut app: TuiApp) needs { std.sys.Fs } {
+    let rep = app.shell.call("flashcards.due", "{}")
+    if rep.ok {
+        app.flashcards = decode_flashcards_json(rep.result_json)
+        app.selected_card_idx = clamp_index(app.selected_card_idx, app.flashcards.len())
+    }
+}
+
+priv fn load_gym(mut app: TuiApp) needs { std.sys.Fs } {
+    let rep = app.shell.call("gym.summary", "{}")
+    if rep.ok {
+        app.gym = decode_gym_json(rep.result_json)
+    }
+}
+
+priv fn load_commands(mut app: TuiApp) needs { std.sys.Fs } {
+    let params = if app.palette_query.is_empty() {
+        "{}"
+    } else {
+        "{\"query\":${std.json.encode(app.palette_query)}}"
+    }
+    let rep = app.shell.call("commands.list", params)
+    if rep.ok {
+        app.commands = decode_commands_json(rep.result_json)
+        app.selected_command_idx = clamp_index(app.selected_command_idx, app.commands.len())
+    }
+}
+
+priv fn run_search(mut app: TuiApp) needs { std.sys.Fs } {
+    let params = "{\"query\":${std.json.encode(app.search_query)},\"limit\":50}"
+    let rep = app.shell.call("search.query", params)
+    if rep.ok {
+        app.search_hits = decode_search_hits_json(rep.result_json)
+        app.selected_search_idx = clamp_index(app.selected_search_idx, app.search_hits.len())
+    }
+}
+
+priv fn open_today_journal(mut app: TuiApp, create_if_missing: bool) needs { std.sys.Fs } {
+    let params = if create_if_missing { "{\"create\":true}" } else { "{\"create\":false}" }
+    let rep = app.shell.call("journal.dayPage", params)
+    if rep.ok {
+        let (path, title, content) = decode_page_fields(rep.result_json)
+        app.active_page_path = path
+        app.active_page_title = title.clone()
+        app.active_page_content = content
+        app.editor_scroll = 0u64
+        load_tree(mut app)
+        app.status_message = "Journal ${title}"
+    } else if create_if_missing {
+        app.status_message = rep.error_message
+    }
+}
+
+priv fn sync_theme_from_shell(mut app: TuiApp) {
+    app.theme = if app.shell.dark_mode { TuiTheme.nocny2() } else { TuiTheme.papier2() }
+}
+
+priv fn toggle_theme(mut app: TuiApp) needs { std.sys.Fs } {
+    let next_theme = if app.theme.dark_mode { "papier2" } else { "nocny2" }
+    let next_dark = if app.theme.dark_mode { "false" } else { "true" }
+    let rep = app.shell.call(
+        "theme.setAppearance"
+        "{\"theme\":\"${next_theme}\",\"dark\":${next_dark}}"
+    )
+    if rep.ok {
+        sync_theme_from_shell(mut app)
+        app.status_message = "Theme: ${app.theme.label()}"
+    } else {
+        app.status_message = rep.error_message
+    }
+}
+
+priv fn refresh_vault_views(mut app: TuiApp) needs { std.sys.Fs } {
+    if !app.vault_open {
+        return
+    }
+    load_tree(mut app)
+    load_tasks(mut app)
+    load_habits(mut app)
+    load_flashcards(mut app)
+    load_gym(mut app)
+    load_commands(mut app)
+    if app.active_page_path.is_empty() && !app.pages.is_empty() {
+        let first = app.pages[0u64].clone()
+        load_page(mut app, first)
+    } else if !app.active_page_path.is_empty() {
+        let cur_path = app.active_page_path.clone()
+        load_page(mut app, cur_path)
+    }
+}
+
+// =============================================================================
+// Public TuiApp Lifecycle & Event Handling
+// =============================================================================
+
+/// Opens a Brulion vault at `vault_path` through a real `brulion_shell.AppShell`,
+/// loads tree, tasks, journal, habits, flashcards, gym, and commands, and clamps
+/// the initial viewport safely to `min 20x8`.
+pub fn TuiApp.open(
+    vault_path: str
+    now: brulion_dates.DateTime
+    cols: u64
+    rows: u64
+) -> TuiApp needs { std.sys.Fs } {
+    let shell = brulion_shell.AppShell.new(now)
+    let open_rep = shell.call("vault.open", "{\"path\":${std.json.encode(vault_path)}}")
+    let is_open = open_rep.ok
+    let initial_status = if is_open {
+        "Opened ${vault_path}"
+    } else {
+        open_rep.error_message.clone()
+    }
+    let app = TuiApp {
+        shell
+        vault_path: vault_path.clone()
+        vault_open: is_open
+        cols: clamp_tui_cols(cols)
+        rows: clamp_tui_rows(rows)
+        theme: TuiTheme.nocny2()
+        active_pane: .Tree
+        active_view: .Notes
+        prev_view: .Notes
+        quit_requested: false
+        status_message: initial_status
+        folders: []
+        pages: []
+        selected_tree_idx: 0u64
+        active_page_path: ""
+        active_page_title: ""
+        active_page_content: ""
+        editor_scroll: 0u64
+        tasks: []
+        selected_task_idx: 0u64
+        habits: []
+        selected_habit_idx: 0u64
+        flashcards: []
+        selected_card_idx: 0u64
+        show_card_answer: false
+        reviewed_cards_count: 0u64
+        gym: TuiGymSummary { session_count: 0u64, total_tonnage_kg: 0.0, pr_labels: [] }
+        search_query: ""
+        search_hits: []
+        selected_search_idx: 0u64
+        commands: []
+        palette_query: ""
+        selected_command_idx: 0u64
+        prev_frame: .None
+    }
+    load_commands(mut app)
+    if app.vault_open {
+        load_tree(mut app)
+        load_tasks(mut app)
+        open_today_journal(mut app, false)
+        load_habits(mut app)
+        load_flashcards(mut app)
+        load_gym(mut app)
+        if app.active_page_path.is_empty() && !app.pages.is_empty() {
+            let first = app.pages[0u64].clone()
+            load_page(mut app, first)
+        }
+        sync_theme_from_shell(mut app)
+    }
+    app
+}
+
+/// Safely resizes the TUI viewport, clamping to `min 20x8` and switching
+/// automatically between Desktop 3-pane (`>= 80 cols`) and Compact (`< 80 cols`).
+pub fn TuiApp.resize(mut app: TuiApp, cols: u64, rows: u64) {
+    app.cols = clamp_tui_cols(cols)
+    app.rows = clamp_tui_rows(rows)
+}
+
+priv fn handle_command_palette_key(mut app: TuiApp, key: TuiKey) -> bool needs { std.sys.Fs } {
+    match key {
+        .Esc => {
+            app.active_view = app.prev_view
+            app.palette_query = ""
+            app.status_message = "Palette closed"
+            true
+        }
+        .Up => {
+            app.selected_command_idx = step_index_up(app.selected_command_idx, 1u64)
+            true
+        }
+        .Down => {
+            app.selected_command_idx = step_index_down(app.selected_command_idx, 1u64, app.commands.len())
+            true
+        }
+        .Home => {
+            app.selected_command_idx = 0u64
+            true
+        }
+        .End => {
+            app.selected_command_idx = if app.commands.is_empty() { 0u64 } else { app.commands.len() - 1u64 }
+            true
+        }
+        .Backspace => {
+            app.palette_query = pop_last_char(app.palette_query)
+            load_commands(mut app)
+            true
+        }
+        .Enter => {
+            if !app.commands.is_empty() && app.selected_command_idx < app.commands.len() {
+                let cmd_id = app.commands[app.selected_command_idx].id.clone()
+                let rep = app.shell.call("commands.run", "{\"id\":${std.json.encode(cmd_id)}}")
+                sync_theme_from_shell(mut app)
+                app.palette_query = ""
+                if cmd_id == "journal.today" && rep.ok {
+                    open_today_journal(mut app, true)
+                    app.active_view = .Journal
+                    app.active_pane = .Editor
+                } else {
+                    app.active_view = app.prev_view
+                }
+                if rep.ok {
+                    app.status_message = "Ran ${cmd_id}"
+                } else {
+                    app.status_message = rep.error_message
+                }
+            } else {
+                app.active_view = app.prev_view
+            }
+            true
+        }
+        .Char(ch) => {
+            let safe = sanitize_terminal_text(ch)
+            if !safe.is_empty() {
+                app.palette_query = "${app.palette_query}${safe}"
+                load_commands(mut app)
+            }
+            true
+        }
+        _ => true
+    }
+}
+
+priv fn handle_search_key(mut app: TuiApp, key: TuiKey) -> bool needs { std.sys.Fs } {
+    match key {
+        .Esc => {
+            app.active_view = app.prev_view
+            app.status_message = "Search closed"
+            true
+        }
+        .Up => {
+            app.selected_search_idx = step_index_up(app.selected_search_idx, 1u64)
+            true
+        }
+        .Down => {
+            app.selected_search_idx = step_index_down(app.selected_search_idx, 1u64, app.search_hits.len())
+            true
+        }
+        .Home => {
+            app.selected_search_idx = 0u64
+            true
+        }
+        .End => {
+            app.selected_search_idx = if app.search_hits.is_empty() { 0u64 } else { app.search_hits.len() - 1u64 }
+            true
+        }
+        .Backspace => {
+            app.search_query = pop_last_char(app.search_query)
+            run_search(mut app)
+            true
+        }
+        .Enter => {
+            if !app.search_hits.is_empty() && app.selected_search_idx < app.search_hits.len() {
+                let target = app.search_hits[app.selected_search_idx].path.clone()
+                load_page(mut app, target)
+                app.active_view = .Notes
+                app.active_pane = .Editor
+            }
+            true
+        }
+        .Char(ch) => {
+            let safe = sanitize_terminal_text(ch)
+            if !safe.is_empty() {
+                app.search_query = "${app.search_query}${safe}"
+                run_search(mut app)
+            }
+            true
+        }
+        _ => true
+    }
+}
+
+priv fn grade_selected_flashcard(mut app: TuiApp, grade_digit: str) needs { std.sys.Fs } {
+    if app.flashcards.is_empty() || app.selected_card_idx >= app.flashcards.len() {
+        app.status_message = "No due flashcards"
+        return
+    }
+    let cid = app.flashcards[app.selected_card_idx].id.clone()
+    let params = "{\"cardId\":${std.json.encode(cid)},\"grade\":${std.json.encode(grade_digit)}}"
+    let rep = app.shell.call("flashcards.review", params)
+    if rep.ok {
+        app.show_card_answer = false
+        app.reviewed_cards_count += 1u64
+        let ivl_days = match ((try std.json.Cursor.new(rep.result_json).opt_field("outcome")).ok() ?? .None) {
+            .Some(oc) => ((try oc.opt_i64("interval_days")).ok() ?? .None) ?? 0i64
+            .None => 0i64
+        }
+        load_flashcards(mut app)
+        app.status_message = "Rated card (${grade_digit}) -> ${ivl_days}d"
+    } else {
+        app.status_message = rep.error_message
+    }
+}
+
+priv fn handle_normal_enter(mut app: TuiApp) needs { std.sys.Fs } {
+    match app.active_view {
+        .Notes => {
+            if !app.pages.is_empty() && app.selected_tree_idx < app.pages.len() {
+                let target = app.pages[app.selected_tree_idx].clone()
+                load_page(mut app, target)
+                app.active_pane = .Editor
+                app.status_message = "Opened ${app.active_page_path}"
+            }
+        }
+        .Journal => {
+            open_today_journal(mut app, true)
+        }
+        .Tasks => {
+            if !app.tasks.is_empty() && app.selected_task_idx < app.tasks.len() {
+                let task_path = app.tasks[app.selected_task_idx].path.clone()
+                let task_line = app.tasks[app.selected_task_idx].line_idx
+                let params = "{\"pageId\":${std.json.encode(task_path)},\"lineIdx\":${task_line}}"
+                let rep = app.shell.call("tasks.toggle", params)
+                if rep.ok {
+                    load_tasks(mut app)
+                    if app.active_page_path == task_path {
+                        load_page(mut app, task_path)
+                    }
+                    app.status_message = "Toggled task"
+                } else {
+                    app.status_message = rep.error_message
+                }
+            }
+        }
+        .Habits => {
+            if !app.habits.is_empty() && app.selected_habit_idx < app.habits.len() {
+                let hname = app.habits[app.selected_habit_idx].name.clone()
+                let rep = app.shell.call("habits.toggle", "{\"name\":${std.json.encode(hname)}}")
+                if rep.ok {
+                    load_habits(mut app)
+                    app.status_message = "Toggled habit ${hname}"
+                } else {
+                    app.status_message = rep.error_message
+                }
+            }
+        }
+        .Flashcards => {
+            if !app.flashcards.is_empty() {
+                if !app.show_card_answer {
+                    app.show_card_answer = true
+                } else {
+                    grade_selected_flashcard(mut app, "3")
+                }
+            }
+        }
+        .Settings => {
+            toggle_theme(mut app)
+        }
+        _ => {}
+    }
+}
+
+priv fn handle_normal_vertical(mut app: TuiApp, down: bool, step: u64) needs { std.sys.Fs } {
+    if app.active_pane == .Rail {
+        let next_v = if down { next_rail_view(app.active_view) } else { prev_rail_view(app.active_view) }
+        app.active_view = next_v
+        if next_v == .Tasks {
+            load_tasks(mut app)
+        } else if next_v == .Habits {
+            load_habits(mut app)
+        } else if next_v == .Flashcards {
+            load_flashcards(mut app)
+        } else if next_v == .Gym {
+            load_gym(mut app)
+        }
+        return
+    }
+    match app.active_view {
+        .Notes => {
+            if app.active_pane == .Editor {
+                let lines = split_lines_clean(app.active_page_content)
+                app.editor_scroll = if down {
+                    step_index_down(app.editor_scroll, step, lines.len())
+                } else {
+                    step_index_up(app.editor_scroll, step)
+                }
+            } else {
+                app.selected_tree_idx = if down {
+                    step_index_down(app.selected_tree_idx, step, app.pages.len())
+                } else {
+                    step_index_up(app.selected_tree_idx, step)
+                }
+            }
+        }
+        .Journal => {
+            let lines = split_lines_clean(app.active_page_content)
+            app.editor_scroll = if down {
+                step_index_down(app.editor_scroll, step, lines.len())
+            } else {
+                step_index_up(app.editor_scroll, step)
+            }
+        }
+        .Tasks => {
+            app.selected_task_idx = if down {
+                step_index_down(app.selected_task_idx, step, app.tasks.len())
+            } else {
+                step_index_up(app.selected_task_idx, step)
+            }
+        }
+        .Habits => {
+            app.selected_habit_idx = if down {
+                step_index_down(app.selected_habit_idx, step, app.habits.len())
+            } else {
+                step_index_up(app.selected_habit_idx, step)
+            }
+        }
+        .Flashcards => {
+            app.selected_card_idx = if down {
+                step_index_down(app.selected_card_idx, step, app.flashcards.len())
+            } else {
+                step_index_up(app.selected_card_idx, step)
+            }
+            app.show_card_answer = false
+        }
+        _ => {}
+    }
+}
+
+/// Processes one decoded `TuiKey` event against `TuiApp` and its backing `AppShell`.
+/// Returns `false` when the user requests quit (`Ctrl+Q` anywhere or `q` in normal mode),
+/// and `true` while the TUI session should remain running.
+pub fn TuiApp.handle_key(mut app: TuiApp, key: TuiKey) -> bool needs { std.sys.Fs } {
+    // 1. Handle resize and global Ctrl shortcuts first
+    if key is .Resize { cols, rows } {
+        app.resize(cols, rows)
+        return true
+    }
+
+    if key is .Ctrl(raw_c) {
+        let c = normalize_ctrl_byte(raw_c)
+        if c == CTRL_Q {
+            app.quit_requested = true
+            app.status_message = "Quitting"
+            return false
+        }
+        if c == CTRL_P {
+            if app.active_view != .CommandPalette {
+                app.prev_view = app.active_view
+            }
+            app.active_view = .CommandPalette
+            app.palette_query = ""
+            app.selected_command_idx = 0u64
+            load_commands(mut app)
+            app.status_message = "Command palette"
+            return true
+        }
+        if c == CTRL_J {
+            app.active_view = .Journal
+            app.active_pane = .Editor
+            open_today_journal(mut app, true)
+            return true
+        }
+        if c == CTRL_F {
+            if app.active_view != .Search && app.active_view != .CommandPalette {
+                app.prev_view = app.active_view
+            }
+            app.active_view = .Search
+            run_search(mut app)
+            app.status_message = "Search"
+            return true
+        }
+        if c == CTRL_S {
+            refresh_vault_views(mut app)
+            app.status_message = "Refreshed vault"
+            return true
+        }
+        return true
+    }
+
+    // 2. Modal / text-entry views capture printable keys cleanly
+    if app.active_view == .CommandPalette {
+        return handle_command_palette_key(mut app, key)
+    }
+    if app.active_view == .Search {
+        return handle_search_key(mut app, key)
+    }
+
+    // 3. Normal-mode navigation & Brulion view shortcuts
+    match key {
+        .Tab => {
+            app.active_pane = next_pane(app.active_pane)
+            app.status_message = "Focus: ${pane_label(app.active_pane)}"
+            true
+        }
+        .BackTab => {
+            app.active_pane = prev_pane(app.active_pane)
+            app.status_message = "Focus: ${pane_label(app.active_pane)}"
+            true
+        }
+        .Up => {
+            handle_normal_vertical(mut app, false, 1u64)
+            true
+        }
+        .Down => {
+            handle_normal_vertical(mut app, true, 1u64)
+            true
+        }
+        .PageUp => {
+            handle_normal_vertical(mut app, false, 5u64)
+            true
+        }
+        .PageDown => {
+            handle_normal_vertical(mut app, true, 5u64)
+            true
+        }
+        .Home => {
+            handle_normal_vertical(mut app, false, 10000u64)
+            true
+        }
+        .End => {
+            handle_normal_vertical(mut app, true, 10000u64)
+            true
+        }
+        .Enter => {
+            handle_normal_enter(mut app)
+            true
+        }
+        .Esc => {
+            if app.active_view != .Notes {
+                app.active_view = .Notes
+                app.status_message = "Notes"
+            }
+            true
+        }
+        .Char(ch) => {
+            if ch == "q" {
+                app.quit_requested = true
+                app.status_message = "Quitting"
+                return false
+            }
+            if ch == "T" {
+                toggle_theme(mut app)
+                return true
+            }
+            if ch == "/" {
+                app.prev_view = app.active_view
+                app.active_view = .Search
+                app.search_query = ""
+                app.selected_search_idx = 0u64
+                run_search(mut app)
+                app.status_message = "Search"
+                return true
+            }
+            if ch == "n" {
+                app.active_view = .Notes
+                load_tree(mut app)
+                app.status_message = "Notes"
+                return true
+            }
+            if ch == "j" {
+                app.active_view = .Journal
+                app.active_pane = .Editor
+                open_today_journal(mut app, true)
+                return true
+            }
+            if ch == "t" {
+                app.active_view = .Tasks
+                app.active_pane = .Editor
+                load_tasks(mut app)
+                app.status_message = "Tasks (${app.tasks.len()})"
+                return true
+            }
+            if ch == "h" {
+                app.active_view = .Habits
+                app.active_pane = .Editor
+                load_habits(mut app)
+                app.status_message = "Habits (${app.habits.len()})"
+                return true
+            }
+            if ch == "f" {
+                app.active_view = .Flashcards
+                app.active_pane = .Editor
+                app.show_card_answer = false
+                load_flashcards(mut app)
+                app.status_message = "Flashcards due (${app.flashcards.len()})"
+                return true
+            }
+            if ch == "g" {
+                app.active_view = .Gym
+                app.active_pane = .Editor
+                load_gym(mut app)
+                app.status_message = "Gym (${app.gym.session_count} sessions)"
+                return true
+            }
+            if ch == "s" {
+                app.active_view = .Settings
+                app.active_pane = .Editor
+                app.status_message = "Settings"
+                return true
+            }
+            if app.active_view == .Flashcards {
+                if ch == " " {
+                    app.show_card_answer = !app.show_card_answer
+                    return true
+                }
+                if ch == "1" || ch == "2" || ch == "3" || ch == "4" {
+                    grade_selected_flashcard(mut app, ch)
+                    return true
+                }
+            }
+            true
+        }
+        _ => true
+    }
+}
+
+// =============================================================================
+// Nocny 2 / Papier 2 Retained-Frame Renderer
+// =============================================================================
+
+priv fn render_rail(mut grid: CellGrid, app: TuiApp, x: u64, y: u64, w: u64, h: u64) {
+    let th = app.theme
+    let bg_st = CellStyle.plain(th.ink_muted, th.layer0)
+    grid.fill_rect(x, y, w, h, " ", bg_st)
+    if h == 0u64 || w == 0u64 {
+        return
+    }
+    let hdr_fg = if app.active_pane == .Rail { th.focus_blue } else { th.ink_faint }
+    grid.draw_text_safe(x + 1u64, y, if w > 1u64 { w - 1u64 } else { 0u64 }, "VIEWS", CellStyle.plain(hdr_fg, th.layer0).with_bold())
+
+    let labels: Vec<str> = [
+        "[n] Notes"
+        "[j] Jrnl"
+        "[t] Tasks"
+        "[h] Habit"
+        "[f] Cards"
+        "[g] Gym"
+        "[/] Find"
+        "[s] Sets"
+    ]
+    let views: Vec<TuiView> = [
+        .Notes
+        .Journal
+        .Tasks
+        .Habits
+        .Flashcards
+        .Gym
+        .Search
+        .Settings
+    ]
+    for i in 0u64..labels.len() {
+        let row_y = y + 1u64 + i
+        if row_y >= y + h {
+            break
+        }
+        let active = app.active_view == views[i]
+        let st = if active {
+            CellStyle.plain(th.coral, th.layer3).with_bold()
+        } else {
+            CellStyle.plain(th.ink_muted, th.layer0)
+        }
+        if active {
+            grid.fill_rect(x, row_y, w, 1u64, " ", st)
+        }
+        grid.draw_text_safe(x + 1u64, row_y, if w > 1u64 { w - 1u64 } else { 0u64 }, labels[i], st)
+    }
+}
+
+priv fn render_tree(mut grid: CellGrid, app: TuiApp, x: u64, y: u64, w: u64, h: u64) {
+    let th = app.theme
+    let bg_st = CellStyle.plain(th.ink_muted, th.layer1)
+    grid.fill_rect(x, y, w, h, " ", bg_st)
+    if h == 0u64 || w < 2u64 {
+        return
+    }
+    let hdr_fg = if app.active_pane == .Tree { th.focus_blue } else { th.ink_faint }
+    grid.draw_text_safe(x + 1u64, y, w - 1u64, "PAGES (${app.pages.len()})", CellStyle.plain(hdr_fg, th.layer1).with_bold())
+
+    if app.pages.is_empty() {
+        if h > 1u64 {
+            grid.draw_text_safe(x + 1u64, y + 1u64, w - 1u64, "(empty vault)", CellStyle.plain(th.ink_faint, th.layer1))
+        }
+        return
+    }
+
+    let visible_rows = h - 1u64
+    let scroll_off = if app.selected_tree_idx >= visible_rows {
+        app.selected_tree_idx - visible_rows + 1u64
+    } else {
+        0u64
+    }
+    for row_i in 0u64..visible_rows {
+        let idx = scroll_off + row_i
+        if idx >= app.pages.len() {
+            break
+        }
+        let row_y = y + 1u64 + row_i
+        let selected = idx == app.selected_tree_idx
+        let row_st = if selected {
+            CellStyle.plain(th.ink, th.layer3).with_bold()
+        } else {
+            CellStyle.plain(th.ink_muted, th.layer1)
+        }
+        if selected {
+            grid.fill_rect(x, row_y, w, 1u64, " ", row_st)
+            grid.set_cell(x, row_y, "▸", CellStyle.plain(th.coral, th.layer3).with_bold())
+        }
+        grid.draw_text_safe(x + 1u64, row_y, w - 1u64, app.pages[idx], row_st)
+    }
+}
+
+priv fn render_note_content(mut grid: CellGrid, app: TuiApp, x: u64, y: u64, w: u64, h: u64) {
+    let th = app.theme
+    if h == 0u64 || w == 0u64 {
+        return
+    }
+    let title_str = if app.active_page_title.is_empty() {
+        if app.active_view == .Journal { "Today's Journal" } else { "No page selected" }
+    } else {
+        app.active_page_title
+    }
+    grid.draw_text_safe(x, y, w, title_str, CellStyle.plain(th.ink, th.ground).with_bold())
+    if h <= 1u64 {
+        return
+    }
+    if !app.active_page_path.is_empty() {
+        grid.draw_text_safe(x, y + 1u64, w, app.active_page_path, CellStyle.plain(th.ink_faint, th.ground))
+    }
+    if h <= 2u64 {
+        return
+    }
+    let lines = split_lines_clean(app.active_page_content)
+    let avail = h - 2u64
+    for r in 0u64..avail {
+        let li = app.editor_scroll + r
+        if li >= lines.len() {
+            break
+        }
+        let line = lines[li]
+        let trimmed = line.trim()
+        let line_st = if trimmed.starts_with("#") {
+            CellStyle.plain(th.coral_text, th.ground).with_bold()
+        } else if trimmed.starts_with("- [x]") || trimmed.starts_with("- [X]") {
+            CellStyle.plain(th.green, th.ground)
+        } else if trimmed.starts_with("- [ ]") {
+            CellStyle.plain(th.amber, th.ground)
+        } else if trimmed.contains("[[") {
+            CellStyle.plain(th.link_blue, th.ground)
+        } else if trimmed.contains("#") {
+            CellStyle.plain(th.violet, th.ground)
+        } else {
+            CellStyle.plain(th.ink, th.ground)
+        }
+        grid.draw_text_safe(x, y + 2u64 + r, w, line, line_st)
+    }
+}
+
+priv fn render_tasks_view(mut grid: CellGrid, app: TuiApp, x: u64, y: u64, w: u64, h: u64) {
+    let th = app.theme
+    if h == 0u64 || w == 0u64 {
+        return
+    }
+    grid.draw_text_safe(x, y, w, "Tasks (${app.tasks.len()})  [Enter] Toggle", CellStyle.plain(th.ink, th.ground).with_bold())
+    if app.tasks.is_empty() {
+        if h > 1u64 {
+            grid.draw_text_safe(x, y + 1u64, w, "No tasks in vault.", CellStyle.plain(th.ink_faint, th.ground))
+        }
+        return
+    }
+    let avail = h - 1u64
+    let off = if app.selected_task_idx >= avail { app.selected_task_idx - avail + 1u64 } else { 0u64 }
+    for r in 0u64..avail {
+        let idx = off + r
+        if idx >= app.tasks.len() {
+            break
+        }
+        let item = app.tasks[idx]
+        let row_y = y + 1u64 + r
+        let sel = idx == app.selected_task_idx
+        let bg = if sel { th.layer3 } else { th.ground }
+        let fg = if item.completed { th.green } else if sel { th.ink } else { th.ink_muted }
+        let st = if sel { CellStyle.plain(fg, bg).with_bold() } else { CellStyle.plain(fg, bg) }
+        if sel {
+            grid.fill_rect(x, row_y, w, 1u64, " ", st)
+        }
+        let due_part = if item.due_label.is_empty() { "" } else { " (${item.due_label})" }
+        grid.draw_text_safe(x, row_y, w, "${item.status_label} ${item.text}${due_part}  ${item.path}", st)
+    }
+}
+
+priv fn render_habits_view(mut grid: CellGrid, app: TuiApp, x: u64, y: u64, w: u64, h: u64) {
+    let th = app.theme
+    if h == 0u64 || w == 0u64 {
+        return
+    }
+    grid.draw_text_safe(x, y, w, "Habits (${app.habits.len()})  [Enter] Toggle today", CellStyle.plain(th.ink, th.ground).with_bold())
+    if app.habits.is_empty() {
+        if h > 1u64 {
+            grid.draw_text_safe(x, y + 1u64, w, "No habits defined yet.", CellStyle.plain(th.ink_faint, th.ground))
+        }
+        return
+    }
+    let avail = h - 1u64
+    for r in 0u64..avail {
+        if r >= app.habits.len() {
+            break
+        }
+        let item = app.habits[r]
+        let sel = r == app.selected_habit_idx
+        let bg = if sel { th.layer3 } else { th.ground }
+        let st = if sel {
+            CellStyle.plain(th.coral_text, bg).with_bold()
+        } else {
+            CellStyle.plain(th.ink, bg)
+        }
+        if sel {
+            grid.fill_rect(x, y + 1u64 + r, w, 1u64, " ", st)
+        }
+        grid.draw_text_safe(
+            x
+            y + 1u64 + r
+            w
+            "${item.name} [${item.schedule}] streak:${item.current_streak} best:${item.longest_streak} total:${item.total_checks}"
+            st
+        )
+    }
+}
+
+priv fn render_flashcards_view(mut grid: CellGrid, app: TuiApp, x: u64, y: u64, w: u64, h: u64) {
+    let th = app.theme
+    if h == 0u64 || w == 0u64 {
+        return
+    }
+    grid.draw_text_safe(x, y, w, "Flashcards FSRS (${app.flashcards.len()} due)", CellStyle.plain(th.ink, th.ground).with_bold())
+    if app.flashcards.is_empty() {
+        if h > 1u64 {
+            grid.draw_text_safe(x, y + 1u64, w, "All caught up! Zero cards due.", CellStyle.plain(th.green, th.ground))
+        }
+        return
+    }
+    let card = app.flashcards[clamp_index(app.selected_card_idx, app.flashcards.len())]
+    if h > 1u64 {
+        grid.draw_text_safe(x, y + 1u64, w, "Deck: ${card.deck}  (${card.path})", CellStyle.plain(th.violet, th.ground))
+    }
+    if h > 2u64 {
+        grid.draw_text_safe(x, y + 2u64, w, "Q: ${card.question}", CellStyle.plain(th.ink, th.ground).with_bold())
+    }
+    if h > 3u64 {
+        if app.show_card_answer {
+            grid.draw_text_safe(x, y + 3u64, w, "A: ${card.answer}", CellStyle.plain(th.green, th.ground))
+        } else {
+            grid.draw_text_safe(x, y + 3u64, w, "[Space/Enter] Reveal answer", CellStyle.plain(th.ink_muted, th.ground))
+        }
+    }
+    if h > 4u64 {
+        grid.draw_text_safe(x, y + 4u64, w, "[1] Again  [2] Hard  [3] Good  [4] Easy", CellStyle.plain(th.coral_text, th.ground))
+    }
+}
+
+priv fn render_gym_view(mut grid: CellGrid, app: TuiApp, x: u64, y: u64, w: u64, h: u64) {
+    let th = app.theme
+    if h == 0u64 || w == 0u64 {
+        return
+    }
+    let ton_i = app.gym.total_tonnage_kg.to_i64()
+    grid.draw_text_safe(x, y, w, "Gym Tracker", CellStyle.plain(th.ink, th.ground).with_bold())
+    if h > 1u64 {
+        grid.draw_text_safe(x, y + 1u64, w, "Sessions: ${app.gym.session_count}  Total tonnage: ${ton_i} kg", CellStyle.plain(th.coral_text, th.ground))
+    }
+    if h > 2u64 {
+        grid.draw_text_safe(x, y + 2u64, w, "Personal Records (${app.gym.pr_labels.len()}):", CellStyle.plain(th.ink_muted, th.ground))
+    }
+    if h > 3u64 {
+        let avail = h - 3u64
+        for r in 0u64..avail {
+            if r >= app.gym.pr_labels.len() {
+                break
+            }
+            grid.draw_text_safe(x, y + 3u64 + r, w, "  * ${app.gym.pr_labels[r]}", CellStyle.plain(th.green, th.ground))
+        }
+    }
+}
+
+priv fn render_search_view(mut grid: CellGrid, app: TuiApp, x: u64, y: u64, w: u64, h: u64) {
+    let th = app.theme
+    if h == 0u64 || w == 0u64 {
+        return
+    }
+    let input_st = CellStyle.plain(th.ink, th.layer2).with_bold()
+    grid.fill_rect(x, y, w, 1u64, " ", input_st)
+    grid.draw_text_safe(x, y, w, "Search: ${app.search_query}_", input_st)
+    if h <= 1u64 {
+        return
+    }
+    if app.search_hits.is_empty() {
+        grid.draw_text_safe(x, y + 1u64, w, "No matches. Type to filter, Esc to close.", CellStyle.plain(th.ink_faint, th.ground))
+        return
+    }
+    let avail = h - 1u64
+    for r in 0u64..avail {
+        if r >= app.search_hits.len() {
+            break
+        }
+        let hit = app.search_hits[r]
+        let sel = r == app.selected_search_idx
+        let bg = if sel { th.layer3 } else { th.ground }
+        let st = if sel {
+            CellStyle.plain(th.coral_text, bg).with_bold()
+        } else {
+            CellStyle.plain(th.ink, bg)
+        }
+        if sel {
+            grid.fill_rect(x, y + 1u64 + r, w, 1u64, " ", st)
+        }
+        grid.draw_text_safe(x, y + 1u64 + r, w, "${hit.title} (${hit.path}) - ${hit.snippet}", st)
+    }
+}
+
+priv fn render_settings_view(mut grid: CellGrid, app: TuiApp, x: u64, y: u64, w: u64, h: u64) {
+    let th = app.theme
+    if h == 0u64 || w == 0u64 {
+        return
+    }
+    grid.draw_text_safe(x, y, w, "Settings  [T/Enter] Toggle theme", CellStyle.plain(th.ink, th.ground).with_bold())
+    if h > 1u64 {
+        grid.draw_text_safe(x, y + 1u64, w, "Theme:    ${th.label()} (${th.id()})", CellStyle.plain(th.coral_text, th.ground))
+    }
+    if h > 2u64 {
+        grid.draw_text_safe(x, y + 2u64, w, "Vault:    ${app.vault_path}", CellStyle.plain(th.ink_muted, th.ground))
+    }
+    if h > 3u64 {
+        grid.draw_text_safe(x, y + 3u64, w, "Language: ${app.shell.language}", CellStyle.plain(th.ink_muted, th.ground))
+    }
+    if h > 4u64 {
+        grid.draw_text_safe(x, y + 4u64, w, "E2EE TCB: delegated to audited Rust FFI", CellStyle.plain(th.violet, th.ground))
+    }
+}
+
+priv fn render_main_view(mut grid: CellGrid, app: TuiApp, x: u64, y: u64, w: u64, h: u64) {
+    let th = app.theme
+    grid.fill_rect(x, y, w, h, " ", CellStyle.plain(th.ink, th.ground))
+    if w == 0u64 || h == 0u64 {
+        return
+    }
+    // Signature Nocny 2 / Papier 2 live margin rule in Coral on the left of the reading surface
+    let margin_fg = if app.active_pane == .Editor { th.coral } else { th.ink_faint }
+    for row in y..(y + h) {
+        grid.set_cell(x, row, "│", CellStyle.plain(margin_fg, th.ground))
+    }
+    if w <= 2u64 {
+        return
+    }
+    let cx = x + 2u64
+    let cw = w - 2u64
+    let target_view = if app.active_view == .CommandPalette { app.prev_view } else { app.active_view }
+    match target_view {
+        .Notes | .Journal => render_note_content(mut grid, app, cx, y, cw, h)
+        .Tasks => render_tasks_view(mut grid, app, cx, y, cw, h)
+        .Habits => render_habits_view(mut grid, app, cx, y, cw, h)
+        .Flashcards => render_flashcards_view(mut grid, app, cx, y, cw, h)
+        .Gym => render_gym_view(mut grid, app, cx, y, cw, h)
+        .Search => render_search_view(mut grid, app, cx, y, cw, h)
+        .Settings => render_settings_view(mut grid, app, cx, y, cw, h)
+        .CommandPalette => render_note_content(mut grid, app, cx, y, cw, h)
+    }
+}
+
+priv fn render_inspector(mut grid: CellGrid, app: TuiApp, x: u64, y: u64, w: u64, h: u64) {
+    let th = app.theme
+    grid.fill_rect(x, y, w, h, " ", CellStyle.plain(th.ink_muted, th.layer2))
+    if h == 0u64 || w < 2u64 {
+        return
+    }
+    let hdr_fg = if app.active_pane == .Inspector { th.focus_blue } else { th.ink_faint }
+    grid.draw_text_safe(x + 1u64, y, w - 1u64, "INSPECTOR", CellStyle.plain(hdr_fg, th.layer2).with_bold())
+    let cw = w - 1u64
+    if h > 1u64 {
+        grid.draw_text_safe(x + 1u64, y + 1u64, cw, "Pages: ${app.pages.len()}", CellStyle.plain(th.ink, th.layer2))
+    }
+    if h > 2u64 {
+        grid.draw_text_safe(x + 1u64, y + 2u64, cw, "Tasks: ${app.tasks.len()}", CellStyle.plain(th.amber, th.layer2))
+    }
+    if h > 3u64 {
+        grid.draw_text_safe(x + 1u64, y + 3u64, cw, "Cards: ${app.flashcards.len()}", CellStyle.plain(th.violet, th.layer2))
+    }
+    if h > 4u64 {
+        grid.draw_text_safe(x + 1u64, y + 4u64, cw, "Habits: ${app.habits.len()}", CellStyle.plain(th.green, th.layer2))
+    }
+    if h > 5u64 {
+        grid.draw_text_safe(x + 1u64, y + 5u64, cw, "Theme: ${th.label()}", CellStyle.plain(th.coral_text, th.layer2))
+    }
+}
+
+priv fn render_command_palette_overlay(mut grid: CellGrid, app: TuiApp) {
+    let th = app.theme
+    let cols = app.cols
+    let rows = app.rows
+    let modal_w = if cols >= 56u64 { 52u64 } else { cols - 2u64 }
+    let modal_h = if rows >= 14u64 { 10u64 } else { rows - 2u64 }
+    let mx = (cols - modal_w) / 2u64
+    let my = (rows - modal_h) / 2u64
+
+    let border_st = CellStyle.plain(th.focus_blue, th.layer4)
+    let fill_st = CellStyle.plain(th.ink, th.layer4)
+    grid.draw_box(mx, my, modal_w, modal_h, "Command Palette", border_st, fill_st)
+
+    if modal_w <= 4u64 || modal_h <= 3u64 {
+        return
+    }
+    let iw = modal_w - 4u64
+    let ix = mx + 2u64
+    grid.draw_text_safe(ix, my + 1u64, iw, "> ${app.palette_query}_", CellStyle.plain(th.coral_text, th.layer4).with_bold())
+
+    let list_h = modal_h - 3u64
+    for r in 0u64..list_h {
+        if r >= app.commands.len() {
+            break
+        }
+        let cmd = app.commands[r]
+        let sel = r == app.selected_command_idx
+        let bg = if sel { th.layer3 } else { th.layer4 }
+        let st = if sel {
+            CellStyle.plain(th.coral, bg).with_bold()
+        } else {
+            CellStyle.plain(th.ink_muted, bg)
+        }
+        if sel {
+            grid.fill_rect(ix, my + 2u64 + r, iw, 1u64, " ", st)
+        }
+        let hk = if cmd.hotkey.is_empty() { "" } else { " [${cmd.hotkey}]" }
+        grid.draw_text_safe(ix, my + 2u64 + r, iw, "${cmd.label}${hk}", st)
+    }
+}
+
+/// Renders the current `TuiApp` state into a retained `CellGrid` using Nocny 2 /
+/// Papier 2 colors and `draw_text_safe` sanitization on every string.
+pub fn TuiApp.render(mut app: TuiApp) -> CellGrid {
+    app.cols = clamp_tui_cols(app.cols)
+    app.rows = clamp_tui_rows(app.rows)
+    let th = app.theme
+    let cols = app.cols
+    let rows = app.rows
+    let grid = CellGrid.new(cols, rows, CellStyle.plain(th.ink, th.ground))
+
+    // Top bar (y = 0)
+    let bar_st = CellStyle.plain(th.ink_muted, th.layer0)
+    grid.fill_rect(0u64, 0u64, cols, 1u64, " ", bar_st)
+    grid.draw_text_safe(1u64, 0u64, cols - 1u64, "Brulion", CellStyle.plain(th.coral, th.layer0).with_bold())
+    let header_meta = " | ${view_label(app.active_view)} | ${th.label()} | ${app.vault_path}"
+    if cols > 10u64 {
+        grid.draw_text_safe(9u64, 0u64, cols - 9u64, header_meta, bar_st)
+    }
+
+    if app.is_compact() {
+        // Compact phone/narrow layout (< 80 cols): 1-pane + bottom tab bar + status bar
+        let body_h = rows - 3u64
+        if app.active_view == .Notes && app.active_pane == .Tree {
+            render_tree(mut grid, app, 0u64, 1u64, cols, body_h)
+        } else {
+            render_main_view(mut grid, app, 0u64, 1u64, cols, body_h)
+        }
+        // Bottom tab bar (y = rows - 2)
+        let tab_y = rows - 2u64
+        let tab_st = CellStyle.plain(th.ink_muted, th.layer2)
+        grid.fill_rect(0u64, tab_y, cols, 1u64, " ", tab_st)
+        grid.draw_text_safe(1u64, tab_y, cols - 1u64, "n:Not j:Jrn t:Tsk h:Hab f:Crd g:Gym", CellStyle.plain(th.coral_text, th.layer2))
+    } else {
+        // Desktop 3-pane (or 4-pane with Inspector >= 110 cols) layout
+        let body_h = rows - 2u64
+        let rail_w = 11u64
+        let tree_w = 24u64
+        let insp_w = if cols >= INSPECTOR_BREAKPOINT_COLS { 24u64 } else { 0u64 }
+        let main_x = rail_w + tree_w
+        let main_w = cols - main_x - insp_w
+
+        render_rail(mut grid, app, 0u64, 1u64, rail_w, body_h)
+        render_tree(mut grid, app, rail_w, 1u64, tree_w, body_h)
+        render_main_view(mut grid, app, main_x, 1u64, main_w, body_h)
+        if insp_w > 0u64 {
+            render_inspector(mut grid, app, main_x + main_w, 1u64, insp_w, body_h)
+        }
+    }
+
+    // Bottom status bar (y = rows - 1)
+    let status_y = rows - 1u64
+    grid.fill_rect(0u64, status_y, cols, 1u64, " ", bar_st)
+    let mode_tag = if app.is_compact() { "COMPACT" } else { "DESKTOP" }
+    let status_line = "[${pane_label(app.active_pane)}] ${app.status_message} | ${mode_tag} ${cols}x${rows} | Ctrl+P / T q"
+    grid.draw_text_safe(1u64, status_y, cols - 1u64, status_line, bar_st)
+
+    // Floating Command Palette modal overlay
+    if app.active_view == .CommandPalette {
+        render_command_palette_overlay(mut grid, app)
+    }
+
+    grid
+}
+
+/// Renders the next frame and emits the minimal differential 24-bit ANSI stream
+/// against `app.prev_frame`, updating `app.prev_frame` in place.
+/// Returns `""` (zero bytes) when the rendered grid is identical to `prev_frame`.
+pub fn TuiApp.render_ansi_frame(mut app: TuiApp) -> str {
+    let next = app.render()
+    let ansi = match app.prev_frame {
+        .Some(prev) => render_diff_ansi(prev, next)
+        .None => render_full_ansi(next)
+    }
+    app.prev_frame = .Some(next)
+    ansi
+}

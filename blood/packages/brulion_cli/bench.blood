@@ -473,3 +473,90 @@ pub fn bench_sync_three_way_plan(mut b: std.perf.Bencher) -> u64 {
     }
     acc
 }
+
+pub fn bench_wcag_contrast_matrix(mut b: std.perf.Bencher) -> u64 {
+    let acc = 0u64
+    while b.step() {
+        let r1 = brulion_ui_state.wcag_contrast_ratio("#ededf0", "#000000")
+        let r2 = brulion_ui_state.wcag_contrast_ratio("#ff7a66", "#000000")
+        let r3 = brulion_ui_state.wcag_contrast_ratio("#1f2430", "#fbfcfd")
+        let r4 = brulion_ui_state.wcag_contrast_ratio("#b8461c", "#f0f2f5")
+        let ok = if r1 >= 4.5 && r2 >= 4.5 && r3 >= 4.5 && r4 >= 4.5 { 4u64 } else { 0u64 }
+        acc = acc.wrapping_add(ok)
+    }
+    acc
+}
+
+pub fn bench_ui_store_dispatch(mut b: std.perf.Bencher) -> u64 {
+    let acc = 0u64
+    while b.step() {
+        let st = brulion_ui_state.UiStoreState.new("/vault")
+        let r1 = brulion_ui_state.dispatch_ui_action_json(mut st, "{\"type\":\"navigate\",\"destination\":\"tasks\"}")
+        let r2 = brulion_ui_state.dispatch_ui_action_json(mut st, "{\"type\":\"markDirty\",\"path\":\"Plan.md\"}")
+        let r3 = brulion_ui_state.dispatch_ui_action_json(mut st, "{\"type\":\"requestQuit\"}")
+        let r4 = brulion_ui_state.dispatch_ui_action_json(mut st, "{\"type\":\"relockAll\"}")
+        acc = acc.wrapping_add(r1.len() + r2.len() + r3.len() + r4.len())
+    }
+    acc
+}
+
+pub fn bench_codegen_all_4_targets(mut b: std.perf.Bencher) -> u64 {
+    let acc = 0u64
+    while b.step() {
+        let bundles = brulion_codegen.generate_all_targets()
+        let n = 0u64
+        for bundle in bundles {
+            n += bundle.files.len()
+        }
+        acc = acc.wrapping_add(n)
+    }
+    acc
+}
+
+pub fn bench_tui_sanitize_and_render(mut b: std.perf.Bencher) -> u64 {
+    let theme = brulion_tui.TuiTheme.nocny2()
+    let raw = "Plan \x1b]52;c;cHdu\x07\x1b[31mZażółć gęślą jaźń\x1b[0m #praca"
+    let base_style = brulion_tui.CellStyle.plain(theme.ink, theme.ground)
+    let baseline = brulion_tui.CellGrid.new(120u64, 40u64, base_style)
+    let acc = 0u64
+    while b.step() {
+        let safe = brulion_tui.sanitize_terminal_text(raw)
+        let g = brulion_tui.CellGrid.new(120u64, 40u64, base_style)
+        g.draw_text_safe(2u64, 1u64, 80u64, safe, base_style)
+        g.draw_text_safe(2u64, 2u64, 40u64, "Updated row", base_style)
+        let diff = brulion_tui.render_diff_ansi(baseline, g)
+        acc = acc.wrapping_add(safe.len() + diff.len())
+    }
+    acc
+}
+
+pub fn bench_shell_layout_solver(mut b: std.perf.Bencher) -> u64 {
+    let toggles = brulion_ui_shells.LayoutToggles {
+        rail_expanded: false
+        tree_open: true
+        inspector_open: true
+    }
+    let acc = 0u64
+    while b.step() {
+        let g1 = brulion_ui_shells.solve_shell_layout(390u64, 844u64, toggles)
+        let g2 = brulion_ui_shells.solve_shell_layout(768u64, 1024u64, toggles)
+        let g3 = brulion_ui_shells.solve_shell_layout(1440u64, 900u64, toggles)
+        acc = acc.wrapping_add(g1.content.w + g2.content.w + g3.content.w)
+    }
+    acc
+}
+
+pub fn bench_i18n_polish_plural(mut b: std.perf.Bencher) -> u64 {
+    let params: Vec<(str, str)> = [("name", "Projekt"), ("count", "23")]
+    let acc = 0u64
+    while b.step() {
+        let c1 = brulion_ui_state.plural_category(.Pl, 1u64)
+        let c2 = brulion_ui_state.plural_category(.Pl, 12u64)
+        let c3 = brulion_ui_state.plural_category(.Pl, 23u64)
+        let s = brulion_ui_state.format_template("Notatnik {name}: {count} zadań", params)
+        let bonus = if c1 == .One && c2 == .Many && c3 == .Few { 3u64 } else { 0u64 }
+        acc = acc.wrapping_add(s.len() + bonus)
+    }
+    acc
+}
+

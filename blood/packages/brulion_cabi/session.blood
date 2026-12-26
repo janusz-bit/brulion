@@ -1,0 +1,647 @@
+namespace brulion_cabi
+
+// =============================================================================
+// Fixed-Width C11 ABI Status & Platform Codes (`contracts/brulion_ffi.h`)
+// =============================================================================
+
+/// Operation succeeded.
+pub const STATUS_OK: u32 = 0u32
+/// Invalid handle, out-of-range platform code, or empty/invalid argument.
+pub const STATUS_INVALID_ARGUMENT: u32 = 1u32
+/// Input byte slice was not valid UTF-8.
+pub const STATUS_INVALID_UTF8: u32 = 2u32
+/// JSON-RPC dispatch returned a structured application error (`{"code":...,"message":...}`).
+pub const STATUS_RPC_ERROR: u32 = 3u32
+/// Internal runtime allocation or serialization failure.
+pub const STATUS_INTERNAL_ERROR: u32 = 4u32
+/// Reserved status code matching `BRULION_STATUS_PANIC` for trap/panic boundary detection.
+pub const STATUS_PANIC: u32 = 5u32
+/// Caller output buffer was smaller than `needed`; zero bytes were written and retry is safe.
+pub const STATUS_BUFFER_TOO_SMALL: u32 = 6u32
+/// Session handle is currently leased by another concurrent call.
+pub const STATUS_BUSY: u32 = 7u32
+/// Requested platform or host capability is unsupported.
+pub const STATUS_UNSUPPORTED_PLATFORM: u32 = 8u32
+
+/// Target platform codes matching `BrulionPlatform` in `contracts/brulion_ffi.h`.
+pub const PLATFORM_LINUX: u32 = 0u32
+pub const PLATFORM_MACOS: u32 = 1u32
+pub const PLATFORM_WINDOWS: u32 = 2u32
+pub const PLATFORM_ANDROID: u32 = 3u32
+pub const PLATFORM_IOS: u32 = 4u32
+pub const PLATFORM_WEB: u32 = 5u32
+pub const PLATFORM_MAX: u32 = 5u32
+
+/// Structured JSON error payload returned on `STATUS_RPC_ERROR` (matching `contracts/brulion_ffi.h`).
+@derive(Eq, Show, std.Json)
+pub struct RpcErrorPayload {
+    pub code: str
+    pub message: str
+}
+
+/// Linear native C-ABI session wrapping a live `brulion_shell.AppShell`, an optional isolated
+/// `std.sys.MemoryVolume` (`.Some` for in-memory sessions, `.None` for disk-backed sessions),
+/// monotonic persistence revision counter, and lossless two-phase buffer-sizing caches.
+pub linear struct CabiSession {
+    pub shell: brulion_shell.AppShell
+    pub vol: Option<std.sys.MemoryVolume>
+    pub platform: u32
+    pub config_dir: str
+    pub data_dir: str
+    pub persistence_rev: u64
+    pub pending_events_json: Option<str>
+    pub pending_rpc_method: Option<str>
+    pub pending_rpc_params: Option<str>
+    pub pending_rpc_ok: bool
+    pub pending_rpc_payload: Option<str>
+}
+
+/// Returns `true` when `platform` is one of the 6 canonical `BrulionPlatform` codes (`0..=5`).
+pub fn is_valid_platform(platform: u32) -> bool {
+    platform <= PLATFORM_MAX
+}
+
+/// Returns the deterministic type-tagged `std.hot.BoxKey<CabiSession>` for handle validation.
+pub fn session_box_key() -> std.hot.BoxKey<CabiSession> {
+    std.hot.box_key<CabiSession>()
+}
+
+/// Explicitly consumes a linear `CabiSession` and closes its owned `MemoryVolume` if present.
+pub fn close_cabi_session(move s: CabiSession) {
+    let CabiSession { vol, .. } = move s
+    match move vol {
+        .Some(v) => std.sys.MemoryVolume.close(move v)
+        .None => {}
+    }
+}
+
+/// Two-phase exact byte-copy helper:
+/// - Always sets `needed = payload.len()`.
+/// - If `out.len() < payload.len()`, writes ZERO bytes into `out` and returns `STATUS_BUFFER_TOO_SMALL`.
+/// - Otherwise copies every byte of `payload` into `out[0..payload.len()]` and returns `STATUS_OK`.
+pub fn write_out_bytes(payload: [u8], mut out: [u8], mut needed: u64) -> u32 {
+    let n = payload.len()
+    needed = n
+    if out.len() < n {
+        return STATUS_BUFFER_TOO_SMALL
+    }
+    for i in 0u64..n {
+        out[i] = payload[i]
+    }
+    STATUS_OK
+}
+
+/// Reads the host UTC wall clock and converts it into `brulion_dates.DateTime`.
+pub fn current_utc_datetime() -> brulion_dates.DateTime needs { std.sys.Clock } {
+    let dt = std.time.utc(std.sys.Clock.wall())
+    brulion_dates.DateTime {
+        date: brulion_dates.Date {
+            year: dt.date.year.to_i64()
+            month: dt.date.month
+            day: dt.date.day
+        }
+        time: .Some(brulion_dates.Time {
+            hour: dt.time.hour
+            minute: dt.time.minute
+        })
+    }
+}
+
+/// Returns `true` when a successful canonical JSON-RPC method mutates vault or session state
+/// and therefore advances `persistence_rev`.
+pub fn is_mutating_rpc(method: str) -> bool {
+    if method == "vault.create"
+        || method == "vault.open"
+        || method == "vault.close"
+        || method == "vault.delete"
+        || method == "vault.openDocs"
+        || method == "vault.setConfig"
+        || method == "folder.create"
+        || method == "journal.dayPage"
+        || method == "journal.capture"
+        || method == "page.write"
+        || method == "page.append"
+        || method == "page.unappend"
+        || method == "page.create"
+        || method == "page.followLink"
+        || method == "page.rename"
+        || method == "page.move"
+        || method == "page.delete"
+        || method == "page.toggleFavorite"
+        || method == "page.setProperty"
+        || method == "page.deleteProperty"
+        || method == "page.merge"
+        || method == "page.extract"
+        || method == "page.createUnique"
+        || method == "page.linkMention"
+        || method == "page.saveAttachment"
+        || method == "pages.bulkAction"
+    {
+        return true
+    }
+
+    if method == "editor.open"
+        || method == "editor.command"
+        || method == "editor.inputRule"
+        || method == "editor.pasteHtml"
+        || method == "tasks.toggle"
+        || method == "tasks.add"
+        || method == "tasks.update"
+        || method == "tasks.saveQuery"
+        || method == "tasks.deleteQuery"
+        || method == "search.save"
+        || method == "search.delete"
+        || method == "tags.rename"
+        || method == "graph.saveConfig"
+        || method == "commands.run"
+        || method == "tabs.open"
+        || method == "tabs.close"
+        || method == "tabs.select"
+        || method == "tabs.pin"
+        || method == "sync.trigger"
+        || method == "agents.send"
+        || method == "agents.fork"
+        || method == "agents.rename"
+        || method == "agents.delete"
+        || method == "agents.recordTurn"
+        || method == "settings.set"
+        || method == "theme.setAppearance"
+        || method == "theme.resetLook"
+        || method == "themes.apply"
+    {
+        return true
+    }
+
+    if method == "extensions.toggle"
+        || method == "extensions.runCommand"
+        || method == "extensions.saveSource"
+        || method == "extensions.restoreBuiltIn"
+        || method == "extensions.approveVersion"
+        || method == "extensions.setSetting"
+        || method == "extensions.resetSettings"
+        || method == "extensions.activateContribution"
+        || method == "extensions.answerQuestion"
+        || method == "macros.save"
+        || method == "macros.delete"
+        || method == "backups.create"
+        || method == "backups.restore"
+        || method == "backups.saveConfig"
+        || method == "backups.delete"
+        || method == "backups.runScheduled"
+        || method == "backups.restoreFromFile"
+        || method == "io.importFiles"
+        || method == "flashcards.review"
+        || method == "flashcards.saveSettings"
+        || method == "flashcards.fitFsrs"
+        || method == "flashcards.saveOcclusion"
+        || method == "habits.toggle"
+        || method == "habits.create"
+        || method == "habits.update"
+        || method == "habits.delete"
+        || method == "habits.log"
+        || method == "gym.logSet"
+        || method == "gym.startPlan"
+        || method == "gym.toggleExercise"
+        || method == "gym.logWeight"
+    {
+        return true
+    }
+
+    method == "canvas.save"
+        || method == "conflicts.resolve"
+        || method == "replace.apply"
+        || method == "replace.undo"
+        || method == "notifications.markAllRead"
+        || method == "trash.restore"
+        || method == "trash.deletePermanent"
+        || method == "trash.empty"
+        || method == "history.restore"
+        || method == "cleanup.trash"
+        || method == "periodic.open"
+        || method == "templates.createPage"
+        || method == "templates.saveFromPage"
+        || method == "templates.insert"
+        || method == "vim.feed"
+        || method == "vim.reset"
+        || method == "comments.add"
+        || method == "comments.resolve"
+        || method == "comments.delete"
+        || method == "drawing.save"
+        || method == "drawing.importExcalidraw"
+        || method == "bases.save"
+        || method == "bases.saveCells"
+        || method == "properties.manage"
+        || method == "bookmarks.save"
+        || method == "snippets.save"
+        || method == "snippets.toggle"
+        || method == "snippets.delete"
+        || method == "hotkeys.set"
+        || method == "hotkeys.resetAll"
+        || method == "workspaces.save"
+        || method == "qr.receive"
+        || method == "spell.addWord"
+        || method == "spell.ignoreWord"
+        || method == "spell.setConfig"
+        || method == "writing.request"
+        || method == "writing.finish"
+        || method == "table.mutate"
+        || method == "layout.set"
+        || method == "layout.reset"
+        || method == "media.modelAction"
+        || method == "widgets.applyInbox"
+        || method == "reminders.snooze"
+        || method == "reminders.dismissMissed"
+}
+
+// =============================================================================
+// Plain Pure-Blood C-ABI Implementation Functions
+// (Delegated to by `@export(...)` shims in `exports.blood` and called directly in tests)
+// =============================================================================
+
+/// Returns `BRULION_BLOOD_ABI_VERSION` (`1u32`).
+pub fn abi_version() -> u32 {
+    BRULION_BLOOD_ABI_VERSION
+}
+
+/// Copies the UTF-8 Brulion SemVer string (`"0.55.0"`) using two-phase sizing.
+pub fn write_version(mut out: [u8], mut needed: u64) -> u32 {
+    write_out_bytes(BRULION_BLOOD_VERSION, mut out, mut needed)
+}
+
+/// Copies the canonical Nocny 2 / Papier 2 design-tokens JSON document using two-phase sizing.
+pub fn write_design_tokens_json(mut out: [u8], mut needed: u64) -> u32 {
+    write_out_bytes(DESIGN_TOKENS_JSON, mut out, mut needed)
+}
+
+/// Allocates a new isolated in-memory session (`std.sys.MemoryVolume`) and writes its `std.hot`
+/// handle to `out_handle`. Rejects `platform > 5u32` with `STATUS_INVALID_ARGUMENT`.
+pub fn session_new_memory(platform: u32, mut out_handle: u64) -> u32 needs { std.sys.Clock } {
+    out_handle = 0u64
+    if !is_valid_platform(platform) {
+        return STATUS_INVALID_ARGUMENT
+    }
+    let now = current_utc_datetime()
+    let sess = CabiSession {
+        shell: brulion_shell.AppShell.new(now)
+        vol: .Some(std.sys.MemoryVolume.new())
+        platform
+        config_dir: ""
+        data_dir: ""
+        persistence_rev: 0u64
+        pending_events_json: .None
+        pending_rpc_method: .None
+        pending_rpc_params: .None
+        pending_rpc_ok: false
+        pending_rpc_payload: .None
+    }
+    match std.hot.try_box_new_shared_with_key(move sess, session_box_key()) {
+        .Ok(h) => {
+            out_handle = h
+            STATUS_OK
+        }
+        .Err(s2) => {
+            close_cabi_session(move s2)
+            STATUS_INTERNAL_ERROR
+        }
+    }
+}
+
+/// Allocates a new filesystem-backed session (`vol: .None`, dispatching over `std.sys.Fs`) and
+/// writes its `std.hot` handle to `out_handle`. Validates `platform` (`0..=5`) and UTF-8 dirs.
+pub fn session_new_disk(
+    config_dir: [u8]
+    data_dir: [u8]
+    platform: u32
+    mut out_handle: u64
+) -> u32 needs { std.sys.Clock } {
+    out_handle = 0u64
+    if !is_valid_platform(platform) {
+        return STATUS_INVALID_ARGUMENT
+    }
+    let cfg_str = match (try std.text.from_utf8_slice(config_dir)) {
+        .Ok(s) => s
+        .Err(_) => return STATUS_INVALID_UTF8
+    }
+    let data_str = match (try std.text.from_utf8_slice(data_dir)) {
+        .Ok(s) => s
+        .Err(_) => return STATUS_INVALID_UTF8
+    }
+    let now = current_utc_datetime()
+    let sess = CabiSession {
+        shell: brulion_shell.AppShell.new(now)
+        vol: .None
+        platform
+        config_dir: cfg_str
+        data_dir: data_str
+        persistence_rev: 0u64
+        pending_events_json: .None
+        pending_rpc_method: .None
+        pending_rpc_params: .None
+        pending_rpc_ok: false
+        pending_rpc_payload: .None
+    }
+    match std.hot.try_box_new_shared_with_key(move sess, session_box_key()) {
+        .Ok(h) => {
+            out_handle = h
+            STATUS_OK
+        }
+        .Err(s2) => {
+            close_cabi_session(move s2)
+            STATUS_INTERNAL_ERROR
+        }
+    }
+}
+
+/// Retires a session handle, closing any owned `MemoryVolume`.
+/// Returns `STATUS_INVALID_ARGUMENT` on zero, bogus, or already-freed handles (immune to UAF/double-free),
+/// and `STATUS_BUSY` if another call concurrently holds a lease on the handle.
+pub fn session_free(handle: u64) -> u32 {
+    if handle == 0u64 {
+        return STATUS_INVALID_ARGUMENT
+    }
+    match std.hot.try_box_ticket(handle, session_box_key()) {
+        .Claimed { value: ticket } => {
+            let (lease, sess) = std.hot.box_open(move ticket)
+            close_cabi_session(move sess)
+            std.hot.box_retire(move lease)
+            STATUS_OK
+        }
+        .Busy => STATUS_BUSY
+        .Invalid => STATUS_INVALID_ARGUMENT
+    }
+}
+
+/// Dispatches one JSON-RPC call against `handle` using two-phase exact byte sizing.
+///
+/// - Validates UTF-8 of `method` (non-empty) and `params_json` (empty treated as `"{}"`).
+/// - Executes over the session's `MemoryVolume` (`MemFs` + `VolumeSwap`) for in-memory sessions,
+///   or directly over `std.sys.Fs` (`SystemFs` / `Host`) for disk-backed sessions.
+/// - Preserves lossless two-phase retry semantics: if `out.len() < needed`, caches the completed
+///   reply for `(method, params)` and returns `STATUS_BUFFER_TOO_SMALL` so retrying with `needed`
+///   bytes copies the exact payload without re-executing mutating RPCs.
+/// - On RPC error (including fail-closed `delegate_rust_ffi` for the 12 `encryption.*`/`lock.*`
+///   TCB methods), encodes `{"code":...,"message":...}` and returns `STATUS_RPC_ERROR`
+///   (or `STATUS_BUFFER_TOO_SMALL` if `out` is too small for the error JSON).
+pub fn session_rpc_call(
+    handle: u64
+    method: [u8]
+    params_json: [u8]
+    mut out: [u8]
+    mut needed: u64
+) -> u32 needs { std.sys.Fs } {
+    needed = 0u64
+    if handle == 0u64 {
+        return STATUS_INVALID_ARGUMENT
+    }
+    let method_str = match (try std.text.from_utf8_slice(method)) {
+        .Ok(s) => s
+        .Err(_) => return STATUS_INVALID_UTF8
+    }
+    if method_str.is_empty() {
+        return STATUS_INVALID_ARGUMENT
+    }
+    let raw_params = match (try std.text.from_utf8_slice(params_json)) {
+        .Ok(s) => s
+        .Err(_) => return STATUS_INVALID_UTF8
+    }
+    let params_str = if raw_params.is_empty() { "{}" } else { raw_params }
+
+    let ticket = match std.hot.try_box_ticket(handle, session_box_key()) {
+        .Claimed { value: t } => move t
+        .Busy => return STATUS_BUSY
+        .Invalid => return STATUS_INVALID_ARGUMENT
+    }
+
+    let (lease, sess) = std.hot.box_open(move ticket)
+    let CabiSession {
+        shell
+        vol
+        platform
+        config_dir
+        data_dir
+        persistence_rev
+        pending_events_json
+        pending_rpc_method
+        pending_rpc_params
+        pending_rpc_ok
+        pending_rpc_payload
+    } = move sess
+
+    // Check if this is a two-phase sizing retry for the exact same (method, params) whose output
+    // previously returned STATUS_BUFFER_TOO_SMALL.
+    let cache_hit = match (pending_rpc_method, pending_rpc_params, pending_rpc_payload) {
+        (.Some(cm), .Some(cp), .Some(_)) => cm == method_str && cp == params_str
+        _ => false
+    }
+
+    if cache_hit {
+        let cached_payload = match pending_rpc_payload {
+            .Some(p) => p
+            .None => ""
+        }
+        let copy_st = write_out_bytes(cached_payload, mut out, mut needed)
+        let final_st = if copy_st == STATUS_BUFFER_TOO_SMALL {
+            STATUS_BUFFER_TOO_SMALL
+        } else if pending_rpc_ok {
+            STATUS_OK
+        } else {
+            STATUS_RPC_ERROR
+        }
+        let next_sess = if copy_st == STATUS_BUFFER_TOO_SMALL {
+            CabiSession {
+                shell
+                vol: move vol
+                platform
+                config_dir
+                data_dir
+                persistence_rev
+                pending_events_json
+                pending_rpc_method: .Some(method_str)
+                pending_rpc_params: .Some(params_str)
+                pending_rpc_ok
+                pending_rpc_payload: .Some(cached_payload)
+            }
+        } else {
+            CabiSession {
+                shell
+                vol: move vol
+                platform
+                config_dir
+                data_dir
+                persistence_rev
+                pending_events_json
+                pending_rpc_method: .None
+                pending_rpc_params: .None
+                pending_rpc_ok: false
+                pending_rpc_payload: .None
+            }
+        }
+        std.hot.box_restore(move lease, move next_sess)
+        return final_st
+    }
+
+    let reply = brulion_shell.ShellReply {
+        ok: false
+        method: ""
+        result_json: ""
+        error_code: ""
+        error_message: ""
+        route: .NativeBlood
+    }
+    let vol_back: Option<std.sys.MemoryVolume> = match move vol {
+        .Some(v) => {
+            let mv = move v
+            provide { std.sys.MemFs } {
+                std.sys.VolumeSwap.swap(mut mv)
+                defer std.sys.VolumeSwap.swap(mut mv)
+                reply = shell.call(method_str, params_str)
+            }
+            .Some(move mv)
+        }
+        .None => {
+            reply = shell.call(method_str, params_str)
+            .None
+        }
+    }
+
+    let next_rev = if reply.ok && is_mutating_rpc(method_str) {
+        persistence_rev + 1u64
+    } else {
+        persistence_rev
+    }
+
+    let payload = if reply.ok {
+        reply.result_json
+    } else {
+        std.json.encode(RpcErrorPayload {
+            code: reply.error_code
+            message: reply.error_message
+        })
+    }
+
+    let copy_st = write_out_bytes(payload, mut out, mut needed)
+    let (final_st, saved_method, saved_params, saved_ok, saved_payload) = if copy_st == STATUS_BUFFER_TOO_SMALL {
+        (
+            STATUS_BUFFER_TOO_SMALL,
+            Option<str>.Some(method_str),
+            Option<str>.Some(params_str),
+            reply.ok,
+            Option<str>.Some(payload),
+        )
+    } else if reply.ok {
+        (STATUS_OK, Option<str>.None, Option<str>.None, false, Option<str>.None)
+    } else {
+        (STATUS_RPC_ERROR, Option<str>.None, Option<str>.None, false, Option<str>.None)
+    }
+
+    let restored = CabiSession {
+        shell
+        vol: move vol_back
+        platform
+        config_dir
+        data_dir
+        persistence_rev: next_rev
+        pending_events_json
+        pending_rpc_method: saved_method
+        pending_rpc_params: saved_params
+        pending_rpc_ok: saved_ok
+        pending_rpc_payload: saved_payload
+    }
+    std.hot.box_restore(move lease, move restored)
+    final_st
+}
+
+/// Drains queued `HostEvent`s as a JSON array (`[...]`) using lossless two-phase buffer sizing.
+/// If `out.len() < needed`, the encoded drained batch is retained in `pending_events_json` so the
+/// caller's retry with `needed` bytes NEVER loses a single event.
+pub fn session_poll_events(
+    handle: u64
+    mut out: [u8]
+    mut needed: u64
+) -> u32 {
+    needed = 0u64
+    if handle == 0u64 {
+        return STATUS_INVALID_ARGUMENT
+    }
+    let ticket = match std.hot.try_box_ticket(handle, session_box_key()) {
+        .Claimed { value: t } => move t
+        .Busy => return STATUS_BUSY
+        .Invalid => return STATUS_INVALID_ARGUMENT
+    }
+
+    let (lease, sess) = std.hot.box_open(move ticket)
+    let CabiSession {
+        shell
+        vol
+        platform
+        config_dir
+        data_dir
+        persistence_rev
+        pending_events_json
+        pending_rpc_method
+        pending_rpc_params
+        pending_rpc_ok
+        pending_rpc_payload
+    } = move sess
+
+    let (status, next_pending) = match pending_events_json {
+        .Some(cached) => {
+            let st = write_out_bytes(cached, mut out, mut needed)
+            if st == STATUS_BUFFER_TOO_SMALL {
+                (st, Option<str>.Some(cached))
+            } else {
+                (st, Option<str>.None)
+            }
+        }
+        .None => {
+            if shell.events.is_empty() {
+                let st = write_out_bytes("[]", mut out, mut needed)
+                (st, Option<str>.None)
+            } else {
+                let drained = shell.poll_events()
+                let encoded = std.json.encode(drained)
+                let st = write_out_bytes(encoded, mut out, mut needed)
+                if st == STATUS_BUFFER_TOO_SMALL {
+                    (st, Option<str>.Some(encoded))
+                } else {
+                    (st, Option<str>.None)
+                }
+            }
+        }
+    }
+
+    let restored = CabiSession {
+        shell
+        vol: move vol
+        platform
+        config_dir
+        data_dir
+        persistence_rev
+        pending_events_json: next_pending
+        pending_rpc_method
+        pending_rpc_params
+        pending_rpc_ok
+        pending_rpc_payload
+    }
+    std.hot.box_restore(move lease, move restored)
+    status
+}
+
+/// Reads the monotonic persistence revision counter for `handle` into `out_rev`.
+pub fn session_persistence_rev(handle: u64, mut out_rev: u64) -> u32 {
+    out_rev = 0u64
+    if handle == 0u64 {
+        return STATUS_INVALID_ARGUMENT
+    }
+    let ticket = match std.hot.try_box_ticket(handle, session_box_key()) {
+        .Claimed { value: t } => move t
+        .Busy => return STATUS_BUSY
+        .Invalid => return STATUS_INVALID_ARGUMENT
+    }
+
+    let (lease, sess) = std.hot.box_open(move ticket)
+    let rev = sess.persistence_rev
+    std.hot.box_restore(move lease, move sess)
+    out_rev = rev
+    STATUS_OK
+}

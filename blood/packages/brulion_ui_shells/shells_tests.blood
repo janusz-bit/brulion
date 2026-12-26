@@ -1,0 +1,694 @@
+namespace brulion_ui_shells
+
+// =============================================================================
+// 1. Unit Tests — Canonical Manifests, Responsive Geometry, Hybrid TCB Routing
+// =============================================================================
+
+test "canonical shell manifests cover all 4 platforms, 13 destinations, Nocny 2/Papier 2 tokens, and pass parity audit" {
+    let manifests = canonical_shell_manifests()
+    assert manifests.len() == CANONICAL_PLATFORM_COUNT
+    assert manifests.len() == 4u64
+
+    let report = audit_platform_parity()
+    assert report.passed
+    assert report.findings.is_empty()
+    assert report.platform_count == 4u64
+    assert report.canonical_destination_count == 13u64
+    assert report.canonical_rpc_count == 229u64
+    assert report.rust_crypto_tcb_rpc_count == 12u64
+
+    // Verify FFI mechanism & touch targets per platform
+    let linux = canonical_shell_manifest(.LinuxGtk4)
+    assert linux.ffi_mechanism == "cdylib"
+    assert linux.platform_code == 0u32
+    assert linux.min_touch_target_px == 36u64
+    assert !linux.supports_touch
+
+    let apple = canonical_shell_manifest(.AppleSwiftUi)
+    assert apple.ffi_mechanism == "staticlib"
+    assert apple.platform_code == 1u32
+    assert apple.min_touch_target_px == 44u64
+    assert apple.supports_touch
+
+    let android = canonical_shell_manifest(.AndroidCompose)
+    assert android.ffi_mechanism == "jni"
+    assert android.platform_code == 3u32
+    assert android.min_touch_target_px == 44u64
+    assert android.supports_touch
+
+    let win = canonical_shell_manifest(.WindowsWinUi3)
+    assert win.ffi_mechanism == "pinvoke"
+    assert win.platform_code == 2u32
+    assert win.min_touch_target_px == 36u64
+    assert !win.supports_touch
+
+    // JSON serialization round-trip of ParityReport and ShellManifest
+    let encoded_rep = std.json.encode(report)
+    let decoded_rep = std.json.decode<ParityReport>(encoded_rep)?
+    assert decoded_rep == report
+}
+
+test "responsive layout solver handles key desktop, tablet, and phone viewports across all 8 toggle combinations" {
+    let viewports = [
+        (320u64, 480u64)
+        (375u64, 667u64)
+        (412u64, 915u64)
+        (599u64, 800u64)
+        (600u64, 800u64)
+        (768u64, 1024u64)
+        (899u64, 900u64)
+        (900u64, 480u64)
+        (1280u64, 800u64)
+        (1920u64, 1080u64)
+        (3840u64, 2160u64)
+    ]
+
+    for (vw, vh) in viewports {
+        for mask in 0u64..8u64 {
+            let rail_exp = (mask & 1u64) != 0u64
+            let tree_open = (mask & 2u64) != 0u64
+            let insp_open = (mask & 4u64) != 0u64
+            let geom = solve_shell_layout(vw, vh, LayoutToggles { rail_expanded: rail_exp, tree_open, inspector_open: insp_open })
+            let errs = validate_layout_geometry(vw, vh, geom)
+            assert errs.is_empty()
+            assert geom.content.w >= 1u64 && geom.content.h >= 1u64
+
+            if vw < PHONE_MAX_EXCLUSIVE_PX {
+                assert geom.band == "phone"
+                assert !geom.rail.is_visible()
+                assert !geom.tree.is_visible()
+                assert !geom.inspector.is_visible()
+                assert !geom.statusbar.is_visible()
+                assert geom.bottom_pill.is_visible()
+                assert geom.bottom_pill.h >= MIN_TOUCH_TARGET_MOBILE_PX
+            } else if vw < TABLET_MAX_EXCLUSIVE_PX {
+                assert geom.band == "tablet"
+                assert geom.rail.is_visible()
+                assert !geom.inspector.is_visible()
+                assert !geom.bottom_pill.is_visible()
+            } else {
+                assert geom.band == "desktop"
+                assert geom.rail.is_visible()
+                assert geom.statusbar.is_visible()
+                assert !geom.bottom_pill.is_visible()
+                if tree_open {
+                    assert geom.tree.is_visible()
+                    assert geom.tree.x == geom.rail.right()
+                }
+                if insp_open {
+                    assert geom.inspector.is_visible()
+                    assert geom.inspector.right() == vw
+                }
+            }
+        }
+    }
+
+    // Degenerate zero-dimension guard never panics or underflows
+    let zero_geom = solve_shell_layout(0u64, 0u64, LayoutToggles { rail_expanded: true, tree_open: true, inspector_open: true })
+    assert !zero_geom.content.is_visible()
+}
+
+test "hybrid TCB routing directs all 12 encryption.*/lock.* RPCs strictly to audited Rust FFI on every native platform" {
+    let specs = brulion_shell.canonical_rpc_methods()
+    assert specs.len() == 229u64
+
+    for m in canonical_shell_manifests() {
+        let rust_count = 0u64
+        let blood_count = 0u64
+        for spec in specs {
+            let route = route_shell_rpc(m, spec.name)
+            if spec.category == "encryption" || spec.category == "lock" {
+                assert route == .AuditedRustCryptoFfi
+                rust_count += 1u64
+            } else {
+                assert route == .BloodCabi
+                blood_count += 1u64
+            }
+        }
+        assert rust_count == 12u64
+        assert blood_count == 217u64
+        assert route_shell_rpc(m, "brulion.nonexistent") == .UnknownMethod
+    }
+}
+
+// =============================================================================
+// 2. Planted Mutants for Fail-First `verify.breaks` Mutation Gates
+// =============================================================================
+
+/// Mutant 1 (`layout_panes_overlap_horizontally`): places `tree` at `x = 0` so it
+/// overlaps `rail` whenever `tree` is visible.
+priv fn solve_layout_mutant_overlap(
+    viewport_w: u64
+    viewport_h: u64
+    toggles: LayoutToggles
+) -> ShellLayoutGeometry {
+    let g = solve_shell_layout(viewport_w, viewport_h, toggles)
+    if g.tree.is_visible() {
+        return ShellLayoutGeometry {
+            tree: LayoutRect { x: 0u64, y: g.tree.y, w: g.tree.w, h: g.tree.h }
+            ..g
+        }
+    }
+    g
+}
+
+/// Mutant 2 (`phone_band_leaves_tree_docked`): leaves `tree` docked on phone viewports
+/// (`< 600px`) whenever `tree_open` is true instead of collapsing it into an overlay sheet.
+priv fn solve_layout_mutant_phone_tree_docked(
+    viewport_w: u64
+    viewport_h: u64
+    toggles: LayoutToggles
+) -> ShellLayoutGeometry {
+    let g = solve_shell_layout(viewport_w, viewport_h, toggles)
+    if viewport_w < PHONE_MAX_EXCLUSIVE_PX && toggles.tree_open {
+        let docked_w = if viewport_w > TREE_WIDTH_PX + 1u64 { TREE_WIDTH_PX } else { viewport_w / 2u64 }
+        return ShellLayoutGeometry {
+            tree: LayoutRect { x: 0u64, y: 0u64, w: docked_w, h: g.content.h }
+            content: LayoutRect { x: docked_w, y: 0u64, w: viewport_w - docked_w, h: g.content.h }
+            ..g
+        }
+    }
+    g
+}
+
+/// Mutant 3 (`mobile_touch_target_below_44px`): shrinks Android Compose touch targets to 36px.
+priv fn manifests_mutant_mobile_touch_below_44() -> Vec<ShellManifest> {
+    let out: Vec<ShellManifest> = []
+    for m in canonical_shell_manifests() {
+        if m.platform == .AndroidCompose {
+            out.push(ShellManifest { min_touch_target_px: 36u64, ..m.clone() })
+        } else {
+            out.push(m.clone())
+        }
+    }
+    out
+}
+
+/// Mutant 4 (`shell_drops_destination`): drops `.Bases` from the Windows WinUI 3 manifest.
+priv fn manifests_mutant_drop_destination() -> Vec<ShellManifest> {
+    let out: Vec<ShellManifest> = []
+    for m in canonical_shell_manifests() {
+        if m.platform == .WindowsWinUi3 {
+            let trimmed: Vec<ShellDestination> = []
+            for d in m.supported_destinations {
+                if d != .Bases {
+                    trimmed.push(d)
+                }
+            }
+            out.push(ShellManifest { supported_destinations: trimmed, ..m.clone() })
+        } else {
+            out.push(m.clone())
+        }
+    }
+    out
+}
+
+/// Mutant 5 (`native_shell_bypasses_rust_crypto_tcb`): disables Rust FFI crypto routing on macOS/iOS.
+priv fn manifests_mutant_crypto_bypass() -> Vec<ShellManifest> {
+    let out: Vec<ShellManifest> = []
+    for m in canonical_shell_manifests() {
+        if m.platform == .AppleSwiftUi {
+            out.push(ShellManifest { crypto_via_audited_rust_ffi: false, ..m.clone() })
+        } else {
+            out.push(m.clone())
+        }
+    }
+    out
+}
+
+// =============================================================================
+// 3. FORMAL VERIFICATION — THEOREM 29A: `verify.Spec.explore` + `Spec.conform`
+//    Interactive Native Shell Responsive Layout, Parity & Hybrid TCB Model
+// =============================================================================
+
+const T29_MAX_STEPS: u8 = 4u8
+
+@derive(Copy, Eq, Hash, Show)
+enum ViewportPreset {
+    Phone320
+    Tablet768
+    Desktop900
+    Desktop1920
+}
+
+priv fn preset_dims(p: ViewportPreset) -> (u64, u64) {
+    match p {
+        .Phone320 => (320u64, 480u64)
+        .Tablet768 => (768u64, 1024u64)
+        .Desktop900 => (900u64, 480u64)
+        .Desktop1920 => (1920u64, 1080u64)
+    }
+}
+
+@derive(Copy, Eq, Hash, Show)
+struct ShellContractState {
+    platform: NativePlatform
+    viewport: ViewportPreset
+    rail_expanded: bool
+    tree_open: bool
+    inspector_open: bool
+    geometry_ok: bool
+    phone_collapsed_ok: bool
+    touch_a11y_ok: bool
+    parity_ok: bool
+    crypto_tcb_ok: bool
+    steps: u8
+}
+
+@derive(Copy, Eq, Hash, Show)
+enum ShellContractAct {
+    SetPhone
+    SetTablet
+    SetDesktop900
+    SetDesktop1920
+    ToggleRail
+    ToggleTree
+    ToggleInspector
+    SwitchPlatform
+    AuditAndCryptoCheck
+}
+
+@derive(Copy)
+struct ShellContractModel {
+    bug_overlap: bool = false
+    bug_phone_tree_docked: bool = false
+    bug_mobile_touch_below_44: bool = false
+    bug_drop_destination: bool = false
+    bug_crypto_bypass: bool = false
+}
+
+priv fn next_platform(p: NativePlatform) -> NativePlatform {
+    match p {
+        .LinuxGtk4 => .AppleSwiftUi
+        .AppleSwiftUi => .AndroidCompose
+        .AndroidCompose => .WindowsWinUi3
+        .WindowsWinUi3 => .LinuxGtk4
+    }
+}
+
+priv fn initial_contract_state() -> ShellContractState {
+    ShellContractState {
+        platform: .LinuxGtk4
+        viewport: .Desktop900
+        rail_expanded: false
+        tree_open: true
+        inspector_open: false
+        geometry_ok: true
+        phone_collapsed_ok: true
+        touch_a11y_ok: true
+        parity_ok: true
+        crypto_tcb_ok: true
+        steps: 0u8
+    }
+}
+
+priv fn eval_contract_step(
+    m: ShellContractModel
+    platform: NativePlatform
+    viewport: ViewportPreset
+    rail_expanded: bool
+    tree_open: bool
+    inspector_open: bool
+    next_steps: u8
+) -> ShellContractState {
+    let (vw, vh) = preset_dims(viewport)
+    let toggles = LayoutToggles { rail_expanded, tree_open, inspector_open }
+    let geom = if m.bug_overlap {
+        solve_layout_mutant_overlap(vw, vh, toggles)
+    } else if m.bug_phone_tree_docked {
+        solve_layout_mutant_phone_tree_docked(vw, vh, toggles)
+    } else {
+        solve_shell_layout(vw, vh, toggles)
+    }
+
+    let layout_errs = validate_layout_geometry(vw, vh, geom)
+    let geometry_ok = true
+    let phone_collapsed_ok = true
+    for err in layout_errs {
+        if err == "phone_band_leaves_sidebar_docked" {
+            phone_collapsed_ok = false
+        } else {
+            geometry_ok = false
+        }
+    }
+
+    let manifests = if m.bug_mobile_touch_below_44 {
+        manifests_mutant_mobile_touch_below_44()
+    } else if m.bug_drop_destination {
+        manifests_mutant_drop_destination()
+    } else if m.bug_crypto_bypass {
+        manifests_mutant_crypto_bypass()
+    } else {
+        canonical_shell_manifests()
+    }
+
+    let report = audit_manifests(manifests)
+    let touch_a11y_ok = true
+    let parity_ok = true
+    let crypto_tcb_ok = true
+    for f in report.findings {
+        if f.code == "mobile_touch_target_below_44px" || f.code == "desktop_touch_target_below_36px" {
+            touch_a11y_ok = false
+        } else if f.code == "native_shell_bypasses_rust_crypto_tcb"
+            || f.code == "crypto_rpc_not_routed_to_rust_tcb"
+        {
+            crypto_tcb_ok = false
+        } else {
+            parity_ok = false
+        }
+    }
+
+    ShellContractState {
+        platform
+        viewport
+        rail_expanded
+        tree_open
+        inspector_open
+        geometry_ok
+        phone_collapsed_ok
+        touch_a11y_ok
+        parity_ok
+        crypto_tcb_ok
+        steps: next_steps
+    }
+}
+
+impl verify.Named<ShellContractAct> for ShellContractModel {
+    fn action_name(_m: ShellContractModel, a: ShellContractAct) -> str {
+        match a {
+            .SetPhone => "set_phone_320"
+            .SetTablet => "set_tablet_768"
+            .SetDesktop900 => "set_desktop_900"
+            .SetDesktop1920 => "set_desktop_1920"
+            .ToggleRail => "toggle_rail"
+            .ToggleTree => "toggle_tree"
+            .ToggleInspector => "toggle_inspector"
+            .SwitchPlatform => "switch_platform"
+            .AuditAndCryptoCheck => "audit_and_crypto_check"
+        }
+    }
+}
+
+impl verify.Model<ShellContractState, ShellContractAct> for ShellContractModel {
+    fn init(_m: ShellContractModel, mut out: Vec<ShellContractState>) {
+        out.push(initial_contract_state())
+    }
+
+    fn actions(_m: ShellContractModel, s: ShellContractState, mut out: Vec<ShellContractAct>) {
+        if s.steps >= T29_MAX_STEPS {
+            return
+        }
+        out.push(.SetPhone)
+        out.push(.SetTablet)
+        out.push(.SetDesktop900)
+        out.push(.SetDesktop1920)
+        out.push(.ToggleRail)
+        out.push(.ToggleTree)
+        out.push(.ToggleInspector)
+        out.push(.SwitchPlatform)
+        out.push(.AuditAndCryptoCheck)
+    }
+
+    fn step(m: ShellContractModel, s: ShellContractState, a: ShellContractAct) -> Option<ShellContractState> {
+        if s.steps >= T29_MAX_STEPS {
+            return .None
+        }
+        let platform = s.platform
+        let viewport = s.viewport
+        let rail_expanded = s.rail_expanded
+        let tree_open = s.tree_open
+        let inspector_open = s.inspector_open
+
+        match a {
+            .SetPhone => viewport = .Phone320
+            .SetTablet => viewport = .Tablet768
+            .SetDesktop900 => viewport = .Desktop900
+            .SetDesktop1920 => viewport = .Desktop1920
+            .ToggleRail => rail_expanded = !rail_expanded
+            .ToggleTree => tree_open = !tree_open
+            .ToggleInspector => inspector_open = !inspector_open
+            .SwitchPlatform => platform = next_platform(platform)
+            .AuditAndCryptoCheck => {}
+        }
+
+        .Some(eval_contract_step(
+            m
+            platform
+            viewport
+            rail_expanded
+            tree_open
+            inspector_open
+            s.steps + 1u8
+        ))
+    }
+
+    fn check(_m: ShellContractModel, s: ShellContractState, mut broken: Vec<verify.FailureId>) {
+        if !s.geometry_ok {
+            broken.push(verify.FailureId.invariant("state", .Custom("layout_panes_overlap_horizontally")))
+        }
+        if !s.phone_collapsed_ok {
+            broken.push(verify.FailureId.invariant("state", .Custom("phone_band_leaves_tree_docked")))
+        }
+        if !s.touch_a11y_ok {
+            broken.push(verify.FailureId.invariant("state", .Custom("mobile_touch_target_below_44px")))
+        }
+        if !s.parity_ok {
+            broken.push(verify.FailureId.invariant("state", .Custom("shell_drops_destination")))
+        }
+        if !s.crypto_tcb_ok {
+            broken.push(verify.FailureId.invariant("state", .Custom("native_shell_bypasses_rust_crypto_tcb")))
+        }
+    }
+}
+
+@derive(Copy)
+priv struct RealNativeShellSut {
+    state: ShellContractState
+    model: ShellContractModel
+}
+
+impl verify.Sut<ShellContractState, ShellContractAct> for RealNativeShellSut {
+    fn reset(mut sut: RealNativeShellSut) {
+        sut.state = initial_contract_state()
+    }
+
+    fn observe(sut: RealNativeShellSut) -> ShellContractState {
+        sut.state
+    }
+
+    fn apply(mut sut: RealNativeShellSut, a: ShellContractAct) fails { verify.Refused } {
+        let s = sut.state
+        if s.steps >= T29_MAX_STEPS {
+            fail verify.Refused {}
+        }
+        let platform = s.platform
+        let viewport = s.viewport
+        let rail_expanded = s.rail_expanded
+        let tree_open = s.tree_open
+        let inspector_open = s.inspector_open
+
+        match a {
+            .SetPhone => viewport = .Phone320
+            .SetTablet => viewport = .Tablet768
+            .SetDesktop900 => viewport = .Desktop900
+            .SetDesktop1920 => viewport = .Desktop1920
+            .ToggleRail => rail_expanded = !rail_expanded
+            .ToggleTree => tree_open = !tree_open
+            .ToggleInspector => inspector_open = !inspector_open
+            .SwitchPlatform => platform = next_platform(platform)
+            .AuditAndCryptoCheck => {}
+        }
+
+        sut.state = eval_contract_step(
+            sut.model
+            platform
+            viewport
+            rail_expanded
+            tree_open
+            inspector_open
+            s.steps + 1u8
+        )
+    }
+}
+
+test "PROVED Theorem 29A: Native UI Shell Spec.explore + Spec.conform + 5 Fail-First Mutation Gates" {
+    let clean_model = ShellContractModel {}
+    let sp = verify.spec<ShellContractModel, ShellContractState, ShellContractAct>(clean_model)
+    let explored = sp.try_explore(.{ name: "theorem29_native_ui_shells_explore", deadlock: false })
+    explored.verdict.assert_proved()
+    if explored.verdict is .Proved { stats: .Graph { states, edges, depth, .. } } {
+        assert states > 0u64 && edges > 0u64
+        let _ = dbg("PROOF[Theorem 29 - NativeUiShells explore]: states=${states} edges=${edges} depth=${depth}")
+    }
+
+    let sut = RealNativeShellSut {
+        state: initial_contract_state()
+        model: clean_model
+    }
+    let conf = sp.try_conform(explored.space, mut sut, .{ name: "theorem29_native_ui_shells_conform" })
+    conf.assert_proved()
+    if conf is .Proved { stats: .Graph { states, edges, depth, .. } } {
+        assert states > 0u64 && edges > 0u64
+        let _ = dbg("PROOF[Theorem 29 - NativeUiShells conform]: states=${states} edges=${edges} depth=${depth}")
+    }
+
+    // 5 Mandatory Fail-First Mutation Gates via `verify.breaks` + `verify.assert_all_break`
+    let m1 = verify.spec<ShellContractModel, ShellContractState, ShellContractAct>(
+        ShellContractModel { bug_overlap: true }
+    )
+        .try_explore(.{ name: "t29_mut_layout_panes_overlap_horizontally", deadlock: false })
+        .verdict
+
+    let m2 = verify.spec<ShellContractModel, ShellContractState, ShellContractAct>(
+        ShellContractModel { bug_phone_tree_docked: true }
+    )
+        .try_explore(.{ name: "t29_mut_phone_band_leaves_tree_docked", deadlock: false })
+        .verdict
+
+    let m3 = verify.spec<ShellContractModel, ShellContractState, ShellContractAct>(
+        ShellContractModel { bug_mobile_touch_below_44: true }
+    )
+        .try_explore(.{ name: "t29_mut_mobile_touch_target_below_44px", deadlock: false })
+        .verdict
+
+    let m4 = verify.spec<ShellContractModel, ShellContractState, ShellContractAct>(
+        ShellContractModel { bug_drop_destination: true }
+    )
+        .try_explore(.{ name: "t29_mut_shell_drops_destination", deadlock: false })
+        .verdict
+
+    let m5 = verify.spec<ShellContractModel, ShellContractState, ShellContractAct>(
+        ShellContractModel { bug_crypto_bypass: true }
+    )
+        .try_explore(.{ name: "t29_mut_native_shell_bypasses_rust_crypto_tcb", deadlock: false })
+        .verdict
+
+    verify.assert_all_break([
+        verify.breaks("layout_panes_overlap_horizontally", m1, .{})
+        verify.breaks("phone_band_leaves_tree_docked", m2, .{})
+        verify.breaks("mobile_touch_target_below_44px", m3, .{})
+        verify.breaks("shell_drops_destination", m4, .{})
+        verify.breaks("native_shell_bypasses_rust_crypto_tcb", m5, .{})
+    ])
+}
+
+// =============================================================================
+// 4. FORMAL VERIFICATION — THEOREM 29B: 400-Trial Property Verification (PBT)
+//    Viewports 320..=3840 × 480..=2160 × 8 Toggle States × 4 Platforms × 229 RPCs
+// =============================================================================
+
+priv fn pick_viewport(mut t: std.Tape) -> (u64, u64) {
+    // 25% boundary-biased picks around 320/599/600/899/900/3840 & 480/2160; 75% uniform.
+    let mode = t.pick(4u64)
+    if mode == 0u64 {
+        let edge_w = [320u64, 375u64, 412u64, 599u64, 600u64, 720u64, 899u64, 900u64, 1440u64, 3840u64]
+        let edge_h = [480u64, 520u64, 667u64, 915u64, 1080u64, 2160u64]
+        return (edge_w[t.pick(edge_w.len())], edge_h[t.pick(edge_h.len())])
+    }
+    let vw = 320u64 + t.pick(3521u64)
+    let vh = 480u64 + t.pick(1681u64)
+    (vw, vh)
+}
+
+priv fn theorem29_pbt_trial(mut t: std.Tape, mutant_id: u64) -> bool {
+    let (vw, vh) = pick_viewport(mut t)
+    assert vw >= 320u64 && vw <= 3840u64
+    assert vh >= 480u64 && vh <= 2160u64
+
+    // Check ALL 8 toggle combinations (`rail_expanded × tree_open × inspector_open`)
+    // for every sampled viewport!
+    for mask in 0u64..8u64 {
+        let rail_expanded = (mask & 1u64) != 0u64
+        let tree_open = (mask & 2u64) != 0u64
+        let inspector_open = (mask & 4u64) != 0u64
+
+        let toggles = LayoutToggles { rail_expanded, tree_open, inspector_open }
+        let geom = if mutant_id == 1u64 {
+            solve_layout_mutant_overlap(vw, vh, toggles)
+        } else if mutant_id == 2u64 {
+            solve_layout_mutant_phone_tree_docked(vw, vh, toggles)
+        } else {
+            solve_shell_layout(vw, vh, toggles)
+        }
+
+        if !validate_layout_geometry(vw, vh, geom).is_empty() {
+            return false
+        }
+        if geom.content.w == 0u64 || geom.content.h == 0u64 {
+            return false
+        }
+    }
+
+    // Check cross-platform parity, mobile touch targets (>= 44px on Android/iOS),
+    // and hybrid TCB crypto routing across sampled canonical RPCs & all 4 platforms.
+    let manifests = if mutant_id == 3u64 {
+        manifests_mutant_mobile_touch_below_44()
+    } else if mutant_id == 4u64 {
+        manifests_mutant_drop_destination()
+    } else if mutant_id == 5u64 {
+        manifests_mutant_crypto_bypass()
+    } else {
+        canonical_shell_manifests()
+    }
+
+    let report = audit_manifests(manifests)
+    if !report.passed {
+        return false
+    }
+
+    let rpcs = brulion_shell.canonical_rpc_methods()
+    let rpc_idx = t.pick(rpcs.len())
+    let sampled_rpc = rpcs[rpc_idx]
+    let plat_idx = t.pick(manifests.len())
+    let sampled_manifest = manifests[plat_idx]
+    let dispatch = route_shell_rpc(sampled_manifest, sampled_rpc.name)
+    if sampled_rpc.category == "encryption" || sampled_rpc.category == "lock" {
+        if dispatch != .AuditedRustCryptoFfi {
+            return false
+        }
+    } else if dispatch != .BloodCabi {
+        return false
+    }
+
+    true
+}
+
+test "PROVED Theorem 29B: 400-Trial PBT Responsive Geometry + Cross-Platform Parity + Mobile A11y + Hybrid TCB Crypto + 5 PBT Mutation Gates" {
+    verify.property(.{ name: "theorem29_pbt_property", seed: 20262901u64, trials: 400u64, shrink_replays: 128u64 }) { mut t =>
+        theorem29_pbt_trial(mut t, 0u64)
+    }
+
+    let sampled = verify.check(.{ name: "theorem29_pbt_check", seed: 20262902u64, trials: 400u64, shrink_replays: 128u64 }) { mut t =>
+        theorem29_pbt_trial(mut t, 0u64)
+    }
+    sampled.assert_ok()
+    if sampled is .Sampled { accepted, rejected, masked } {
+        assert accepted == 400u64 && rejected == 0u64
+        let _ = dbg("PROOF[Theorem 29 - NativeUiShells PBT 320..=3840x480..=2160 x8 toggles x4 platforms x229 RPCs]: accepted=${accepted} rejected=${rejected} masked=${masked}")
+    }
+
+    // Also verify all 5 fail-first mutants break under PBT sampling
+    let pbt_m1 = verify.check(.{ name: "t29_pbt_mut_overlap", seed: 20262901u64, trials: 100u64, shrink_replays: 64u64 }) { mut t =>
+        theorem29_pbt_trial(mut t, 1u64)
+    }
+    let pbt_m2 = verify.check(.{ name: "t29_pbt_mut_phone_tree", seed: 20262901u64, trials: 100u64, shrink_replays: 64u64 }) { mut t =>
+        theorem29_pbt_trial(mut t, 2u64)
+    }
+    let pbt_m3 = verify.check(.{ name: "t29_pbt_mut_mobile_touch", seed: 20262901u64, trials: 100u64, shrink_replays: 64u64 }) { mut t =>
+        theorem29_pbt_trial(mut t, 3u64)
+    }
+    let pbt_m4 = verify.check(.{ name: "t29_pbt_mut_drop_dest", seed: 20262901u64, trials: 100u64, shrink_replays: 64u64 }) { mut t =>
+        theorem29_pbt_trial(mut t, 4u64)
+    }
+    let pbt_m5 = verify.check(.{ name: "t29_pbt_mut_crypto_bypass", seed: 20262901u64, trials: 100u64, shrink_replays: 64u64 }) { mut t =>
+        theorem29_pbt_trial(mut t, 5u64)
+    }
+
+    verify.assert_all_break([
+        verify.breaks("pbt_layout_panes_overlap_horizontally", pbt_m1, .{})
+        verify.breaks("pbt_phone_band_leaves_tree_docked", pbt_m2, .{})
+        verify.breaks("pbt_mobile_touch_target_below_44px", pbt_m3, .{})
+        verify.breaks("pbt_shell_drops_destination", pbt_m4, .{})
+        verify.breaks("pbt_native_shell_bypasses_rust_crypto_tcb", pbt_m5, .{})
+    ])
+}

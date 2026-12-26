@@ -81,6 +81,18 @@ test "end-to-end Waves 1-3 CLI, 229-method AppShell, MCP stdio, IPC, history/tra
         assert run_cli(["--vault", "/vault", "agent", "list"])? == 0u8
         assert run_cli(["vim", "A\nB", "jdd"])? == 0u8
 
+        // Wave 5 CLI commands: TUI snapshot, 4-platform codegen, design tokens + WCAG, trilingual i18n, native shell parity audit
+        assert run_cli(["--vault", "/vault", "tui", "100", "30", "t"])? == 0u8
+        assert run_cli(["codegen", "swift"])? == 0u8
+        assert run_cli(["codegen", "kotlin"])? == 0u8
+        assert run_cli(["codegen", "gtk4"])? == 0u8
+        assert run_cli(["codegen", "csharp"])? == 0u8
+        assert run_cli(["tokens"])? == 0u8
+        assert run_cli(["tokens", "wcag", "#ededf0", "#000000"])? == 0u8
+        assert run_cli(["i18n", "pl", "nav.notes"])? == 0u8
+        assert run_cli(["i18n", "pl", "count.tasks", "23"])? == 0u8
+        assert run_cli(["shells-audit"])? == 0u8
+
         let now = brulion_dates.parse_iso_datetime("2026-10-14 10:30")?
 
         // Wave 2 + Wave 3 + Wave 4 RPC verification

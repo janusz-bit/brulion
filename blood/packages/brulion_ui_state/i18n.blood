@@ -1,0 +1,852 @@
+namespace brulion_ui_state
+
+// =============================================================================
+// Trilingual i18n Runtime (`en`, `pl`, `de`), Exact CLDR Pluralization,
+// Single-Pass Non-Injecting Placeholder Formatter & Core Brulion UI Catalog
+//
+// Normative sources:
+//   - web/src/i18n/{en,pl,de}.ts
+//   - web/src/i18n/index.ts
+//   - docs/UI-COPY.md
+//   - docs/NATIVE-UI.md (Phase N2)
+//
+// Zero ambient authority (`caps: []`), zero `std.crypto`.
+// =============================================================================
+
+/// Supported Brulion UI locales.
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum Locale {
+    En
+    Pl
+    De
+}
+
+/// CLDR cardinal plural category for integer counts.
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum PluralCategory {
+    One
+    Few
+    Many
+    Other
+}
+
+/// Canonical ISO 639-1 code for a `Locale` (`"en"`, `"pl"`, `"de"`).
+pub fn locale_code(locale: Locale) -> str {
+    match locale {
+        .En => "en"
+        .Pl => "pl"
+        .De => "de"
+    }
+}
+
+/// Native language display label for language pickers.
+pub fn locale_native_label(locale: Locale) -> str {
+    match locale {
+        .En => "English"
+        .Pl => "Polski"
+        .De => "Deutsch"
+    }
+}
+
+priv fn ascii_lower_trim(s: str) -> str {
+    let b: [u8] = s
+    let lo = 0u64
+    let hi = b.len()
+    while lo < hi && (b[lo] == 32u8 || b[lo] == 9u8 || b[lo] == 10u8 || b[lo] == 13u8) {
+        lo = lo + 1u64
+    }
+    while hi > lo && (b[hi - 1u64] == 32u8 || b[hi - 1u64] == 9u8 || b[hi - 1u64] == 10u8 || b[hi - 1u64] == 13u8) {
+        hi = hi - 1u64
+    }
+    let out = std.bytes.Bytes.with_capacity(hi - lo)
+    for i in lo..hi {
+        let ch = b[i]
+        if ch >= 65u8 && ch <= 90u8 {
+            out.push_byte(ch + 32u8)
+        } else {
+            out.push_byte(ch)
+        }
+    }
+    out.to_str() ?? ""
+}
+
+/// Strict locale parser accepting BCP-47 tags (`"en"`, `"en-US"`, `"pl"`, `"pl-PL"`,
+/// `"de"`, `"de-DE"`, `"de_AT"`) and language names (`"english"`, `"polish"`, `"polski"`,
+/// `"german"`, `"deutsch"`). Returns `.None` for unsupported locales.
+pub fn parse_locale_opt(s: str) -> Option<Locale> {
+    let norm = ascii_lower_trim(s)
+    if norm == "en" || norm == "english" || norm.starts_with("en-") || norm.starts_with("en_") {
+        return .Some(.En)
+    }
+    if norm == "pl" || norm == "polish" || norm == "polski" || norm.starts_with("pl-") || norm.starts_with("pl_") {
+        return .Some(.Pl)
+    }
+    if norm == "de" || norm == "german" || norm == "deutsch" || norm.starts_with("de-") || norm.starts_with("de_") {
+        return .Some(.De)
+    }
+    .None
+}
+
+/// Parses a locale string, defaulting unknown/empty inputs to `Locale.En`.
+pub fn parse_locale(s: str) -> Locale {
+    match parse_locale_opt(s) {
+        .Some(loc) => loc
+        .None => .En
+    }
+}
+
+/// Exact CLDR cardinal plural category for integer `n`:
+/// - Polish (`Pl`): `n == 1 => One`, `n % 10 in 2..=4 && !(n % 100 in 12..=14) => Few`, else `Many`.
+/// - English (`En`) & German (`De`): `n == 1 => One`, else `Other`.
+pub fn plural_category(locale: Locale, n: u64) -> PluralCategory {
+    match locale {
+        .Pl => {
+            if n == 1u64 {
+                .One
+            } else {
+                let mod10 = n % 10u64
+                let mod100 = n % 100u64
+                if mod10 >= 2u64 && mod10 <= 4u64 && (mod100 < 12u64 || mod100 > 14u64) {
+                    .Few
+                } else {
+                    .Many
+                }
+            }
+        }
+        .En | .De => {
+            if n == 1u64 {
+                .One
+            } else {
+                .Other
+            }
+        }
+    }
+}
+
+priv fn bytes_eq(a: [u8], b: [u8]) -> bool {
+    if a.len() != b.len() {
+        return false
+    }
+    for i in 0..a.len() {
+        if a[i] != b[i] {
+            return false
+        }
+    }
+    true
+}
+
+priv fn find_param_index(params: [(str, str)], key_bytes: [u8]) -> Option<u64> {
+    for i in 0..params.len() {
+        let p_key: [u8] = params[i].0
+        if bytes_eq(p_key, key_bytes) {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+/// Single-pass placeholder formatter (`{name}`).
+///
+/// Security / non-injection invariant:
+/// Scans `tpl` strictly once left-to-right. Substituted parameter values are copied verbatim
+/// to the output buffer and NEVER re-scanned, so a value containing `"{other}"` can never
+/// expand into another parameter's secret or trigger recursive template expansion.
+/// Unknown placeholders (`{unknown}`), empty braces (`{}`), and unclosed braces (`{abc`)
+/// are preserved verbatim.
+pub fn format_template(tpl: str, params: Vec<(str, str)>) -> str {
+    let b: [u8] = tpl
+    let n = b.len()
+    if n == 0u64 || params.is_empty() {
+        return tpl.clone()
+    }
+    let p_view = params.view_of()
+    let out = std.bytes.Bytes.with_capacity(n + 32u64)
+    let i = 0u64
+    while i < n {
+        if b[i] == 123u8 {
+            // Find matching `}` without crossing another `{`.
+            let j = i + 1u64
+            while j < n && b[j] != 125u8 && b[j] != 123u8 {
+                j = j + 1u64
+            }
+            if j < n && b[j] == 125u8 && j > i + 1u64 {
+                let key_slice = b[i + 1u64 .. j]
+                match find_param_index(p_view, key_slice) {
+                    .Some(idx) => {
+                        let val_bytes: [u8] = p_view[idx].1
+                        out.push_bytes(val_bytes)
+                    }
+                    .None => {
+                        out.push_bytes(b[i .. j + 1u64])
+                    }
+                }
+                i = j + 1u64
+            } else if j < n && b[j] == 123u8 {
+                out.push_bytes(b[i .. j])
+                i = j
+            } else {
+                out.push_bytes(b[i .. n])
+                i = n
+            }
+        } else {
+            let start = i
+            while i < n && b[i] != 123u8 {
+                i = i + 1u64
+            }
+            out.push_bytes(b[start .. i])
+        }
+    }
+    out.to_str() ?? ""
+}
+
+/// Convenience helper for single-parameter single-pass template formatting.
+pub fn format_template_one(tpl: str, key: str, value: str) -> str {
+    format_template(tpl, [(key.clone(), value.clone())])
+}
+
+priv fn u64_to_str(n: u64) -> str {
+    let b = std.text.Builder.with_capacity(20u64)
+    b.push_u64(n)
+    b.finish()
+}
+
+// -----------------------------------------------------------------------------
+// Core Trilingual UI Catalog (`en`, `pl`, `de`) — 100% Key Parity
+// -----------------------------------------------------------------------------
+
+/// Returns all canonical non-plural UI catalog keys (sorted).
+pub fn catalog_keys() -> Vec<str> {
+    [
+        "app.name"
+        "common.back"
+        "common.cancel"
+        "common.close"
+        "common.confirm"
+        "common.delete"
+        "common.discard"
+        "common.forward"
+        "common.loading"
+        "common.new_page"
+        "common.redo"
+        "common.retry"
+        "common.save"
+        "common.saved"
+        "common.search"
+        "common.undo"
+        "common.untitled"
+        "dialog.confirm_delete_body"
+        "dialog.confirm_delete_title"
+        "empty.backlinks"
+        "empty.graph"
+        "empty.headings"
+        "empty.notifications"
+        "empty.page"
+        "empty.search"
+        "empty.tasks"
+        "lock.app_locked_body"
+        "lock.app_locked_title"
+        "lock.clipboard_scrubbed"
+        "lock.clipboard_secret_armed"
+        "lock.idle_relocked"
+        "lock.keyring_cleared"
+        "lock.note_encrypted_body"
+        "lock.note_encrypted_title"
+        "lock.relock_all"
+        "lock.unlock_button"
+        "lock.unsaved_locked_warning"
+        "lock.vault_encrypted_badge"
+        "nav.agents"
+        "nav.all_pages"
+        "nav.attachments"
+        "nav.bases"
+        "nav.calendar"
+        "nav.canvas"
+        "nav.extension"
+        "nav.extensions"
+        "nav.flashcards"
+        "nav.graph"
+        "nav.gym"
+        "nav.habits"
+        "nav.journal"
+        "nav.page"
+        "nav.pdf"
+        "nav.projects"
+        "nav.search"
+        "nav.settings"
+        "nav.tags"
+        "nav.tasks"
+        "nav.web_viewer"
+        "palette.create_named"
+        "palette.empty"
+        "palette.placeholder"
+        "shell.close_tab"
+        "shell.exit_focus_mode"
+        "shell.focus_mode"
+        "shell.inspector_day"
+        "shell.inspector_graph"
+        "shell.inspector_links"
+        "shell.inspector_outline"
+        "shell.open_inspector"
+        "shell.open_menu"
+        "shell.quick_open"
+        "shell.theme_dark"
+        "shell.theme_light"
+        "shell.theme_short"
+        "shell.toggle_inspector"
+        "shell.toggle_sidebar"
+        "status.editing"
+        "status.local_only"
+        "status.next_alarm"
+        "status.offline"
+        "status.synced"
+        "status.syncing"
+        "switcher.empty"
+        "switcher.placeholder"
+        "unsaved.close_tab_body"
+        "unsaved.discard_changes"
+        "unsaved.quit_body"
+        "unsaved.save_and_continue"
+        "unsaved.stay"
+        "unsaved.switch_vault_body"
+        "unsaved.title"
+    ]
+}
+
+/// Returns all canonical pluralized count keys (sorted).
+pub fn plural_catalog_keys() -> Vec<str> {
+    [
+        "count.agents_running"
+        "count.conflicts"
+        "count.days_with_notes"
+        "count.hidden_blocks"
+        "count.pages"
+        "count.search_results"
+        "count.tasks"
+        "count.unlocked_notes"
+        "count.unsaved_drafts"
+    ]
+}
+
+priv fn lookup_en(key: str) -> Option<str> {
+    match key {
+        "app.name" => .Some("Brulion")
+        "common.back" => .Some("Back")
+        "common.cancel" => .Some("Cancel")
+        "common.close" => .Some("Close")
+        "common.confirm" => .Some("Confirm")
+        "common.delete" => .Some("Delete")
+        "common.discard" => .Some("Discard")
+        "common.forward" => .Some("Forward")
+        "common.loading" => .Some("Loading…")
+        "common.new_page" => .Some("New page")
+        "common.redo" => .Some("Redo")
+        "common.retry" => .Some("Retry")
+        "common.save" => .Some("Save")
+        "common.saved" => .Some("Saved")
+        "common.search" => .Some("Search")
+        "common.undo" => .Some("Undo")
+        "common.untitled" => .Some("Untitled")
+
+        "dialog.confirm_delete_body" => .Some("Move “{title}” to trash? You can restore it later.")
+        "dialog.confirm_delete_title" => .Some("Delete page")
+
+        "empty.backlinks" => .Some("No pages link here yet")
+        "empty.graph" => .Some("No links for this page yet")
+        "empty.headings" => .Some("No headings on this page")
+        "empty.notifications" => .Some("No notifications")
+        "empty.page" => .Some("This page is empty.")
+        "empty.search" => .Some("No matching results")
+        "empty.tasks" => .Some("No tasks match this view")
+
+        "lock.app_locked_body" => .Some("Enter your passphrase to unlock Brulion.")
+        "lock.app_locked_title" => .Some("Brulion is locked")
+        "lock.clipboard_scrubbed" => .Some("Sensitive clipboard content cleared")
+        "lock.clipboard_secret_armed" => .Some("Secret copied to clipboard; clears automatically on lock")
+        "lock.idle_relocked" => .Some("Locked after inactivity; encrypted notes relocked")
+        "lock.keyring_cleared" => .Some("Encrypted notes session keys cleared")
+        "lock.note_encrypted_body" => .Some("Encrypted content stays encrypted on disk and is never indexed for search.")
+        "lock.note_encrypted_title" => .Some("This note is encrypted")
+        "lock.relock_all" => .Some("Lock all encrypted notes")
+        "lock.unlock_button" => .Some("Unlock")
+        "lock.unsaved_locked_warning" => .Some("Some of your work is not saved. Unlock Brulion to keep it.")
+        "lock.vault_encrypted_badge" => .Some("Encrypted vault")
+
+        "nav.agents" => .Some("Agents")
+        "nav.all_pages" => .Some("All pages")
+        "nav.attachments" => .Some("Attachments")
+        "nav.bases" => .Some("Bases")
+        "nav.calendar" => .Some("Calendar")
+        "nav.canvas" => .Some("Canvas")
+        "nav.extension" => .Some("Extension")
+        "nav.extensions" => .Some("Extensions")
+        "nav.flashcards" => .Some("Flashcards")
+        "nav.graph" => .Some("Graph")
+        "nav.gym" => .Some("Gym")
+        "nav.habits" => .Some("Habits")
+        "nav.journal" => .Some("Journal")
+        "nav.page" => .Some("Page")
+        "nav.pdf" => .Some("PDF")
+        "nav.projects" => .Some("Projects")
+        "nav.search" => .Some("Search")
+        "nav.settings" => .Some("Settings")
+        "nav.tags" => .Some("Tags")
+        "nav.tasks" => .Some("Tasks")
+        "nav.web_viewer" => .Some("Web viewer")
+
+        "palette.create_named" => .Some("New page “{title}”")
+        "palette.empty" => .Some("No matching commands")
+        "palette.placeholder" => .Some("Type a command or page name…")
+
+        "shell.close_tab" => .Some("Close tab")
+        "shell.exit_focus_mode" => .Some("Exit focus mode")
+        "shell.focus_mode" => .Some("Focus mode")
+        "shell.inspector_day" => .Some("Day")
+        "shell.inspector_graph" => .Some("Graph")
+        "shell.inspector_links" => .Some("Links")
+        "shell.inspector_outline" => .Some("Outline")
+        "shell.open_inspector" => .Some("Open inspector")
+        "shell.open_menu" => .Some("Open navigation drawer")
+        "shell.quick_open" => .Some("Quick switcher…")
+        "shell.theme_dark" => .Some("Switch to dark theme")
+        "shell.theme_light" => .Some("Switch to light theme")
+        "shell.theme_short" => .Some("Theme")
+        "shell.toggle_inspector" => .Some("Toggle inspector")
+        "shell.toggle_sidebar" => .Some("Toggle sidebar")
+
+        "status.editing" => .Some("editing")
+        "status.local_only" => .Some("This device")
+        "status.next_alarm" => .Some("Next alarm")
+        "status.offline" => .Some("Offline")
+        "status.synced" => .Some("Synced")
+        "status.syncing" => .Some("Syncing…")
+
+        "switcher.empty" => .Some("No matching pages found")
+        "switcher.placeholder" => .Some("Jump to page…")
+
+        "unsaved.close_tab_body" => .Some("“{path}” has unsaved changes. Save or discard before closing?")
+        "unsaved.discard_changes" => .Some("Discard unsaved work")
+        "unsaved.quit_body" => .Some("You have unsaved changes ({count}). Save or discard them before quitting.")
+        "unsaved.save_and_continue" => .Some("Save and continue")
+        "unsaved.stay" => .Some("Stay")
+        "unsaved.switch_vault_body" => .Some("You have unsaved changes ({count}). Save or discard them before switching notebooks.")
+        "unsaved.title" => .Some("Unsaved changes")
+        _ => .None
+    }
+}
+
+priv fn lookup_pl(key: str) -> Option<str> {
+    match key {
+        "app.name" => .Some("Brulion")
+        "common.back" => .Some("Wstecz")
+        "common.cancel" => .Some("Anuluj")
+        "common.close" => .Some("Zamknij")
+        "common.confirm" => .Some("Potwierdź")
+        "common.delete" => .Some("Usuń")
+        "common.discard" => .Some("Odrzuć")
+        "common.forward" => .Some("Dalej")
+        "common.loading" => .Some("Ładowanie…")
+        "common.new_page" => .Some("Nowa strona")
+        "common.redo" => .Some("Ponów")
+        "common.retry" => .Some("Spróbuj ponownie")
+        "common.save" => .Some("Zapisz")
+        "common.saved" => .Some("Zapisano")
+        "common.search" => .Some("Szukaj")
+        "common.undo" => .Some("Cofnij")
+        "common.untitled" => .Some("Bez tytułu")
+
+        "dialog.confirm_delete_body" => .Some("Przenieść „{title}” do kosza? Możesz ją później przywrócić.")
+        "dialog.confirm_delete_title" => .Some("Usuń stronę")
+
+        "empty.backlinks" => .Some("Żadna strona jeszcze tu nie linkuje")
+        "empty.graph" => .Some("Brak połączeń dla tej strony")
+        "empty.headings" => .Some("Brak nagłówków na tej stronie")
+        "empty.notifications" => .Some("Brak powiadomień")
+        "empty.page" => .Some("Ta strona jest jeszcze pusta.")
+        "empty.search" => .Some("Brak pasujących wyników")
+        "empty.tasks" => .Some("Brak zadań w tym widoku")
+
+        "lock.app_locked_body" => .Some("Wpisz hasło, aby odblokować Brulion.")
+        "lock.app_locked_title" => .Some("Brulion jest zablokowany")
+        "lock.clipboard_scrubbed" => .Some("Wrażliwa zawartość schowka została wyczyszczona")
+        "lock.clipboard_secret_armed" => .Some("Sekret skopiowany do schowka; wyczyści się automatycznie przy blokadzie")
+        "lock.idle_relocked" => .Some("Zablokowano po bezczynności; zaszyfrowane notatki ponownie zamknięte")
+        "lock.keyring_cleared" => .Some("Klucze sesji zaszyfrowanych notatek wyczyszczone")
+        "lock.note_encrypted_body" => .Some("Zaszyfrowana treść pozostaje zaszyfrowana na dysku i nigdy nie jest indeksowana.")
+        "lock.note_encrypted_title" => .Some("Ta notatka jest zaszyfrowana")
+        "lock.relock_all" => .Some("Zablokuj wszystkie zaszyfrowane notatki")
+        "lock.unlock_button" => .Some("Odblokuj")
+        "lock.unsaved_locked_warning" => .Some("Część pracy nie została zapisana. Odblokuj Brulion, aby ją zachować.")
+        "lock.vault_encrypted_badge" => .Some("Zaszyfrowany notatnik")
+
+        "nav.agents" => .Some("Agenci")
+        "nav.all_pages" => .Some("Wszystkie strony")
+        "nav.attachments" => .Some("Załączniki")
+        "nav.bases" => .Some("Bazy")
+        "nav.calendar" => .Some("Kalendarz")
+        "nav.canvas" => .Some("Tablica")
+        "nav.extension" => .Some("Rozszerzenie")
+        "nav.extensions" => .Some("Rozszerzenia")
+        "nav.flashcards" => .Some("Fiszki")
+        "nav.graph" => .Some("Graf")
+        "nav.gym" => .Some("Siłownia")
+        "nav.habits" => .Some("Nawyki")
+        "nav.journal" => .Some("Dziennik")
+        "nav.page" => .Some("Strona")
+        "nav.pdf" => .Some("PDF")
+        "nav.projects" => .Some("Projekty")
+        "nav.search" => .Some("Szukaj")
+        "nav.settings" => .Some("Ustawienia")
+        "nav.tags" => .Some("Tagi")
+        "nav.tasks" => .Some("Zadania")
+        "nav.web_viewer" => .Some("Przeglądarka")
+
+        "palette.create_named" => .Some("Nowa strona „{title}”")
+        "palette.empty" => .Some("Brak pasujących poleceń")
+        "palette.placeholder" => .Some("Wpisz polecenie lub nazwę strony…")
+
+        "shell.close_tab" => .Some("Zamknij kartę")
+        "shell.exit_focus_mode" => .Some("Wyjdź z trybu skupienia")
+        "shell.focus_mode" => .Some("Tryb skupienia")
+        "shell.inspector_day" => .Some("Dzień")
+        "shell.inspector_graph" => .Some("Graf")
+        "shell.inspector_links" => .Some("Linki")
+        "shell.inspector_outline" => .Some("Konspekt")
+        "shell.open_inspector" => .Some("Otwórz inspektor")
+        "shell.open_menu" => .Some("Otwórz menu nawigacji")
+        "shell.quick_open" => .Some("Szybkie przejście…")
+        "shell.theme_dark" => .Some("Przełącz na ciemny motyw")
+        "shell.theme_light" => .Some("Przełącz na jasny motyw")
+        "shell.theme_short" => .Some("Motyw")
+        "shell.toggle_inspector" => .Some("Pokaż lub ukryj inspektor")
+        "shell.toggle_sidebar" => .Some("Pokaż lub ukryj panel boczny")
+
+        "status.editing" => .Some("edytujesz")
+        "status.local_only" => .Some("To urządzenie")
+        "status.next_alarm" => .Some("Następny alarm")
+        "status.offline" => .Some("Offline")
+        "status.synced" => .Some("Zsynchronizowano")
+        "status.syncing" => .Some("Synchronizacja…")
+
+        "switcher.empty" => .Some("Nie znaleziono pasujących stron")
+        "switcher.placeholder" => .Some("Przejdź do strony…")
+
+        "unsaved.close_tab_body" => .Some("„{path}” ma niezapisane zmiany. Zapisać czy odrzucić przed zamknięciem?")
+        "unsaved.discard_changes" => .Some("Odrzuć niezapisaną pracę")
+        "unsaved.quit_body" => .Some("Masz niezapisane zmiany ({count}). Zapisz je lub odrzuć przed zamknięciem aplikacji.")
+        "unsaved.save_and_continue" => .Some("Zapisz i kontynuuj")
+        "unsaved.stay" => .Some("Zostań")
+        "unsaved.switch_vault_body" => .Some("Masz niezapisane zmiany ({count}). Zapisz je lub odrzuć przed zmianą notatnika.")
+        "unsaved.title" => .Some("Niezapisane zmiany")
+        _ => .None
+    }
+}
+
+priv fn lookup_de(key: str) -> Option<str> {
+    match key {
+        "app.name" => .Some("Brulion")
+        "common.back" => .Some("Zurück")
+        "common.cancel" => .Some("Abbrechen")
+        "common.close" => .Some("Schließen")
+        "common.confirm" => .Some("Bestätigen")
+        "common.delete" => .Some("Löschen")
+        "common.discard" => .Some("Verwerfen")
+        "common.forward" => .Some("Vorwärts")
+        "common.loading" => .Some("Wird geladen…")
+        "common.new_page" => .Some("Neue Seite")
+        "common.redo" => .Some("Wiederholen")
+        "common.retry" => .Some("Erneut versuchen")
+        "common.save" => .Some("Speichern")
+        "common.saved" => .Some("Gespeichert")
+        "common.search" => .Some("Suchen")
+        "common.undo" => .Some("Rückgängig")
+        "common.untitled" => .Some("Unbenannt")
+
+        "dialog.confirm_delete_body" => .Some("„{title}“ in den Papierkorb verschieben? Sie können die Seite später wiederherstellen.")
+        "dialog.confirm_delete_title" => .Some("Seite löschen")
+
+        "empty.backlinks" => .Some("Noch keine Seite verweist hierher")
+        "empty.graph" => .Some("Noch keine Verbindungen für diese Seite")
+        "empty.headings" => .Some("Keine Überschriften auf dieser Seite")
+        "empty.notifications" => .Some("Keine Benachrichtigungen")
+        "empty.page" => .Some("Diese Seite ist noch leer.")
+        "empty.search" => .Some("Keine passenden Ergebnisse")
+        "empty.tasks" => .Some("Keine Aufgaben in dieser Ansicht")
+
+        "lock.app_locked_body" => .Some("Geben Sie Ihr Passwort ein, um Brulion zu entsperren.")
+        "lock.app_locked_title" => .Some("Brulion ist gesperrt")
+        "lock.clipboard_scrubbed" => .Some("Sensibler Inhalt der Zwischenablage wurde gelöscht")
+        "lock.clipboard_secret_armed" => .Some("Geheimnis kopiert; wird beim Sperren automatisch gelöscht")
+        "lock.idle_relocked" => .Some("Nach Inaktivität gesperrt; verschlüsselte Notizen erneut gesperrt")
+        "lock.keyring_cleared" => .Some("Sitzungsschlüssel verschlüsselter Notizen gelöscht")
+        "lock.note_encrypted_body" => .Some("Verschlüsselter Inhalt bleibt auf dem Datenträger verschlüsselt und wird nie für die Suche indiziert.")
+        "lock.note_encrypted_title" => .Some("Diese Notiz ist verschlüsselt")
+        "lock.relock_all" => .Some("Alle verschlüsselten Notizen sperren")
+        "lock.unlock_button" => .Some("Entsperren")
+        "lock.unsaved_locked_warning" => .Some("Ein Teil Ihrer Arbeit ist nicht gespeichert. Entsperren Sie Brulion, um sie zu behalten.")
+        "lock.vault_encrypted_badge" => .Some("Verschlüsseltes Notizbuch")
+
+        "nav.agents" => .Some("Agenten")
+        "nav.all_pages" => .Some("Alle Seiten")
+        "nav.attachments" => .Some("Anhänge")
+        "nav.bases" => .Some("Datenbanken")
+        "nav.calendar" => .Some("Kalender")
+        "nav.canvas" => .Some("Canvas")
+        "nav.extension" => .Some("Erweiterung")
+        "nav.extensions" => .Some("Erweiterungen")
+        "nav.flashcards" => .Some("Lernkarten")
+        "nav.graph" => .Some("Graph")
+        "nav.gym" => .Some("Training")
+        "nav.habits" => .Some("Gewohnheiten")
+        "nav.journal" => .Some("Tagebuch")
+        "nav.page" => .Some("Seite")
+        "nav.pdf" => .Some("PDF")
+        "nav.projects" => .Some("Projekte")
+        "nav.search" => .Some("Suchen")
+        "nav.settings" => .Some("Einstellungen")
+        "nav.tags" => .Some("Schlagwörter")
+        "nav.tasks" => .Some("Aufgaben")
+        "nav.web_viewer" => .Some("Webansicht")
+
+        "palette.create_named" => .Some("Neue Seite „{title}“")
+        "palette.empty" => .Some("Keine passenden Befehle")
+        "palette.placeholder" => .Some("Befehl oder Seitennamen eingeben…")
+
+        "shell.close_tab" => .Some("Tab schließen")
+        "shell.exit_focus_mode" => .Some("Fokusmodus beenden")
+        "shell.focus_mode" => .Some("Fokusmodus")
+        "shell.inspector_day" => .Some("Tag")
+        "shell.inspector_graph" => .Some("Graph")
+        "shell.inspector_links" => .Some("Links")
+        "shell.inspector_outline" => .Some("Gliederung")
+        "shell.open_inspector" => .Some("Inspektor öffnen")
+        "shell.open_menu" => .Some("Navigation öffnen")
+        "shell.quick_open" => .Some("Schnellwechsel…")
+        "shell.theme_dark" => .Some("Zu dunklem Design wechseln")
+        "shell.theme_light" => .Some("Zu hellem Design wechseln")
+        "shell.theme_short" => .Some("Design")
+        "shell.toggle_inspector" => .Some("Inspektor ein- oder ausblenden")
+        "shell.toggle_sidebar" => .Some("Seitenleiste ein- oder ausblenden")
+
+        "status.editing" => .Some("bearbeiten")
+        "status.local_only" => .Some("Dieses Gerät")
+        "status.next_alarm" => .Some("Nächster Alarm")
+        "status.offline" => .Some("Offline")
+        "status.synced" => .Some("Synchronisiert")
+        "status.syncing" => .Some("Synchronisiert…")
+
+        "switcher.empty" => .Some("Keine passenden Seiten gefunden")
+        "switcher.placeholder" => .Some("Zu Seite wechseln…")
+
+        "unsaved.close_tab_body" => .Some("„{path}“ enthält ungespeicherte Änderungen. Vor dem Schließen speichern oder verwerfen?")
+        "unsaved.discard_changes" => .Some("Ungespeicherte Arbeit verwerfen")
+        "unsaved.quit_body" => .Some("Sie haben ungespeicherte Änderungen ({count}). Bitte vor dem Beenden speichern oder verwerfen.")
+        "unsaved.save_and_continue" => .Some("Speichern und fortfahren")
+        "unsaved.stay" => .Some("Bleiben")
+        "unsaved.switch_vault_body" => .Some("Sie haben ungespeicherte Änderungen ({count}). Bitte vor dem Notizbuchwechsel speichern oder verwerfen.")
+        "unsaved.title" => .Some("Ungespeicherte Änderungen")
+        _ => .None
+    }
+}
+
+priv fn lookup_plural_en(key: str, cat: PluralCategory) -> Option<str> {
+    let one = cat is .One
+    match key {
+        "count.agents_running" => .Some(if one { "{count} agent running" } else { "{count} agents running" })
+        "count.conflicts" => .Some(if one { "{count} conflict" } else { "{count} conflicts" })
+        "count.days_with_notes" => .Some(if one { "{count} day with notes" } else { "{count} days with notes" })
+        "count.hidden_blocks" => .Some(if one { "{count} hidden block" } else { "{count} hidden blocks" })
+        "count.pages" => .Some(if one { "{count} page" } else { "{count} pages" })
+        "count.search_results" => .Some(if one { "{count} result" } else { "{count} results" })
+        "count.tasks" => .Some(if one { "{count} task" } else { "{count} tasks" })
+        "count.unlocked_notes" => .Some(if one { "{count} unlocked note" } else { "{count} unlocked notes" })
+        "count.unsaved_drafts" => .Some(if one { "{count} unsaved draft" } else { "{count} unsaved drafts" })
+        _ => .None
+    }
+}
+
+priv fn lookup_plural_pl(key: str, cat: PluralCategory) -> Option<str> {
+    match key {
+        "count.agents_running" => match cat {
+            .One => .Some("{count} aktywny agent")
+            .Few => .Some("{count} aktywni agenci")
+            .Many | .Other => .Some("{count} aktywnych agentów")
+        }
+        "count.conflicts" => match cat {
+            .One => .Some("{count} konflikt")
+            .Few => .Some("{count} konflikty")
+            .Many | .Other => .Some("{count} konfliktów")
+        }
+        "count.days_with_notes" => match cat {
+            .One => .Some("{count} dzień z notatkami")
+            .Few => .Some("{count} dni z notatkami")
+            .Many | .Other => .Some("{count} dni z notatkami")
+        }
+        "count.hidden_blocks" => match cat {
+            .One => .Some("{count} ukryty blok")
+            .Few => .Some("{count} ukryte bloki")
+            .Many | .Other => .Some("{count} ukrytych bloków")
+        }
+        "count.pages" => match cat {
+            .One => .Some("{count} strona")
+            .Few => .Some("{count} strony")
+            .Many | .Other => .Some("{count} stron")
+        }
+        "count.search_results" => match cat {
+            .One => .Some("{count} wynik")
+            .Few => .Some("{count} wyniki")
+            .Many | .Other => .Some("{count} wyników")
+        }
+        "count.tasks" => match cat {
+            .One => .Some("{count} zadanie")
+            .Few => .Some("{count} zadania")
+            .Many | .Other => .Some("{count} zadań")
+        }
+        "count.unlocked_notes" => match cat {
+            .One => .Some("{count} odblokowana notatka")
+            .Few => .Some("{count} odblokowane notatki")
+            .Many | .Other => .Some("{count} odblokowanych notatek")
+        }
+        "count.unsaved_drafts" => match cat {
+            .One => .Some("{count} niezapisany szkic")
+            .Few => .Some("{count} niezapisane szkice")
+            .Many | .Other => .Some("{count} niezapisanych szkiców")
+        }
+        _ => .None
+    }
+}
+
+priv fn lookup_plural_de(key: str, cat: PluralCategory) -> Option<str> {
+    let one = cat is .One
+    match key {
+        "count.agents_running" => .Some(if one { "{count} aktiver Agent" } else { "{count} aktive Agenten" })
+        "count.conflicts" => .Some(if one { "{count} Konflikt" } else { "{count} Konflikte" })
+        "count.days_with_notes" => .Some(if one { "{count} Tag mit Notizen" } else { "{count} Tage mit Notizen" })
+        "count.hidden_blocks" => .Some(if one { "{count} ausgeblendeter Block" } else { "{count} ausgeblendete Blöcke" })
+        "count.pages" => .Some(if one { "{count} Seite" } else { "{count} Seiten" })
+        "count.search_results" => .Some(if one { "{count} Ergebnis" } else { "{count} Ergebnisse" })
+        "count.tasks" => .Some(if one { "{count} Aufgabe" } else { "{count} Aufgaben" })
+        "count.unlocked_notes" => .Some(if one { "{count} entsperrte Notiz" } else { "{count} entsperrte Notizen" })
+        "count.unsaved_drafts" => .Some(if one { "{count} ungespeicherter Entwurf" } else { "{count} ungespeicherte Entwürfe" })
+        _ => .None
+    }
+}
+
+/// Looks up a raw catalog template for `(locale, key)` without fallback.
+pub fn lookup_string(locale: Locale, key: str) -> Option<str> {
+    match locale {
+        .En => lookup_en(key)
+        .Pl => lookup_pl(key)
+        .De => lookup_de(key)
+    }
+}
+
+/// Looks up a pluralized catalog template for `(locale, key, cat)` without fallback.
+pub fn lookup_plural_string(locale: Locale, key: str, cat: PluralCategory) -> Option<str> {
+    match locale {
+        .En => lookup_plural_en(key, cat)
+        .Pl => lookup_plural_pl(key, cat)
+        .De => lookup_plural_de(key, cat)
+    }
+}
+
+/// Translates `key` in `locale`, falling back to `En`, and finally returning `key` verbatim.
+pub fn translate(locale: Locale, key: str) -> str {
+    match lookup_string(locale, key) {
+        .Some(v) => v
+        .None => match lookup_en(key) {
+            .Some(v) => v
+            .None => key.clone()
+        }
+    }
+}
+
+/// Translates `key` in `locale` and applies single-pass placeholder formatting with `params`.
+pub fn translate_fmt(locale: Locale, key: str, params: Vec<(str, str)>) -> str {
+    let tpl = translate(locale, key)
+    format_template(tpl, params)
+}
+
+/// Translates pluralized count key `key` for `count` in `locale`, substituting `{count}`.
+pub fn translate_plural(locale: Locale, key: str, count: u64) -> str {
+    let cat = plural_category(locale, count)
+    let tpl = match lookup_plural_string(locale, key, cat) {
+        .Some(v) => v
+        .None => match lookup_plural_en(key, plural_category(.En, count)) {
+            .Some(v) => v
+            .None => key.clone()
+        }
+    }
+    format_template_one(tpl, "count", u64_to_str(count))
+}
+
+/// Translates pluralized count key `key` with `{count}` plus any extra single-pass parameters.
+pub fn translate_plural_fmt(locale: Locale, key: str, count: u64, extra_params: Vec<(str, str)>) -> str {
+    let cat = plural_category(locale, count)
+    let tpl = match lookup_plural_string(locale, key, cat) {
+        .Some(v) => v
+        .None => match lookup_plural_en(key, plural_category(.En, count)) {
+            .Some(v) => v
+            .None => key.clone()
+        }
+    }
+    let all_params: Vec<(str, str)> = Vec.with_capacity(extra_params.len() + 1u64)
+    all_params.push(("count", u64_to_str(count)))
+    for i in 0..extra_params.len() {
+        all_params.push((extra_params[i].0.clone(), extra_params[i].1.clone()))
+    }
+    format_template(tpl, all_params)
+}
+
+/// Verifies 100% key parity across `En`, `Pl`, and `De` for all scalar and plural catalog keys
+/// (every key resolves to a non-empty string in all 3 locales and every plural category).
+pub fn verify_trilingual_parity() -> bool {
+    let keys = catalog_keys()
+    for i in 0..keys.len() {
+        let k = keys[i]
+        let en_ok = match lookup_en(k) {
+            .Some(s) => !s.is_empty()
+            .None => false
+        }
+        let pl_ok = match lookup_pl(k) {
+            .Some(s) => !s.is_empty()
+            .None => false
+        }
+        let de_ok = match lookup_de(k) {
+            .Some(s) => !s.is_empty()
+            .None => false
+        }
+        if !en_ok || !pl_ok || !de_ok {
+            return false
+        }
+    }
+
+    let pkeys = plural_catalog_keys()
+    let pl_cats = [PluralCategory.One, PluralCategory.Few, PluralCategory.Many]
+    let bin_cats = [PluralCategory.One, PluralCategory.Other]
+    for i in 0..pkeys.len() {
+        let k = pkeys[i]
+        for j in 0..pl_cats.len() {
+            let ok = match lookup_plural_pl(k, pl_cats[j]) {
+                .Some(s) => !s.is_empty() && s.contains("{count}")
+                .None => false
+            }
+            if !ok {
+                return false
+            }
+        }
+        for j in 0..bin_cats.len() {
+            let en_ok = match lookup_plural_en(k, bin_cats[j]) {
+                .Some(s) => !s.is_empty() && s.contains("{count}")
+                .None => false
+            }
+            let de_ok = match lookup_plural_de(k, bin_cats[j]) {
+                .Some(s) => !s.is_empty() && s.contains("{count}")
+                .None => false
+            }
+            if !en_ok || !de_ok {
+                return false
+            }
+        }
+    }
+    true
+}

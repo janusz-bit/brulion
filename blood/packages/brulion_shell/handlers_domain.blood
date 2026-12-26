@@ -1609,13 +1609,16 @@ priv fn dispatch_domain_methods(
             e => return .Some(index_error_reply(method, e))
         }
         let lines = split_doc_lines(content)
-        let target_line = if card.last_line < lines.len() { card.last_line } else { card.line }
+        let last_idx = if card.last_line > 0u64 { card.last_line - 1u64 } else { 0u64 }
+        let first_idx = if card.line > 0u64 { card.line - 1u64 } else { 0u64 }
+        let target_line = if last_idx < lines.len() { last_idx } else { first_idx }
         if target_line < lines.len() {
             let existing_segs = brulion_fsrs.parse_sr_comment_segments(lines[target_line])
             let segs: Vec<str> = []
             let total_sibs = std.num.max(card.siblings, 1u64)
+            let target_sib_idx = if card.sibling > 0u64 { card.sibling - 1u64 } else { 0u64 }
             for idx in 0..total_sibs {
-                if idx == card.sibling {
+                if idx == target_sib_idx {
                     segs.push(seg.clone())
                 } else if idx < existing_segs.len() {
                     segs.push(existing_segs[idx].clone())

@@ -33,26 +33,25 @@ project, add a line here in the same commit.
 
 ## Chosen
 
-* **2026-12-26 — Staged Blood migration prototype (Waves 1–4, branch `feat/blood-migration`, Draft PR #1095).**
-  Evaluates migrating Brulion's backend incrementally to [Blood](https://github.com/anomalyco/blood)
-  (`v0.0.23`) without stubs or regressions: twenty-two pure-Blood packages (`blood/packages/*`,
-  `81,521` LOC incl. isolated bridge, `0` `blood lint` findings, `177/177` tests, 23 machine-checked
-  `pkg/verify` theorems with 73 fail-first mutation gates, `caps: []` on 20/22 packages, zero
-  `std.crypto` imports) covering **all 229 canonical RPCs** (**217 `NativeBlood` + 12 `RustCryptoFfi`
-  + 0 `Wave4Deferred`**): vault jail/storage, PL/EN/DE dates & reminders, §9 calculator, full §1–§11
-  Markdown AST, index/search/habits, §10 Query, §10 Bases, §15 FSRS-6 + 21-param FSRS-6 optimizer +
-  occlusion, §5 Gym, 100% pure-Blood SQLite 3 + FTS5 + WAL (`bsqlite`, zero C FFI), version
-  history/trash/LCS diff/conflicts/cleanup, §12 templates/settings/comments, IPC + LIFO `app.revert`,
-  sans-I/O MCP + ACP (`pkg/mcp` + `pkg/jsonrpc`), Block Outliner/Vim/Writing/HTML-paste, JSON Canvas
-  1.0/Drawings/Excalidraw, FNV-256 Backups/CSV/HTML export/Attachments, ISO/IEC 18004 QR+GF(256) RS,
-  trilingual Damerau-Levenshtein spellcheck, idempotent widgets, 3-way sync/`.stignore`/CalDAV RFC
-  5545/WebDAV XML/GitHub planner (strict `.brulion/chats/` exclusion), Extensions governance/TOCTOU
-  approval/4 built-ins, cycle-guarded macros, Code Mode projects, device-local AI agent threads, and
-  standalone `brulion-blood` CLI (`7.31 MiB` `-Oz --lto=full`, 34 commands, 20 `blood bench`
-  kernels), paired with an isolated C11 ABI bridge (`blood/ffi-bridge/`) delegating audited E2EE
-  (`chacha20poly1305` / `argon2`, memory + disk `.mdenc`), TLS (`rustls`), and external Luau/WASM/LLM
-  runtimes to `libbrulion_platform_ffi.so` over a compile-time `linear` `RustSession` handle. `rust/`
-  and `web/` remain untouched during Waves 1–4. See `docs/BLOOD-MIGRATION-REPORT.md`.
+* **2026-12-26 — Staged Blood migration prototype (Waves 1–5, branch `feat/blood-migration`, Draft PR #1095).**
+  Evaluates migrating Brulion incrementally to [Blood](https://github.com/anomalyco/blood)
+  (`v0.0.23`) without stubs or regressions: twenty-eight pure-Blood packages (`blood/packages/*`,
+  `100,586` `.blood` LOC incl. isolated bridge + `10,208` LOC of native C11/JS/Swift/Kotlin/JNI/C#
+  bindings & shells = `110,794` LOC, `0` `blood lint` findings, `217/217` Blood tests, 29
+  machine-checked `pkg/verify` theorems with 114 fail-first mutation gates, `caps: []` on 25/28
+  packages, zero `std.crypto` imports) covering **all 229 canonical RPCs** (**217 `NativeBlood` +
+  12 `RustCryptoFfi` + 0 deferred**), standalone `brulion-blood` CLI (`7.67 MiB` `-Oz --lto=full`,
+  39 commands, 26 `blood bench` kernels), native **C11 ABI (`libbrulion_blood.so` `3.62 MiB`
+  linking only `libc.so.6` + `libbrulion_blood.a` + `contracts/brulion_ffi.h` compat adapter, 384+384
+  live C11 assertions)**, freestanding **Browser WebAssembly (`brulion-blood.wasm`, `991.1 KiB`
+  gzip-9, `0` imports, 98 live Node 22 assertions)**, pure-Blood **UI State/Tokens/i18n**
+  (`brulion_ui_state`), **4-platform contract codegen** (`brulion_codegen`), **zero-C retained-frame
+  TUI** (`brulion_tui`), and **all 4 native platform UI shells** (`blood/native-shells/`, live
+  verified across Linux GTK4 C11, Android OpenJDK 21 JNI, and Windows .NET 10 P/Invoke), paired
+  with the isolated C11 ABI bridge (`blood/ffi-bridge/`) delegating audited E2EE (`chacha20poly1305`
+  / `argon2`, memory + disk `.mdenc`), TLS (`rustls`), and external Luau/WASM/LLM runtimes to
+  `libbrulion_platform_ffi.so` over a compile-time `linear` `RustSession` handle. `rust/`, `web/`,
+  and `contracts/` remain untouched during Waves 1–5. See `docs/BLOOD-MIGRATION-REPORT.md`.
 * **2026-12-26 — Prepare Brulion incrementally for native platform UIs (SwiftUI, Jetpack Compose,
   GTK4/Libadwaita, WinUI 3) while keeping Web/WASM and leaving the shipped Tauri v2 GUI untouched
   during preparation.** Backend host foundations move out of `src-tauri/` into the Tauri-free

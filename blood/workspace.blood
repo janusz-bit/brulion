@@ -22,6 +22,12 @@ Workspace {
         "packages/brulion_sync"
         "packages/brulion_code"
         "packages/brulion_shell"
+        "packages/brulion_ui_state"
+        "packages/brulion_cabi"
+        "packages/brulion_wasm"
+        "packages/brulion_codegen"
+        "packages/brulion_tui"
+        "packages/brulion_ui_shells"
         "packages/brulion_cli"
     ]
 }

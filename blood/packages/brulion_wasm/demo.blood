@@ -1,0 +1,329 @@
+namespace brulion_wasm
+
+/// Default virtual vault path mounted in the browser's in-memory filesystem (`MemoryVolume`).
+pub const DEFAULT_VAULT_PATH: str = "/brulion-web"
+
+/// Compile-time build identifier embedded in the pure-Blood browser WASM shell.
+pub const BUILD_ID: str = "0.55.0-blood-wasm"
+
+/// Normalizes a BCP-47 language tag (`"pl"`, `"pl-PL"`, `"de-DE"`, `"en-US"`, ...) to
+/// `"en"`, `"pl"`, or `"de"`, defaulting to `"en"`.
+pub fn normalize_language(raw: str) -> str {
+    let lo = brulion_vault.fold_case(raw.trim())
+    if lo == "pl" || lo.starts_with("pl-") || lo.starts_with("pl_") {
+        return "pl"
+    }
+    if lo == "de" || lo.starts_with("de-") || lo.starts_with("de_") {
+        return "de"
+    }
+    "en"
+}
+
+priv struct DemoDates {
+    today: str
+    yesterday: str
+    tomorrow: str
+}
+
+/// Seeds a localized (`en`, `pl`, `de`) starter notebook inside `DEFAULT_VAULT_PATH`
+/// (`/brulion-web`), anchored to `now`.
+pub fn seed_demo_vault(lang: str, now: brulion_dates.DateTime) needs { std.sys.Fs } {
+    let seeded: bool = try {
+        seed_demo_vault_at(DEFAULT_VAULT_PATH, lang, now)?
+        true
+    } catch {
+        brulion_vault.JailError.Empty
+        | brulion_vault.JailError.NullByte
+        | brulion_vault.JailError.AbsolutePath
+        | brulion_vault.JailError.Traversal
+        | brulion_vault.JailError.HiddenSegment
+        | brulion_vault.JailError.IgnoredFolder
+        | brulion_vault.JailError.ReservedName
+        | brulion_vault.JailError.TooLong => false
+        std.sys.IoError { .. } => false
+    }
+    let _ = seeded
+}
+
+/// Seeds a localized (`en`, `pl`, `de`) starter notebook inside `vault_root` with
+/// `.brulion/config.json`, Welcome/Powitanie/Willkommen page, Today & Yesterday journals,
+/// prioritized dated tasks, `#habit` + `habit::` tracker, FSRS flashcards (`Q:`/`A:`),
+/// gym workout log, and a `calc` block.
+pub fn seed_demo_vault_at(
+    vault_root: str
+    lang: str
+    now: brulion_dates.DateTime
+) needs { std.sys.Fs } fails { brulion_vault.JailError, std.sys.IoError } {
+    let _ = brulion_vault.init_vault(vault_root)?
+    let norm = normalize_language(lang)
+    let dates = DemoDates {
+        today: brulion_dates.format_date(now.date)
+        yesterday: brulion_dates.format_date(brulion_dates.add_days(now.date, -1i64))
+        tomorrow: brulion_dates.format_date(brulion_dates.add_days(now.date, 1i64))
+    }
+
+    if norm == "pl" {
+        seed_polish(vault_root, dates)?
+    } else if norm == "de" {
+        seed_german(vault_root, dates)?
+    } else {
+        seed_english(vault_root, dates)?
+    }
+}
+
+priv fn join_lines(lines: Vec<str>) -> str {
+    let joined = std.text.join(lines, "\n")
+    "${joined}\n"
+}
+
+priv fn seed_english(
+    root: str
+    dates: DemoDates
+) needs { std.sys.Fs } fails { brulion_vault.JailError, std.sys.IoError } {
+    let today = dates.today
+    let yesterday = dates.yesterday
+    let tomorrow = dates.tomorrow
+    let welcome = join_lines([
+        "---"
+        "status: active"
+        "kind: guide"
+        "platform: web"
+        "---"
+        "# Welcome"
+        ""
+        "- Brulion runs locally in pure-Blood WebAssembly with zero cloud dependency #start #brulion/wasm"
+        "  - Outline notes, full-text search, tasks, calendar, flashcards, gym logs, and live calculations"
+        "  - Jump to [[Flashcards]] or today's journal [[${today}]]"
+        ""
+        "## Habits #habit"
+        ""
+        "- Morning meditation"
+        "  habit:: daily"
+        ""
+        "## Quick Budget"
+        ""
+        "```calc"
+        "budget = 1200"
+        "rent = 450"
+        "budget - rent"
+        "```"
+        ""
+        "- [ ] Export a backup snapshot of this browser vault 📅 ${tomorrow} 🔼 #brulion/wasm"
+    ])
+    let _ = brulion_vault.write_note(root, "Welcome.md", welcome)?
+
+    let today_journal = join_lines([
+        "# ${today}"
+        ""
+        "- Morning check-in inside the browser vault — see [[Welcome]] and [[Flashcards]] #start"
+        "  - Everything runs offline in WebAssembly inside an in-memory volume"
+        "- [ ] Explore outliner shortcuts and Nocny 2 theme 📅 ${today} ⏰! ${today} 18:00 ⏫ #brulion/wasm"
+        "- [ ] Capture a quick scratch note 📅 ${yesterday} 🔽 #start"
+        "- [x] Launch Brulion in WebAssembly ✅ ${today} #start"
+        "- [x] Morning meditation #habit ✅ ${today}"
+        ""
+        "## Workout"
+        ""
+        "gym:: Bench Press: 3x8 @ 80kg"
+        "gym:: Back Squat: 3x5 @ 100kg"
+    ])
+    let _ = brulion_vault.write_note(root, "journals/${today}.md", today_journal)?
+
+    let yesterday_journal = join_lines([
+        "# ${yesterday}"
+        ""
+        "- Yesterday's notes on [[Welcome]] and pure-Blood WebAssembly #brulion/wasm"
+        "- [x] Morning meditation #habit ✅ ${yesterday}"
+    ])
+    let _ = brulion_vault.write_note(root, "journals/${yesterday}.md", yesterday_journal)?
+
+    let flashcards = join_lines([
+        "---"
+        "kind: deck"
+        "---"
+        "# Flashcards #flashcards/wasm"
+        ""
+        "Q: What makes Brulion offline-first? :: A: Plain Markdown files and local WebAssembly execution"
+        "Q: How does Brulion persist browser notebooks? :: A: Deterministic JSON snapshots with UTF-8 and Base64 entries"
+    ])
+    let _ = brulion_vault.write_note(root, "Flashcards.md", flashcards)?
+
+    let tpl = join_lines([
+        "---"
+        "tasks: ignore"
+        "---"
+        "- ## Priorities for today"
+        "- [ ] One top priority"
+        "- ## Notes"
+        "- "
+    ])
+    let _ = brulion_vault.write_note(root, "templates/Daily Template.md", tpl)?
+}
+
+priv fn seed_polish(
+    root: str
+    dates: DemoDates
+) needs { std.sys.Fs } fails { brulion_vault.JailError, std.sys.IoError } {
+    let today = dates.today
+    let yesterday = dates.yesterday
+    let tomorrow = dates.tomorrow
+    let welcome = join_lines([
+        "---"
+        "status: aktywny"
+        "typ: przewodnik"
+        "platforma: web"
+        "---"
+        "# Powitanie"
+        ""
+        "- Brulion działa lokalnie w czystym WebAssembly bez chmury (zażółć gęślą jaźń) #start #brulion/wasm"
+        "  - Szybki przegląd notatek, wyszukiwanie z polskimi znakami, zadania, fiszki, siłownia i obliczenia"
+        "  - Zobacz [[Fiszki]] oraz dzisiejszy dziennik [[${today}]]"
+        ""
+        "## Nawyki #habit #nawyk"
+        ""
+        "- Poranna medytacja"
+        "  habit:: codziennie"
+        ""
+        "## Szybki budżet"
+        ""
+        "```calc"
+        "budzet = 4200"
+        "czynsz = 1850"
+        "budzet - czynsz"
+        "```"
+        ""
+        "- [ ] Wyeksportować kopię zapasową notatnika 📅 ${tomorrow} 🔼 #brulion/wasm"
+    ])
+    let _ = brulion_vault.write_note(root, "Powitanie.md", welcome)?
+
+    let today_journal = join_lines([
+        "# ${today}"
+        ""
+        "- Poranny przegląd notatnika w przeglądarce — zobacz [[Powitanie]] i [[Fiszki]] #start"
+        "  - Wszystko działa lokalnie w WebAssembly bez wysyłania danych na serwer"
+        "- [ ] Przejrzeć skróty outlinera i motyw Nocny 2 📅 ${today} ⏰! ${today} 18:00 ⏫ #brulion/wasm"
+        "- [ ] Dopisać przykładową notatkę roboczą o żółwiu 📅 ${yesterday} 🔽 #start"
+        "- [x] Uruchomić Brulion w WebAssembly ✅ ${today} #start"
+        "- [x] Poranna medytacja #habit ✅ ${today}"
+        ""
+        "## Trening"
+        ""
+        "trening:: Przysiad 100 kg × 5; 80 kg × 10"
+        "trening:: Wyciskanie sztangi 80 kg × 8"
+    ])
+    let _ = brulion_vault.write_note(root, "journals/${today}.md", today_journal)?
+
+    let yesterday_journal = join_lines([
+        "# ${yesterday}"
+        ""
+        "- Wczorajsze notatki o [[Powitanie]] i silniku WebAssembly #brulion/wasm"
+        "- [x] Poranna medytacja #habit ✅ ${yesterday}"
+    ])
+    let _ = brulion_vault.write_note(root, "journals/${yesterday}.md", yesterday_journal)?
+
+    let flashcards = join_lines([
+        "---"
+        "typ: talia"
+        "---"
+        "# Fiszki #fiszki/wasm"
+        ""
+        "Q: Dlaczego Brulion działa offline-first? :: A: Zwykłe pliki Markdown i lokalne wykonanie w WebAssembly"
+        "Q: Jak zapisywany jest notatnik w przeglądarce? :: A: Deterministyczna migawka JSON z wpisami UTF-8 i Base64"
+    ])
+    let _ = brulion_vault.write_note(root, "Fiszki.md", flashcards)?
+
+    let tpl = join_lines([
+        "---"
+        "tasks: ignore"
+        "---"
+        "- ## Priorytety na dziś"
+        "- [ ] Jedno najważniejsze zadanie"
+        "- ## Notatki"
+        "- "
+    ])
+    let _ = brulion_vault.write_note(root, "templates/Szablon dnia.md", tpl)?
+}
+
+priv fn seed_german(
+    root: str
+    dates: DemoDates
+) needs { std.sys.Fs } fails { brulion_vault.JailError, std.sys.IoError } {
+    let today = dates.today
+    let yesterday = dates.yesterday
+    let tomorrow = dates.tomorrow
+    let welcome = join_lines([
+        "---"
+        "status: aktiv"
+        "typ: leitfaden"
+        "plattform: web"
+        "---"
+        "# Willkommen"
+        ""
+        "- Brulion läuft lokal in reinem Blood-WebAssembly ohne Cloud-Zwang (Übersicht & Größe) #start #brulion/wasm"
+        "  - Outliner, Volltextsuche, Aufgaben, Kalender, Lernkarten, Training und Berechnungen"
+        "  - Siehe [[Lernkarten]] und das heutige Journal [[${today}]]"
+        ""
+        "## Gewohnheiten #habit"
+        ""
+        "- Morgenmeditation"
+        "  habit:: daily"
+        ""
+        "## Schnellbudget"
+        ""
+        "```calc"
+        "budget = 2400"
+        "miete = 950"
+        "budget - miete"
+        "```"
+        ""
+        "- [ ] Eine Sicherungskopie des Notizbuchs erstellen 📅 ${tomorrow} 🔼 #brulion/wasm"
+    ])
+    let _ = brulion_vault.write_note(root, "Willkommen.md", welcome)?
+
+    let today_journal = join_lines([
+        "# ${today}"
+        ""
+        "- Morgenübersicht im Browser-Notizbuch — siehe [[Willkommen]] und [[Lernkarten]] #start"
+        "  - Alles läuft vollständig offline in WebAssembly"
+        "- [ ] Outliner-Kürzel und Thema Nocny 2 prüfen 📅 ${today} ⏰! ${today} 18:00 ⏫ #brulion/wasm"
+        "- [ ] Eine kurze Arbeitsnotiz ergänzen 📅 ${yesterday} 🔽 #start"
+        "- [x] Brulion in WebAssembly gestartet ✅ ${today} #start"
+        "- [x] Morgenmeditation #habit ✅ ${today}"
+        ""
+        "## Training"
+        ""
+        "trening:: Kniebeuge 100 kg × 5"
+        "gym:: Bench Press: 3x8 @ 80kg"
+    ])
+    let _ = brulion_vault.write_note(root, "journals/${today}.md", today_journal)?
+
+    let yesterday_journal = join_lines([
+        "# ${yesterday}"
+        ""
+        "- Gestrige Notizen zu [[Willkommen]] und WebAssembly #brulion/wasm"
+        "- [x] Morgenmeditation #habit ✅ ${yesterday}"
+    ])
+    let _ = brulion_vault.write_note(root, "journals/${yesterday}.md", yesterday_journal)?
+
+    let flashcards = join_lines([
+        "---"
+        "typ: stapel"
+        "---"
+        "# Lernkarten #lernkarten/wasm"
+        ""
+        "Q: Warum arbeitet Brulion offline-first? :: A: Einfache Markdown-Dateien und lokale WebAssembly-Ausführung"
+        "Q: Wie werden Browser-Notizbücher gespeichert? :: A: Deterministische JSON-Snapshots mit UTF-8 und Base64"
+    ])
+    let _ = brulion_vault.write_note(root, "Lernkarten.md", flashcards)?
+
+    let tpl = join_lines([
+        "---"
+        "tasks: ignore"
+        "---"
+        "- ## Prioritäten für heute"
+        "- [ ] Eine wichtigste Aufgabe"
+        "- ## Notizen"
+        "- "
+    ])
+    let _ = brulion_vault.write_note(root, "templates/Tagesvorlage.md", tpl)?
+}

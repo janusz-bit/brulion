@@ -53,7 +53,7 @@ pub fn run_cli(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails {
 
     let cmd = pos[0u64]
     if cmd == "version" {
-        write_line("brulion-blood 0.55.0 (blood 0.0.23, wave 4)")?
+        write_line("brulion-blood 0.55.0 (blood 0.0.23, wave 5)")?
         return 0u8
     }
 
@@ -725,6 +725,98 @@ pub fn run_cli(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails {
         return if rep.ok { 0u8 } else { 1u8 }
     }
 
+    if cmd == "tui" {
+        if vault.is_empty() {
+            std.sys.Stdio.eprintln("usage: brulion-blood --vault <dir> tui [cols] [rows] [keys]")
+            return 2u8
+        }
+        let cols = if pos.len() >= 2u64 {
+            let parsed: Option<u64> = try std.num.parse_u64(pos[1u64])
+            parsed ?? 100u64
+        } else {
+            100u64
+        }
+        let rows = if pos.len() >= 3u64 {
+            let parsed: Option<u64> = try std.num.parse_u64(pos[2u64])
+            parsed ?? 30u64
+        } else {
+            30u64
+        }
+        let app = brulion_tui.TuiApp.open(vault, now, cols, rows)
+        if pos.len() >= 4u64 {
+            let keys = brulion_tui.decode_input_bytes(pos[3u64])
+            for k in keys {
+                let keep = app.handle_key(k)
+                if !keep {
+                    break
+                }
+            }
+        }
+        let grid = app.render()
+        write_line(grid.plain_text_snapshot())?
+        return 0u8
+    }
+
+    if cmd == "codegen" {
+        if pos.len() < 2u64 {
+            std.sys.Stdio.eprintln("usage: brulion-blood codegen <swift|kotlin|gtk4|csharp|all>")
+            return 2u8
+        }
+        let tgt = pos[1u64]
+        if tgt == "all" {
+            let bundles = brulion_codegen.generate_all_targets()
+            write_line(std.json.encode(bundles))?
+            return 0u8
+        }
+        let lang = match tgt {
+            "swift" => brulion_codegen.TargetLang.Swift
+            "kotlin" => brulion_codegen.TargetLang.Kotlin
+            "gtk4" => brulion_codegen.TargetLang.Gtk4C
+            "csharp" => brulion_codegen.TargetLang.CSharp
+            _ => {
+                std.sys.Stdio.eprintln("brulion-blood: unknown codegen target '$tgt'")
+                return 2u8
+            }
+        }
+        let bundle = brulion_codegen.generate_for_target(lang)
+        write_line(std.json.encode(bundle))?
+        return 0u8
+    }
+
+    if cmd == "tokens" {
+        if pos.len() >= 4u64 && pos[1u64] == "wcag" {
+            let ratio = brulion_ui_state.wcag_contrast_ratio(pos[2u64], pos[3u64])
+            let aa = brulion_ui_state.meets_wcag_aa(pos[2u64], pos[3u64])
+            let aa_large = brulion_ui_state.meets_wcag_aa_large(pos[2u64], pos[3u64])
+            write_line("{\"fg\":${std.json.encode(pos[2u64])},\"bg\":${std.json.encode(pos[3u64])},\"ratio\":${ratio},\"aa\":${aa},\"aaLarge\":${aa_large}}")?
+            return 0u8
+        }
+        write_line(brulion_ui_state.export_design_tokens_json())?
+        return 0u8
+    }
+
+    if cmd == "i18n" {
+        if pos.len() < 3u64 {
+            std.sys.Stdio.eprintln("usage: brulion-blood i18n <en|pl|de> <key> [count]")
+            return 2u8
+        }
+        let loc = brulion_ui_state.parse_locale(pos[1u64])
+        let out = if pos.len() >= 4u64 {
+            let cnt_opt: Option<u64> = try std.num.parse_u64(pos[3u64])
+            brulion_ui_state.translate_plural(loc, pos[2u64], cnt_opt ?? 0u64)
+        } else {
+            brulion_ui_state.translate(loc, pos[2u64])
+        }
+        write_line(out)?
+        return 0u8
+    }
+
+    if cmd == "shells-audit" {
+        let rep = brulion_ui_shells.audit_platform_parity()
+        write_line(std.json.encode(rep))?
+        return if rep.passed { 0u8 } else { 1u8 }
+    }
+
     if cmd == "calc" {
         if pos.len() < 2u64 {
             std.sys.Stdio.eprintln("usage: brulion-blood calc <expr>")
@@ -788,9 +880,9 @@ priv fn open_cli_shell(vault: str, now: brulion_dates.DateTime) -> brulion_shell
 }
 
 priv fn print_help() -> () needs { std.sys.Stdio } fails { std.sys.IoError } {
-    write_line("Brulion Blood CLI (Wave 4 — 217/229 NativeBlood AppShell + 12 RustCryptoFfi, MCP/ACP/IPC, Sync, QR, Spell, Vim, Canvas, SQLite 3 FTS5)")?
+    write_line("Brulion Blood CLI (Wave 5 — 217/229 NativeBlood AppShell + 12 RustCryptoFfi, C-ABI, Browser WASM, Native TUI, 4-Platform Codegen & Parity Audit)")?
     write_line("Global options: --vault <dir> --now \"YYYY-MM-DD HH:MM\" --read-only --allow-destructive")?
-    write_line("Commands: version, init, info, capture, search, tasks, habits, ast, query, base, card, gym, sqlite, trash, history, conflict, template, comment, backup, export, qr, spell, sync, ext, macro, agent, vim, shell, mcp, ipc, calc, date, rpc, bench-workload")?
+    write_line("Commands: version, init, info, capture, search, tasks, habits, ast, query, base, card, gym, sqlite, trash, history, conflict, template, comment, backup, export, qr, spell, sync, ext, macro, agent, vim, tui, codegen, tokens, i18n, shells-audit, shell, mcp, ipc, calc, date, rpc, bench-workload")?
 }
 
 priv fn write_line(s: str) -> () needs { std.sys.Stdio } fails { std.sys.IoError } {

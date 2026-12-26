@@ -1,0 +1,36 @@
+namespace brulion_codegen
+
+/// Public entry point generating the complete deterministic client bundle for `target`.
+pub fn generate_for_target(target: TargetLang) -> CodegenBundle {
+    match target {
+        .Swift => generate_swift()
+        .Kotlin => generate_kotlin()
+        .Gtk4C => generate_gtk4()
+        .CSharp => generate_csharp()
+    }
+}
+
+/// Returns all 4 supported native client codegen targets in canonical order.
+pub fn all_targets() -> Vec<TargetLang> {
+    [.Swift, .Kotlin, .Gtk4C, .CSharp]
+}
+
+/// Generates client bundles for all 4 native target languages deterministically.
+pub fn generate_all_targets() -> Vec<CodegenBundle> {
+    [
+        generate_swift()
+        generate_kotlin()
+        generate_gtk4()
+        generate_csharp()
+    ]
+}
+
+/// Returns the canonical output subdirectory under `blood/native-clients/` for `target`.
+pub fn target_dir_name(target: TargetLang) -> str {
+    match target {
+        .Swift => "swift"
+        .Kotlin => "kotlin"
+        .Gtk4C => "gtk4"
+        .CSharp => "csharp"
+    }
+}

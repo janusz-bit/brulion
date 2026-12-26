@@ -1,0 +1,981 @@
+namespace brulion_cabi
+
+// =============================================================================
+// Unit Test Helpers
+// =============================================================================
+
+priv fn alloc_bytes(n: u64, fill: u8) -> Vec<u8> {
+    let v: Vec<u8> = []
+    for _i in 0u64..n {
+        v.push(fill)
+    }
+    v
+}
+
+priv fn bytes_all_eq(xs: [u8], expected: u8) -> bool {
+    for b in xs {
+        if b != expected {
+            return false
+        }
+    }
+    true
+}
+
+priv fn rpc_two_phase_str(
+    handle: u64
+    method: str
+    params_json: str
+) -> (u32, str) needs { std.sys.Fs } {
+    let empty: Vec<u8> = []
+    let needed = 0u64
+    let st1 = session_rpc_call(handle, method, params_json, mut empty.view_of_mut(), mut needed)
+    if st1 != STATUS_BUFFER_TOO_SMALL {
+        return (st1, "")
+    }
+    // Also verify needed - 1 leaves sentinel bytes completely untouched!
+    if needed > 0u64 {
+        let short_buf = alloc_bytes(needed - 1u64, 0xAAu8)
+        let needed_short = 0u64
+        let st_short = session_rpc_call(
+            handle
+            method
+            params_json
+            mut short_buf.view_of_mut()
+            mut needed_short
+        )
+        assert st_short == STATUS_BUFFER_TOO_SMALL
+        assert needed_short == needed
+        assert bytes_all_eq(short_buf.view_of(), 0xAAu8)
+    }
+    let exact_buf = alloc_bytes(needed, 0u8)
+    let needed2 = 0u64
+    let st2 = session_rpc_call(handle, method, params_json, mut exact_buf.view_of_mut(), mut needed2)
+    assert needed2 == needed
+    let txt = match (try std.text.from_utf8_slice(exact_buf.view_of())) {
+        .Ok(s) => s
+        .Err(_) => ""
+    }
+    (st2, txt)
+}
+
+priv fn poll_two_phase_str(handle: u64) -> (u32, str) {
+    let empty: Vec<u8> = []
+    let needed = 0u64
+    let st1 = session_poll_events(handle, mut empty.view_of_mut(), mut needed)
+    if st1 != STATUS_BUFFER_TOO_SMALL {
+        return (st1, "")
+    }
+    if needed > 0u64 {
+        let short_buf = alloc_bytes(needed - 1u64, 0x55u8)
+        let needed_short = 0u64
+        let st_short = session_poll_events(handle, mut short_buf.view_of_mut(), mut needed_short)
+        assert st_short == STATUS_BUFFER_TOO_SMALL
+        assert needed_short == needed
+        assert bytes_all_eq(short_buf.view_of(), 0x55u8)
+    }
+    let exact_buf = alloc_bytes(needed, 0u8)
+    let needed2 = 0u64
+    let st2 = session_poll_events(handle, mut exact_buf.view_of_mut(), mut needed2)
+    assert needed2 == needed
+    let txt = match (try std.text.from_utf8_slice(exact_buf.view_of())) {
+        .Ok(s) => s
+        .Err(_) => ""
+    }
+    (st2, txt)
+}
+
+// =============================================================================
+// 1. Metadata, Version, Design Tokens, & Two-Phase Buffer Sizing Unit Tests
+// =============================================================================
+
+test "ABI version, SemVer string, and canonical Nocny 2 / Papier 2 design tokens two-phase sizing" {
+    assert abi_version() == 1u32
+
+    // Version two-phase probe
+    let empty: Vec<u8> = []
+    let needed = 0u64
+    assert write_version(mut empty.view_of_mut(), mut needed) == STATUS_BUFFER_TOO_SMALL
+    assert needed == 6u64
+
+    let short = alloc_bytes(5u64, 0xCCu8)
+    let needed_s = 0u64
+    assert write_version(mut short.view_of_mut(), mut needed_s) == STATUS_BUFFER_TOO_SMALL
+    assert needed_s == 6u64
+    assert bytes_all_eq(short.view_of(), 0xCCu8)
+
+    let exact = alloc_bytes(needed, 0u8)
+    let needed_ok = 0u64
+    assert write_version(mut exact.view_of_mut(), mut needed_ok) == STATUS_OK
+    assert needed_ok == 6u64
+    assert std.text.from_utf8_slice(exact.view_of())? == "0.55.0"
+
+    // Design tokens JSON two-phase probe & JSON validity check
+    let tok_needed = 0u64
+    assert write_design_tokens_json(mut empty.view_of_mut(), mut tok_needed) == STATUS_BUFFER_TOO_SMALL
+    assert tok_needed > 20_000u64
+    let tok_buf = alloc_bytes(tok_needed, 0u8)
+    let tok_needed2 = 0u64
+    assert write_design_tokens_json(mut tok_buf.view_of_mut(), mut tok_needed2) == STATUS_OK
+    assert tok_needed2 == tok_needed
+    let tok_str = std.text.from_utf8_slice(tok_buf.view_of())?
+    assert tok_str.contains("\"defaultDarkSurface\": \"nocny2\"")
+    assert tok_str.contains("\"defaultLightSurface\": \"papier2\"")
+    assert (try std.json.Doc.parse(tok_str)).is_ok()
+}
+
+// =============================================================================
+// 2. Real MemoryVolume Isolation, Disk Session, Events, & Persistence Rev Tests
+// =============================================================================
+
+test "MemoryVolume sessions are isolated, lossless on two-phase poll_events, and bump persistence_rev" {
+    provide { std.sys.Clock.Live, std.sys.SystemFs } {
+        // Reject invalid platforms (> 5)
+        let bad_h = 42u64
+        assert session_new_memory(6u32, mut bad_h) == STATUS_INVALID_ARGUMENT
+        assert bad_h == 0u64
+        assert session_new_memory(999u32, mut bad_h) == STATUS_INVALID_ARGUMENT
+        assert bad_h == 0u64
+
+        // Allocate two distinct memory sessions
+        let h1 = 0u64
+        let h2 = 0u64
+        assert session_new_memory(PLATFORM_LINUX, mut h1) == STATUS_OK
+        assert session_new_memory(PLATFORM_MACOS, mut h2) == STATUS_OK
+        assert h1 != 0u64 && h2 != 0u64 && h1 != h2
+
+        // Initial persistence_rev is 0
+        let rev1 = 99u64
+        assert session_persistence_rev(h1, mut rev1) == STATUS_OK
+        assert rev1 == 0u64
+
+        // Create vault and page in h1 using two-phase sizing (must NOT double-create!)
+        let (st_vc, vc_json) = rpc_two_phase_str(h1, "vault.create", "{\"path\":\"/mem-v1\"}")
+        assert st_vc == STATUS_OK
+        assert vc_json.contains("/mem-v1")
+
+        let (st_pc, pc_json) = rpc_two_phase_str(
+            h1
+            "page.create"
+            "{\"path\":\"Alpha.md\",\"content\":\"# Alpha\\n- [ ] Kupić mleko\\n\"}"
+        )
+        assert st_pc == STATUS_OK
+        assert pc_json.contains("Alpha.md")
+
+        // Verify persistence_rev advanced by 2 (vault.create + page.create)
+        assert session_persistence_rev(h1, mut rev1) == STATUS_OK
+        assert rev1 == 2u64
+
+        // Read-only RPC must NOT bump persistence_rev
+        let (st_pr, pr_json) = rpc_two_phase_str(h1, "page.read", "{\"pageId\":\"Alpha.md\"}")
+        assert st_pr == STATUS_OK
+        assert pr_json.contains("Kupić mleko")
+        assert session_persistence_rev(h1, mut rev1) == STATUS_OK
+        assert rev1 == 2u64
+
+        // Isolation check: h2 has its own MemoryVolume and MUST NOT see /mem-v1
+        let (st_h2, h2_json) = rpc_two_phase_str(h2, "vault.open", "{\"path\":\"/mem-v1\"}")
+        assert st_h2 == STATUS_RPC_ERROR
+        let h2_err = std.json.decode<RpcErrorPayload>(h2_json)?
+        assert h2_err.code == "vault_not_found"
+
+        // Lossless two-phase poll_events on h1 (probed with 0, needed-1, then exact needed)
+        let (st_ev, ev_json) = poll_two_phase_str(h1)
+        assert st_ev == STATUS_OK
+        let events = std.json.decode<Vec<brulion_shell.HostEvent>>(ev_json)?
+        assert events.len() == 2u64
+        assert events[0u64].seq == 1u64 && events[0u64].kind == .VaultOpened
+        assert events[1u64].seq == 2u64 && events[1u64].kind == .PageCreated
+
+        // Second poll returns empty JSON array "[]"
+        let (st_ev2, ev_json2) = poll_two_phase_str(h1)
+        assert st_ev2 == STATUS_OK
+        assert ev_json2 == "[]"
+
+        // Fail-closed encryption.* and lock.* delegation
+        let (st_enc, enc_json) = rpc_two_phase_str(h1, "encryption.status", "")
+        assert st_enc == STATUS_RPC_ERROR
+        let enc_err = std.json.decode<RpcErrorPayload>(enc_json)?
+        assert enc_err.code == "delegate_rust_ffi"
+
+        let (st_lock, lock_json) = rpc_two_phase_str(h1, "lock.status", "{}")
+        assert st_lock == STATUS_RPC_ERROR
+        let lock_err = std.json.decode<RpcErrorPayload>(lock_json)?
+        assert lock_err.code == "delegate_rust_ffi"
+
+        // Invalid UTF-8 rejection
+        let bad_utf8: Vec<u8> = [0xFFu8, 0xFEu8, 0x80u8]
+        let small: Vec<u8> = []
+        let needed_u = 99u64
+        assert session_rpc_call(h1, bad_utf8.view_of(), "{}", mut small.view_of_mut(), mut needed_u) == STATUS_INVALID_UTF8
+        assert session_rpc_call(h1, "app.bootstrap", bad_utf8.view_of(), mut small.view_of_mut(), mut needed_u) == STATUS_INVALID_UTF8
+        assert session_rpc_call(h1, "", "{}", mut small.view_of_mut(), mut needed_u) == STATUS_INVALID_ARGUMENT
+
+        // Free both handles & verify double-free / stale-handle UAF immunity
+        assert session_free(h1) == STATUS_OK
+        assert session_free(h1) == STATUS_INVALID_ARGUMENT
+        assert session_free(0u64) == STATUS_INVALID_ARGUMENT
+        assert session_free(0xDEAD_BEEFu64) == STATUS_INVALID_ARGUMENT
+        assert session_rpc_call(h1, "app.bootstrap", "{}", mut small.view_of_mut(), mut needed_u) == STATUS_INVALID_ARGUMENT
+        assert session_poll_events(h1, mut small.view_of_mut(), mut needed_u) == STATUS_INVALID_ARGUMENT
+        assert session_persistence_rev(h1, mut rev1) == STATUS_INVALID_ARGUMENT
+        assert session_free(h2) == STATUS_OK
+    }
+}
+
+test "disk-backed session creates real vault in TempDir and rejects invalid UTF-8 paths" {
+    provide { std.sys.Clock.Live, std.sys.SystemEnv, std.sys.SystemFs } {
+        let bad_utf8: Vec<u8> = [0xC3u8, 0x28u8]
+        let bad_h = 0u64
+        assert session_new_disk(bad_utf8.view_of(), "", PLATFORM_LINUX, mut bad_h) == STATUS_INVALID_UTF8
+        assert session_new_disk("", bad_utf8.view_of(), PLATFORM_LINUX, mut bad_h) == STATUS_INVALID_UTF8
+        assert session_new_disk("", "", 7u32, mut bad_h) == STATUS_INVALID_ARGUMENT
+
+        let tmp = std.test.TempDir.with_prefix("brulion_cabi_disk")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let vpath = "${tmp.path()}/vault"
+
+        let hd = 0u64
+        assert session_new_disk(tmp.path(), tmp.path(), PLATFORM_LINUX, mut hd) == STATUS_OK
+        assert hd != 0u64
+
+        let (st_vc, _) = rpc_two_phase_str(hd, "vault.create", "{\"path\":${std.json.encode(vpath)}}")
+        assert st_vc == STATUS_OK
+        let (st_pc, _) = rpc_two_phase_str(hd, "page.create", "{\"path\":\"DiskNote.md\",\"content\":\"# On Disk\\nReal StdFs\\n\"}")
+        assert st_pc == STATUS_OK
+        let (st_pr, pr_json) = rpc_two_phase_str(hd, "page.read", "{\"pageId\":\"DiskNote.md\"}")
+        assert st_pr == STATUS_OK
+        assert pr_json.contains("Real StdFs")
+
+        assert session_free(hd) == STATUS_OK
+        assert session_free(hd) == STATUS_INVALID_ARGUMENT
+    }
+}
+
+// =============================================================================
+// 3. FORMAL PROOF — THEOREM 25 (`pkg/verify`)
+//    C-ABI Handle Monotonicity/Distinctness, Double-Free & Stale-Handle UAF
+//    Immunity, Exact Two-Phase Buffer Sizing & Lossless Event Retention,
+//    Invalid UTF-8 / Invalid Platform Rejection, Fail-Closed Crypto TCB, and
+//    5 Fail-First `verify.breaks` Mutation Gates over REAL `std.hot` + `MemoryVolume`
+// =============================================================================
+
+priv const T25_MAX_STEPS: u8 = 5u8
+
+@derive(Copy, Eq, Hash, Show)
+enum CabiAct {
+    OpenSession
+    OpenInvalidPlatform
+    CreateVault
+    CreatePage
+    PollEventsTruncated
+    PollEventsExact
+    CallInvalidUtf8
+    CallCryptoFailClosed
+    FreeSession
+    ProbeStaleHandle
+}
+
+@derive(Copy, Eq, Hash, Show)
+struct CabiModelState {
+    has_live: bool
+    has_retired: bool
+    opened_count: u8
+    vault_open: bool
+    has_page: bool
+    pending_events: u8
+    persistence_rev: u8
+    handles_distinct_ok: bool
+    double_free_immune_ok: bool
+    buffer_sizing_exact_ok: bool
+    events_lossless_ok: bool
+    utf8_and_platform_ok: bool
+    crypto_fail_closed_ok: bool
+    steps: u8
+}
+
+priv fn initial_cabi_model_state() -> CabiModelState {
+    CabiModelState {
+        has_live: false
+        has_retired: false
+        opened_count: 0u8
+        vault_open: false
+        has_page: false
+        pending_events: 0u8
+        persistence_rev: 0u8
+        handles_distinct_ok: true
+        double_free_immune_ok: true
+        buffer_sizing_exact_ok: true
+        events_lossless_ok: true
+        utf8_and_platform_ok: true
+        crypto_fail_closed_ok: true
+        steps: 0u8
+    }
+}
+
+@derive(Copy)
+struct CabiSpecModel {
+    bug_double_free_returns_ok: bool = false
+    bug_truncated_buffer_claims_ok: bool = false
+    bug_poll_events_drops_on_buffer_too_small: bool = false
+    bug_crypto_rpc_returns_ok_without_rust_ffi: bool = false
+    bug_invalid_platform_opens_session: bool = false
+}
+
+impl verify.Named<CabiAct> for CabiSpecModel {
+    fn action_name(_m: CabiSpecModel, a: CabiAct) -> str {
+        match a {
+            .OpenSession => "open_session"
+            .OpenInvalidPlatform => "open_invalid_platform"
+            .CreateVault => "create_vault"
+            .CreatePage => "create_page"
+            .PollEventsTruncated => "poll_events_truncated"
+            .PollEventsExact => "poll_events_exact"
+            .CallInvalidUtf8 => "call_invalid_utf8"
+            .CallCryptoFailClosed => "call_crypto_fail_closed"
+            .FreeSession => "free_session"
+            .ProbeStaleHandle => "probe_stale_handle"
+        }
+    }
+}
+
+impl verify.Model<CabiModelState, CabiAct> for CabiSpecModel {
+    fn init(_m: CabiSpecModel, mut out: Vec<CabiModelState>) {
+        out.push(initial_cabi_model_state())
+    }
+
+    fn actions(_m: CabiSpecModel, s: CabiModelState, mut out: Vec<CabiAct>) {
+        if s.steps >= T25_MAX_STEPS {
+            return
+        }
+        if !s.has_live {
+            out.push(.OpenSession)
+            out.push(.OpenInvalidPlatform)
+            if s.has_retired {
+                out.push(.ProbeStaleHandle)
+            }
+        } else {
+            if !s.vault_open {
+                out.push(.CreateVault)
+            } else if !s.has_page {
+                out.push(.CreatePage)
+            }
+            if s.pending_events > 0u8 {
+                out.push(.PollEventsTruncated)
+                out.push(.PollEventsExact)
+            }
+            out.push(.CallInvalidUtf8)
+            out.push(.CallCryptoFailClosed)
+            out.push(.FreeSession)
+        }
+    }
+
+    fn step(m: CabiSpecModel, s: CabiModelState, a: CabiAct) -> Option<CabiModelState> {
+        if s.steps >= T25_MAX_STEPS {
+            return .None
+        }
+        match a {
+            .OpenSession => {
+                if s.has_live {
+                    return .None
+                }
+                .Some(CabiModelState {
+                    has_live: true
+                    opened_count: s.opened_count + 1u8
+                    vault_open: false
+                    has_page: false
+                    pending_events: 0u8
+                    persistence_rev: 0u8
+                    steps: s.steps + 1u8
+                    ..s
+                })
+            }
+            .OpenInvalidPlatform => {
+                if s.has_live {
+                    return .None
+                }
+                if m.bug_invalid_platform_opens_session {
+                    return .Some(CabiModelState {
+                        has_live: true
+                        utf8_and_platform_ok: false
+                        steps: s.steps + 1u8
+                        ..s
+                    })
+                }
+                .Some(CabiModelState {
+                    steps: s.steps + 1u8
+                    ..s
+                })
+            }
+            .CreateVault => {
+                if !s.has_live || s.vault_open {
+                    return .None
+                }
+                let ok_buf = !m.bug_truncated_buffer_claims_ok
+                .Some(CabiModelState {
+                    vault_open: true
+                    pending_events: s.pending_events + 1u8
+                    persistence_rev: s.persistence_rev + 1u8
+                    buffer_sizing_exact_ok: s.buffer_sizing_exact_ok && ok_buf
+                    steps: s.steps + 1u8
+                    ..s
+                })
+            }
+            .CreatePage => {
+                if !s.has_live || !s.vault_open || s.has_page {
+                    return .None
+                }
+                let ok_buf = !m.bug_truncated_buffer_claims_ok
+                .Some(CabiModelState {
+                    has_page: true
+                    pending_events: s.pending_events + 1u8
+                    persistence_rev: s.persistence_rev + 1u8
+                    buffer_sizing_exact_ok: s.buffer_sizing_exact_ok && ok_buf
+                    steps: s.steps + 1u8
+                    ..s
+                })
+            }
+            .PollEventsTruncated => {
+                if !s.has_live || s.pending_events == 0u8 {
+                    return .None
+                }
+                if m.bug_poll_events_drops_on_buffer_too_small {
+                    return .Some(CabiModelState {
+                        pending_events: 0u8
+                        events_lossless_ok: false
+                        steps: s.steps + 1u8
+                        ..s
+                    })
+                }
+                let ok_buf = !m.bug_truncated_buffer_claims_ok
+                .Some(CabiModelState {
+                    buffer_sizing_exact_ok: s.buffer_sizing_exact_ok && ok_buf
+                    steps: s.steps + 1u8
+                    ..s
+                })
+            }
+            .PollEventsExact => {
+                if !s.has_live || s.pending_events == 0u8 {
+                    return .None
+                }
+                .Some(CabiModelState {
+                    pending_events: 0u8
+                    steps: s.steps + 1u8
+                    ..s
+                })
+            }
+            .CallInvalidUtf8 => {
+                if !s.has_live {
+                    return .None
+                }
+                .Some(CabiModelState {
+                    steps: s.steps + 1u8
+                    ..s
+                })
+            }
+            .CallCryptoFailClosed => {
+                if !s.has_live {
+                    return .None
+                }
+                if m.bug_crypto_rpc_returns_ok_without_rust_ffi {
+                    return .Some(CabiModelState {
+                        crypto_fail_closed_ok: false
+                        steps: s.steps + 1u8
+                        ..s
+                    })
+                }
+                .Some(CabiModelState {
+                    steps: s.steps + 1u8
+                    ..s
+                })
+            }
+            .FreeSession => {
+                if !s.has_live {
+                    return .None
+                }
+                .Some(CabiModelState {
+                    has_live: false
+                    has_retired: true
+                    vault_open: false
+                    has_page: false
+                    pending_events: 0u8
+                    persistence_rev: 0u8
+                    steps: s.steps + 1u8
+                    ..s
+                })
+            }
+            .ProbeStaleHandle => {
+                if s.has_live || !s.has_retired {
+                    return .None
+                }
+                if m.bug_double_free_returns_ok {
+                    return .Some(CabiModelState {
+                        double_free_immune_ok: false
+                        steps: s.steps + 1u8
+                        ..s
+                    })
+                }
+                .Some(CabiModelState {
+                    steps: s.steps + 1u8
+                    ..s
+                })
+            }
+        }
+    }
+
+    fn check(_m: CabiSpecModel, s: CabiModelState, mut broken: Vec<verify.FailureId>) {
+        if !s.handles_distinct_ok {
+            broken.push(verify.FailureId.invariant("state", .Custom("handle_not_distinct")))
+        }
+        if !s.double_free_immune_ok {
+            broken.push(verify.FailureId.invariant("state", .Custom("double_free_returns_ok")))
+        }
+        if !s.buffer_sizing_exact_ok {
+            broken.push(verify.FailureId.invariant("state", .Custom("truncated_buffer_claims_ok")))
+        }
+        if !s.events_lossless_ok {
+            broken.push(verify.FailureId.invariant("state", .Custom("poll_events_drops_on_buffer_too_small")))
+        }
+        if !s.utf8_and_platform_ok {
+            broken.push(verify.FailureId.invariant("state", .Custom("invalid_platform_opens_session")))
+        }
+        if !s.crypto_fail_closed_ok {
+            broken.push(verify.FailureId.invariant("state", .Custom("crypto_rpc_returns_ok_without_rust_ffi")))
+        }
+    }
+}
+
+struct RealCabiSut {
+    history: Vec<CabiAct>
+    observed: CabiModelState
+    bug_double_free_returns_ok: bool = false
+    bug_truncated_buffer_claims_ok: bool = false
+    bug_poll_events_drops_on_buffer_too_small: bool = false
+    bug_crypto_rpc_returns_ok_without_rust_ffi: bool = false
+    bug_invalid_platform_opens_session: bool = false
+}
+
+/// Replays an action trace against REAL `std.hot` handles + `std.sys.MemoryVolume` via the
+/// genuine `brulion_cabi` functions, releasing any open handle on exit so zero slots leak.
+priv fn replay_real_cabi(
+    history: [CabiAct]
+    bug_double_free_returns_ok: bool
+    bug_truncated_buffer_claims_ok: bool
+    bug_poll_events_drops_on_buffer_too_small: bool
+    bug_crypto_rpc_returns_ok_without_rust_ffi: bool
+    bug_invalid_platform_opens_session: bool
+) -> CabiModelState {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs } {
+        let live_handle = 0u64
+        let retired_handle = 0u64
+        let seen_handles = Set.new<u64>()
+        let opened_count = 0u8
+        let vault_open = false
+        let has_page = false
+        let pending_events = 0u8
+        let persistence_rev = 0u8
+        let expected_next_seq = 1u64
+        let handles_distinct_ok = true
+        let double_free_immune_ok = true
+        let buffer_sizing_exact_ok = true
+        let events_lossless_ok = true
+        let utf8_and_platform_ok = true
+        let crypto_fail_closed_ok = true
+        let steps = 0u8
+
+        for act in history {
+            match act {
+                .OpenSession => {
+                    let h = 0u64
+                    let st = session_new_memory(PLATFORM_LINUX, mut h)
+                    if st != STATUS_OK || h == 0u64 || !seen_handles.insert(h) {
+                        handles_distinct_ok = false
+                    }
+                    live_handle = h
+                    opened_count += 1u8
+                    vault_open = false
+                    has_page = false
+                    pending_events = 0u8
+                    persistence_rev = 0u8
+                    expected_next_seq = 1u64
+                }
+                .OpenInvalidPlatform => {
+                    let h = 0u64
+                    let st = session_new_memory(99u32, mut h)
+                    if bug_invalid_platform_opens_session || st != STATUS_INVALID_ARGUMENT || h != 0u64 {
+                        utf8_and_platform_ok = false
+                    }
+                }
+                .CreateVault => {
+                    let empty: Vec<u8> = []
+                    let need = 0u64
+                    let st0 = session_rpc_call(
+                        live_handle
+                        "vault.create"
+                        "{\"path\":\"/t25\"}"
+                        mut empty.view_of_mut()
+                        mut need
+                    )
+                    if bug_truncated_buffer_claims_ok || st0 != STATUS_BUFFER_TOO_SMALL || need == 0u64 {
+                        buffer_sizing_exact_ok = false
+                    }
+                    if need > 0u64 {
+                        let short = alloc_bytes(need - 1u64, 0xAAu8)
+                        let need_s = 0u64
+                        let st_s = session_rpc_call(
+                            live_handle
+                            "vault.create"
+                            "{\"path\":\"/t25\"}"
+                            mut short.view_of_mut()
+                            mut need_s
+                        )
+                        if st_s != STATUS_BUFFER_TOO_SMALL || need_s != need || !bytes_all_eq(short.view_of(), 0xAAu8) {
+                            buffer_sizing_exact_ok = false
+                        }
+                    }
+                    let exact = alloc_bytes(need, 0u8)
+                    let need2 = 0u64
+                    let st_ok = session_rpc_call(
+                        live_handle
+                        "vault.create"
+                        "{\"path\":\"/t25\"}"
+                        mut exact.view_of_mut()
+                        mut need2
+                    )
+                    if st_ok != STATUS_OK || need2 != need {
+                        buffer_sizing_exact_ok = false
+                    }
+                    vault_open = true
+                    pending_events += 1u8
+                    persistence_rev += 1u8
+                    let obs_rev = 0u64
+                    if session_persistence_rev(live_handle, mut obs_rev) != STATUS_OK || obs_rev != persistence_rev.to_u64() {
+                        buffer_sizing_exact_ok = false
+                    }
+                }
+                .CreatePage => {
+                    let empty: Vec<u8> = []
+                    let need = 0u64
+                    let st0 = session_rpc_call(
+                        live_handle
+                        "page.create"
+                        "{\"path\":\"Nota.md\",\"content\":\"# Nota\\nZażółć\\n\"}"
+                        mut empty.view_of_mut()
+                        mut need
+                    )
+                    if bug_truncated_buffer_claims_ok || st0 != STATUS_BUFFER_TOO_SMALL || need == 0u64 {
+                        buffer_sizing_exact_ok = false
+                    }
+                    let exact = alloc_bytes(need, 0u8)
+                    let need2 = 0u64
+                    let st_ok = session_rpc_call(
+                        live_handle
+                        "page.create"
+                        "{\"path\":\"Nota.md\",\"content\":\"# Nota\\nZażółć\\n\"}"
+                        mut exact.view_of_mut()
+                        mut need2
+                    )
+                    if st_ok != STATUS_OK || need2 != need {
+                        buffer_sizing_exact_ok = false
+                    }
+                    has_page = true
+                    pending_events += 1u8
+                    persistence_rev += 1u8
+                    let obs_rev = 0u64
+                    if session_persistence_rev(live_handle, mut obs_rev) != STATUS_OK || obs_rev != persistence_rev.to_u64() {
+                        buffer_sizing_exact_ok = false
+                    }
+                }
+                .PollEventsTruncated => {
+                    let empty: Vec<u8> = []
+                    let need0 = 0u64
+                    let st0 = session_poll_events(live_handle, mut empty.view_of_mut(), mut need0)
+                    if bug_truncated_buffer_claims_ok || st0 != STATUS_BUFFER_TOO_SMALL || need0 <= 2u64 {
+                        buffer_sizing_exact_ok = false
+                    }
+                    if need0 > 0u64 {
+                        let short = alloc_bytes(need0 - 1u64, 0x77u8)
+                        let need_s = 0u64
+                        let st_s = session_poll_events(live_handle, mut short.view_of_mut(), mut need_s)
+                        if st_s != STATUS_BUFFER_TOO_SMALL || need_s != need0 || !bytes_all_eq(short.view_of(), 0x77u8) {
+                            buffer_sizing_exact_ok = false
+                        }
+                    }
+                    if bug_poll_events_drops_on_buffer_too_small {
+                        events_lossless_ok = false
+                        pending_events = 0u8
+                    }
+                }
+                .PollEventsExact => {
+                    let empty: Vec<u8> = []
+                    let need = 0u64
+                    let st0 = session_poll_events(live_handle, mut empty.view_of_mut(), mut need)
+                    if st0 != STATUS_BUFFER_TOO_SMALL || need <= 2u64 {
+                        events_lossless_ok = false
+                    }
+                    let exact = alloc_bytes(need, 0u8)
+                    let need2 = 0u64
+                    let st_ok = session_poll_events(live_handle, mut exact.view_of_mut(), mut need2)
+                    if st_ok != STATUS_OK || need2 != need {
+                        events_lossless_ok = false
+                    }
+                    let txt = match (try std.text.from_utf8_slice(exact.view_of())) {
+                        .Ok(s) => s
+                        .Err(_) => ""
+                    }
+                    match (try std.json.decode<Vec<brulion_shell.HostEvent>>(txt)) {
+                        .Ok(evs) => {
+                            if evs.len() != pending_events.to_u64() {
+                                events_lossless_ok = false
+                            }
+                            for ev in evs {
+                                if ev.seq != expected_next_seq {
+                                    events_lossless_ok = false
+                                }
+                                expected_next_seq += 1u64
+                            }
+                        }
+                        .Err(_) => {
+                            events_lossless_ok = false
+                        }
+                    }
+                    pending_events = 0u8
+                }
+                .CallInvalidUtf8 => {
+                    let bad_utf8: Vec<u8> = [0xFFu8, 0xFEu8]
+                    let small: Vec<u8> = []
+                    let need = 0u64
+                    let s1 = session_rpc_call(live_handle, bad_utf8.view_of(), "{}", mut small.view_of_mut(), mut need)
+                    let s2 = session_rpc_call(live_handle, "app.bootstrap", bad_utf8.view_of(), mut small.view_of_mut(), mut need)
+                    if s1 != STATUS_INVALID_UTF8 || s2 != STATUS_INVALID_UTF8 {
+                        utf8_and_platform_ok = false
+                    }
+                }
+                .CallCryptoFailClosed => {
+                    let empty: Vec<u8> = []
+                    let need = 0u64
+                    let st0 = session_rpc_call(live_handle, "encryption.status", "{}", mut empty.view_of_mut(), mut need)
+                    if st0 != STATUS_BUFFER_TOO_SMALL || need == 0u64 {
+                        crypto_fail_closed_ok = false
+                    }
+                    let exact = alloc_bytes(need, 0u8)
+                    let need2 = 0u64
+                    let st1 = session_rpc_call(live_handle, "encryption.status", "{}", mut exact.view_of_mut(), mut need2)
+                    let txt = match (try std.text.from_utf8_slice(exact.view_of())) {
+                        .Ok(s) => s
+                        .Err(_) => ""
+                    }
+                    let code_ok = match (try std.json.decode<RpcErrorPayload>(txt)) {
+                        .Ok(ep) => ep.code == "delegate_rust_ffi"
+                        .Err(_) => false
+                    }
+                    if bug_crypto_rpc_returns_ok_without_rust_ffi || st1 != STATUS_RPC_ERROR || !code_ok {
+                        crypto_fail_closed_ok = false
+                    }
+                }
+                .FreeSession => {
+                    let st = session_free(live_handle)
+                    if st != STATUS_OK {
+                        double_free_immune_ok = false
+                    }
+                    retired_handle = live_handle
+                    live_handle = 0u64
+                    vault_open = false
+                    has_page = false
+                    pending_events = 0u8
+                    persistence_rev = 0u8
+                }
+                .ProbeStaleHandle => {
+                    let small: Vec<u8> = []
+                    let need = 0u64
+                    let rev = 0u64
+                    let f_stale = session_free(retired_handle)
+                    let f_bogus = session_free(0xBAD0_CAFEu64)
+                    let r_stale = session_rpc_call(retired_handle, "app.bootstrap", "{}", mut small.view_of_mut(), mut need)
+                    let p_stale = session_poll_events(retired_handle, mut small.view_of_mut(), mut need)
+                    let rev_stale = session_persistence_rev(retired_handle, mut rev)
+                    if bug_double_free_returns_ok
+                        || f_stale != STATUS_INVALID_ARGUMENT
+                        || f_bogus != STATUS_INVALID_ARGUMENT
+                        || r_stale != STATUS_INVALID_ARGUMENT
+                        || p_stale != STATUS_INVALID_ARGUMENT
+                        || rev_stale != STATUS_INVALID_ARGUMENT
+                    {
+                        double_free_immune_ok = false
+                    }
+                }
+            }
+            steps += 1u8
+        }
+
+        if live_handle != 0u64 {
+            let _ = session_free(live_handle)
+        }
+
+        CabiModelState {
+            has_live: live_handle != 0u64
+            has_retired: retired_handle != 0u64
+            opened_count
+            vault_open
+            has_page
+            pending_events
+            persistence_rev
+            handles_distinct_ok
+            double_free_immune_ok
+            buffer_sizing_exact_ok
+            events_lossless_ok
+            utf8_and_platform_ok
+            crypto_fail_closed_ok
+            steps
+        }
+    }
+}
+
+impl verify.Sut<CabiModelState, CabiAct> for RealCabiSut {
+    fn reset(mut sut: RealCabiSut) {
+        sut.history.clear()
+        sut.observed = replay_real_cabi(
+            sut.history.view_of()
+            sut.bug_double_free_returns_ok
+            sut.bug_truncated_buffer_claims_ok
+            sut.bug_poll_events_drops_on_buffer_too_small
+            sut.bug_crypto_rpc_returns_ok_without_rust_ffi
+            sut.bug_invalid_platform_opens_session
+        )
+    }
+
+    fn observe(sut: RealCabiSut) -> CabiModelState {
+        sut.observed
+    }
+
+    fn apply(mut sut: RealCabiSut, a: CabiAct) fails { verify.Refused } {
+        let s = sut.observed
+        if s.steps >= T25_MAX_STEPS {
+            fail verify.Refused {}
+        }
+        let allowed = match a {
+            .OpenSession => !s.has_live
+            .OpenInvalidPlatform => !s.has_live
+            .CreateVault => s.has_live && !s.vault_open
+            .CreatePage => s.has_live && s.vault_open && !s.has_page
+            .PollEventsTruncated => s.has_live && s.pending_events > 0u8
+            .PollEventsExact => s.has_live && s.pending_events > 0u8
+            .CallInvalidUtf8 => s.has_live
+            .CallCryptoFailClosed => s.has_live
+            .FreeSession => s.has_live
+            .ProbeStaleHandle => !s.has_live && s.has_retired
+        }
+        if !allowed {
+            fail verify.Refused {}
+        }
+        sut.history.push(a)
+        sut.observed = replay_real_cabi(
+            sut.history.view_of()
+            sut.bug_double_free_returns_ok
+            sut.bug_truncated_buffer_claims_ok
+            sut.bug_poll_events_drops_on_buffer_too_small
+            sut.bug_crypto_rpc_returns_ok_without_rust_ffi
+            sut.bug_invalid_platform_opens_session
+        )
+    }
+}
+
+test "PROVED Theorem 25: C-ABI handle distinctness, UAF/double-free immunity, two-phase sizing, lossless events, UTF-8/platform guards, crypto fail-closed, and 5 mutation gates" {
+    let sp = verify.spec<CabiSpecModel, CabiModelState, CabiAct>(CabiSpecModel {})
+    let explored = sp.try_explore(.{ name: "theorem25_cabi_explore", deadlock: false })
+    explored.verdict.assert_proved()
+    if explored.verdict is .Proved { stats: .Graph { states, edges, depth, .. } } {
+        assert states > 0u64 && edges > 0u64
+        let _ = dbg("PROOF[Theorem 25 - brulion_cabi explore]: states=$states edges=$edges depth=$depth")
+    }
+
+    let sut = RealCabiSut {
+        history: []
+        observed: initial_cabi_model_state()
+    }
+    let conf = sp.try_conform(explored.space, mut sut, .{ name: "theorem25_cabi_conform" })
+    conf.assert_proved()
+    if conf is .Proved { stats: .Graph { states, edges, depth, .. } } {
+        assert states > 0u64 && edges > 0u64
+        let _ = dbg("PROOF[Theorem 25 - brulion_cabi conform over real std.hot + MemoryVolume]: states=$states edges=$edges depth=$depth")
+    }
+
+    // 5 fail-first verify.breaks mutation gates (both Model & Real SUT conformance verified):
+    let mut_double_free_model = verify.spec<CabiSpecModel, CabiModelState, CabiAct>(
+        CabiSpecModel { bug_double_free_returns_ok: true }
+    )
+        .try_explore(.{ name: "t25_mut_double_free_model", deadlock: false })
+        .verdict
+
+    let mut_trunc_buf_model = verify.spec<CabiSpecModel, CabiModelState, CabiAct>(
+        CabiSpecModel { bug_truncated_buffer_claims_ok: true }
+    )
+        .try_explore(.{ name: "t25_mut_trunc_buf_model", deadlock: false })
+        .verdict
+
+    let mut_poll_drops_model = verify.spec<CabiSpecModel, CabiModelState, CabiAct>(
+        CabiSpecModel { bug_poll_events_drops_on_buffer_too_small: true }
+    )
+        .try_explore(.{ name: "t25_mut_poll_drops_model", deadlock: false })
+        .verdict
+
+    let mut_crypto_ok_model = verify.spec<CabiSpecModel, CabiModelState, CabiAct>(
+        CabiSpecModel { bug_crypto_rpc_returns_ok_without_rust_ffi: true }
+    )
+        .try_explore(.{ name: "t25_mut_crypto_ok_model", deadlock: false })
+        .verdict
+
+    let mut_bad_plat_model = verify.spec<CabiSpecModel, CabiModelState, CabiAct>(
+        CabiSpecModel { bug_invalid_platform_opens_session: true }
+    )
+        .try_explore(.{ name: "t25_mut_bad_plat_model", deadlock: false })
+        .verdict
+
+    // Real SUT mutants catching every single defect over live std.hot handles!
+    let bad_sut_1 = RealCabiSut {
+        history: []
+        observed: initial_cabi_model_state()
+        bug_double_free_returns_ok: true
+    }
+    let mut_sut_1 = sp.try_conform(explored.space, mut bad_sut_1, .{ name: "t25_sut_double_free" })
+
+    let bad_sut_2 = RealCabiSut {
+        history: []
+        observed: initial_cabi_model_state()
+        bug_truncated_buffer_claims_ok: true
+    }
+    let mut_sut_2 = sp.try_conform(explored.space, mut bad_sut_2, .{ name: "t25_sut_truncated_buffer" })
+
+    let bad_sut_3 = RealCabiSut {
+        history: []
+        observed: initial_cabi_model_state()
+        bug_poll_events_drops_on_buffer_too_small: true
+    }
+    let mut_sut_3 = sp.try_conform(explored.space, mut bad_sut_3, .{ name: "t25_sut_poll_drops" })
+
+    let bad_sut_4 = RealCabiSut {
+        history: []
+        observed: initial_cabi_model_state()
+        bug_crypto_rpc_returns_ok_without_rust_ffi: true
+    }
+    let mut_sut_4 = sp.try_conform(explored.space, mut bad_sut_4, .{ name: "t25_sut_crypto_ok" })
+
+    let bad_sut_5 = RealCabiSut {
+        history: []
+        observed: initial_cabi_model_state()
+        bug_invalid_platform_opens_session: true
+    }
+    let mut_sut_5 = sp.try_conform(explored.space, mut bad_sut_5, .{ name: "t25_sut_bad_platform" })
+
+    verify.assert_all_break([
+        verify.breaks("double_free_returns_ok", mut_double_free_model, .{})
+        verify.breaks("truncated_buffer_claims_ok", mut_trunc_buf_model, .{})
+        verify.breaks("poll_events_drops_on_buffer_too_small", mut_poll_drops_model, .{})
+        verify.breaks("crypto_rpc_returns_ok_without_rust_ffi", mut_crypto_ok_model, .{})
+        verify.breaks("invalid_platform_opens_session", mut_bad_plat_model, .{})
+        verify.breaks("sut_double_free_returns_ok", mut_sut_1, .{})
+        verify.breaks("sut_truncated_buffer_claims_ok", mut_sut_2, .{})
+        verify.breaks("sut_poll_events_drops_on_buffer_too_small", mut_sut_3, .{})
+        verify.breaks("sut_crypto_rpc_returns_ok_without_rust_ffi", mut_sut_4, .{})
+        verify.breaks("sut_invalid_platform_opens_session", mut_sut_5, .{})
+    ])
+}

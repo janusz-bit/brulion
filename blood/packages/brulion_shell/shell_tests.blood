@@ -1364,3 +1364,30 @@ test "security and edge cases: path jail escapes, case-insensitive collisions, m
     }
 }
 
+test "regression P1: flashcards.review persists FSRS SR comment on 1-based line and sibling and removes card from due queue" {
+    provide { std.sys.MemFs } {
+        let shell = AppShell.new(fixed_now())
+        assert (shell.call("vault.create", "{\"path\":\"/cards-reg\"}")).ok
+        // Card sits on the very last line (1-based line=2, last_line=2, sibling=1; lines.len()==2).
+        assert (shell.call("page.create", "{\"path\":\"Deck.md\",\"content\":\"#fiszki/blood\\nCo to jest Blood? :: Język z systemem efektów\"}")).ok
+
+        let due_before = shell.call("flashcards.due", "{}")
+        assert due_before.ok
+        let cards_before = std.json.decode<Vec<brulion_fsrs.ParsedCard>>(due_before.result_json)?
+        assert cards_before.len() == 1u64
+        assert cards_before[0u64].question == "Co to jest Blood?"
+
+        let rev = shell.call("flashcards.review", "{\"cardId\":\"${cards_before[0u64].id}\",\"grade\":\"Easy\"}")
+        assert rev.ok
+
+        let saved_md = shell.index.read("Deck.md")?
+        assert saved_md.contains("<!--SR:")
+
+        let due_after = shell.call("flashcards.due", "{}")
+        assert due_after.ok
+        let cards_after = std.json.decode<Vec<brulion_fsrs.ParsedCard>>(due_after.result_json)?
+        assert cards_after.is_empty()
+    }
+}
+
+

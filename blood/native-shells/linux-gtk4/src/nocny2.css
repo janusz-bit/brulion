@@ -1,0 +1,172 @@
+/*
+ * Brulion — Nocny 2 (dark) & Papier 2 (light) GTK4 + Libadwaita stylesheet
+ * Normative tokens from `contracts/design-tokens.v1.json` & `DESIGN.md`.
+ */
+
+/* Default surface: Nocny 2 (dark) */
+@define-color brulion_bg #000000;
+@define-color brulion_bg_rail #08080a;
+@define-color brulion_bg_pane #0e0e11;
+@define-color brulion_bg_sunken #141417;
+@define-color brulion_bg_elevated #1c1c20;
+@define-color brulion_bg_elevated2 #26262b;
+@define-color brulion_border #26262b;
+@define-color brulion_border_strong #3a3a42;
+@define-color brulion_fg #ededf0;
+@define-color brulion_fg_muted #a9a9b1;
+@define-color brulion_fg_faint #94949c;
+@define-color brulion_accent #ff7a66;
+@define-color brulion_accent_hover #ff8a78;
+@define-color brulion_accent_on #1a0703;
+@define-color brulion_agent #b9a2ff;
+@define-color brulion_danger #ff5d7a;
+@define-color brulion_warning #f2b33d;
+@define-color brulion_success #7fd1a8;
+@define-color brulion_info #86b7ff;
+@define-color brulion_focus #9fc3e6;
+
+window.brulion-window {
+  background-color: @brulion_bg;
+  color: @brulion_fg;
+  font-family: "Brulion Inter", "Inter", system-ui, sans-serif;
+  font-size: 14px;
+}
+
+/* Layer 0: Navigation Rail (56px collapsed) */
+.brulion-rail {
+  background-color: @brulion_bg_rail;
+  border-right: 1px solid @brulion_bg_elevated;
+  min-width: 56px;
+  padding: 8px 6px;
+}
+
+.brulion-rail button {
+  min-width: 36px;
+  min-height: 36px;
+  border-radius: 10px;
+  color: @brulion_fg_muted;
+  background: transparent;
+  padding: 6px;
+}
+
+.brulion-rail button:hover {
+  background-color: alpha(@brulion_fg, 0.07);
+  color: @brulion_fg;
+}
+
+.brulion-rail button.active-destination {
+  background-color: alpha(@brulion_accent, 0.18);
+  color: @brulion_accent;
+}
+
+.brulion-rail button:focus-visible,
+.brulion-tree row:focus-visible,
+.brulion-editor:focus-visible {
+  outline: 2px solid @brulion_focus;
+  outline-offset: 2px;
+}
+
+/* Layer 1: Page Tree Sidebar (248px) */
+.brulion-tree {
+  background-color: @brulion_bg_pane;
+  min-width: 248px;
+  padding: 8px;
+}
+
+.brulion-tree list {
+  background: transparent;
+}
+
+.brulion-tree row {
+  min-height: 36px;
+  border-radius: 7px;
+  padding: 6px 10px;
+  color: @brulion_fg;
+}
+
+.brulion-tree row:selected {
+  background-color: alpha(@brulion_fg, 0.10);
+  color: @brulion_accent;
+}
+
+/* Ground: Markdown Content Editor (Literata reading surface) */
+.brulion-content {
+  background-color: @brulion_bg;
+}
+
+.brulion-editor,
+.brulion-editor text {
+  background-color: @brulion_bg;
+  color: @brulion_fg;
+  caret-color: @brulion_accent;
+  font-family: "Brulion Literata", "Literata", Georgia, serif;
+  font-size: 16px;
+  padding: 20px 28px;
+}
+
+/* Layer 1: Right Inspector (300px) */
+.brulion-inspector {
+  background-color: @brulion_bg_pane;
+  border-left: 1px solid @brulion_border;
+  min-width: 300px;
+  padding: 12px 16px;
+}
+
+/* Fail-closed Rust-TCB E2EE Banner */
+.brulion-tcb-banner {
+  background-color: alpha(@brulion_warning, 0.14);
+  color: @brulion_warning;
+  border-bottom: 1px solid alpha(@brulion_warning, 0.35);
+  padding: 6px 14px;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.brulion-tcb-banner.tcb-verified {
+  background-color: alpha(@brulion_success, 0.14);
+  color: @brulion_success;
+  border-bottom: 1px solid alpha(@brulion_success, 0.30);
+}
+
+/* Layer 0: Desktop Status Bar (26px) */
+.brulion-statusbar {
+  background-color: @brulion_bg_rail;
+  color: @brulion_fg_muted;
+  border-top: 1px solid @brulion_bg_elevated;
+  min-height: 26px;
+  padding: 0 12px;
+  font-family: "Brulion JetBrains Mono", "JetBrains Mono", monospace;
+  font-size: 11px;
+}
+
+/* Papier 2 (light theme override) */
+window.brulion-window.papier2 {
+  background-color: #fbfcfd;
+  color: #1f2430;
+}
+
+window.brulion-window.papier2 .brulion-rail,
+window.brulion-window.papier2 .brulion-statusbar {
+  background-color: #e9ecf0;
+  color: #4c5361;
+  border-color: #d8dde4;
+}
+
+window.brulion-window.papier2 .brulion-tree,
+window.brulion-window.papier2 .brulion-inspector {
+  background-color: #f0f2f5;
+  color: #1f2430;
+  border-color: #d8dde4;
+}
+
+window.brulion-window.papier2 .brulion-editor,
+window.brulion-window.papier2 .brulion-editor text {
+  background-color: #fbfcfd;
+  color: #1f2430;
+  caret-color: #b8461c;
+}
+
+window.brulion-window.papier2 .brulion-rail button.active-destination {
+  background-color: alpha(#b8461c, 0.14);
+  color: #b8461c;
+}

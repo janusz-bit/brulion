@@ -1,0 +1,948 @@
+namespace brulion_ui_shells
+
+// =============================================================================
+// Cross-Platform Native UI Shell Contract, Responsive Layout Geometry Solver,
+// Design Token Parity Auditor & Hybrid Rust-TCB Crypto Routing Policy
+// =============================================================================
+//
+// Pure-Blood (`caps: []`, zero `std.crypto`) normative specification shared
+// across Brulion's four native platform UI shells:
+//   - Linux:   GTK4 + Libadwaita (`cdylib` -> `libbrulion_blood.so`)
+//   - Apple:   macOS / iOS SwiftUI (`staticlib` -> `libbrulion_blood.a`)
+//   - Android: Jetpack Compose + JNI (`jni` -> `libbrulion_jni.so` + `libbrulion_blood.so`)
+//   - Windows: WinUI 3 + .NET P/Invoke (`pinvoke` -> `brulion_blood.dll`)
+//
+// Values match `contracts/design-tokens.v1.json`, `DESIGN.md` ("Nocny 2" /
+// "Papier 2"), `docs/NATIVE-UI.md`, and `brulion_shell.canonical_rpc_methods()`.
+
+// -----------------------------------------------------------------------------
+// Canonical Nocny 2 / Papier 2 Design Tokens & Responsive Layout Constants
+// -----------------------------------------------------------------------------
+
+pub const NOCNY2_BG: str = "#000000"
+pub const NOCNY2_BG_RAIL: str = "#08080a"
+pub const NOCNY2_BG_PANE: str = "#0e0e11"
+pub const NOCNY2_FG: str = "#ededf0"
+pub const NOCNY2_ACCENT: str = "#ff7a66"
+
+pub const PAPIER2_BG: str = "#fbfcfd"
+pub const PAPIER2_BG_RAIL: str = "#e9ecf0"
+pub const PAPIER2_BG_PANE: str = "#f0f2f5"
+pub const PAPIER2_FG: str = "#1f2430"
+pub const PAPIER2_ACCENT: str = "#b8461c"
+
+pub const RAIL_WIDTH_PX: u64 = 56u64
+pub const RAIL_EXPANDED_WIDTH_PX: u64 = 212u64
+pub const TABLET_RAIL_EXPANDED_WIDTH_PX: u64 = 90u64
+pub const TREE_WIDTH_PX: u64 = 248u64
+pub const INSPECTOR_WIDTH_PX: u64 = 300u64
+pub const TABS_HEIGHT_PX: u64 = 36u64
+pub const STATUSBAR_HEIGHT_PX: u64 = 26u64
+pub const BOTTOM_PILL_HEIGHT_PX: u64 = 60u64
+pub const BOTTOM_PILL_MARGIN_PX: u64 = 12u64
+
+pub const PHONE_MAX_EXCLUSIVE_PX: u64 = 600u64
+pub const TABLET_MAX_EXCLUSIVE_PX: u64 = 900u64
+pub const MIN_CONTENT_WIDTH_PX: u64 = 120u64
+
+pub const MIN_TOUCH_TARGET_MOBILE_PX: u64 = 44u64
+pub const MIN_TOUCH_TARGET_DESKTOP_PX: u64 = 36u64
+
+pub const CANONICAL_PLATFORM_COUNT: u64 = 4u64
+pub const CANONICAL_DESTINATION_COUNT: u64 = 13u64
+pub const CANONICAL_CRYPTO_TCB_RPC_COUNT: u64 = 12u64
+
+// C11 ABI fixed-width platform codes (`contracts/brulion_ffi.h` & `brulion_cabi`).
+pub const CABI_PLATFORM_LINUX: u32 = 0u32
+pub const CABI_PLATFORM_MACOS: u32 = 1u32
+pub const CABI_PLATFORM_WINDOWS: u32 = 2u32
+pub const CABI_PLATFORM_ANDROID: u32 = 3u32
+pub const CABI_PLATFORM_IOS: u32 = 4u32
+pub const CABI_PLATFORM_WEB: u32 = 5u32
+
+// -----------------------------------------------------------------------------
+// Platform, Destination, Manifest & Routing Types
+// -----------------------------------------------------------------------------
+
+/// Native UI platform families supported by Brulion outside the browser WASM shell.
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum NativePlatform {
+    LinuxGtk4
+    AppleSwiftUi
+    AndroidCompose
+    WindowsWinUi3
+}
+
+/// All 13 canonical top-level Brulion destinations.
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum ShellDestination {
+    Notes
+    Journal
+    Calendar
+    Tasks
+    Habits
+    Flashcards
+    Gym
+    Graph
+    Canvas
+    Bases
+    Code
+    Search
+    Settings
+}
+
+/// Logical keyboard shortcut binding exposed by a native platform shell.
+@derive(Eq, Show, std.Json)
+pub struct ShortcutBinding {
+    pub action: str
+    pub accelerator: str
+}
+
+/// Normative capability, theme, accessibility, and FFI manifest for a native shell.
+@derive(Eq, Show, std.Json)
+pub struct ShellManifest {
+    pub platform: NativePlatform
+    pub platform_code: u32
+    pub toolkit: str
+    pub ffi_mechanism: str
+    pub library_artifact: str
+    pub nocny2_bg: str
+    pub nocny2_bg_rail: str
+    pub nocny2_bg_pane: str
+    pub nocny2_fg: str
+    pub nocny2_accent: str
+    pub papier2_bg: str
+    pub papier2_bg_rail: str
+    pub papier2_bg_pane: str
+    pub papier2_fg: str
+    pub papier2_accent: str
+    pub supports_touch: bool
+    pub min_touch_target_px: u64
+    pub supported_destinations: Vec<ShellDestination>
+    pub keyboard_shortcuts: Vec<ShortcutBinding>
+    pub crypto_via_audited_rust_ffi: bool
+}
+
+/// Axis-aligned pixel rectangle `[x, x + w) × [y, y + h)` in viewport coordinates.
+/// A rectangle with `w == 0` or `h == 0` represents a collapsed / hidden pane.
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub struct LayoutRect {
+    pub x: u64
+    pub y: u64
+    pub w: u64
+    pub h: u64
+}
+
+/// Solved responsive shell pane geometry for a single viewport & sidebar toggle state.
+@derive(Eq, Show, std.Json)
+pub struct ShellLayoutGeometry {
+    pub band: str
+    pub rail: LayoutRect
+    pub tree: LayoutRect
+    pub content: LayoutRect
+    pub inspector: LayoutRect
+    pub bottom_pill: LayoutRect
+    pub statusbar: LayoutRect
+}
+
+/// Exact routing decision for an RPC method invoked from a native shell.
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum ShellRpcDispatch {
+    BloodCabi
+    AuditedRustCryptoFfi
+    UnknownMethod
+    BlockedCryptoBypass
+}
+
+/// Single parity audit defect reported by `audit_manifests` / `audit_platform_parity`.
+@derive(Eq, Show, std.Json)
+pub struct ParityFinding {
+    pub platform: NativePlatform
+    pub code: str
+    pub message: str
+}
+
+/// Aggregate cross-platform parity audit result across all native UI shells.
+@derive(Eq, Show, std.Json)
+pub struct ParityReport {
+    pub passed: bool
+    pub platform_count: u64
+    pub canonical_destination_count: u64
+    pub canonical_rpc_count: u64
+    pub rust_crypto_tcb_rpc_count: u64
+    pub findings: Vec<ParityFinding>
+}
+
+// -----------------------------------------------------------------------------
+// LayoutRect Geometry Helpers
+// -----------------------------------------------------------------------------
+
+pub fn LayoutRect.empty() -> LayoutRect {
+    LayoutRect { x: 0u64, y: 0u64, w: 0u64, h: 0u64 }
+}
+
+pub fn LayoutRect.is_visible(r: LayoutRect) -> bool {
+    r.w > 0u64 && r.h > 0u64
+}
+
+pub fn LayoutRect.right(r: LayoutRect) -> u64 {
+    r.x + r.w
+}
+
+pub fn LayoutRect.bottom(r: LayoutRect) -> u64 {
+    r.y + r.h
+}
+
+/// Returns `true` iff two visible rectangles intersect with strictly positive area.
+pub fn rects_overlap(a: LayoutRect, b: LayoutRect) -> bool {
+    if !a.is_visible() || !b.is_visible() {
+        return false
+    }
+    a.x < b.right() && b.x < a.right() && a.y < b.bottom() && b.y < a.bottom()
+}
+
+/// Returns `true` iff `r` is hidden or lies strictly inside `[0..viewport_w] × [0..viewport_h]`.
+pub fn rect_contained_in(r: LayoutRect, viewport_w: u64, viewport_h: u64) -> bool {
+    if !r.is_visible() {
+        return true
+    }
+    r.x <= viewport_w && r.y <= viewport_h && r.right() <= viewport_w && r.bottom() <= viewport_h
+}
+
+// -----------------------------------------------------------------------------
+// Responsive Shell Layout Solver
+// -----------------------------------------------------------------------------
+
+/// Classifies viewport width into Brulion's three normative breakpoints (`DESIGN.md`):
+/// - `"phone"`   for `viewport_w < 600`
+/// - `"tablet"`  for `600 <= viewport_w < 900`
+/// - `"desktop"` for `viewport_w >= 900`
+pub fn classify_band(viewport_w: u64) -> str {
+    if viewport_w < PHONE_MAX_EXCLUSIVE_PX {
+        "phone"
+    } else if viewport_w < TABLET_MAX_EXCLUSIVE_PX {
+        "tablet"
+    } else {
+        "desktop"
+    }
+}
+
+/// Sidebar/pane visibility toggles passed to `solve_shell_layout`.
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub struct LayoutToggles {
+    pub rail_expanded: bool = false
+    pub tree_open: bool = true
+    pub inspector_open: bool = false
+}
+
+/// Solves deterministic, non-overlapping pane rectangles for every responsive band
+/// (`phone`, `tablet`, `desktop`) and every sidebar toggle combination
+/// (`rail_expanded × tree_open × inspector_open`).
+///
+/// Guarantees for every viewport `>= 320×480`:
+/// 1. No two visible panes overlap in either axis.
+/// 2. Every visible pane lies strictly inside `[0..viewport_w] × [0..viewport_h]`.
+/// 3. `content.w >= 1` and `content.h >= 1` for all 8 toggle combinations.
+/// 4. On `"phone"` (`viewport_w < 600`), `rail`, `tree`, `inspector`, and `statusbar`
+///    collapse to empty rectangles (overlay sheets) while `bottom_pill` is visible with
+///    height `>= 44px` (`60px` nominal).
+pub fn solve_shell_layout(
+    viewport_w: u64
+    viewport_h: u64
+    toggles: LayoutToggles
+) -> ShellLayoutGeometry {
+    let rail_expanded = toggles.rail_expanded
+    let tree_open = toggles.tree_open
+    let inspector_open = toggles.inspector_open
+    let empty = LayoutRect.empty()
+    if viewport_w == 0u64 || viewport_h == 0u64 {
+        return ShellLayoutGeometry {
+            band: classify_band(viewport_w)
+            rail: empty
+            tree: empty
+            content: empty
+            inspector: empty
+            bottom_pill: empty
+            statusbar: empty
+        }
+    }
+
+    if viewport_w < PHONE_MAX_EXCLUSIVE_PX {
+        let margin = if viewport_w > 2u64 * BOTTOM_PILL_MARGIN_PX + 1u64 {
+            BOTTOM_PILL_MARGIN_PX
+        } else {
+            0u64
+        }
+        let pill_h = if viewport_h >= BOTTOM_PILL_HEIGHT_PX + BOTTOM_PILL_MARGIN_PX + 1u64 {
+            BOTTOM_PILL_HEIGHT_PX
+        } else if viewport_h > 2u64 {
+            viewport_h / 4u64
+        } else {
+            0u64
+        }
+        let bottom_inset = if pill_h > 0u64 && viewport_h > pill_h + BOTTOM_PILL_MARGIN_PX {
+            BOTTOM_PILL_MARGIN_PX
+        } else {
+            0u64
+        }
+        let pill_y = viewport_h - pill_h - bottom_inset
+        let pill_w = viewport_w - 2u64 * margin
+        let bottom_pill = if pill_h > 0u64 && pill_w > 0u64 {
+            LayoutRect { x: margin, y: pill_y, w: pill_w, h: pill_h }
+        } else {
+            empty
+        }
+        let content_h = if bottom_pill.is_visible() { pill_y } else { viewport_h }
+        let content = LayoutRect { x: 0u64, y: 0u64, w: viewport_w, h: content_h }
+        return ShellLayoutGeometry {
+            band: "phone"
+            rail: empty
+            tree: empty
+            content
+            inspector: empty
+            bottom_pill
+            statusbar: empty
+        }
+    }
+
+    if viewport_w < TABLET_MAX_EXCLUSIVE_PX {
+        let rail_w = if rail_expanded { TABLET_RAIL_EXPANDED_WIDTH_PX } else { RAIL_WIDTH_PX }
+        let rail = LayoutRect { x: 0u64, y: 0u64, w: rail_w, h: viewport_h }
+        let tree_w = if tree_open && viewport_w >= rail_w + TREE_WIDTH_PX + MIN_CONTENT_WIDTH_PX {
+            TREE_WIDTH_PX
+        } else {
+            0u64
+        }
+        let tree = if tree_w > 0u64 {
+            LayoutRect { x: rail_w, y: 0u64, w: tree_w, h: viewport_h }
+        } else {
+            empty
+        }
+        let content_x = rail_w + tree_w
+        let content = LayoutRect {
+            x: content_x
+            y: 0u64
+            w: viewport_w - content_x
+            h: viewport_h
+        }
+        return ShellLayoutGeometry {
+            band: "tablet"
+            rail
+            tree
+            content
+            inspector: empty
+            bottom_pill: empty
+            statusbar: empty
+        }
+    }
+
+    // Desktop (`viewport_w >= 900`): docked rail + optional tree + content + optional inspector
+    // above the 26 px Layer-0 status bar.
+    let statusbar_h = if viewport_h > STATUSBAR_HEIGHT_PX + 1u64 {
+        STATUSBAR_HEIGHT_PX
+    } else {
+        0u64
+    }
+    let body_h = viewport_h - statusbar_h
+    let rail_w = if rail_expanded { RAIL_EXPANDED_WIDTH_PX } else { RAIL_WIDTH_PX }
+    let rail = LayoutRect { x: 0u64, y: 0u64, w: rail_w, h: body_h }
+
+    let tree_w = if tree_open && viewport_w >= rail_w + TREE_WIDTH_PX + MIN_CONTENT_WIDTH_PX {
+        TREE_WIDTH_PX
+    } else {
+        0u64
+    }
+    let tree = if tree_w > 0u64 {
+        LayoutRect { x: rail_w, y: 0u64, w: tree_w, h: body_h }
+    } else {
+        empty
+    }
+
+    let insp_w = if inspector_open && viewport_w >= rail_w + tree_w + INSPECTOR_WIDTH_PX + MIN_CONTENT_WIDTH_PX {
+        INSPECTOR_WIDTH_PX
+    } else {
+        0u64
+    }
+    let inspector = if insp_w > 0u64 {
+        LayoutRect { x: viewport_w - insp_w, y: 0u64, w: insp_w, h: body_h }
+    } else {
+        empty
+    }
+
+    let content_x = rail_w + tree_w
+    let content = LayoutRect {
+        x: content_x
+        y: 0u64
+        w: viewport_w - content_x - insp_w
+        h: body_h
+    }
+    let statusbar = if statusbar_h > 0u64 {
+        LayoutRect { x: 0u64, y: body_h, w: viewport_w, h: statusbar_h }
+    } else {
+        empty
+    }
+
+    ShellLayoutGeometry {
+        band: "desktop"
+        rail
+        tree
+        content
+        inspector
+        bottom_pill: empty
+        statusbar
+    }
+}
+
+/// Verifies every geometric invariant on a solved `ShellLayoutGeometry`, returning a list
+/// of machine-readable violation codes (empty iff all invariants hold).
+pub fn validate_layout_geometry(
+    viewport_w: u64
+    viewport_h: u64
+    geom: ShellLayoutGeometry
+) -> Vec<str> {
+    let violations: Vec<str> = []
+    let panes = [
+        geom.rail
+        geom.tree
+        geom.content
+        geom.inspector
+        geom.bottom_pill
+        geom.statusbar
+    ]
+
+    // 1. Strict viewport containment for every visible pane
+    for p in panes {
+        if !rect_contained_in(p, viewport_w, viewport_h) {
+            violations.push("pane_out_of_bounds")
+        }
+    }
+
+    // 2. Pairwise non-overlap across all 6 panes
+    let n = panes.len()
+    for i in 0..n {
+        for j in (i + 1u64)..n {
+            if rects_overlap(panes[i], panes[j]) {
+                violations.push("layout_panes_overlap")
+            }
+        }
+    }
+
+    // 3. Strictly positive content area for all supported viewports >= 320x480
+    if viewport_w >= 320u64 && viewport_h >= 480u64 {
+        if geom.content.w == 0u64 || geom.content.h == 0u64 {
+            violations.push("content_collapsed")
+        }
+    }
+
+    // 4. Band-specific collapse and chrome contracts
+    let expected_band = classify_band(viewport_w)
+    if geom.band != expected_band {
+        violations.push("wrong_responsive_band")
+    }
+    if expected_band == "phone" {
+        if geom.rail.is_visible() || geom.tree.is_visible() || geom.inspector.is_visible() {
+            violations.push("phone_band_leaves_sidebar_docked")
+        }
+        if geom.statusbar.is_visible() {
+            violations.push("phone_band_shows_desktop_statusbar")
+        }
+        if viewport_w >= 320u64 && viewport_h >= 480u64 {
+            if !geom.bottom_pill.is_visible() {
+                violations.push("phone_band_hides_bottom_pill")
+            } else if geom.bottom_pill.h < MIN_TOUCH_TARGET_MOBILE_PX {
+                violations.push("phone_pill_below_44px")
+            }
+        }
+    } else if expected_band == "tablet" {
+        if !geom.rail.is_visible() {
+            violations.push("tablet_band_hides_rail")
+        }
+        if geom.inspector.is_visible() {
+            violations.push("tablet_band_docks_inspector")
+        }
+        if geom.bottom_pill.is_visible() {
+            violations.push("tablet_band_shows_phone_pill")
+        }
+    } else {
+        if !geom.rail.is_visible() {
+            violations.push("desktop_band_hides_rail")
+        }
+        if viewport_h >= 480u64 && !geom.statusbar.is_visible() {
+            violations.push("desktop_band_hides_statusbar")
+        }
+        if geom.bottom_pill.is_visible() {
+            violations.push("desktop_band_shows_phone_pill")
+        }
+    }
+
+    violations
+}
+
+// -----------------------------------------------------------------------------
+// Canonical Platform Catalogs & Manifests
+// -----------------------------------------------------------------------------
+
+/// Returns all 4 canonical native UI platforms.
+pub fn all_native_platforms() -> Vec<NativePlatform> {
+    [
+        .LinuxGtk4
+        .AppleSwiftUi
+        .AndroidCompose
+        .WindowsWinUi3
+    ]
+}
+
+/// Returns all 13 canonical Brulion top-level destinations.
+pub fn all_shell_destinations() -> Vec<ShellDestination> {
+    [
+        .Notes
+        .Journal
+        .Calendar
+        .Tasks
+        .Habits
+        .Flashcards
+        .Gym
+        .Graph
+        .Canvas
+        .Bases
+        .Code
+        .Search
+        .Settings
+    ]
+}
+
+/// Returns the stable machine identifier of a `ShellDestination`.
+pub fn destination_key(d: ShellDestination) -> str {
+    match d {
+        .Notes => "notes"
+        .Journal => "journal"
+        .Calendar => "calendar"
+        .Tasks => "tasks"
+        .Habits => "habits"
+        .Flashcards => "flashcards"
+        .Gym => "gym"
+        .Graph => "graph"
+        .Canvas => "canvas"
+        .Bases => "bases"
+        .Code => "code"
+        .Search => "search"
+        .Settings => "settings"
+    }
+}
+
+/// Returns the C11 ABI fixed-width `BrulionPlatform` code for a native shell.
+pub fn platform_cabi_code(p: NativePlatform) -> u32 {
+    match p {
+        .LinuxGtk4 => CABI_PLATFORM_LINUX
+        .AppleSwiftUi => CABI_PLATFORM_MACOS
+        .WindowsWinUi3 => CABI_PLATFORM_WINDOWS
+        .AndroidCompose => CABI_PLATFORM_ANDROID
+    }
+}
+
+/// Returns the core action IDs every native shell must expose as keyboard shortcuts.
+pub fn required_shortcut_actions() -> Vec<str> {
+    [
+        "command.palette"
+        "search.open"
+        "journal.today"
+        "page.new"
+        "tab.close"
+        "theme.toggle"
+    ]
+}
+
+priv fn ctrl_shortcuts() -> Vec<ShortcutBinding> {
+    [
+        ShortcutBinding { action: "command.palette", accelerator: "Ctrl+P" }
+        ShortcutBinding { action: "search.open", accelerator: "Ctrl+Shift+F" }
+        ShortcutBinding { action: "journal.today", accelerator: "Ctrl+J" }
+        ShortcutBinding { action: "page.new", accelerator: "Ctrl+N" }
+        ShortcutBinding { action: "tab.close", accelerator: "Ctrl+W" }
+        ShortcutBinding { action: "theme.toggle", accelerator: "Ctrl+Shift+T" }
+    ]
+}
+
+priv fn cmd_shortcuts() -> Vec<ShortcutBinding> {
+    [
+        ShortcutBinding { action: "command.palette", accelerator: "Cmd+P" }
+        ShortcutBinding { action: "search.open", accelerator: "Cmd+Shift+F" }
+        ShortcutBinding { action: "journal.today", accelerator: "Cmd+J" }
+        ShortcutBinding { action: "page.new", accelerator: "Cmd+N" }
+        ShortcutBinding { action: "tab.close", accelerator: "Cmd+W" }
+        ShortcutBinding { action: "theme.toggle", accelerator: "Cmd+Shift+T" }
+    ]
+}
+
+/// Builds the canonical production `ShellManifest` for one `NativePlatform`.
+pub fn canonical_shell_manifest(platform: NativePlatform) -> ShellManifest {
+    match platform {
+        .LinuxGtk4 => ShellManifest {
+            platform: .LinuxGtk4
+            platform_code: CABI_PLATFORM_LINUX
+            toolkit: "GTK4 + Libadwaita"
+            ffi_mechanism: "cdylib"
+            library_artifact: "libbrulion_blood.so"
+            nocny2_bg: NOCNY2_BG
+            nocny2_bg_rail: NOCNY2_BG_RAIL
+            nocny2_bg_pane: NOCNY2_BG_PANE
+            nocny2_fg: NOCNY2_FG
+            nocny2_accent: NOCNY2_ACCENT
+            papier2_bg: PAPIER2_BG
+            papier2_bg_rail: PAPIER2_BG_RAIL
+            papier2_bg_pane: PAPIER2_BG_PANE
+            papier2_fg: PAPIER2_FG
+            papier2_accent: PAPIER2_ACCENT
+            supports_touch: false
+            min_touch_target_px: MIN_TOUCH_TARGET_DESKTOP_PX
+            supported_destinations: all_shell_destinations()
+            keyboard_shortcuts: ctrl_shortcuts()
+            crypto_via_audited_rust_ffi: true
+        }
+        .AppleSwiftUi => ShellManifest {
+            platform: .AppleSwiftUi
+            platform_code: CABI_PLATFORM_MACOS
+            toolkit: "SwiftUI (macOS + iOS)"
+            ffi_mechanism: "staticlib"
+            library_artifact: "libbrulion_blood.a"
+            nocny2_bg: NOCNY2_BG
+            nocny2_bg_rail: NOCNY2_BG_RAIL
+            nocny2_bg_pane: NOCNY2_BG_PANE
+            nocny2_fg: NOCNY2_FG
+            nocny2_accent: NOCNY2_ACCENT
+            papier2_bg: PAPIER2_BG
+            papier2_bg_rail: PAPIER2_BG_RAIL
+            papier2_bg_pane: PAPIER2_BG_PANE
+            papier2_fg: PAPIER2_FG
+            papier2_accent: PAPIER2_ACCENT
+            supports_touch: true
+            min_touch_target_px: MIN_TOUCH_TARGET_MOBILE_PX
+            supported_destinations: all_shell_destinations()
+            keyboard_shortcuts: cmd_shortcuts()
+            crypto_via_audited_rust_ffi: true
+        }
+        .AndroidCompose => ShellManifest {
+            platform: .AndroidCompose
+            platform_code: CABI_PLATFORM_ANDROID
+            toolkit: "Jetpack Compose (Material 3)"
+            ffi_mechanism: "jni"
+            library_artifact: "libbrulion_jni.so+libbrulion_blood.so"
+            nocny2_bg: NOCNY2_BG
+            nocny2_bg_rail: NOCNY2_BG_RAIL
+            nocny2_bg_pane: NOCNY2_BG_PANE
+            nocny2_fg: NOCNY2_FG
+            nocny2_accent: NOCNY2_ACCENT
+            papier2_bg: PAPIER2_BG
+            papier2_bg_rail: PAPIER2_BG_RAIL
+            papier2_bg_pane: PAPIER2_BG_PANE
+            papier2_fg: PAPIER2_FG
+            papier2_accent: PAPIER2_ACCENT
+            supports_touch: true
+            min_touch_target_px: MIN_TOUCH_TARGET_MOBILE_PX
+            supported_destinations: all_shell_destinations()
+            keyboard_shortcuts: ctrl_shortcuts()
+            crypto_via_audited_rust_ffi: true
+        }
+        .WindowsWinUi3 => ShellManifest {
+            platform: .WindowsWinUi3
+            platform_code: CABI_PLATFORM_WINDOWS
+            toolkit: "WinUI 3 (Windows App SDK)"
+            ffi_mechanism: "pinvoke"
+            library_artifact: "brulion_blood.dll"
+            nocny2_bg: NOCNY2_BG
+            nocny2_bg_rail: NOCNY2_BG_RAIL
+            nocny2_bg_pane: NOCNY2_BG_PANE
+            nocny2_fg: NOCNY2_FG
+            nocny2_accent: NOCNY2_ACCENT
+            papier2_bg: PAPIER2_BG
+            papier2_bg_rail: PAPIER2_BG_RAIL
+            papier2_bg_pane: PAPIER2_BG_PANE
+            papier2_fg: PAPIER2_FG
+            papier2_accent: PAPIER2_ACCENT
+            supports_touch: false
+            min_touch_target_px: MIN_TOUCH_TARGET_DESKTOP_PX
+            supported_destinations: all_shell_destinations()
+            keyboard_shortcuts: ctrl_shortcuts()
+            crypto_via_audited_rust_ffi: true
+        }
+    }
+}
+
+/// Returns all 4 canonical native platform manifests.
+pub fn canonical_shell_manifests() -> Vec<ShellManifest> {
+    [
+        canonical_shell_manifest(.LinuxGtk4)
+        canonical_shell_manifest(.AppleSwiftUi)
+        canonical_shell_manifest(.AndroidCompose)
+        canonical_shell_manifest(.WindowsWinUi3)
+    ]
+}
+
+// -----------------------------------------------------------------------------
+// Hybrid TCB Crypto Routing & Cross-Platform Parity Auditor
+// -----------------------------------------------------------------------------
+
+/// Resolves the execution route for a pre-classified canonical RPC route on `manifest`.
+/// All 12 `encryption.*` and `lock.*` RPCs (`RpcRoute.RustCryptoFfi`) MUST delegate
+/// strictly to audited Rust via `contracts/brulion_ffi.h`; any shell manifest with
+/// `crypto_via_audited_rust_ffi == false` fails closed as `.BlockedCryptoBypass`.
+pub fn route_shell_rpc_by_route(
+    manifest: ShellManifest
+    route: brulion_shell.RpcRoute
+) -> ShellRpcDispatch {
+    match route {
+        .RustCryptoFfi => {
+            if manifest.crypto_via_audited_rust_ffi {
+                .AuditedRustCryptoFfi
+            } else {
+                .BlockedCryptoBypass
+            }
+        }
+        .NativeBlood => .BloodCabi
+        .Wave4Deferred => .BloodCabi
+    }
+}
+
+/// Resolves the execution route for `method` on `manifest`.
+pub fn route_shell_rpc(manifest: ShellManifest, method: str) -> ShellRpcDispatch {
+    match brulion_shell.classify_rpc_method(method) {
+        .None => .UnknownMethod
+        .Some(route) => route_shell_rpc_by_route(manifest, route)
+    }
+}
+
+priv fn contains_destination(list: Vec<ShellDestination>, target: ShellDestination) -> bool {
+    for d in list {
+        if d == target {
+            return true
+        }
+    }
+    false
+}
+
+priv fn has_shortcut_action(bindings: Vec<ShortcutBinding>, action: str) -> bool {
+    for b in bindings {
+        if b.action == action && !b.accelerator.trim().is_empty() {
+            return true
+        }
+    }
+    false
+}
+
+priv fn requires_mobile_touch_target(m: ShellManifest) -> bool {
+    m.supports_touch || m.platform == .AndroidCompose || m.platform == .AppleSwiftUi
+}
+
+priv fn push_finding(
+    mut findings: Vec<ParityFinding>
+    platform: NativePlatform
+    code: str
+    message: str
+) {
+    findings.push(ParityFinding {
+        platform
+        code: code.clone()
+        message: message.clone()
+    })
+}
+
+/// Audits a set of native shell manifests against Brulion's cross-platform parity,
+/// Nocny 2 / Papier 2 token, touch-target accessibility, keyboard shortcut, and
+/// hybrid Rust-TCB cryptography routing invariants across all 229 canonical RPCs.
+pub fn audit_manifests(manifests: Vec<ShellManifest>) -> ParityReport {
+    let findings: Vec<ParityFinding> = []
+    let canonical_rpcs = brulion_shell.canonical_rpc_methods()
+    let crypto_rpc_count = brulion_shell.count_methods_by_route(.RustCryptoFfi)
+
+    // Verify all 4 canonical platforms are present exactly once.
+    for expected_platform in all_native_platforms() {
+        let seen_count = 0u64
+        for m in manifests {
+            if m.platform == expected_platform {
+                seen_count += 1u64
+            }
+        }
+        if seen_count == 0u64 {
+            push_finding(
+                mut findings
+                expected_platform
+                "missing_platform_manifest"
+                "Canonical native platform manifest is missing"
+            )
+        } else if seen_count > 1u64 {
+            push_finding(
+                mut findings
+                expected_platform
+                "duplicate_platform_manifest"
+                "Canonical native platform manifest appears more than once"
+            )
+        }
+    }
+
+    let expected_destinations = all_shell_destinations()
+    let required_actions = required_shortcut_actions()
+
+    for m in manifests {
+        // 1. 100% destination coverage (all 13 destinations, zero duplicates)
+        let seen_dests = Set.new<str>()
+        for d in m.supported_destinations {
+            let key = destination_key(d)
+            if !seen_dests.insert(key.clone()) {
+                push_finding(
+                    mut findings
+                    m.platform
+                    "duplicate_destination"
+                    "Duplicate destination '${key}' in shell manifest"
+                )
+            }
+        }
+        for d in expected_destinations {
+            if !contains_destination(m.supported_destinations, d) {
+                let key = destination_key(d)
+                push_finding(
+                    mut findings
+                    m.platform
+                    "shell_drops_destination"
+                    "Shell manifest omits canonical destination '${key}'"
+                )
+            }
+        }
+
+        // 2. Nocny 2 & Papier 2 design-token parity (`contracts/design-tokens.v1.json`)
+        if m.nocny2_bg != NOCNY2_BG
+            || m.nocny2_bg_rail != NOCNY2_BG_RAIL
+            || m.nocny2_bg_pane != NOCNY2_BG_PANE
+            || m.nocny2_fg != NOCNY2_FG
+            || m.nocny2_accent != NOCNY2_ACCENT
+        {
+            push_finding(
+                mut findings
+                m.platform
+                "nocny2_token_mismatch"
+                "Nocny 2 dark palette colors diverge from contracts/design-tokens.v1.json"
+            )
+        }
+        if m.papier2_bg != PAPIER2_BG
+            || m.papier2_bg_rail != PAPIER2_BG_RAIL
+            || m.papier2_bg_pane != PAPIER2_BG_PANE
+            || m.papier2_fg != PAPIER2_FG
+            || m.papier2_accent != PAPIER2_ACCENT
+        {
+            push_finding(
+                mut findings
+                m.platform
+                "papier2_token_mismatch"
+                "Papier 2 light palette colors diverge from contracts/design-tokens.v1.json"
+            )
+        }
+
+        // 3. Touch-target accessibility invariants (>= 44px mobile/touch, >= 36px desktop)
+        if requires_mobile_touch_target(m) {
+            if m.min_touch_target_px < MIN_TOUCH_TARGET_MOBILE_PX {
+                push_finding(
+                    mut findings
+                    m.platform
+                    "mobile_touch_target_below_44px"
+                    "Touch-capable shell touch target ${m.min_touch_target_px}px is below WCAG/HIG/Material 44px minimum"
+                )
+            }
+        } else if m.min_touch_target_px < MIN_TOUCH_TARGET_DESKTOP_PX {
+            push_finding(
+                mut findings
+                m.platform
+                "desktop_touch_target_below_36px"
+                "Desktop shell control target ${m.min_touch_target_px}px is below 36px minimum"
+            )
+        }
+
+        // 4. Core keyboard shortcuts parity
+        for act in required_actions {
+            if !has_shortcut_action(m.keyboard_shortcuts, act) {
+                push_finding(
+                    mut findings
+                    m.platform
+                    "missing_keyboard_shortcut"
+                    "Shell manifest omits required keyboard shortcut '${act}'"
+                )
+            }
+        }
+
+        // 5. FFI mechanism & platform code sanity
+        if m.platform_code != platform_cabi_code(m.platform) {
+            push_finding(
+                mut findings
+                m.platform
+                "wrong_platform_cabi_code"
+                "Shell manifest C11 ABI platform code does not match contracts/brulion_ffi.h"
+            )
+        }
+        let valid_ffi = m.ffi_mechanism == "cdylib"
+            || m.ffi_mechanism == "staticlib"
+            || m.ffi_mechanism == "jni"
+            || m.ffi_mechanism == "pinvoke"
+        if !valid_ffi || m.toolkit.trim().is_empty() || m.library_artifact.trim().is_empty() {
+            push_finding(
+                mut findings
+                m.platform
+                "invalid_ffi_descriptor"
+                "Shell manifest has invalid toolkit, ffi_mechanism, or library_artifact"
+            )
+        }
+
+        // 6. Hybrid TCB cryptography routing across ALL 229 canonical RPCs
+        if !m.crypto_via_audited_rust_ffi {
+            push_finding(
+                mut findings
+                m.platform
+                "native_shell_bypasses_rust_crypto_tcb"
+                "Native shell does not route encryption.*/lock.* RPCs through audited Rust FFI"
+            )
+        }
+        for spec in canonical_rpcs {
+            let dispatch = route_shell_rpc_by_route(m, spec.route)
+            if spec.category == "encryption" || spec.category == "lock" {
+                if spec.route != .RustCryptoFfi || dispatch != .AuditedRustCryptoFfi {
+                    push_finding(
+                        mut findings
+                        m.platform
+                        "crypto_rpc_not_routed_to_rust_tcb"
+                        "Crypto/lock RPC '${spec.name}' was not routed to AuditedRustCryptoFfi"
+                    )
+                }
+            } else if spec.route == .RustCryptoFfi || dispatch != .BloodCabi {
+                push_finding(
+                    mut findings
+                    m.platform
+                    "non_crypto_rpc_misrouted"
+                    "Non-crypto RPC '${spec.name}' was not routed to BloodCabi"
+                )
+            }
+        }
+    }
+
+    if canonical_rpcs.len() != brulion_shell.CANONICAL_RPC_METHOD_COUNT
+        || crypto_rpc_count != CANONICAL_CRYPTO_TCB_RPC_COUNT
+    {
+        push_finding(
+            mut findings
+            .LinuxGtk4
+            "canonical_rpc_count_mismatch"
+            "Canonical RPC registry count or RustCryptoFfi TCB count drifted"
+        )
+    }
+
+    ParityReport {
+        passed: findings.is_empty()
+        platform_count: manifests.len()
+        canonical_destination_count: CANONICAL_DESTINATION_COUNT
+        canonical_rpc_count: canonical_rpcs.len()
+        rust_crypto_tcb_rpc_count: crypto_rpc_count
+        findings
+    }
+}
+
+/// Audits all 4 canonical native platform manifests (`LinuxGtk4`, `AppleSwiftUi`,
+/// `AndroidCompose`, `WindowsWinUi3`).
+pub fn audit_platform_parity() -> ParityReport {
+    audit_manifests(canonical_shell_manifests())
+}

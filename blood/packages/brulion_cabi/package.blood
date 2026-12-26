@@ -1,0 +1,27 @@
+Package {
+    name: "brulion_cabi"
+    version: "0.55.0"
+    caps: [.Fs, .Clock]
+    test_caps: [.Clock, .Env, .Fs, .Scheduler, .Stdio]
+    ffi: Ffi {
+        symbols: [
+            "brulion_blood_abi_version"
+            "brulion_blood_version"
+            "brulion_blood_design_tokens_json"
+            "brulion_blood_session_new_memory"
+            "brulion_blood_session_new_disk"
+            "brulion_blood_session_free"
+            "brulion_blood_session_rpc_call"
+            "brulion_blood_session_poll_events"
+            "brulion_blood_session_persistence_rev"
+        ]
+    }
+    deps: [
+        Dep { name: "brulion_vault", source: .Path { path: "../brulion_vault" } }
+        Dep { name: "brulion_dates", source: .Path { path: "../brulion_dates" } }
+        Dep { name: "brulion_shell", source: .Path { path: "../brulion_shell" } }
+    ]
+    test_deps: [
+        Dep { name: "verify", source: .Blood }
+    ]
+}
