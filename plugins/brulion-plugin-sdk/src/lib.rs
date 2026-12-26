@@ -71,6 +71,15 @@ pub fn dispatch_manifest<P: Plugin>(plugin: &mut P) -> i64 {
     ffi::leak_bytes(bytes)
 }
 
+/// The call the host asks for. (Read as a text, like the host's answers: `serde_json::from_slice`
+/// would be a second JSON reader in every plugin, some 10 kB.)
+fn request(raw: &[u8]) -> Result<CallRequest, String> {
+    std::str::from_utf8(raw)
+        .map_err(|err| err.to_string())
+        .and_then(|json| serde_json::from_str(json).map_err(|err| err.to_string()))
+        .map_err(|err| format!("invalid request JSON: {err}"))
+}
+
 /// What the host gets for a call.
 fn response(result: Result<Value, String>) -> Value {
     match result {
@@ -81,9 +90,7 @@ fn response(result: Result<Value, String>) -> Value {
 
 /// Internal trampoline invoked by [`export_plugin!`].
 pub fn dispatch_call<P: Plugin>(plugin: &mut P, raw_req: &[u8]) -> i64 {
-    let result = serde_json::from_slice::<CallRequest>(raw_req)
-        .map_err(|err| format!("invalid request JSON: {err}"))
-        .and_then(|req| plugin.call(req));
+    let result = request(raw_req).and_then(|req| plugin.call(req));
     let bytes =
         serde_json::to_vec(&response(result)).unwrap_or_else(|_| b"{\"ok\":false}".to_vec());
     ffi::leak_bytes(bytes)

@@ -2805,6 +2805,56 @@ fn a_day_is_ticked_with_a_hundredth_of_the_budget() {
     );
 }
 
+/// Long multi-line Polish notes nested under habit checks are ignored when counting streaks, so the
+/// plugin must not waste its instruction budget UTF-8-checking skipped JSON payloads.
+#[test]
+fn long_polish_notes_below_checks_fit_the_default_budget() {
+    assert_eq!(WasmLimits::default().fuel, 500_000_000);
+    let today = date(2026, 12, 31);
+    let days = 1_500i64;
+    let mut files = vec![(
+        "Nawyki.md".to_string(),
+        "- Ćwiczenie żółwia\n  habit:: codziennie\n".to_string(),
+    )];
+    let notes: String = (1..=10)
+        .map(|k| {
+            format!(
+                "  - Notatka {k}: zażółć gęślą jaźń — ąćęłńóśźż ĄĆĘŁŃÓŚŹŻ; po ćwiczeniach krótki opis postępu i samopoczucia.\n"
+            )
+        })
+        .collect();
+    for ago in 0..days {
+        let day = plus_days(today, -ago);
+        files.push((
+            format!("journals/{day}.md"),
+            format!("- [x] Ćwiczenie żółwia #nawyk ✅ {day}\n{notes}"),
+        ));
+    }
+
+    let view = open_on(&files, today).render0();
+    let cards = cards(&view);
+    assert_eq!(cards.len(), 1);
+    let month_days = month_of(&cards[0]).get("days").to_map();
+    assert_eq!(month_days.len(), 31);
+    for (day, cell) in &month_days {
+        assert_eq!(text(cell, "state"), "done", "{day}");
+    }
+
+    let habits = open_on(&files, today).list7("").get("habits").to_list();
+    assert_eq!(habits.len(), 1);
+    assert_eq!(habits[0].get("streak").get("current").to_i64(), days);
+    assert_eq!(habits[0].get("done").to_i64(), days);
+
+    let h = open_on(&files, today);
+    h.engine.set_limits(WasmLimits {
+        fuel: 5_000_000,
+        ..WasmLimits::default()
+    });
+    let set = h.set("ćwiczenie ŻÓŁWIA", "skipped", "2026-12-30");
+    assert_eq!(set.get("before").to_qstring(), "done");
+    assert!(set.get("changed").to_bool());
+}
+
 #[test]
 fn large_notebook_caching_and_fuel() {
     let habits = [

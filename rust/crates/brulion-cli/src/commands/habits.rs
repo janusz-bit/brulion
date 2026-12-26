@@ -1,8 +1,8 @@
 //! Habits (`commands_habits.cpp`, docs/SYNTAX.md §5 "Habits"): `habit list`, `habit set`
-//! (`habit tick`, `habit skip`) — run by the built-in habits extension (`nawyki.luau`, its
-//! commands `list` and `set`) over a dry-run [`NotebookHost`]: what it would write goes through
-//! [`Call::edit`] like every other write of the command line (the lock, `--dry-run`, `--diff`,
-//! the hashes, a daily note made from its template).
+//! (`habit tick`, `habit skip`) — run by the built-in habits plugin (`nawyki.wasm`, falling back
+//! to `nawyki.luau`; its commands `list` and `set`) over a dry-run [`NotebookHost`]: what it
+//! would write goes through [`Call::edit`] like every other write of the command line (the lock,
+//! `--dry-run`, `--diff`, the hashes, a daily note made from its template).
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -29,10 +29,10 @@ use crate::types::{CommandResult, EXIT_CONFLICT, EXIT_INTERNAL, EXIT_NOT_FOUND, 
 
 const HABITS_ID: &str = "nawyki";
 
-/// The instructions `habit list` may take: it reads every check there is, about 40 000
-/// instructions each. Ten daily habits checked for ten years take a seventh of this. Only for this
-/// command of the built-in extension; everything else, a notebook's own plugins too, runs with
-/// [`WasmLimits::default`].
+/// The instructions `habit list` may take: it reads every check there is, about 33 000
+/// instructions each. Ten daily habits checked for ten years take about an eighth of this. Only
+/// for this command of the built-in extension; everything else, a notebook's own plugins too, runs
+/// with [`WasmLimits::default`].
 const LIST_FUEL: u64 = 10_000_000_000;
 
 /// Runs command `name` of the built-in habits extension with `args` (its `ctx.args`) over a

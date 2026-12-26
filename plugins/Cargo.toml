@@ -40,4 +40,4 @@ panic = "abort"
 strip = true
 
 [profile.release.package.serde_json]
-opt-level = 3
+opt-level = "s"
