@@ -1092,6 +1092,8 @@
   min-width: 0;
 }
 :root[data-mobile-shell='true'] .calendar-timeline {
+  /* (Two targets side by side can be a pixel wider than the last day.) */
+  overflow-x: hidden;
   padding-bottom: calc(88px + var(--brulion-safe-bottom, 0px));
 }
 :root[data-mobile-shell='true'] .calendar-day-view .calendar-timeline {
@@ -1115,11 +1117,10 @@
   padding: 2px 4px;
   font-size: var(--brulion-text-label);
 }
-/* "+N" is at the day's edge, and never before the lane it has for itself: beside a scroll bar that takes
-   room (a Mac with a mouse) the day is hardly wider than two targets. */
+/* "+N" is at the day's edge, and one as wide as a target never before the lane it has for itself: beside
+   a scroll bar that takes room (a Mac with a mouse) the day is hardly wider than two targets. */
 :root[data-mobile-shell='true'] .calendar-week .calendar-event--more {
-  left: max(50% + 1px, 100% - var(--brulion-touch-target) - 2px);
-  right: auto;
+  right: min(2px, 50% - var(--brulion-touch-target) - 1px);
 }
 :root[data-mobile-shell='true'] .calendar-form__row {
   grid-template-columns: 1fr;
