@@ -23,12 +23,17 @@ async function seedLecture(app) {
   await app.writeNote('Gady.md', `# Gady\n\n- Slajdy: ![[zasoby/${NAME}]]\n`);
 }
 
-/** The geometry of the page card `n` once the viewer has drawn it (a canvas of real size). */
+/**
+ * The geometry of the page card `n` and of its canvas once the viewer has drawn it (a canvas of real
+ * size): both of one moment, for the card takes its width in steps as the pane is laid out.
+ */
 async function pageBox(app, n) {
   return until(async () => {
-    const [card] = await app.find({ objectName: `pdf-page-${n}` });
-    const [canvas] = await app.find({ objectName: `pdf-page-canvas-${n}` });
-    if (!card || !canvas || card.geometry.width < 50 || card.geometry.height < 50) return null;
+    const [shown] = await app.find({ objectName: `pdf-page-${n}` });
+    if (!shown) return null;
+    const { root: card } = await app.control.call('inspect', { handle: shown.handle, depth: 1 });
+    const canvas = card.children?.find(({ objectName }) => objectName === `pdf-page-canvas-${n}`);
+    if (!canvas || card.geometry.width < 50 || card.geometry.height < 50) return null;
     return { card: card.geometry, canvas: canvas.geometry };
   }, `page ${n} of the PDF is drawn`, 30_000);
 }
