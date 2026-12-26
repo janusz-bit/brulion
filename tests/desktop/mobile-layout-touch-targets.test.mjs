@@ -515,7 +515,16 @@ test('phone width 360×800 and 412×915 (PL/EN/DE, dark & light): Calendar 7-day
 });
 
 test('phone width 360×800 beside a scroll bar that takes room, as on a Mac with a mouse: nothing of a week lies over anything else', async () => {
-  await seedMobileQaFixture(await session.app());
+  const seeding = await session.app();
+  await seedMobileQaFixture(seeding);
+  const daysOn = (iso, days) => new Date(Date.parse(iso) + days * 86_400_000).toISOString().slice(0, 10);
+  const today = await seeding.today();
+  const nextMonday = daysOn(today, 7 - ((new Date(today).getUTCDay() + 6) % 7));
+  const nextSunday = daysOn(nextMonday, 6);
+  fs.writeFileSync(
+    path.join(await seeding.vault(), 'Niedziela.md'),
+    ['Żółw', 'Ćma', 'Łoś'].map((name) => `- ${name} ⏰ ${nextSunday} 09:00\n`).join(''),
+  );
   // (GitHub's Macs show such a bar, too: it left each day 90 px, and "+2" was over the reminder
   // beside it.)
   const app = await session.restart(['--size', '360x800'], { env: { GTK_OVERLAY_SCROLLING: '0' } });
@@ -535,6 +544,30 @@ test('phone width 360×800 beside a scroll bar that takes room, as on a Mac with
     const alone = entries.find((item) => item.text.includes('11:00'));
     assert.ok(alone.geometry.width < 90, `the bar takes room of the days: ${JSON.stringify(alone.geometry)}`);
   }
+
+  // A wider one ("+13" in large text) stays in its day: it grows towards the free room before it.
+  const set = (handle, name, value) => app.control.call('setProperty', { handle, name, value });
+  await set(more.handle, 'width', '60px');
+  const { root: wider } = await app.control.call('inspect', { handle: more.handle, depth: 0 });
+  const end = ({ geometry }) => geometry.x + geometry.width;
+  assert.ok(wider.geometry.width >= 59, JSON.stringify(wider.geometry));
+  assert.ok(end(wider) <= end(more), `${JSON.stringify(wider.geometry)}, before ${JSON.stringify(more.geometry)}`);
+
+  // In the last day shown "+2" brings no second bar, under the days: it would take their height, and
+  // the timeline could be scrolled further than that of days without any entry.
+  const show = (date) => app.control.call('navigate', { route: { view: 'calendar', date } });
+  const lowest = async () => {
+    await app.idle();
+    const [week] = await app.find({ objectName: 'calendar-week-grid' });
+    const [timeline] = await app.find({ type: 'grid', within: week.handle, visibleOnly: false });
+    return (await set(timeline.handle, 'scrollTop', 5000)).after;
+  };
+  await show(nextMonday);
+  await app.waitFor({ objectName: 'calendar-week-overflow-chip', gone: true });
+  const withoutEntries = await lowest();
+  await show(nextSunday);
+  await app.waitFor({ objectName: 'calendar-week-overflow-chip' });
+  assert.equal(await lowest(), withoutEntries);
 });
 
 test('phone width 360×640: “Save” and “Close” stay at the lower edge of the drawing board while it scrolls, and nothing that is reached is left under them', async () => {
