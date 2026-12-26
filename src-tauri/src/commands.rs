@@ -6,8 +6,10 @@
 
 #![forbid(unsafe_code)]
 
+use std::fmt;
 use std::sync::Mutex;
 
+use brulion_app_host::{HostEvent, HostEventSink};
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 
 use crate::backend::{AppBackend, WatcherTransition};
@@ -15,6 +17,49 @@ use crate::notebook_windows::{NotebookWindows, let_note_windows_save, may_leave_
 use crate::reminders::ReminderRuntime;
 use crate::rpc::{RpcError, SHELL_EVENT, ShellEvent};
 use crate::{shell, watch};
+
+/// Tauri v2 adapter implementing [`HostEventSink`] over a [`tauri::AppHandle`].
+///
+/// Lets Tauri-independent services in `brulion-app-host` deliver [`HostEvent`]s to the active
+/// Tauri webview without depending on `tauri` types directly.
+pub struct TauriEventSink<R: Runtime> {
+    app: AppHandle<R>,
+}
+
+impl<R: Runtime> TauriEventSink<R> {
+    pub fn new(app: AppHandle<R>) -> Self {
+        Self { app }
+    }
+}
+
+impl<R: Runtime> fmt::Debug for TauriEventSink<R> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TauriEventSink").finish_non_exhaustive()
+    }
+}
+
+impl<R: Runtime> HostEventSink for TauriEventSink<R> {
+    fn emit(&self, event: HostEvent) {
+        match event {
+            HostEvent::Shell { event } => {
+                if let Err(e) = self.app.emit(SHELL_EVENT, *event) {
+                    log::warn!("cannot emit {SHELL_EVENT}: {e}");
+                }
+            }
+            HostEvent::Named { channel, payload } => {
+                if channel == SHELL_EVENT {
+                    if let Err(e) = self.app.emit(SHELL_EVENT, payload) {
+                        log::warn!("cannot emit {SHELL_EVENT}: {e}");
+                    }
+                } else {
+                    log::warn!(
+                        "TauriEventSink ignoring unmapped named channel `{channel}`; add a static Tauri event constant mapping when migrating that service into brulion-app-host"
+                    );
+                }
+            }
+        }
+    }
+}
 
 /// Typed JSON-RPC entrypoint backed by [`AppBackend`] (`brulion-app-shell`).
 ///
@@ -124,14 +169,13 @@ pub async fn rpc<R: Runtime>(
     if let Some(opened) = opened {
         app.state::<NotebookWindows>().tell(opened);
     }
+    let event_sink = TauriEventSink::new(app.clone());
     let mut vault_changed = false;
     for ev in outcome.events {
         if matches!(ev, ShellEvent::VaultChanged { .. }) {
             vault_changed = true;
         }
-        if let Err(e) = app.emit(SHELL_EVENT, ev) {
-            log::warn!("cannot emit {SHELL_EVENT}: {e}");
-        }
+        event_sink.emit_shell(ev);
     }
     if outcome.result.is_ok()
         && let Some(rt) = app.try_state::<ReminderRuntime>()

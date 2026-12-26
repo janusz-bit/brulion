@@ -105,6 +105,9 @@ on:
       - docs/guide/en/Extension API.md
       - docs/guide/pl/API rozszerzeń.md
       - docs/guide/de/Erweiterungs-API.md
+      - contracts/**
+      - scripts/export-i18n-contracts.mjs
+      - rust/crates/brulion-platform-ffi/src/lib.rs
       - TODO.md
       - .github/workflows/**
   pull_request:
@@ -177,6 +180,9 @@ on:
       - docs/guide/en/Extension API.md
       - docs/guide/pl/API rozszerzeń.md
       - docs/guide/de/Erweiterungs-API.md
+      - contracts/**
+      - scripts/export-i18n-contracts.mjs
+      - rust/crates/brulion-platform-ffi/src/lib.rs
       - TODO.md
       - .github/workflows/**
   workflow_dispatch:
@@ -244,6 +250,14 @@ jobs:
 
       - name: Extensions API manifest and docs sync (tst_extensions_manifest.py)
         run: python3 tests/scripts/tst_extensions_manifest.py
+
+      - name: Node.js 22 for i18n contract export verification
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Native-UI contracts cross-check (tst_native_contracts.py)
+        run: python3 tests/scripts/tst_native_contracts.py
 
   android-unit:
     name: Android E2E helpers' unit tests (node --test)

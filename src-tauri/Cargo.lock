@@ -407,6 +407,7 @@ dependencies = [
  "brulion-aireport",
  "brulion-app-code",
  "brulion-app-diag",
+ "brulion-app-host",
  "brulion-app-notify",
  "brulion-app-pdf",
  "brulion-app-scan",
@@ -640,6 +641,25 @@ dependencies = [
  "brulion-webpicture",
  "jiff 1.1.0",
  "regex",
+]
+
+[[package]]
+name = "brulion-app-host"
+version = "0.55.0"
+dependencies = [
+ "brulion-app-shell",
+ "brulion-app-ui",
+ "brulion-caldav",
+ "brulion-host",
+ "brulion-schedule",
+ "brulion-sync",
+ "brulion-text",
+ "brulion-vault",
+ "brulion-webhook",
+ "jiff 1.1.0",
+ "log",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

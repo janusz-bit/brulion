@@ -1,0 +1,33 @@
+[package]
+name = "brulion-platform-ffi"
+description = "Stable C11 ABI bridge over brulion-app-host and brulion-app-shell for native platform UIs (SwiftUI, Jetpack Compose/JNI, GTK4, WinUI 3) and C-ABI clients such as Blood"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["rlib", "cdylib", "staticlib"]
+
+[dependencies]
+brulion-app-host.workspace = true
+brulion-app-shell.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+# Platform/FFI crate (docs/RUST.md R11): unsafe is denied by default and permitted only on
+# explicitly audited C-ABI boundary blocks carrying `// SAFETY:` invariants.
+[lints.rust]
+unsafe_code = "deny"
+missing_debug_implementations = "warn"
+static_mut_refs = "warn"
+unsafe_op_in_unsafe_fn = "deny"
+unused_lifetimes = "warn"
+unused_import_braces = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+dbg_macro = "warn"
+invalid_upcast_comparisons = "warn"
+default_union_representation = "warn"

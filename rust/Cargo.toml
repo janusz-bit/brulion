@@ -107,7 +107,9 @@ brulion-app-ui = { path = "crates/brulion-app-ui" }
 brulion-app-services = { path = "crates/brulion-app-services" }
 brulion-app-extensions = { path = "crates/brulion-app-extensions" }
 brulion-app-io = { path = "crates/brulion-app-io" }
+brulion-app-host = { path = "crates/brulion-app-host" }
 brulion-app-shell = { path = "crates/brulion-app-shell" }
+brulion-platform-ffi = { path = "crates/brulion-platform-ffi" }
 brulion-applock = { path = "crates/brulion-applock" }
 brulion-tailscale = { path = "crates/brulion-tailscale" }
 brulion-uilayout = { path = "crates/brulion-uilayout" }

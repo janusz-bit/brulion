@@ -34,11 +34,26 @@ use brulion_app_shell::{RpcMethod, RpcMethodVisitor, ShellEvent, visit_rpc_metho
 use schemars::generate::{SchemaGenerator, SchemaSettings};
 use serde_json::{Map, Value};
 
-/// Where the generated file lives, relative to the repository root.
+/// Where the generated TypeScript file lives, relative to the repository root.
 pub const OUTPUT_PATH: &str = "web/src/rpc/protocol.generated.ts";
+
+/// Where the language-neutral JSON Schema RPC contract lives, relative to the repository root.
+pub const RPC_CONTRACT_JSON_PATH: &str = "contracts/rpc-contract.v1.json";
+
+/// Where the platform-neutral Nocny 2 / Papier 2 design tokens JSON lives.
+pub const DESIGN_TOKENS_JSON_PATH: &str = "contracts/design-tokens.v1.json";
+
+/// Where the deterministic C11 ABI header lives.
+pub const C_HEADER_PATH: &str = brulion_platform_ffi::C_HEADER_PATH;
+
+/// Contract schema version written to [`RPC_CONTRACT_JSON_PATH`].
+pub const RPC_CONTRACT_VERSION: u32 = 1;
 
 /// The command that regenerates [`OUTPUT_PATH`], run from the repository root.
 pub const REGENERATE_COMMAND: &str = "(cd rust && cargo run -q -p brulion-rpc-tsgen)";
+
+/// The command that regenerates TypeScript and all `contracts/` artifacts from Rust sources.
+pub const REGENERATE_ALL_COMMAND: &str = "(cd rust && cargo run -q -p brulion-rpc-tsgen -- --all)";
 
 /// Which side of the wire a type is rendered for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -632,6 +647,64 @@ pub fn generate() -> String {
     render_contracts(&collect())
 }
 
+/// The whole of `contracts/rpc-contract.v1.json`: a deterministic, language-neutral Draft 2020-12
+/// JSON Schema bundle describing every `brulion-app-shell` RPC method and `ShellEvent`.
+#[must_use]
+pub fn generate_rpc_contract_json() -> String {
+    let contracts = collect();
+    let mut methods = Map::new();
+    for method in &contracts.methods {
+        let mut entry = Map::new();
+        entry.insert("params".to_owned(), method.params.clone());
+        entry.insert("result".to_owned(), method.result.clone());
+        methods.insert(method.name.to_owned(), Value::Object(entry));
+    }
+    let mut root = Map::new();
+    root.insert(
+        "abiVersion".to_owned(),
+        Value::from(brulion_platform_ffi::BRULION_FFI_ABI_VERSION),
+    );
+    root.insert(
+        "contractVersion".to_owned(),
+        Value::from(RPC_CONTRACT_VERSION),
+    );
+    root.insert(
+        "inputDefinitions".to_owned(),
+        Value::Object(contracts.input_defs),
+    );
+    root.insert(
+        "methodCount".to_owned(),
+        Value::from(contracts.methods.len()),
+    );
+    root.insert("methods".to_owned(), Value::Object(methods));
+    root.insert(
+        "outputDefinitions".to_owned(),
+        Value::Object(contracts.output_defs),
+    );
+    root.insert(
+        "schemaDraft".to_owned(),
+        Value::from("https://json-schema.org/draft/2020-12/schema"),
+    );
+    root.insert("shellEvent".to_owned(), contracts.event);
+
+    let mut json = serde_json::to_string_pretty(&Value::Object(root))
+        .expect("RPC contract JSON serialization cannot fail");
+    json.push('\n');
+    json
+}
+
+/// The whole of `contracts/design-tokens.v1.json`, derived from `brulion-app-ui::palette`.
+#[must_use]
+pub fn generate_design_tokens_json() -> String {
+    brulion_app_host::export_design_tokens_json()
+}
+
+/// The whole of `contracts/brulion_ffi.h`, derived from `brulion-platform-ffi`.
+#[must_use]
+pub fn generate_c_header() -> String {
+    brulion_platform_ffi::render_c_header()
+}
+
 /// The generated file for the given contracts.
 fn render_contracts(contracts: &Contracts) -> String {
     let naming = name_definitions(contracts);
@@ -988,5 +1061,36 @@ mod tests {
             render_definition("Nested", &defs["Nested"], Contract::Output, &naming),
             "export interface Nested {\n  twice: string | null;\n}\n"
         );
+    }
+
+    #[test]
+    fn neutral_rpc_contract_covers_all_methods_and_is_deterministic() {
+        let first = generate_rpc_contract_json();
+        let second = generate_rpc_contract_json();
+        assert_eq!(first, second);
+        let parsed: Value = serde_json::from_str(&first).unwrap();
+        assert_eq!(parsed["contractVersion"], Value::from(RPC_CONTRACT_VERSION));
+        assert_eq!(
+            parsed["abiVersion"],
+            Value::from(brulion_platform_ffi::BRULION_FFI_ABI_VERSION)
+        );
+        let methods = parsed["methods"].as_object().expect("methods object");
+        assert_eq!(methods.len(), brulion_app_shell::RPC_METHODS.len());
+        for &name in brulion_app_shell::RPC_METHODS {
+            let entry = methods
+                .get(name)
+                .unwrap_or_else(|| panic!("missing method `{name}` in rpc-contract.v1.json"));
+            assert!(entry.get("params").is_some(), "missing params for `{name}`");
+            assert!(entry.get("result").is_some(), "missing result for `{name}`");
+        }
+        assert!(parsed.get("shellEvent").is_some());
+        assert!(parsed["inputDefinitions"].is_object());
+        assert!(parsed["outputDefinitions"].is_object());
+    }
+
+    #[test]
+    fn design_tokens_and_c_header_generators_are_deterministic() {
+        assert_eq!(generate_design_tokens_json(), generate_design_tokens_json());
+        assert_eq!(generate_c_header(), generate_c_header());
     }
 }

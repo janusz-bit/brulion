@@ -321,6 +321,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-app-host"
+version = "0.55.0"
+dependencies = [
+ "brulion-app-shell",
+ "brulion-app-ui",
+ "brulion-caldav",
+ "brulion-host",
+ "brulion-schedule",
+ "brulion-sync",
+ "brulion-text",
+ "brulion-vault",
+ "brulion-webhook",
+ "jiff",
+ "log",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "brulion-app-io"
 version = "0.55.0"
 dependencies = [
@@ -1227,6 +1246,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-platform-ffi"
+version = "0.55.0"
+dependencies = [
+ "brulion-app-host",
+ "brulion-app-shell",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "brulion-publish"
 version = "0.55.0"
 dependencies = [
@@ -1331,7 +1360,9 @@ dependencies = [
 name = "brulion-rpc-tsgen"
 version = "0.55.0"
 dependencies = [
+ "brulion-app-host",
  "brulion-app-shell",
+ "brulion-platform-ffi",
  "schemars",
  "serde",
  "serde_json",

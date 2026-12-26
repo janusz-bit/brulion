@@ -17,6 +17,9 @@ on:
       - scripts/rust-bridge-check.py
       - tests/scripts/tst_rust_bridge_check.py
       - web/src/rpc/protocol.generated.ts
+      - contracts/rpc-contract.v1.json
+      - contracts/design-tokens.v1.json
+      - contracts/brulion_ffi.h
       - .github/workflows/rust.yml
   workflow_dispatch:
 
@@ -97,14 +100,14 @@ jobs:
         timeout-minutes: 30
         run: cargo test --workspace --no-fail-fast
 
-      # The frontend's RPC types are generated from brulion-app-shell's Rust types (docs/TAURI.md,
-      # "The RPC contract"): regenerating must leave the committed file as it is.
-      - name: RPC TypeScript types up to date
+      # The frontend's RPC types and language-neutral native-UI contracts are generated from Rust
+      # types (docs/TAURI.md, docs/NATIVE-UI.md): regenerating must leave committed files unchanged.
+      - name: RPC TypeScript types and native-UI contracts up to date
         if: ${{ !cancelled() }}
         run: |
-          cargo run -q -p brulion-rpc-tsgen
-          git diff --exit-code -- ../web/src/rpc/protocol.generated.ts || {
-            echo "::error file=web/src/rpc/protocol.generated.ts::stale; regenerate with (cd rust && cargo run -q -p brulion-rpc-tsgen)"
+          cargo run -q -p brulion-rpc-tsgen -- --all
+          git diff --exit-code -- ../web/src/rpc/protocol.generated.ts ../contracts/rpc-contract.v1.json ../contracts/design-tokens.v1.json ../contracts/brulion_ffi.h || {
+            echo "::error::stale generated contract(s); regenerate with (cd rust && cargo run -q -p brulion-rpc-tsgen -- --all)"
             exit 1
           }
 
