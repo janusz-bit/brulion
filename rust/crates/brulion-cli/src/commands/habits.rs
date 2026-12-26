@@ -29,8 +29,8 @@ use crate::types::{CommandResult, EXIT_CONFLICT, EXIT_INTERNAL, EXIT_NOT_FOUND, 
 
 const HABITS_ID: &str = "nawyki";
 
-/// The instructions `habit list` may take: it reads every check there is, about 50 000
-/// instructions each. Ten daily habits checked for ten years take a fifth of this. Only for this
+/// The instructions `habit list` may take: it reads every check there is, about 40 000
+/// instructions each. Ten daily habits checked for ten years take a seventh of this. Only for this
 /// command of the built-in extension; everything else, a notebook's own plugins too, runs with
 /// [`WasmLimits::default`].
 const LIST_FUEL: u64 = 10_000_000_000;

@@ -54,6 +54,16 @@ pub trait Plugin: Default + 'static {
     fn call(&mut self, req: CallRequest) -> Result<Value, String>;
 }
 
+/// An object with `fields` moved into it. (`json!` copies a [`Value`] it is given, with all that is
+/// below it: a tree built with it is copied once more at every level.)
+pub(crate) fn object<const N: usize>(fields: [(&str, Value); N]) -> Value {
+    let mut map = Map::new();
+    for (key, value) in fields {
+        map.insert(key.into(), value);
+    }
+    Value::Object(map)
+}
+
 /// Internal trampoline invoked by [`export_plugin!`].
 pub fn dispatch_manifest<P: Plugin>(plugin: &mut P) -> i64 {
     let manifest = plugin.manifest();
@@ -61,16 +71,21 @@ pub fn dispatch_manifest<P: Plugin>(plugin: &mut P) -> i64 {
     ffi::leak_bytes(bytes)
 }
 
+/// What the host gets for a call.
+fn response(result: Result<Value, String>) -> Value {
+    match result {
+        Ok(value) => object([("ok", true.into()), ("value", value)]),
+        Err(error) => object([("ok", false.into()), ("error", error.into())]),
+    }
+}
+
 /// Internal trampoline invoked by [`export_plugin!`].
 pub fn dispatch_call<P: Plugin>(plugin: &mut P, raw_req: &[u8]) -> i64 {
-    let resp = match serde_json::from_slice::<CallRequest>(raw_req) {
-        Ok(req) => match plugin.call(req) {
-            Ok(value) => json!({ "ok": true, "value": value }),
-            Err(error) => json!({ "ok": false, "error": error }),
-        },
-        Err(err) => json!({ "ok": false, "error": format!("invalid request JSON: {err}") }),
-    };
-    let bytes = serde_json::to_vec(&resp).unwrap_or_else(|_| b"{\"ok\":false}".to_vec());
+    let result = serde_json::from_slice::<CallRequest>(raw_req)
+        .map_err(|err| format!("invalid request JSON: {err}"))
+        .and_then(|req| plugin.call(req));
+    let bytes =
+        serde_json::to_vec(&response(result)).unwrap_or_else(|_| b"{\"ok\":false}".to_vec());
     ffi::leak_bytes(bytes)
 }
 
@@ -155,5 +170,21 @@ mod tests {
         // Missing required `kind` or malformed JSON fails cleanly.
         assert!(serde_json::from_str::<CallRequest>(r#"{"name":"x"}"#).is_err());
         assert!(serde_json::from_str::<CallRequest>("{not-json").is_err());
+    }
+
+    #[test]
+    fn a_response_has_the_value_itself_or_the_error() {
+        let value = json!({ "text": "Zażółć gęślą jaźń" });
+        let text = value["text"].as_str().map(str::as_ptr);
+        let answer = response(Ok(value));
+        assert_eq!(
+            answer,
+            json!({ "ok": true, "value": { "text": "Zażółć gęślą jaźń" } })
+        );
+        assert_eq!(answer["value"]["text"].as_str().map(str::as_ptr), text);
+        assert_eq!(
+            response(Err("nie ma nawyku „żółć”".into())),
+            json!({ "ok": false, "error": "nie ma nawyku „żółć”" })
+        );
     }
 }

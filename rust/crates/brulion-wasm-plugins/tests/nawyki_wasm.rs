@@ -423,48 +423,6 @@ fn check_sched(s: &Variant, expected: &Sched, what: &str) {
 
 // ---- Manifest metadata & localization ---------------------------------------------------------
 
-/// Ten habits checked every day for two years fit the budget any plugin has: of the checks only
-/// what is counted is read, and a command that needs no history reads none.
-#[test]
-fn two_years_of_checks_fit_the_default_budget() {
-    let names: Vec<String> = (0..10).map(|n| format!("Ćwiczenie żółwia {n}")).collect();
-    let mut files = vec![(
-        "Nawyki.md".to_string(),
-        names
-            .iter()
-            .map(|name| format!("- {name}\n  habit:: codziennie\n"))
-            .collect::<String>(),
-    )];
-    let today = nov_3().date();
-    for ago in 0..730 {
-        let day = plus_days(today, -ago);
-        let checks = names
-            .iter()
-            .map(|name| format!("- [x] {name} #nawyk ✅ {day}\n"));
-        files.push((format!("journals/{day}.md"), checks.collect()));
-    }
-    let files: Vec<(&str, &str)> = files.iter().map(|(p, t)| (&**p, &**t)).collect();
-    let h = open(&files);
-    assert_eq!(WasmLimits::default().fuel, 500_000_000);
-    let view = h.render(VariantMap::new());
-    assert_eq!(cards(&view).len(), 10);
-    let habits = h.list7("2026-11-03").get("habits").to_list();
-    assert_eq!(habits.len(), 10);
-    for habit in &habits {
-        assert_eq!(habit.get("streak").get("current").to_i64(), 730);
-    }
-
-    // A hundredth of the budget is enough to tick a day.
-    let h = open(&files);
-    h.engine.set_limits(WasmLimits {
-        fuel: 5_000_000,
-        ..WasmLimits::default()
-    });
-    let set = h.set("ćwiczenie ŻÓŁWIA 3", "skipped", "2025-01-02");
-    assert_eq!(set.get("before").to_qstring(), "done");
-    assert!(set.get("changed").to_bool());
-}
-
 #[test]
 fn manifest_metadata_and_localization() {
     // Polish manifest
@@ -1210,6 +1168,25 @@ fn definitions_checks_and_journal_formats() {
         text(&habit_in(&h3.list7("2026-11-03"), "Medytacja"), "lastDone"),
         "2026-11-03"
     );
+}
+
+/// What the host's JSON escapes (a quotation mark, a backslash) is read like any other name or
+/// state.
+#[test]
+fn checks_with_quotation_marks_and_backslashes_are_counted() {
+    let name = r#"Lektura "Żółwie" C:\Książki"#;
+    let line = |mark: &str| format!("- [{mark}] {name} #nawyk\n");
+    let h = open(&[
+        ("Nawyki.md", &format!("- {name}\n  habit:: codziennie\n")),
+        ("journals/2026-10-31.md", &line("x")),
+        ("journals/2026-11-01.md", &line("\\")),
+        ("journals/2026-11-02.md", &line("\"")),
+        ("journals/2026-11-03.md", &line("x")),
+    ]);
+    let list = h.list("2026-11-03", 4);
+    let days = habit_in(&list, name).get("days").to_list();
+    assert_eq!(states_text(&days), "xmmx");
+    assert!(list.get("undefined").to_list().is_empty());
 }
 
 // ---- Statistics, streaks, grid ----------------------------------------------------------------
@@ -2465,6 +2442,54 @@ fn tick_command_choose_suspend_resume() {
     );
 }
 
+/// `tick` offers the habits not done today, in the order they are defined: of several checks of a
+/// day the strongest counts, a habit defined twice is offered once, one whose schedule is not
+/// understood not at all.
+#[test]
+fn tick_offers_what_is_not_done_today() {
+    let h = open(&[
+        (
+            "A.md",
+            "- Żółw\n  habit:: codziennie\n- Bieg\n  habit:: raz w tygodniu\n- Joga\n  habit:: codziennie\n",
+        ),
+        (
+            "B.md",
+            "- Leki\n  habit:: codziennie\n- BIEG\n  habit:: codziennie\n- Sen\n  habit:: kiedyś\n- Nauka\n  habit:: codziennie\n",
+        ),
+        ("Czytanie.md", "---\nnawyk: codziennie\n---\n"),
+        (
+            "journals/2026-11-02.md",
+            "- [x] Leki #nawyk\n- [x] Nauka #nawyk\n",
+        ),
+        (
+            "journals/2026-11-03.md",
+            "- [x] ŻÓŁW #habit\n- [ ] Żółw #nawyk\n- [-] Joga #nawyk\n- [ ] Leki #nawyk\n- Nauka #nawyk\n",
+        ),
+    ]);
+    let journal = "journals/2026-11-03.md";
+    let before = h.on_disk(journal);
+    let asked = h.run("tick", VariantMap::new());
+    assert_eq!(asked.status, Status::Suspended, "{}", asked.error);
+    assert_eq!(
+        asked.value.get("options").to_string_list(),
+        ["Bieg", "Joga", "Leki", "Nauka", "Czytanie"]
+    );
+
+    // Not among them: nothing is written.
+    let other = h.engine.resume_call(asked.call, &vtext("Sen"));
+    assert!(other.ok() && other.value.is_null(), "{other:?}");
+    assert_eq!(h.on_disk(journal), before);
+
+    // A skipped one is ticked where it was skipped.
+    let asked = h.run("tick", VariantMap::new());
+    let ticked = h.engine.resume_call(asked.call, &vtext("Joga"));
+    assert!(ticked.ok(), "{}", ticked.error);
+    let undo = ticked.value.get("button").get("args");
+    assert_eq!(text(&undo, "state"), "skipped");
+    let after = before.replace("[-] Joga #nawyk", "[x] Joga #nawyk ✅ 2026-11-03");
+    assert_eq!(h.on_disk(journal), after);
+}
+
 #[test]
 fn add_command_form_suspend_resume() {
     let h = open(&[("Strona.md", "- zwykła strona\n")]);
@@ -2670,6 +2695,116 @@ fn polish_pluralization_in_streaks_and_schedules() {
     }
 }
 
+// ---- The budget of instructions ---------------------------------------------------------------
+
+/// `habits` habits, each checked on every one of the `days` days up to `last`.
+fn daily_habits(habits: usize, days: i64, last: Date) -> Vec<(String, String)> {
+    let names: Vec<String> = (0..habits)
+        .map(|n| format!("Ćwiczenie żółwia {n}"))
+        .collect();
+    let defined = names
+        .iter()
+        .map(|name| format!("- {name}\n  habit:: codziennie\n"));
+    let mut files = vec![("Nawyki.md".to_string(), defined.collect())];
+    for ago in 0..days {
+        let day = plus_days(last, -ago);
+        let checks = names
+            .iter()
+            .map(|name| format!("- [x] {name} #nawyk ✅ {day}\n"));
+        files.push((format!("journals/{day}.md"), checks.collect()));
+    }
+    files
+}
+
+/// A notebook opened on the evening of `today`, with a plugin that has read nothing of it yet (it
+/// keeps what it read until the notebook changes).
+fn open_on(files: &[(String, String)], today: Date) -> Habits {
+    let files: Vec<(&str, &str)> = files.iter().map(|(p, t)| (&**p, &**t)).collect();
+    open_at(&files, &Opts::default(), today.at(21, 0, 0, 0))
+}
+
+/// Ten habits checked every day for two years fit the budget any plugin has, whatever reads them
+/// first. On the last day of a month of 31 days as well: a month's grid has a menu for every day up
+/// to today, so that is when it takes the most.
+#[test]
+fn two_years_of_checks_fit_the_default_budget_on_the_last_day_of_a_month() {
+    assert_eq!(WasmLimits::default().fuel, 500_000_000);
+    let today = date(2026, 12, 31);
+    let files = daily_habits(10, 730, today);
+
+    let view = open_on(&files, today).render0();
+    assert_eq!(cards(&view).len(), 10);
+    for card in cards(&view) {
+        let days = month_of(&card).get("days").to_map();
+        assert_eq!(days.len(), 31);
+        for (day, cell) in &days {
+            assert_eq!(text(cell, "state"), "done", "{day}");
+            assert_eq!(cell.get("menu").to_list().len(), 5, "{day}");
+        }
+    }
+
+    let h = open_on(&files, today);
+    let day = h.engine.render(ID, "dzien", &VariantMap::new());
+    assert!(day.ok(), "dzien failed: {}", day.error);
+    assert_eq!(parse_view(&day.value.to_map()).len(), 10);
+
+    let habits = open_on(&files, today).list7("").get("habits").to_list();
+    assert_eq!(habits.len(), 10);
+    for habit in &habits {
+        assert_eq!(habit.get("streak").get("current").to_i64(), 730);
+    }
+}
+
+/// A macro has a tenth of that budget: enough for a habit checked every day for three years, or for
+/// three of them for a year.
+#[test]
+fn the_macro_answers_for_a_thousand_checks() {
+    let today = date(2026, 11, 3);
+    for (habits, days) in [(1, 1095), (3, 365)] {
+        let h = open_on(&daily_habits(habits, days, today), today);
+        let r = h.run_macro_seria("Ćwiczenie żółwia 0");
+        assert!(r.ok(), "{habits} habits, {days} days: {}", r.error);
+        let shown = macro_view_text(&macro_view_from(&r.value, true));
+        assert!(shown.starts_with(&format!("Seria: {days} dni")), "{shown}");
+    }
+}
+
+/// A day is ticked with a hundredth of the budget, however long the history: only the checks of
+/// that day are read.
+#[test]
+fn a_day_is_ticked_with_a_hundredth_of_the_budget() {
+    let today = date(2026, 12, 31);
+    let mut files = daily_habits(10, 730, plus_days(today, -1));
+    let journal = format!("journals/{today}.md");
+    files.push((journal.clone(), "- [x] Ćwiczenie żółwia 3 #nawyk\n".into()));
+    let open_with_a_hundredth = || {
+        let h = open_on(&files, today);
+        h.engine.set_limits(WasmLimits {
+            fuel: 5_000_000,
+            ..WasmLimits::default()
+        });
+        h
+    };
+
+    let h = open_with_a_hundredth();
+    let set = h.set("ćwiczenie ŻÓŁWIA 3", "skipped", "2025-01-02");
+    assert_eq!(set.get("before").to_qstring(), "done");
+    assert!(set.get("changed").to_bool());
+
+    let h = open_with_a_hundredth();
+    let asked = h.run("tick", VariantMap::new());
+    assert_eq!(asked.status, Status::Suspended, "{}", asked.error);
+    assert_eq!(asked.value.get("options").to_list().len(), 9);
+    let ticked = h
+        .engine
+        .resume_call(asked.call, &vtext("Ćwiczenie żółwia 7"));
+    assert!(ticked.ok(), "{}", ticked.error);
+    assert_eq!(
+        h.on_disk(&journal),
+        "- [x] Ćwiczenie żółwia 3 #nawyk\n- [x] Ćwiczenie żółwia 7 #nawyk ✅ 2026-12-31\n"
+    );
+}
+
 #[test]
 fn large_notebook_caching_and_fuel() {
     let habits = [
@@ -2700,7 +2835,12 @@ fn large_notebook_caching_and_fuel() {
         .collect();
     let h = open_at(&refs, &Opts::default(), last.at(21, 0, 0, 0));
 
-    // `list` and `dzien` (panel view) run well within default 50M fuel for 4 habits × 15 days.
+    // A tenth of the default budget is enough for 4 habits × 15 days: the list, the day's panel and
+    // the month's grid (60 day menus).
+    h.engine.set_limits(WasmLimits {
+        fuel: 50_000_000,
+        ..WasmLimits::default()
+    });
     let listed_before = h.list(&last.to_string(), 15);
     assert_eq!(listed_before.get("habits").to_list().len(), 4);
     assert_eq!(
@@ -2711,12 +2851,6 @@ fn large_notebook_caching_and_fuel() {
     assert!(day_view.ok(), "dzien failed: {}", day_view.error);
     assert_eq!(parse_view(&day_view.value.to_map()).len(), 4);
 
-    // Full 4-habit mid-month grid (60 day menus) needs a larger fuel budget under dynamic
-    // `serde_json::Value` serialization in `brulion-plugin-sdk`.
-    h.engine.set_limits(WasmLimits {
-        fuel: 300_000_000,
-        ..WasmLimits::default()
-    });
     let view1 = h.render0();
     assert_eq!(cards(&view1).len(), 4);
     // Cached render must produce identical output.

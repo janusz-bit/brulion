@@ -1,6 +1,5 @@
 //! Commands: `list`, `set`, `schedule` (palette: false), plus `tick` and `add` (interactive).
 
-use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use brulion_plugin_sdk::brulion::{self, ApiResult};
@@ -9,7 +8,7 @@ use brulion_plugin_sdk::{Map, Value, json};
 use crate::dates::{date_of, day_of};
 use crate::i18n::{fmt_str, simplify, ui as ui_strings, ui_language, written};
 use crate::model::{Habit, MAX_GRID_DAYS, Mark, days_of, stats_of};
-use crate::notebook::{Habits, LowerCache, NotebookCache, set_check};
+use crate::notebook::{Habits, LowerCache, NotebookCache, marks_on, set_check};
 use crate::schedule::{ScheduleKind, format_schedule_in, parse_schedule, schedule_json};
 use crate::views::check_message;
 
@@ -158,11 +157,11 @@ pub fn cmd_list(nb: &NotebookCache, ctx: &Value) -> ApiResult<Value> {
         .cloned()
         .collect();
     let undefined = brulion::sorted(&undefined_raw)?;
-    Ok(json!({
-        "date": date_of(today),
-        "habits": list,
-        "undefined": undefined,
-    }))
+    let mut o = Map::new();
+    o.insert("date".into(), json!(date_of(today)));
+    o.insert("habits".into(), Value::Array(list));
+    o.insert("undefined".into(), json!(undefined));
+    Ok(Value::Object(o))
 }
 
 /// `brulion-cli habit set`: `{ name, state, date? }` -> what was written, or `{ error, message, … }`.
@@ -252,44 +251,36 @@ pub fn cmd_schedule(ctx: &Value) -> ApiResult<Value> {
     }
 }
 
-pub fn cmd_tick(lower: &mut LowerCache, nb: &NotebookCache) -> ApiResult<Value> {
+pub fn cmd_tick(lower: &mut LowerCache, nb: &Habits) -> ApiResult<Value> {
     let t = ui_strings();
-    let today_str = brulion::today()?;
-    let today = day_of(&today_str).ok_or_else(|| format!("invalid today date: {today_str}"))?;
-    let week_start = brulion::week_start()?;
-
-    let mut names: Vec<String> = Vec::new();
-    let mut by_name: BTreeMap<String, (String, bool)> = BTreeMap::new();
-    for h in &nb.habits {
-        if !h.valid() {
-            continue;
-        }
-        let st = stats_of(h, nb.marks_of(h), today, week_start);
-        if !(st.today_recorded && st.today_mark == Mark::Done) {
-            names.push(h.name.clone());
-            by_name.insert(h.name.clone(), (h.name.clone(), h.is_page));
-        }
-    }
     if nb.habits.is_empty() {
         return Ok(json!(t.no_habits));
     }
-    if names.is_empty() {
+    // What was done on other days takes nothing off the list: only today is read.
+    let marks = marks_on(lower, &brulion::today()?)?;
+    let open: Vec<&Habit> = nb
+        .habits
+        .iter()
+        .filter(|h| h.valid() && marks.get(&h.key) != Some(&Mark::Done))
+        .collect();
+    if open.is_empty() {
         return Ok(json!(t.all_done));
     }
+    let names: Vec<String> = open.iter().map(|h| h.name.clone()).collect();
     let Some(chosen) = brulion::choose(t.which_habit, &names)? else {
         return Ok(Value::Null);
     };
-    let Some((habit_name, is_page)) = by_name.get(&chosen) else {
+    let Some(h) = open.iter().find(|h| h.name == chosen) else {
         return Ok(Value::Null);
     };
     let date = brulion::today()?;
-    let Some(res) = set_check(lower, habit_name, *is_page, &date, Mark::Done)? else {
+    let Some(res) = set_check(lower, &h.name, h.is_page, &date, Mark::Done)? else {
         return Ok(json!({ "message": t.not_saved, "tone": "error" }));
     };
     if !res.changed {
         return Ok(Value::Null);
     }
-    check_message(habit_name, *is_page, &date, Mark::Done, res.before)
+    check_message(&h.name, h.is_page, &date, Mark::Done, res.before)
 }
 
 pub fn cmd_add(
