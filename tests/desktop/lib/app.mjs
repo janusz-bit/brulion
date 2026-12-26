@@ -323,8 +323,9 @@ export class App {
    * loaded: the page drops the shell's `open` and `navigate` before that. On Linux this refuses
    * to run outside scripts/desktop-test.sh: the window would open on the user's own screen and
    * the app would talk to their session. `locked`: the app starts at its lock screen (App Lock).
+   * `env`: more of the environment, for this start alone.
    */
-  static async start(profile, args = [], { answersWithin = 60_000, locked = false } = {}) {
+  static async start(profile, args = [], { answersWithin = 60_000, locked = false, env = {} } = {}) {
     if (process.platform === 'linux' && process.env.BRULION_E2E_DISPLAY !== process.env.DISPLAY) {
       throw new Error('Run these tests through scripts/desktop-test.sh (a display of their own)');
     }
@@ -334,7 +335,7 @@ export class App {
     }
     const output = [];
     const child = spawn(binary, ['--remote-control', ...fittedToScreen(args)], {
-      env: profile.environment(),
+      env: { ...profile.environment(), ...env },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     // A test process that ends without stopping the app must not leave it running.

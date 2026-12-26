@@ -737,7 +737,6 @@ export function CalendarWeekGrid({
                         style={{
                           top: `calc(var(--cal-hour) * ${ov.startMinutes / 60})`,
                           height: '22px',
-                          right: '2px',
                         }}
                         onClick={() => onOpenDayView(col.date)}
                       >

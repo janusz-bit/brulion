@@ -221,6 +221,56 @@ async function seedMobileQaFixture(app) {
   await app.idle();
 }
 
+/**
+ * The Week of the open calendar: every target is 44 px, and nothing of an hour lies over anything
+ * else. Answers its entries of today.
+ */
+async function verifyCalendarWeek(app, label) {
+  await app.click({ text: 'Tydzień', exact: true, type: 'tab' });
+  await app.waitFor({ objectName: 'calendar-week-grid' });
+  await assertZeroTargetFindings(app, `${label} Calendar Week`);
+  // Three reminders at 09:00 and one each at 14:00 and 14:30: blocks 44 px high side by side, and
+  // "+N" beside them, nothing over anything else.
+  const [week] = await app.find({ objectName: 'calendar-week-grid' });
+  const weekButtons = await app.find({
+    type: 'button',
+    within: week.handle,
+    limit: 1000,
+    visibleOnly: false,
+  });
+  const timed = weekButtons.filter(
+    (item) =>
+      item.objectName === 'calendar-week-overflow-chip' ||
+      (/^calendar-(day|merged)-entry$/.test(item.objectName) && /\b(09:00|11:00|14:00|14:30)\b/.test(item.text)),
+  );
+  if (
+    !timed.some((item) => item.objectName === 'calendar-week-overflow-chip') ||
+    timed.length < 5
+  ) {
+    // Failed once on Windows with every 09:00 entry missing (2026-12-22): the files and all that
+    // is drawn say whether the note, its index or the layout lost them.
+    const journals = path.join(await app.vault(), 'journals');
+    const files = fs
+      .readdirSync(journals)
+      .map((name) => [name, fs.readFileSync(path.join(journals, name), 'utf8')]);
+    assert.fail(
+      `${label} Calendar Week: the seeded reminders and "+N" are not all drawn: ${JSON.stringify(
+        weekButtons.map((i) => [i.objectName, i.text, i.geometry]),
+      )}; journals: ${JSON.stringify(files)}`,
+    );
+  }
+  for (let i = 0; i < timed.length; i += 1) {
+    for (let j = i + 1; j < timed.length; j += 1) {
+      assert.equal(
+        boxesOverlap(timed[i].geometry, timed[j].geometry, 1),
+        false,
+        `${label} Calendar Week: "${timed[i].text}" and "${timed[j].text}" overlap: ${JSON.stringify(timed[i].geometry)} vs ${JSON.stringify(timed[j].geometry)}`,
+      );
+    }
+  }
+  return timed;
+}
+
 async function verifyPhoneGeometryAndTargets(app, expectedWidth) {
   const { window: win } = await app.state();
   assert.ok(
@@ -255,48 +305,7 @@ async function verifyPhoneGeometryAndTargets(app, expectedWidth) {
   }
 
   // Calendar Week view
-  await app.click({ text: 'Tydzień', exact: true, type: 'tab' });
-  await app.waitFor({ objectName: 'calendar-week-grid' });
-  await assertZeroTargetFindings(app, `${expectedWidth}px Calendar Week`);
-  // Three reminders at 09:00 and one each at 14:00 and 14:30: blocks 44 px high side by side, and
-  // "+N" beside them, nothing over anything else.
-  const [week] = await app.find({ objectName: 'calendar-week-grid' });
-  const weekButtons = await app.find({
-    type: 'button',
-    within: week.handle,
-    limit: 1000,
-    visibleOnly: false,
-  });
-  const timed = weekButtons.filter(
-    (item) =>
-      item.objectName === 'calendar-week-overflow-chip' ||
-      (/^calendar-(day|merged)-entry$/.test(item.objectName) && /\b(09:00|11:00|14:00|14:30)\b/.test(item.text)),
-  );
-  if (
-    !timed.some((item) => item.objectName === 'calendar-week-overflow-chip') ||
-    timed.length < 5
-  ) {
-    // Failed once on Windows with every 09:00 entry missing (2026-12-22): the files and all that
-    // is drawn say whether the note, its index or the layout lost them.
-    const journals = path.join(await app.vault(), 'journals');
-    const files = fs
-      .readdirSync(journals)
-      .map((name) => [name, fs.readFileSync(path.join(journals, name), 'utf8')]);
-    assert.fail(
-      `${expectedWidth}px Calendar Week: the seeded reminders and "+N" are not all drawn: ${JSON.stringify(
-        weekButtons.map((i) => [i.objectName, i.text, i.geometry]),
-      )}; journals: ${JSON.stringify(files)}`,
-    );
-  }
-  for (let i = 0; i < timed.length; i += 1) {
-    for (let j = i + 1; j < timed.length; j += 1) {
-      assert.equal(
-        boxesOverlap(timed[i].geometry, timed[j].geometry, 1),
-        false,
-        `${expectedWidth}px Calendar Week: "${timed[i].text}" and "${timed[j].text}" overlap: ${JSON.stringify(timed[i].geometry)} vs ${JSON.stringify(timed[j].geometry)}`,
-      );
-    }
-  }
+  await verifyCalendarWeek(app, `${expectedWidth}px`);
 
   // Calendar Day view
   await app.click({ text: 'Dzień', exact: true, type: 'tab' });
@@ -503,6 +512,62 @@ test('phone width 360×800 and 412×915 (PL/EN/DE, dark & light): Calendar 7-day
 
   app = await session.restart(['--size', '412x915']);
   await verifyPhoneGeometryAndTargets(app, 412);
+});
+
+test('phone width 360×800 beside a scroll bar that takes room, as on a Mac with a mouse: nothing of a week lies over anything else', async () => {
+  const seeding = await session.app();
+  await seedMobileQaFixture(seeding);
+  const daysOn = (iso, days) => new Date(Date.parse(iso) + days * 86_400_000).toISOString().slice(0, 10);
+  const today = await seeding.today();
+  const nextMonday = daysOn(today, 7 - ((new Date(today).getUTCDay() + 6) % 7));
+  const nextSunday = daysOn(nextMonday, 6);
+  fs.writeFileSync(
+    path.join(await seeding.vault(), 'Niedziela.md'),
+    ['Żółw', 'Ćma', 'Łoś'].map((name) => `- ${name} ⏰ ${nextSunday} 09:00\n`).join(''),
+  );
+  // (GitHub's Macs show such a bar, too: it left each day 90 px, and "+2" was over the reminder
+  // beside it.)
+  const app = await session.restart(['--size', '360x800'], { env: { GTK_OVERLAY_SCROLLING: '0' } });
+  await app.control.call('navigate', { route: 'calendar' });
+  await app.waitFor({ objectName: 'calendar-grid' });
+  const entries = await verifyCalendarWeek(app, '360px beside a scroll bar');
+  const more = entries.find((item) => item.objectName === 'calendar-week-overflow-chip');
+  for (const entry of entries.filter((item) => item !== more)) {
+    // (Not by a pixel: whether it reads as one or as two hangs on the day of the week.)
+    assert.equal(
+      boxesOverlap(entry.geometry, more.geometry, 0),
+      false,
+      `"${entry.text}" and "${more.text}" overlap: ${JSON.stringify(entry.geometry)} vs ${JSON.stringify(more.geometry)}`,
+    );
+  }
+  if (process.platform === 'linux') {
+    const alone = entries.find((item) => item.text.includes('11:00'));
+    assert.ok(alone.geometry.width < 90, `the bar takes room of the days: ${JSON.stringify(alone.geometry)}`);
+  }
+
+  // A wider one ("+13" in large text) stays in its day: it grows towards the free room before it.
+  const set = (handle, name, value) => app.control.call('setProperty', { handle, name, value });
+  await set(more.handle, 'width', '60px');
+  const { root: wider } = await app.control.call('inspect', { handle: more.handle, depth: 0 });
+  const end = ({ geometry }) => geometry.x + geometry.width;
+  assert.ok(wider.geometry.width >= 59, JSON.stringify(wider.geometry));
+  assert.ok(end(wider) <= end(more), `${JSON.stringify(wider.geometry)}, before ${JSON.stringify(more.geometry)}`);
+
+  // In the last day shown "+2" brings no second bar, under the days: it would take their height, and
+  // the timeline could be scrolled further than that of days without any entry.
+  const show = (date) => app.control.call('navigate', { route: { view: 'calendar', date } });
+  const lowest = async () => {
+    await app.idle();
+    const [week] = await app.find({ objectName: 'calendar-week-grid' });
+    const [timeline] = await app.find({ type: 'grid', within: week.handle, visibleOnly: false });
+    return (await set(timeline.handle, 'scrollTop', 5000)).after;
+  };
+  await show(nextMonday);
+  await app.waitFor({ objectName: 'calendar-week-overflow-chip', gone: true });
+  const withoutEntries = await lowest();
+  await show(nextSunday);
+  await app.waitFor({ objectName: 'calendar-week-overflow-chip' });
+  assert.equal(await lowest(), withoutEntries);
 });
 
 test('phone width 360×640: “Save” and “Close” stay at the lower edge of the drawing board while it scrolls, and nothing that is reached is left under them', async () => {
