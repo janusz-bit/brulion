@@ -1,0 +1,17 @@
+Package {
+    name: "brulion_cli"
+    version: "0.55.0"
+    entry: "brulion_cli.main"
+    caps: [.Fs, .Env, .Stdio, .Clock]
+    test_caps: [.Fs, .Env, .Stdio, .Clock, .Scheduler]
+    deps: [
+        Dep { name: "brulion_vault", source: .Path { path: "../brulion_vault" } }
+        Dep { name: "brulion_dates", source: .Path { path: "../brulion_dates" } }
+        Dep { name: "brulion_calc", source: .Path { path: "../brulion_calc" } }
+        Dep { name: "brulion_markdown", source: .Path { path: "../brulion_markdown" } }
+        Dep { name: "brulion_index", source: .Path { path: "../brulion_index" } }
+    ]
+    test_deps: [
+        Dep { name: "verify", source: .Blood }
+    ]
+}

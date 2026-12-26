@@ -1,0 +1,169 @@
+namespace brulion_cli
+
+/// Typed JSON-RPC response envelope aligned with Brulion's `contracts/rpc-contract.v1.json`.
+@derive(Eq, Show, std.Json)
+pub struct RpcResponse {
+    pub ok: bool
+    pub method: str
+    pub result_json: str
+    pub error_code: str
+    pub error_message: str
+}
+
+@derive(Eq, Show, std.Json)
+pub struct VaultInfoPayload {
+    pub version: str
+    pub engine: str
+    pub vault_root: str
+    pub page_count: u64
+    pub task_count: u64
+    pub open_task_count: u64
+    pub habit_count: u64
+}
+
+@derive(Eq, Show, std.Json)
+pub struct CapturePayload {
+    pub journal_path: str
+    pub line: str
+}
+
+/// Loads all indexable Markdown files from a vault root (via `std.sys.Fs` capability) into a `VaultIndex`.
+pub fn load_vault_index(root: str) -> brulion_index.VaultIndex needs { std.sys.Fs } fails { brulion_vault.JailError, std.sys.IoError, std.Malformed } {
+    let files = brulion_vault.list_markdown_files(root)?
+    let idx = brulion_index.VaultIndex.new()
+    for rel in files {
+        let content = brulion_vault.read_note(root, rel)?
+        let _ = idx.upsert(rel, content) catch {
+            brulion_index.IndexError.InvalidPath => continue
+            brulion_index.IndexError.NotFound => continue
+            brulion_index.IndexError.AlreadyExists => continue
+        }
+    }
+    idx
+}
+
+/// Captures a natural-language task/note into today's journal (`journals/YYYY-MM-DD.md`),
+/// matching `brulion-cli --vault <dir> --now "YYYY-MM-DD HH:MM" capture "<text>"`.
+pub fn capture_to_journal(root: str, now: brulion_dates.DateTime, text: str) -> CapturePayload needs { std.sys.Fs } fails { brulion_vault.JailError, std.sys.IoError, std.Malformed } {
+    let cfg = brulion_vault.load_config(root)
+    let date_str = brulion_dates.format_date(now.date)
+    let rel = "${cfg.journals_folder}/${date_str}.md"
+    let cap = brulion_dates.capture_task_line(text, now)
+    let existing = if brulion_vault.note_exists(root, rel)? {
+        brulion_vault.read_note(root, rel)?
+    } else {
+        "# $date_str\n"
+    }
+    let next_content = if existing.is_empty() || existing.ends_with("\n") {
+        "${existing}${cap.formatted_task}\n"
+    } else {
+        "${existing}\n${cap.formatted_task}\n"
+    }
+    let saved = brulion_vault.write_note(root, rel, next_content)?
+    CapturePayload { journal_path: saved, line: cap.formatted_task }
+}
+
+/// Dispatches core typed RPC methods directly over pure Blood packages.
+/// Unsupported methods outside Wave 1 return an explicit `unsupported_in_wave1` error
+/// (never a green stub — callers route those to audited Rust via `brulion_crypto_ffi`).
+pub fn dispatch_rpc(root: str, method: str, arg: str, now: brulion_dates.DateTime) -> RpcResponse needs { std.sys.Fs } {
+    if method == "app.bootstrap" {
+        let info = build_vault_info(root) catch {
+            std.sys.IoError { .. } => return err_resp(method, "io_error", "Failed to read vault from disk")
+            std.Malformed { .. } => return err_resp(method, "utf8_error", "Note contains invalid UTF-8")
+            brulion_vault.JailError.Empty | brulion_vault.JailError.NullByte | brulion_vault.JailError.AbsolutePath | brulion_vault.JailError.Traversal | brulion_vault.JailError.HiddenSegment | brulion_vault.JailError.IgnoredFolder | brulion_vault.JailError.ReservedName | brulion_vault.JailError.TooLong => return err_resp(method, "jail_error", "Vault path rejected by jail")
+        }
+        return ok_resp(method, std.json.encode(info))
+    }
+    if method == "vault.init" {
+        let cfg = brulion_vault.init_vault(root) catch {
+            std.sys.IoError { .. } => return err_resp(method, "vault_init_failed", "Failed to initialize vault on disk")
+            brulion_vault.JailError.Empty | brulion_vault.JailError.NullByte | brulion_vault.JailError.AbsolutePath | brulion_vault.JailError.Traversal | brulion_vault.JailError.HiddenSegment | brulion_vault.JailError.IgnoredFolder | brulion_vault.JailError.ReservedName | brulion_vault.JailError.TooLong => return err_resp(method, "jail_error", "Vault path rejected by jail")
+        }
+        return ok_resp(method, std.json.encode(cfg))
+    }
+    if method == "calc.eval" {
+        let rows = brulion_calc.eval_block(arg)
+        return ok_resp(method, std.json.encode(rows))
+    }
+    if method == "dates.parse" {
+        let parsed = match (try brulion_dates.parse_natural_datetime(arg, now)) {
+            .Ok(v) => v
+            .Err(_) => return err_resp(method, "invalid_phrase", "Could not parse natural date phrase")
+        }
+        return ok_resp(method, std.json.encode(parsed))
+    }
+    if method == "search.query" {
+        let idx = load_vault_index(root) catch {
+            std.sys.IoError { .. } => return err_resp(method, "io_error", "Failed to index vault")
+            std.Malformed { .. } => return err_resp(method, "utf8_error", "Note contains invalid UTF-8")
+            brulion_vault.JailError.Empty | brulion_vault.JailError.NullByte | brulion_vault.JailError.AbsolutePath | brulion_vault.JailError.Traversal | brulion_vault.JailError.HiddenSegment | brulion_vault.JailError.IgnoredFolder | brulion_vault.JailError.ReservedName | brulion_vault.JailError.TooLong => return err_resp(method, "jail_error", "Vault path rejected by jail")
+        }
+        let hits = idx.search(arg)
+        return ok_resp(method, std.json.encode(hits))
+    }
+    if method == "tasks.list" {
+        let idx = load_vault_index(root) catch {
+            std.sys.IoError { .. } => return err_resp(method, "io_error", "Failed to index vault")
+            std.Malformed { .. } => return err_resp(method, "utf8_error", "Note contains invalid UTF-8")
+            brulion_vault.JailError.Empty | brulion_vault.JailError.NullByte | brulion_vault.JailError.AbsolutePath | brulion_vault.JailError.Traversal | brulion_vault.JailError.HiddenSegment | brulion_vault.JailError.IgnoredFolder | brulion_vault.JailError.ReservedName | brulion_vault.JailError.TooLong => return err_resp(method, "jail_error", "Vault path rejected by jail")
+        }
+        let tasks = idx.all_tasks(false)
+        return ok_resp(method, std.json.encode(tasks))
+    }
+    if method == "habits.summary" {
+        let idx = load_vault_index(root) catch {
+            std.sys.IoError { .. } => return err_resp(method, "io_error", "Failed to index vault")
+            std.Malformed { .. } => return err_resp(method, "utf8_error", "Note contains invalid UTF-8")
+            brulion_vault.JailError.Empty | brulion_vault.JailError.NullByte | brulion_vault.JailError.AbsolutePath | brulion_vault.JailError.Traversal | brulion_vault.JailError.HiddenSegment | brulion_vault.JailError.IgnoredFolder | brulion_vault.JailError.ReservedName | brulion_vault.JailError.TooLong => return err_resp(method, "jail_error", "Vault path rejected by jail")
+        }
+        let habits = idx.habit_summaries(now.date)
+        return ok_resp(method, std.json.encode(habits))
+    }
+    if method == "page.read" {
+        let content = brulion_vault.read_note(root, arg) catch {
+            std.sys.IoError { .. } => return err_resp(method, "not_found", "Note not found on disk")
+            std.Malformed { .. } => return err_resp(method, "utf8_error", "Note contains invalid UTF-8")
+            brulion_vault.JailError.Empty | brulion_vault.JailError.NullByte | brulion_vault.JailError.AbsolutePath | brulion_vault.JailError.Traversal | brulion_vault.JailError.HiddenSegment | brulion_vault.JailError.IgnoredFolder | brulion_vault.JailError.ReservedName | brulion_vault.JailError.TooLong => return err_resp(method, "jail_rejected", "Note path refused by vault jail")
+        }
+        return ok_resp(method, std.json.encode(content))
+    }
+    err_resp(method, "unsupported_in_wave1", "Method not yet migrated in Blood Wave 1; delegate to brulion-platform-ffi")
+}
+
+pub fn build_vault_info(root: str) -> VaultInfoPayload needs { std.sys.Fs } fails { brulion_vault.JailError, std.sys.IoError, std.Malformed } {
+    let idx = load_vault_index(root)?
+    let all_t = idx.all_tasks(true)
+    let open_t = idx.all_tasks(false)
+    let today = brulion_dates.Date { year: 2026i64, month: 12u8, day: 26u8 }
+    let habits = idx.habit_summaries(today)
+    VaultInfoPayload {
+        version: "0.55.0-blood-wave1"
+        engine: "blood-0.0.23"
+        vault_root: root.clone()
+        page_count: idx.page_count()
+        task_count: all_t.len()
+        open_task_count: open_t.len()
+        habit_count: habits.len()
+    }
+}
+
+fn ok_resp(method: str, result_json: str) -> RpcResponse {
+    RpcResponse {
+        ok: true
+        method: method.clone()
+        result_json: result_json.clone()
+        error_code: ""
+        error_message: ""
+    }
+}
+
+fn err_resp(method: str, code: str, message: str) -> RpcResponse {
+    RpcResponse {
+        ok: false
+        method: method.clone()
+        result_json: ""
+        error_code: code.clone()
+        error_message: message.clone()
+    }
+}

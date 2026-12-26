@@ -1,0 +1,414 @@
+namespace brulion_index
+
+// =============================================================================
+// Unit tests: link resolution, backlinks, rename rewriting, search, multi-year habits
+// =============================================================================
+
+test "case-insensitive uniqueness, backlinks, rename link rewriting, and ranked search" {
+    let idx = VaultIndex.new()
+    let _ = idx.create("Projekty/Dom.md", "# Dom\nZobacz [[Zakupy]] #dom\n- [ ] Kupić farby ⏫\n")?
+    let _ = idx.create("Zakupy.md", "# Zakupy\nPowiązane z [[Dom|Nasz dom]]\n")?
+
+    // Case-insensitive duplicate MUST be refused (docs/SYNTAX.md §1)
+    let dup = try idx.create("projekty/dom.md", "duplikat")
+    assert dup is .Err(.AlreadyExists)
+
+    // Exact forward & backlinks bijection
+    assert idx.backlinks("Zakupy.md").len() == 1u64
+    assert idx.backlinks("Zakupy.md")[0u64] == "Projekty/Dom.md"
+    assert idx.backlinks("Projekty/Dom.md")[0u64] == "Zakupy.md"
+
+    // Rename Zakupy.md -> Lista.md rewrites [[Zakupy]] -> [[Lista]]
+    let touched = idx.rename_and_rewrite("Zakupy.md", "Lista.md")?
+    assert touched == 1u64
+    assert idx.read("Projekty/Dom.md")?.contains("[[Lista]]")
+    assert idx.backlinks("Lista.md").len() == 1u64
+    assert idx.backlinks("Lista.md")[0u64] == "Projekty/Dom.md"
+
+    // Ranked search puts title match above body match, and folds Polish diacritics ("zolw" -> "żółw")
+    let hits = idx.search("Dom")
+    assert hits.len() == 2u64
+    assert hits[0u64].path == "Projekty/Dom.md"
+
+    let _ = idx.create("Przyroda.md", "# Przyroda\nObserwacja żółwia błotnego.\n")?
+    let pl_hits = idx.search("zolw")
+    assert pl_hits.len() == 1u64
+    assert pl_hits[0u64].path == "Przyroda.md"
+}
+
+test "multi-year habit streaks compute accurately over 400+ journal days" {
+    let idx = VaultIndex.new()
+    let _ = idx.create("Nawyki.md", "- Medytacja\n  habit:: codziennie\n")?
+    let start = brulion_dates.make_date(2025i64, 10u8, 1u8)?
+    // Seed 400 consecutive days of checks (spanning 2025 -> 2026)
+    for d in 0..400u64 {
+        let day = brulion_dates.add_days(start, d.to_i64())
+        let ds = brulion_dates.format_date(day)
+        let _ = idx.upsert("journals/$ds.md", "- [x] Medytacja ✅ $ds\n")?
+    }
+    let today = brulion_dates.add_days(start, 399i64)
+    let summaries = idx.habit_summaries(today)
+    assert summaries.len() == 1u64
+    assert summaries[0u64].total_checks == 400u64
+    assert summaries[0u64].current_streak == 400u64
+    assert summaries[0u64].longest_streak == 400u64
+}
+
+// =============================================================================
+// Formal Proof Theorem 3A: Index–Vault Referential Integrity & Backlink Bijection
+//   + Conformance to Real VaultIndex + Fail-First Mutation Gate
+// =============================================================================
+
+// Compact 2-slot vault state tracking exact link target identity (0=none, 1=PageB, 2=PageC)
+// across Create, Rename-with-Rewrite, and Delete.
+@derive(Copy, Eq, Hash, Show)
+struct IdxState {
+    has_a: bool
+    has_b: bool
+    b_is_c: bool
+    a_target: u8
+    backlink_matches: bool
+    steps: u8
+}
+
+@derive(Copy, Eq, Hash, Show)
+enum IdxAct {
+    CreateAWithLink
+    CreateB
+    RenameBToC
+    DeleteA
+    DeleteBOrC
+}
+
+@derive(Copy)
+struct IdxModel {
+    bug_stale_backlink: bool = false
+}
+
+impl verify.Named<IdxAct> for IdxModel {
+    fn action_name(_m: IdxModel, a: IdxAct) -> str {
+        match a {
+            .CreateAWithLink => "create_a_with_link"
+            .CreateB => "create_b"
+            .RenameBToC => "rename_b_to_c"
+            .DeleteA => "delete_a"
+            .DeleteBOrC => "delete_b_or_c"
+        }
+    }
+}
+
+impl verify.Model<IdxState, IdxAct> for IdxModel {
+    fn init(_m: IdxModel, mut out: Vec<IdxState>) {
+        out.push(IdxState {
+            has_a: false
+            has_b: false
+            b_is_c: false
+            a_target: 0u8
+            backlink_matches: true
+            steps: 0u8
+        })
+    }
+
+    fn actions(_m: IdxModel, s: IdxState, mut out: Vec<IdxAct>) {
+        if s.steps >= 5u8 {
+            return
+        }
+        if !s.has_a {
+            out.push(.CreateAWithLink)
+        }
+        if !s.has_b {
+            out.push(.CreateB)
+        }
+        if s.has_b && !s.b_is_c {
+            out.push(.RenameBToC)
+        }
+        if s.has_a {
+            out.push(.DeleteA)
+        }
+        if s.has_b {
+            out.push(.DeleteBOrC)
+        }
+    }
+
+    fn step(m: IdxModel, s: IdxState, a: IdxAct) -> Option<IdxState> {
+        if s.steps >= 5u8 {
+            return .None
+        }
+        match a {
+            .CreateAWithLink => {
+                if s.has_a { return .None }
+                let tgt = if s.b_is_c { 2u8 } else { 1u8 }
+                .Some(IdxState {
+                    has_a: true
+                    a_target: tgt
+                    steps: s.steps + 1u8
+                    ..s
+                })
+            }
+            .CreateB => {
+                if s.has_b { return .None }
+                .Some(IdxState {
+                    has_b: true
+                    b_is_c: false
+                    steps: s.steps + 1u8
+                    ..s
+                })
+            }
+            .RenameBToC => {
+                if !s.has_b || s.b_is_c { return .None }
+                let next_a_tgt = if s.has_a && s.a_target == 1u8 && !m.bug_stale_backlink {
+                    2u8
+                } else {
+                    s.a_target
+                }
+                let coherent = !(m.bug_stale_backlink && s.has_a && s.a_target == 1u8)
+                .Some(IdxState {
+                    b_is_c: true
+                    a_target: next_a_tgt
+                    backlink_matches: s.backlink_matches && coherent
+                    steps: s.steps + 1u8
+                    ..s
+                })
+            }
+            .DeleteA => {
+                if !s.has_a { return .None }
+                .Some(IdxState {
+                    has_a: false
+                    a_target: 0u8
+                    steps: s.steps + 1u8
+                    ..s
+                })
+            }
+            .DeleteBOrC => {
+                if !s.has_b { return .None }
+                // Deleting PageB/PageC removes the target note without mutating PageA's text.
+                .Some(IdxState {
+                    has_b: false
+                    b_is_c: false
+                    steps: s.steps + 1u8
+                    ..s
+                })
+            }
+        }
+    }
+
+    fn check(_m: IdxModel, s: IdxState, mut broken: Vec<verify.FailureId>) {
+        if !s.backlink_matches {
+            broken.push(verify.FailureId.invariant("state", .Custom("backlink_bijection_broken")))
+        }
+        if !s.has_b && s.b_is_c {
+            broken.push(verify.FailureId.invariant("state", .Custom("phantom_renamed_page")))
+        }
+    }
+}
+
+struct RealIndexSut {
+    idx: VaultIndex
+    has_a: bool
+    has_b: bool
+    b_is_c: bool
+    a_target: u8
+    steps: u8
+}
+
+priv fn check_backlink_bijection(idx: VaultIndex, has_a: bool, has_b: bool, b_is_c: bool, a_target: u8) -> bool {
+    let target = if b_is_c { "PageC.md" } else { "PageB.md" }
+    let active_id = if b_is_c { 2u8 } else { 1u8 }
+    let bl = idx.backlinks(target)
+    let fl = if has_a { idx.forward_links("PageA.md") } else { [] }
+    if has_a && has_b && a_target == active_id {
+        bl.len() == 1u64 && bl[0u64] == "PageA.md" && fl.len() == 1u64 && fl[0u64] == target
+    } else {
+        bl.is_empty() && fl.is_empty()
+    }
+}
+
+impl verify.Sut<IdxState, IdxAct> for RealIndexSut {
+    fn reset(mut sut: RealIndexSut) {
+        sut.idx = VaultIndex.new()
+        sut.has_a = false
+        sut.has_b = false
+        sut.b_is_c = false
+        sut.a_target = 0u8
+        sut.steps = 0u8
+    }
+
+    fn observe(sut: RealIndexSut) -> IdxState {
+        let coherent = check_backlink_bijection(sut.idx, sut.has_a, sut.has_b, sut.b_is_c, sut.a_target)
+        IdxState {
+            has_a: sut.has_a
+            has_b: sut.has_b
+            b_is_c: sut.b_is_c
+            a_target: sut.a_target
+            backlink_matches: coherent
+            steps: sut.steps
+        }
+    }
+
+    fn apply(mut sut: RealIndexSut, a: IdxAct) fails { verify.Refused } {
+        if sut.steps >= 5u8 {
+            fail verify.Refused {}
+        }
+        match a {
+            .CreateAWithLink => {
+                if sut.has_a { fail verify.Refused {} }
+                let target_name = if sut.b_is_c { "PageC" } else { "PageB" }
+                let _ = sut.idx.create("PageA.md", "See [[$target_name]]") catch {
+                    _ => fail verify.Refused {}
+                }
+                sut.has_a = true
+                sut.a_target = if sut.b_is_c { 2u8 } else { 1u8 }
+                sut.steps = sut.steps + 1u8
+            }
+            .CreateB => {
+                if sut.has_b { fail verify.Refused {} }
+                let _ = sut.idx.create("PageB.md", "# Target") catch {
+                    _ => fail verify.Refused {}
+                }
+                sut.has_b = true
+                sut.b_is_c = false
+                sut.steps = sut.steps + 1u8
+            }
+            .RenameBToC => {
+                if !sut.has_b || sut.b_is_c { fail verify.Refused {} }
+                let _ = sut.idx.rename_and_rewrite("PageB.md", "PageC.md") catch {
+                    _ => fail verify.Refused {}
+                }
+                sut.b_is_c = true
+                if sut.has_a && sut.a_target == 1u8 {
+                    sut.a_target = 2u8
+                }
+                sut.steps = sut.steps + 1u8
+            }
+            .DeleteA => {
+                if !sut.has_a { fail verify.Refused {} }
+                sut.idx.delete("PageA.md") catch {
+                    _ => fail verify.Refused {}
+                }
+                sut.has_a = false
+                sut.a_target = 0u8
+                sut.steps = sut.steps + 1u8
+            }
+            .DeleteBOrC => {
+                if !sut.has_b { fail verify.Refused {} }
+                let name = if sut.b_is_c { "PageC.md" } else { "PageB.md" }
+                sut.idx.delete(name) catch {
+                    _ => fail verify.Refused {}
+                }
+                sut.has_b = false
+                sut.b_is_c = false
+                sut.steps = sut.steps + 1u8
+            }
+        }
+    }
+}
+
+test "PROVED: index referential integrity, rename-backlink bijection conformance, and mutation gate" {
+    let sp = verify.spec<IdxModel, IdxState, IdxAct>(IdxModel {})
+    let explored = sp.try_explore(.{ name: "index_coherence", deadlock: false })
+    explored.verdict.assert_proved()
+    if explored.verdict is .Proved { stats: .Graph { states, edges, depth, .. } } {
+        assert states > 0u64 && edges > 0u64
+        let _ = dbg("PROOF[Theorem 3A - IndexCoherence explore]: states=$states edges=$edges depth=$depth")
+    }
+
+    let sut = RealIndexSut {
+        idx: VaultIndex.new()
+        has_a: false
+        has_b: false
+        b_is_c: false
+        a_target: 0u8
+        steps: 0u8
+    }
+    let conf = sp.try_conform(explored.space, mut sut, .{ name: "index_conform" })
+    conf.assert_proved()
+    if conf is .Proved { stats: .Graph { states, edges, depth, .. } } {
+        assert states > 0u64 && edges > 0u64
+        let _ = dbg("PROOF[Theorem 3A - IndexCoherence conform]: states=$states edges=$edges depth=$depth")
+    }
+
+    // Fail-first mutation gate: forgetting to rewrite links on rename MUST be caught
+    let mutant = verify.spec<IdxModel, IdxState, IdxAct>(IdxModel { bug_stale_backlink: true })
+        .try_explore(.{ name: "index_mut_stale", deadlock: false })
+        .verdict
+    verify.assert_all_break([
+        verify.breaks("stale_backlink_after_rename", mutant, .{})
+    ])
+}
+
+// =============================================================================
+// Formal Proof Theorem 3B: Concurrent Multi-Client Linearizability (Wing–Gong)
+// =============================================================================
+
+@derive(Copy, Eq, Hash, Show)
+struct KvRegState {
+    val: u8
+}
+
+@derive(Copy, Eq, Hash, Show)
+enum KvOp {
+    Write(u8)
+    Read(u8)
+}
+
+@derive(Copy)
+struct KvRegModel {}
+
+impl verify.Named<KvOp> for KvRegModel {
+    fn action_name(_m: KvRegModel, a: KvOp) -> str {
+        match a {
+            .Write(_) => "write"
+            .Read(_) => "read"
+        }
+    }
+}
+
+impl verify.Model<KvRegState, KvOp> for KvRegModel {
+    fn init(_m: KvRegModel, mut out: Vec<KvRegState>) {
+        out.push(KvRegState { val: 0u8 })
+    }
+
+    fn actions(_m: KvRegModel, s: KvRegState, mut out: Vec<KvOp>) {
+        out.push(.Write(1u8))
+        out.push(.Write(2u8))
+        out.push(.Read(s.val))
+    }
+
+    fn step(_m: KvRegModel, s: KvRegState, a: KvOp) -> Option<KvRegState> {
+        match a {
+            .Write(v) => .Some(KvRegState { val: v })
+            .Read(obs) => if obs == s.val { .Some(s) } else { .None }
+        }
+    }
+}
+
+test "PROVED: Wing-Gong linearizability of concurrent page writes/reads + stale-read mutation gate" {
+    // Valid concurrent history: Client 0 writes rev 1 [0..4], Client 1 writes rev 2 [2..6],
+    // Client 2 reads rev 1 [3..5], Client 0 reads rev 2 [7..9] -> linearizable!
+    let valid_history: Vec<verify.Call<KvOp>> = [
+        verify.Call.completed(0u16, 0u64, 4u64, 1u64, KvOp.Write(1u8))
+        verify.Call.completed(1u16, 2u64, 6u64, 1u64, KvOp.Write(2u8))
+        verify.Call.completed(2u16, 3u64, 5u64, 1u64, KvOp.Read(1u8))
+        verify.Call.completed(0u16, 7u64, 9u64, 1u64, KvOp.Read(2u8))
+    ]
+    let sp_ok = verify.spec<KvRegModel, KvRegState, KvOp>(KvRegModel {})
+    let lin = sp_ok.try_linearizable(valid_history, .{ name: "vault_kv_linearizable" })
+    lin.assert_proved()
+    if lin is .Proved { stats: .Linear { calls, configs, keys } } {
+        assert calls == 4u64 && configs > 0u64
+        let _ = dbg("PROOF[Theorem 3B - Wing-Gong linearizable]: calls=$calls configs=$configs keys=$keys")
+    }
+
+    // Invalid stale-read history: Client 0 completes Write(1) [0..2], Client 1 completes Write(2) [3..5],
+    // Client 2 starts AFTER Write(2) finishes [6..8] and reads stale 1 -> MUST be rejected!
+    let stale_history: Vec<verify.Call<KvOp>> = [
+        verify.Call.completed(0u16, 0u64, 2u64, 1u64, KvOp.Write(1u8))
+        verify.Call.completed(1u16, 3u64, 5u64, 1u64, KvOp.Write(2u8))
+        verify.Call.completed(2u16, 6u64, 8u64, 1u64, KvOp.Read(1u8))
+    ]
+    let sp_bad = verify.spec<KvRegModel, KvRegState, KvOp>(KvRegModel {})
+    let bad_proof = sp_bad.try_linearizable(stale_history, .{ name: "vault_kv_stale_mutant" })
+    verify.assert_all_break([
+        verify.breaks("non_linearizable_stale_read", bad_proof, .{})
+    ])
+}

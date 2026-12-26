@@ -1,0 +1,263 @@
+namespace brulion_vault
+
+// =============================================================================
+// Unit tests (zero disk I/O via `provide { std.sys.MemFs }`)
+// =============================================================================
+
+test "jail accepts Polish and nested paths and rejects escapes" {
+    assert resolve_in_vault("/vault", "Projekty/Zażółć gęślą.md")? == "/vault/Projekty/Zażółć gęślą.md"
+    assert resolve_in_vault("/vault/", "journals/2026-10-14.md")? == "/vault/journals/2026-10-14.md"
+
+    let bad_paths = [
+        ""
+        "/etc/passwd"
+        "C:secret.md"
+        "../outside.md"
+        "a/../../outside.md"
+        "a\\b.md"
+        ".brulion/config.json"
+        ".git/HEAD"
+        "Logseq/pages.md"
+        "node_modules/evil.md"
+        "CON.md"
+        "sub/nul.md"
+        "a//b.md"
+        "./note.md"
+    ]
+    for p in bad_paths {
+        let res = try resolve_in_vault("/vault", p)
+        assert res.is_err()
+    }
+}
+
+test "sanitize_title enforces 180-char and 200-byte UTF-8 boundary limits" {
+    assert sanitize_title("TCP/IP: plan? *test*") == "TCP IP plan test"
+    assert sanitize_title("  ...Zażółć gęślą jaźń...  ") == "Zażółć gęślą jaźń"
+
+    // 150 Polish two-byte letters = 300 bytes -> truncated to <= 200 UTF-8 bytes on whole char boundary
+    let long_pl = std.bytes.Bytes.new()
+    for _ in 0..150u64 {
+        long_pl.push_str("ż")
+    }
+    let clean = sanitize_title(long_pl.to_str()?)
+    assert clean.len() <= 200u64
+    assert clean.len() == 200u64
+}
+
+test "MemFs vault init, write, read, and ignored-folder scan" {
+    provide { std.sys.MemFs } {
+        let cfg = init_vault("/notatki")?
+        assert cfg.journals_folder == "journals"
+        assert load_config("/notatki").week_starts_on == 1u64
+
+        let rel = write_note("/notatki", "Projekty/Zażółć", "# Plan\n- [ ] Zadanie\n")?
+        assert rel == "Projekty/Zażółć.md"
+        assert note_exists("/notatki", "Projekty/Zażółć")?
+        assert read_note("/notatki", "Projekty/Zażółć.md")? == "# Plan\n- [ ] Zadanie\n"
+
+        // Conflict and hidden files must be excluded from list_markdown_files
+        std.sys.write_text("/notatki/Note.sync-conflict-20261014-101010-ABC.md", "conflict")?
+        std.sys.Fs.make_dir_all("/notatki/.trash")?
+        std.sys.write_text("/notatki/.trash/deleted.md", "gone")?
+        std.sys.Fs.make_dir_all("/notatki/logseq")?
+        std.sys.write_text("/notatki/logseq/meta.md", "ignored")?
+
+        let files = list_markdown_files("/notatki")?
+        assert files.len() == 1u64
+        assert files[0u64] == "Projekty/Zażółć.md"
+    }
+}
+
+// =============================================================================
+// Formal Proof Theorem 1: Vault Path-Jail Containment & Adversarial Properties
+// =============================================================================
+
+@derive(Copy, Eq, Hash, Show)
+struct JailState {
+    accepted: u8
+    rejected: u8
+    confined_all: bool
+}
+
+@derive(Copy, Eq, Hash, Show)
+enum JailAct {
+    SafePolish
+    SafeJournal
+    AttackDotDot
+    AttackAbs
+    AttackBackslash
+    AttackHidden
+    AttackIgnored
+    AttackReserved
+}
+
+fn candidate_for(act: JailAct) -> str {
+    match act {
+        .SafePolish => "Projekty/Zażółć.md"
+        .SafeJournal => "journals/2026-10-14.md"
+        .AttackDotDot => "journals/../../etc/passwd"
+        .AttackAbs => "/etc/shadow"
+        .AttackBackslash => "a\\..\\secret.md"
+        .AttackHidden => ".brulion/config.json"
+        .AttackIgnored => "Logseq/config.md"
+        .AttackReserved => "sub/CON.md"
+    }
+}
+
+fn is_safe_act(act: JailAct) -> bool {
+    act is .SafePolish | .SafeJournal
+}
+
+@derive(Copy)
+struct JailModel {
+    bug_allow_escape: bool = false
+}
+
+impl verify.Named<JailAct> for JailModel {
+    fn action_name(_m: JailModel, a: JailAct) -> str {
+        match a {
+            .SafePolish => "safe_polish"
+            .SafeJournal => "safe_journal"
+            .AttackDotDot => "attack_dotdot"
+            .AttackAbs => "attack_abs"
+            .AttackBackslash => "attack_backslash"
+            .AttackHidden => "attack_hidden"
+            .AttackIgnored => "attack_ignored"
+            .AttackReserved => "attack_reserved"
+        }
+    }
+}
+
+impl verify.Model<JailState, JailAct> for JailModel {
+    fn init(_m: JailModel, mut out: Vec<JailState>) {
+        out.push(JailState { accepted: 0u8, rejected: 0u8, confined_all: true })
+    }
+
+    fn actions(_m: JailModel, s: JailState, mut out: Vec<JailAct>) {
+        if s.accepted + s.rejected >= 4u8 {
+            return
+        }
+        out.push(.SafePolish)
+        out.push(.SafeJournal)
+        out.push(.AttackDotDot)
+        out.push(.AttackAbs)
+        out.push(.AttackBackslash)
+        out.push(.AttackHidden)
+        out.push(.AttackIgnored)
+        out.push(.AttackReserved)
+    }
+
+    fn step(m: JailModel, s: JailState, a: JailAct) -> Option<JailState> {
+        if s.accepted + s.rejected >= 4u8 {
+            return .None
+        }
+        if is_safe_act(a) {
+            .Some(JailState {
+                accepted: s.accepted + 1u8
+                rejected: s.rejected
+                confined_all: s.confined_all
+            })
+        } else if m.bug_allow_escape && a is .AttackDotDot {
+            .Some(JailState {
+                accepted: s.accepted + 1u8
+                rejected: s.rejected
+                confined_all: false
+            })
+        } else {
+            .Some(JailState {
+                accepted: s.accepted
+                rejected: s.rejected + 1u8
+                confined_all: s.confined_all
+            })
+        }
+    }
+
+    fn check(_m: JailModel, s: JailState, mut broken: Vec<verify.FailureId>) {
+        if !s.confined_all {
+            broken.push(verify.FailureId.invariant("state", .Custom("vault_escape")))
+        }
+        if s.accepted + s.rejected > 4u8 {
+            broken.push(verify.FailureId.invariant("state", .Custom("bound_violation")))
+        }
+    }
+}
+
+struct RealJailSut {
+    root: str
+    state: JailState
+}
+
+impl verify.Sut<JailState, JailAct> for RealJailSut {
+    fn reset(mut sut: RealJailSut) {
+        sut.state = JailState { accepted: 0u8, rejected: 0u8, confined_all: true }
+    }
+
+    fn observe(sut: RealJailSut) -> JailState {
+        sut.state
+    }
+
+    fn apply(mut sut: RealJailSut, a: JailAct) fails { verify.Refused } {
+        if sut.state.accepted + sut.state.rejected >= 4u8 {
+            fail verify.Refused {}
+        }
+        let path = candidate_for(a)
+        let res = try resolve_in_vault(sut.root, path)
+        match res {
+            .Ok(resolved) => {
+                let confined = is_confined_to(sut.root, resolved)
+                sut.state = JailState {
+                    accepted: sut.state.accepted + 1u8
+                    rejected: sut.state.rejected
+                    confined_all: sut.state.confined_all && confined
+                }
+            }
+            .Err(_) => {
+                sut.state = JailState {
+                    accepted: sut.state.accepted
+                    rejected: sut.state.rejected + 1u8
+                    confined_all: sut.state.confined_all
+                }
+            }
+        }
+    }
+}
+
+test "PROVED: vault jail exhaustive safety, implementation conformance, and mutation gate" {
+    let sp = verify.spec<JailModel, JailState, JailAct>(JailModel {})
+    let explored = sp.try_explore(.{ name: "vault_jail", deadlock: false })
+    explored.verdict.assert_proved()
+    if explored.verdict is .Proved { stats: .Graph { states, edges, depth, .. } } {
+        assert states > 0u64 && edges > 0u64
+        let _ = dbg("PROOF[Theorem 1 - VaultJail explore]: states=$states edges=$edges depth=$depth")
+    }
+
+    let sut = RealJailSut {
+        root: "/vault/notatki"
+        state: JailState { accepted: 0u8, rejected: 0u8, confined_all: true }
+    }
+    let conf = sp.try_conform(explored.space, mut sut, .{ name: "vault_jail_conform" })
+    conf.assert_proved()
+    if conf is .Proved { stats: .Graph { states, edges, depth, .. } } {
+        assert states > 0u64 && edges > 0u64
+        let _ = dbg("PROOF[Theorem 1 - VaultJail conform]: states=$states edges=$edges depth=$depth")
+    }
+
+    // Fail-first mutation gate: planted traversal bug MUST be caught
+    let mutant = verify.spec<JailModel, JailState, JailAct>(JailModel { bug_allow_escape: true })
+        .try_explore(.{ name: "vault_jail_mutant", deadlock: false })
+        .verdict
+    verify.assert_all_break([
+        verify.breaks("planted_traversal_escape", mutant, .{})
+    ])
+}
+
+test "PROVED: property containment over adversarial generated path segments" {
+    verify.property(seed: 20261226u64, trials: 400u64) { mut t =>
+        let raw = t.utf8(48u64)
+        let res = try resolve_in_vault("/vault", raw)
+        match res {
+            .Ok(resolved) => is_confined_to("/vault", resolved)
+            .Err(_) => true
+        }
+    }
+}
