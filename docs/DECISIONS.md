@@ -33,6 +33,14 @@ project, add a line here in the same commit.
 
 ## Chosen
 
+* **2026-12-26 — Desktop file & folder access follows Variant A (dedicated Files toggle in the left
+  Rail + upgraded resizable `PageTree` explorer).** Chosen over a floating flyout overlay (Variant
+  B) and pinned folder shortcuts in the Rail (Variant C): desktop keeps a single dedicated **Files**
+  toggle pinned at the top of the left Rail (working even when the tab bar is hidden), backed by a
+  resizable `PageTree` with **Files | Bookmarks | Recent** tabs, live inline filter, optional all
+  file types, drag & drop + full folder CRUD, clickable note breadcrumbs, a **Threads | Files** tab
+  in Agents, and vault-jailed OS file-manager reveal. Phone chrome stays unchanged. Tracked in
+  `TODO.md` ("Desktop file & folder explorer (Variant A)").
 * **2026-12-26 — Prepare Brulion incrementally for native platform UIs (SwiftUI, Jetpack Compose,
   GTK4/Libadwaita, WinUI 3) while keeping Web/WASM and leaving the shipped Tauri v2 GUI untouched
   during preparation.** Backend host foundations move out of `src-tauri/` into the Tauri-free
