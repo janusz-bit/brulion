@@ -24,10 +24,13 @@ async function seedLecture(app) {
 }
 
 /**
- * The geometry of the page card `n` and of its canvas once the viewer has drawn it (a canvas of real
- * size): both of one moment, for the card takes its width in steps as the pane is laid out.
+ * The geometry of the page card `n` and of its canvas once the page is drawn (until then the card has
+ * the proportions of A4, whatever the page's own are): both of one moment, for the card takes its width
+ * in steps as the pane is laid out.
  */
 async function pageBox(app, n) {
+  await app.waitFor({ objectName: `pdf-page-${n}` }, 30_000);
+  await app.idle();
   return until(async () => {
     const [shown] = await app.find({ objectName: `pdf-page-${n}` });
     if (!shown) return null;
@@ -35,7 +38,7 @@ async function pageBox(app, n) {
     const canvas = card.children?.find(({ objectName }) => objectName === `pdf-page-canvas-${n}`);
     if (!canvas || card.geometry.width < 50 || card.geometry.height < 50) return null;
     return { card: card.geometry, canvas: canvas.geometry };
-  }, `page ${n} of the PDF is drawn`, 30_000);
+  }, `page ${n} of the PDF has its size`, 30_000);
 }
 
 function assertPortrait(box, label) {
