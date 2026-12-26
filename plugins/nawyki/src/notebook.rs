@@ -1,12 +1,13 @@
 //! Scanning habits & daily-note checks from the notebook, revision caching, and writing checks.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Deref;
 use std::rc::Rc;
 
 use brulion_plugin_sdk::brulion::{self, ApiResult};
-use brulion_plugin_sdk::ffi::{call_host, call_host_as};
-use brulion_plugin_sdk::{Map, Value, json};
+use brulion_plugin_sdk::ffi::{call_host, call_host_text};
+use brulion_plugin_sdk::{Map, Value, json, serde_json};
 use serde::Deserialize;
 use serde::de::IgnoredAny;
 
@@ -171,14 +172,16 @@ fn make_habit(
     })
 }
 
-/// What a check says of its habit and day: of the many blocks of a long history nothing else is
-/// read.
+/// What a check says of its habit and day ("": it says nothing), borrowed from the host's answer:
+/// of the many blocks of a long history nothing else is read.
 #[derive(Deserialize)]
-struct MarkBlock {
-    #[serde(default)]
-    plain: String,
-    date: Option<String>,
-    task: Option<String>,
+struct MarkBlock<'a> {
+    #[serde(default, borrow)]
+    plain: Cow<'a, str>,
+    #[serde(default, borrow)]
+    date: Cow<'a, str>,
+    #[serde(default, borrow)]
+    task: Cow<'a, str>,
     #[serde(default)]
     props: DefiningProps,
 }
@@ -202,7 +205,9 @@ fn tagged_blocks(tag: &str, mut visit: impl FnMut(&MarkBlock) -> ApiResult<()>) 
         if let Some(ref f) = from {
             query.insert("from".into(), json!(f));
         }
-        let blocks: Option<Vec<MarkBlock>> = call_host_as("blocks", &Value::Object(query))?;
+        let answer = call_host_text("blocks", &Value::Object(query))?;
+        let blocks: Option<Vec<MarkBlock>> =
+            serde_json::from_str(&answer).map_err(|e| format!("decode host response: {e}"))?;
         let blocks = blocks.unwrap_or_default();
         let count = blocks.len();
         for block in &blocks {
@@ -211,7 +216,7 @@ fn tagged_blocks(tag: &str, mut visit: impl FnMut(&MarkBlock) -> ApiResult<()>) 
         if count < MAX_BLOCKS {
             return Ok(());
         }
-        let last = blocks.last().and_then(|b| b.date.as_deref()).unwrap_or("");
+        let last = blocks.last().map_or("", |b| &b.date);
         if last.is_empty() {
             return Ok(());
         }
@@ -330,16 +335,13 @@ pub fn scan_marks(lower: &mut LowerCache) -> ApiResult<BTreeMap<String, Marks>> 
     let mut marks: Vec<Marks> = Vec::new();
     for tag in CHECK_TAGS {
         tagged_blocks(tag, |block| {
-            let Some(task) = block.task.as_deref() else {
-                return Ok(());
-            };
-            if block.props.habit.is_some() || block.props.nawyk.is_some() {
+            if block.task.is_empty() || block.props.habit.is_some() || block.props.nawyk.is_some() {
                 return Ok(());
             }
-            let Some(day) = block.date.as_deref().and_then(day_of) else {
+            let Some(day) = day_of(&block.date) else {
                 return Ok(());
             };
-            let known = of_text.get(&block.plain).copied();
+            let known = of_text.get(&*block.plain).copied();
             let at = match known {
                 Some(at) => at,
                 None => {
@@ -350,12 +352,12 @@ pub fn scan_marks(lower: &mut LowerCache) -> ApiResult<BTreeMap<String, Marks>> 
                             marks.len() - 1
                         })
                     });
-                    of_text.insert(block.plain.clone(), at);
+                    of_text.insert(block.plain.to_string(), at);
                     at
                 }
             };
             if let Some(at) = at {
-                marks[at].record(day, Mark::from_task(task));
+                marks[at].record(day, Mark::from_task(&block.task));
             }
             Ok(())
         })?;
@@ -381,6 +383,16 @@ fn checks_on(lower: &mut LowerCache, date: &str) -> ApiResult<Vec<Check>> {
     }
     out.sort_by(|a, b| a.path.cmp(&b.path).then_with(|| a.line.cmp(&b.line)));
     Ok(out)
+}
+
+/// The mark of every habit checked on day `date`, by its key.
+pub fn marks_on(lower: &mut LowerCache, date: &str) -> ApiResult<BTreeMap<String, Mark>> {
+    let mut marks: BTreeMap<String, Mark> = BTreeMap::new();
+    for check in checks_on(lower, date)? {
+        let mark = Mark::stronger(marks.get(&check.key).copied(), check.mark);
+        marks.insert(check.key, mark);
+    }
+    Ok(marks)
 }
 
 fn parse_ref_line(reference: &str) -> Option<i64> {

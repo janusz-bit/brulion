@@ -125,9 +125,8 @@ impl Plugin for NawykiPlugin {
             }
             ("command", "schedule", _) => commands::cmd_schedule(&req.params),
             ("command", "tick", _) => {
-                self.ensure_cache()?;
-                let nb = self.cache.as_ref().expect("cache populated");
-                commands::cmd_tick(&mut self.lower, nb)
+                let habits = current_habits(&mut self.habits, &mut self.lower)?;
+                commands::cmd_tick(&mut self.lower, &habits)
             }
             ("command", "add", _) => {
                 let cached = &mut self.habits;

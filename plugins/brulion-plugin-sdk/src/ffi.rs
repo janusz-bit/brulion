@@ -22,6 +22,14 @@ pub fn call_host(op: &str, args: &Value) -> Result<Value, String> {
 /// [`call_host`] with the response read as a `T`. For a long one: a type with the fields that are
 /// needed costs a fraction of the instructions and the memory of a [`Value`] that has them all.
 pub fn call_host_as<T: DeserializeOwned>(op: &str, args: &Value) -> Result<T, String> {
+    let json = call_host_text(op, args)?;
+    serde_json::from_str(&json).map_err(|e| format!("decode host response: {e}"))
+}
+
+/// [`call_host`] with the response as its JSON text. For the longest ones: a type that borrows its
+/// texts from it (`#[serde(borrow)] Cow<str>`) saves an allocation, some 2 000 instructions, for
+/// each of them.
+pub fn call_host_text(op: &str, args: &Value) -> Result<String, String> {
     #[cfg(target_arch = "wasm32")]
     {
         let args_bytes = serde_json::to_vec(args).map_err(|e| format!("encode args: {e}"))?;
@@ -48,8 +56,12 @@ pub fn call_host_as<T: DeserializeOwned>(op: &str, args: &Value) -> Result<T, St
             let msg = String::from_utf8_lossy(&buf).into_owned();
             return Err(msg);
         }
-        let json: &[u8] = if buf.is_empty() { b"null" } else { &buf };
-        serde_json::from_slice(json).map_err(|e| format!("decode host response: {e}"))
+        if buf.is_empty() {
+            return Ok("null".into());
+        }
+        // Checked once as a whole: `serde_json::from_slice` checks every key and text apart, for
+        // twice the instructions.
+        String::from_utf8(buf).map_err(|e| format!("decode host response: {e}"))
     }
     #[cfg(not(target_arch = "wasm32"))]
     {

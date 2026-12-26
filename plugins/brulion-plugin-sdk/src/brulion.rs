@@ -3,6 +3,7 @@
 use serde_json::{Map, Value, json};
 
 use crate::ffi::call_host;
+use crate::object;
 
 pub type ApiResult<T> = Result<T, String>;
 
@@ -179,10 +180,10 @@ pub fn set_property(reference: &str, key: &str, value: Option<&str>) -> ApiResul
 }
 
 pub fn set_properties(reference: &str, props: &[(&str, Option<&str>)]) -> ApiResult<String> {
-    let arr: Vec<Value> = props.iter().map(|(k, v)| json!([k, v])).collect();
+    let props = props.iter().map(|(k, v)| json!([k, v])).collect();
     Ok(str_result(call_host(
         "setProperties",
-        &json!({ "ref": reference, "props": arr }),
+        &object([("ref", reference.into()), ("props", Value::Array(props))]),
     )?))
 }
 
@@ -385,7 +386,10 @@ pub fn settings() -> ApiResult<Value> {
 }
 
 pub fn set_setting(key: &str, value: Value) -> ApiResult<()> {
-    call_host("setSetting", &json!({ "key": key, "value": value }))?;
+    call_host(
+        "setSetting",
+        &object([("key", key.into()), ("value", value)]),
+    )?;
     Ok(())
 }
 
@@ -407,7 +411,8 @@ pub fn choose(prompt: &str, options: &[String]) -> ApiResult<Option<String>> {
 }
 
 pub fn form(title: &str, fields: Value) -> ApiResult<Option<Value>> {
-    let v = call_host("form", &json!({ "title": title, "fields": fields }))?;
+    let args = object([("title", title.into()), ("fields", fields)]);
+    let v = call_host("form", &args)?;
     Ok(if v.is_null() { None } else { Some(v) })
 }
 
@@ -431,9 +436,10 @@ pub mod app {
 
     use crate::brulion::ApiResult;
     use crate::ffi::call_host;
+    use crate::object;
 
     pub(crate) fn navigate_args(route: Value) -> Value {
-        json!({ "route": route })
+        object([("route", route)])
     }
 
     pub(crate) fn open_args(page: &str, line: Option<i64>) -> Value {
@@ -475,7 +481,7 @@ pub mod app {
     }
 
     pub fn set(key: &str, value: Value) -> ApiResult<Value> {
-        call_host("app.set", &json!({ "key": key, "value": value }))
+        call_host("app.set", &object([("key", key.into()), ("value", value)]))
     }
 
     pub fn navigate(route: Value) -> ApiResult<Value> {
@@ -499,12 +505,13 @@ pub mod app {
     }
 
     pub fn theme(tokens: Option<Value>) -> ApiResult<()> {
-        call_host("app.theme", &json!({ "tokens": tokens }))?;
+        call_host("app.theme", &object([("tokens", tokens.into())]))?;
         Ok(())
     }
 
     pub fn contribute(slot: &str, item: Value) -> ApiResult<()> {
-        call_host("app.contribute", &json!({ "slot": slot, "item": item }))?;
+        let args = object([("slot", slot.into()), ("item", item)]);
+        call_host("app.contribute", &args)?;
         Ok(())
     }
 
