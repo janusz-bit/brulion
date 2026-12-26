@@ -1,0 +1,725 @@
+namespace brulion_markdown
+
+/// Parses a complete Brulion Markdown note (docs/SYNTAX.md §§2–9) into blocks, frontmatter,
+/// properties, wikilinks, embeds, block refs, tags, tasks, reminders/alarms, habits, and calc blocks.
+///
+/// Total and panic-free on arbitrary UTF-8 input.
+pub fn parse_note(source: str) -> ParsedNote {
+    let raw_lines = split_lines_exact(source)
+    let frontmatter: Vec<Property> = []
+    let properties: Vec<Property> = []
+    let aliases: Vec<str> = []
+    let blocks: Vec<Block> = []
+    let links: Vec<WikiLink> = []
+    let block_refs: Vec<str> = []
+    let tags: Vec<str> = []
+    let tasks: Vec<TaskItem> = []
+    let reminders: Vec<ReminderToken> = []
+    let habits: Vec<HabitDef> = []
+    let calc_blocks: Vec<str> = []
+    let tasks_ignored = false
+
+    let i = 0u64
+    let n = raw_lines.len()
+
+    // 1. Optional YAML frontmatter (`---` on line 0 ... closing `---`)
+    if n >= 2u64 && raw_lines[0u64].trim() == "---" {
+        let close = for j in 1..n {
+            if raw_lines[j].trim() == "---" {
+                break j
+            }
+        } else {
+            0u64
+        }
+        if close > 0u64 {
+            for j in 1..close {
+                let fl = raw_lines[j].trim()
+                if fl.is_empty() || fl.starts_with("#") {
+                    continue
+                }
+                let kv = split_single_colon(fl)
+                if kv is .Some(prop) {
+                    let lk = brulion_vault.fold_case(prop.key)
+                    let lv = brulion_vault.fold_case(prop.value)
+                    if (lk == "tasks" || lk == "zadania") && (lv == "ignore" || lv == "ignoruj") {
+                        tasks_ignored = true
+                    }
+                    if lk == "aliases" || lk == "alias" {
+                        parse_inline_list(prop.value, mut aliases)
+                    }
+                    frontmatter.push(move prop)
+                }
+            }
+            // Keep raw frontmatter lines as Blank/Paragraph blocks? No, preserve exact source via raw_lines in blocks:
+            for j in 0..(close + 1u64) {
+                blocks.push(Block {
+                    line_idx: j
+                    indent: 0u64
+                    kind: .Blank
+                    raw: raw_lines[j].clone()
+                    block_id: ""
+                })
+            }
+            i = close + 1u64
+        }
+    }
+
+    // 2. Parse body lines, tracking fenced code blocks (including ```calc)
+    let in_fence = false
+    let in_calc = false
+    let calc_buf = std.bytes.Bytes.new()
+    let prev_bullet_text = ""
+
+    while i < n {
+        let raw = raw_lines[i]
+        let indent = count_indent(raw)
+        let trimmed = raw.trim()
+
+        // Code fence toggle
+        if trimmed.starts_with("```") {
+            if !in_fence {
+                in_fence = true
+                let lang = brulion_vault.fold_case(slice_from(trimmed, 3u64).trim())
+                in_calc = lang == "calc"
+                if in_calc {
+                    calc_buf.clear()
+                }
+            } else {
+                if in_calc {
+                    calc_blocks.push(calc_buf.to_str() ?? "")
+                    calc_buf.clear()
+                }
+                in_fence = false
+                in_calc = false
+            }
+            blocks.push(Block { line_idx: i, indent, kind: .CodeFence, raw: raw.clone(), block_id: "" })
+            i = i + 1u64
+            continue
+        }
+
+        if in_fence {
+            if in_calc {
+                if !calc_buf.is_empty() {
+                    calc_buf.push_byte(10u8)
+                }
+                calc_buf.push_str(raw)
+            }
+            blocks.push(Block { line_idx: i, indent, kind: .CodeFence, raw: raw.clone(), block_id: "" })
+            i = i + 1u64
+            continue
+        }
+
+        if trimmed.is_empty() {
+            prev_bullet_text = ""
+            blocks.push(Block { line_idx: i, indent, kind: .Blank, raw: raw.clone(), block_id: "" })
+            i = i + 1u64
+            continue
+        }
+
+        // Check `key:: value` property line
+        let is_prop_line = false
+        match split_double_colon(trimmed) {
+            .Some(prop) => {
+                is_prop_line = true
+                let lk = brulion_vault.fold_case(prop.key)
+                let lv = brulion_vault.fold_case(prop.value)
+                if (lk == "tasks" || lk == "zadania") && (lv == "ignore" || lv == "ignoruj") {
+                    tasks_ignored = true
+                }
+                if (lk == "habit" || lk == "nawyk") && !prev_bullet_text.is_empty() {
+                    habits.push(HabitDef {
+                        name: prev_bullet_text.clone()
+                        schedule: if prop.value.is_empty() { "every day" } else { prop.value.clone() }
+                        line_idx: i
+                    })
+                }
+                properties.push(move prop)
+            }
+            .None => ()
+        }
+
+        // Extract trailing block id `^abc123`
+        let block_id = extract_block_id(trimmed)
+
+        // Classify block kind: heading, task, bullet, quote, or paragraph
+        let heading_level = detect_heading(trimmed)
+        let kind = if heading_level > 0u8 {
+            prev_bullet_text = ""
+            BlockKind.Heading(heading_level)
+        } else {
+            match parse_task_line(i, trimmed) {
+                .Some(task) => {
+                    prev_bullet_text = task.text.clone()
+                    let completed = task.status is .Done | .Cancelled
+                    extract_reminders(i, trimmed, completed, mut reminders)
+                    let st = task.status
+                    tasks.push(move task)
+                    BlockKind.Task(st)
+                }
+                .None => {
+                    if trimmed.starts_with("- ") || trimmed.starts_with("* ") {
+                        prev_bullet_text = slice_from(trimmed, 2u64).trim()
+                        extract_reminders(i, trimmed, false, mut reminders)
+                        BlockKind.Bullet
+                    } else if trimmed.starts_with(">") {
+                        prev_bullet_text = ""
+                        extract_reminders(i, trimmed, false, mut reminders)
+                        BlockKind.Quote
+                    } else {
+                        if !is_prop_line {
+                            prev_bullet_text = trimmed.clone()
+                        }
+                        extract_reminders(i, trimmed, false, mut reminders)
+                        BlockKind.Paragraph
+                    }
+                }
+            }
+        }
+
+        // Extract wikilinks, embeds, block refs, and tags outside backtick code spans
+        extract_inlines(i, trimmed, mut links, mut block_refs, mut tags)
+
+        blocks.push(Block { line_idx: i, indent, kind, raw: raw.clone(), block_id })
+        i = i + 1u64
+    }
+
+    ParsedNote {
+        frontmatter
+        properties
+        aliases
+        blocks
+        links
+        block_refs
+        tags
+        tasks
+        reminders
+        habits
+        tasks_ignored
+        calc_blocks
+    }
+}
+
+/// Lossless round-trip serializer: reconstructs the exact Markdown text from `ParsedNote.blocks`.
+pub fn render_note(note: ParsedNote) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 0..note.blocks.len() {
+        if i > 0u64 {
+            out.push_byte(10u8)
+        }
+        out.push_str(note.blocks[i].raw)
+    }
+    out.to_str() ?? ""
+}
+
+/// Rewrites `[[old_target...]]` links/embeds to `[[new_target...]]`, preserving `|alias`, `#Heading`,
+/// `#^id`, `!` embed prefix, and all non-matching text byte-for-byte (docs/SYNTAX.md §2).
+pub fn rewrite_wikilinks(source: str, old_target: str, new_target: str) -> str {
+    let old_lo = brulion_vault.fold_case(old_target)
+    let b: [u8] = source
+    let n = b.len()
+    let out = std.bytes.Bytes.with_capacity(n + 32u64)
+    let i = 0u64
+    let in_code = false
+
+    while i < n {
+        if b[i] == 96u8 {
+            in_code = !in_code
+            out.push_byte(b[i])
+            i = i + 1u64
+            continue
+        }
+        if !in_code && b[i] == 91u8 && i + 1u64 < n && b[i + 1u64] == 91u8 {
+            // Find matching `]]` on same line
+            let j = i + 2u64
+            let found_end = false
+            while j + 1u64 < n && b[j] != 10u8 {
+                if b[j] == 93u8 && b[j + 1u64] == 93u8 {
+                    found_end = true
+                    break
+                }
+                j = j + 1u64
+            }
+            if found_end {
+                let inner_buf = std.bytes.Bytes.with_capacity(j - (i + 2u64))
+                inner_buf.push_bytes(b[(i + 2u64)..j])
+                let inner = inner_buf.to_str() ?? ""
+                let rewritten = rewrite_single_link_inner(inner, old_lo, new_target)
+                out.push_str("[[")
+                out.push_str(rewritten)
+                out.push_str("]]")
+                i = j + 2u64
+                continue
+            }
+        }
+        out.push_byte(b[i])
+        i = i + 1u64
+    }
+    out.to_str() ?? source.clone()
+}
+
+fn rewrite_single_link_inner(inner: str, old_lo: str, new_target: str) -> str {
+    // Split optional `|alias`, then optional `#heading`
+    let b: [u8] = inner
+    let split_pos = b.len()
+    for i in 0..b.len() {
+        if b[i] == 124u8 || b[i] == 35u8 {
+            split_pos = i
+            break
+        }
+    }
+    let target_buf = std.bytes.Bytes.with_capacity(split_pos)
+    target_buf.push_bytes(b[0..split_pos])
+    let target = target_buf.to_str() ?? ""
+    if brulion_vault.fold_case(target.trim()) == old_lo {
+        let rest_buf = std.bytes.Bytes.with_capacity(b.len() - split_pos)
+        rest_buf.push_bytes(b[split_pos..b.len()])
+        let rest = rest_buf.to_str() ?? ""
+        "$new_target$rest"
+    } else {
+        inner.clone()
+    }
+}
+
+// =============================================================================
+// Internal parsing helpers
+// =============================================================================
+
+fn split_lines_exact(s: str) -> Vec<str> {
+    if s.is_empty() {
+        return []
+    }
+    let b: [u8] = s
+    let out: Vec<str> = []
+    let start = 0u64
+    for i in 0..b.len() {
+        if b[i] == 10u8 {
+            let line_end = if i > start && b[i - 1u64] == 13u8 { i - 1u64 } else { i }
+            let buf = std.bytes.Bytes.with_capacity(line_end - start)
+            buf.push_bytes(b[start..line_end])
+            out.push(buf.to_str() ?? "")
+            start = i + 1u64
+        }
+    }
+    let last_end = if b.len() > start && b[b.len() - 1u64] == 13u8 { b.len() - 1u64 } else { b.len() }
+    let buf = std.bytes.Bytes.with_capacity(last_end - start)
+    buf.push_bytes(b[start..last_end])
+    out.push(buf.to_str() ?? "")
+    out
+}
+
+fn count_indent(s: str) -> u64 {
+    let b: [u8] = s
+    let spaces = 0u64
+    for i in 0..b.len() {
+        if b[i] == 32u8 {
+            spaces = spaces + 1u64
+        } else if b[i] == 9u8 {
+            spaces = spaces + 2u64
+        } else {
+            break
+        }
+    }
+    spaces / 2u64
+}
+
+fn slice_from(s: str, start: u64) -> str {
+    let b: [u8] = s
+    if start >= b.len() {
+        return ""
+    }
+    let out = std.bytes.Bytes.with_capacity(b.len() - start)
+    out.push_bytes(b[start..b.len()])
+    out.to_str() ?? ""
+}
+
+fn detect_heading(trimmed: str) -> u8 {
+    let b: [u8] = trimmed
+    let hashes = 0u64
+    while hashes < b.len() && hashes < 6u64 && b[hashes] == 35u8 {
+        hashes = hashes + 1u64
+    }
+    if hashes >= 1u64 && hashes <= 6u64 && hashes < b.len() && b[hashes] == 32u8 {
+        hashes.to_u8()
+    } else {
+        0u8
+    }
+}
+
+fn split_single_colon(line: str) -> Option<Property> {
+    let idx = try line.find(":")
+    match idx {
+        .Ok(pos) if pos > 0u64 => {
+            let b: [u8] = line
+            let kb = std.bytes.Bytes.with_capacity(pos)
+            kb.push_bytes(b[0..pos])
+            let vb = std.bytes.Bytes.with_capacity(b.len() - pos - 1u64)
+            vb.push_bytes(b[(pos + 1u64)..b.len()])
+            .Some(Property {
+                key: (kb.to_str() ?? "").trim()
+                value: (vb.to_str() ?? "").trim()
+            })
+        }
+        _ => .None
+    }
+}
+
+fn split_double_colon(line: str) -> Option<Property> {
+    if line.starts_with("- ") || line.starts_with("* ") {
+        return .None
+    }
+    let idx = try line.find("::")
+    match idx {
+        .Ok(pos) if pos > 0u64 => {
+            let b: [u8] = line
+            let kb = std.bytes.Bytes.with_capacity(pos)
+            kb.push_bytes(b[0..pos])
+            let key = (kb.to_str() ?? "").trim()
+            if key.contains(" ") || key.contains("`") {
+                return .None
+            }
+            let vb = std.bytes.Bytes.with_capacity(b.len() - pos - 2u64)
+            vb.push_bytes(b[(pos + 2u64)..b.len()])
+            .Some(Property { key, value: (vb.to_str() ?? "").trim() })
+        }
+        _ => .None
+    }
+}
+
+fn parse_inline_list(val: str, mut out: Vec<str>) {
+    let clean = val.trim()
+    let b: [u8] = clean
+    let inner = if b.len() >= 2u64 && b[0u64] == 91u8 && b[b.len() - 1u64] == 93u8 {
+        let buf = std.bytes.Bytes.with_capacity(b.len() - 2u64)
+        buf.push_bytes(b[1u64..(b.len() - 1u64)])
+        buf.to_str() ?? ""
+    } else {
+        clean
+    }
+    for part in inner.split(",") {
+        let item = part.trim()
+        if !item.is_empty() {
+            out.push(move item)
+        }
+    }
+}
+
+fn extract_block_id(trimmed: str) -> str {
+    let b: [u8] = trimmed
+    let i = b.len()
+    while i > 0u64 {
+        i = i - 1u64
+        if b[i] == 32u8 {
+            if i + 2u64 < b.len() && b[i + 1u64] == 94u8 {
+                let buf = std.bytes.Bytes.with_capacity(b.len() - (i + 2u64))
+                buf.push_bytes(b[(i + 2u64)..b.len()])
+                return buf.to_str() ?? ""
+            }
+            return ""
+        }
+    }
+    ""
+}
+
+fn parse_task_line(line_idx: u64, trimmed: str) -> Option<TaskItem> {
+    let status: Option<TaskStatus> = .None
+    let body = ""
+
+    if trimmed.starts_with("- [ ] ") || trimmed.starts_with("* [ ] ") {
+        status = .Some(.Todo)
+        body = slice_from(trimmed, 6u64)
+    } else if trimmed.starts_with("- [/] ") || trimmed.starts_with("* [/] ") {
+        status = .Some(.Doing)
+        body = slice_from(trimmed, 6u64)
+    } else if trimmed.starts_with("- [x] ") || trimmed.starts_with("- [X] ") || trimmed.starts_with("* [x] ") || trimmed.starts_with("* [X] ") {
+        status = .Some(.Done)
+        body = slice_from(trimmed, 6u64)
+    } else if trimmed.starts_with("- [-] ") || trimmed.starts_with("* [-] ") {
+        status = .Some(.Cancelled)
+        body = slice_from(trimmed, 6u64)
+    } else if trimmed.starts_with("- [>] ") || trimmed.starts_with("* [>] ") {
+        status = .Some(.Deferred)
+        body = slice_from(trimmed, 6u64)
+    } else if trimmed.starts_with("- TODO ") {
+        status = .Some(.Todo)
+        body = slice_from(trimmed, 7u64)
+    } else if trimmed.starts_with("- LATER ") {
+        status = .Some(.Todo)
+        body = slice_from(trimmed, 8u64)
+    } else if trimmed.starts_with("- DOING ") {
+        status = .Some(.Doing)
+        body = slice_from(trimmed, 8u64)
+    } else if trimmed.starts_with("- NOW ") {
+        status = .Some(.Doing)
+        body = slice_from(trimmed, 6u64)
+    } else if trimmed.starts_with("- DONE ") {
+        status = .Some(.Done)
+        body = slice_from(trimmed, 7u64)
+    } else if trimmed.starts_with("- WAITING ") {
+        status = .Some(.Deferred)
+        body = slice_from(trimmed, 10u64)
+    } else if trimmed.starts_with("- CANCELED ") {
+        status = .Some(.Cancelled)
+        body = slice_from(trimmed, 11u64)
+    } else if trimmed.starts_with("- CANCELLED ") {
+        status = .Some(.Cancelled)
+        body = slice_from(trimmed, 12u64)
+    }
+
+    let st = match status {
+        .Some(v) => v
+        .None => return .None
+    }
+
+    let priority = if body.contains("🔺") {
+        Priority.Highest
+    } else if body.contains("⏫") || body.contains("[#A]") {
+        Priority.High
+    } else if body.contains("🔼") || body.contains("[#B]") {
+        Priority.Medium
+    } else if body.contains("🔽") || body.contains("[#C]") {
+        Priority.Low
+    } else if body.contains("⏬") {
+        Priority.Lowest
+    } else {
+        Priority.None
+    }
+
+    let due = extract_datetime_after_marker(body, "📅")
+    let scheduled = extract_datetime_after_marker(body, "⏳")
+    let done_dt = extract_datetime_after_marker(body, "✅")
+    let done_date: Option<brulion_dates.Date> = match done_dt {
+        .Some(dt) => .Some(dt.date)
+        .None => .None
+    }
+    let recurrence = extract_recurrence_after_marker(body)
+    let task_tags: Vec<str> = []
+    let dummy_links: Vec<WikiLink> = []
+    let dummy_refs: Vec<str> = []
+    extract_inlines(line_idx, body, mut dummy_links, mut dummy_refs, mut task_tags)
+
+    .Some(TaskItem {
+        line_idx
+        status: st
+        priority
+        text: body.trim()
+        due
+        scheduled
+        done_date
+        recurrence
+        tags: task_tags
+    })
+}
+
+fn extract_datetime_after_marker(body: str, marker: str) -> Option<brulion_dates.DateTime> {
+    let idx = try body.find(marker)
+    match idx {
+        .Ok(pos) => {
+            let rest = slice_from(body, pos + marker.len()).trim()
+            if rest.len() >= 16u64 {
+                let candidate16 = slice_bytes(rest, 0u64, 16u64)
+                let p16 = try brulion_dates.parse_iso_datetime(candidate16)
+                if p16 is .Ok(dt) {
+                    return .Some(dt)
+                }
+            }
+            if rest.len() >= 10u64 {
+                let candidate10 = slice_bytes(rest, 0u64, 10u64)
+                let p10 = try brulion_dates.parse_iso_date(candidate10)
+                if p10 is .Ok(d) {
+                    return .Some(brulion_dates.DateTime { date: d, time: .None })
+                }
+            }
+            .None
+        }
+        .Err(_) => .None
+    }
+}
+
+fn extract_recurrence_after_marker(body: str) -> Option<brulion_dates.RecurrenceRule> {
+    let marker = "🔁"
+    let idx = try body.find(marker)
+    match idx {
+        .Ok(pos) => {
+            let rest = slice_from(body, pos + marker.len()).trim()
+            let words = rest.split(" ")
+            // Try longest prefix up to 5 words
+            let max_k = if words.len() > 5u64 { 5u64 } else { words.len() }
+            let k = max_k
+            while k >= 1u64 {
+                let part: Vec<str> = []
+                for j in 0..k {
+                    part.push(words[j].clone())
+                }
+                let phrase = std.text.join(part, " ")
+                let parsed = try brulion_dates.parse_recurrence(phrase)
+                if parsed is .Ok(rule) {
+                    return .Some(rule)
+                }
+                k = k - 1u64
+            }
+            .None
+        }
+        .Err(_) => .None
+    }
+}
+
+fn extract_reminders(line_idx: u64, line: str, task_completed: bool, mut out: Vec<ReminderToken>) {
+    let alarm_marker = "⏰!"
+    let rem_marker = "⏰"
+    let alarm_idx = try line.find(alarm_marker)
+    if alarm_idx is .Ok(_) {
+        let dt_opt = extract_datetime_after_marker(line, alarm_marker)
+        if dt_opt is .Some(dt) {
+            out.push(ReminderToken {
+                datetime: dt
+                is_alarm: true
+                line_idx
+                text: line.clone()
+                task_completed
+            })
+            return
+        }
+    }
+    let rem_idx = try line.find(rem_marker)
+    if rem_idx is .Ok(_) {
+        let dt_opt = extract_datetime_after_marker(line, rem_marker)
+        if dt_opt is .Some(dt) {
+            out.push(ReminderToken {
+                datetime: dt
+                is_alarm: false
+                line_idx
+                text: line.clone()
+                task_completed
+            })
+        }
+    }
+}
+
+fn extract_inlines(
+    line_idx: u64
+    line: str
+    mut links: Vec<WikiLink>
+    mut block_refs: Vec<str>
+    mut tags: Vec<str>
+) {
+    let b: [u8] = line
+    let n = b.len()
+    let i = 0u64
+    let in_code = false
+
+    while i < n {
+        if b[i] == 96u8 {
+            in_code = !in_code
+            i = i + 1u64
+            continue
+        }
+        if in_code {
+            i = i + 1u64
+            continue
+        }
+
+        // Embed `![[...]]` or wikilink `[[...]]`
+        let is_embed = b[i] == 33u8 && i + 2u64 < n && b[i + 1u64] == 91u8 && b[i + 2u64] == 91u8
+        let is_link = b[i] == 91u8 && i + 1u64 < n && b[i + 1u64] == 91u8
+        if is_embed || is_link {
+            let start = if is_embed { i + 3u64 } else { i + 2u64 }
+            let j = start
+            let found = false
+            while j + 1u64 < n {
+                if b[j] == 93u8 && b[j + 1u64] == 93u8 {
+                    found = true
+                    break
+                }
+                j = j + 1u64
+            }
+            if found && j > start {
+                let inner = slice_bytes(line, start, j)
+                links.push(parse_wikilink_inner(inner, is_embed, line_idx))
+                i = j + 2u64
+                continue
+            }
+        }
+
+        // Logseq block reference `((abc123))`
+        if b[i] == 40u8 && i + 1u64 < n && b[i + 1u64] == 40u8 {
+            let start = i + 2u64
+            let j = start
+            let found = false
+            while j + 1u64 < n {
+                if b[j] == 41u8 && b[j + 1u64] == 41u8 {
+                    found = true
+                    break
+                }
+                j = j + 1u64
+            }
+            if found && j > start {
+                let ref_id = slice_bytes(line, start, j).trim()
+                if !ref_id.is_empty() && !ref_id.contains(" ") {
+                    block_refs.push(move ref_id)
+                }
+                i = j + 2u64
+                continue
+            }
+        }
+
+        // Tag `#tag` or `#Projekty/Dom` (preceded by start-of-line or space/punctuation)
+        if b[i] == 35u8 && (i == 0u64 || b[i - 1u64] == 32u8 || b[i - 1u64] == 40u8 || b[i - 1u64] == 44u8) {
+            let j = i + 1u64
+            while j < n && is_tag_byte(b[j]) {
+                j = j + 1u64
+            }
+            if j > i + 1u64 {
+                let tag = slice_bytes(line, i + 1u64, j)
+                if !tag.starts_with("#") {
+                    tags.push(move tag)
+                }
+                i = j
+                continue
+            }
+        }
+
+        i = i + 1u64
+    }
+}
+
+fn parse_wikilink_inner(inner: str, is_embed: bool, line_idx: u64) -> WikiLink {
+    let pipe = try inner.find("|")
+    let left = match pipe {
+        .Ok(pos) => slice_bytes(inner, 0u64, pos)
+        .Err(_) => inner.clone()
+    }
+    let alias = match pipe {
+        .Ok(pos) => slice_from(inner, pos + 1u64).trim()
+        .Err(_) => ""
+    }
+    let hash = try left.find("#")
+    let target = match hash {
+        .Ok(pos) => slice_bytes(left, 0u64, pos).trim()
+        .Err(_) => left.trim()
+    }
+    let heading = match hash {
+        .Ok(pos) => slice_from(left, pos + 1u64).trim()
+        .Err(_) => ""
+    }
+    WikiLink { target, heading, alias, is_embed, line_idx }
+}
+
+fn is_tag_byte(c: u8) -> bool {
+    (c >= 65u8 && c <= 90u8)
+        || (c >= 97u8 && c <= 122u8)
+        || (c >= 48u8 && c <= 57u8)
+        || c == 95u8
+        || c == 45u8
+        || c == 47u8
+        || c >= 128u8
+}
+
+fn slice_bytes(s: str, start: u64, end: u64) -> str {
+    let b: [u8] = s
+    if start >= end || end > b.len() {
+        return ""
+    }
+    let out = std.bytes.Bytes.with_capacity(end - start)
+    out.push_bytes(b[start..end])
+    out.to_str() ?? ""
+}

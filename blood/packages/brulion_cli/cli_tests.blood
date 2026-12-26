@@ -1,0 +1,32 @@
+namespace brulion_cli
+
+test "end-to-end CLI init, capture, info, search, tasks, and RPC over MemFs" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let rc1 = run_cli(["init", "/vault"])?
+        assert rc1 == 0u8
+
+        // Exact parity check with nix/packages/cli-rs.nix:
+        let rc2 = run_cli(["--vault", "/vault", "--now", "2026-10-14 10:30", "capture", "Zadzwonić jutro o 9"])?
+        assert rc2 == 0u8
+        let journal = brulion_vault.read_note("/vault", "journals/2026-10-14.md")?
+        assert journal.contains("- [ ] Zadzwonić ⏰ 2026-10-15 09:00")
+
+        let rc3 = run_cli(["--vault", "/vault", "info"])?
+        assert rc3 == 0u8
+
+        let rc4 = run_cli(["--vault", "/vault", "search", "Zadzwonić"])?
+        assert rc4 == 0u8
+
+        let rc5 = run_cli(["calc", "20% of 150"])?
+        assert rc5 == 0u8
+
+        // Unsupported RPC method MUST return explicit error, never a fake ok:true stub
+        let now = brulion_dates.parse_iso_datetime("2026-10-14 10:30")?
+        let resp = dispatch_rpc("/vault", "sync.runNow", "", now)
+        assert !resp.ok
+        assert resp.error_code == "unsupported_in_wave1"
+
+        // Deterministic benchmark workload sanity
+        assert run_deterministic_workload(10u64) > 0u64
+    }
+}

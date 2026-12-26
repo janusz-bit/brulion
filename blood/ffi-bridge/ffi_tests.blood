@@ -1,0 +1,97 @@
+namespace brulion_crypto_ffi
+
+/// Minimal exact JSON string field extractor for `"key":"value"` in compact JSON.
+priv fn extract_json_str(json: str, key: str) -> str fails { FfiError } {
+    let needle = "\"${key}\":\""
+    let found = json.find(needle) catch {
+        std.NotFound { .. } => fail .InternalError
+    }
+    let pos = found + needle.len()
+    let bytes: [u8] = json
+    let out = std.bytes.Bytes.new()
+    let i = pos
+    let escaped = false
+    while i < bytes.len() {
+        let b = bytes[i]
+        if escaped {
+            out.push_byte(b)
+            escaped = false
+        } else if b == 92u8 {
+            escaped = true
+        } else if b == 34u8 {
+            break
+        } else {
+            out.push_byte(b)
+        }
+        i += 1
+    }
+    out.to_str() catch {
+        std.Malformed { .. } => fail .InvalidUtf8
+    }
+}
+
+test "live Blood -> Rust C11 ABI bridge: version, design tokens, app.bootstrap, and audited E2EE round-trip" {
+    provide { Native, std.Unsafe } {
+        assert abi_version() == 1u32
+        let ver = version()?
+        assert ver == "0.55.0"
+
+        let tokens = design_tokens_json()?
+        assert tokens.contains("Nocny 2")
+        assert tokens.contains("--brulion-focus-ring")
+
+        // Open linear Rust session — compiler guarantees RustSession.close runs exactly once!
+        let sess = RustSession.open_memory(0u32)?
+        defer RustSession.close(move sess)
+
+        let boot = sess.rpc_call("app.bootstrap", "{}")?
+        assert boot.contains("platform")
+
+        // Create an in-memory vault + page and verify initial unencrypted status
+        let created = sess.rpc_call(
+            "vault.create"
+            "{\"name\":\"Blood FFI Vault\",\"path\":\"/blood-ffi-vault\"}"
+        )?
+        assert created.contains("/blood-ffi-vault")
+
+        let page_json = sess.rpc_call("page.create", "{\"title\":\"Sekretna\"}")?
+        let page_id = extract_json_str(page_json, "id")?
+        assert page_id.len() > 0
+
+        let status_params = "{\"pageId\":\"${page_id}\"}"
+        let enc_status = sess.rpc_call("encryption.status", status_params)?
+        assert enc_status.contains("\"isEncryptedNote\":false")
+
+        // 1. Audited ChaCha20-Poly1305 + Argon2id inline encryption executed in Rust via C11 FFI
+        let secret = "Tajna notatka: zażółć gęślą jaźń"
+        let enc_params = "{\"pageId\":\"${page_id}\",\"text\":\"${secret}\",\"password\":\"SilneHaslo123!\"}"
+        let enc_inline = sess.rpc_call("encryption.encryptInline", enc_params)?
+        assert enc_inline.contains("\"ok\":true")
+        let fragment = extract_json_str(enc_inline, "fragment")?
+        assert fragment.len() > 20
+        // Ciphertext fragment must NEVER leak plaintext!
+        assert !fragment.contains("zażółć")
+        assert !fragment.contains("Tajna notatka")
+
+        // 2. Wrong password MUST be rejected by Rust AEAD authentication tag verification
+        let bad_params = "{\"pageId\":\"${page_id}\",\"spanIndex\":0,\"password\":\"ZleHaslo999!\"}"
+        let bad_rejected = {
+            let r = sess.rpc_call("encryption.decryptInline", bad_params) catch {
+                FfiError.RpcError => "REJECTED_BY_RPC_ERR"
+                err => fail err
+            }
+            r == "REJECTED_BY_RPC_ERR" || r.contains("\"ok\":false")
+        }
+        assert bad_rejected
+
+        // 3. Correct password recovers exact Polish UTF-8 plaintext across C11 ABI
+        let good_params = "{\"pageId\":\"${page_id}\",\"spanIndex\":0,\"password\":\"SilneHaslo123!\"}"
+        let dec_inline = sess.rpc_call("encryption.decryptInline", good_params)?
+        assert dec_inline.contains("\"ok\":true")
+        let recovered = extract_json_str(dec_inline, "plaintext")?
+        assert recovered == secret
+
+        let events = sess.poll_events()?
+        assert events.starts_with("[")
+    }
+}

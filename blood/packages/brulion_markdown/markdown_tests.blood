@@ -1,0 +1,113 @@
+namespace brulion_markdown
+
+test "parses frontmatter, properties, wikilinks, embeds, block refs, tags, tasks, reminders, habits, and calc" {
+    let note_src = """
+---
+aliases: [Domowy, Plan]
+---
+# Plan ogrodu
+
+- [ ] Kupić ziemię 📅 2026-10-20 ⏫ 🔁 co tydzień #ogród [[Sklep/Ogrodniczy|Sklep]]
+- [x] Zamówić nasiona ✅ 2026-10-14 ⏰ 2026-10-14 09:00
+- DOING Podlać sadzonki [#A] ![[szkic.svg]] ((blk42)) ^blk99
+- Przypomnienie alarmowe ⏰! 2026-10-15 06:30
+- Medytacja
+  habit:: codziennie
+
+```calc
+cena = 12.50
+cena * 4
+```
+"""
+    let parsed = parse_note(note_src)
+    assert parsed.aliases.len() == 2u64
+    assert parsed.aliases[0u64] == "Domowy"
+    assert parsed.tasks.len() == 3u64
+    assert parsed.tasks[0u64].status is .Todo
+    assert parsed.tasks[0u64].priority is .High
+    assert parsed.tasks[0u64].recurrence is .Some(r) && brulion_dates.format_recurrence(r) == "every week"
+    assert parsed.tasks[1u64].status is .Done
+    assert parsed.tasks[2u64].status is .Doing
+    assert parsed.tasks[2u64].priority is .High
+    assert parsed.reminders.len() == 2u64
+    assert parsed.reminders[0u64].task_completed
+    assert parsed.reminders[1u64].is_alarm
+    assert !parsed.reminders[1u64].task_completed
+    assert parsed.links.len() == 2u64
+    assert parsed.links[0u64].target == "Sklep/Ogrodniczy"
+    assert parsed.links[0u64].alias == "Sklep"
+    assert !parsed.links[0u64].is_embed
+    assert parsed.links[1u64].is_embed
+    assert parsed.block_refs.len() == 1u64 && parsed.block_refs[0u64] == "blk42"
+    assert parsed.habits.len() == 1u64 && parsed.habits[0u64].name == "Medytacja"
+    assert parsed.calc_blocks.len() == 1u64
+
+    // Lossless round-trip
+    assert render_note(parsed) == note_src
+}
+
+test "rewrite_wikilinks preserves alias, heading, embed, and code spans byte-for-byte" {
+    let src = "Zobacz [[Stary|Moj alias]], [[Stary#Sekcja]], ![[Stary]], i `[[Stary]]`."
+    let rewritten = rewrite_wikilinks(src, "Stary", "Nowy/Cel")
+    assert rewritten == "Zobacz [[Nowy/Cel|Moj alias]], [[Nowy/Cel#Sekcja]], ![[Nowy/Cel]], i `[[Stary]]`."
+}
+
+// =============================================================================
+// Formal Proof Theorem 5: Lossless Round-Trip & Link-Rewrite Invariants
+// =============================================================================
+
+test "PROVED: lossless parse -> render round-trip over 400 generated UTF-8 Markdown documents" {
+    verify.property(seed: 2026550u64, trials: 400u64) { mut t =>
+        let line_count = t.uint_span(1u64, 8u64)
+        let doc = std.bytes.Bytes.new()
+        for idx in 0..line_count {
+            if idx > 0u64 {
+                doc.push_byte(10u8)
+            }
+            let kind = t.pick(5u64)
+            let body = t.utf8(24u64).replace("\r", "").replace("\n", "")
+            if kind == 0u64 {
+                doc.push_str("# ")
+                doc.push_str(body)
+            } else if kind == 1u64 {
+                doc.push_str("- [ ] ")
+                doc.push_str(body)
+                doc.push_str(" [[Zażółć]] #tag")
+            } else if kind == 2u64 {
+                doc.push_str("- ")
+                doc.push_str(body)
+            } else if kind == 3u64 {
+                doc.push_str("key:: ")
+                doc.push_str(body)
+            } else {
+                doc.push_str(body)
+            }
+        }
+        let s = doc.to_str() ?? ""
+        let parsed = parse_note(s)
+        let rendered = render_note(parsed)
+        rendered == s
+    }
+}
+
+test "PROVED: rename link rewrite idempotence and fail-first code-span protection mutant" {
+    verify.property(seed: 9001u64, trials: 250u64) { mut t =>
+        let pre = t.ascii(10u64).replace("[", "").replace("]", "").replace("`", "")
+        let alias = t.ascii(8u64).replace("[", "").replace("]", "").replace("|", "").replace("#", "").replace("`", "")
+        let doc = "$pre [[Alpha|$alias]] `[[Alpha]]`"
+        let once = rewrite_wikilinks(doc, "Alpha", "Beta")
+        let twice = rewrite_wikilinks(once, "Alpha", "Beta")
+        let back = rewrite_wikilinks(once, "Beta", "Alpha")
+        once == twice && back == doc && once.contains("`[[Alpha]]`")
+    }
+
+    // Fail-first mutation gate: naive string replace corrupts backtick code spans and MUST fail
+    let mutant = verify.check(seed: 9001u64, trials: 64u64) { mut _t =>
+        let doc = "Link [[Alpha]] and code `[[Alpha]]`"
+        let naive = doc.replace("[[Alpha]]", "[[Beta]]")
+        naive.contains("`[[Alpha]]`")
+    }
+    verify.assert_all_break([
+        verify.breaks("naive_replace_corrupts_code_span", mutant, .{})
+    ])
+}

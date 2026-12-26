@@ -1,0 +1,109 @@
+namespace brulion_markdown
+
+/// Obsidian Tasks + Logseq unified task status (docs/SYNTAX.md §5).
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum TaskStatus {
+    Todo
+    Doing
+    Done
+    Cancelled
+    Deferred
+}
+
+/// Task priority mapping both Obsidian emoji and Logseq [#A]/[#B]/[#C] (docs/SYNTAX.md §5).
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum Priority {
+    None
+    Lowest
+    Low
+    Medium
+    High
+    Highest
+}
+
+@derive(Eq, Hash, Show, std.Json)
+pub struct Property {
+    pub key: str
+    pub value: str
+}
+
+/// Parsed wiki-link or embed (`[[Target#Heading|Alias]]`, `![[Embed]]`, docs/SYNTAX.md §2).
+@derive(Eq, Hash, Show, std.Json)
+pub struct WikiLink {
+    pub target: str
+    pub heading: str
+    pub alias: str
+    pub is_embed: bool
+    pub line_idx: u64
+}
+
+/// Parsed reminder or alarm token (`⏰ 2026-10-15 09:00` / `⏰! 2026-10-15 06:30`, docs/SYNTAX.md §6).
+@derive(Eq, Show, std.Json)
+pub struct ReminderToken {
+    pub datetime: brulion_dates.DateTime
+    pub is_alarm: bool
+    pub line_idx: u64
+    pub text: str
+    pub task_completed: bool
+}
+
+/// Parsed task entry with dates, priority, recurrence, and tags.
+@derive(Eq, Show, std.Json)
+pub struct TaskItem {
+    pub line_idx: u64
+    pub status: TaskStatus
+    pub priority: Priority
+    pub text: str
+    pub due: Option<brulion_dates.DateTime>
+    pub scheduled: Option<brulion_dates.DateTime>
+    pub done_date: Option<brulion_dates.Date>
+    pub recurrence: Option<brulion_dates.RecurrenceRule>
+    pub tags: Vec<str>
+}
+
+/// Habit definition (`habit::` / `nawyk::`, docs/SYNTAX.md §5 "Habits").
+@derive(Eq, Show, std.Json)
+pub struct HabitDef {
+    pub name: str
+    pub schedule: str
+    pub line_idx: u64
+}
+
+/// Structural kind of a Brulion Markdown block (docs/SYNTAX.md §4).
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum BlockKind {
+    Paragraph
+    Heading(u8)
+    Bullet
+    Task(TaskStatus)
+    CodeFence
+    Quote
+    Blank
+}
+
+/// Single parsed line/block with indentation depth and raw text for lossless round-tripping.
+@derive(Eq, Show, std.Json)
+pub struct Block {
+    pub line_idx: u64
+    pub indent: u64
+    pub kind: BlockKind
+    pub raw: str
+    pub block_id: str
+}
+
+/// Complete parsed Brulion Markdown note (docs/SYNTAX.md).
+@derive(Eq, Show, std.Json)
+pub struct ParsedNote {
+    pub frontmatter: Vec<Property>
+    pub properties: Vec<Property>
+    pub aliases: Vec<str>
+    pub blocks: Vec<Block>
+    pub links: Vec<WikiLink>
+    pub block_refs: Vec<str>
+    pub tags: Vec<str>
+    pub tasks: Vec<TaskItem>
+    pub reminders: Vec<ReminderToken>
+    pub habits: Vec<HabitDef>
+    pub tasks_ignored: bool
+    pub calc_blocks: Vec<str>
+}

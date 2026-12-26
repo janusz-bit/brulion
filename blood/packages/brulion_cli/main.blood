@@ -1,0 +1,212 @@
+namespace brulion_cli
+
+/// Standalone native Blood CLI (`brulion-blood`), parity-compatible with core `brulion-cli` commands.
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        run_cli(std.os.args()) catch {
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("brulion-blood: I/O error")
+                1u8
+            }
+        }
+    }
+}
+
+pub fn run_cli(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let vault = ""
+    let now_str = "2026-10-14 10:30"
+    let pos: Vec<str> = []
+    let i = 0u64
+    while i < args.len() {
+        let a = args[i]
+        if a == "--vault" && i + 1u64 < args.len() {
+            vault = args[i + 1u64].clone()
+            i = i + 2u64
+            continue
+        }
+        if a == "--now" && i + 1u64 < args.len() {
+            now_str = args[i + 1u64].clone()
+            i = i + 2u64
+            continue
+        }
+        pos.push(a.clone())
+        i = i + 1u64
+    }
+
+    if pos.is_empty() || pos[0u64] == "help" || pos[0u64] == "--help" {
+        print_help()?
+        return 0u8
+    }
+
+    let cmd = pos[0u64]
+    if cmd == "version" {
+        write_line("brulion-blood 0.55.0 (blood 0.0.23)")?
+        return 0u8
+    }
+
+    let now = match (try brulion_dates.parse_iso_datetime(now_str)) {
+        .Ok(dt) => dt
+        .Err(_) => brulion_dates.DateTime {
+            date: brulion_dates.Date { year: 2026i64, month: 10u8, day: 14u8 }
+            time: .Some(brulion_dates.Time { hour: 10u8, minute: 30u8 })
+        }
+    }
+
+    if cmd == "init" {
+        let target = if pos.len() >= 2u64 { pos[1u64].clone() } else { vault.clone() }
+        if target.is_empty() {
+            std.sys.Stdio.eprintln("usage: brulion-blood init <vault-dir>")
+            return 2u8
+        }
+        let cfg = brulion_vault.init_vault(target) catch {
+            _ => {
+                std.sys.Stdio.eprintln("brulion-blood: failed to initialize vault")
+                return 1u8
+            }
+        }
+        write_line(std.json.encode(cfg))?
+        return 0u8
+    }
+
+    if cmd == "info" {
+        if vault.is_empty() {
+            std.sys.Stdio.eprintln("usage: brulion-blood --vault <dir> info")
+            return 2u8
+        }
+        let info = build_vault_info(vault) catch {
+            _ => {
+                std.sys.Stdio.eprintln("brulion-blood: failed to inspect vault")
+                return 1u8
+            }
+        }
+        write_line(std.json.encode(info))?
+        return 0u8
+    }
+
+    if cmd == "capture" {
+        if vault.is_empty() || pos.len() < 2u64 {
+            std.sys.Stdio.eprintln("usage: brulion-blood --vault <dir> [--now \"YYYY-MM-DD HH:MM\"] capture <text>")
+            return 2u8
+        }
+        let payload = capture_to_journal(vault, now, pos[1u64]) catch {
+            _ => {
+                std.sys.Stdio.eprintln("brulion-blood: capture failed")
+                return 1u8
+            }
+        }
+        write_line(std.json.encode(payload))?
+        return 0u8
+    }
+
+    if cmd == "search" {
+        if vault.is_empty() || pos.len() < 2u64 {
+            std.sys.Stdio.eprintln("usage: brulion-blood --vault <dir> search <query>")
+            return 2u8
+        }
+        let idx = load_vault_index(vault) catch {
+            _ => {
+                std.sys.Stdio.eprintln("brulion-blood: search failed")
+                return 1u8
+            }
+        }
+        let hits = idx.search(pos[1u64])
+        write_line(std.json.encode(hits))?
+        return 0u8
+    }
+
+    if cmd == "tasks" {
+        if vault.is_empty() {
+            std.sys.Stdio.eprintln("usage: brulion-blood --vault <dir> tasks")
+            return 2u8
+        }
+        let idx = load_vault_index(vault) catch {
+            _ => {
+                std.sys.Stdio.eprintln("brulion-blood: tasks failed")
+                return 1u8
+            }
+        }
+        write_line(std.json.encode(idx.all_tasks(false)))?
+        return 0u8
+    }
+
+    if cmd == "habits" {
+        if vault.is_empty() {
+            std.sys.Stdio.eprintln("usage: brulion-blood --vault <dir> habits")
+            return 2u8
+        }
+        let idx = load_vault_index(vault) catch {
+            _ => {
+                std.sys.Stdio.eprintln("brulion-blood: habits failed")
+                return 1u8
+            }
+        }
+        write_line(std.json.encode(idx.habit_summaries(now.date)))?
+        return 0u8
+    }
+
+    if cmd == "calc" {
+        if pos.len() < 2u64 {
+            std.sys.Stdio.eprintln("usage: brulion-blood calc <expr>")
+            return 2u8
+        }
+        let rows = brulion_calc.eval_block(pos[1u64])
+        write_line(std.json.encode(rows))?
+        return 0u8
+    }
+
+    if cmd == "date" {
+        if pos.len() < 2u64 {
+            std.sys.Stdio.eprintln("usage: brulion-blood [--now \"YYYY-MM-DD HH:MM\"] date <phrase>")
+            return 2u8
+        }
+        let dt = brulion_dates.parse_natural_datetime(pos[1u64], now) catch {
+            _ => {
+                std.sys.Stdio.eprintln("brulion-blood: could not parse date phrase")
+                return 1u8
+            }
+        }
+        write_line(brulion_dates.format_datetime(dt))?
+        return 0u8
+    }
+
+    if cmd == "rpc" {
+        if pos.len() < 2u64 {
+            std.sys.Stdio.eprintln("usage: brulion-blood [--vault <dir>] rpc <method> [arg]")
+            return 2u8
+        }
+        let arg = if pos.len() >= 3u64 { pos[2u64].clone() } else { "" }
+        let resp = dispatch_rpc(vault, pos[1u64], arg, now)
+        write_line(std.json.encode(resp))?
+        return if resp.ok { 0u8 } else { 1u8 }
+    }
+
+    if cmd == "bench-workload" {
+        let iters = if pos.len() >= 2u64 {
+            let n: Option<u64> = try std.num.parse_u64(pos[1u64])
+            n ?? 1000u64
+        } else {
+            1000u64
+        }
+        let t0 = std.perf.now_ns()
+        let checksum = run_deterministic_workload(iters)
+        let elapsed_ns = std.perf.now_ns() - t0
+        write_line("{\"iterations\":$iters,\"checksum\":$checksum,\"elapsed_ns\":$elapsed_ns}")?
+        return 0u8
+    }
+
+    std.sys.Stdio.eprintln("brulion-blood: unknown command '$cmd'")
+    2u8
+}
+
+fn print_help() -> () needs { std.sys.Stdio } fails { std.sys.IoError } {
+    write_line("Brulion Blood CLI (Wave 1 — core domain + formal verification)")?
+    write_line("Global options: --vault <dir> --now \"YYYY-MM-DD HH:MM\"")?
+    write_line("Commands: version, init, info, capture, search, tasks, habits, calc, date, rpc, bench-workload")?
+}
+
+fn write_line(s: str) -> () needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let buf = std.bytes.Bytes.with_capacity(s.len() + 1u64)
+    buf.push_str(s)
+    buf.push_byte(10u8)
+    std.sys.Stdio.write_out(buf.view_of())?
+}

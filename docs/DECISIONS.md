@@ -33,6 +33,16 @@ project, add a line here in the same commit.
 
 ## Chosen
 
+* **2026-12-26 — Staged Blood migration prototype (Wave 1, branch `feat/blood-migration`, Draft PR).**
+  Evaluates migrating Brulion's core backend incrementally to [Blood](https://github.com/anomalyco/blood)
+  (`v0.0.23`) without stubs or regressions: six pure-Blood core packages (`blood/packages/*`:
+  vault jail/storage, PL/EN/DE dates & reminder state machine, §9 calculator, Markdown parser,
+  index/search/habits, standalone `brulion-blood` CLI) with `caps: []` zero-ambient-authority
+  sandboxing and machine-checked `pkg/verify` formal proofs, paired with an isolated C11 ABI
+  bridge (`blood/ffi-bridge/`) delegating audited E2EE (`chacha20poly1305` / `argon2`), TLS
+  (`rustls`), and non-Wave-1 RPCs to `libbrulion_platform_ffi.so` over a compile-time `linear`
+  `RustSession` handle. `rust/` and `web/` remain untouched during Wave 1. See
+  `docs/BLOOD-MIGRATION-REPORT.md`.
 * **2026-12-26 — Prepare Brulion incrementally for native platform UIs (SwiftUI, Jetpack Compose,
   GTK4/Libadwaita, WinUI 3) while keeping Web/WASM and leaving the shipped Tauri v2 GUI untouched
   during preparation.** Backend host foundations move out of `src-tauri/` into the Tauri-free

@@ -1,0 +1,11 @@
+Workspace {
+    toolchain: "0.0.23"
+    members: [
+        "packages/brulion_vault"
+        "packages/brulion_dates"
+        "packages/brulion_calc"
+        "packages/brulion_markdown"
+        "packages/brulion_index"
+        "packages/brulion_cli"
+    ]
+}

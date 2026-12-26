@@ -1,0 +1,164 @@
+namespace brulion_cli
+
+/// Representative Polish+English Brulion note used across `blood bench` and comparative benchmarks.
+pub fn sample_note_markdown() -> str {
+    """
+---
+aliases: [Ogród, Plan Wiosenny]
+---
+# Plan ogrodu 2026
+
+- [ ] Kupić ziemię do warzywnika 📅 2026-10-20 ⏫ 🔁 co tydzień #ogród [[Sklep/Ogrodniczy|Sklep]]
+- [x] Zamówić nasiona pomidorów ✅ 2026-10-14 ⏰ 2026-10-14 09:00 #ogród
+- DOING Przygotować grządki [#A] ![[szkic-ogrodu.svg]] ((blk101)) ^blk202
+- Alarm podlewania ⏰! 2026-10-15 06:30
+- Medytacja
+  habit:: codziennie
+
+```calc
+cena = 12.50
+ilość = 4
+cena * ilość
+rabat = 15%
+ans - rabat
+5 km to mi
+20% of 150
+sum
+```
+"""
+}
+
+/// Deterministic batch benchmark workload executed identically in Blood and Rust comparisons.
+pub fn run_deterministic_workload(iterations: u64) -> u64 {
+    let checksum = 0u64
+    let sample = sample_note_markdown()
+    let now = brulion_dates.DateTime {
+        date: brulion_dates.Date { year: 2026i64, month: 10u8, day: 14u8 }
+        time: .Some(brulion_dates.Time { hour: 10u8, minute: 30u8 })
+    }
+    let calc_src = """
+cena = 12.50
+ilość = 4
+cena * ilość
+rabat = 15%
+ans - rabat
+5 km to mi
+20% of 150
+sum
+"""
+
+    for i in 0..iterations {
+        let parsed = brulion_markdown.parse_note(sample)
+        checksum = checksum.wrapping_add(parsed.tasks.len() + parsed.links.len() + parsed.tags.len())
+
+        let calc_rows = brulion_calc.eval_block(calc_src)
+        checksum = checksum.wrapping_add(calc_rows.len())
+
+        let cap = brulion_dates.capture_task_line("Zadzwonić jutro o 9", now)
+        checksum = checksum.wrapping_add(cap.formatted_task.len())
+
+        let jail_len = match (try brulion_vault.resolve_in_vault("/vault", "Projekty/Zażółć.md")) {
+            .Ok(p) => p.len()
+            .Err(_) => 0u64
+        }
+        checksum = checksum.wrapping_add(jail_len)
+
+        if (i % 50u64) == 0u64 {
+            let idx = brulion_index.VaultIndex.new()
+            let u1 = match (try idx.upsert("Projekty/Dom.md", sample)) {
+                .Ok(p) => p.len()
+                .Err(_) => 0u64
+            }
+            let u2 = match (try idx.upsert("Sklep/Ogrodniczy.md", "# Sklep\nPowiązane z [[Dom]]\n")) {
+                .Ok(p) => p.len()
+                .Err(_) => 0u64
+            }
+            let hits = idx.search("ogród")
+            checksum = checksum.wrapping_add(u1 + u2 + hits.len())
+        }
+    }
+    checksum
+}
+
+pub fn bench_markdown_parse(mut b: std.perf.Bencher) -> u64 {
+    let sample = sample_note_markdown()
+    let acc = 0u64
+    while b.step() {
+        let p = brulion_markdown.parse_note(sample)
+        acc = acc.wrapping_add(p.tasks.len() + p.links.len() + p.blocks.len())
+    }
+    acc
+}
+
+pub fn bench_calc_block(mut b: std.perf.Bencher) -> u64 {
+    let block = """
+cena = 12.50
+ilość = 4
+cena * ilość
+rabat = 15%
+ans - rabat
+5 km to mi
+20% of 150
+sum
+"""
+    let acc = 0u64
+    while b.step() {
+        let rows = brulion_calc.eval_block(block)
+        acc = acc.wrapping_add(rows.len())
+    }
+    acc
+}
+
+pub fn bench_natural_dates(mut b: std.perf.Bencher) -> u64 {
+    let now = brulion_dates.DateTime {
+        date: brulion_dates.Date { year: 2026i64, month: 10u8, day: 14u8 }
+        time: .Some(brulion_dates.Time { hour: 10u8, minute: 30u8 })
+    }
+    let acc = 0u64
+    while b.step() {
+        let c1 = brulion_dates.capture_task_line("Zadzwonić jutro o 9", now)
+        let c2 = brulion_dates.capture_task_line("Meeting tomorrow at 6pm", now)
+        let c3 = brulion_dates.capture_task_line("Termin morgen um halb 8", now)
+        acc = acc.wrapping_add(c1.formatted_task.len() + c2.formatted_task.len() + c3.formatted_task.len())
+    }
+    acc
+}
+
+pub fn bench_vault_jail(mut b: std.perf.Bencher) -> u64 {
+    let acc = 0u64
+    while b.step() {
+        let ok_n = match (try brulion_vault.resolve_in_vault("/vault", "Projekty/Zażółć gęślą.md")) {
+            .Ok(p) => p.len()
+            .Err(_) => 0u64
+        }
+        let bad_n = match (try brulion_vault.resolve_in_vault("/vault", "a/../../etc/passwd")) {
+            .Ok(p) => p.len()
+            .Err(_) => 1u64
+        }
+        acc = acc.wrapping_add(ok_n + bad_n)
+    }
+    acc
+}
+
+pub fn bench_index_search_and_rename(mut b: std.perf.Bencher) -> u64 {
+    let sample = sample_note_markdown()
+    let acc = 0u64
+    while b.step() {
+        let idx = brulion_index.VaultIndex.new()
+        let u1 = match (try idx.upsert("Projekty/Dom.md", sample)) {
+            .Ok(p) => p.len()
+            .Err(_) => 0u64
+        }
+        let u2 = match (try idx.upsert("Sklep/Ogrodniczy.md", "# Sklep\nPowiązane z [[Dom]]\n")) {
+            .Ok(p) => p.len()
+            .Err(_) => 0u64
+        }
+        let hits = idx.search("ogród")
+        let touched = match (try idx.rename_and_rewrite("Sklep/Ogrodniczy.md", "Sklep/Centrum.md")) {
+            .Ok(n) => n
+            .Err(_) => 0u64
+        }
+        acc = acc.wrapping_add(u1 + u2 + hits.len() + touched)
+    }
+    acc
+}

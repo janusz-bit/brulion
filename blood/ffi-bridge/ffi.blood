@@ -1,0 +1,164 @@
+namespace brulion_crypto_ffi
+
+/// C11 ABI buffer matching `struct BrulionBytes` in `contracts/brulion_ffi.h`.
+/// Owned by the Rust allocator until released once via `brulion_bytes_free`.
+@repr(C) @derive(Copy)
+pub struct BrulionBytes {
+    pub ptr: u64
+    pub len: std.ffi.CSize
+    pub cap: std.ffi.CSize
+}
+
+/// Linear handle owning an opaque `BrulionSession *` from `brulion-platform-ffi`.
+///
+/// Because `RustSession` is `linear`, the Blood compiler mathematically enforces at compile time
+/// that every opened session is closed EXACTLY ONCE via `RustSession.close(move s)` — ruling out
+/// both memory leaks and double-free / use-after-free across every control-flow path.
+@repr(transparent)
+pub linear struct RustSession {
+    priv raw: u64
+}
+
+@derive(Copy, Eq, Show)
+pub enum FfiError {
+    InvalidArgument
+    InvalidUtf8
+    RpcError
+    InternalError
+    Panic
+    NullSession
+    UnknownStatus(u32)
+}
+
+/// Narrow `extern service` binding only the 8 C11 ABI symbols from `contracts/brulion_ffi.h`
+/// needed to delegate audited E2EE cryptography (`chacha20poly1305` / `argon2`) and full
+/// 229-method RPC compatibility to `brulion-platform-ffi`.
+pub extern service Native {
+    priv fn abi_version() -> u32 = "brulion_ffi_abi_version"
+    priv fn ffi_version(mut out: BrulionBytes) -> u32 = "brulion_ffi_version"
+    priv fn bytes_free(move b: BrulionBytes) = "brulion_bytes_free"
+    priv fn design_tokens_json(mut out: BrulionBytes) -> u32 = "brulion_design_tokens_json"
+    priv fn session_new_memory(platform: u32, mut out: u64) -> u32 = "brulion_session_new_memory"
+    priv fn session_free(raw: u64) = "brulion_session_free"
+    priv fn session_rpc_call(
+        raw: u64
+        method: [u8]
+        params: [u8]
+        mut out: BrulionBytes
+    ) -> u32 = "brulion_session_rpc_call"
+    priv fn session_poll_events(raw: u64, mut out: BrulionBytes) -> u32 = "brulion_session_poll_events"
+}
+
+fn empty_bytes() -> BrulionBytes {
+    BrulionBytes {
+        ptr: 0u64
+        len: std.ffi.CSize.from_u64(0u64)
+        cap: std.ffi.CSize.from_u64(0u64)
+    }
+}
+
+fn status_to_err(code: u32) -> FfiError {
+    match code {
+        1u32 => .InvalidArgument
+        2u32 => .InvalidUtf8
+        3u32 => .RpcError
+        4u32 => .InternalError
+        5u32 => .Panic
+        _ => .UnknownStatus(code)
+    }
+}
+
+/// Copies a Rust-allocated `BrulionBytes` UTF-8 slice into an owned Blood `str` and frees the
+/// foreign buffer immediately inside a `defer` guard.
+fn take_utf8_bytes(move raw: BrulionBytes) -> str needs { Native, std.Unsafe } fails { FfiError } {
+    defer Native.bytes_free(move raw)
+    let len = raw.len.to_u64()
+    if len == 0u64 {
+        return ""
+    }
+    if raw.ptr == 0u64 {
+        fail .InternalError
+    }
+    let p = std.ffi.Ptr.from_raw<u8>(raw.ptr)
+    let out = std.bytes.Bytes.with_capacity(len)
+    for i in 0..len {
+        out.push_byte(p.read_at(i))
+    }
+    out.to_str() catch {
+        std.Malformed { .. } => fail .InvalidUtf8
+    }
+}
+
+/// Returns the C11 ABI version exported by `libbrulion_platform_ffi`.
+pub fn abi_version() -> u32 needs { Native } {
+    Native.abi_version()
+}
+
+/// Returns the SemVer string exported by `libbrulion_platform_ffi` (e.g. `"0.55.0"`).
+pub fn version() -> str needs { Native, std.Unsafe } fails { FfiError } {
+    let out = empty_bytes()
+    let st = Native.ffi_version(mut out)
+    if st != 0u32 {
+        Native.bytes_free(move out)
+        fail status_to_err(st)
+    }
+    take_utf8_bytes(move out)?
+}
+
+/// Fetches the canonical Nocny 2 / Papier 2 design tokens JSON directly from Rust.
+pub fn design_tokens_json() -> str needs { Native, std.Unsafe } fails { FfiError } {
+    let out = empty_bytes()
+    let st = Native.design_tokens_json(mut out)
+    if st != 0u32 {
+        Native.bytes_free(move out)
+        fail status_to_err(st)
+    }
+    take_utf8_bytes(move out)?
+}
+
+/// Opens an in-memory Rust `brulion-app-shell` session (platform `0` = Linux) wrapped in a
+/// compile-time `linear` handle.
+pub fn RustSession.open_memory(platform: u32) -> RustSession needs { Native } fails { FfiError } {
+    let raw = 0u64
+    let st = Native.session_new_memory(platform, mut raw)
+    if st != 0u32 {
+        fail status_to_err(st)
+    }
+    if raw == 0u64 {
+        fail .NullSession
+    }
+    RustSession { raw }
+}
+
+/// Consumes and frees the linear `RustSession` handle exactly once.
+pub fn RustSession.close(move s: RustSession) needs { Native } {
+    let raw = s.raw
+    // Consume the linear struct fields completely before calling C free.
+    let RustSession { raw: _ } = move s
+    Native.session_free(raw)
+}
+
+/// Dispatches any of the 229 Brulion JSON-RPC methods (including audited E2EE encryption methods)
+/// across the C11 ABI boundary to Rust.
+pub fn RustSession.rpc_call(s: RustSession, method: str, params_json: str) -> str needs { Native, std.Unsafe } fails { FfiError } {
+    let out = empty_bytes()
+    let m_bytes: [u8] = method
+    let p_bytes: [u8] = params_json
+    let st = Native.session_rpc_call(s.raw, m_bytes, p_bytes, mut out)
+    if st != 0u32 {
+        Native.bytes_free(move out)
+        fail status_to_err(st)
+    }
+    take_utf8_bytes(move out)?
+}
+
+/// Polls buffered `HostEvent` items from the Rust session as a JSON array.
+pub fn RustSession.poll_events(s: RustSession) -> str needs { Native, std.Unsafe } fails { FfiError } {
+    let out = empty_bytes()
+    let st = Native.session_poll_events(s.raw, mut out)
+    if st != 0u32 {
+        Native.bytes_free(move out)
+        fail status_to_err(st)
+    }
+    take_utf8_bytes(move out)?
+}
