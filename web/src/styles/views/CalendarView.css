@@ -545,6 +545,9 @@
   background: var(--brulion-bg-elevated);
   color: var(--brulion-fg-muted);
 }
+.calendar-week .calendar-event--more {
+  right: 2px;
+}
 .calendar-event__line {
   display: flex;
   align-items: center;
@@ -1111,6 +1114,12 @@
   min-height: var(--brulion-touch-target);
   padding: 2px 4px;
   font-size: var(--brulion-text-label);
+}
+/* "+N" is at the day's edge, and never before the lane it has for itself: beside a scroll bar that takes
+   room (a Mac with a mouse) the day is hardly wider than two targets. */
+:root[data-mobile-shell='true'] .calendar-week .calendar-event--more {
+  left: max(50% + 1px, 100% - var(--brulion-touch-target) - 2px);
+  right: auto;
 }
 :root[data-mobile-shell='true'] .calendar-form__row {
   grid-template-columns: 1fr;
