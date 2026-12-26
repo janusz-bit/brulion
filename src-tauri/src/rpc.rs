@@ -5,14 +5,24 @@
 
 #![forbid(unsafe_code)]
 
-pub use brulion_app_host::SHELL_EVENT_CHANNEL as SHELL_EVENT;
 pub use brulion_app_shell::{RPC_METHODS, RpcError, ShellEvent};
+
+/// Tauri event name on which the backend emits [`ShellEvent`] payloads to the webview.
+///
+/// Kept as a string literal so `config_tests` can statically verify every `emit(SHELL_EVENT, ...)`
+/// call in `src-tauri/src`; verified equal to [`brulion_app_host::SHELL_EVENT_CHANNEL`] in tests.
+pub const SHELL_EVENT: &str = "brulion:event";
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use brulion_app_shell::VaultChangeReason;
     use serde_json::json;
+
+    #[test]
+    fn shell_event_matches_host_channel() {
+        assert_eq!(SHELL_EVENT, brulion_app_host::SHELL_EVENT_CHANNEL);
+    }
 
     #[test]
     fn rpc_error_serializes_with_camel_case_code_and_message() {

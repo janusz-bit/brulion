@@ -47,8 +47,14 @@ impl<R: Runtime> HostEventSink for TauriEventSink<R> {
                 }
             }
             HostEvent::Named { channel, payload } => {
-                if let Err(e) = self.app.emit(&channel, payload) {
-                    log::warn!("cannot emit {channel}: {e}");
+                if channel == SHELL_EVENT {
+                    if let Err(e) = self.app.emit(SHELL_EVENT, payload) {
+                        log::warn!("cannot emit {SHELL_EVENT}: {e}");
+                    }
+                } else {
+                    log::warn!(
+                        "TauriEventSink ignoring unmapped named channel `{channel}`; add a static Tauri event constant mapping when migrating that service into brulion-app-host"
+                    );
                 }
             }
         }
