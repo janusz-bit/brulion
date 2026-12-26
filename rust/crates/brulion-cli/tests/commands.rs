@@ -22,6 +22,8 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use brulion_qtjson::{Object, Value, parse};
+use jiff::ToSpan;
+use jiff::civil::date;
 
 const NOW: &str = "2026-10-14 10:30"; // a Wednesday
 
@@ -3532,6 +3534,66 @@ fn cards_list_due_show_review_stats() {
     assert_eq!((r.code, r.error_code()), (2, "bad_argument".to_owned()));
     let r = sandbox.run(&dir, &["--read-only", "card", "review", &id, "good"]);
     assert_eq!(r.code, 7, "{}", r.describe());
+}
+
+/// Ten daily habits checked for ten years: `habit list` reads every check, a tick only those of its
+/// day.
+#[test]
+fn habits_of_a_long_history() {
+    const NAMES: [&str; 10] = [
+        "Medytacja",
+        "Ćwiczenia żółwia",
+        "Czytanie książek",
+        "Bieg",
+        "Zażółć gęślą jaźń",
+        "Joga",
+        "Leki",
+        "Nauka języka",
+        "Spacer z psem",
+        "Wczesna pobudka",
+    ];
+    let mut sandbox = Sandbox::new("long-habits");
+    let defined = NAMES.map(|name| format!("- {name}\n  habit:: codziennie\n"));
+    // NOW is Wednesday 2026-10-14: up to the day before.
+    let days = date(2016, 10, 16).series(1.day());
+    let days = days.take_while(|day| *day < date(2026, 10, 14));
+    let mut notes = vec![("Nawyki.md".to_owned(), defined.concat())];
+    for day in days {
+        // (Missed once, on New Year's Eve of 2025.)
+        let done = |name: &&str| *name != "Bieg" || day != date(2025, 12, 31);
+        let checks = NAMES.iter().filter(|name| done(name));
+        let checks = checks.map(|name| format!("- [x] {name} #nawyk ✅ {day}\n"));
+        notes.push((format!("journals/{day}.md"), checks.collect()));
+    }
+    let long = i64::try_from(notes.len()).unwrap() - 1;
+    let notes: Vec<(&str, &str)> = notes.iter().map(|(p, t)| (&**p, &**t)).collect();
+    let dir = sandbox.vault(&notes);
+
+    let r = sandbox.run(&dir, &["habit", "list"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    let habits = r.array("habits");
+    assert_eq!(habits.len(), NAMES.len());
+    for (habit, name) in habits.iter().zip(NAMES) {
+        assert_eq!(habit.get("name").to_qstring(), name);
+        let done = habit.get("done").to_integer();
+        let streak = habit.get("streak");
+        let (current, longest) = (streak.get("current"), streak.get("longest"));
+        let streak = (current.to_integer(), longest.to_integer());
+        if name == "Bieg" {
+            let since = 286; // from 2026-01-01
+            assert_eq!((done, streak), (long - 1, (since, long - 1 - since)));
+        } else {
+            assert_eq!((done, streak), (long, (long, long)), "{name}");
+        }
+    }
+
+    let r = sandbox.run(&dir, &["habit", "tick", "ćwiczenia ŻÓŁWIA"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    let day = ["--date", "2017-03-01"];
+    let r = sandbox.run(&dir, &["habit", "set", "Leki", "skipped", day[0], day[1]]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert_eq!(r.text("before"), "done");
+    assert!(read_text(&dir, "journals/2017-03-01.md").contains("- [-] Leki #nawyk"));
 }
 
 #[test]

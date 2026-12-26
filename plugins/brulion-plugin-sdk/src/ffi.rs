@@ -1,5 +1,6 @@
 //! Low-level WASM ABI v1 bridge (`brulion` host imports and guest exports).
 
+use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 pub const ABI_VERSION: i32 = 1;
@@ -15,6 +16,20 @@ unsafe extern "C" {
 
 /// Calls a Brulion host operation (`op`) with JSON `args`, returning the JSON response or error.
 pub fn call_host(op: &str, args: &Value) -> Result<Value, String> {
+    call_host_as(op, args)
+}
+
+/// [`call_host`] with the response read as a `T`. For a long one: a type with the fields that are
+/// needed costs a fraction of the instructions and the memory of a [`Value`] that has them all.
+pub fn call_host_as<T: DeserializeOwned>(op: &str, args: &Value) -> Result<T, String> {
+    let json = call_host_text(op, args)?;
+    serde_json::from_str(&json).map_err(|e| format!("decode host response: {e}"))
+}
+
+/// [`call_host`] with the response as its JSON text. For the longest ones: a type that borrows its
+/// texts from it (`#[serde(borrow)] Cow<str>`) saves an allocation, some 2 500 instructions, for
+/// each of them.
+pub fn call_host_text(op: &str, args: &Value) -> Result<String, String> {
     #[cfg(target_arch = "wasm32")]
     {
         let args_bytes = serde_json::to_vec(args).map_err(|e| format!("encode args: {e}"))?;
@@ -32,19 +47,21 @@ pub fn call_host(op: &str, args: &Value) -> Result<Value, String> {
         let mut buf = vec![0u8; len];
         if len > 0 {
             let copied = unsafe { host_read_result(buf.as_mut_ptr() as i32, len as i32) };
-            if copied < 0 {
+            if copied as usize != len {
                 return Err("host_read_result failed".into());
             }
-            buf.truncate(copied as usize);
         }
         if status != HOST_STATUS_OK {
             let msg = String::from_utf8_lossy(&buf).into_owned();
             return Err(msg);
         }
         if buf.is_empty() {
-            return Ok(Value::Null);
+            return Ok("null".into());
         }
-        serde_json::from_slice(&buf).map_err(|e| format!("decode host response: {e}"))
+        // SAFETY: `buf` is the whole answer, and the ABI promises that it is UTF-8
+        // (docs/WASM-PLUGINS.md): the host writes it with `serde_json::to_vec`. It is not checked:
+        // that takes a long answer's texts letter by letter, also those the reader skips.
+        Ok(unsafe { String::from_utf8_unchecked(buf) })
     }
     #[cfg(not(target_arch = "wasm32"))]
     {

@@ -29,6 +29,12 @@ use crate::types::{CommandResult, EXIT_CONFLICT, EXIT_INTERNAL, EXIT_NOT_FOUND, 
 
 const HABITS_ID: &str = "nawyki";
 
+/// The instructions `habit list` may take: it reads every check there is, about 40 000
+/// instructions each. Ten daily habits checked for ten years take a seventh of this. Only for this
+/// command of the built-in extension; everything else, a notebook's own plugins too, runs with
+/// [`WasmLimits::default`].
+const LIST_FUEL: u64 = 10_000_000_000;
+
 /// Runs command `name` of the built-in habits extension with `args` (its `ctx.args`) over a
 /// dry-run host; returns the result map and its dry writes, or `None` with `call.error`.
 fn run_habits(
@@ -47,10 +53,12 @@ fn run_habits(
             ctx.insert("args".into(), Variant::Map(args));
             let r = if let Some(wasm_plugin) = builtin_wasm_plugin(HABITS_ID) {
                 let engine = WasmEngine::new();
-                if let Err(error) = engine.start(
-                    Rc::clone(&host) as Rc<RefCell<dyn Host>>,
-                    WasmLimits::default(),
-                ) {
+                let mut limits = WasmLimits::default();
+                if name == "list" {
+                    limits.fuel = LIST_FUEL;
+                }
+                if let Err(error) = engine.start(Rc::clone(&host) as Rc<RefCell<dyn Host>>, limits)
+                {
                     return Err((
                         "engine_unavailable",
                         tr!("brulion::cli", "The WASM engine did not start: %1", error),

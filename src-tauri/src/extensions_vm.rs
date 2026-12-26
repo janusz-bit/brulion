@@ -5530,8 +5530,9 @@ impl VmSession {
             ctx.insert("path".into(), vtext(p));
             ctx.insert("page".into(), vtext(brulion_util::paths::page_title(p)));
         }
+        // Luau's budget is in milliseconds, a plugin's in instructions: `None` is that of a macro.
         let result = if is_wasm {
-            self.wasm_engine.run_macro(ext_id, name, &ctx, Some(2_000))
+            self.wasm_engine.run_macro(ext_id, name, &ctx, None)
         } else {
             self.engine.run_macro(ext_id, name, &ctx, 2_000)
         };
@@ -7820,6 +7821,34 @@ pub(crate) mod tests {
             None,
         );
         assert!(act.ok, "{:?}", act.error);
+    }
+
+    /// `{{ext:nawyki/seria …}}` in a note: the habits are a WebAssembly plugin, whose budget is
+    /// counted in instructions, not in milliseconds.
+    #[test]
+    fn a_macro_of_a_builtin_plugin_shows_its_text() {
+        let dir = tempdir().expect("temp vault");
+        fs::write(
+            dir.path().join("Nawyki.md"),
+            "- Czytanie książek\n  habit:: codziennie\n",
+        )
+        .expect("write habits");
+        fs::create_dir_all(dir.path().join("journals")).expect("create journals dir");
+        // The day not done yet breaks no streak: three days also when midnight passes meanwhile.
+        let today = jiff::tz::TimeZone::system()
+            .to_datetime(jiff::Timestamp::now())
+            .date();
+        for day in today.series(-jiff::Span::new().days(1)).take(3) {
+            let check = "- [x] Czytanie książek #nawyk\n";
+            fs::write(dir.path().join(format!("journals/{day}.md")), check).expect("write journal");
+        }
+
+        let mut session =
+            VmSession::open(&dir.path().to_string_lossy(), "pl").expect("open VM session");
+        assert!(session.wasm_engine.is_loaded("nawyki"));
+        let shown = session.eval_macro("nawyki", "seria", "Czytanie książek", Some("Dom.md"));
+        assert!(shown.ok, "{:?}", shown.error);
+        assert!(shown.text.starts_with("Seria: 3 dni"), "{}", shown.text);
     }
 
     const PAGE: &str = "Licznik słów.md";

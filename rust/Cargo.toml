@@ -204,3 +204,6 @@ pbkdf2 = { opt-level = 3 }
 # brulion-io's and brulion-backup's ZIP tests pack and unpack tens of megabytes.
 miniz_oxide = { opt-level = 3 }
 crc32fast = { opt-level = 3 }
+# The WebAssembly interpreter: a test of the built-in habits runs thousands of millions of its
+# instructions.
+wasmi = { opt-level = 3 }
