@@ -1,0 +1,89 @@
+# Pure-Blood backend, host layer (Phase N1), UI orchestration (Phase N2),
+# C11 ABI (`libbrulion_blood.{so,a}`), and 4-platform native shell bridge checks.
+name: Blood
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - blood/**
+      - tests/scripts/tst_blood_host_parity.py
+      - .github/workflows/blood.yml
+  pull_request:
+    paths:
+      - blood/**
+      - tests/scripts/tst_blood_host_parity.py
+      - .github/workflows/blood.yml
+  workflow_dispatch:
+
+concurrency:
+  group: blood-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  blood:
+    name: Blood check, lint, test, C11 ABI & 4 native shell bridges
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      BLOOD_VERSION: v0.0.24
+      BLOOD_ASSET: blood-0.0.24-linux-x86_64.tar.gz
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install native bridge toolchains (clang, gcc, Java 21)
+        run: |
+          sudo find /etc/apt/sources.list.d -maxdepth 1 -type f -exec grep -q 'packages\.microsoft\.com' {} \; -delete
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang gcc openjdk-21-jdk-headless
+
+      - name: Setup .NET 10 SDK for WinUI 3 P/Invoke bridge tests
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Install Blood v0.0.24 (SHA-256 verified)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          gh release download "$BLOOD_VERSION" --repo anomalyco/blood \
+            -p "$BLOOD_ASSET" -p SHA256SUMS.txt -D "$tmp"
+          (cd "$tmp" && sha256sum -c --ignore-missing SHA256SUMS.txt)
+          mkdir -p "$HOME/.local/blood"
+          tar -xzf "$tmp/$BLOOD_ASSET" -C "$HOME/.local/blood"
+          echo "$HOME/.local/blood" >> "$GITHUB_PATH"
+          "$HOME/.local/blood/blood" --version
+
+      - name: Fetch Blood packages, typecheck, lint & run workspace tests
+        run: |
+          set -euo pipefail
+          cd blood
+          blood pkg fetch
+          blood --all-errors check
+          blood lint
+          blood test
+
+      - name: Verify zero std.crypto imports in blood/packages/
+        run: |
+          set -euo pipefail
+          if grep -rnE 'std\.crypto' blood/packages/ | grep -vE ':[0-9]+:[[:space:]]*//'; then
+            echo "::error::Unaudited std.crypto reference detected in blood/packages/"
+            exit 1
+          fi
+          if grep -rniE '\b(crypto|tls)\b' blood/packages/*/package.blood; then
+            echo "::error::Unaudited crypto/tls dependency detected in package.blood"
+            exit 1
+          fi
+          echo "PASS: zero std.crypto code references or crypto/tls deps in blood/packages/"
+
+      - name: Test C11 ABI (cdylib + staticlib + contracts/brulion_ffi.h compat)
+        run: ./blood/scripts/test-cabi.sh
+
+      - name: Test all 4 native shell FFI bridges (GTK4, Swift header, Android JNI, WinUI 3 .NET)
+        run: ./blood/scripts/test-native-shells.sh

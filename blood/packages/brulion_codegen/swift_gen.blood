@@ -369,6 +369,10 @@ pub fn generate_swift() -> CodegenBundle {
                 content: gen_swift_rpc_methods(methods.view_of())
             }
             GeneratedFile {
+                path: "BrulionHostCommands.swift"
+                content: gen_swift_host_commands()
+            }
+            GeneratedFile {
                 path: "BrulionDesignTokens.swift"
                 content: gen_swift_design_tokens()
             }

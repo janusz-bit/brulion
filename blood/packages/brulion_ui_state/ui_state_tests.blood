@@ -1202,3 +1202,347 @@ test "PROVED Theorem 24D: 6 fail-first mutation gates catch all planted Race, Qu
 
     let _ = dbg("PROOF[Theorem 24D - Mutation Gates]: 6/6 fail-first mutation gates caught (stale_epoch_overwrites_state, quit_drops_dirty_draft, relock_leaks_unlocked_note_or_clipboard, wcag_asymmetric_or_out_of_range, polish_plural_treats_12_as_few, template_reinterpolates_substituted_value)")
 }
+
+// =============================================================================
+// 8. Phase N2 Orchestration Unit Tests & Formal Theorem 39
+//    (WindowQuitCoordinator, AgentStreamController, ReminderReconciler)
+// =============================================================================
+
+test "orchestration: multi-window quit isolation, agent FIFO queue, locked reminder redaction & JSON actions" {
+    let st = UiStoreState.new("/vault-n2")
+
+    // 1. Multi-window hold isolation
+    let r1 = dispatch_ui_action_json(mut st, "{\"action\":\"window_hold\",\"window_id\":\"main\",\"reason\":\"source\",\"dirty_path\":\"A.md\"}")
+    assert r1.contains("\"ok\":true")
+    let r2 = dispatch_ui_action_json(mut st, "{\"action\":\"window_hold\",\"window_id\":\"note-2\",\"reason\":\"source\",\"dirty_path\":\"B.md\"}")
+    assert r2.contains("\"ok\":true")
+
+    // Force-closing main must NOT release note-2
+    let c_main = dispatch_ui_action_json(mut st, "{\"action\":\"window_request_close\",\"window_id\":\"main\",\"force_discard\":true}")
+    assert c_main.contains("Allowed")
+    assert st.window_quit.has_holds()
+    let c_note2 = dispatch_ui_action_json(mut st, "{\"action\":\"window_request_close\",\"window_id\":\"note-2\",\"force_discard\":false}")
+    assert c_note2.contains("NeedsConfirmation") && c_note2.contains("B.md")
+    let q_app = st.request_quit(false)
+    assert q_app is .NeedsConfirmation { .. }
+    assert st.window_quit.release("note-2")
+    assert !st.window_quit.has_holds()
+
+    // 2. Agent stream lifecycle & lossless FIFO prompt queue
+    let a1 = dispatch_ui_action_json(mut st, "{\"action\":\"agent_stream_start\",\"thread_id\":\"t1\",\"prompt\":\"first\"}")
+    assert a1.contains("Starting")
+    let a2 = dispatch_ui_action_json(mut st, "{\"action\":\"agent_stream_delta\",\"thread_id\":\"t1\",\"delta\":\"cześć \"}")
+    assert a2.contains("Streaming") && a2.contains("cześć ")
+    // Sending while streaming MUST queue FIFO instead of dropping
+    let a3 = dispatch_ui_action_json(mut st, "{\"action\":\"agent_stream_start\",\"thread_id\":\"t1\",\"prompt\":\"second\"}")
+    assert a3.contains("second") && a3.contains("Streaming")
+    let a4 = dispatch_ui_action_json(mut st, "{\"action\":\"agent_stream_permission\",\"thread_id\":\"t1\",\"permission_id\":\"p1\",\"summary\":\"run test\",\"resolved\":false}")
+    assert a4.contains("AwaitingPermission")
+    let a5 = dispatch_ui_action_json(mut st, "{\"action\":\"agent_stream_permission\",\"thread_id\":\"t1\",\"permission_id\":\"p1\",\"summary\":\"\",\"resolved\":true}")
+    assert a5.contains("Streaming")
+    // Finishing promotes queued "second" to Starting
+    let a6 = dispatch_ui_action_json(mut st, "{\"action\":\"agent_stream_finish\",\"thread_id\":\"t1\",\"error\":\"\"}")
+    assert a6.contains("Starting") && a6.contains("second")
+    let a7 = dispatch_ui_action_json(mut st, "{\"action\":\"agent_stream_finish\",\"thread_id\":\"t1\",\"error\":\"\"}")
+    assert a7.contains("Idle")
+
+    // 3. Reminder reconciliation + locked-app redaction
+    let rem_items = "[{\"id\":\"r1\",\"source\":\"vault\",\"title\":\"Tajne spotkanie Łódź\",\"body\":\"PIN 1234\",\"due_epoch_sec\":100,\"snoozed_until_sec\":0,\"dismissed\":false,\"redacted\":false},{\"id\":\"r1\",\"source\":\"caldav\",\"title\":\"dup\",\"body\":\"dup\",\"due_epoch_sec\":100,\"snoozed_until_sec\":0,\"dismissed\":false,\"redacted\":false},{\"id\":\"r2\",\"source\":\"caldav\",\"title\":\"Zakupy\",\"body\":\"Mleko\",\"due_epoch_sec\":200,\"snoozed_until_sec\":0,\"dismissed\":false,\"redacted\":false}]"
+    let rec_res = dispatch_ui_action_json(mut st, "{\"action\":\"reminders_reconcile\",\"items_json\":${std.json.encode(rem_items)}}")
+    assert rec_res.contains("\\\"count\\\":2")
+
+    // Unlocked shows real title/body
+    let due_open = dispatch_ui_action_json(mut st, "{\"action\":\"reminders_next_due\",\"now_epoch_sec\":150}")
+    assert due_open.contains("Tajne spotkanie Łódź") && due_open.contains("\\\"redacted\\\":false")
+
+    // Locked MUST redact title & body
+    st.lock_app()
+    let due_locked = dispatch_ui_action_json(mut st, "{\"action\":\"reminders_next_due\",\"now_epoch_sec\":150}")
+    assert due_locked.contains("Locked") && due_locked.contains("\\\"redacted\\\":true")
+    assert !due_locked.contains("Tajne spotkanie") && !due_locked.contains("PIN 1234")
+    st.unlock_app()
+
+    // Snooze pushes r1 past r2
+    assert dispatch_ui_action_json(mut st, "{\"action\":\"reminders_snooze\",\"id\":\"r1\",\"until_epoch_sec\":500}").contains("true")
+    let due_after_snooze = dispatch_ui_action_json(mut st, "{\"action\":\"reminders_next_due\",\"now_epoch_sec\":250}")
+    assert due_after_snooze.contains("Zakupy")
+
+    // 4. i18n_format exposes Polish CLDR pluralization
+    let i18n_res = dispatch_ui_action_json(mut st, "{\"action\":\"i18n_format\",\"locale\":\"pl\",\"key\":\"count.tasks\",\"count\":23}")
+    assert i18n_res.contains("\"ok\":true") && !i18n_res.contains("unknown_action")
+}
+
+@derive(Copy, Eq, Hash, Show)
+priv enum OrchAct {
+    HoldW1
+    HoldW2
+    DiscardW1
+    StartTurn
+    QueueTurn
+    FinishTurn
+    LockApp
+    CheckLockedReminder
+}
+
+@derive(Copy, Eq, Hash, Show)
+priv struct OrchState {
+    pub w1_held: bool
+    pub w2_held: bool
+    pub turn_active: bool
+    pub queued: u8
+    pub app_locked: bool
+    pub isolation_ok: bool
+    pub queue_nonloss_ok: bool
+    pub redaction_ok: bool
+    pub steps: u8
+}
+
+priv struct OrchModel {
+    pub bug_drop_w2_on_w1_discard: bool = false
+    pub bug_leak_locked_reminder: bool = false
+}
+
+priv fn init_orch_state() -> OrchState {
+    OrchState {
+        w1_held: false
+        w2_held: false
+        turn_active: false
+        queued: 0u8
+        app_locked: false
+        isolation_ok: true
+        queue_nonloss_ok: true
+        redaction_ok: true
+        steps: 0u8
+    }
+}
+
+impl verify.Named<OrchAct> for OrchModel {
+    fn action_name(_m: OrchModel, a: OrchAct) -> str {
+        match a {
+            .HoldW1 => "hold_w1"
+            .HoldW2 => "hold_w2"
+            .DiscardW1 => "discard_w1"
+            .StartTurn => "start_turn"
+            .QueueTurn => "queue_turn"
+            .FinishTurn => "finish_turn"
+            .LockApp => "lock_app"
+            .CheckLockedReminder => "check_locked_reminder"
+        }
+    }
+}
+
+impl verify.Model<OrchState, OrchAct> for OrchModel {
+    fn init(_m: OrchModel, mut out: Vec<OrchState>) {
+        out.push(init_orch_state())
+    }
+
+    fn actions(_m: OrchModel, s: OrchState, mut out: Vec<OrchAct>) {
+        if s.steps >= 3u8 {
+            return
+        }
+        out.push(.HoldW1)
+        out.push(.HoldW2)
+        out.push(.DiscardW1)
+        out.push(.StartTurn)
+        out.push(.QueueTurn)
+        out.push(.FinishTurn)
+        out.push(.LockApp)
+        out.push(.CheckLockedReminder)
+    }
+
+    fn step(m: OrchModel, s: OrchState, a: OrchAct) -> Option<OrchState> {
+        if s.steps >= 3u8 {
+            return .None
+        }
+        let ns = s
+        ns.steps = s.steps + 1u8
+        match a {
+            .HoldW1 => { ns.w1_held = true }
+            .HoldW2 => { ns.w2_held = true }
+            .DiscardW1 => {
+                ns.w1_held = false
+                if m.bug_drop_w2_on_w1_discard && s.w2_held {
+                    ns.w2_held = false
+                    ns.isolation_ok = false
+                }
+            }
+            .StartTurn => {
+                if s.turn_active {
+                    if s.queued < 3u8 { ns.queued = s.queued + 1u8 }
+                } else {
+                    ns.turn_active = true
+                }
+            }
+            .QueueTurn => {
+                if s.queued < 3u8 { ns.queued = s.queued + 1u8 }
+            }
+            .FinishTurn => {
+                if s.queued > 0u8 {
+                    ns.queued = s.queued - 1u8
+                    ns.turn_active = true
+                } else {
+                    ns.turn_active = false
+                }
+            }
+            .LockApp => { ns.app_locked = true }
+            .CheckLockedReminder => {
+                if m.bug_leak_locked_reminder && s.app_locked {
+                    ns.redaction_ok = false
+                }
+            }
+        }
+        .Some(ns)
+    }
+
+    fn check(_m: OrchModel, s: OrchState, mut broken: Vec<verify.FailureId>) {
+        if !s.isolation_ok {
+            broken.push(verify.FailureId.invariant("state", .Custom("window_hold_dropped")))
+        }
+        if !s.queue_nonloss_ok {
+            broken.push(verify.FailureId.invariant("state", .Custom("agent_queue_dropped")))
+        }
+        if !s.redaction_ok {
+            broken.push(verify.FailureId.invariant("state", .Custom("locked_reminder_leaked")))
+        }
+    }
+}
+
+priv struct RealOrchSut {
+    pub history: Vec<OrchAct>
+    pub observed: OrchState
+    pub bug_drop_w2_on_w1_discard: bool = false
+    pub bug_leak_locked_reminder: bool = false
+}
+
+priv fn replay_real_orch(history: [OrchAct], bug_drop_w2: bool, bug_leak_rem: bool) -> OrchState {
+    let st = UiStoreState.new("/t39")
+    let _ = st.reminders.reconcile([ReconciledReminder {
+        id: "sec-1"
+        source: "vault"
+        title: "Sekret"
+        body: "Tajna treść"
+        due_epoch_sec: 10u64
+        snoozed_until_sec: 0u64
+        dismissed: false
+        redacted: false
+    }])
+    let out = init_orch_state()
+    for act in history {
+        out.steps = out.steps + 1u8
+        match act {
+            .HoldW1 => {
+                st.window_quit.hold("w1", "unsaved", "A.md")
+                out.w1_held = true
+            }
+            .HoldW2 => {
+                st.window_quit.hold("w2", "unsaved", "B.md")
+                out.w2_held = true
+            }
+            .DiscardW1 => {
+                let had_w2 = out.w2_held
+                let _ = st.window_quit.request_window_close("w1", true)
+                if bug_drop_w2 {
+                    let _ = st.window_quit.release("w2")
+                }
+                out.w1_held = false
+                let has_w2 = !(st.window_quit.request_window_close("w2", false) is .Allowed)
+                if had_w2 && !has_w2 {
+                    out.isolation_ok = false
+                }
+                out.w2_held = has_w2
+            }
+            .StartTurn => {
+                let snap = st.agent_streams.start_or_queue("thr", "msg")
+                if snap.phase is .Idle {
+                    out.queue_nonloss_ok = false
+                }
+                out.turn_active = true
+                out.queued = snap.queue.len().to_u8()
+            }
+            .QueueTurn => {
+                let before = st.agent_streams.get_thread("thr").queue.len()
+                let snap = st.agent_streams.enqueue("thr", "queued")
+                if snap.queue.len() != before + 1u64 {
+                    out.queue_nonloss_ok = false
+                }
+                out.queued = snap.queue.len().to_u8()
+            }
+            .FinishTurn => {
+                let before_q = st.agent_streams.get_thread("thr").queue.len()
+                let snap = st.agent_streams.finish_turn("thr", "")
+                if before_q > 0u64 && !(snap.phase is .Starting) {
+                    out.queue_nonloss_ok = false
+                }
+                out.turn_active = !(snap.phase is .Idle)
+                out.queued = snap.queue.len().to_u8()
+            }
+            .LockApp => {
+                st.lock_app()
+                out.app_locked = true
+            }
+            .CheckLockedReminder => {
+                if st.lock_state.app_locked {
+                    match st.reminders.next_due(50u64, !bug_leak_rem) {
+                        .Some(r) => {
+                            if !r.redacted || r.title != "Locked" || !r.body.is_empty() {
+                                out.redaction_ok = false
+                            }
+                        }
+                        .None => { out.redaction_ok = false }
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+impl verify.Sut<OrchState, OrchAct> for RealOrchSut {
+    fn reset(mut sut: RealOrchSut) {
+        sut.history.clear()
+        sut.observed = replay_real_orch(sut.history.view_of(), sut.bug_drop_w2_on_w1_discard, sut.bug_leak_locked_reminder)
+    }
+
+    fn observe(sut: RealOrchSut) -> OrchState {
+        sut.observed
+    }
+
+    fn apply(mut sut: RealOrchSut, a: OrchAct) fails { verify.Refused } {
+        if sut.observed.steps >= 3u8 {
+            fail verify.Refused {}
+        }
+        sut.history.push(a)
+        sut.observed = replay_real_orch(sut.history.view_of(), sut.bug_drop_w2_on_w1_discard, sut.bug_leak_locked_reminder)
+    }
+}
+
+test "PROVED Theorem 39: Phase N2 window hold isolation, agent queue non-loss, locked reminder redaction & 4 mutation gates" {
+    let sp = verify.spec<OrchModel, OrchState, OrchAct>(OrchModel {})
+    let explored = sp.try_explore(.{ name: "theorem39_orch_explore", deadlock: false })
+    explored.verdict.assert_proved()
+    if explored.verdict is .Proved { stats: .Graph { states, edges, depth, .. } } {
+        assert states > 0u64 && edges > 0u64
+        let _ = dbg("PROOF[Theorem 39 - Orchestration explore]: states=$states edges=$edges depth=$depth")
+    }
+
+    let sut = RealOrchSut { history: [], observed: init_orch_state() }
+    let conf = sp.try_conform(explored.space, mut sut, .{ name: "theorem39_orch_conform" })
+    conf.assert_proved()
+
+    let g1 = verify.spec<OrchModel, OrchState, OrchAct>(OrchModel { bug_drop_w2_on_w1_discard: true })
+        .try_explore(.{ name: "t39_mut_drop_w2_model", deadlock: false })
+        .verdict
+    let g2 = verify.spec<OrchModel, OrchState, OrchAct>(OrchModel { bug_leak_locked_reminder: true })
+        .try_explore(.{ name: "t39_mut_leak_rem_model", deadlock: false })
+        .verdict
+    let b1 = RealOrchSut { history: [], observed: init_orch_state(), bug_drop_w2_on_w1_discard: true }
+    let g3 = sp.try_conform(explored.space, mut b1, .{ name: "t39_mut_drop_w2_sut" })
+    let b2 = RealOrchSut { history: [], observed: init_orch_state(), bug_leak_locked_reminder: true }
+    let g4 = sp.try_conform(explored.space, mut b2, .{ name: "t39_mut_leak_rem_sut" })
+
+    assert g1 is .Violated { .. }
+    assert g2 is .Violated { .. }
+    assert g3 is .Violated { .. }
+    assert g4 is .Violated { .. }
+}
+

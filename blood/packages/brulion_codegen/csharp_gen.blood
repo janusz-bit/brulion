@@ -341,6 +341,10 @@ pub fn generate_csharp() -> CodegenBundle {
                 content: gen_csharp_rpc_methods(methods.view_of())
             }
             GeneratedFile {
+                path: "BrulionHostCommands.cs"
+                content: gen_csharp_host_commands()
+            }
+            GeneratedFile {
                 path: "BrulionDesignTokens.cs"
                 content: gen_csharp_design_tokens()
             }

@@ -14,12 +14,18 @@ Package {
             "brulion_blood_session_rpc_call"
             "brulion_blood_session_poll_events"
             "brulion_blood_session_persistence_rev"
+            "brulion_blood_session_host_call"
+            "brulion_blood_session_ui_action"
+            "brulion_blood_session_ui_state"
+            "brulion_blood_i18n_translate"
         ]
     }
     deps: [
         Dep { name: "brulion_vault", source: .Path { path: "../brulion_vault" } }
         Dep { name: "brulion_dates", source: .Path { path: "../brulion_dates" } }
         Dep { name: "brulion_shell", source: .Path { path: "../brulion_shell" } }
+        Dep { name: "brulion_host", source: .Path { path: "../brulion_host" } }
+        Dep { name: "brulion_ui_state", source: .Path { path: "../brulion_ui_state" } }
     ]
     test_deps: [
         Dep { name: "verify", source: .Blood }

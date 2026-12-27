@@ -42,6 +42,41 @@ uint32_t brulion_blood_session_poll_events(
     uint64_t *needed
 );
 uint32_t brulion_blood_session_persistence_rev(uint64_t handle, uint64_t *out_rev);
+uint32_t brulion_blood_session_host_call(
+    uint64_t handle,
+    const uint8_t *command_ptr,
+    size_t command_len,
+    const uint8_t *params_json_ptr,
+    size_t params_json_len,
+    uint8_t *out_ptr,
+    size_t out_len,
+    uint64_t *needed
+);
+uint32_t brulion_blood_session_ui_action(
+    uint64_t handle,
+    const uint8_t *action_json_ptr,
+    size_t action_json_len,
+    uint8_t *out_ptr,
+    size_t out_len,
+    uint64_t *needed
+);
+uint32_t brulion_blood_session_ui_state(
+    uint64_t handle,
+    uint8_t *out_ptr,
+    size_t out_len,
+    uint64_t *needed
+);
+uint32_t brulion_blood_i18n_translate(
+    const uint8_t *locale_ptr,
+    size_t locale_len,
+    const uint8_t *key_ptr,
+    size_t key_len,
+    uint64_t count,
+    uint32_t has_count,
+    uint8_t *out_ptr,
+    size_t out_len,
+    uint64_t *needed
+);
 
 #ifdef __cplusplus
 }

@@ -6,6 +6,7 @@ Package {
     deps: [
         Dep { name: "brulion_vault", source: .Path { path: "../brulion_vault" } }
         Dep { name: "brulion_shell", source: .Path { path: "../brulion_shell" } }
+        Dep { name: "brulion_host", source: .Path { path: "../brulion_host" } }
     ]
     test_deps: [
         Dep { name: "verify", source: .Blood }

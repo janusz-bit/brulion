@@ -1,0 +1,533 @@
+namespace brulion_ui_state
+
+// =============================================================================
+// Phase N2 Extracted Non-UI Orchestration Controllers (`caps: []`, zero `std.crypto`)
+//
+// Moves multi-window quit coordination, agent streaming/queue state machine, and
+// vault+CalDAV reminder reconciliation (with locked-app redaction) out of React/TS
+// (`web/src/store/appStore.ts`) into pure Blood so GTK4, SwiftUI, WinUI 3, and
+// Jetpack Compose all share one verified implementation.
+// =============================================================================
+
+// -----------------------------------------------------------------------------
+// 1. Multi-Window Quit & Hold Coordinator (`WindowQuitCoordinator`)
+// -----------------------------------------------------------------------------
+
+/// Per-window hold & unsaved draft tracking record.
+@derive(Eq, Show, std.Json)
+pub struct WindowHoldEntry {
+    pub window_id: str
+    pub reason: str
+    pub dirty_paths: Vec<str>
+}
+
+/// Coordinates per-window close guards and application-wide quit negotiation so
+/// force-discarding one window NEVER drops another window's hold or dirty drafts.
+@derive(Eq, Show, std.Json)
+pub struct WindowQuitCoordinator {
+    pub windows: Vec<WindowHoldEntry>
+}
+
+pub fn WindowQuitCoordinator.new() -> WindowQuitCoordinator {
+    WindowQuitCoordinator { windows: [] }
+}
+
+priv fn find_window_idx(windows: [WindowHoldEntry], window_id: str) -> Option<u64> {
+    for i in 0..windows.len() {
+        if windows[i].window_id == window_id {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+/// Registers or updates a hold (and optional dirty path) for `window_id`.
+pub fn WindowQuitCoordinator.hold(
+    mut coord: WindowQuitCoordinator,
+    window_id: str,
+    reason: str,
+    dirty_path: str
+) {
+    match find_window_idx(coord.windows.view_of(), window_id) {
+        .Some(idx) => {
+            if !reason.is_empty() {
+                coord.windows[idx].reason = reason.clone()
+            }
+            if !dirty_path.is_empty() {
+                let exists = false
+                for j in 0..coord.windows[idx].dirty_paths.len() {
+                    if coord.windows[idx].dirty_paths[j] == dirty_path {
+                        exists = true
+                    }
+                }
+                if !exists {
+                    coord.windows[idx].dirty_paths.push(dirty_path.clone())
+                }
+            }
+        }
+        .None => {
+            let paths: Vec<str> = if dirty_path.is_empty() { [] } else { [dirty_path.clone()] }
+            coord.windows.push(WindowHoldEntry {
+                window_id: window_id.clone()
+                reason: reason.clone()
+                dirty_paths: move paths
+            })
+        }
+    }
+}
+
+/// Releases a window hold and clears only `window_id`'s tracked dirty paths.
+pub fn WindowQuitCoordinator.release(mut coord: WindowQuitCoordinator, window_id: str) -> bool {
+    let kept: Vec<WindowHoldEntry> = []
+    let removed = false
+    for i in 0..coord.windows.len() {
+        if coord.windows[i].window_id == window_id {
+            removed = true
+        } else {
+            kept.push(coord.windows[i].clone())
+        }
+    }
+    coord.windows = move kept
+    removed
+}
+
+/// Checks whether closing `window_id` is safe.
+/// When `force_discard == true`, ONLY `window_id` is released; every other window's
+/// hold and dirty paths remain completely untouched.
+pub fn WindowQuitCoordinator.request_window_close(
+    mut coord: WindowQuitCoordinator,
+    window_id: str,
+    force_discard: bool
+) -> GuardOutcome {
+    match find_window_idx(coord.windows.view_of(), window_id) {
+        .None => .Allowed
+        .Some(idx) => {
+            if force_discard {
+                let _ = coord.release(window_id)
+                .Allowed
+            } else {
+                let w = coord.windows[idx]
+                let blocking: Vec<str> = if w.dirty_paths.is_empty() {
+                    ["hold:${w.window_id}:${w.reason}"]
+                } else {
+                    w.dirty_paths.clone()
+                }
+                .NeedsConfirmation { dirty_paths: move blocking }
+            }
+        }
+    }
+}
+
+/// Checks all active window holds before allowing an app-wide quit.
+pub fn WindowQuitCoordinator.blocking_entries(coord: WindowQuitCoordinator) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..coord.windows.len() {
+        let w = coord.windows[i]
+        if w.dirty_paths.is_empty() {
+            out.push("hold:${w.window_id}:${w.reason}")
+        } else {
+            for j in 0..w.dirty_paths.len() {
+                out.push(w.dirty_paths[j].clone())
+            }
+        }
+    }
+    out
+}
+
+/// Returns `true` if any window still holds an unsaved-work or quit hold.
+pub fn WindowQuitCoordinator.has_holds(coord: WindowQuitCoordinator) -> bool {
+    !coord.windows.is_empty()
+}
+
+// -----------------------------------------------------------------------------
+// 2. Agent Stream & FIFO Prompt Queue Controller (`AgentStreamController`)
+// -----------------------------------------------------------------------------
+
+/// Turn lifecycle phase for a single AI/ACP thread.
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum AgentTurnPhase {
+    Idle
+    Starting
+    Streaming
+    AwaitingPermission
+    Canceling
+    Errored
+}
+
+/// One queued user prompt waiting strictly FIFO for the active turn to finish.
+@derive(Eq, Show, std.Json)
+pub struct QueuedPrompt {
+    pub id: u64
+    pub text: str
+}
+
+/// Per-thread streaming turn state, permission prompt, and FIFO queue.
+@derive(Eq, Show, std.Json)
+pub struct AgentThreadStream {
+    pub thread_id: str
+    pub phase: AgentTurnPhase
+    pub active_prompt: str
+    pub streamed_text: str
+    pub pending_permission_id: str
+    pub pending_permission_summary: str
+    pub last_error: str
+    pub queue: Vec<QueuedPrompt>
+}
+
+/// Manages streaming turns, permission prompts, and lossless FIFO prompt queues
+/// across multiple AI/ACP threads (plus offline remote-thread metadata).
+@derive(Eq, Show, std.Json)
+pub struct AgentStreamController {
+    pub threads: Vec<AgentThreadStream>
+    pub next_prompt_id: u64
+}
+
+pub fn AgentStreamController.new() -> AgentStreamController {
+    AgentStreamController {
+        threads: []
+        next_prompt_id: 1u64
+    }
+}
+
+priv fn find_or_create_thread(mut ctrl: AgentStreamController, thread_id: str) -> u64 {
+    for i in 0..ctrl.threads.len() {
+        if ctrl.threads[i].thread_id == thread_id {
+            return i
+        }
+    }
+    let idx = ctrl.threads.len()
+    ctrl.threads.push(AgentThreadStream {
+        thread_id: thread_id.clone()
+        phase: .Idle
+        active_prompt: ""
+        streamed_text: ""
+        pending_permission_id: ""
+        pending_permission_summary: ""
+        last_error: ""
+        queue: []
+    })
+    idx
+}
+
+/// Starts a turn for `thread_id`. If a turn is already active (Starting / Streaming /
+/// AwaitingPermission / Canceling), NEVER drops the prompt — appends it FIFO to the queue!
+pub fn AgentStreamController.start_or_queue(
+    mut ctrl: AgentStreamController,
+    thread_id: str,
+    prompt: str
+) -> AgentThreadStream {
+    let idx = find_or_create_thread(mut ctrl, thread_id)
+    if ctrl.threads[idx].phase is .Idle || ctrl.threads[idx].phase is .Errored {
+        ctrl.threads[idx].phase = .Starting
+        ctrl.threads[idx].active_prompt = prompt.clone()
+        ctrl.threads[idx].streamed_text = ""
+        ctrl.threads[idx].pending_permission_id = ""
+        ctrl.threads[idx].pending_permission_summary = ""
+        ctrl.threads[idx].last_error = ""
+    } else {
+        let pid = ctrl.next_prompt_id
+        ctrl.next_prompt_id = ctrl.next_prompt_id + 1u64
+        ctrl.threads[idx].queue.push(QueuedPrompt { id: pid, text: prompt.clone() })
+    }
+    ctrl.threads[idx].clone()
+}
+
+/// Explicitly enqueues a prompt FIFO without dropping any existing turn or queued message.
+pub fn AgentStreamController.enqueue(
+    mut ctrl: AgentStreamController,
+    thread_id: str,
+    prompt: str
+) -> AgentThreadStream {
+    let idx = find_or_create_thread(mut ctrl, thread_id)
+    let pid = ctrl.next_prompt_id
+    ctrl.next_prompt_id = ctrl.next_prompt_id + 1u64
+    ctrl.threads[idx].queue.push(QueuedPrompt { id: pid, text: prompt.clone() })
+    ctrl.threads[idx].clone()
+}
+
+/// Appends a streaming text delta to the active turn and transitions `Starting -> Streaming`.
+pub fn AgentStreamController.append_delta(
+    mut ctrl: AgentStreamController,
+    thread_id: str,
+    delta: str
+) -> AgentThreadStream {
+    let idx = find_or_create_thread(mut ctrl, thread_id)
+    if ctrl.threads[idx].phase is .Starting || ctrl.threads[idx].phase is .Streaming {
+        ctrl.threads[idx].phase = .Streaming
+        ctrl.threads[idx].streamed_text = "${ctrl.threads[idx].streamed_text}${delta}"
+    }
+    ctrl.threads[idx].clone()
+}
+
+/// Records a pending permission request (`AwaitingPermission`) or resolves it back to `Streaming`.
+pub fn AgentStreamController.set_permission(
+    mut ctrl: AgentStreamController,
+    thread_id: str,
+    perm_id: str,
+    summary: str,
+    resolved: bool
+) -> AgentThreadStream {
+    let idx = find_or_create_thread(mut ctrl, thread_id)
+    if resolved {
+        ctrl.threads[idx].pending_permission_id = ""
+        ctrl.threads[idx].pending_permission_summary = ""
+        if ctrl.threads[idx].phase is .AwaitingPermission {
+            ctrl.threads[idx].phase = .Streaming
+        }
+    } else {
+        ctrl.threads[idx].phase = .AwaitingPermission
+        ctrl.threads[idx].pending_permission_id = perm_id.clone()
+        ctrl.threads[idx].pending_permission_summary = summary.clone()
+    }
+    ctrl.threads[idx].clone()
+}
+
+/// Requests cancellation of the active turn (preserving queued prompts).
+pub fn AgentStreamController.cancel_turn(
+    mut ctrl: AgentStreamController,
+    thread_id: str
+) -> AgentThreadStream {
+    let idx = find_or_create_thread(mut ctrl, thread_id)
+    if !(ctrl.threads[idx].phase is .Idle || ctrl.threads[idx].phase is .Errored) {
+        ctrl.threads[idx].phase = .Canceling
+        ctrl.threads[idx].pending_permission_id = ""
+        ctrl.threads[idx].pending_permission_summary = ""
+    }
+    ctrl.threads[idx].clone()
+}
+
+/// Finishes the current turn. If `error_msg` is empty and queued prompts remain,
+/// atomically promotes the oldest queued prompt to `Starting` so zero messages are lost!
+pub fn AgentStreamController.finish_turn(
+    mut ctrl: AgentStreamController,
+    thread_id: str,
+    error_msg: str
+) -> AgentThreadStream {
+    let idx = find_or_create_thread(mut ctrl, thread_id)
+    ctrl.threads[idx].pending_permission_id = ""
+    ctrl.threads[idx].pending_permission_summary = ""
+
+    if !error_msg.is_empty() {
+        ctrl.threads[idx].phase = .Errored
+        ctrl.threads[idx].last_error = error_msg.clone()
+        return ctrl.threads[idx].clone()
+    }
+
+    if !ctrl.threads[idx].queue.is_empty() {
+        let next = ctrl.threads[idx].queue[0u64].clone()
+        let rest: Vec<QueuedPrompt> = []
+        for i in 1u64..ctrl.threads[idx].queue.len() {
+            rest.push(ctrl.threads[idx].queue[i].clone())
+        }
+        ctrl.threads[idx].queue = move rest
+        ctrl.threads[idx].phase = .Starting
+        ctrl.threads[idx].active_prompt = next.text
+        ctrl.threads[idx].streamed_text = ""
+        ctrl.threads[idx].last_error = ""
+    } else {
+        ctrl.threads[idx].phase = .Idle
+        ctrl.threads[idx].active_prompt = ""
+        ctrl.threads[idx].last_error = ""
+    }
+    ctrl.threads[idx].clone()
+}
+
+/// Reads the current snapshot for `thread_id` (creating an `Idle` entry if unknown).
+pub fn AgentStreamController.get_thread(
+    ctrl: AgentStreamController,
+    thread_id: str
+) -> AgentThreadStream {
+    for i in 0..ctrl.threads.len() {
+        if ctrl.threads[i].thread_id == thread_id {
+            return ctrl.threads[i].clone()
+        }
+    }
+    AgentThreadStream {
+        thread_id: thread_id.clone()
+        phase: .Idle
+        active_prompt: ""
+        streamed_text: ""
+        pending_permission_id: ""
+        pending_permission_summary: ""
+        last_error: ""
+        queue: []
+    }
+}
+
+// -----------------------------------------------------------------------------
+// 3. Vault + CalDAV Reminder Reconciler (`ReminderReconciler`)
+// -----------------------------------------------------------------------------
+
+/// Single merged reminder item from either a vault Markdown task or a CalDAV `VALARM`.
+@derive(Eq, Show, std.Json)
+pub struct ReconciledReminder {
+    pub id: str
+    pub source: str
+    pub title: str
+    pub body: str
+    pub due_epoch_sec: u64
+    pub snoozed_until_sec: u64
+    pub dismissed: bool
+    pub redacted: bool
+}
+
+/// Reconciles vault reminders with CalDAV `VALARM` items, deduplicates by canonical ID,
+/// tracks snooze/dismiss state, and **redacts title & body whenever `app_locked == true`**.
+@derive(Eq, Show, std.Json)
+pub struct ReminderReconciler {
+    pub items: Vec<ReconciledReminder>
+}
+
+pub fn ReminderReconciler.new() -> ReminderReconciler {
+    ReminderReconciler { items: [] }
+}
+
+priv fn effective_due(item: ReconciledReminder) -> u64 {
+    if item.snoozed_until_sec > item.due_epoch_sec {
+        item.snoozed_until_sec
+    } else {
+        item.due_epoch_sec
+    }
+}
+
+priv fn find_reminder_idx(items: [ReconciledReminder], id: str) -> Option<u64> {
+    for i in 0..items.len() {
+        if items[i].id == id {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+/// Merges vault reminders and CalDAV alarms by canonical `id`, preserving existing snooze/dismiss flags.
+pub fn ReminderReconciler.reconcile(
+    mut rec: ReminderReconciler,
+    incoming: Vec<ReconciledReminder>
+) -> u64 {
+    let next: Vec<ReconciledReminder> = []
+    for i in 0..incoming.len() {
+        let inc = incoming[i]
+        if find_reminder_idx(next.view_of(), inc.id).is_some() {
+            continue
+        }
+        match find_reminder_idx(rec.items.view_of(), inc.id) {
+            .Some(old_idx) => {
+                let old = rec.items[old_idx]
+                let snooze = if old.snoozed_until_sec > inc.snoozed_until_sec {
+                    old.snoozed_until_sec
+                } else {
+                    inc.snoozed_until_sec
+                }
+                next.push(ReconciledReminder {
+                    id: inc.id.clone()
+                    source: inc.source.clone()
+                    title: inc.title.clone()
+                    body: inc.body.clone()
+                    due_epoch_sec: inc.due_epoch_sec
+                    snoozed_until_sec: snooze
+                    dismissed: old.dismissed || inc.dismissed
+                    redacted: false
+                })
+            }
+            .None => {
+                next.push(ReconciledReminder {
+                    id: inc.id.clone()
+                    source: inc.source.clone()
+                    title: inc.title.clone()
+                    body: inc.body.clone()
+                    due_epoch_sec: inc.due_epoch_sec
+                    snoozed_until_sec: inc.snoozed_until_sec
+                    dismissed: inc.dismissed
+                    redacted: false
+                })
+            }
+        }
+    }
+    rec.items = move next
+    rec.items.len()
+}
+
+/// Snoozes reminder `id` until `until_epoch_sec`. Returns `true` if found.
+pub fn ReminderReconciler.snooze(mut rec: ReminderReconciler, id: str, until_epoch_sec: u64) -> bool {
+    match find_reminder_idx(rec.items.view_of(), id) {
+        .Some(idx) => {
+            rec.items[idx].snoozed_until_sec = until_epoch_sec
+            rec.items[idx].dismissed = false
+            true
+        }
+        .None => false
+    }
+}
+
+/// Marks reminder `id` dismissed so it no longer triggers. Returns `true` if found.
+pub fn ReminderReconciler.dismiss(mut rec: ReminderReconciler, id: str) -> bool {
+    match find_reminder_idx(rec.items.view_of(), id) {
+        .Some(idx) => {
+            rec.items[idx].dismissed = true
+            true
+        }
+        .None => false
+    }
+}
+
+/// Returns the next non-dismissed due reminder at or before `now_epoch_sec` (earliest effective due).
+/// Security invariant (`TODO.md` App Lock privacy): when `app_locked == true`, `title` is ALWAYS
+/// replaced with `"Locked"`, `body` is cleared to `""`, and `redacted` is set to `true`.
+pub fn ReminderReconciler.next_due(
+    rec: ReminderReconciler,
+    now_epoch_sec: u64,
+    app_locked: bool
+) -> Option<ReconciledReminder> {
+    let best_idx: Option<u64> = .None
+    let best_due = 0u64
+    for i in 0..rec.items.len() {
+        let item = rec.items[i]
+        if item.dismissed {
+            continue
+        }
+        let due = effective_due(item)
+        if due <= now_epoch_sec {
+            match best_idx {
+                .None => {
+                    best_idx = .Some(i)
+                    best_due = due
+                }
+                .Some(_) => {
+                    if due < best_due {
+                        best_idx = .Some(i)
+                        best_due = due
+                    }
+                }
+            }
+        }
+    }
+    match best_idx {
+        .None => .None
+        .Some(idx) => {
+            let hit = rec.items[idx]
+            if app_locked {
+                .Some(ReconciledReminder {
+                    id: hit.id.clone()
+                    source: hit.source.clone()
+                    title: "Locked"
+                    body: ""
+                    due_epoch_sec: hit.due_epoch_sec
+                    snoozed_until_sec: hit.snoozed_until_sec
+                    dismissed: hit.dismissed
+                    redacted: true
+                })
+            } else {
+                .Some(ReconciledReminder {
+                    id: hit.id.clone()
+                    source: hit.source.clone()
+                    title: hit.title.clone()
+                    body: hit.body.clone()
+                    due_epoch_sec: hit.due_epoch_sec
+                    snoozed_until_sec: hit.snoozed_until_sec
+                    dismissed: hit.dismissed
+                    redacted: false
+                })
+            }
+        }
+    }
+}

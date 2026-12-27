@@ -368,6 +368,249 @@ uint32_t brulion_gtk_controller_rpc(
     return st;
 }
 
+uint32_t brulion_gtk_controller_host_call(
+    BrulionGtkController *ctrl,
+    const char *command,
+    const char *params_json,
+    BrulionRpcResult *out
+) {
+    if (out != NULL) {
+        brulion_rpc_result_init(out);
+    }
+    if (ctrl == NULL || !ctrl->session_open || command == NULL || out == NULL) {
+        return BRULION_BLOOD_STATUS_INVALID_ARGUMENT;
+    }
+
+    const char *effective_params = params_json != NULL ? params_json : "{}";
+    size_t cmd_len = strlen(command);
+    size_t params_len = strlen(effective_params);
+
+    size_t cap = BRULION_RPC_INITIAL_CAP;
+    char *buf = (char *)malloc(cap + 1u);
+    if (buf == NULL) {
+        out->status = BRULION_BLOOD_STATUS_INTERNAL_ERROR;
+        return out->status;
+    }
+
+    uint64_t needed = 0u;
+    uint32_t st = BRULION_BLOOD_STATUS_INTERNAL_ERROR;
+    for (unsigned int attempt = 0u; attempt < BRULION_TWO_PHASE_MAX_ATTEMPTS; ++attempt) {
+        needed = 0u;
+        st = brulion_blood_session_host_call(
+            ctrl->handle,
+            (const uint8_t *)command,
+            cmd_len,
+            (const uint8_t *)effective_params,
+            params_len,
+            (uint8_t *)buf,
+            cap,
+            &needed
+        );
+        if (st != BRULION_BLOOD_STATUS_BUFFER_TOO_SMALL) {
+            break;
+        }
+        if (needed == 0u || needed > (uint64_t)BRULION_RPC_MAX_CAP) {
+            free(buf);
+            out->status = BRULION_BLOOD_STATUS_INTERNAL_ERROR;
+            return out->status;
+        }
+        size_t next_cap = (size_t)needed;
+        char *grown = (char *)realloc(buf, next_cap + 1u);
+        if (grown == NULL) {
+            free(buf);
+            out->status = BRULION_BLOOD_STATUS_INTERNAL_ERROR;
+            return out->status;
+        }
+        buf = grown;
+        cap = next_cap;
+    }
+
+    out->status = st;
+    if (st == BRULION_BLOOD_STATUS_OK || st == BRULION_BLOOD_STATUS_RPC_ERROR) {
+        size_t actual_len = needed <= (uint64_t)cap ? (size_t)needed : cap;
+        buf[actual_len] = '\0';
+        out->json = buf;
+        out->len = actual_len;
+        out->is_rpc_error = (st == BRULION_BLOOD_STATUS_RPC_ERROR);
+    } else {
+        free(buf);
+        out->json = NULL;
+        out->len = 0u;
+        out->is_rpc_error = false;
+    }
+    return st;
+}
+
+uint32_t brulion_gtk_controller_ui_action(
+    BrulionGtkController *ctrl,
+    const char *action_json,
+    BrulionRpcResult *out
+) {
+    if (out != NULL) {
+        brulion_rpc_result_init(out);
+    }
+    if (ctrl == NULL || !ctrl->session_open || action_json == NULL || out == NULL) {
+        return BRULION_BLOOD_STATUS_INVALID_ARGUMENT;
+    }
+
+    size_t act_len = strlen(action_json);
+    size_t cap = BRULION_RPC_INITIAL_CAP;
+    char *buf = (char *)malloc(cap + 1u);
+    if (buf == NULL) {
+        out->status = BRULION_BLOOD_STATUS_INTERNAL_ERROR;
+        return out->status;
+    }
+
+    uint64_t needed = 0u;
+    uint32_t st = BRULION_BLOOD_STATUS_INTERNAL_ERROR;
+    for (unsigned int attempt = 0u; attempt < BRULION_TWO_PHASE_MAX_ATTEMPTS; ++attempt) {
+        needed = 0u;
+        st = brulion_blood_session_ui_action(
+            ctrl->handle,
+            (const uint8_t *)action_json,
+            act_len,
+            (uint8_t *)buf,
+            cap,
+            &needed
+        );
+        if (st != BRULION_BLOOD_STATUS_BUFFER_TOO_SMALL) {
+            break;
+        }
+        if (needed == 0u || needed > (uint64_t)BRULION_RPC_MAX_CAP) {
+            free(buf);
+            out->status = BRULION_BLOOD_STATUS_INTERNAL_ERROR;
+            return out->status;
+        }
+        size_t next_cap = (size_t)needed;
+        char *grown = (char *)realloc(buf, next_cap + 1u);
+        if (grown == NULL) {
+            free(buf);
+            out->status = BRULION_BLOOD_STATUS_INTERNAL_ERROR;
+            return out->status;
+        }
+        buf = grown;
+        cap = next_cap;
+    }
+
+    out->status = st;
+    if (st == BRULION_BLOOD_STATUS_OK || st == BRULION_BLOOD_STATUS_RPC_ERROR) {
+        size_t actual_len = needed <= (uint64_t)cap ? (size_t)needed : cap;
+        buf[actual_len] = '\0';
+        out->json = buf;
+        out->len = actual_len;
+        out->is_rpc_error = (st == BRULION_BLOOD_STATUS_RPC_ERROR);
+    } else {
+        free(buf);
+        out->json = NULL;
+        out->len = 0u;
+        out->is_rpc_error = false;
+    }
+    return st;
+}
+
+uint32_t brulion_gtk_controller_ui_state(
+    BrulionGtkController *ctrl,
+    BrulionRpcResult *out
+) {
+    if (out != NULL) {
+        brulion_rpc_result_init(out);
+    }
+    if (ctrl == NULL || !ctrl->session_open || out == NULL) {
+        return BRULION_BLOOD_STATUS_INVALID_ARGUMENT;
+    }
+
+    uint8_t dummy = 0u;
+    uint64_t needed = 0u;
+    uint32_t st = brulion_blood_session_ui_state(ctrl->handle, &dummy, 0u, &needed);
+    if (st != BRULION_BLOOD_STATUS_OK && st != BRULION_BLOOD_STATUS_BUFFER_TOO_SMALL) {
+        out->status = st;
+        return st;
+    }
+    if (needed > (uint64_t)BRULION_RPC_MAX_CAP) {
+        out->status = BRULION_BLOOD_STATUS_INTERNAL_ERROR;
+        return out->status;
+    }
+
+    size_t cap = (size_t)needed;
+    char *buf = (char *)malloc(cap + 1u);
+    if (buf == NULL) {
+        out->status = BRULION_BLOOD_STATUS_INTERNAL_ERROR;
+        return out->status;
+    }
+
+    uint64_t needed2 = 0u;
+    st = brulion_blood_session_ui_state(ctrl->handle, (uint8_t *)buf, cap, &needed2);
+    if (st != BRULION_BLOOD_STATUS_OK) {
+        free(buf);
+        out->status = st;
+        return st;
+    }
+    size_t actual_len = needed2 <= (uint64_t)cap ? (size_t)needed2 : cap;
+    buf[actual_len] = '\0';
+    out->status = BRULION_BLOOD_STATUS_OK;
+    out->json = buf;
+    out->len = actual_len;
+    out->is_rpc_error = false;
+    return BRULION_BLOOD_STATUS_OK;
+}
+
+uint32_t brulion_gtk_i18n_translate(
+    const char *locale,
+    const char *key,
+    uint64_t count,
+    bool has_count,
+    char **out_text
+) {
+    if (out_text != NULL) {
+        *out_text = NULL;
+    }
+    if (locale == NULL || key == NULL || out_text == NULL) {
+        return BRULION_BLOOD_STATUS_INVALID_ARGUMENT;
+    }
+
+    const uint8_t *loc_ptr = (const uint8_t *)locale;
+    size_t loc_len = strlen(locale);
+    const uint8_t *key_ptr = (const uint8_t *)key;
+    size_t key_len = strlen(key);
+    uint32_t flag = has_count ? 1u : 0u;
+
+    uint8_t dummy = 0u;
+    uint64_t needed = 0u;
+    uint32_t st = brulion_blood_i18n_translate(
+        loc_ptr, loc_len, key_ptr, key_len, count, flag, &dummy, 0u, &needed
+    );
+    if (st != BRULION_BLOOD_STATUS_OK && st != BRULION_BLOOD_STATUS_BUFFER_TOO_SMALL) {
+        return st;
+    }
+    if (needed > (uint64_t)BRULION_RPC_MAX_CAP) {
+        return BRULION_BLOOD_STATUS_INTERNAL_ERROR;
+    }
+
+    size_t cap = (size_t)needed;
+    char *buf = (char *)malloc(cap + 1u);
+    if (buf == NULL) {
+        return BRULION_BLOOD_STATUS_INTERNAL_ERROR;
+    }
+
+    if (st == BRULION_BLOOD_STATUS_BUFFER_TOO_SMALL) {
+        uint64_t needed2 = 0u;
+        st = brulion_blood_i18n_translate(
+            loc_ptr, loc_len, key_ptr, key_len, count, flag, (uint8_t *)buf, cap, &needed2
+        );
+        if (st != BRULION_BLOOD_STATUS_OK) {
+            free(buf);
+            return st;
+        }
+        size_t actual_len = needed2 <= (uint64_t)cap ? (size_t)needed2 : cap;
+        buf[actual_len] = '\0';
+        *out_text = buf;
+        return BRULION_BLOOD_STATUS_OK;
+    }
+    buf[0] = '\0';
+    *out_text = buf;
+    return BRULION_BLOOD_STATUS_OK;
+}
+
 uint32_t brulion_gtk_controller_poll_events(
     BrulionGtkController *ctrl,
     BrulionRpcResult *out

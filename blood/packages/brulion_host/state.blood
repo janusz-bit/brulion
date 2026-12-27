@@ -1,0 +1,583 @@
+namespace brulion_host
+
+// =============================================================================
+// Stateful Pure-Blood Host Services (`HostServices`, `caps: []`, zero `std.crypto`)
+//
+// Consolidates persistent device-local configuration, registries, local event
+// stores, diagnostics buffers, and quit/window hold coordination for all 272
+// non-`commands::rpc` host commands registered in `src-tauri/src/lib.rs`.
+//
+// Operations needing audited TLS (`rustls`), audited cryptography (`brulion-crypto`),
+// external native runtimes (`mlua`, `wasmi`, PTY, Whisper STT, git CLI, LLM API),
+// or OS platform adapters NEVER return fake `{ ok: true }` stubs: they fail closed
+// with an explicit typed `error_code` and emit a typed `HostEffect` descriptor so
+// each platform shell can execute the real host side effect.
+// =============================================================================
+
+/// Key-value persistent record stored in JSON inside `HostServices`.
+@derive(Eq, Show, std.Json)
+pub struct HostRecord {
+    pub id: str
+    pub json: str
+}
+
+/// Device-local diagnostic log entry stored in `HostServices.diag_logs`.
+@derive(Eq, Show, std.Json)
+pub struct DiagLogEntry {
+    pub seq: u64
+    pub level: str
+    pub source: str
+    pub message: str
+}
+
+/// Persistent local CalDAV calendar event entry (rendered to RFC 5545 via `brulion_sync`).
+@derive(Eq, Show, std.Json)
+pub struct LocalCalEvent {
+    pub uid: str
+    pub summary: str
+    pub start: str
+    pub end: str
+    pub description: str
+    pub rsvp: str
+}
+
+/// Serializable snapshot of `HostServices` persisted to `<config_dir>/host-services.json`.
+@derive(Eq, Show, std.Json)
+pub struct HostServicesSnapshot {
+    pub sync_config_json: str
+    pub ai_config_json: str
+    pub github_config_json: str
+    pub caldav_config_json: str
+    pub syncthing_config_json: str
+    pub clipper_config_json: str
+    pub desktop_settings_json: str
+    pub acp_share_config_json: str
+    pub mcp_config_json: str
+    pub hook_config_json: str
+    pub uri_policy_json: str
+    pub close_to_tray: bool
+    pub ipc_enabled: bool
+    pub webhook_listener_enabled: bool
+    pub detailed_logs: bool
+    pub dismissed_update_version: str
+    pub projects: Vec<HostRecord>
+    pub schedules: Vec<HostRecord>
+    pub webhooks: Vec<HostRecord>
+    pub automation_rules: Vec<HostRecord>
+    pub publish_targets: Vec<HostRecord>
+    pub caldav_events: Vec<LocalCalEvent>
+    pub code_scripts: Vec<HostRecord>
+    pub code_threads: Vec<HostRecord>
+    pub acp_agents: Vec<HostRecord>
+    pub acp_devices: Vec<HostRecord>
+    pub secret_drops: Vec<HostRecord>
+    pub local_models: Vec<HostRecord>
+    pub semantic_models: Vec<HostRecord>
+    pub speech_models: Vec<HostRecord>
+    pub pending_deletions: Vec<HostRecord>
+    pub sync_history: Vec<HostRecord>
+    pub pdf_annotations: Vec<HostRecord>
+    pub media_transcripts: Vec<HostRecord>
+    pub gym_photo_cache: Vec<HostRecord>
+    pub dismissed_reminders: Vec<str>
+    pub window_holds: Vec<HostRecord>
+    pub quit_holds: Vec<str>
+    pub pending_deep_links: Vec<str>
+    pub pending_ipc_actions: Vec<HostRecord>
+    pub diag_logs: Vec<DiagLogEntry>
+    pub mcp_logs: Vec<str>
+    pub hook_logs: Vec<str>
+    pub semantic_docs: Vec<HostRecord>
+    pub thread_notes_access: Vec<HostRecord>
+    pub local_projectors: Vec<HostRecord>
+    pub ext_reports: Vec<HostRecord>
+    pub agent_streams: brulion_ui_state.AgentStreamController
+}
+
+/// Unified pure-Blood host service engine backing all 272 non-`commands::rpc` commands.
+pub struct HostServices {
+    pub config_dir: str
+    pub data_dir: str
+    pub sync_config_json: str
+    pub ai_config_json: str
+    pub github_config_json: str
+    pub caldav_config_json: str
+    pub syncthing_config_json: str
+    pub clipper_config_json: str
+    pub desktop_settings_json: str
+    pub acp_share_config_json: str
+    pub mcp_config_json: str
+    pub hook_config_json: str
+    pub uri_policy_json: str
+    pub close_to_tray: bool
+    pub ipc_enabled: bool
+    pub webhook_listener_enabled: bool
+    pub detailed_logs: bool
+    pub first_paint_marked: bool
+    pub dismissed_update_version: str
+    pub projects: Vec<HostRecord>
+    pub schedules: Vec<HostRecord>
+    pub webhooks: Vec<HostRecord>
+    pub automation_rules: Vec<HostRecord>
+    pub publish_targets: Vec<HostRecord>
+    pub caldav_events: Vec<LocalCalEvent>
+    pub code_scripts: Vec<HostRecord>
+    pub code_threads: Vec<HostRecord>
+    pub acp_agents: Vec<HostRecord>
+    pub acp_devices: Vec<HostRecord>
+    pub secret_drops: Vec<HostRecord>
+    pub local_models: Vec<HostRecord>
+    pub semantic_models: Vec<HostRecord>
+    pub speech_models: Vec<HostRecord>
+    pub pending_deletions: Vec<HostRecord>
+    pub sync_history: Vec<HostRecord>
+    pub pdf_annotations: Vec<HostRecord>
+    pub media_transcripts: Vec<HostRecord>
+    pub gym_photo_cache: Vec<HostRecord>
+    pub dismissed_reminders: Vec<str>
+    pub window_holds: Vec<HostRecord>
+    pub quit_holds: Vec<str>
+    pub pending_deep_links: Vec<str>
+    pub pending_ipc_actions: Vec<HostRecord>
+    pub last_ipc_ui_state_json: str
+    pub diag_logs: Vec<DiagLogEntry>
+    pub mcp_logs: Vec<str>
+    pub hook_logs: Vec<str>
+    pub semantic_docs: Vec<HostRecord>
+    pub thread_notes_access: Vec<HostRecord>
+    pub local_projectors: Vec<HostRecord>
+    pub ext_reports: Vec<HostRecord>
+    pub agent_streams: brulion_ui_state.AgentStreamController
+    pub next_effect_id: u64
+    pub next_log_seq: u64
+    pub next_id_seq: u64
+    pub pairing_codes: Vec<HostRecord>
+    pub ai_usage_events: Vec<brulion_analytics.UsageEvent>
+    pub last_automation_dispatch_count: u64
+}
+
+/// Creates a fresh `HostServices` instance with honest, safe defaults.
+pub fn HostServices.new(config_dir: str, data_dir: str) -> HostServices {
+    HostServices {
+        config_dir: config_dir.clone()
+        data_dir: data_dir.clone()
+        sync_config_json: "{\"enabled\":false,\"provider\":\"none\"}"
+        ai_config_json: "{\"provider\":\"none\",\"model\":\"\",\"hasApiKey\":false}"
+        github_config_json: "{\"enabled\":false,\"repo\":\"\",\"branch\":\"main\"}"
+        caldav_config_json: "{\"enabled\":false,\"url\":\"\"}"
+        syncthing_config_json: "{\"enabled\":false,\"folderId\":\"\"}"
+        clipper_config_json: "{\"enabled\":false,\"folder\":\"Clips\",\"template\":\"default\"}"
+        desktop_settings_json: "{\"launchAtLogin\":false,\"trayEnabled\":true,\"closeToTray\":false}"
+        acp_share_config_json: "{\"enabled\":false,\"running\":false,\"bind\":\"127.0.0.1\",\"port\":0}"
+        mcp_config_json: "{\"enabled\":false,\"readOnly\":true,\"allowDestructive\":false}"
+        hook_config_json: "{\"enabled\":false,\"port\":0,\"tokenConfigured\":false}"
+        uri_policy_json: "{\"mode\":\"ask\",\"allowWrite\":false}"
+        close_to_tray: false
+        ipc_enabled: false
+        webhook_listener_enabled: false
+        detailed_logs: false
+        first_paint_marked: false
+        dismissed_update_version: ""
+        projects: []
+        schedules: []
+        webhooks: []
+        automation_rules: []
+        publish_targets: []
+        caldav_events: []
+        code_scripts: []
+        code_threads: []
+        acp_agents: []
+        acp_devices: []
+        secret_drops: []
+        local_models: []
+        semantic_models: []
+        speech_models: []
+        pending_deletions: []
+        sync_history: []
+        pdf_annotations: []
+        media_transcripts: []
+        gym_photo_cache: []
+        dismissed_reminders: []
+        window_holds: []
+        quit_holds: []
+        pending_deep_links: []
+        pending_ipc_actions: []
+        last_ipc_ui_state_json: "{}"
+        diag_logs: []
+        mcp_logs: []
+        hook_logs: []
+        semantic_docs: []
+        thread_notes_access: []
+        local_projectors: []
+        ext_reports: []
+        agent_streams: brulion_ui_state.AgentStreamController.new()
+        next_effect_id: 1u64
+        next_log_seq: 1u64
+        next_id_seq: 1u64
+        pairing_codes: []
+        ai_usage_events: []
+        last_automation_dispatch_count: 0u64
+    }
+}
+
+/// Allocates a monotonic `HostEffect` descriptor.
+pub fn HostServices.make_effect(mut hs: HostServices, kind: str, command: str, payload_json: str) -> HostEffect {
+    let id = hs.next_effect_id
+    hs.next_effect_id = hs.next_effect_id + 1u64
+    HostEffect {
+        id
+        kind: kind.clone()
+        command: command.clone()
+        payload_json: payload_json.clone()
+    }
+}
+
+/// Allocates a monotonic identifier string with the given prefix.
+pub fn HostServices.next_id(mut hs: HostServices, prefix: str) -> str {
+    let id = hs.next_id_seq
+    hs.next_id_seq = hs.next_id_seq + 1u64
+    "${prefix}-${id}"
+}
+
+/// Appends one diagnostic log entry (bounded to the latest 500 entries).
+pub fn HostServices.append_log(mut hs: HostServices, level: str, source: str, message: str) {
+    let seq = hs.next_log_seq
+    hs.next_log_seq = hs.next_log_seq + 1u64
+    hs.diag_logs.push(DiagLogEntry {
+        seq
+        level: level.clone()
+        source: source.clone()
+        message: message.clone()
+    })
+    if hs.diag_logs.len() > 500u64 {
+        let kept: Vec<DiagLogEntry> = Vec.with_capacity(500u64)
+        let start = hs.diag_logs.len() - 500u64
+        for i in start..hs.diag_logs.len() {
+            kept.push(hs.diag_logs[i].clone())
+        }
+        hs.diag_logs = move kept
+    }
+}
+
+/// Captures a serializable snapshot of all host service state.
+pub fn HostServices.snapshot(hs: HostServices) -> HostServicesSnapshot {
+    HostServicesSnapshot {
+        sync_config_json: hs.sync_config_json.clone()
+        ai_config_json: hs.ai_config_json.clone()
+        github_config_json: hs.github_config_json.clone()
+        caldav_config_json: hs.caldav_config_json.clone()
+        syncthing_config_json: hs.syncthing_config_json.clone()
+        clipper_config_json: hs.clipper_config_json.clone()
+        desktop_settings_json: hs.desktop_settings_json.clone()
+        acp_share_config_json: hs.acp_share_config_json.clone()
+        mcp_config_json: hs.mcp_config_json.clone()
+        hook_config_json: hs.hook_config_json.clone()
+        uri_policy_json: hs.uri_policy_json.clone()
+        close_to_tray: hs.close_to_tray
+        ipc_enabled: hs.ipc_enabled
+        webhook_listener_enabled: hs.webhook_listener_enabled
+        detailed_logs: hs.detailed_logs
+        dismissed_update_version: hs.dismissed_update_version.clone()
+        projects: hs.projects.clone()
+        schedules: hs.schedules.clone()
+        webhooks: hs.webhooks.clone()
+        automation_rules: hs.automation_rules.clone()
+        publish_targets: hs.publish_targets.clone()
+        caldav_events: hs.caldav_events.clone()
+        code_scripts: hs.code_scripts.clone()
+        code_threads: hs.code_threads.clone()
+        acp_agents: hs.acp_agents.clone()
+        acp_devices: hs.acp_devices.clone()
+        secret_drops: hs.secret_drops.clone()
+        local_models: hs.local_models.clone()
+        semantic_models: hs.semantic_models.clone()
+        speech_models: hs.speech_models.clone()
+        pending_deletions: hs.pending_deletions.clone()
+        sync_history: hs.sync_history.clone()
+        pdf_annotations: hs.pdf_annotations.clone()
+        media_transcripts: hs.media_transcripts.clone()
+        gym_photo_cache: hs.gym_photo_cache.clone()
+        dismissed_reminders: hs.dismissed_reminders.clone()
+        window_holds: hs.window_holds.clone()
+        quit_holds: hs.quit_holds.clone()
+        pending_deep_links: hs.pending_deep_links.clone()
+        pending_ipc_actions: hs.pending_ipc_actions.clone()
+        diag_logs: hs.diag_logs.clone()
+        mcp_logs: hs.mcp_logs.clone()
+        hook_logs: hs.hook_logs.clone()
+        semantic_docs: hs.semantic_docs.clone()
+        thread_notes_access: hs.thread_notes_access.clone()
+        local_projectors: hs.local_projectors.clone()
+        ext_reports: hs.ext_reports.clone()
+        agent_streams: hs.agent_streams.clone()
+    }
+}
+
+/// Persists `hs` to `<config_dir>/host-services.json` when `config_dir` is non-empty.
+pub fn HostServices.save_to_disk(hs: HostServices) -> bool needs { std.sys.Fs } {
+    if hs.config_dir.is_empty() {
+        return false
+    }
+    let path = "${hs.config_dir}/host-services.json"
+    let encoded = std.json.encode(hs.snapshot())
+    let _ = try std.sys.Fs.make_dir_all(hs.config_dir)
+    (try std.sys.write_text(path, encoded)).is_ok()
+}
+
+/// Loads a previously persisted snapshot from `<config_dir>/host-services.json` into `hs`.
+pub fn HostServices.load_from_disk(mut hs: HostServices) -> bool needs { std.sys.Fs } {
+    if hs.config_dir.is_empty() {
+        return false
+    }
+    let path = "${hs.config_dir}/host-services.json"
+    let raw_opt: Option<str> = try std.sys.Fs.read_text(path)
+    let raw = match raw_opt {
+        .Some(s) => s
+        .None => return false
+    }
+    let snap: HostServicesSnapshot = match (try std.json.decode<HostServicesSnapshot>(raw)) {
+        .Ok(s) => s
+        .Err(_) => return false
+    }
+    hs.sync_config_json = snap.sync_config_json
+    hs.ai_config_json = snap.ai_config_json
+    hs.github_config_json = snap.github_config_json
+    hs.caldav_config_json = snap.caldav_config_json
+    hs.syncthing_config_json = snap.syncthing_config_json
+    hs.clipper_config_json = snap.clipper_config_json
+    hs.desktop_settings_json = snap.desktop_settings_json
+    hs.acp_share_config_json = snap.acp_share_config_json
+    hs.mcp_config_json = snap.mcp_config_json
+    hs.hook_config_json = snap.hook_config_json
+    hs.uri_policy_json = snap.uri_policy_json
+    hs.close_to_tray = snap.close_to_tray
+    hs.ipc_enabled = snap.ipc_enabled
+    hs.webhook_listener_enabled = snap.webhook_listener_enabled
+    hs.detailed_logs = snap.detailed_logs
+    hs.dismissed_update_version = snap.dismissed_update_version
+    hs.projects = snap.projects
+    hs.schedules = snap.schedules
+    hs.webhooks = snap.webhooks
+    hs.automation_rules = snap.automation_rules
+    hs.publish_targets = snap.publish_targets
+    hs.caldav_events = snap.caldav_events
+    hs.code_scripts = snap.code_scripts
+    hs.code_threads = snap.code_threads
+    hs.acp_agents = snap.acp_agents
+    hs.acp_devices = snap.acp_devices
+    hs.secret_drops = snap.secret_drops
+    hs.local_models = snap.local_models
+    hs.semantic_models = snap.semantic_models
+    hs.speech_models = snap.speech_models
+    hs.pending_deletions = snap.pending_deletions
+    hs.sync_history = snap.sync_history
+    hs.pdf_annotations = snap.pdf_annotations
+    hs.media_transcripts = snap.media_transcripts
+    hs.gym_photo_cache = snap.gym_photo_cache
+    hs.dismissed_reminders = snap.dismissed_reminders
+    hs.window_holds = snap.window_holds
+    hs.quit_holds = snap.quit_holds
+    hs.pending_deep_links = snap.pending_deep_links
+    hs.pending_ipc_actions = snap.pending_ipc_actions
+    hs.diag_logs = snap.diag_logs
+    hs.mcp_logs = snap.mcp_logs
+    hs.hook_logs = snap.hook_logs
+    hs.semantic_docs = snap.semantic_docs
+    hs.thread_notes_access = snap.thread_notes_access
+    hs.local_projectors = snap.local_projectors
+    hs.ext_reports = snap.ext_reports
+    hs.agent_streams = snap.agent_streams
+    true
+}
+
+// =============================================================================
+// Shared Reply & Record Helpers
+// =============================================================================
+
+priv fn h_ok(command: str, result_json: str) -> HostReply {
+    HostReply {
+        ok: true
+        command: command.clone()
+        result_json: result_json.clone()
+        error_code: ""
+        error_message: ""
+        route: .NativeBlood
+        effects: []
+    }
+}
+
+priv fn h_ok_with_effect(command: str, result_json: str, effect: HostEffect) -> HostReply {
+    HostReply {
+        ok: true
+        command: command.clone()
+        result_json: result_json.clone()
+        error_code: ""
+        error_message: ""
+        route: .NativeBlood
+        effects: [effect.clone()]
+    }
+}
+
+priv fn h_err(command: str, route: HostCommandRoute, code: str, message: str) -> HostReply {
+    HostReply {
+        ok: false
+        command: command.clone()
+        result_json: ""
+        error_code: code.clone()
+        error_message: message.clone()
+        route
+        effects: []
+    }
+}
+
+priv fn h_err_with_effect(command: str, route: HostCommandRoute, code: str, message: str, effect: HostEffect) -> HostReply {
+    HostReply {
+        ok: false
+        command: command.clone()
+        result_json: ""
+        error_code: code.clone()
+        error_message: message.clone()
+        route
+        effects: [effect.clone()]
+    }
+}
+
+priv fn h_is_valid_json(raw: str) -> bool {
+    let t = raw.trim()
+    if t.is_empty() {
+        return true
+    }
+    (try std.json.Doc.parse(t)).is_ok()
+}
+
+priv fn h_is_obj(raw: str) -> bool {
+    let t = raw.trim()
+    if t.is_empty() {
+        return false
+    }
+    let cur = std.json.Cursor.new(t)
+    match (try cur.kind()) {
+        .Ok(k) => k is .Object
+        .Err(_) => false
+    }
+}
+
+priv fn h_str(raw: str, key: str) -> Option<str> {
+    if !h_is_obj(raw) {
+        return .None
+    }
+    let cur = std.json.Cursor.new(raw.trim())
+    (try cur.opt_str(key)).ok() ?? .None
+}
+
+priv fn h_str_or(raw: str, key: str, fallback: str) -> str {
+    match h_str(raw, key) {
+        .Some(v) => v
+        .None => fallback.clone()
+    }
+}
+
+priv fn h_bool_or(raw: str, key: str, fallback: bool) -> bool {
+    if !h_is_obj(raw) {
+        return fallback
+    }
+    let cur = std.json.Cursor.new(raw.trim())
+    match ((try cur.opt_bool(key)).ok() ?? .None) {
+        .Some(v) => v
+        .None => fallback
+    }
+}
+
+priv fn upsert_record(mut list: Vec<HostRecord>, id: str, json: str) {
+    for i in 0..list.len() {
+        if list[i].id == id {
+            list[i] = HostRecord { id: id.clone(), json: json.clone() }
+            return
+        }
+    }
+    list.push(HostRecord { id: id.clone(), json: json.clone() })
+}
+
+priv fn delete_record(mut list: Vec<HostRecord>, id: str) -> bool {
+    let kept: Vec<HostRecord> = []
+    let removed = false
+    for i in 0..list.len() {
+        if list[i].id == id {
+            removed = true
+        } else {
+            kept.push(list[i].clone())
+        }
+    }
+    list = move kept
+    removed
+}
+
+priv fn upsert_str(mut list: Vec<str>, val: str) {
+    for i in 0..list.len() {
+        if list[i] == val {
+            return
+        }
+    }
+    list.push(val.clone())
+}
+
+priv fn delete_str(mut list: Vec<str>, val: str) -> bool {
+    let kept: Vec<str> = []
+    let removed = false
+    for i in 0..list.len() {
+        if list[i] == val {
+            removed = true
+        } else {
+            kept.push(list[i].clone())
+        }
+    }
+    list = move kept
+    removed
+}
+
+priv fn normalize_params(params_json: str) -> str {
+    let t = params_json.trim()
+    if t.is_empty() { "{}" } else { t }
+}
+
+priv fn fail_tls(mut hs: HostServices, command: str, params_json: str, reason: str) -> HostReply {
+    let eff = hs.make_effect("tls_request", command, normalize_params(params_json))
+    h_err_with_effect(command, .HostTlsRequired, "host_tls_required", reason, eff)
+}
+
+priv fn fail_runtime(mut hs: HostServices, command: str, params_json: str, code: str, kind: str, reason: str) -> HostReply {
+    let eff = hs.make_effect(kind, command, normalize_params(params_json))
+    h_err_with_effect(command, .HostRuntimeRequired, code, reason, eff)
+}
+
+priv fn fail_adapter(mut hs: HostServices, command: str, params_json: str, reason: str) -> HostReply {
+    let eff = hs.make_effect("os_adapter", command, normalize_params(params_json))
+    h_err_with_effect(command, .PlatformAdapter, "host_os_adapter_required", reason, eff)
+}
+
+/// Top-level dispatcher for all 272 canonical non-`commands::rpc` host commands.
+pub fn HostServices.call(
+    mut hs: HostServices,
+    mut shell: brulion_shell.AppShell,
+    command: str,
+    params_json: str
+) -> HostReply needs { std.sys.Fs } {
+    if classify_host_command(command).is_none() {
+        return h_err(command, .RetireWebview, "command_not_found", "Unknown host command '$command'")
+    }
+    if !h_is_valid_json(params_json) {
+        return h_err(command, .NativeBlood, "invalid_params", "Malformed JSON params payload")
+    }
+
+    if dispatch_sync_io(mut hs, mut shell, command, params_json) is .Some(reply) {
+        return reply
+    }
+    if dispatch_automation_ai(mut hs, mut shell, command, params_json) is .Some(reply) {
+        return reply
+    }
+    if dispatch_code_media_os(mut hs, mut shell, command, params_json) is .Some(reply) {
+        return reply
+    }
+
+    h_err(command, .NativeBlood, "internal_dispatch_missing", "Host command '$command' has no dispatcher arm")
+}

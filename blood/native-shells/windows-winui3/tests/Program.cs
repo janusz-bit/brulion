@@ -52,15 +52,36 @@ BrulionRpcResponse enc = vm.CallRawRpc("encryption.status", "{}");
 Require(enc.IsDelegatedToRustFfi, $"encryption.status must fail closed with delegate_rust_ffi: {enc}");
 Require(vm.VerifyCryptoTcb() && vm.CryptoTcbVerified, "VerifyCryptoTcb() must pass for encryption.* & lock.*");
 
-// 4. Two-phase event polling & monotonic persistence revision
+// 4. Phase N1+N2: unified host commands, UI orchestration state & i18n pluralization
+using var n12 = BrulionSession.OpenMemory(BrulionPlatform.Windows);
+BrulionRpcResponse hc = n12.HostCallRaw("github_sync_now", "{}");
+Require(
+    hc.IsRpcError && hc.Json.Contains("host_tls_required", StringComparison.Ordinal),
+    $"github_sync_now must fail closed with host_tls_required: {hc}");
+BrulionRpcResponse ua = n12.UiActionRaw(
+    "{\"action\":\"window_hold\",\"window_id\":\"main\",\"reason\":\"source\",\"dirty_path\":\"Łódź.md\"}");
+Require(
+    ua.IsOk && ua.Json.Contains("Łódź.md", StringComparison.Ordinal),
+    $"UiActionRaw window_hold failed: {ua}");
+string uState = n12.UiState();
+Require(
+    uState.Contains("\"window_hold_count\":1", StringComparison.Ordinal),
+    $"UiState missing window_hold_count: {uState}");
+string plTasks = BrulionNative.I18nTranslate("pl", "count.tasks", 23UL);
+Require(
+    string.Equals(plTasks, "23 zadania", StringComparison.Ordinal),
+    $"Expected Polish plural '23 zadania', got '{plTasks}'");
+
+// 5. Two-phase event polling & monotonic persistence revision
 string eventsJson = vm.PollEvents();
 Require(eventsJson.StartsWith("[", StringComparison.Ordinal), $"pollEvents must return JSON array: {eventsJson}");
 Require(vm.PersistenceRev >= 1UL, $"Expected persistenceRev >= 1, got {vm.PersistenceRev}");
 
-// 5. Safe double-dispose
+// 6. Safe double-dispose
 vm.Dispose();
 vm.Dispose();
 
 Console.WriteLine(
     $"PASS: Brulion.Shell.Tests (.NET 10 P/Invoke live check: abi={abi} version={version} " +
-    $"rev={vm.PersistenceRev} eventsBytes={eventsJson.Length} cryptoTcb=delegate_rust_ffi)");
+    $"rev={vm.PersistenceRev} eventsBytes={eventsJson.Length} cryptoTcb=delegate_rust_ffi " +
+    $"hostCall=host_tls_required i18n='{plTasks}')");

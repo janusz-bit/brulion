@@ -141,6 +141,45 @@ public static class BrulionNative
         ulong handle,
         out ulong outRev);
 
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+    private static extern uint brulion_blood_session_host_call(
+        ulong handle,
+        [In] byte[] commandPtr,
+        nuint commandLen,
+        [In] byte[] paramsPtr,
+        nuint paramsLen,
+        [Out] byte[] outPtr,
+        nuint outLen,
+        out ulong needed);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+    private static extern uint brulion_blood_session_ui_action(
+        ulong handle,
+        [In] byte[] actionPtr,
+        nuint actionLen,
+        [Out] byte[] outPtr,
+        nuint outLen,
+        out ulong needed);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+    private static extern uint brulion_blood_session_ui_state(
+        ulong handle,
+        [Out] byte[] outPtr,
+        nuint outLen,
+        out ulong needed);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+    private static extern uint brulion_blood_i18n_translate(
+        [In] byte[] localePtr,
+        nuint localeLen,
+        [In] byte[] keyPtr,
+        nuint keyLen,
+        ulong count,
+        uint hasCount,
+        [Out] byte[] outPtr,
+        nuint outLen,
+        out ulong needed);
+
     private delegate uint QueryBytesFn(byte[] outPtr, nuint outLen, out ulong needed);
 
     public static uint AbiVersion() => brulion_blood_abi_version();
@@ -148,6 +187,20 @@ public static class BrulionNative
     public static string Version() => QueryTwoPhaseString(brulion_blood_version);
 
     public static string DesignTokensJson() => QueryTwoPhaseString(brulion_blood_design_tokens_json);
+
+    public static string I18nTranslate(string locale, string key, ulong? count = null)
+    {
+        byte[] locBytes = Encoding.UTF8.GetBytes(string.IsNullOrEmpty(locale) ? "en" : locale);
+        byte[] keyBytes = Encoding.UTF8.GetBytes(key ?? string.Empty);
+        ulong countVal = count ?? 0UL;
+        uint hasCount = count.HasValue ? 1u : 0u;
+        return QueryTwoPhaseString((byte[] buf, nuint len, out ulong needed) =>
+            brulion_blood_i18n_translate(
+                locBytes, (nuint)locBytes.Length,
+                keyBytes, (nuint)keyBytes.Length,
+                countVal, hasCount,
+                buf, len, out needed));
+    }
 
     internal static ulong OpenMemoryHandle(BrulionPlatform platform)
     {
@@ -230,6 +283,103 @@ public static class BrulionNative
             BrulionStatus.InternalError,
             $"brulion_blood_session_rpc_call('{method}') exceeded two-phase retry limit.");
     }
+
+    internal static BrulionRpcResponse CallHost(ulong handle, string command, string paramsJson)
+    {
+        if (string.IsNullOrWhiteSpace(command))
+        {
+            throw new ArgumentException("Host command must be non-empty.", nameof(command));
+        }
+        byte[] cmdBytes = Encoding.UTF8.GetBytes(command);
+        byte[] paramsBytes = Encoding.UTF8.GetBytes(string.IsNullOrEmpty(paramsJson) ? "{}" : paramsJson);
+
+        int capacity = InitialRpcBufferBytes;
+        for (int attempt = 0; attempt < MaxTwoPhaseAttempts; attempt++)
+        {
+            byte[] buffer = new byte[capacity];
+            var st = (BrulionStatus)brulion_blood_session_host_call(
+                handle,
+                cmdBytes,
+                (nuint)cmdBytes.Length,
+                paramsBytes,
+                (nuint)paramsBytes.Length,
+                buffer,
+                (nuint)buffer.Length,
+                out ulong needed);
+
+            if (st == BrulionStatus.BufferTooSmall)
+            {
+                if (needed == 0 || needed > (ulong)MaxBufferBytes)
+                {
+                    throw new BrulionFfiException(BrulionStatus.InternalError, "Invalid host buffer size request.");
+                }
+                capacity = (int)needed;
+                continue;
+            }
+
+            if (st == BrulionStatus.Ok || st == BrulionStatus.RpcError)
+            {
+                int actual = (int)Math.Min(needed, (ulong)buffer.Length);
+                string text = Encoding.UTF8.GetString(buffer, 0, actual);
+                return new BrulionRpcResponse(st, text);
+            }
+
+            throw new BrulionFfiException(st, $"brulion_blood_session_host_call('{command}') failed: {st}");
+        }
+
+        throw new BrulionFfiException(
+            BrulionStatus.InternalError,
+            $"brulion_blood_session_host_call('{command}') exceeded two-phase retry limit.");
+    }
+
+    internal static BrulionRpcResponse CallUiAction(ulong handle, string actionJson)
+    {
+        if (string.IsNullOrWhiteSpace(actionJson))
+        {
+            throw new ArgumentException("UI action JSON must be non-empty.", nameof(actionJson));
+        }
+        byte[] actBytes = Encoding.UTF8.GetBytes(actionJson);
+
+        int capacity = InitialRpcBufferBytes;
+        for (int attempt = 0; attempt < MaxTwoPhaseAttempts; attempt++)
+        {
+            byte[] buffer = new byte[capacity];
+            var st = (BrulionStatus)brulion_blood_session_ui_action(
+                handle,
+                actBytes,
+                (nuint)actBytes.Length,
+                buffer,
+                (nuint)buffer.Length,
+                out ulong needed);
+
+            if (st == BrulionStatus.BufferTooSmall)
+            {
+                if (needed == 0 || needed > (ulong)MaxBufferBytes)
+                {
+                    throw new BrulionFfiException(BrulionStatus.InternalError, "Invalid ui_action buffer size request.");
+                }
+                capacity = (int)needed;
+                continue;
+            }
+
+            if (st == BrulionStatus.Ok || st == BrulionStatus.RpcError)
+            {
+                int actual = (int)Math.Min(needed, (ulong)buffer.Length);
+                string text = Encoding.UTF8.GetString(buffer, 0, actual);
+                return new BrulionRpcResponse(st, text);
+            }
+
+            throw new BrulionFfiException(st, $"brulion_blood_session_ui_action failed: {st}");
+        }
+
+        throw new BrulionFfiException(
+            BrulionStatus.InternalError,
+            "brulion_blood_session_ui_action exceeded two-phase retry limit.");
+    }
+
+    internal static string GetUiState(ulong handle) =>
+        QueryTwoPhaseString((byte[] buf, nuint len, out ulong needed) =>
+            brulion_blood_session_ui_state(handle, buf, len, out needed));
 
     internal static string PollEvents(ulong handle)
     {
@@ -341,6 +491,14 @@ public sealed class BrulionSession : IDisposable
         }
         return resp.Json;
     }
+
+    public BrulionRpcResponse HostCallRaw(string command, string paramsJson = "{}") =>
+        BrulionNative.CallHost(RequireHandle(), command, paramsJson);
+
+    public BrulionRpcResponse UiActionRaw(string actionJson) =>
+        BrulionNative.CallUiAction(RequireHandle(), actionJson);
+
+    public string UiState() => BrulionNative.GetUiState(RequireHandle());
 
     public string PollEvents() => BrulionNative.PollEvents(RequireHandle());
 

@@ -27,34 +27,36 @@ project, add a line here in the same commit.
 
 ## Paused
 
-* **2026-12-27 — Separate per-OS desktop native GUI shells (`blood/native-shells/{linux-gtk4,apple-swiftui,windows-winui3}`).**
-  Superseded by the 2026-12-27 two-GUI decision below (one unified Desktop GUI in Blood `pkg/ui`
-  for Linux/macOS/Windows + one dedicated Mobile GUI in Kotlin / Jetpack Compose). Those three
-  Wave 5 prototypes and generated clients (`blood/native-clients/`) stay in the repository as
-  reference artifacts, while `blood/native-shells/android-compose/` serves as the JNI seed for the
-  Mobile GUI.
+* **2026-12-27 — Unified Desktop GUI in Blood `pkg/ui` (`blood/packages/brulion_desktop_ui`).**
+  Superseded by the 2026-12-27 four-platform native UI decision below (GTK4/Libadwaita on Linux,
+  SwiftUI on macOS/iOS, WinUI 3 on Windows, Kotlin/Jetpack Compose on Android). The Phase 1
+  `brulion_desktop_ui` package stays in the repository as a reference artifact.
 * **2026-12-03 — Atrament in C++.** "Not needed in my project, and a large expense; maybe later."
   The app draws with Qt again (`AppSettings::atramentPaused()`), the switches are hidden. Its Rust
   port (`atrament-rs`) was later superseded as the target UI by Tauri v2 (2026-12-07). docs/ATRAMENT.md.
 
 ## Chosen
 
-* **2026-12-27 — Two-GUI native rewrite: one unified Desktop GUI (`Blood pkg/ui`) and one
-  dedicated Mobile GUI (`Kotlin / Jetpack Compose` / Compose Multiplatform), started in a fresh
-  thread while Tauri v2 continues shipping.** The user decided to replace the WebView UI across two
-  focused codebases rather than four separate per-OS shells:
-  * **Desktop (Linux/NixOS, macOS, Windows):** **Blood `pkg/ui`** (official pure-Blood GPU UI
-    library over Vulkan/`wgpu`, Metal, and Win32/D3D12 with built-in text/editor, canvas, terminal,
-    accessibility, and headless PNG verification), calling `brulion_shell` and `brulion_ui_state`
-    directly in Blood while delegating audited E2EE (`encryption.*`/`lock.*`) and TLS (`rustls`) to
-    Rust via `blood/ffi-bridge/`.
-  * **Mobile (Android first, extensible to iOS via Compose Multiplatform):** **Kotlin + Jetpack
-    Compose** backed by `libbrulion_blood` via JNI/C11 ABI + audited Rust E2EE/TLS FFI, directly
-    reusing `src-tauri/plugins/brulion-android` native Kotlin services (exact alarms, reminders,
-    home-screen widgets, all-files storage, camera scanner) and building on the verified
-    `blood/native-shells/android-compose/` bridge.
-  * Until both new GUIs achieve feature parity and pass automated E2E QA, **Tauri v2 + React 19
-    (`web/`)** remains the shipped release UI (`v0.56.0+`).
+* **2026-12-27 — Four platform-native UIs over an all-Blood unified backend engine (`blood/` +
+  `libbrulion_blood` C11 ABI); `v0.58.0` ships only after 100% functional parity and green E2E.**
+  The owner settled on four dedicated native platform toolkits replacing the WebView UI while
+  keeping the browser edition on `web/` + WASM:
+  * **Linux:** **GTK4 / Libadwaita** (`blood/native-shells/linux-gtk4/`)
+  * **macOS & iOS:** **SwiftUI** (`blood/native-shells/apple-swiftui/`)
+  * **Windows:** **WinUI 3** (`blood/native-shells/windows-winui3/`)
+  * **Android:** **Kotlin / Jetpack Compose** (`mobile/` + `blood/native-shells/android-compose/`)
+  * **Backend:** all domain logic, persistent host-service state (all 272 non-`rpc` Tauri host
+    commands in `brulion_host`), UI orchestration state (`brulion_ui_state`), 4-platform contract
+    codegen (`brulion_codegen`), and the additive C11 ABI (`brulion_cabi` / `libbrulion_blood`)
+    live in pure Blood. Because Blood `v0.0.24` explicitly marks `std.crypto` and `pkg/tls`
+    unaudited upstream, the 12 `encryption.*`/`lock.*` RPCs, remote HTTPS/TLS, and external native
+    runtimes (`mlua`, `wasmi`, PTY, Whisper STT, OS shell adapters) stay behind explicit
+    fail-closed boundaries (`delegate_rust_ffi`, `host_tls_required`, `host_sandbox_vm_required`,
+    `host_pty_required`, `host_stt_runtime_required`, `host_llm_provider_required`,
+    `host_os_adapter_required`) with typed `HostEffect` descriptors (`blood/ffi-bridge/`).
+  * **Order:** Phase N1/N2 (unified host + UI state + C11 ABI + CI) land first; then per-platform
+    21-view UI parity + E2E. **Tauri v2 + React 19 (`web/`)** stays untouched and shipped until
+    each native platform reaches 100% parity and passes E2E.
 * **2026-12-27 — Blood migration Waves 1–8 and Tauri v2 (`src-tauri/`) C11 ABI engine integration
   (PR #1095).** Delivers 36 pure-[Blood](https://github.com/anomalyco/blood) (`v0.0.24`) workspace
   packages (`33/36` `caps: []`, zero `std.crypto` imports, `0` `blood lint` findings) + isolated

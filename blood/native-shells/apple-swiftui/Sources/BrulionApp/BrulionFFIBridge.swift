@@ -260,6 +260,145 @@ public final class BrulionFFIBridge {
         return rev
     }
 
+    /// Dispatches one unified host-service command (272 commands) using two-phase sizing.
+    public func hostCallRaw(command: String, paramsJson: String = "{}") throws -> BrulionRpcResponse {
+        lock.lock()
+        defer { lock.unlock() }
+        guard handle != 0 else {
+            throw BrulionBridgeError.sessionClosed
+        }
+
+        let cmdBytes = Array(command.utf8)
+        let paramsBytes = Array((paramsJson.isEmpty ? "{}" : paramsJson).utf8)
+        var dummyByte: UInt8 = 0
+        var capacity = Self.initialRpcCapacity
+
+        for _ in 0..<4 {
+            var buffer = [UInt8](repeating: 0, count: capacity)
+            var needed: UInt64 = 0
+            let raw: UInt32 = cmdBytes.withUnsafeBufferPointer { cBuf in
+                paramsBytes.withUnsafeBufferPointer { pBuf in
+                    buffer.withUnsafeMutableBufferPointer { oBuf in
+                        brulion_blood_session_host_call(
+                            handle,
+                            cBuf.baseAddress ?? UnsafePointer(&dummyByte),
+                            cBuf.count,
+                            pBuf.baseAddress ?? UnsafePointer(&dummyByte),
+                            pBuf.count,
+                            oBuf.baseAddress,
+                            oBuf.count,
+                            &needed
+                        )
+                    }
+                }
+            }
+            let st = BrulionStatus(rawValue: raw) ?? .internalError
+            if st == .bufferTooSmall {
+                let req = Int(needed)
+                guard req > 0 && req <= Self.maxBufferCapacity else {
+                    throw BrulionBridgeError.ffiStatus(.internalError)
+                }
+                capacity = req
+                continue
+            }
+            if st == .ok || st == .rpcError {
+                let count = min(Int(needed), buffer.count)
+                guard let text = String(bytes: buffer.prefix(count), encoding: .utf8) else {
+                    throw BrulionBridgeError.invalidUtf8
+                }
+                return BrulionRpcResponse(status: st, json: text)
+            }
+            throw BrulionBridgeError.ffiStatus(st)
+        }
+        throw BrulionBridgeError.ffiStatus(.internalError)
+    }
+
+    /// Dispatches one platform-neutral UI orchestration action JSON using two-phase sizing.
+    public func uiActionRaw(actionJson: String) throws -> BrulionRpcResponse {
+        lock.lock()
+        defer { lock.unlock() }
+        guard handle != 0 else {
+            throw BrulionBridgeError.sessionClosed
+        }
+
+        let actBytes = Array(actionJson.utf8)
+        var dummyByte: UInt8 = 0
+        var capacity = Self.initialRpcCapacity
+
+        for _ in 0..<4 {
+            var buffer = [UInt8](repeating: 0, count: capacity)
+            var needed: UInt64 = 0
+            let raw: UInt32 = actBytes.withUnsafeBufferPointer { aBuf in
+                buffer.withUnsafeMutableBufferPointer { oBuf in
+                    brulion_blood_session_ui_action(
+                        handle,
+                        aBuf.baseAddress ?? UnsafePointer(&dummyByte),
+                        aBuf.count,
+                        oBuf.baseAddress,
+                        oBuf.count,
+                        &needed
+                    )
+                }
+            }
+            let st = BrulionStatus(rawValue: raw) ?? .internalError
+            if st == .bufferTooSmall {
+                let req = Int(needed)
+                guard req > 0 && req <= Self.maxBufferCapacity else {
+                    throw BrulionBridgeError.ffiStatus(.internalError)
+                }
+                capacity = req
+                continue
+            }
+            if st == .ok || st == .rpcError {
+                let count = min(Int(needed), buffer.count)
+                guard let text = String(bytes: buffer.prefix(count), encoding: .utf8) else {
+                    throw BrulionBridgeError.invalidUtf8
+                }
+                return BrulionRpcResponse(status: st, json: text)
+            }
+            throw BrulionBridgeError.ffiStatus(st)
+        }
+        throw BrulionBridgeError.ffiStatus(.internalError)
+    }
+
+    /// Serializes the current `UiStateSnapshot` JSON using two-phase sizing.
+    public func uiState() throws -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        guard handle != 0 else {
+            throw BrulionBridgeError.sessionClosed
+        }
+        return try Self.queryTwoPhaseString { ptr, len, needed in
+            brulion_blood_session_ui_state(handle, ptr, len, needed)
+        }
+    }
+
+    /// Looks up a trilingual EN/PL/DE UI string with optional CLDR pluralization.
+    public static func i18nTranslate(locale: String, key: String, count: UInt64? = nil) throws -> String {
+        let locBytes = Array(locale.utf8)
+        let keyBytes = Array(key.utf8)
+        var dummyByte: UInt8 = 0
+        let countVal = count ?? 0
+        let hasCount: UInt32 = count == nil ? 0 : 1
+        return try queryTwoPhaseString { ptr, len, needed in
+            locBytes.withUnsafeBufferPointer { lBuf in
+                keyBytes.withUnsafeBufferPointer { kBuf in
+                    brulion_blood_i18n_translate(
+                        lBuf.baseAddress ?? UnsafePointer(&dummyByte),
+                        lBuf.count,
+                        kBuf.baseAddress ?? UnsafePointer(&dummyByte),
+                        kBuf.count,
+                        countVal,
+                        hasCount,
+                        ptr,
+                        len,
+                        needed
+                    )
+                }
+            }
+        }
+    }
+
     /// Verifies that `encryption.status` and `lock.status` fail closed with
     /// `STATUS_RPC_ERROR` and `"delegate_rust_ffi"` (hybrid audited Rust TCB invariant).
     public func verifyRustCryptoTcb() -> Bool {
