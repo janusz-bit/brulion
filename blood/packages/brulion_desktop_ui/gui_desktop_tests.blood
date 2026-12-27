@@ -98,6 +98,11 @@ test "editing note marks DirtyDraftRegistry, blocks dirty tab close, and persist
         assert s.pending_leave is .Some(.OpenPage(_))
         assert s.store.overlays.has_blocking_overlay()
         dispatch_msg(mut s, .CancelPendingLeave)
+        // Creating a new page while dirty MUST also block instead of dropping unsaved edits
+        dispatch_msg(mut s, .CreateNewPage)
+        assert s.pending_leave is .Some(.CreateNewPage)
+        assert s.store.overlays.has_blocking_overlay()
+        dispatch_msg(mut s, .CancelPendingLeave)
         assert s.pending_leave.is_none()
 
         // Explicitly Save -> persists via `page.write`
@@ -126,11 +131,14 @@ test "journal capture and task toggle mutate vault state through brulion_shell" 
         assert j_read.ok
         assert j_read.result_json.contains("Test headless PNG verification pass")
 
-        // Toggle an open task and verify open task count drops back to before_open
+        // Open a page with tasks, navigate to Tasks view, and toggle a task from that page:
+        // must NOT hijack destination back to Page!
+        dispatch_msg(mut s, .OpenPage("Projects/Native GUI Roadmap.md"))
+        dispatch_msg(mut s, .Navigate(.Tasks))
         let toggled = false
         for i in 0..s.tasks.len() {
             let t = s.tasks[i]
-            if !t.done {
+            if !t.done && t.path == "Projects/Native GUI Roadmap.md" {
                 dispatch_msg(mut s, .ToggleTaskRow { path: t.path.clone(), line_idx: t.line_idx })
                 toggled = true
                 break
@@ -138,6 +146,7 @@ test "journal capture and task toggle mutate vault state through brulion_shell" 
         }
         assert toggled
         assert s.open_task_count == before_open
+        assert s.store.destination is .Tasks
     }
 }
 
@@ -201,7 +210,16 @@ test "interactive Scene.input_with drives rail activation and theme toggle end-t
     }
 }
 
-test "Wide 1440x900 desktop shell passes pkg/ui layout linter with all four bands open" {
+priv fn assert_no_layout_findings(w: ui.Scene<Msg>, label: str) {
+    let findings = ui.lint_layout(w, ui.LayoutLintConfig {})
+    let msg = ""
+    for fi in 0..findings.len() {
+        msg = "${msg} [${label}] ${findings[fi].detail}"
+    }
+    assert msg == ""
+}
+
+test "Wide 1440x900 desktop shell passes pkg/ui layout linter across EVERY view, inspector tab, and modal" {
     provide { std.sys.MemFs } {
         let cfg = LaunchConfig { width_pt: 1440.0, height_pt: 900.0 }
         let s = DesktopState.boot(cfg)
@@ -211,24 +229,74 @@ test "Wide 1440x900 desktop shell passes pkg/ui layout linter with all four band
         assert panes.show_tabs
         assert panes.show_inspector_pane
         assert panes.show_statusbar
+        assert !s.next_reminder_text.is_empty()
+        assert !s.agent_items.is_empty()
 
         let w = ui.Scene.open<Msg>(2048u64, 1440.0, 900.0)
         let sh = ui.FakeShell {}
-        step_scene(mut w, s, mut sh)
-        let findings_j = ui.lint_layout(w, ui.LayoutLintConfig {})
-        let msg_j = ""
-        for fi in 0..findings_j.len() {
-            msg_j = "${msg_j} | ${findings_j[fi].detail}"
-        }
-        assert msg_j == ""
 
+        // 1. Journal + Day inspector
+        step_scene(mut w, s, mut sh)
+        assert_no_layout_findings(w, "journal")
+
+        // 2. Page Editor + Outline & Links inspector
         dispatch_msg(mut s, .OpenPage("Projects/Native GUI Roadmap.md"))
         step_scene(mut w, s, mut sh)
-        let findings_p = ui.lint_layout(w, ui.LayoutLintConfig {})
-        let msg_p = ""
-        for fi in 0..findings_p.len() {
-            msg_p = "${msg_p} | ${findings_p[fi].detail}"
-        }
-        assert msg_p == ""
+        assert_no_layout_findings(w, "page-outline")
+
+        dispatch_msg(mut s, .SetInspectorTab(.Links))
+        step_scene(mut w, s, mut sh)
+        assert_no_layout_findings(w, "page-links")
+
+        // 3. Dirty page edit -> navigate to Journal -> resume same dirty tab MUST preserve edits!
+        dispatch_msg(mut s, .EditActiveBlock("- Unsaved draft preserved across tab switch"))
+        assert s.store.dirty_drafts.is_dirty("Projects/Native GUI Roadmap.md")
+        dispatch_msg(mut s, .Navigate(.Journal))
+        dispatch_msg(mut s, .OpenPage("Projects/Native GUI Roadmap.md"))
+        assert s.store.destination is .Page
+        assert s.editor_lines[s.active_line_idx] == "- Unsaved draft preserved across tab switch"
+
+        // 4. Unsaved Changes modal overlay
+        dispatch_msg(mut s, .OpenPage("Notes/Nocny 2 Design System.md"))
+        assert s.pending_leave is .Some(.OpenPage(_))
+        step_scene(mut w, s, mut sh)
+        assert_no_layout_findings(w, "unsaved-modal")
+        dispatch_msg(mut s, .ConfirmDiscardAndLeave)
+
+        // 5. All Pages
+        dispatch_msg(mut s, .Navigate(.AllPages))
+        step_scene(mut w, s, mut sh)
+        assert_no_layout_findings(w, "all-pages")
+
+        // 6. Tasks (open + completed)
+        dispatch_msg(mut s, .Navigate(.Tasks))
+        step_scene(mut w, s, mut sh)
+        assert_no_layout_findings(w, "tasks-open")
+        dispatch_msg(mut s, .ToggleTasksShowCompleted)
+        step_scene(mut w, s, mut sh)
+        assert_no_layout_findings(w, "tasks-with-done")
+
+        // 7. Search (empty + live results)
+        dispatch_msg(mut s, .Navigate(.Search))
+        step_scene(mut w, s, mut sh)
+        assert_no_layout_findings(w, "search-empty")
+        dispatch_msg(mut s, .EditSearchQuery("Nocny"))
+        assert !s.search_hits.is_empty()
+        step_scene(mut w, s, mut sh)
+        assert_no_layout_findings(w, "search-hits")
+
+        // 8. Agents view (dedicated workspace view, not falling through to Journal!)
+        dispatch_msg(mut s, .Navigate(.Agents))
+        assert s.store.destination is .Agents
+        step_scene(mut w, s, mut sh)
+        assert_no_layout_findings(w, "agents")
+
+        // 9. Settings view (Nocny 2 & Papier 2)
+        dispatch_msg(mut s, .Navigate(.Settings))
+        step_scene(mut w, s, mut sh)
+        assert_no_layout_findings(w, "settings-dark")
+        dispatch_msg(mut s, .ToggleTheme)
+        step_scene(mut w, s, mut sh)
+        assert_no_layout_findings(w, "settings-light")
     }
 }

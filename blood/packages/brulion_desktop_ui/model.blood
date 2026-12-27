@@ -67,6 +67,15 @@ pub struct TaskRow {
     pub due: str
     pub overdue: bool
     pub has_reminder: bool
+    pub reminder_time: str
+}
+
+/// One `#agent` / `@agent` note block surfaced in the Agents view and sidebar footer.
+@derive(Eq, Show)
+pub struct AgentItemRow {
+    pub path: str
+    pub page_title: str
+    pub text: str
 }
 
 /// One search match surfaced by `search.query`.
@@ -83,6 +92,7 @@ pub struct SearchHitRow {
 pub enum PendingLeaveAction {
     CloseTab(str)
     OpenPage(str)
+    CreateNewPage
 }
 
 /// Startup configuration parsed from CLI flags (supports live window & `--headless-render`).
@@ -91,6 +101,10 @@ pub struct LaunchConfig {
     pub vault_dir: str = ""
     pub initial_view: str = "journal"
     pub initial_page: str = ""
+    pub initial_query: str = ""
+    pub initial_inspector_tab: str = ""
+    pub demo_dirty: bool = false
+    pub demo_unsaved_modal: bool = false
     pub light_theme: bool = false
     pub show_inspector: bool = true
     pub snapshot_once: bool = false
@@ -156,6 +170,7 @@ pub struct DesktopState {
     pub search_query: str
     pub search_hits: Vec<SearchHitRow>
     pub tasks: Vec<TaskRow>
+    pub agent_items: Vec<AgentItemRow>
     pub show_completed_tasks: bool
     pub inspector_tab: InspectorTab
     pub crypto_tcb: CryptoTcbStatus
@@ -166,6 +181,7 @@ pub struct DesktopState {
     pub open_task_count: u64
     pub overdue_task_count: u64
     pub next_reminder_label: str
+    pub next_reminder_text: str
 }
 
 /// Default reference clock used for deterministic sample vaults and headless renders.
@@ -372,7 +388,7 @@ pub fn seed_sample_vault(mut shell: brulion_shell.AppShell, vault_root: str) nee
     let today_md = "# 2026-12-27\n\n- Review [[Native GUI Roadmap]] milestones and Phase 1 deliverables #gui\n- [ ] Verify headless PNG renders for [[Nocny 2 Design System]] ⏰ 17:30 📅 2026-12-27\n- [ ] Audit E2EE FFI delegation across Desktop and Mobile shells 📅 2026-12-25\n- [x] Lock Blood pkg/ui + wgpu-native v29 toolchain ✅ 2026-12-27\n- Agent summarized C11 ABI contract parity and zero-stub checks #agent\n"
     let yesterday_md = "# 2026-12-26\n\n- Decided on two native GUIs: Blood pkg/ui for desktop and Jetpack Compose for mobile.\n- [x] Complete Waves 1-8 Blood workspace migration ✅ 2026-12-26\n- Connected [[Architecture & E2EE]] to audited Rust ChaCha20-Poly1305 FFI.\n"
     let roadmap_md = "# Native GUI Roadmap\n\nTags: #gui #blood #roadmap\n\n## Phase 1 — Shell & Editor\n- Unified desktop shell in Blood pkg/ui over Vulkan/Metal/D3D12\n- Direct calls to brulion_shell (217 RPCs) and brulion_ui_state\n- [ ] Verify Nocny 2 and Papier 2 surface contrast ratios ⏰ 19:00 📅 2026-12-27\n- [ ] Finish live block outliner editing with DirtyDraftRegistry guard\n\n## Phase 2 — Rich Surfaces\n- Linked references in [[Nocny 2 Design System]] and [[Architecture & E2EE]]\n- Calendar month/week grid, Tasks filters, and Canvas board\n"
-    let nocny_md = "# Nocny 2 Design System\n\nTags: #design #nocny2\n\n## Creative North Star\n- True black ground (#000000) for the note; five near-black layers above it.\n- One warm light: Night Coral (#ff7a66) marks today, current place, and one primary action.\n- Colour has one job each: amber for alarms, crimson for overdue, violet for agents and tags.\n\n## Three Voices\n- Literata for reading what you wrote, Inter for operating, JetBrains Mono for measuring.\n- See also [[Native GUI Roadmap]] and [[2026-12-27]].\n"
+    let nocny_md = "# Nocny 2 Design System\n\nTags: #design #nocny2\n\n## Creative North Star\n- True black ground (`#000000`) for the note; five near-black layers above it.\n- One warm light: Night Coral (`#ff7a66`) marks today, current place, and one primary action.\n- Colour has one job each: amber for alarms, crimson for overdue, violet for agents and tags.\n\n## Three Voices\n- Literata for reading what you wrote, Inter for operating, JetBrains Mono for measuring.\n- See also [[Native GUI Roadmap]] and [[2026-12-27]].\n"
     let e2ee_md = "# Architecture & E2EE\n\nTags: #security #e2ee #rust\n\n## Trusted Computing Base\n- All 12 encryption.* and lock.* RPCs fail closed in pure Blood with delegate_rust_ffi.\n- Audited Rust ChaCha20-Poly1305, Argon2id, and rustls stay pinned behind blood/ffi-bridge/.\n- [ ] Run live FFI bridge test suite on release build 📅 2026-12-28\n- Reference: [[Native GUI Roadmap]]\n"
     let ideas_md = "# Quick Ideas\n\nTags: #inbox #ideas\n\n- Support keyboard-first navigation (Ctrl+K palette, Ctrl+O switcher, Ctrl+B sidebar).\n- Keep production Tauri v2 + web/ completely untouched until full parity.\n- Capture offline mobile notes with Android exact alarms and home-screen widgets.\n"
 
@@ -464,6 +480,7 @@ pub fn DesktopState.boot(cfg: LaunchConfig) -> DesktopState needs { std.sys.Fs }
         search_query: ""
         search_hits: []
         tasks: []
+        agent_items: []
         show_completed_tasks: false
         inspector_tab: .Day
         crypto_tcb: tcb
@@ -474,6 +491,7 @@ pub fn DesktopState.boot(cfg: LaunchConfig) -> DesktopState needs { std.sys.Fs }
         open_task_count: 0u64
         overdue_task_count: 0u64
         next_reminder_label: ""
+        next_reminder_text: ""
     }
 
     state.refresh_vault_projections()
@@ -486,7 +504,7 @@ pub fn DesktopState.boot(cfg: LaunchConfig) -> DesktopState needs { std.sys.Fs }
         state.open_page_immediate("Projects/Native GUI Roadmap.md")
     } else {
         state.store.destination = initial_dest
-        state.inspector_tab = if initial_dest is .Journal { .Day } else { .Outline }
+        state.inspector_tab = if initial_dest is .Journal || initial_dest is .Tasks { .Day } else { .Outline }
         // Preload first favorite/project page into tab strip so tabs show realistic workspace state
         if state.pages.len() > 0u64 {
             let preferred = "Projects/Native GUI Roadmap.md"
@@ -502,10 +520,45 @@ pub fn DesktopState.boot(cfg: LaunchConfig) -> DesktopState needs { std.sys.Fs }
         }
     }
 
+    if !cfg.initial_query.trim().is_empty() {
+        state.search_query = cfg.initial_query.trim()
+        state.execute_search()
+    }
+
+    let insp_arg = cfg.initial_inspector_tab.trim()
+    if insp_arg == "outline" {
+        state.inspector_tab = .Outline
+    } else if insp_arg == "links" {
+        state.inspector_tab = .Links
+    } else if insp_arg == "day" {
+        state.inspector_tab = .Day
+    }
+
+    if cfg.demo_dirty {
+        if state.active_page.is_none() {
+            state.open_page_immediate("Projects/Native GUI Roadmap.md")
+        }
+        if state.active_line_idx < state.editor_lines.len() {
+            state.editor_lines[state.active_line_idx] = "- Unified desktop shell in Blood pkg/ui (edited draft)"
+            mark_active_dirty(mut state)
+            state.status_banner = "Unsaved edits"
+        }
+        if cfg.demo_unsaved_modal {
+            state.pending_leave = .Some(.OpenPage("Notes/Nocny 2 Design System.md"))
+            state.store.overlays.push(brulion_ui_state.OverlayEntry {
+                id: "unsaved-leave-prompt"
+                kind: .UnsavedPrompt
+                blocking: true
+                passive: false
+                z_index: brulion_ui_state.Z_MODAL
+            })
+        }
+    }
+
     state
 }
 
-/// Refreshes pages, folders, journal stream cards, tasks, and status metrics from `shell`.
+/// Refreshes pages, folders, journal stream cards, tasks, agent items, and status metrics from `shell`.
 pub fn DesktopState.refresh_vault_projections(mut s: DesktopState) needs { std.sys.Fs } {
     // 1. Tree folders
     let tree_rep = s.shell.call("tree.list", "{}")
@@ -532,9 +585,10 @@ pub fn DesktopState.refresh_vault_projections(mut s: DesktopState) needs { std.s
     }
     s.total_word_count = words
 
-    // 3. Journal stream
+    // 3. Journal stream & live `#agent` / `@agent` entries
     let j_rep = s.shell.call("journal.list", "{\"limit\":14}")
     let j_cards: Vec<JournalDayCard> = []
+    let out_agents: Vec<AgentItemRow> = []
     if j_rep.ok {
         let days = std.json.decode<Vec<brulion_shell.JournalDaySummaryDto>>(j_rep.result_json) catch {
             std.json.Bad { .. } => []
@@ -568,7 +622,15 @@ pub fn DesktopState.refresh_vault_projections(mut s: DesktopState) needs { std.s
                     if li == 0u64 && trimmed.starts_with("# ") {
                         continue
                     }
-                    blocks.push(parse_block_row(li, lines[li], s.today_iso, false))
+                    let row = parse_block_row(li, lines[li], s.today_iso, false)
+                    if row.tick is .Agent {
+                        out_agents.push(AgentItemRow {
+                            path: d.path.clone()
+                            page_title: format_day_heading(d.date)
+                            text: row.display_text.clone()
+                        })
+                    }
+                    blocks.push(row)
                 }
             }
             let is_today = d.date == s.today_iso
@@ -592,6 +654,7 @@ pub fn DesktopState.refresh_vault_projections(mut s: DesktopState) needs { std.s
         }
     }
     s.journal_days = j_cards
+    s.agent_items = out_agents
 
     // 4. Tasks & reminder projection from live index
     let indexed = s.shell.index.all_tasks(true)
@@ -599,6 +662,7 @@ pub fn DesktopState.refresh_vault_projections(mut s: DesktopState) needs { std.s
     let open_cnt: u64 = 0u64
     let overdue_cnt: u64 = 0u64
     let next_rem = ""
+    let next_rem_txt = ""
     for i in 0..indexed.len() {
         let t = indexed[i]
         let done = !(t.status is brulion_markdown.TaskStatus.Todo || t.status is brulion_markdown.TaskStatus.Doing)
@@ -614,25 +678,29 @@ pub fn DesktopState.refresh_vault_projections(mut s: DesktopState) needs { std.s
             }
         }
         let has_rem = t.text.contains("⏰")
+        let rem_t = if has_rem { extract_reminder_time(t.text) } else { "" }
+        let clean_txt = clean_display_text(t.text)
         if !done && has_rem && next_rem.is_empty() {
-            let rt = extract_reminder_time(t.text)
-            next_rem = if rt.is_empty() { "17:30" } else { rt }
+            next_rem = if rem_t.is_empty() { "alarm" } else { rem_t.clone() }
+            next_rem_txt = clean_txt.clone()
         }
         out_tasks.push(TaskRow {
             path: t.path.clone()
             page_title: brulion_vault.page_title_from_rel(t.path)
             line_idx: t.line_idx
-            text: clean_display_text(t.text)
+            text: clean_txt
             done
             due: due_s
             overdue: is_overdue
             has_reminder: has_rem
+            reminder_time: rem_t
         })
     }
     s.tasks = out_tasks
     s.open_task_count = open_cnt
     s.overdue_task_count = overdue_cnt
     s.next_reminder_label = next_rem
+    s.next_reminder_text = next_rem_txt
 }
 
 /// Loads `path` from `brulion_shell` into the active page editor and updates Inspector projections.
@@ -759,7 +827,7 @@ pub fn DesktopState.execute_search(mut s: DesktopState) needs { std.sys.Fs } {
         out.push(SearchHitRow {
             path: hits[i].path.clone()
             title: hits[i].title.clone()
-            snippet: hits[i].snippet.clone()
+            snippet: clean_display_text(hits[i].snippet)
             score: hits[i].score
         })
     }
@@ -775,6 +843,26 @@ priv fn mark_active_dirty(mut s: DesktopState) {
     }
 }
 
+/// Creates a new note immediately and opens it in the editor.
+priv fn create_new_page_immediate(mut s: DesktopState) needs { std.sys.Fs } {
+    let idx = s.new_page_counter
+    s.new_page_counter += 1u64
+    let title = "Untitled ${idx}"
+    let path = "Notes/${title}.md"
+    let content = "# ${title}\n\n- Start writing here\n"
+    let rep = s.shell.call(
+        "page.create"
+        "{\"path\":${std.json.encode(path)},\"content\":${std.json.encode(content)}}"
+    )
+    if rep.ok {
+        s.refresh_vault_projections()
+        s.open_page_immediate(path)
+        s.status_banner = "Created ${path}"
+    } else {
+        s.status_banner = "Create failed: ${rep.error_message}"
+    }
+}
+
 /// Pure-Blood reducer processing every `Msg` against `brulion_shell` + `brulion_ui_state`.
 pub fn update_desktop(
     mut s: DesktopState
@@ -784,7 +872,7 @@ pub fn update_desktop(
     match move msg {
         .Navigate(dest) => {
             s.store.navigate(dest, .None)
-            if dest is .Journal {
+            if dest is .Journal || dest is .Tasks {
                 s.inspector_tab = .Day
             } else if dest is .Page {
                 if s.active_page.is_none() && !s.pages.is_empty() {
@@ -827,8 +915,13 @@ pub fn update_desktop(
             s.status_banner = if next_dark { "Theme: Nocny 2 (Dark)" } else { "Theme: Papier 2 (Light)" }
         }
         .OpenPage(path) => {
-            // Protect unsaved changes in current note before switching to a different note
-            if s.active_page is .Some(cur) && cur.path != path && s.store.dirty_drafts.is_dirty(cur.path) {
+            // Returning to the currently edited dirty note must keep unsaved edits intact.
+            if s.active_page is .Some(cur) && cur.path == path && s.store.dirty_drafts.is_dirty(cur.path) {
+                s.store.destination = .Page
+                s.inspector_tab = .Outline
+                s.status_banner = "Resumed unsaved draft: ${cur.title}"
+            } else if s.active_page is .Some(cur) && cur.path != path && s.store.dirty_drafts.is_dirty(cur.path) {
+                // Protect unsaved changes in current note before switching to a different note
                 s.pending_leave = .Some(.OpenPage(path))
                 s.store.overlays.push(brulion_ui_state.OverlayEntry {
                     id: "unsaved-leave-prompt"
@@ -873,7 +966,9 @@ pub fn update_desktop(
             }
         }
         .ConfirmSaveAndLeave => {
-            let _ = s.save_active_page()
+            if !s.save_active_page() {
+                return move cmds
+            }
             let _ = s.store.overlays.remove("unsaved-leave-prompt")
             let action = s.pending_leave.clone()
             s.pending_leave = .None
@@ -896,6 +991,7 @@ pub fn update_desktop(
                     }
                 }
                 .Some(.OpenPage(p)) => s.open_page_immediate(p)
+                .Some(.CreateNewPage) => create_new_page_immediate(mut s)
                 .None => {}
             }
         }
@@ -929,6 +1025,7 @@ pub fn update_desktop(
                     }
                 }
                 .Some(.OpenPage(p)) => s.open_page_immediate(p)
+                .Some(.CreateNewPage) => create_new_page_immediate(mut s)
                 .None => {}
             }
             s.status_banner = "Discarded unsaved edits"
@@ -1022,21 +1119,18 @@ pub fn update_desktop(
             }
         }
         .CreateNewPage => {
-            let idx = s.new_page_counter
-            s.new_page_counter += 1u64
-            let title = "Untitled ${idx}"
-            let path = "Notes/${title}.md"
-            let content = "# ${title}\n\n- Start writing here\n"
-            let rep = s.shell.call(
-                "page.create"
-                "{\"path\":${std.json.encode(path)},\"content\":${std.json.encode(content)}}"
-            )
-            if rep.ok {
-                s.refresh_vault_projections()
-                s.open_page_immediate(path)
-                s.status_banner = "Created ${path}"
+            if s.active_page is .Some(cur) && s.store.dirty_drafts.is_dirty(cur.path) {
+                s.pending_leave = .Some(.CreateNewPage)
+                s.store.overlays.push(brulion_ui_state.OverlayEntry {
+                    id: "unsaved-leave-prompt"
+                    kind: .UnsavedPrompt
+                    blocking: true
+                    passive: false
+                    z_index: brulion_ui_state.Z_MODAL
+                })
+                s.status_banner = "Unsaved edits in ${cur.title}"
             } else {
-                s.status_banner = "Create failed: ${rep.error_message}"
+                create_new_page_immediate(mut s)
             }
         }
         .EditSidebarFilter(val) => {
@@ -1074,7 +1168,7 @@ pub fn update_desktop(
             let rep = s.shell.call("tasks.toggle", "{\"pageId\":${pj},\"lineIdx\":${line_idx}}")
             if rep.ok {
                 s.refresh_vault_projections()
-                if s.active_page is .Some(ap) && ap.path == path && !s.store.dirty_drafts.is_dirty(path) {
+                if s.store.destination is .Page && s.active_page is .Some(ap) && ap.path == path && !s.store.dirty_drafts.is_dirty(path) {
                     s.open_page_immediate(path)
                 }
                 s.status_banner = "Toggled task"

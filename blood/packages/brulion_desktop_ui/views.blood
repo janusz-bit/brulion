@@ -118,7 +118,7 @@ priv fn draw_rail(s: DesktopState, p: DesktopPalette, mut v: ui.View<Msg>) {
 
         // Group 2: Search · Agents
         draw_rail_item(mut v, p, "nav_search", "Sr", s.store.destination is .Search, 0u64, false, false, .Navigate(.Search))
-        draw_rail_item(mut v, p, "nav_agents", "Ag", s.store.destination is .Agents, 1u64, false, true, .Navigate(.Agents))
+        draw_rail_item(mut v, p, "nav_agents", "Ag", s.store.destination is .Agents, s.agent_items.len(), false, true, .Navigate(.Agents))
 
         v.space()
 
@@ -305,7 +305,7 @@ priv fn draw_page_tree(s: DesktopState, p: DesktopPalette, mut v: ui.View<Msg>) 
                 v.text("albl", "Agents", row_txt_sel_st)
             }
             let sub_st = v.style(ui.Style { font: font_label(), color: .Some(p.ink_muted) })
-            v.text("asub", "1 thread · C11 ABI parity", sub_st)
+            v.text("asub", "${s.agent_items.len()} agent note(s) · live vault", sub_st)
         }
     }
 }
@@ -392,8 +392,11 @@ priv fn draw_tab_strip(s: DesktopState, p: DesktopPalette, mut v: ui.View<Msg>) 
         v.space()
 
         // Pane toggles & theme switcher
-        v.button_styled("tog_tree", if s.store.sidebar_open { "Tree" } else { "Tree +" }, if s.store.sidebar_open { nav_btn_on_st } else { nav_btn_st }, .ToggleSidebar)
-        v.button_styled("tog_insp", if s.store.inspector_open { "Inspector" } else { "Inspector +" }, if s.store.inspector_open { nav_btn_on_st } else { nav_btn_st }, .ToggleInspector)
+        let panes_bar = s.store.pane_visibility()
+        if !(s.store.destination is .Settings) {
+            v.button_styled("tog_tree", if panes_bar.show_tree { "Tree" } else { "Tree +" }, if panes_bar.show_tree { nav_btn_on_st } else { nav_btn_st }, .ToggleSidebar)
+            v.button_styled("tog_insp", if panes_bar.show_inspector_pane { "Inspector" } else { "Inspector +" }, if panes_bar.show_inspector_pane { nav_btn_on_st } else { nav_btn_st }, .ToggleInspector)
+        }
         v.button_styled("tog_theme", if p.dark { "Papier 2" } else { "Nocny 2" }, nav_btn_st, .ToggleTheme)
     }
 }
@@ -786,6 +789,9 @@ priv fn draw_all_pages_view(s: DesktopState, p: DesktopPalette, mut v: ui.View<M
     })
     let title_st = v.style(ui.Style { font: font_body_medium(), color: .Some(p.ink) })
     let meta_st = v.style(ui.Style { font: font_meta_mono(), color: .Some(p.ink_muted) })
+    let dirty_dot_st = v.style(ui.Style { corners: .Circle, bg: .Some(p.coral) })
+    let tag_chip_st = v.style(ui.Style { corners: .Capsule, bg: .Some(p.violet_tint), pad: ui.Insets.xy(8.0, 2.0) })
+    let tag_txt_st = v.style(ui.Style { font: font_label(), color: .Some(p.violet) })
     let primary_st = v.style(ui.Style {
         bg: .Some(p.coral)
         hover_bg: .Some(p.coral_text)
@@ -806,10 +812,27 @@ priv fn draw_all_pages_view(s: DesktopState, p: DesktopPalette, mut v: ui.View<M
 
         for i in 0..s.pages.len() {
             let pg = s.pages[i]
-            v.row_ix(i, ui.Box { max_w: READING_MEASURE_PT + 60.0, align: .Center, justify: .SpaceBetween, style: row_st }) { mut v =>
+            if !is_page_in_filter(pg, s.sidebar_filter) {
+                continue
+            }
+            let dirty = s.store.dirty_drafts.is_dirty(pg.path)
+            v.row_ix(i, ui.Box { max_w: READING_MEASURE_PT + 60.0, align: .Center, justify: .SpaceBetween, gap: 12.0, style: row_st }) { mut v =>
                 v.on_click(.OpenPage(pg.path.clone()))
-                v.col("pl", ui.Box { w: .Hug, gap: 2.0 }) { mut v =>
-                    v.text("pt", pg.title, title_st)
+                v.col("pl", ui.Box { w: .Hug, gap: 4.0 }) { mut v =>
+                    v.row("pt_r", ui.Box { w: .Hug, align: .Center, gap: 8.0 }) { mut v =>
+                        if dirty {
+                            v.rect("pd", ui.Box { w: .Fixed { pt: 7.0 }, h: .Fixed { pt: 7.0 }, style: dirty_dot_st })
+                        }
+                        v.text("pt", pg.title, title_st)
+                        for ti in 0..pg.tags.len() {
+                            if ti >= 3u64 {
+                                break
+                            }
+                            v.col_ix(ti, ui.Box { w: .Hug, style: tag_chip_st }) { mut v =>
+                                v.text("tg", "#${pg.tags[ti]}", tag_txt_st)
+                            }
+                        }
+                    }
                     v.text("pp", pg.path, meta_st)
                 }
                 v.text("pm", "${pg.word_count}w · ${pg.task_count}t · ${pg.link_count}l", meta_st)
@@ -818,7 +841,54 @@ priv fn draw_all_pages_view(s: DesktopState, p: DesktopPalette, mut v: ui.View<M
     }
 }
 
-/// Tasks view backed by live `brulion_shell` index + `tasks.toggle`.
+/// Renders one interactive task card inside `draw_tasks_view` with a crisp Nocny 2 vector checkbox.
+priv fn draw_task_card(
+    mut v: ui.View<Msg>
+    ix: u64
+    prefix: str
+    t: TaskRow
+    row_st: ui.StyleId
+    chk_open_st: ui.StyleId
+    chk_done_st: ui.StyleId
+    chk_done_fill: ui.StyleId
+    txt_st: ui.StyleId
+    done_st: ui.StyleId
+    meta_st: ui.StyleId
+    chip_over_st: ui.StyleId
+    chip_over_txt: ui.StyleId
+    chip_rem_st: ui.StyleId
+    chip_rem_txt: ui.StyleId
+) {
+    v.row_at(prefix, ix, ui.Box { max_w: READING_MEASURE_PT + 60.0, align: .Center, gap: 12.0, style: row_st }) { mut v =>
+        v.on_click(.ToggleTaskRow { path: t.path.clone(), line_idx: t.line_idx })
+        v.col("chk", ui.Box { w: .Fixed { pt: 18.0 }, h: .Fixed { pt: 18.0 }, align: .Center, justify: .Center, style: if t.done { chk_done_st } else { chk_open_st } }) { mut v =>
+            if t.done {
+                v.rect("x", ui.Box { w: .Fixed { pt: 8.0 }, h: .Fixed { pt: 8.0 }, style: chk_done_fill })
+            }
+        }
+        v.col("tl", ui.Box { gap: 4.0 }) { mut v =>
+            v.text("tt", t.text, if t.done { done_st } else { txt_st })
+            v.row("tm", ui.Box { w: .Hug, align: .Center, gap: 8.0 }) { mut v =>
+                v.text("tp", t.page_title, meta_st)
+                if t.overdue {
+                    v.col("co", ui.Box { w: .Hug, style: chip_over_st }) { mut v =>
+                        v.text("cot", "${t.due} · overdue", chip_over_txt)
+                    }
+                } else if !t.due.is_empty() && !t.done && t.due != t.page_title {
+                    v.text("td", t.due, meta_st)
+                }
+                if t.has_reminder && !t.done {
+                    let rem_lbl = if t.reminder_time.is_empty() { "alarm" } else { t.reminder_time.clone() }
+                    v.col("cr", ui.Box { w: .Hug, style: chip_rem_st }) { mut v =>
+                        v.text("crt", rem_lbl, chip_rem_txt)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Tasks view backed by live `brulion_shell` index + `tasks.toggle`, grouped into Overdue, Active, and Completed.
 priv fn draw_tasks_view(s: DesktopState, p: DesktopPalette, mut v: ui.View<Msg>) {
     let head_st = v.style(ui.Style { font: font_day_heading(), color: .Some(p.ink) })
     let sec_overdue_st = v.style(ui.Style { font: font_label(), color: .Some(p.crimson_text) })
@@ -827,30 +897,54 @@ priv fn draw_tasks_view(s: DesktopState, p: DesktopPalette, mut v: ui.View<Msg>)
         radius: 10.0
         bg: .Some(p.layer2)
         hover_bg: .Some(p.layer3)
-        pad: ui.Insets.xy(12.0, 10.0)
+        pad: ui.Insets.xy(14.0, 10.0)
     })
+    let chk_open_st = v.style(ui.Style {
+        radius: 5.0
+        border_w: 1.5
+        border: .Some(p.ink_muted)
+    })
+    let chk_done_st = v.style(ui.Style {
+        radius: 5.0
+        bg: .Some(p.green_tint)
+        border_w: 1.5
+        border: .Some(p.green)
+    })
+    let chk_done_fill = v.style(ui.Style { radius: 2.5, bg: .Some(p.green) })
     let txt_st = v.style(ui.Style { font: font_reading(), color: .Some(p.ink) })
     let done_st = v.style(ui.Style { font: font_reading(), color: .Some(p.ink_muted) })
     let meta_st = v.style(ui.Style { font: font_meta_mono(), color: .Some(p.ink_muted) })
     let chip_over_st = v.style(ui.Style { corners: .Capsule, bg: .Some(p.crimson_tint), pad: ui.Insets.xy(8.0, 2.0) })
     let chip_over_txt = v.style(ui.Style { font: font_label(), color: .Some(p.crimson_text) })
     let chip_rem_st = v.style(ui.Style { corners: .Capsule, bg: .Some(p.amber_tint), pad: ui.Insets.xy(8.0, 2.0) })
-    let chip_rem_txt = v.style(ui.Style { font: font_label(), color: .Some(p.amber) })
+    let chip_rem_txt = v.style(ui.Style { font: font_meta_mono(), color: .Some(p.amber) })
     let toggle_btn_st = v.style(ui.Style {
         bg: .Some(p.layer3)
         hover_bg: .Some(p.layer4)
         color: .Some(p.ink)
         radius: 8.0
-        pad: ui.Insets.xy(12.0, 6.0)
+        pad: ui.Insets.xy(12.0, 7.0)
         font: font_label()
     })
+
+    let active_non_overdue: u64 = if s.open_task_count >= s.overdue_task_count {
+        s.open_task_count - s.overdue_task_count
+    } else {
+        0u64
+    }
+    let done_cnt: u64 = 0u64
+    for i in 0..s.tasks.len() {
+        if s.tasks[i].done {
+            done_cnt += 1u64
+        }
+    }
 
     v.scroll("tasks_scroll", ui.Box { h: .Fill, pad: ui.Insets.all(28.0), gap: 14.0 }) { mut v =>
         v.row("tk_hdr", ui.Box { max_w: READING_MEASURE_PT + 60.0, align: .Center, justify: .SpaceBetween }) { mut v =>
             v.text("h", "Tasks · ${s.open_task_count} open", head_st)
             v.button_styled(
                 "tk_show_done"
-                if s.show_completed_tasks { "Hide completed" } else { "Show completed" }
+                if s.show_completed_tasks { "Hide completed" } else { "Show completed (${done_cnt})" }
                 toggle_btn_st
                 .ToggleTasksShowCompleted
             )
@@ -858,32 +952,104 @@ priv fn draw_tasks_view(s: DesktopState, p: DesktopPalette, mut v: ui.View<Msg>)
 
         if s.overdue_task_count > 0u64 {
             v.text("over_lbl", "Overdue (${s.overdue_task_count})", sec_overdue_st)
-        } else {
-            v.text("open_lbl", "Active tasks", sec_st)
+            for i in 0..s.tasks.len() {
+                let t = s.tasks[i]
+                if t.done || !t.overdue {
+                    continue
+                }
+                draw_task_card(mut v, i, "ov", t, row_st, chk_open_st, chk_done_st, chk_done_fill, txt_st, done_st, meta_st, chip_over_st, chip_over_txt, chip_rem_st, chip_rem_txt)
+            }
         }
 
-        for i in 0..s.tasks.len() {
-            let t = s.tasks[i]
-            if t.done && !s.show_completed_tasks {
-                continue
+        if active_non_overdue > 0u64 {
+            v.text("open_lbl", "Active (${active_non_overdue})", sec_st)
+            for i in 0..s.tasks.len() {
+                let t = s.tasks[i]
+                if t.done || t.overdue {
+                    continue
+                }
+                draw_task_card(mut v, i, "ac", t, row_st, chk_open_st, chk_done_st, chk_done_fill, txt_st, done_st, meta_st, chip_over_st, chip_over_txt, chip_rem_st, chip_rem_txt)
             }
-            v.row_ix(i, ui.Box { max_w: READING_MEASURE_PT + 60.0, align: .Center, justify: .SpaceBetween, gap: 10.0, style: row_st }) { mut v =>
-                v.on_click(.ToggleTaskRow { path: t.path.clone(), line_idx: t.line_idx })
-                v.col("tl", ui.Box { gap: 4.0 }) { mut v =>
-                    v.text("tt", if t.done { "[x] ${t.text}" } else { "[ ] ${t.text}" }, if t.done { done_st } else { txt_st })
-                    v.row("tm", ui.Box { w: .Hug, align: .Center, gap: 8.0 }) { mut v =>
-                        v.text("tp", t.page_title, meta_st)
-                        if t.overdue {
-                            v.col("co", ui.Box { w: .Hug, style: chip_over_st }) { mut v =>
-                                v.text("cot", "${t.due} · overdue", chip_over_txt)
-                            }
-                        }
-                        if t.has_reminder {
-                            v.col("cr", ui.Box { w: .Hug, style: chip_rem_st }) { mut v =>
-                                v.text("crt", "Reminder", chip_rem_txt)
-                            }
+        }
+
+        if s.show_completed_tasks && done_cnt > 0u64 {
+            v.text("done_lbl", "Completed (${done_cnt})", sec_st)
+            for i in 0..s.tasks.len() {
+                let t = s.tasks[i]
+                if !t.done {
+                    continue
+                }
+                draw_task_card(mut v, i, "dn", t, row_st, chk_open_st, chk_done_st, chk_done_fill, txt_st, done_st, meta_st, chip_over_st, chip_over_txt, chip_rem_st, chip_rem_txt)
+            }
+        }
+    }
+}
+
+/// Dedicated Agents view (`docs/CODE.md` & `DESIGN.md` "Agents") surfaced when `Ag` is active.
+priv fn draw_agents_view(s: DesktopState, p: DesktopPalette, mut v: ui.View<Msg>) {
+    let head_st = v.style(ui.Style { font: font_day_heading(), color: .Some(p.ink) })
+    let sub_st = v.style(ui.Style { font: font_body(), color: .Some(p.ink_muted) })
+    let sec_st = v.style(ui.Style { font: font_label(), color: .Some(p.ink_muted) })
+    let card_st = v.style(ui.Style {
+        radius: 12.0
+        bg: .Some(p.layer2)
+        pad: ui.Insets.xy(16.0, 12.0)
+    })
+    let row_st = v.style(ui.Style {
+        radius: 10.0
+        bg: .Some(p.layer2)
+        hover_bg: .Some(p.layer3)
+        pad: ui.Insets.xy(14.0, 12.0)
+    })
+    let pill_st = v.style(ui.Style { corners: .Capsule, bg: .Some(p.violet_tint), pad: ui.Insets.xy(10.0, 3.0) })
+    let pill_txt = v.style(ui.Style { font: font_label(), color: .Some(p.violet) })
+    let title_st = v.style(ui.Style { font: font_body_medium(), color: .Some(p.ink) })
+    let body_st = v.style(ui.Style { font: font_reading(), color: .Some(p.ink) })
+    let mono_st = v.style(ui.Style { font: font_meta_mono(), color: .Some(p.ink_muted) })
+    let ok_st = v.style(ui.Style { font: font_label(), color: .Some(p.green) })
+    let btn_st = v.style(ui.Style {
+        bg: .Some(p.layer3)
+        hover_bg: .Some(p.layer4)
+        color: .Some(p.ink)
+        radius: 8.0
+        pad: ui.Insets.xy(12.0, 7.0)
+        font: font_label()
+    })
+
+    v.scroll("agents_scroll", ui.Box { h: .Fill, pad: ui.Insets.all(28.0), gap: 16.0 }) { mut v =>
+        v.row("ag_hdr", ui.Box { max_w: READING_MEASURE_PT + 60.0, align: .Center, justify: .SpaceBetween }) { mut v =>
+            v.row("ag_hl", ui.Box { w: .Hug, align: .Center, gap: 10.0 }) { mut v =>
+                v.text("h", "Agents", head_st)
+                v.col("ag_p", ui.Box { w: .Hug, style: pill_st }) { mut v =>
+                    v.text("pt", "MCP · ACP", pill_txt)
+                }
+            }
+            v.button_styled("ag_back", "Back to Journal", btn_st, .Navigate(.Journal))
+        }
+
+        v.col("ag_status", ui.Box { max_w: READING_MEASURE_PT + 60.0, gap: 6.0, style: card_st }) { mut v =>
+            v.text("st_t", "Agent Control & Security Boundary", title_st)
+            v.text("st_s", s.crypto_tcb.summary, ok_st)
+            v.text("st_m", "Vault: ${s.vault_name} · ${s.pages.len()} pages · ${s.open_task_count} open tasks · 217 NativeBlood + 12 RustCryptoFfi RPCs", mono_st)
+            v.text("st_d", "Interactive multi-agent Code threads, diff checkpoints, and integrated terminal arrive in Phase 2.", sub_st)
+        }
+
+        v.text("ag_sec", "Agent activity in notebook (${s.agent_items.len()})", sec_st)
+        if s.agent_items.is_empty() {
+            v.text("ag_none", "No blocks tagged #agent or @agent in this vault yet.", sub_st)
+        } else {
+            for i in 0..s.agent_items.len() {
+                let it = s.agent_items[i]
+                v.col_ix(i, ui.Box { max_w: READING_MEASURE_PT + 60.0, gap: 6.0, style: row_st }) { mut v =>
+                    v.on_click(.OpenPage(it.path.clone()))
+                    v.row("ah", ui.Box { align: .Center, justify: .SpaceBetween }) { mut v =>
+                        v.text("ap", it.page_title, title_st)
+                        v.col("ab", ui.Box { w: .Hug, style: pill_st }) { mut v =>
+                            v.text("abt", "agent", pill_txt)
                         }
                     }
+                    v.text("at", it.text, body_st)
+                    v.text("af", it.path, mono_st)
                 }
             }
         }
@@ -1056,7 +1222,9 @@ priv fn draw_inspector(s: DesktopState, p: DesktopPalette, mut v: ui.View<Msg>) 
                     } else {
                         for i in 0..s.active_outline.len() {
                             let h = s.active_outline[i]
-                            v.row_ix(i, ui.Box { pad: ui.Insets { left: (h.level.to_f32() - 1.0) * 10.0, top: 3.0, right: 4.0, bottom: 3.0, specified: true } }) { mut v =>
+                            let target_idx = if h.line_idx > 1u64 { h.line_idx - 2u64 } else { 0u64 }
+                            v.row_ix(i, ui.Box { pad: ui.Insets { left: (h.level.to_f32() - 1.0) * 10.0 + 4.0, top: 4.0, right: 6.0, bottom: 4.0, specified: true }, style: row_click_st }) { mut v =>
+                                v.on_click(.SelectBlock(target_idx))
                                 v.text("ht", h.text, item_st)
                             }
                         }
@@ -1076,11 +1244,15 @@ priv fn draw_inspector(s: DesktopState, p: DesktopPalette, mut v: ui.View<Msg>) 
                         }
                     }
                     v.text("fh", "Outgoing links (${s.active_forward_links.len()})", sec_lbl_st)
-                    for i in 0..s.active_forward_links.len() {
-                        let fl = s.active_forward_links[i]
-                        v.row_at("fl", i, ui.Box { style: row_click_st }) { mut v =>
-                            v.on_click(.OpenPage(fl.clone()))
-                            v.text("f", brulion_vault.page_title_from_rel(fl), link_st)
+                    if s.active_forward_links.is_empty() {
+                        v.text("fe", "No outgoing links on this page.", muted_st)
+                    } else {
+                        for i in 0..s.active_forward_links.len() {
+                            let fl = s.active_forward_links[i]
+                            v.row_at("fl", i, ui.Box { style: row_click_st }) { mut v =>
+                                v.on_click(.OpenPage(fl.clone()))
+                                v.text("f", brulion_vault.page_title_from_rel(fl), link_st)
+                            }
                         }
                     }
                 }
@@ -1091,7 +1263,9 @@ priv fn draw_inspector(s: DesktopState, p: DesktopPalette, mut v: ui.View<Msg>) 
                         let rem_txt = v.style(ui.Style { font: font_label(), color: .Some(p.amber) })
                         v.col("rem_c", ui.Box { gap: 2.0, style: rem_card }) { mut v =>
                             v.text("rl", "Next reminder · ${s.next_reminder_label}", rem_txt)
-                            v.text("rs", "Verify headless PNG renders", muted_st)
+                            if !s.next_reminder_text.is_empty() {
+                                v.text("rs", s.next_reminder_text, muted_st)
+                            }
                         }
                     }
                     v.text("dt", "Open tasks (${s.open_task_count})", sec_lbl_st)
@@ -1262,6 +1436,7 @@ pub fn draw_desktop(s: DesktopState, mut v: ui.View<Msg>) {
                                 .AllPages => draw_all_pages_view(s, p, mut v)
                                 .Tasks => draw_tasks_view(s, p, mut v)
                                 .Search => draw_search_view(s, p, mut v)
+                                .Agents => draw_agents_view(s, p, mut v)
                                 .Settings => draw_settings_view(s, p, mut v)
                                 _ => draw_journal_view(s, p, mut v)
                             }

@@ -32,6 +32,28 @@ priv fn parse_cli_args(args: Vec<str>) -> LaunchConfig {
             i += 2u64
             continue
         }
+        if a == "--query" && i + 1u64 < args.len() {
+            cfg.initial_query = args[i + 1u64].clone()
+            cfg.initial_view = "search"
+            i += 2u64
+            continue
+        }
+        if a == "--inspector-tab" && i + 1u64 < args.len() {
+            cfg.initial_inspector_tab = args[i + 1u64].clone()
+            i += 2u64
+            continue
+        }
+        if a == "--demo-dirty" {
+            cfg.demo_dirty = true
+            i += 1u64
+            continue
+        }
+        if a == "--demo-unsaved-modal" {
+            cfg.demo_dirty = true
+            cfg.demo_unsaved_modal = true
+            i += 1u64
+            continue
+        }
         if a == "--theme" && i + 1u64 < args.len() {
             let t = args[i + 1u64]
             cfg.light_theme = t == "light" || t == "papier2"
