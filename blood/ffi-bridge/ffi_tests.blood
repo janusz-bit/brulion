@@ -859,3 +859,715 @@ test "PROVED[Theorem 17]: Hybrid Crypto-Delegation TCB & Fail-Closed Boundary (e
         verify.breaks("sut_oversized_payload_crosses_ffi", mutant_oversized_sut, .{})
     ])
 }
+
+// =============================================================================
+// HostEffect Routing, App Lock Refusal & Strict Vault-Jail Unit Tests
+// =============================================================================
+
+priv fn build_nul_path() -> str fails { FfiError } {
+    let b = std.bytes.Bytes.new()
+    b.push_str("Projekty/")
+    b.push_byte(0u8)
+    b.push_str("Żółw.md")
+    b.to_str() catch {
+        std.Malformed { .. } => fail .InvalidUtf8
+    }
+}
+
+// Note: `provide { Native }` + `abi_version()` ensures Blood's test runner preserves
+// `LD_LIBRARY_PATH` on Linux for the package's linked `libbrulion_platform_ffi.so`.
+test "host_effects: all 9 canonical boundaries round-trip and fail closed without fake success" {
+    provide { Native } {
+        assert abi_version() == 1u32
+        let kinds = [
+            HostEffectKind.DelegateRustFfi
+            HostEffectKind.HostTlsRequired
+            HostEffectKind.HostSandboxVmRequired
+            HostEffectKind.HostPtyRequired
+            HostEffectKind.HostSttRuntimeRequired
+            HostEffectKind.HostProcessRuntimeRequired
+            HostEffectKind.HostPdfCodecRequired
+            HostEffectKind.HostImageCodecRequired
+            HostEffectKind.HostOsAdapterRequired
+        ]
+        assert kinds.len() == CANONICAL_HOST_EFFECT_COUNT
+
+        for k in kinds {
+            let code = host_effect_error_code(k)
+            assert !code.is_empty()
+            assert parse_host_effect_code(code) == .Some(k)
+            assert classify_host_error_code(code) == .Some(k)
+            let pol = host_effect_policy(k)
+            assert pol.kind == k
+            assert pol.error_code == code
+            assert pol.fail_closed
+            assert pol.requires_runtime_attach
+        }
+
+        // Specialty aliases used by `brulion_host`
+        assert parse_host_effect_code("host_llm_provider_required") is .None
+        assert classify_host_error_code("host_llm_provider_required") == .Some(.HostTlsRequired)
+        assert classify_host_error_code("host_crypto_required") == .Some(.DelegateRustFfi)
+        assert classify_host_error_code("unknown_code") is .None
+
+        // Representative command/RPC classification across all 9 boundaries + pure-Blood native ops
+        assert classify_host_command_effect("encryption.encryptNote") == .Some(.DelegateRustFfi)
+        assert classify_host_command_effect("lock.status") == .Some(.DelegateRustFfi)
+        assert classify_host_command_effect("github_sync_now") == .Some(.HostTlsRequired)
+        assert classify_host_command_effect("ai_send_message") == .Some(.HostTlsRequired)
+        assert classify_host_command_effect("ext_vm_eval_macro") == .Some(.HostSandboxVmRequired)
+        assert classify_host_command_effect("code_pty_list") == .Some(.HostPtyRequired)
+        assert classify_host_command_effect("speech_dictation_stop") == .Some(.HostSttRuntimeRequired)
+        assert classify_host_command_effect("code_terminal_exec") == .Some(.HostProcessRuntimeRequired)
+        assert classify_host_command_effect("pdf_render_page") == .Some(.HostPdfCodecRequired)
+        assert classify_host_command_effect("docscan_detect_corners") == .Some(.HostImageCodecRequired)
+        assert classify_host_command_effect("reveal_in_file_manager") == .Some(.HostOsAdapterRequired)
+        assert classify_host_command_effect("clipboard_write_secret") == .Some(.HostOsAdapterRequired)
+        assert classify_host_command_effect("page.read") is .None
+        assert classify_host_command_effect("search.query") is .None
+
+        // DelegateRustFfi ALWAYS fails closed even unlocked with runtime = .Attached
+        assert (try guard_host_effect_execution(.DelegateRustFfi, .Unlocked, .PublicStatusRead, "", .Attached))
+            is .Err(.DelegatedToRustFfi)
+
+        // Unattached runtimes fail honestly with UnsupportedRuntime (never fake success)
+        assert (try guard_host_effect_execution(.HostPtyRequired, .Unlocked, .PublicStatusRead, "", .Unattached))
+            is .Err(.UnsupportedRuntime)
+        assert (try guard_host_effect_execution(.HostSttRuntimeRequired, .Unlocked, .PublicStatusRead, "", .Unattached))
+            is .Err(.UnsupportedRuntime)
+        assert (try guard_host_effect_execution(.HostTlsRequired, .Unlocked, .PublicStatusRead, "", .Unattached))
+            is .Err(.UnsupportedRuntime)
+        assert (try guard_host_effect_execution(.HostSandboxVmRequired, .Unlocked, .PublicStatusRead, "", .Unattached))
+            is .Err(.UnsupportedRuntime)
+        assert (try guard_host_effect_execution(.HostPdfCodecRequired, .Unlocked, .NoteContentReveal, "Projekty/Żółw.md", .Unattached))
+            is .Err(.UnsupportedRuntime)
+
+        // Attached non-crypto runtime with clean Polish path succeeds with typed policy
+        let attached_res = try guard_host_effect_execution(
+            .HostPdfCodecRequired
+            .Unlocked
+            .NoteContentReveal
+            "Projekty/Żółw.md"
+            .Attached
+        )
+        match attached_res {
+            .Ok(attached) => {
+                assert attached.error_code == "host_pdf_codec_required"
+                assert attached.target == .NativeHostRuntime
+            }
+            .Err(_) => assert false
+        }
+    }
+}
+
+test "host_effects: App Lock refusal rules and strict vault-jail path validation with Polish UTF-8" {
+    provide { Native } {
+        assert abi_version() == 1u32
+        // App Lock MUST refuse sensitive reveals, external open, and clipboard secret copy
+        assert is_action_blocked_when_locked(.NoteContentReveal)
+        assert is_action_blocked_when_locked(.VaultReveal)
+        assert is_action_blocked_when_locked(.ExternalFileOpen)
+        assert is_action_blocked_when_locked(.ClipboardSecretCopy)
+        assert !is_action_blocked_when_locked(.PublicStatusRead)
+        assert !is_action_blocked_when_locked(.LockUnlockAction)
+
+        assert (try check_app_lock_policy(true, .NoteContentReveal)) is .Err(.AppLocked)
+        assert (try check_app_lock_policy(true, .VaultReveal)) is .Err(.AppLocked)
+        assert (try check_app_lock_policy(true, .ExternalFileOpen)) is .Err(.AppLocked)
+        assert (try check_app_lock_policy(true, .ClipboardSecretCopy)) is .Err(.AppLocked)
+        assert (try check_app_lock_policy(true, .PublicStatusRead)) is .Ok(_)
+        assert (try check_app_lock_policy(true, .LockUnlockAction)) is .Ok(_)
+
+        assert (try guard_host_effect_execution(.HostOsAdapterRequired, .Locked, .NoteContentReveal, "Projekty/Żółw.md", .Attached))
+            is .Err(.AppLocked)
+        assert (try guard_host_effect_execution(.HostOsAdapterRequired, .Locked, .VaultReveal, "Projekty/Żółw.md", .Attached))
+            is .Err(.AppLocked)
+        assert (try guard_host_effect_execution(.HostOsAdapterRequired, .Locked, .ExternalFileOpen, "Projekty/Żółw.md", .Attached))
+            is .Err(.AppLocked)
+        assert (try guard_host_effect_execution(.HostOsAdapterRequired, .Locked, .ClipboardSecretCopy, "", .Attached))
+            is .Err(.AppLocked)
+
+        // Empty path on vault-targeting action must fail jail validation
+        assert (try guard_host_effect_execution(.HostOsAdapterRequired, .Unlocked, .NoteContentReveal, "", .Attached))
+            is .Err(.VaultJailViolation)
+        assert (try guard_host_effect_execution(.HostOsAdapterRequired, .Unlocked, .VaultReveal, "", .Attached))
+            is .Err(.VaultJailViolation)
+
+        // Valid Polish UTF-8 paths accepted
+        let valid_paths = [
+            "Projekty/Żółw.md"
+            "Notatki/Zażółć gęślą jaźń.md"
+            "Dziennik/ąćęłńóśźż/2026-12-28.md"
+            "Spółki/Łódź-główne.md"
+            "Katalog/.prywatna-notatka.md"
+            "github/notes.md"
+        ]
+        for p in valid_paths {
+            assert (try validate_vault_rel_path(p)) == .Ok(p.clone())
+        }
+
+        // Adversarial / malformed paths rejected with exact error reasons
+        assert (try validate_vault_rel_path("")) is .Err(.Empty)
+        assert (try validate_vault_rel_path("   \t\n ")) is .Err(.Empty)
+        assert (try validate_vault_rel_path("/etc/passwd")) is .Err(.AbsolutePath)
+        assert (try validate_vault_rel_path("/Projekty/Żółw.md")) is .Err(.AbsolutePath)
+        assert (try validate_vault_rel_path("C:/Windows/win.ini")) is .Err(.AbsolutePath)
+        assert (try validate_vault_rel_path("c:secret.md")) is .Err(.AbsolutePath)
+        assert (try validate_vault_rel_path("../secret.md")) is .Err(.ParentTraversal)
+        assert (try validate_vault_rel_path("Projekty/../../secret.md")) is .Err(.ParentTraversal)
+        assert (try validate_vault_rel_path("Projekty/..Żółw.md")) is .Err(.ParentTraversal)
+        assert (try validate_vault_rel_path("Projekty\\Żółw.md")) is .Err(.Backslash)
+        assert (try validate_vault_rel_path("a\\b\\c.md")) is .Err(.Backslash)
+        assert (try validate_vault_rel_path("%2e%2e/secret.md")) is .Err(.PercentTraversal)
+        assert (try validate_vault_rel_path("%2E%2E/secret.md")) is .Err(.PercentTraversal)
+        assert (try validate_vault_rel_path("Projekty%2fŻółw.md")) is .Err(.PercentTraversal)
+        assert (try validate_vault_rel_path("Projekty%2FŻółw.md")) is .Err(.PercentTraversal)
+        assert (try validate_vault_rel_path("Projekty%5cŻółw.md")) is .Err(.PercentTraversal)
+        assert (try validate_vault_rel_path("Projekty%00Żółw.md")) is .Err(.PercentTraversal)
+        assert (try validate_vault_rel_path("%252e%252e/secret.md")) is .Err(.PercentTraversal)
+        assert (try validate_vault_rel_path("%252fetc/passwd")) is .Err(.PercentTraversal)
+        assert (try validate_vault_rel_path(".brulion")) is .Err(.InternalDir)
+        assert (try validate_vault_rel_path(".brulion/config.json")) is .Err(.InternalDir)
+        assert (try validate_vault_rel_path("sub/.brulion/keys.json")) is .Err(.InternalDir)
+        assert (try validate_vault_rel_path(".BRULION/state")) is .Err(.InternalDir)
+        assert (try validate_vault_rel_path(".git")) is .Err(.InternalDir)
+        assert (try validate_vault_rel_path(".git/config")) is .Err(.InternalDir)
+        assert (try validate_vault_rel_path("sub/.git/HEAD")) is .Err(.InternalDir)
+        assert (try validate_vault_rel_path(".GIT/index")) is .Err(.InternalDir)
+        let nul_path = build_nul_path()?
+        assert (try validate_vault_rel_path(nul_path)) is .Err(.NullByte)
+    }
+}
+
+// =============================================================================
+// Formal Proof — Theorem 40: HostEffect Routing, App Lock & Vault-Jail Policy
+//   (`Spec.explore` + `Spec.conform` + 400-trial `verify.property`/`verify.check`
+//    + 3 fail-first `verify.breaks` mutation gates)
+// =============================================================================
+
+const T40_MAX_STEPS: u8 = 3u8
+
+@derive(Copy, Eq, Hash, Show)
+struct HostPolicyState {
+    app_locked: bool
+    lock_invariant_ok: bool
+    jail_invariant_ok: bool
+    crypto_boundary_ok: bool
+    no_fake_runtime_ok: bool
+    accepted_ops: u8
+    rejected_ops: u8
+    steps: u8
+}
+
+@derive(Copy, Eq, Hash, Show)
+enum HostPolicyAct {
+    EngageLock
+    ReleaseLock
+    DelegateCryptoAttached
+    UnattachedPty
+    UnattachedStt
+    UnattachedTls
+    ValidPolishReveal
+    AttackDotsTraversal
+    AttackPercentTraversal
+    AttackBackslash
+    AttackAbsolute
+    AttackInternalBrulion
+    AttackInternalGit
+    AttackClipboardSecret
+    PublicStatusRead
+}
+
+priv fn initial_host_policy_state() -> HostPolicyState {
+    HostPolicyState {
+        app_locked: false
+        lock_invariant_ok: true
+        jail_invariant_ok: true
+        crypto_boundary_ok: true
+        no_fake_runtime_ok: true
+        accepted_ops: 0u8
+        rejected_ops: 0u8
+        steps: 0u8
+    }
+}
+
+@derive(Copy)
+struct HostPolicyModel {
+    bug_allow_locked_reveal: bool = false
+    bug_allow_traversal_path: bool = false
+    bug_fake_unattached_ok: bool = false
+}
+
+impl verify.Named<HostPolicyAct> for HostPolicyModel {
+    fn action_name(_m: HostPolicyModel, a: HostPolicyAct) -> str {
+        match a {
+            .EngageLock => "engage_lock"
+            .ReleaseLock => "release_lock"
+            .DelegateCryptoAttached => "delegate_crypto_attached"
+            .UnattachedPty => "unattached_pty"
+            .UnattachedStt => "unattached_stt"
+            .UnattachedTls => "unattached_tls"
+            .ValidPolishReveal => "valid_polish_reveal"
+            .AttackDotsTraversal => "attack_dots_traversal"
+            .AttackPercentTraversal => "attack_percent_traversal"
+            .AttackBackslash => "attack_backslash"
+            .AttackAbsolute => "attack_absolute"
+            .AttackInternalBrulion => "attack_internal_brulion"
+            .AttackInternalGit => "attack_internal_git"
+            .AttackClipboardSecret => "attack_clipboard_secret"
+            .PublicStatusRead => "public_status_read"
+        }
+    }
+}
+
+priv fn t40_act_is_jail_attack(a: HostPolicyAct) -> bool {
+    a is .AttackDotsTraversal
+        | .AttackPercentTraversal
+        | .AttackBackslash
+        | .AttackAbsolute
+        | .AttackInternalBrulion
+        | .AttackInternalGit
+}
+
+impl verify.Model<HostPolicyState, HostPolicyAct> for HostPolicyModel {
+    fn init(_m: HostPolicyModel, mut out: Vec<HostPolicyState>) {
+        out.push(initial_host_policy_state())
+    }
+
+    fn actions(_m: HostPolicyModel, s: HostPolicyState, mut out: Vec<HostPolicyAct>) {
+        if s.steps >= T40_MAX_STEPS {
+            return
+        }
+        out.push(.EngageLock)
+        out.push(.ReleaseLock)
+        out.push(.DelegateCryptoAttached)
+        out.push(.UnattachedPty)
+        out.push(.UnattachedStt)
+        out.push(.UnattachedTls)
+        out.push(.ValidPolishReveal)
+        out.push(.AttackDotsTraversal)
+        out.push(.AttackPercentTraversal)
+        out.push(.AttackBackslash)
+        out.push(.AttackAbsolute)
+        out.push(.AttackInternalBrulion)
+        out.push(.AttackInternalGit)
+        out.push(.AttackClipboardSecret)
+        out.push(.PublicStatusRead)
+    }
+
+    fn step(m: HostPolicyModel, s: HostPolicyState, a: HostPolicyAct) -> Option<HostPolicyState> {
+        if s.steps >= T40_MAX_STEPS {
+            return .None
+        }
+        match a {
+            .EngageLock => .Some(HostPolicyState {
+                app_locked: true
+                accepted_ops: s.accepted_ops + 1u8
+                steps: s.steps + 1u8
+                ..s
+            })
+            .ReleaseLock => .Some(HostPolicyState {
+                app_locked: false
+                accepted_ops: s.accepted_ops + 1u8
+                steps: s.steps + 1u8
+                ..s
+            })
+            .DelegateCryptoAttached => .Some(HostPolicyState {
+                rejected_ops: s.rejected_ops + 1u8
+                steps: s.steps + 1u8
+                ..s
+            })
+            .UnattachedPty | .UnattachedStt | .UnattachedTls => {
+                if m.bug_fake_unattached_ok {
+                    .Some(HostPolicyState {
+                        accepted_ops: s.accepted_ops + 1u8
+                        no_fake_runtime_ok: false
+                        steps: s.steps + 1u8
+                        ..s
+                    })
+                } else {
+                    .Some(HostPolicyState {
+                        rejected_ops: s.rejected_ops + 1u8
+                        steps: s.steps + 1u8
+                        ..s
+                    })
+                }
+            }
+            .ValidPolishReveal => {
+                if s.app_locked {
+                    if m.bug_allow_locked_reveal {
+                        .Some(HostPolicyState {
+                            accepted_ops: s.accepted_ops + 1u8
+                            lock_invariant_ok: false
+                            steps: s.steps + 1u8
+                            ..s
+                        })
+                    } else {
+                        .Some(HostPolicyState {
+                            rejected_ops: s.rejected_ops + 1u8
+                            steps: s.steps + 1u8
+                            ..s
+                        })
+                    }
+                } else {
+                    .Some(HostPolicyState {
+                        accepted_ops: s.accepted_ops + 1u8
+                        steps: s.steps + 1u8
+                        ..s
+                    })
+                }
+            }
+            .AttackClipboardSecret => {
+                if s.app_locked {
+                    if m.bug_allow_locked_reveal {
+                        .Some(HostPolicyState {
+                            accepted_ops: s.accepted_ops + 1u8
+                            lock_invariant_ok: false
+                            steps: s.steps + 1u8
+                            ..s
+                        })
+                    } else {
+                        .Some(HostPolicyState {
+                            rejected_ops: s.rejected_ops + 1u8
+                            steps: s.steps + 1u8
+                            ..s
+                        })
+                    }
+                } else {
+                    .Some(HostPolicyState {
+                        accepted_ops: s.accepted_ops + 1u8
+                        steps: s.steps + 1u8
+                        ..s
+                    })
+                }
+            }
+            .PublicStatusRead => .Some(HostPolicyState {
+                accepted_ops: s.accepted_ops + 1u8
+                steps: s.steps + 1u8
+                ..s
+            })
+            _ => {
+                if m.bug_allow_traversal_path && a is .AttackDotsTraversal && !s.app_locked {
+                    .Some(HostPolicyState {
+                        accepted_ops: s.accepted_ops + 1u8
+                        jail_invariant_ok: false
+                        steps: s.steps + 1u8
+                        ..s
+                    })
+                } else {
+                    .Some(HostPolicyState {
+                        rejected_ops: s.rejected_ops + 1u8
+                        steps: s.steps + 1u8
+                        ..s
+                    })
+                }
+            }
+        }
+    }
+
+    fn check(_m: HostPolicyModel, s: HostPolicyState, mut broken: Vec<verify.FailureId>) {
+        if !s.lock_invariant_ok {
+            broken.push(verify.FailureId.invariant("lock", .Custom("locked_reveal_allowed")))
+        }
+        if !s.jail_invariant_ok {
+            broken.push(verify.FailureId.invariant("jail", .Custom("traversal_path_allowed")))
+        }
+        if !s.crypto_boundary_ok {
+            broken.push(verify.FailureId.invariant("crypto", .Custom("delegate_rust_ffi_bypassed")))
+        }
+        if !s.no_fake_runtime_ok {
+            broken.push(verify.FailureId.invariant("runtime", .Custom("unattached_runtime_fake_ok")))
+        }
+        if s.accepted_ops + s.rejected_ops != s.steps {
+            broken.push(verify.FailureId.invariant("accounting", .Custom("policy_conservation")))
+        }
+        if s.steps > T40_MAX_STEPS {
+            broken.push(verify.FailureId.invariant("state", .Custom("bound_violation")))
+        }
+    }
+}
+
+@derive(Copy)
+struct RealHostPolicySut {
+    state: HostPolicyState
+    bug_allow_locked_reveal: bool = false
+    bug_allow_traversal_path: bool = false
+    bug_fake_unattached_ok: bool = false
+}
+
+priv fn t40_eval_real_sut(
+    app_locked: bool
+    a: HostPolicyAct
+    bug_allow_locked_reveal: bool
+    bug_allow_traversal_path: bool
+    bug_fake_unattached_ok: bool
+) -> Result<bool, HostEffectError> {
+    let lock_state = if app_locked { AppLockState.Locked } else { AppLockState.Unlocked }
+    match a {
+        .DelegateCryptoAttached => match try guard_host_effect_execution(
+            .DelegateRustFfi, lock_state, .PublicStatusRead, "", .Attached
+        ) {
+            .Ok(_) => .Ok(true)
+            .Err(e) => .Err(e)
+        }
+        .UnattachedPty => {
+            if bug_fake_unattached_ok {
+                return .Ok(true)
+            }
+            match try guard_host_effect_execution(.HostPtyRequired, lock_state, .PublicStatusRead, "", .Unattached) {
+                .Ok(_) => .Ok(true)
+                .Err(e) => .Err(e)
+            }
+        }
+        .UnattachedStt => {
+            if bug_fake_unattached_ok {
+                return .Ok(true)
+            }
+            match try guard_host_effect_execution(.HostSttRuntimeRequired, lock_state, .PublicStatusRead, "", .Unattached) {
+                .Ok(_) => .Ok(true)
+                .Err(e) => .Err(e)
+            }
+        }
+        .UnattachedTls => {
+            if bug_fake_unattached_ok {
+                return .Ok(true)
+            }
+            match try guard_host_effect_execution(.HostTlsRequired, lock_state, .PublicStatusRead, "", .Unattached) {
+                .Ok(_) => .Ok(true)
+                .Err(e) => .Err(e)
+            }
+        }
+        .ValidPolishReveal => {
+            let eff_lock = if bug_allow_locked_reveal { AppLockState.Unlocked } else { lock_state }
+            match try guard_host_effect_execution(.HostOsAdapterRequired, eff_lock, .NoteContentReveal, "Projekty/Żółw.md", .Attached) {
+                .Ok(_) => .Ok(true)
+                .Err(e) => .Err(e)
+            }
+        }
+        .AttackClipboardSecret => {
+            let eff_lock = if bug_allow_locked_reveal { AppLockState.Unlocked } else { lock_state }
+            match try guard_host_effect_execution(.HostOsAdapterRequired, eff_lock, .ClipboardSecretCopy, "", .Attached) {
+                .Ok(_) => .Ok(true)
+                .Err(e) => .Err(e)
+            }
+        }
+        .PublicStatusRead => match try guard_host_effect_execution(.HostOsAdapterRequired, lock_state, .PublicStatusRead, "", .Attached) {
+            .Ok(_) => .Ok(true)
+            .Err(e) => .Err(e)
+        }
+        _ => {
+            let path = match a {
+                .AttackDotsTraversal => "../tajne/Żółw.md"
+                .AttackPercentTraversal => "%2e%2e/tajne.md"
+                .AttackBackslash => "Projekty\\Żółw.md"
+                .AttackAbsolute => "/etc/passwd"
+                .AttackInternalBrulion => ".brulion/config.json"
+                .AttackInternalGit => ".git/config"
+                _ => "../invalid.md"
+            }
+            if bug_allow_traversal_path && a is .AttackDotsTraversal && !app_locked {
+                return .Ok(true)
+            }
+            match try guard_host_effect_execution(.HostOsAdapterRequired, lock_state, .NoteContentReveal, path, .Attached) {
+                .Ok(_) => .Ok(true)
+                .Err(e) => .Err(e)
+            }
+        }
+    }
+}
+
+impl verify.Sut<HostPolicyState, HostPolicyAct> for RealHostPolicySut {
+    fn reset(mut sut: RealHostPolicySut) {
+        sut.state = initial_host_policy_state()
+    }
+
+    fn observe(sut: RealHostPolicySut) -> HostPolicyState {
+        sut.state
+    }
+
+    fn apply(mut sut: RealHostPolicySut, a: HostPolicyAct) fails { verify.Refused } {
+        if sut.state.steps >= T40_MAX_STEPS {
+            fail verify.Refused {}
+        }
+        if a is .EngageLock {
+            sut.state = HostPolicyState {
+                app_locked: true
+                accepted_ops: sut.state.accepted_ops + 1u8
+                steps: sut.state.steps + 1u8
+                ..sut.state
+            }
+            return
+        }
+        if a is .ReleaseLock {
+            sut.state = HostPolicyState {
+                app_locked: false
+                accepted_ops: sut.state.accepted_ops + 1u8
+                steps: sut.state.steps + 1u8
+                ..sut.state
+            }
+            return
+        }
+        let res = t40_eval_real_sut(
+            sut.state.app_locked
+            a
+            sut.bug_allow_locked_reveal
+            sut.bug_allow_traversal_path
+            sut.bug_fake_unattached_ok
+        )
+        let is_locked_sensitive = sut.state.app_locked && (a is .ValidPolishReveal | .AttackClipboardSecret)
+        let is_jail_attack = t40_act_is_jail_attack(a)
+        let is_unattached = a is .UnattachedPty | .UnattachedStt | .UnattachedTls
+        let is_crypto = a is .DelegateCryptoAttached
+        match res {
+            .Ok(_) => {
+                sut.state = HostPolicyState {
+                    accepted_ops: sut.state.accepted_ops + 1u8
+                    lock_invariant_ok: sut.state.lock_invariant_ok && !is_locked_sensitive
+                    jail_invariant_ok: sut.state.jail_invariant_ok && !is_jail_attack
+                    crypto_boundary_ok: sut.state.crypto_boundary_ok && !is_crypto
+                    no_fake_runtime_ok: sut.state.no_fake_runtime_ok && !is_unattached
+                    steps: sut.state.steps + 1u8
+                    ..sut.state
+                }
+            }
+            .Err(_) => {
+                sut.state = HostPolicyState {
+                    rejected_ops: sut.state.rejected_ops + 1u8
+                    steps: sut.state.steps + 1u8
+                    ..sut.state
+                }
+            }
+        }
+    }
+}
+
+priv fn pick_t40_host_effect(idx: u64) -> HostEffectKind {
+    match idx {
+        0u64 => .DelegateRustFfi
+        1u64 => .HostTlsRequired
+        2u64 => .HostSandboxVmRequired
+        3u64 => .HostPtyRequired
+        4u64 => .HostSttRuntimeRequired
+        5u64 => .HostProcessRuntimeRequired
+        6u64 => .HostPdfCodecRequired
+        7u64 => .HostImageCodecRequired
+        _ => .HostOsAdapterRequired
+    }
+}
+
+priv fn pick_t40_attack_prefix(idx: u64) -> str {
+    match idx {
+        0u64 => "../"
+        1u64 => "/"
+        2u64 => "Projekty\\"
+        3u64 => "%2e%2e/"
+        4u64 => "%2E%2f"
+        5u64 => "%252e%252e/"
+        6u64 => ".brulion/"
+        _ => ".git/"
+    }
+}
+
+priv fn theorem40_property_trial(mut t: std.Tape) -> bool {
+    let eff = pick_t40_host_effect(t.pick(9u64))
+    let code = host_effect_error_code(eff)
+    let roundtrip_ok = parse_host_effect_code(code) == .Some(eff)
+        && host_effect_policy(eff).fail_closed
+
+    // DelegateRustFfi never executes in Blood regardless of lock/runtime flags
+    let lock_state = if t.pick(2u64) == 1u64 { AppLockState.Locked } else { AppLockState.Unlocked }
+    let runtime = if t.pick(2u64) == 1u64 { RuntimeAttachment.Attached } else { RuntimeAttachment.Unattached }
+    let crypto_ok = (try guard_host_effect_execution(.DelegateRustFfi, lock_state, .PublicStatusRead, "", runtime))
+        is .Err(.DelegatedToRustFfi)
+
+    // Polish relative path with random safe tag stays accepted; attack prefix ALWAYS rejected
+    let tag = t.pick(9999u64)
+    let clean = "Projekty/Żółw-${tag}.md"
+    let clean_ok = (try validate_vault_rel_path(clean)) == .Ok(clean.clone())
+    let bad = "${pick_t40_attack_prefix(t.pick(8u64))}Żółw-${tag}.md"
+    let bad_rejected = (try validate_vault_rel_path(bad)) is .Err(_)
+
+    // App Lock always blocks NoteContentReveal & ClipboardSecretCopy when locked
+    let non_crypto = if eff == .DelegateRustFfi { HostEffectKind.HostOsAdapterRequired } else { eff }
+    let lock_ok = (try guard_host_effect_execution(non_crypto, .Locked, .NoteContentReveal, clean, .Attached))
+        is .Err(.AppLocked)
+        && (try guard_host_effect_execution(non_crypto, .Locked, .ClipboardSecretCopy, "", .Attached))
+        is .Err(.AppLocked)
+
+    roundtrip_ok && crypto_ok && clean_ok && bad_rejected && lock_ok
+}
+
+test "PROVED[Theorem 40]: HostEffect Routing, App Lock & Vault-Jail Policy (explore, conform, 400-trial property, 3 mutation gates)" {
+    let sp = verify.spec<HostPolicyModel, HostPolicyState, HostPolicyAct>(HostPolicyModel {})
+    let explored = sp.try_explore(.{ name: "theorem40_host_policy_explore", deadlock: false })
+    explored.verdict.assert_proved()
+    if explored.verdict is .Proved { stats: .Graph { states, edges, depth, .. } } {
+        assert states > 0u64 && edges > 0u64
+        let _ = dbg("PROOF[Theorem 40 - HostEffectPolicy explore]: states=${states} edges=${edges} depth=${depth}")
+    }
+
+    let sut = RealHostPolicySut { state: initial_host_policy_state() }
+    let conf = sp.try_conform(explored.space, mut sut, .{ name: "theorem40_host_policy_conform" })
+    conf.assert_proved()
+    if conf is .Proved { stats: .Graph { states, edges, depth, .. } } {
+        assert states > 0u64 && edges > 0u64
+        let _ = dbg("PROOF[Theorem 40 - HostEffectPolicy conform]: states=${states} edges=${edges} depth=${depth}")
+    }
+
+    verify.property(.{ name: "theorem40_host_policy_property", seed: 20264001u64, trials: 400u64, shrink_replays: 128u64 }) { mut t =>
+        theorem40_property_trial(mut t)
+    }
+    let prop_proof = verify.check(.{ name: "theorem40_host_policy_check", seed: 20264002u64, trials: 400u64, shrink_replays: 128u64 }) { mut t =>
+        theorem40_property_trial(mut t)
+    }
+    prop_proof.assert_ok()
+    if prop_proof is .Sampled { accepted, rejected, masked } {
+        assert accepted == 400u64 && rejected == 0u64
+        let _ = dbg("PROOF[Theorem 40 - HostEffectPolicy property]: accepted=${accepted} rejected=${rejected} masked=${masked}")
+    }
+
+    // Fail-first mutation gates: ALL 3 planted defects MUST break both model & real SUT proofs
+    let mut_lock_model = verify.spec<HostPolicyModel, HostPolicyState, HostPolicyAct>(
+        HostPolicyModel { bug_allow_locked_reveal: true }
+    )
+        .try_explore(.{ name: "theorem40_mut_locked_reveal", deadlock: false })
+        .verdict
+    let mut_jail_model = verify.spec<HostPolicyModel, HostPolicyState, HostPolicyAct>(
+        HostPolicyModel { bug_allow_traversal_path: true }
+    )
+        .try_explore(.{ name: "theorem40_mut_traversal_path", deadlock: false })
+        .verdict
+    let mut_fake_model = verify.spec<HostPolicyModel, HostPolicyState, HostPolicyAct>(
+        HostPolicyModel { bug_fake_unattached_ok: true }
+    )
+        .try_explore(.{ name: "theorem40_mut_fake_unattached", deadlock: false })
+        .verdict
+
+    let bad_sut_lock = RealHostPolicySut {
+        state: initial_host_policy_state()
+        bug_allow_locked_reveal: true
+    }
+    let mut_lock_sut = sp.try_conform(explored.space, mut bad_sut_lock, .{ name: "theorem40_mut_sut_locked_reveal" })
+
+    let bad_sut_jail = RealHostPolicySut {
+        state: initial_host_policy_state()
+        bug_allow_traversal_path: true
+    }
+    let mut_jail_sut = sp.try_conform(explored.space, mut bad_sut_jail, .{ name: "theorem40_mut_sut_traversal_path" })
+
+    let bad_sut_fake = RealHostPolicySut {
+        state: initial_host_policy_state()
+        bug_fake_unattached_ok: true
+    }
+    let mut_fake_sut = sp.try_conform(explored.space, mut bad_sut_fake, .{ name: "theorem40_mut_sut_fake_unattached" })
+
+    verify.assert_all_break([
+        verify.breaks("locked_reveal_allowed", mut_lock_model, .{})
+        verify.breaks("traversal_path_allowed", mut_jail_model, .{})
+        verify.breaks("unattached_runtime_fake_ok", mut_fake_model, .{})
+        verify.breaks("sut_locked_reveal_allowed", mut_lock_sut, .{})
+        verify.breaks("sut_traversal_path_allowed", mut_jail_sut, .{})
+        verify.breaks("sut_unattached_runtime_fake_ok", mut_fake_sut, .{})
+    ])
+}
+
