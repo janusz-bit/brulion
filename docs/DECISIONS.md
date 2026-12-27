@@ -27,12 +27,29 @@ project, add a line here in the same commit.
 
 ## Paused
 
+* **2026-12-27 — Replacing Tauri v2 with standalone native GUI shells (`blood/native-shells/`).**
+  The user decided to keep Tauri v2 + React 19 (`web/`) as Brulion's shipped UI shell and instead
+  integrate the Blood (`v0.0.24`) C11 ABI engine (`libbrulion_blood`) inside `src-tauri/` (see
+  Chosen below). The Wave 5 native GUI prototypes (`blood/native-shells/{linux-gtk4,apple-swiftui,android-compose,windows-winui3}`)
+  and generated clients (`blood/native-clients/`) stay in the branch as paused reference artifacts.
 * **2026-12-03 — Atrament in C++.** "Not needed in my project, and a large expense; maybe later."
   The app draws with Qt again (`AppSettings::atramentPaused()`), the switches are hidden. Its Rust
   port (`atrament-rs`) was later superseded as the target UI by Tauri v2 (2026-12-07). docs/ATRAMENT.md.
 
 ## Chosen
 
+* **2026-12-27 — Keep Tauri v2 + React 19 (`web/`) and embed the Blood (`v0.0.24`) C11 ABI engine
+  (`libbrulion_blood`) inside `src-tauri/` (branch `feat/blood-migration`, Draft PR #1095).**
+  Instead of rewriting the shipped UI into separate native GUI toolkits, Brulion keeps its unified
+  Tauri v2 shell and React 19 frontend (`web/`) untouched while integrating `libbrulion_blood.{so,a}`
+  directly into `src-tauri/` (`src-tauri/src/blood_engine.rs`, opt-in `--features blood-engine` with
+  zero new Cargo dependencies plus Linux runtime `libloading` via `BRULION_BLOOD_LIB`). Verified
+  contract-exact RPCs (`writing.diff`, single-chunk `qr.encode`, timezone-anchored `dates.parse`)
+  route live through Blood in `Active` mode (with `Shadow` differential verification and `Off`
+  kill-switch), while all 12 audited E2EE/app-lock RPCs (`encryption.*`, `lock.*`) and TLS remain
+  unconditionally pinned to audited Rust. Status is exposed via `blood_engine_status` and
+  unlocked remote-control `app state` (`bloodEngine`). See `docs/TAURI.md` and
+  `docs/BLOOD-MIGRATION-REPORT.md`.
 * **2026-12-26 — Staged Blood migration prototype (Waves 1–5, branch `feat/blood-migration`, Draft PR #1095).**
   Evaluates migrating Brulion incrementally to [Blood](https://github.com/anomalyco/blood)
   (`v0.0.24`) without stubs or regressions: twenty-eight pure-Blood packages (`blood/packages/*`,

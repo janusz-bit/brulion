@@ -4701,11 +4701,19 @@ fn state_base<R: Runtime>(app: &AppHandle<R>, shared: &IpcShared) -> serde_json:
     if !ui.page_id.is_empty() {
         current_route["path"] = serde_json::Value::String(ui.page_id.clone());
     }
+    let blood_engine = app
+        .try_state::<Mutex<AppBackend>>()
+        .map(|state| {
+            let backend = state.lock().unwrap_or_else(|e| e.into_inner());
+            serde_json::to_value(backend.blood_engine_status()).unwrap_or(serde_json::Value::Null)
+        })
+        .unwrap_or(serde_json::Value::Null);
     serde_json::json!({
         "status": "ready",
         "ready": true,
         "version": env!("CARGO_PKG_VERSION"),
         "platform": std::env::consts::OS,
+        "bloodEngine": blood_engine,
         "vault": {
             "path": vault_path,
             "name": vault_name,

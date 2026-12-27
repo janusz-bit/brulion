@@ -47,12 +47,13 @@ All **229 canonical JSON-RPC methods** are accounted for with **zero stubs**:
 | `packages/brulion_cli` | 1–5 | `[.Fs, .Env, .Stdio, .Clock]` | Native `brulion-blood` CLI (**39 commands** across Waves 1–5) and **26 `blood bench` kernels** |
 | `ffi-bridge/` (isolated) | 1+3 | `[]` + 9-symbol `ffi` | Linear-typed `RustSession` (memory + disk `brulion_session_new`) binding `contracts/brulion_ffi.h`, hybrid crypto-delegation router (`encryption.*` & `lock.*`), typed E2EE wrappers |
 
-## Native Bindings & Platform Shells (`10,208` LOC)
+## Tauri v2 Integration & Native Bindings (`10,208` LOC)
 
+- **`src-tauri/` Tauri v2 Integration (Chosen 2026-12-27, `docs/DECISIONS.md`)** — Keeps Tauri v2 + React 19 (`web/`) untouched and embeds `libbrulion_blood.{so,a}` inside `src-tauri/src/blood_engine.rs` (`--features blood-engine` with zero new Cargo crates + Linux `libloading` via `BRULION_BLOOD_LIB`), routing verified contract-exact RPCs (`writing.diff`, single-chunk `qr.encode`, timezone-anchored `dates.parse`) live with `Active`/`Shadow`/`Off` modes, keeping all 12 `encryption.*`/`lock.*` RPCs pinned to audited Rust, and exposing `blood_engine_status` + `app state.bloodEngine`.
 - `blood/cabi/` — Generated `brulion_blood_ffi.h`, `compat_brulion_ffi.c` (100% `contracts/brulion_ffi.h` compatibility shim), and `test_cabi_host.c` (384 C11 assertions on both `cdylib` and `staticlib`).
 - `blood/wasm/` — Zero-dependency ES module `brulion-blood-wasm.mjs` (`WasmBridge` drop-in for `web/src/rpc/transports/wasm.ts`) + `test-wasm-e2e.mjs` (98 live Node 22 assertions).
-- `blood/native-clients/{swift,kotlin,gtk4,csharp}/` — 13 generated typed RPC/token/CSS files verified with `clang -Werror`, `gcc -Wpedantic`, and `.NET 10`.
-- `blood/native-shells/{linux-gtk4,apple-swiftui,android-compose,windows-winui3}/` — All 4 native platform UI shells wired to `libbrulion_blood`, with live verified C11 GTK4 controller, OpenJDK 21 JNI bridge, and .NET 10 P/Invoke suite.
+- `blood/native-clients/{swift,kotlin,gtk4,csharp}/` — 13 generated typed RPC/token/CSS files verified with `clang -Werror`, `gcc -Wpedantic`, and `.NET 10` (paused reference artifacts).
+- `blood/native-shells/{linux-gtk4,apple-swiftui,android-compose,windows-winui3}/` — All 4 native platform UI shell prototypes wired to `libbrulion_blood`, paused as reference artifacts per the 2026-12-27 decision to keep Tauri v2.
 
 ## Reproduction commands
 
@@ -65,16 +66,19 @@ Install Blood `v0.0.24` (`https://github.com/anomalyco/blood/releases/tag/v0.0.2
 # 2. Build & verify native C11 cdylib + staticlib + contracts/brulion_ffi.h compat (384 + 384 assertions)
 ./blood/scripts/test-cabi.sh
 
-# 3. Build freestanding Browser WASM (986.4 KiB gzip-9, 0 imports) & run live Node 22 E2E (98 assertions)
+# 3. Build libbrulion_blood.{so,a} & verify Tauri v2 integration (default + --features blood-engine)
+./blood/scripts/test-tauri-blood.sh
+
+# 4. Build freestanding Browser WASM (986.4 KiB gzip-9, 0 imports) & run live Node 22 E2E (98 assertions)
 ./blood/scripts/build-wasm.sh
 
-# 4. Build & verify all 4 native platform shells live (Linux GTK4 C11, Apple header, Android JNI/JVM, Windows .NET 10 P/Invoke)
+# 5. Build & verify all 4 native platform shell prototypes live (Linux GTK4 C11, Apple header, Android JNI/JVM, Windows .NET 10 P/Invoke)
 ./blood/scripts/test-native-shells.sh
 
-# 5. Build audited Rust libbrulion_platform_ffi.so and run live Blood -> Rust E2EE tests + Theorem 17 (4/4 tests)
+# 6. Build audited Rust libbrulion_platform_ffi.so and run live Blood -> Rust E2EE tests + Theorem 17 (4/4 tests)
 ./blood/scripts/test-ffi-bridge.sh
 
-# 6. Run all 26 statistical micro-benchmarks (-O3, 15 samples) & Wave 5 BIR 100%-loop-proved check
+# 7. Run all 26 statistical micro-benchmarks (-O3, 15 samples) & Wave 5 BIR 100%-loop-proved check
 (cd blood && blood bench --samples 15)
 (cd blood && blood profile brulion_ui_state.plural_category brulion_ui_state.wcag_contrast_ratio brulion_tui.sanitize_terminal_text brulion_codegen.escape_c_string brulion_ui_shells.solve_shell_layout --prove)
 ```

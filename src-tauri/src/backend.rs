@@ -34,6 +34,7 @@ use serde_json::{Value, json};
 
 pub(crate) use brulion_app_host::SystemHostClock;
 
+use crate::blood_engine::{BloodDispatchContext, BloodEngine, BloodEngineMode, BloodEngineStatus};
 use crate::extensions_vm::VmNotebook;
 use crate::legacy_qt::{LegacyQtSource, apply_legacy_qt_import_if_needed};
 use crate::paths::{
@@ -305,6 +306,7 @@ pub struct AppBackend {
     external_refreshes: ExternalRefreshCounts,
     tell_windows: Option<TellWindows>,
     reactions: Arc<ReactionFeed>,
+    blood_engine: BloodEngine,
 }
 
 /// The requests by which the editor saves a page: what the extensions' `"save"` reactions hear of.
@@ -617,6 +619,17 @@ impl AppBackend {
             }
         }
 
+        let blood_cfg_dir = state_path
+            .as_deref()
+            .and_then(Path::parent)
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let mut blood_engine =
+            BloodEngine::init(&blood_cfg_dir, &blood_cfg_dir, current_platform());
+        if let Some(root) = active_vault_path.as_deref() {
+            blood_engine.sync_vault_path(Some(root));
+        }
+
         let backend = Self {
             shell,
             state_path,
@@ -629,6 +642,7 @@ impl AppBackend {
             external_refreshes: ExternalRefreshCounts::default(),
             tell_windows: None,
             reactions: Arc::default(),
+            blood_engine,
         };
         timeline.mark("default-notebook");
         if should_persist_state {
@@ -636,6 +650,30 @@ impl AppBackend {
         }
         timeline.mark("persist");
         backend
+    }
+
+    /// Returns live status and routing telemetry for the optional embedded Blood C11 ABI engine.
+    pub fn blood_engine_status(&self) -> BloodEngineStatus {
+        self.blood_engine.status()
+    }
+
+    /// Overrides the embedded Blood engine dispatch mode (`Off`, `Shadow`, `Active`) at runtime.
+    pub fn set_blood_engine_mode(&mut self, mode: BloodEngineMode) {
+        self.blood_engine.set_mode(mode);
+        if mode != BloodEngineMode::Off {
+            self.blood_engine
+                .sync_vault_path(self.active_vault_path.as_deref());
+        }
+    }
+
+    fn blood_dispatch_context(&self) -> BloodDispatchContext {
+        let now = SystemHostClock::new().now_local();
+        let language = self.shell.settings_snapshot().language;
+        BloodDispatchContext {
+            now_date: now.date(),
+            now_time: now.time(),
+            language,
+        }
     }
 
     /// Builds full-text search documents for about `budget_ms` (see
@@ -1146,7 +1184,38 @@ impl AppBackend {
         // this RPC receive a fresh own-write echo timestamp.
         let _ = self.shell.drain_written_paths();
         let _ = self.shell.take_written_paths_lost();
+
+        let blood_ctx = if self.blood_engine.is_available()
+            && self.blood_engine.mode() != BloodEngineMode::Off
+        {
+            Some(self.blood_dispatch_context())
+        } else {
+            None
+        };
+        if let Some(ref ctx) = blood_ctx
+            && let Some(blood_result) = self.blood_engine.try_dispatch_rpc(method, &params, ctx)
+        {
+            let events = self.drain_events();
+            self.tell_lock();
+            return DispatchOutcome {
+                result: blood_result,
+                events,
+                watcher: WatcherTransition::default(),
+            };
+        }
+        let blood_shadow_params = if self.blood_engine.is_available()
+            && self.blood_engine.mode() == BloodEngineMode::Shadow
+        {
+            Some(params.clone())
+        } else {
+            None
+        };
+
         let mut result = self.shell.handle_rpc(method, params);
+        if let (Some(ctx), Some(p_snap)) = (blood_ctx.as_ref(), blood_shadow_params.as_ref()) {
+            self.blood_engine
+                .shadow_verify_rpc(method, p_snap, ctx, &result);
+        }
         let mut events = self.drain_events();
         let mut watcher = WatcherTransition::default();
 
@@ -1161,11 +1230,23 @@ impl AppBackend {
             if root_changed {
                 watcher.stop = prev_root;
             }
-            if let Some(root) = curr_root
+            if let Some(root) = curr_root.clone()
                 && (root_changed
                     || matches!(method, "vault.open" | "vault.create" | "vault.openDocs"))
             {
                 watcher.start = Some(root);
+            }
+            if root_changed
+                || matches!(
+                    method,
+                    "vault.open"
+                        | "vault.create"
+                        | "vault.close"
+                        | "vault.delete"
+                        | "vault.openDocs"
+                )
+            {
+                self.blood_engine.sync_vault_path(curr_root.as_deref());
             }
             if watcher.start.is_some() || watcher.stop.is_some() {
                 self.reactions.notebook_opened(VmNotebook::of_backend(self));
@@ -1198,6 +1279,7 @@ impl AppBackend {
             log::warn!("cannot refresh vault after external change ({active}): {e}");
             return;
         }
+        self.blood_engine.mark_vault_dirty();
         self.external_refreshes.reloaded += 1;
         self.queue_refresh_events();
     }
@@ -1287,6 +1369,7 @@ impl AppBackend {
             ExternalChangesApplied::Incremental => self.external_refreshes.incremental += 1,
             ExternalChangesApplied::Reloaded(_) => self.external_refreshes.reloaded += 1,
         }
+        self.blood_engine.mark_vault_dirty();
         self.queue_refresh_events();
     }
 
@@ -1665,8 +1748,12 @@ impl AppBackend {
             }
             let paths = || written.iter().map(String::as_str);
             self.reactions.changed(paths(), Origin::App);
-            if self.shell.take_written_paths_lost() {
+            let writes_lost = self.shell.take_written_paths_lost();
+            if writes_lost {
                 self.reactions.changed_somewhere(Origin::App);
+            }
+            if !written.is_empty() || writes_lost || EDITOR_SAVES.contains(&method) {
+                self.blood_engine.mark_vault_dirty();
             }
             if EDITOR_SAVES.contains(&method) {
                 self.reactions.saved(paths());

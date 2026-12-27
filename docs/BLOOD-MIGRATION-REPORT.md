@@ -216,11 +216,12 @@ All **29 formal theorems** and **114 fail-first mutation gates (`verify.breaks`)
 | **Linux GTK4 C11 Controller** | `clang -std=c11 -Wall -Wextra -Werror -Wpedantic` (`test-native-shells.sh`) | **PASS live** (`abi=1 version=0.55.0 tokens_bytes=21225 rev=3 tcb_verified=true`) |
 | **Android Compose JNI Bridge** | `javac 21` + `gcc -shared -Werror -Wpedantic` + **live OpenJDK 21 `java`** (`test-native-shells.sh`) | **PASS live** (`abi=1 version=0.55.0 rev=3 eventsBytes=278 cryptoTcb=delegate_rust_ffi`) |
 | **Windows WinUI 3 .NET P/Invoke Bridge** | **`.NET 10.0.115`** `dotnet build` (`0` warnings) + **live `dotnet run`** (`test-native-shells.sh`) | **PASS live** (`abi=1 version=0.55.0 rev=4 eventsBytes=346 cryptoTcb=delegate_rust_ffi`) |
+| **Tauri v2 Desktop Shell (`src-tauri`, `--features blood-engine`)** | Linux `brulion` (`libbrulion_blood.so` + `libbrulion_blood.a` + `libloading`) + **`Xvfb` + `dbus-run-session`** | **PASS live**: `11/11` Rust↔Blood parity/TLS/TCB unit tests (both `dylib` & `static`, `0.06s`), `8/8` default + `libloading`, **`25/25` real desktop E2E tests** (`blood-engine` 2/2 with live React 19 `⏰ jutro o 16` → Blood `dates.parse`, `dates` 2/2 in `TZ=Pacific/Kiritimati`, `writing-help` 8/8 with live Blood `writing.diff`, `encrypted-notes` 3/3 on audited Rust E2EE, `remote-control` 10/10) |
 | **Apple SwiftUI C11 FFI Header** | `clang -std=c11 -Wall -Wextra -Werror -Wpedantic -fsyntax-only` | **PASS** (`0 warnings, 0 errors`; SwiftUI compilation requires macOS Xcode SDK — documented honestly) |
 
 ---
 
-## 6. Complete Migration Status (Waves 1–5 Complete) & Remaining Platform Cutover Notes
+## 6. Complete Migration Status (Waves 1–5 + Tauri v2 Integration) & Architectural Decision
 
 | Wave | Status | Scope | Notes / Honest Boundaries |
 | --- | --- | --- | --- |
@@ -229,11 +230,12 @@ All **29 formal theorems** and **114 fail-first mutation gates (`verify.breaks`)
 | **Wave 3** | **Done** | 229-method `AppShell` (139 native), history/trash/LCS diff/conflicts/cleanup, §12 templates/settings/comments, IPC + LIFO `app.revert`, sans-I/O MCP + ACP, disk-backed hybrid FFI bridge | +5 packages (`50,792` LOC), Theorems 12–17 |
 | **Wave 4** | **Done** | All remaining 78 RPCs (**217 `NativeBlood` + 12 `RustCryptoFfi` + 0 deferred**): Editor/Vim/Writing, Canvas/Drawing/Excalidraw/FSRS-Fit/Occlusion, Backups/CSV/HTML/Attachments, QR/Spell/Widgets/Media, 3-Way Sync/CalDAV/WebDAV/GitHub, Extensions/Macros/Projects/Agents | +6 packages (`81,521` LOC), Theorems 18–23, 73 gates |
 | **Wave 5** | **Done** | **UI State/Tokens/i18n (`brulion_ui_state`), Native C11 `cdylib`/`staticlib` + `brulion_ffi.h` compat (`brulion_cabi`), Freestanding Browser WASM + `WasmBridge` (`brulion_wasm`), 4-Platform Codegen (`brulion_codegen`), Pure-Blood Retained-Frame TUI (`brulion_tui`), 4 Native Platform UI Shells (`brulion_ui_shells` + `blood/native-shells/`)** | +6 packages (**28 workspace pkgs + `ffi-bridge` = `100,586` `.blood` LOC + `10,208` native LOC**), **Theorems 24–29**, **114 mutation gates**, **26 `blood bench` kernels**, **live C11/WASM/JNI/.NET verified** |
+| **Tauri v2 Integration** | **Done (Chosen 2026-12-27)** | **Keep Tauri v2 + React 19 (`web/`) and embed `libbrulion_blood.{so,a}` inside `src-tauri/`** (`src-tauri/src/blood_engine.rs`, opt-in `--features blood-engine` with zero new Cargo crates + Linux `libloading` via `BRULION_BLOOD_LIB`, `blood_engine_status` Tauri command, `app state` `bloodEngine` telemetry, `Active`/`Shadow`/`Off` modes, disk vault sync, `TrackingFs` dirty tracking, timezone-anchored `baseDate`/`baseTime` `dates.parse`) | **25/25 live Linux desktop E2E tests PASS** under `Xvfb`; `web/`, `rust/`, `contracts/`, and `src-tauri/Cargo.lock` remain **0 bytes diff**; `blood/native-shells/` paused as reference (`docs/DECISIONS.md`) |
 
 **Honest Platform & Security Cutover Gates (No Stubs / No Shortcuts):**
-1. **Audited Cryptography & TLS stay in Rust (`brulion-platform-ffi`):** Blood `v0.0.24`'s `std.crypto` and `pkg/tls` remain explicitly marked unaudited upstream; the hybrid boundary (`12` `encryption.*`/`lock.*` RPCs + remote HTTPS/TLS sync) stays pinned to audited Rust until Blood ships audited cryptography.
-2. **OS-Specific GUI SDK Compilation:** On this Linux host, C11/GTK4 controller, Browser WASM (Node 22), Android JNI (OpenJDK 21), and Windows P/Invoke (.NET 10) are compiled and executed live; full visual GUI packaging of **macOS/iOS SwiftUI** (requires Apple Xcode SDK), **Android APK/Compose** (requires Android NDK `aarch64-linux-android` + Gradle SDK), **Linux GTK4 window binary** (`libgtk-4-dev` + `libadwaita-1-dev`), and **Windows WinUI 3 XAML** (requires Windows App SDK) belongs to platform CI runners once the owner decides to cut over from Tauri v2.
-3. **Upstream Blood `v0.0.24` `pkg/tui` & `pkg/ui` notes:** Upstream `pkg/tui` `v0.0.24` keeps `Dep { name: "terminal", caps: [.Env] }`, and `pkg/ui` on Linux still compiles AT-SPI off and lacks Wayland `text-input-unstable-v3` IME; therefore Wave 5's zero-C `caps: []` `brulion_tui` and Linux GTK4/Libadwaita shell remain the right architecture.
+1. **Audited Cryptography & TLS stay in Rust (`brulion-app-shell` / `brulion-platform-ffi`):** Blood `v0.0.24`'s `std.crypto` and `pkg/tls` remain explicitly marked unaudited upstream; all **12 `encryption.*` & `lock.*` RPCs** and remote HTTPS/TLS sync stay unconditionally pinned to audited Rust (`RUST_TCB_PINNED_METHODS` in `src-tauri/src/blood_engine.rs` + fail-closed `delegate_rust_ffi` inside Blood itself).
+2. **Contract-Exact Incremental RPC Routing inside Tauri v2:** `writing.diff`, single-chunk `qr.encode` (`<= 256 B`), and timezone-anchored `dates.parse` (`baseDate`/`baseTime`) route live through `libbrulion_blood` with 100% `web/src/rpc/protocol.generated.ts` wire parity (`Active` mode) or differential verification (`Shadow` mode). Additional RPCs (e.g., `page.outline` block UIDs, `table.exportCsv` spreadsheet formulas) migrate only once their DTOs match `protocol.generated.ts` 1:1.
+3. **Standalone Native GUI Shells Paused (`2026-12-27`):** Following the owner's decision to keep Tauri v2 + React 19 (`web/`), `blood/native-shells/` and `blood/native-clients/` remain in the branch as paused reference artifacts rather than replacing the shipped UI.
 
 ---
 
@@ -251,23 +253,32 @@ rg -n "std\.crypto" blood/packages/
 # 3. Build & run live C11 cdylib (libbrulion_blood.so) + staticlib (libbrulion_blood.a) + brulion_ffi.h compat tests (384 + 384 assertions)
 ./blood/scripts/test-cabi.sh
 
-# 4. Build freestanding Browser WASM (brulion-blood.wasm, 986.4 KiB gzip-9, 0 imports) & run live Node 22 E2E (98 assertions)
+# 4. Build libbrulion_blood.{so,a} & verify src-tauri integration (default + --features blood-engine, dylib & static)
+./blood/scripts/test-tauri-blood.sh
+(cd src-tauri && BRULION_BLOOD_LINK_KIND=static cargo test --locked --features blood-engine --lib blood_engine::)
+
+# 5. Build real Linux Tauri v2 desktop binary with Blood and run live desktop E2E under Xvfb
+npm --prefix web ci && npm --prefix web run build
+(cd src-tauri && cargo build --locked --bin brulion --features tauri/custom-protocol,blood-engine)
+./scripts/desktop-test.sh --app src-tauri/target/debug/brulion -- blood-engine.test.mjs dates.test.mjs writing-help.test.mjs encrypted-notes.test.mjs remote-control.test.mjs
+
+# 6. Build freestanding Browser WASM (brulion-blood.wasm, 986.4 KiB gzip-9, 0 imports) & run live Node 22 E2E (98 assertions)
 ./blood/scripts/build-wasm.sh
 
-# 5. Build & run live 4-platform native shell verifications (Linux GTK4 C11, Apple SwiftUI header, Android JNI/JVM, Windows .NET 10 P/Invoke)
+# 7. Build & run live 4-platform native shell verifications (Linux GTK4 C11, Apple SwiftUI header, Android JNI/JVM, Windows .NET 10 P/Invoke)
 ./blood/scripts/test-native-shells.sh
 
-# 6. Build audited Rust libbrulion_platform_ffi.so and run live Blood -> Rust E2EE tests + Theorem 17 (4/4 tests, 4 mutation gates)
+# 8. Build audited Rust libbrulion_platform_ffi.so and run live Blood -> Rust E2EE tests + Theorem 17 (4/4 tests, 4 mutation gates)
 ./blood/scripts/test-ffi-bridge.sh
 
-# 7. Run all 26 statistical micro-benchmarks (-O3, 15 samples)
+# 9. Run all 26 statistical micro-benchmarks (-O3, 15 samples)
 (cd blood && blood bench --samples 15)
 
-# 8. Inspect Wave 5 BIR 100%-loop-proved check-elimination & zero-leak allocator profile
+# 10. Inspect Wave 5 BIR 100%-loop-proved check-elimination & zero-leak allocator profile
 (cd blood && blood profile brulion_ui_state.plural_category brulion_ui_state.wcag_contrast_ratio brulion_tui.sanitize_terminal_text brulion_codegen.escape_c_string brulion_ui_shells.solve_shell_layout --prove)
 (cd blood && blood profile brulion_cli.main --alloc --heap-live --no-checksum -- bench-workload 200)
 
-# 9. Build standalone native CLI (-Oz --lto=thin: 6.84 MiB) & C11 shared library (-Oz --lto=thin: 3.27 MiB, libc only)
+# 11. Build standalone native CLI (-Oz --lto=thin: 6.84 MiB) & C11 shared library (-Oz --lto=thin: 3.27 MiB, libc only)
 (cd blood && blood build brulion_cli.main --opt=z --lto=thin -o ./brulion-blood)
 (cd blood && blood build brulion_cabi --emit cdylib --opt=z --lto=thin -o ./libbrulion_blood.so)
 ```

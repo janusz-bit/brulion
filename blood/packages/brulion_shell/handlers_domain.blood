@@ -1077,7 +1077,20 @@ priv fn dispatch_domain_methods(
             .Some(p) if !p.trim().is_empty() => p
             _ => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing 'phrase'"))
         }
-        let parsed = match (try brulion_dates.parse_natural_datetime(phrase, s.now)) {
+        let anchor = s.now
+        if param_str(params_json, "baseDate", "today") is .Some(bd) && !bd.trim().is_empty() {
+            match (try brulion_dates.parse_iso_date(bd.trim())) {
+                .Ok(d) => anchor.date = d
+                .Err(_) => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Invalid 'baseDate' (expected YYYY-MM-DD)"))
+            }
+        }
+        if param_str(params_json, "baseTime", "nowTime") is .Some(bt) && !bt.trim().is_empty() {
+            match (try brulion_dates.parse_time(bt.trim())) {
+                .Ok(t) => anchor.time = .Some(t)
+                .Err(_) => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Invalid 'baseTime' (expected HH:MM)"))
+            }
+        }
+        let parsed = match (try brulion_dates.parse_natural_datetime(phrase, anchor)) {
             .Ok(dt) => dt
             .Err(_) => return .Some(err_reply(method, .NativeBlood, "invalid_phrase", "Could not parse natural date phrase"))
         }
