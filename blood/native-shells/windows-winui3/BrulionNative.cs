@@ -2,6 +2,7 @@ using System;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.Json;
 using System.Threading;
 
 namespace Brulion.WinUI;
@@ -31,14 +32,91 @@ public enum BrulionPlatform : uint
     Web = 5,
 }
 
-/// <summary>Structured JSON-RPC response returned by <see cref="BrulionSession.RpcRaw"/>.</summary>
+/// <summary>Structured JSON-RPC, host command, or UI action response returned by <see cref="BrulionSession"/>.</summary>
 public readonly record struct BrulionRpcResponse(BrulionStatus Status, string Json)
 {
     public bool IsOk => Status == BrulionStatus.Ok;
     public bool IsRpcError => Status == BrulionStatus.RpcError;
+
     public bool IsDelegatedToRustFfi =>
         Status == BrulionStatus.RpcError
-        && Json.Contains("delegate_rust_ffi", StringComparison.Ordinal);
+        && string.Equals(ExtractErrorCode(), "delegate_rust_ffi", StringComparison.Ordinal);
+
+    public bool RequiresHostTls =>
+        Status == BrulionStatus.RpcError
+        && (string.Equals(ExtractErrorCode(), "host_tls_required", StringComparison.Ordinal)
+            || string.Equals(ExtractRoute(), "HostTlsRequired", StringComparison.Ordinal));
+
+    public bool RequiresHostRuntime
+    {
+        get
+        {
+            if (Status != BrulionStatus.RpcError)
+            {
+                return false;
+            }
+            string? code = ExtractErrorCode();
+            string? route = ExtractRoute();
+            return string.Equals(route, "HostRuntimeRequired", StringComparison.Ordinal)
+                || string.Equals(code, "host_runtime_required", StringComparison.Ordinal)
+                || string.Equals(code, "host_process_runtime_required", StringComparison.Ordinal)
+                || string.Equals(code, "host_llm_provider_required", StringComparison.Ordinal)
+                || string.Equals(code, "host_sandbox_vm_required", StringComparison.Ordinal)
+                || string.Equals(code, "host_pty_required", StringComparison.Ordinal)
+                || string.Equals(code, "host_pdf_codec_required", StringComparison.Ordinal)
+                || string.Equals(code, "host_image_codec_required", StringComparison.Ordinal)
+                || string.Equals(code, "host_stt_runtime_required", StringComparison.Ordinal);
+        }
+    }
+
+    public bool RequiresPlatformAdapter =>
+        Status == BrulionStatus.RpcError
+        && (string.Equals(ExtractErrorCode(), "host_os_adapter_required", StringComparison.Ordinal)
+            || string.Equals(ExtractRoute(), "PlatformAdapter", StringComparison.Ordinal));
+
+    public bool IsFailClosedBoundary =>
+        IsDelegatedToRustFfi || RequiresHostTls || RequiresHostRuntime || RequiresPlatformAdapter;
+
+    public string? ExtractErrorCode() => ExtractStringField("error_code") ?? ExtractStringField("code");
+
+    public string? ExtractErrorMessage() => ExtractStringField("error_message") ?? ExtractStringField("message");
+
+    public string? ExtractRoute() => ExtractStringField("route");
+
+    public string? ExtractResultJson() => ExtractStringField("result_json");
+
+    private string? ExtractStringField(string fieldName)
+    {
+        if (string.IsNullOrWhiteSpace(Json))
+        {
+            return null;
+        }
+        try
+        {
+            using JsonDocument doc = JsonDocument.Parse(Json);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                return null;
+            }
+            if (doc.RootElement.TryGetProperty(fieldName, out JsonElement prop)
+                && prop.ValueKind == JsonValueKind.String)
+            {
+                return prop.GetString();
+            }
+            if (doc.RootElement.TryGetProperty("error", out JsonElement errObj)
+                && errObj.ValueKind == JsonValueKind.Object
+                && errObj.TryGetProperty(fieldName, out JsonElement nested)
+                && nested.ValueKind == JsonValueKind.String)
+            {
+                return nested.GetString();
+            }
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+        return null;
+    }
 }
 
 public sealed class BrulionFfiException : Exception

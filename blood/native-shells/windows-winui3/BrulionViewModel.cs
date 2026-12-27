@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Text;
 
@@ -22,22 +23,28 @@ public static class BrulionThemeTokens
     public const string Papier2Accent = "#b8461c";
 
     public static readonly IReadOnlyList<string> CanonicalDestinations =
-    [
-        "Notes", "Journal", "Calendar", "Tasks", "Habits", "Flashcards",
-        "Gym", "Graph", "Canvas", "Bases", "Code", "Search", "Settings",
-    ];
+        BrulionRegistries.Destinations.Select(d => d.Id).ToArray();
 }
 
 /// <summary>
-/// Observable MVVM shell ViewModel driving Notes, Journal, Tasks, Search, Events,
-/// theme toggling, and fail-closed Rust Crypto TCB verification over <see cref="BrulionSession"/>.
+/// Observable MVVM shell ViewModel driving all 21 <see cref="BrulionDestinationKind"/> views,
+/// 6 auxiliary dialogs, 20 <see cref="BrulionSettingsSectionId"/> sections, EN/PL/DE localization,
+/// Focus Mode, Nocny 2 / Papier 2 theme tokens, tray/quit-guard coordination, and fail-closed
+/// Rust Crypto TCB verification over <see cref="BrulionSession"/>.
 /// </summary>
 public sealed class BrulionViewModel : INotifyPropertyChanged, IDisposable
 {
     private readonly BrulionSession _session;
     private bool _disposed;
 
-    private string _activeDestination = "Notes";
+    private BrulionDestinationKind _activeDestinationKind = BrulionDestinationKind.Page;
+    private string _activeDestination = "page";
+    private BrulionAuxiliaryView? _activeAuxiliaryView;
+    private BrulionSettingsSectionId _activeSettingsSection = BrulionSettingsSectionId.Appearance;
+    private string _activeSectionJson = "{}";
+    private string _activeSectionSummary = "Supported on Windows";
+    private bool _activeSectionIsAndroidOnly;
+    private string _activeViewPayloadJson = "{}";
     private string _activeVaultPath = "";
     private string _activePageId = "";
     private string _editorContent = "";
@@ -48,23 +55,97 @@ public sealed class BrulionViewModel : INotifyPropertyChanged, IDisposable
     private string _eventsJson = "[]";
     private ulong _persistenceRev;
     private bool _isDarkTheme = true;
+    private bool _isFocusMode;
+    private string _locale = "en";
     private bool _cryptoTcbVerified;
+    private string _lastFailClosedNotice = "";
     private string _statusMessage = "Ready";
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
+    public BrulionTrayAndQuitCoordinator TrayAndQuit { get; }
+    public BrulionWorkspaceDomainViewModel Domain { get; }
+    public BrulionAuxiliaryDomainViewModel Auxiliary { get; }
+    public BrulionSettingsDomainViewModel SettingsDomain { get; }
+    public BrulionVimViewModel Vim { get; }
+    public BrulionAgentStreamViewModel Agents { get; }
+
+    public IReadOnlyList<BrulionDestinationDescriptor> Destinations => BrulionRegistries.Destinations;
+    public IReadOnlyList<BrulionAuxiliaryDescriptor> AuxiliaryViews => BrulionRegistries.AuxiliaryViews;
+    public IReadOnlyList<BrulionSettingsSectionDescriptor> SettingsSections => BrulionRegistries.SettingsSections;
+    public IReadOnlyList<BrulionShortcutDescriptor> Shortcuts => BrulionRegistries.Shortcuts;
+
     public BrulionViewModel(BrulionSession session)
     {
         _session = session ?? throw new ArgumentNullException(nameof(session));
+        TrayAndQuit = new BrulionTrayAndQuitCoordinator(_session);
+        Domain = new BrulionWorkspaceDomainViewModel(_session);
+        Auxiliary = new BrulionAuxiliaryDomainViewModel(_session);
+        SettingsDomain = new BrulionSettingsDomainViewModel(_session);
+        Vim = new BrulionVimViewModel(_session);
+        Agents = new BrulionAgentStreamViewModel(_session);
     }
 
     public static BrulionViewModel CreateInMemory(BrulionPlatform platform = BrulionPlatform.Windows) =>
         new(BrulionSession.OpenMemory(platform));
 
+    public BrulionDestinationKind ActiveDestinationKind
+    {
+        get => _activeDestinationKind;
+        private set => SetField(ref _activeDestinationKind, value);
+    }
+
     public string ActiveDestination
     {
         get => _activeDestination;
-        set => SetField(ref _activeDestination, value);
+        set
+        {
+            if (BrulionRegistries.TryParseDestination(value, out BrulionDestinationDescriptor desc))
+            {
+                ActiveDestinationKind = desc.Kind;
+                SetField(ref _activeDestination, desc.Id);
+            }
+            else
+            {
+                SetField(ref _activeDestination, value);
+            }
+        }
+    }
+
+    public BrulionAuxiliaryView? ActiveAuxiliaryView
+    {
+        get => _activeAuxiliaryView;
+        private set => SetField(ref _activeAuxiliaryView, value);
+    }
+
+    public BrulionSettingsSectionId ActiveSettingsSection
+    {
+        get => _activeSettingsSection;
+        private set => SetField(ref _activeSettingsSection, value);
+    }
+
+    public string ActiveSectionJson
+    {
+        get => _activeSectionJson;
+        private set => SetField(ref _activeSectionJson, value);
+    }
+
+    public string ActiveSectionSummary
+    {
+        get => _activeSectionSummary;
+        private set => SetField(ref _activeSectionSummary, value);
+    }
+
+    public bool ActiveSectionIsAndroidOnly
+    {
+        get => _activeSectionIsAndroidOnly;
+        private set => SetField(ref _activeSectionIsAndroidOnly, value);
+    }
+
+    public string ActiveViewPayloadJson
+    {
+        get => _activeViewPayloadJson;
+        private set => SetField(ref _activeViewPayloadJson, value);
     }
 
     public string ActiveVaultPath
@@ -128,13 +209,37 @@ public sealed class BrulionViewModel : INotifyPropertyChanged, IDisposable
         {
             if (SetField(ref _isDarkTheme, value))
             {
+                string mode = value ? "dark" : "light";
+                string surface = value ? "nocny2" : "papier2";
+                _ = _session.UiActionRaw(
+                    $"{{\"action\":\"set_theme\",\"mode\":\"{mode}\",\"surface\":\"{surface}\",\"accent\":\"coral\"}}");
                 OnPropertyChanged(nameof(SurfaceBackgroundHex));
+                OnPropertyChanged(nameof(RailBackgroundHex));
+                OnPropertyChanged(nameof(PaneBackgroundHex));
+                OnPropertyChanged(nameof(ForegroundHex));
                 OnPropertyChanged(nameof(AccentHex));
+                OnPropertyChanged(nameof(ThemeName));
             }
         }
     }
 
+    public bool IsFocusMode
+    {
+        get => _isFocusMode;
+        private set => SetField(ref _isFocusMode, value);
+    }
+
+    public string Locale
+    {
+        get => _locale;
+        private set => SetField(ref _locale, value);
+    }
+
+    public string ThemeName => IsDarkTheme ? "Nocny 2" : "Papier 2";
     public string SurfaceBackgroundHex => IsDarkTheme ? BrulionThemeTokens.Nocny2Bg : BrulionThemeTokens.Papier2Bg;
+    public string RailBackgroundHex => IsDarkTheme ? BrulionThemeTokens.Nocny2BgRail : BrulionThemeTokens.Papier2BgRail;
+    public string PaneBackgroundHex => IsDarkTheme ? BrulionThemeTokens.Nocny2BgPane : BrulionThemeTokens.Papier2BgPane;
+    public string ForegroundHex => IsDarkTheme ? BrulionThemeTokens.Nocny2Fg : BrulionThemeTokens.Papier2Fg;
     public string AccentHex => IsDarkTheme ? BrulionThemeTokens.Nocny2Accent : BrulionThemeTokens.Papier2Accent;
 
     public bool CryptoTcbVerified
@@ -153,10 +258,141 @@ public sealed class BrulionViewModel : INotifyPropertyChanged, IDisposable
         ? "E2EE & App Lock routed fail-closed to audited Rust FFI (contracts/brulion_ffi.h)."
         : "Crypto TCB verification pending — encrypted note actions stay fail-closed.";
 
+    public string LastFailClosedNotice
+    {
+        get => _lastFailClosedNotice;
+        private set => SetField(ref _lastFailClosedNotice, value);
+    }
+
     public string StatusMessage
     {
         get => _statusMessage;
         private set => SetField(ref _statusMessage, value);
+    }
+
+    public string UiStateJson() => _session.UiState();
+
+    public string LocalizedString(string key, ulong? count = null) =>
+        BrulionNative.I18nTranslate(Locale, key, count);
+
+    public string GetDestinationLabel(BrulionDestinationKind kind)
+    {
+        BrulionDestinationDescriptor desc = BrulionRegistries.GetDestination(kind);
+        return BrulionNative.I18nTranslate(Locale, desc.I18nKey);
+    }
+
+    public BrulionRpcResponse SetLocale(string locale)
+    {
+        BrulionRpcResponse resp = _session.UiActionRaw(
+            $"{{\"action\":\"set_locale\",\"locale\":\"{EscapeJson(locale)}\"}}");
+        if (resp.IsOk)
+        {
+            Locale = locale.Trim().ToLowerInvariant() switch
+            {
+                var l when l.StartsWith("pl", StringComparison.Ordinal) => "pl",
+                var l when l.StartsWith("de", StringComparison.Ordinal) => "de",
+                _ => "en",
+            };
+            StatusMessage = $"Locale: {Locale} ({GetDestinationLabel(ActiveDestinationKind)})";
+        }
+        return resp;
+    }
+
+    public BrulionRpcResponse SetFocusMode(bool enabled)
+    {
+        string token = enabled ? "true" : "false";
+        BrulionRpcResponse resp = _session.UiActionRaw($"{{\"action\":\"set_focus_mode\",\"enabled\":{token}}}");
+        if (resp.IsOk)
+        {
+            IsFocusMode = enabled;
+            StatusMessage = enabled
+                ? LocalizedString("shell.focus_mode")
+                : LocalizedString("shell.exit_focus_mode");
+        }
+        return resp;
+    }
+
+    public BrulionRpcResponse ToggleFocusMode() => SetFocusMode(!IsFocusMode);
+
+    public BrulionRpcResponse NavigateTo(BrulionDestinationKind kind, string? pagePath = null)
+    {
+        BrulionDestinationDescriptor desc = BrulionRegistries.GetDestination(kind);
+        string navPayload = string.IsNullOrWhiteSpace(pagePath)
+            ? $"{{\"action\":\"navigate\",\"destination\":\"{desc.Id}\"}}"
+            : $"{{\"action\":\"navigate\",\"destination\":\"{desc.Id}\",\"page_path\":\"{EscapeJson(pagePath)}\"}}";
+        BrulionRpcResponse navResp = _session.UiActionRaw(navPayload);
+        if (!navResp.IsOk)
+        {
+            return navResp;
+        }
+
+        ActiveDestinationKind = desc.Kind;
+        SetField(ref _activeDestination, desc.Id, nameof(ActiveDestination));
+        LastFailClosedNotice = "";
+
+        BrulionRpcResponse dataResp = Domain.LoadDestinationData(
+            kind,
+            string.IsNullOrWhiteSpace(pagePath) ? ActivePageId : pagePath,
+            searchQuery: SearchQuery);
+
+        ActiveViewPayloadJson = dataResp.Json;
+        RecordFailClosedIfAny(desc.Id, dataResp);
+
+        if (kind == BrulionDestinationKind.Settings)
+        {
+            _ = SelectSettingsSection(ActiveSettingsSection);
+        }
+
+        StatusMessage = dataResp.IsOk
+            ? $"{GetDestinationLabel(kind)} ({desc.PrimaryBackingCall})"
+            : $"{GetDestinationLabel(kind)}: fail-closed ({dataResp.ExtractErrorCode() ?? dataResp.Status.ToString()})";
+        return dataResp;
+    }
+
+    public BrulionRpcResponse OpenAuxiliary(BrulionAuxiliaryView view)
+    {
+        BrulionAuxiliaryDescriptor desc = BrulionRegistries.GetAuxiliary(view);
+        _ = _session.UiActionRaw(
+            $"{{\"action\":\"push_overlay\",\"id\":\"{desc.Id}\",\"kind\":\"modal\",\"blocking\":true}}");
+        ActiveAuxiliaryView = view;
+        LastFailClosedNotice = "";
+
+        BrulionRpcResponse resp = Auxiliary.OpenAuxiliary(view);
+        ActiveViewPayloadJson = resp.Json;
+        RecordFailClosedIfAny(desc.Id, resp);
+        StatusMessage = resp.IsOk
+            ? $"{desc.Title} opened"
+            : $"{desc.Title}: fail-closed ({resp.ExtractErrorCode() ?? resp.Status.ToString()})";
+        return resp;
+    }
+
+    public void CloseAuxiliary()
+    {
+        if (ActiveAuxiliaryView is BrulionAuxiliaryView current)
+        {
+            BrulionAuxiliaryDescriptor desc = BrulionRegistries.GetAuxiliary(current);
+            _ = _session.UiActionRaw($"{{\"action\":\"remove_overlay\",\"id\":\"{desc.Id}\"}}");
+        }
+        ActiveAuxiliaryView = null;
+        StatusMessage = $"Returned to {GetDestinationLabel(ActiveDestinationKind)}";
+    }
+
+    public BrulionSettingsSectionSnapshot SelectSettingsSection(BrulionSettingsSectionId section)
+    {
+        ActiveSettingsSection = section;
+        LastFailClosedNotice = "";
+        BrulionSettingsSectionSnapshot snap = SettingsDomain.LoadSection(section);
+        ActiveSectionJson = snap.Response.Json;
+        ActiveSectionSummary = snap.DisplaySummary;
+        ActiveSectionIsAndroidOnly = snap.IsAndroidOnly;
+        if (!snap.IsAndroidOnly)
+        {
+            RecordFailClosedIfAny($"settings.{snap.Descriptor.Id}", snap.Response);
+        }
+        StatusMessage = snap.IsAndroidOnly
+            ? "Android settings are Android-only on Windows."
+            : $"Settings: {snap.Descriptor.Title}";
+        return snap;
     }
 
     public string CreateVault(string vaultPath)
@@ -214,7 +450,8 @@ public sealed class BrulionViewModel : INotifyPropertyChanged, IDisposable
 
     public string OpenJournal(string isoDate)
     {
-        ActiveDestination = "Journal";
+        ActiveDestinationKind = BrulionDestinationKind.Journal;
+        SetField(ref _activeDestination, "journal", nameof(ActiveDestination));
         string payload = $"{{\"date\":\"{EscapeJson(isoDate)}\"}}";
         string json = _session.Rpc("journal.dayPage", payload);
         RefreshState();
@@ -251,6 +488,13 @@ public sealed class BrulionViewModel : INotifyPropertyChanged, IDisposable
 
     public BrulionRpcResponse CallRawRpc(string method, string paramsJson = "{}") =>
         _session.RpcRaw(method, paramsJson);
+
+    public BrulionRpcResponse CallRawHost(string command, string paramsJson = "{}")
+    {
+        BrulionRpcResponse resp = _session.HostCallRaw(command, paramsJson);
+        RecordFailClosedIfAny(command, resp);
+        return resp;
+    }
 
     public string PollEvents()
     {
@@ -308,6 +552,16 @@ public sealed class BrulionViewModel : INotifyPropertyChanged, IDisposable
         }
         _disposed = true;
         _session.Dispose();
+    }
+
+    private void RecordFailClosedIfAny(string operation, BrulionRpcResponse response)
+    {
+        if (response.IsFailClosedBoundary)
+        {
+            string code = response.ExtractErrorCode() ?? "fail_closed";
+            string msg = response.ExtractErrorMessage() ?? "Requires audited host runtime.";
+            LastFailClosedNotice = $"{operation}: {code} — {msg}";
+        }
     }
 
     private bool SetField<T>(ref T field, T value, [CallerMemberName] string? propertyName = null)
