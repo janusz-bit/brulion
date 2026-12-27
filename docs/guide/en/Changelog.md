@@ -7,6 +7,13 @@ brulion: document
 
 Here you'll find what changed in every version of Brulion, newest first. Full release notes with downloads are on GitHub: https://github.com/janusz-bit/brulion/releases
 
+## 0.57.0 — December 27, 2026
+
+**Phase 1 native desktop and mobile GUIs**
+- **Unified native Desktop GUI in Blood `pkg/ui`** — Added the Phase 1 desktop interface (`blood/packages/brulion_desktop_ui/`) wired directly to `brulion_shell` (217 native Blood RPCs), `brulion_ui_state` and audited Rust E2EE/TLS FFI (`blood/ffi-bridge/`). Implements Nocny 2 and Papier 2 with verified WCAG AA (`>= 4.5:1`) contrast, EN/PL/DE localization with exact Polish CLDR pluralization, Focus Mode (`F8`), dirty-draft leave guards, responsive tablet (`820 pt`) and phone-width (`412 pt`) layouts, and 15 headless GPU PNG verification checks.
+- **Native Mobile GUI in Kotlin / Jetpack Compose Multiplatform** — Added the Phase 1 mobile and tablet shell (`mobile/`) backed by live `libbrulion_blood` and audited Rust `libbrulion_platform_ffi` over C11 JNI. Implements Nocny 2 and Papier 2 WCAG AA palettes, EN/PL/DE localization, Android hardware `BackHandler` with unsaved-draft protection, landscape phone layout preservation (`915×412 dp`), narrow `360 dp` drawer capping, `imePadding()`, `1.3×` font-scale title wrapping, Compose `testTag` semantics, and 22 headless Skiko PNG verification checks.
+- **Production releases unchanged** — Default desktop, Android, browser WASM and `brulion-cli` releases continue shipping the existing Rust + Tauri v2 + `web/` stack untouched while both native GUIs progress toward full parity.
+
 ## 0.56.0 — December 27, 2026
 
 **Engine and native UI foundations**

@@ -7,6 +7,13 @@ brulion: document
 
 Hier findest du, was sich in jeder Version von Brulion geändert hat, die neueste zuerst. Die vollständigen Versionshinweise mit Downloads stehen auf GitHub: https://github.com/janusz-bit/brulion/releases
 
+## 0.57.0 — 27. Dezember 2026
+
+**Phase 1 der nativen Desktop- und Mobil-Oberflächen**
+- **Einheitliche native Desktop-Oberfläche in Blood `pkg/ui`** — Phase 1 der Desktop-Oberfläche (`blood/packages/brulion_desktop_ui/`) ist direkt mit `brulion_shell` (217 native Blood-RPCs), `brulion_ui_state` und der auditierten Rust-E2EE/TLS-Brücke (`blood/ffi-bridge/`) verbunden. Sie setzt Nocny 2 und Papier 2 mit geprüftem WCAG-AA-Kontrast (`>= 4.5:1`), EN/PL/DE-Übersetzungen inklusive polnischer CLDR-Pluralformen, Fokusmodus (`F8`), Schutz ungespeicherter Entwürfe, responsive Tablet- (`820 pt`) und Schmal-Layouts (`412 pt`) sowie 15 Headless-GPU-PNG-Prüfungen um.
+- **Native Mobil-Oberfläche in Kotlin / Jetpack Compose Multiplatform** — Phase 1 der Smartphone- und Tablet-Shell (`mobile/`) läuft über C11-JNI auf `libbrulion_blood` und dem auditierten Rust-FFI `libbrulion_platform_ffi`. Sie bietet Nocny-2- und Papier-2-Paletten nach WCAG AA, EN/PL/DE-Lokalisierung, Android-Hardware-`BackHandler` mit Entwurfsschutz, Beibehaltung des Telefon-Layouts im Querformat (`915×412 dp`), begrenzte Schubladenbreiten bei `360 dp`, `imePadding()`, mehrzeilige Titel bei `1.3×`-Schriftgröße, `testTag`-Semantik und 22 Headless-Skiko-PNG-Prüfungen.
+- **Produktive Releases unverändert** — Die regulären Releases für Desktop, Android, Browser-WASM und `brulion-cli` nutzen bis zur vollständigen Funktionsparität weiterhin unverändert den bestehenden Stack aus Rust, Tauri v2 und `web/`.
+
 ## 0.56.0 — 27. Dezember 2026
 
 **Engine und Grundlagen für native Oberflächen**
