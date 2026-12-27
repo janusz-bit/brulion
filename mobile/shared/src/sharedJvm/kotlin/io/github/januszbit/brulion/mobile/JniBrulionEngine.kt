@@ -129,7 +129,7 @@ class JniBrulionEngine(
             Tags: #design #nocny2
 
             ## Phone Surface Rules
-            - True black ground (#000000) full-bleed with 20 dp side padding
+            - True black ground (`#000000`) full-bleed with 20 dp side padding
             - Live margin ticks 10 dp from edge: coral dot, amber alarm, crimson overdue, violet agent
             - Touch targets strictly >= 44 dp (48 dp comfortable list rows)
             - See [[Mobile Compose Roadmap]]
@@ -331,7 +331,7 @@ class JniBrulionEngine(
                     path = path,
                     pageTitle = path.substringAfterLast('/').removeSuffix(".md"),
                     lineIdx = o.optInt("line_idx", 0),
-                    text = text,
+                    text = BrulionBlockParser.cleanDisplayText(text),
                     done = done,
                     due = dueStr,
                     overdue = overdue,
@@ -364,7 +364,7 @@ class JniBrulionEngine(
                 SearchHit(
                     path = o.optString("path", ""),
                     title = o.optString("title", ""),
-                    snippet = o.optString("snippet", ""),
+                    snippet = BrulionBlockParser.cleanDisplayText(o.optString("snippet", "")),
                     score = o.optInt("score", 0),
                 ),
             )

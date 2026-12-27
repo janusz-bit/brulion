@@ -13,6 +13,8 @@ enum class MobileInspectorTab(val label: String) {
 sealed interface PendingMobileLeave {
     data class OpenPage(val path: String) : PendingMobileLeave
     data class Navigate(val destination: MobileDestination) : PendingMobileLeave
+    data object Back : PendingMobileLeave
+    data object CreateNewPage : PendingMobileLeave
 }
 
 data class MobileUiState(
@@ -137,6 +139,10 @@ class BrulionMobileController(
     }
 
     fun navigateBack(): Boolean {
+        if (state.pendingLeave != null) {
+            state = state.copy(pendingLeave = null)
+            return true
+        }
         if (state.drawerOpen) {
             state = state.copy(drawerOpen = false)
             return true
@@ -146,9 +152,18 @@ class BrulionMobileController(
             return true
         }
         if (backStack.isEmpty()) return false
+        if (state.isCurrentPageDirty && state.destination == MobileDestination.Page) {
+            state = state.copy(pendingLeave = PendingMobileLeave.Back)
+            return true
+        }
+        popBackImmediate()
+        return true
+    }
+
+    private fun popBackImmediate() {
+        if (backStack.isEmpty()) return
         val prev = backStack.removeLast()
         state = state.copy(destination = prev)
-        return true
     }
 
     fun setDrawerOpen(open: Boolean) {
@@ -178,6 +193,15 @@ class BrulionMobileController(
 
     fun openPage(path: String) {
         val cur = state.activePage
+        if (cur != null && cur.path == path && cur.path in state.dirtyPaths) {
+            state = state.copy(
+                destination = MobileDestination.Page,
+                drawerOpen = false,
+                inspectorOpen = false,
+                statusMessage = "Resumed unsaved draft: ${cur.title}",
+            )
+            return
+        }
         if (cur != null && cur.path != path && cur.path in state.dirtyPaths) {
             state = state.copy(
                 drawerOpen = false,
@@ -310,12 +334,14 @@ class BrulionMobileController(
     }
 
     fun confirmSaveAndLeave() {
-        saveCurrentPage()
+        if (!saveCurrentPage()) return
         val action = state.pendingLeave
         state = state.copy(pendingLeave = null)
         when (action) {
             is PendingMobileLeave.OpenPage -> openPageImmediate(action.path)
             is PendingMobileLeave.Navigate -> navigateImmediate(action.destination)
+            PendingMobileLeave.Back -> popBackImmediate()
+            PendingMobileLeave.CreateNewPage -> createNewPageImmediate()
             null -> {}
         }
     }
@@ -330,6 +356,8 @@ class BrulionMobileController(
         when (action) {
             is PendingMobileLeave.OpenPage -> openPageImmediate(action.path)
             is PendingMobileLeave.Navigate -> navigateImmediate(action.destination)
+            PendingMobileLeave.Back -> popBackImmediate()
+            PendingMobileLeave.CreateNewPage -> createNewPageImmediate()
             null -> {}
         }
     }
@@ -339,6 +367,17 @@ class BrulionMobileController(
     }
 
     fun createNewPage() {
+        if (state.isCurrentPageDirty) {
+            state = state.copy(
+                drawerOpen = false,
+                pendingLeave = PendingMobileLeave.CreateNewPage,
+            )
+            return
+        }
+        createNewPageImmediate()
+    }
+
+    private fun createNewPageImmediate() {
         val title = "Untitled ${newPageSeq++}"
         val path = "Notes/$title.md"
         val created = engine.createPage(path, "# $title\n\n- Start writing here\n")
@@ -365,7 +404,11 @@ class BrulionMobileController(
     fun toggleTaskRow(path: String, lineIdx: Int) {
         if (engine.toggleTask(path, lineIdx)) {
             refreshAll()
-            if (state.activePage?.path == path && !state.isCurrentPageDirty) {
+            if (
+                state.destination == MobileDestination.Page &&
+                state.activePage?.path == path &&
+                !state.isCurrentPageDirty
+            ) {
                 openPageImmediate(path)
             }
             state = state.copy(statusMessage = "Updated task")

@@ -47,7 +47,6 @@ import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Style
 import androidx.compose.material.icons.outlined.Tag
 import androidx.compose.material.icons.outlined.TaskAlt
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -55,7 +54,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -326,15 +324,19 @@ private fun TabletShell(
                     shape = RoundedCornerShape(BrulionMobileMetrics.RadiusMd),
                     color = p.layer3,
                     modifier = Modifier
-                        .defaultMinSize(minHeight = 36.dp)
+                        .defaultMinSize(minHeight = BrulionMobileMetrics.MinTouchTarget)
                         .clickable { controller.createNewPage() },
                 ) {
-                    Text(
-                        "+ New",
-                        color = p.ink,
-                        style = MaterialTheme.typography.labelMedium,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                    )
+                    Box(
+                        modifier = Modifier.padding(horizontal = 12.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            "+ New",
+                            color = p.ink,
+                            style = MaterialTheme.typography.labelMedium,
+                        )
+                    }
                 }
             }
             LazyColumn(
@@ -343,6 +345,7 @@ private fun TabletShell(
             ) {
                 items(state.pages.filter { !it.path.startsWith("journals/") }) { pg ->
                     val sel = state.destination == MobileDestination.Page && state.activePage?.path == pg.path
+                    val dirty = pg.path in state.dirtyPaths
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -354,6 +357,9 @@ private fun TabletShell(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
+                        if (dirty) {
+                            Box(Modifier.padding(end = 6.dp).size(7.dp).clip(CircleShape).background(p.coral))
+                        }
                         Text(
                             pg.title,
                             color = if (sel) p.ink else p.inkMuted,
@@ -372,13 +378,82 @@ private fun TabletShell(
             CryptoTcbCompactPill(report = state.cryptoTcb)
         }
 
-        // Main Ground work area
-        Column(modifier = Modifier.weight(1f).fillMaxHeight().background(p.ground)) {
-            ActiveDestinationContent(
-                controller = controller,
-                state = state,
-                bottomInsetPadding = 24.dp,
-            )
+        // Main Ground work area with top bar, editor Save/Discard toolbar, and Inspector overlay
+        val inNoteEditor = state.destination == MobileDestination.Page
+        Box(modifier = Modifier.weight(1f).fillMaxHeight().background(p.ground)) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(BrulionMobileMetrics.AppBarHeight)
+                        .background(p.layer1)
+                        .padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        val title = if (inNoteEditor) {
+                            state.editorTitle.ifBlank { state.activePage?.title ?: "Note" }
+                        } else {
+                            state.destination.label
+                        }
+                        Text(title, color = p.ink, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (inNoteEditor && state.isCurrentPageDirty) {
+                            Text("Unsaved edits", color = p.coralText, style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                    IconButton(
+                        onClick = { controller.setInspectorOpen(!state.inspectorOpen) },
+                        modifier = Modifier.defaultMinSize(
+                            minWidth = BrulionMobileMetrics.MinTouchTarget,
+                            minHeight = BrulionMobileMetrics.MinTouchTarget,
+                        ),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Info,
+                            contentDescription = "Inspector",
+                            tint = if (state.inspectorOpen) p.coralText else p.inkMuted,
+                        )
+                    }
+                }
+                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    ActiveDestinationContent(
+                        controller = controller,
+                        state = state,
+                        bottomInsetPadding = if (inNoteEditor) 76.dp else 24.dp,
+                    )
+                }
+            }
+
+            if (inNoteEditor) {
+                EditorBottomToolbar(
+                    state = state,
+                    onAddBlock = controller::addBlockAfterActive,
+                    onToggleTask = { controller.toggleBlockTask(state.activeLineIdx) },
+                    onDiscard = controller::discardCurrentEdits,
+                    onSave = { controller.saveCurrentPage() },
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                )
+            }
+
+            if (state.inspectorOpen) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(p.scrimDrawer)
+                        .clickable { controller.setInspectorOpen(false) },
+                ) {
+                    PhoneInspectorDrawer(
+                        controller = controller,
+                        state = state,
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .fillMaxHeight()
+                            .width(316.dp)
+                            .clickable(enabled = false) {},
+                    )
+                }
+            }
         }
     }
 }
@@ -401,8 +476,11 @@ private fun PhoneAppBar(
     ) {
         IconButton(
             onClick = {
-                if (inNote) controller.navigate(MobileDestination.Journal)
-                else controller.setDrawerOpen(true)
+                if (inNote) {
+                    if (!controller.navigateBack()) controller.navigate(MobileDestination.Journal)
+                } else {
+                    controller.setDrawerOpen(true)
+                }
             },
             modifier = Modifier.defaultMinSize(
                 minWidth = BrulionMobileMetrics.ComfortableTouchTarget,
@@ -812,7 +890,7 @@ private fun PhoneInspectorDrawer(
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .defaultMinSize(minHeight = 36.dp)
+                        .defaultMinSize(minHeight = BrulionMobileMetrics.MinTouchTarget)
                         .clip(RoundedCornerShape(7.dp))
                         .background(if (sel) p.layer4 else androidx.compose.ui.graphics.Color.Transparent)
                         .clickable { controller.setInspectorTab(tab) },
@@ -838,41 +916,76 @@ private fun PhoneInspectorDrawer(
                         Text("Open a page to inspect headings.", color = p.inkMuted, style = MaterialTheme.typography.bodyMedium)
                     } else {
                         state.activeOutline.forEach { h ->
-                            Text(
-                                text = h.text,
-                                color = p.ink,
-                                style = MaterialTheme.typography.bodyMedium,
-                                modifier = Modifier.padding(start = ((h.level - 1) * 12).dp),
-                            )
+                            val targetIdx = (h.line - 2).coerceAtLeast(0)
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .defaultMinSize(minHeight = BrulionMobileMetrics.MinTouchTarget)
+                                    .clip(RoundedCornerShape(BrulionMobileMetrics.RadiusSm))
+                                    .background(p.layer3)
+                                    .clickable {
+                                        controller.selectBlock(targetIdx)
+                                        controller.setInspectorOpen(false)
+                                    }
+                                    .padding(start = (10 + (h.level - 1) * 12).dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
+                                contentAlignment = Alignment.CenterStart,
+                            ) {
+                                Text(
+                                    text = h.text,
+                                    color = p.ink,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                )
+                            }
                         }
                     }
                 }
                 MobileInspectorTab.Links -> {
                     Text("Backlinks (${state.activeBacklinks.size})", color = p.inkMuted, style = MaterialTheme.typography.labelMedium)
-                    state.activeBacklinks.forEach { bl ->
-                        Text(
-                            text = bl.substringAfterLast('/').removeSuffix(".md"),
-                            color = p.linkBlue,
-                            style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .defaultMinSize(minHeight = BrulionMobileMetrics.MinTouchTarget)
-                                .clickable { controller.openPage(bl) }
-                                .padding(vertical = 8.dp),
-                        )
+                    if (state.activeBacklinks.isEmpty()) {
+                        Text("No incoming links yet.", color = p.inkFaint, style = MaterialTheme.typography.bodyMedium)
+                    } else {
+                        state.activeBacklinks.forEach { bl ->
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .defaultMinSize(minHeight = BrulionMobileMetrics.MinTouchTarget)
+                                    .clip(RoundedCornerShape(BrulionMobileMetrics.RadiusSm))
+                                    .background(p.layer3)
+                                    .clickable { controller.openPage(bl) }
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                contentAlignment = Alignment.CenterStart,
+                            ) {
+                                Text(
+                                    text = bl.substringAfterLast('/').removeSuffix(".md"),
+                                    color = p.linkBlue,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                )
+                            }
+                        }
                     }
+                    Spacer(Modifier.height(4.dp))
                     Text("Outgoing (${state.activeForwardLinks.size})", color = p.inkMuted, style = MaterialTheme.typography.labelMedium)
-                    state.activeForwardLinks.forEach { fl ->
-                        Text(
-                            text = fl.substringAfterLast('/').removeSuffix(".md"),
-                            color = p.linkBlue,
-                            style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .defaultMinSize(minHeight = BrulionMobileMetrics.MinTouchTarget)
-                                .clickable { controller.openPage(fl) }
-                                .padding(vertical = 8.dp),
-                        )
+                    if (state.activeForwardLinks.isEmpty()) {
+                        Text("No outgoing links on this page.", color = p.inkFaint, style = MaterialTheme.typography.bodyMedium)
+                    } else {
+                        state.activeForwardLinks.forEach { fl ->
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .defaultMinSize(minHeight = BrulionMobileMetrics.MinTouchTarget)
+                                    .clip(RoundedCornerShape(BrulionMobileMetrics.RadiusSm))
+                                    .background(p.layer3)
+                                    .clickable { controller.openPage(fl) }
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                contentAlignment = Alignment.CenterStart,
+                            ) {
+                                Text(
+                                    text = fl.substringAfterLast('/').removeSuffix(".md"),
+                                    color = p.linkBlue,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                )
+                            }
+                        }
                     }
                 }
                 MobileInspectorTab.Day -> {
@@ -1058,7 +1171,7 @@ private fun JournalStreamScreen(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(BrulionMobileMetrics.RadiusMd))
                         .background(p.layer2)
-                        .padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                        .padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
@@ -1080,15 +1193,16 @@ private fun JournalStreamScreen(
                         shape = RoundedCornerShape(BrulionMobileMetrics.RadiusSm),
                         color = p.coral,
                         modifier = Modifier
-                            .defaultMinSize(minHeight = 36.dp)
+                            .defaultMinSize(minWidth = BrulionMobileMetrics.MinTouchTarget, minHeight = BrulionMobileMetrics.MinTouchTarget)
                             .clickable(onClick = onCaptureSubmit),
                     ) {
-                        Text(
-                            "Add",
-                            color = p.onCoral,
-                            style = MaterialTheme.typography.labelMedium,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                        )
+                        Box(Modifier.padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
+                            Text(
+                                "Add",
+                                color = p.onCoral,
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                        }
                     }
                 }
             }
@@ -1597,7 +1711,10 @@ private fun TasksScreen(
     onToggleShowCompleted: () -> Unit,
 ) {
     val p = LocalBrulionPalette.current
-    val visible = state.tasks.filter { state.showCompletedTasks || !it.done }
+    val overdueTasks = state.tasks.filter { !it.done && it.overdue }
+    val activeTasks = state.tasks.filter { !it.done && !it.overdue }
+    val doneTasks = state.tasks.filter { it.done }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize().background(p.ground),
         contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 14.dp, bottom = bottomInsetPadding),
@@ -1618,12 +1735,12 @@ private fun TasksScreen(
                     shape = CircleShape,
                     color = p.layer3,
                     modifier = Modifier
-                        .defaultMinSize(minHeight = 36.dp)
+                        .defaultMinSize(minHeight = BrulionMobileMetrics.MinTouchTarget)
                         .clickable(onClick = onToggleShowCompleted),
                 ) {
-                    Box(Modifier.padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
+                    Box(Modifier.padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
                         Text(
-                            if (state.showCompletedTasks) "Hide done" else "Show done",
+                            if (state.showCompletedTasks) "Hide done" else "Show done (${doneTasks.size})",
                             color = p.ink,
                             style = MaterialTheme.typography.labelMedium,
                         )
@@ -1632,59 +1749,96 @@ private fun TasksScreen(
             }
         }
 
-        items(visible) { t ->
+        if (overdueTasks.isNotEmpty()) {
+            item {
+                Text("Overdue (${overdueTasks.size})", color = p.crimsonText, style = MaterialTheme.typography.labelMedium)
+            }
+            items(overdueTasks) { t ->
+                MobileTaskRowCard(t = t, onToggleTask = onToggleTask)
+            }
+        }
+
+        if (activeTasks.isNotEmpty()) {
+            item {
+                Text("Active (${activeTasks.size})", color = p.inkMuted, style = MaterialTheme.typography.labelMedium)
+            }
+            items(activeTasks) { t ->
+                MobileTaskRowCard(t = t, onToggleTask = onToggleTask)
+            }
+        }
+
+        if (state.showCompletedTasks && doneTasks.isNotEmpty()) {
+            item {
+                Text("Completed (${doneTasks.size})", color = p.inkMuted, style = MaterialTheme.typography.labelMedium)
+            }
+            items(doneTasks) { t ->
+                MobileTaskRowCard(t = t, onToggleTask = onToggleTask)
+            }
+        }
+    }
+}
+
+@Composable
+private fun MobileTaskRowCard(
+    t: TaskItem,
+    onToggleTask: (String, Int) -> Unit,
+) {
+    val p = LocalBrulionPalette.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = BrulionMobileMetrics.ComfortableTouchTarget)
+            .clip(RoundedCornerShape(BrulionMobileMetrics.RadiusMd))
+            .background(p.layer2)
+            .clickable { onToggleTask(t.path, t.lineIdx) }
+            .padding(12.dp),
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .padding(top = 4.dp)
+                .size(20.dp)
+                .clip(RoundedCornerShape(5.dp))
+                .background(if (t.done) p.greenTint else androidx.compose.ui.graphics.Color.Transparent)
+                .border(1.5.dp, if (t.done) p.green else p.inkMuted, RoundedCornerShape(5.dp)),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (t.done) {
+                Icon(Icons.Outlined.Check, contentDescription = null, tint = p.green, modifier = Modifier.size(14.dp))
+            }
+        }
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                t.text,
+                color = if (t.done) p.inkMuted else p.ink,
+                style = MaterialTheme.typography.bodyLarge,
+            )
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .defaultMinSize(minHeight = BrulionMobileMetrics.ComfortableTouchTarget)
-                    .clip(RoundedCornerShape(BrulionMobileMetrics.RadiusMd))
-                    .background(p.layer2)
-                    .clickable { onToggleTask(t.path, t.lineIdx) }
-                    .padding(12.dp),
-                verticalAlignment = Alignment.Top,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box(
-                    modifier = Modifier
-                        .padding(top = 4.dp)
-                        .size(20.dp)
-                        .clip(RoundedCornerShape(5.dp))
-                        .background(if (t.done) p.greenTint else androidx.compose.ui.graphics.Color.Transparent)
-                        .border(1.5.dp, if (t.done) p.green else p.inkMuted, RoundedCornerShape(5.dp)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (t.done) {
-                        Icon(Icons.Outlined.Check, contentDescription = null, tint = p.green, modifier = Modifier.size(14.dp))
+                Text(t.pageTitle, color = p.inkFaint, style = MaterialTheme.typography.labelSmall)
+                if (t.overdue) {
+                    Surface(shape = CircleShape, color = p.crimsonTint) {
+                        Text(
+                            "${t.due} · overdue",
+                            color = p.crimsonText,
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                        )
                     }
+                } else if (t.due.isNotEmpty() && !t.done && t.due != t.pageTitle) {
+                    Text(t.due, color = p.inkMuted, style = MaterialTheme.typography.labelSmall)
                 }
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        t.text,
-                        color = if (t.done) p.inkMuted else p.ink,
-                        style = MaterialTheme.typography.bodyLarge,
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(t.pageTitle, color = p.inkFaint, style = MaterialTheme.typography.labelSmall)
-                        if (t.overdue) {
-                            Surface(shape = CircleShape, color = p.crimsonTint) {
-                                Text(
-                                    "${t.due} · overdue",
-                                    color = p.crimsonText,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                                )
-                            }
-                        }
-                        if (t.hasReminder) {
-                            Surface(shape = CircleShape, color = p.amberTint) {
-                                Text(
-                                    t.reminderTime,
-                                    color = p.amber,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                                )
-                            }
-                        }
+                if (t.hasReminder && !t.done) {
+                    Surface(shape = CircleShape, color = p.amberTint) {
+                        Text(
+                            t.reminderTime,
+                            color = p.amber,
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                        )
                     }
                 }
             }
@@ -1732,19 +1886,30 @@ private fun SearchScreen(
             }
         }
 
-        items(state.searchHits) { hit ->
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(BrulionMobileMetrics.RadiusMd))
-                    .background(p.layer2)
-                    .clickable { onOpenPage(hit.path) }
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Text(hit.title, color = p.ink, style = MaterialTheme.typography.titleMedium)
-                Text(hit.snippet, color = p.inkMuted, style = MaterialTheme.typography.bodyMedium)
-                Text(hit.path, color = p.linkBlue, style = MaterialTheme.typography.labelSmall)
+        if (state.searchHits.isEmpty()) {
+            item {
+                Text(
+                    if (state.searchQuery.isBlank()) "Type a keyword to search across all notes." else "No results for \"${state.searchQuery}\".",
+                    color = p.inkMuted,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+            }
+        } else {
+            items(state.searchHits) { hit ->
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(BrulionMobileMetrics.RadiusMd))
+                        .background(p.layer2)
+                        .clickable { onOpenPage(hit.path) }
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(hit.title, color = p.ink, style = MaterialTheme.typography.titleMedium)
+                    Text(hit.snippet, color = p.inkMuted, style = MaterialTheme.typography.bodyMedium)
+                    Text(hit.path, color = p.linkBlue, style = MaterialTheme.typography.labelSmall)
+                }
             }
         }
     }
@@ -1775,7 +1940,7 @@ private fun SettingsScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Column {
+            Column(modifier = Modifier.weight(1f)) {
                 Text("Nocny 2 (Dark)", color = p.ink, style = MaterialTheme.typography.titleMedium)
                 Text("Off switches to Papier 2 (Light)", color = p.inkMuted, style = MaterialTheme.typography.labelMedium)
             }
@@ -1824,32 +1989,252 @@ private fun SecondaryDestinationOverview(
     onOpenPage: (String) -> Unit,
 ) {
     val p = LocalBrulionPalette.current
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = bottomInsetPadding),
+    LazyColumn(
+        modifier = Modifier.fillMaxSize().background(p.ground),
+        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 16.dp, bottom = bottomInsetPadding),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text(destination.label, color = p.ink, style = MaterialTheme.typography.headlineSmall)
-        Text(
-            "Phase 1 navigation skeleton connected to live libbrulion_blood (${state.pages.size} pages, ${state.openTaskCount} open tasks).",
-            color = p.inkMuted,
-            style = MaterialTheme.typography.bodyMedium,
-        )
-        state.pages.take(3).forEach { pg ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .defaultMinSize(minHeight = BrulionMobileMetrics.ComfortableTouchTarget)
-                    .clip(RoundedCornerShape(BrulionMobileMetrics.RadiusMd))
-                    .background(p.layer2)
-                    .clickable { onOpenPage(pg.path) }
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(pg.title, color = p.ink, style = MaterialTheme.typography.bodyMedium)
-                Text("Open", color = p.linkBlue, style = MaterialTheme.typography.labelMedium)
+        when (destination) {
+            MobileDestination.Agents -> {
+                item {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(BrulionMobileMetrics.RadiusMd))
+                            .background(p.layer2)
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text("Agents · MCP & ACP", color = p.ink, style = MaterialTheme.typography.titleMedium)
+                            Surface(shape = CircleShape, color = p.violetTint) {
+                                Text(
+                                    "Phase 1",
+                                    color = p.violet,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
+                        Text(
+                            state.cryptoTcb.detail,
+                            color = if (state.cryptoTcb.bloodFailClosedVerified && state.cryptoTcb.rustFfiAvailable) p.green else p.crimsonText,
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                        Text(
+                            "Live notebook agent notes below; interactive Code threads arrive in Phase 2.",
+                            color = p.inkMuted,
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                }
+                val agentBlocks = state.journalDays.flatMap { day ->
+                    day.blocks.filter { it.tick == MarginTickKind.Agent }.map { blk -> Triple(day.path, day.heading, blk.displayText) }
+                }
+                item {
+                    Text("Agent activity (${agentBlocks.size})", color = p.inkMuted, style = MaterialTheme.typography.labelMedium)
+                }
+                if (agentBlocks.isEmpty()) {
+                    item {
+                        Text("No #agent blocks found in the vault yet.", color = p.inkFaint, style = MaterialTheme.typography.bodyMedium)
+                    }
+                } else {
+                    items(agentBlocks) { (path, heading, text) ->
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(BrulionMobileMetrics.RadiusMd))
+                                .background(p.layer2)
+                                .clickable { onOpenPage(path) }
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(heading, color = p.ink, style = MaterialTheme.typography.titleMedium)
+                                Surface(shape = CircleShape, color = p.violetTint) {
+                                    Text(
+                                        "agent",
+                                        color = p.violet,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                    )
+                                }
+                            }
+                            Text(text, color = p.ink, style = MaterialTheme.typography.bodyLarge)
+                            Text(path, color = p.inkFaint, style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
+            }
+            MobileDestination.Tags -> {
+                val tagMap = linkedMapOf<String, MutableList<PageMeta>>()
+                state.pages.forEach { pg ->
+                    pg.tags.forEach { tag ->
+                        tagMap.getOrPut(tag) { mutableListOf() }.add(pg)
+                    }
+                }
+                val sortedTags = tagMap.entries.sortedByDescending { it.value.size }
+                item {
+                    Text("${sortedTags.size} tags across ${state.pages.size} notes", color = p.inkMuted, style = MaterialTheme.typography.labelMedium)
+                }
+                items(sortedTags) { (tag, pagesForTag) ->
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(BrulionMobileMetrics.RadiusMd))
+                            .background(p.layer2)
+                            .clickable { onOpenPage(pagesForTag.first().path) }
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Surface(shape = CircleShape, color = p.violetTint) {
+                                Text(
+                                    "#$tag",
+                                    color = p.violet,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                                )
+                            }
+                            Text(
+                                if (pagesForTag.size == 1) "1 note" else "${pagesForTag.size} notes",
+                                color = p.inkMuted,
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                        }
+                        Text(
+                            pagesForTag.joinToString(" · ") { it.title },
+                            color = p.ink,
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                }
+            }
+            MobileDestination.Calendar -> {
+                item {
+                    Text("Journal dates (${state.journalDays.size})", color = p.inkMuted, style = MaterialTheme.typography.labelMedium)
+                }
+                items(state.journalDays) { day ->
+                    val wordLbl = if (day.wordCount == 1) "1 word" else "${day.wordCount} words"
+                    val taskLbl = if (day.taskCount == 1) "1 task" else "${day.taskCount} tasks"
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = BrulionMobileMetrics.ComfortableTouchTarget)
+                            .clip(RoundedCornerShape(BrulionMobileMetrics.RadiusMd))
+                            .background(p.layer2)
+                            .clickable { onOpenPage(day.path) }
+                            .padding(14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(day.heading, color = p.ink, style = MaterialTheme.typography.titleMedium)
+                            Text("${day.date} · $wordLbl · $taskLbl", color = p.inkMuted, style = MaterialTheme.typography.labelSmall)
+                        }
+                        if (day.isToday) {
+                            Surface(shape = CircleShape, color = p.coral) {
+                                Text("Today", color = p.onCoral, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
+                            }
+                        }
+                    }
+                }
+                val scheduled = state.tasks.filter { !it.done && it.due.isNotEmpty() }.sortedBy { it.due }
+                if (scheduled.isNotEmpty()) {
+                    item {
+                        Text("Scheduled deadlines (${scheduled.size})", color = p.inkMuted, style = MaterialTheme.typography.labelMedium)
+                    }
+                    items(scheduled) { t ->
+                        val sourceLabel = if (t.pageTitle == t.due) "Journal" else t.pageTitle
+                        val metaText = if (t.overdue) {
+                            "${t.due} · overdue · $sourceLabel"
+                        } else if (t.hasReminder && t.reminderTime.isNotEmpty()) {
+                            "${t.due} · ${t.reminderTime} · $sourceLabel"
+                        } else {
+                            "${t.due} · $sourceLabel"
+                        }
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(BrulionMobileMetrics.RadiusMd))
+                                .background(p.layer2)
+                                .clickable { onOpenPage(t.path) }
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(t.text, color = p.ink, style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                metaText,
+                                color = if (t.overdue) p.crimsonText else p.inkMuted,
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                        }
+                    }
+                }
+            }
+            MobileDestination.Graph -> {
+                val linked = state.pages.sortedByDescending { it.linkCount }
+                val totalLinks = linked.sumOf { it.linkCount }
+                item {
+                    Text(
+                        "Page graph connections ($totalLinks ${if (totalLinks == 1) "link" else "links"})",
+                        color = p.inkMuted,
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                }
+                items(linked) { pg ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = BrulionMobileMetrics.ComfortableTouchTarget)
+                            .clip(RoundedCornerShape(BrulionMobileMetrics.RadiusMd))
+                            .background(p.layer2)
+                            .clickable { onOpenPage(pg.path) }
+                            .padding(14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(pg.title, color = p.ink, style = MaterialTheme.typography.titleMedium)
+                            Text(pg.path, color = p.inkFaint, style = MaterialTheme.typography.labelSmall)
+                        }
+                        Text(
+                            if (pg.linkCount == 1) "1 link" else "${pg.linkCount} links",
+                            color = p.linkBlue,
+                            style = MaterialTheme.typography.labelMedium,
+                        )
+                    }
+                }
+            }
+            else -> {
+                item {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(BrulionMobileMetrics.RadiusMd))
+                            .background(p.layer2)
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(destination.label, color = p.ink, style = MaterialTheme.typography.headlineSmall)
+                        Text(
+                            "Built-in WASM plugin surface (${destination.id}) will connect to brulion-wasm-plugins in Phase 2. Production Tauri v2 + web/ retains full parity in the meantime.",
+                            color = p.inkMuted,
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                }
             }
         }
     }
@@ -1889,29 +2274,73 @@ private fun UnsavedChangesModal(
     onCancel: () -> Unit,
 ) {
     val p = LocalBrulionPalette.current
-    AlertDialog(
-        onDismissRequest = onCancel,
-        containerColor = p.layer3,
-        titleContentColor = p.ink,
-        textContentColor = p.inkMuted,
-        title = { Text("Unsaved changes") },
-        text = { Text("Save your edits to the vault before leaving this note?") },
-        confirmButton = {
-            TextButton(onClick = onSave) {
-                Text("Save", color = p.coralText)
-            }
-        },
-        dismissButton = {
-            Row {
-                TextButton(onClick = onDiscard) {
-                    Text("Discard", color = p.crimsonText)
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(p.scrimModal)
+            .clickable(onClick = onCancel),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            modifier = Modifier
+                .padding(horizontal = 24.dp)
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(18.dp))
+                .background(p.layer3)
+                .border(1.dp, p.borderStrong, RoundedCornerShape(18.dp))
+                .clickable(enabled = false) {}
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Text("Unsaved changes", color = p.ink, style = MaterialTheme.typography.titleLarge)
+            Text(
+                "Save your edits to the vault before leaving this note?",
+                color = p.inkMuted,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(BrulionMobileMetrics.RadiusMd),
+                    color = p.layer4,
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = BrulionMobileMetrics.MinTouchTarget)
+                        .clickable(onClick = onCancel),
+                ) {
+                    Box(Modifier.padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
+                        Text("Cancel", color = p.ink, style = MaterialTheme.typography.labelMedium)
+                    }
                 }
-                TextButton(onClick = onCancel) {
-                    Text("Cancel", color = p.inkMuted)
+                Spacer(Modifier.width(8.dp))
+                Surface(
+                    shape = RoundedCornerShape(BrulionMobileMetrics.RadiusMd),
+                    color = p.crimsonTint,
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = BrulionMobileMetrics.MinTouchTarget)
+                        .clickable(onClick = onDiscard),
+                ) {
+                    Box(Modifier.padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
+                        Text("Discard", color = p.crimsonText, style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+                Spacer(Modifier.width(8.dp))
+                Surface(
+                    shape = RoundedCornerShape(BrulionMobileMetrics.RadiusMd),
+                    color = p.coral,
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = BrulionMobileMetrics.MinTouchTarget)
+                        .clickable(onClick = onSave),
+                ) {
+                    Box(Modifier.padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
+                        Text("Save", color = p.onCoral, style = MaterialTheme.typography.labelLarge)
+                    }
                 }
             }
-        },
-    )
+        }
+    }
 }
 
 private fun iconForDestination(dest: MobileDestination): ImageVector = when (dest) {

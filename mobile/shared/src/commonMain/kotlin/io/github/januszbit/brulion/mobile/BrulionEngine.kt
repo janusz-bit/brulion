@@ -163,6 +163,14 @@ object BrulionBlockParser {
         return ""
     }
 
+    fun cleanDisplayText(text: String): String =
+        text
+            .replace(Regex("\\s*⏰\\s*\\d{2}:\\d{2}"), "")
+            .replace(Regex("\\s*📅\\s*\\d{4}-\\d{2}-\\d{2}"), "")
+            .replace(Regex("\\s*✅\\s*\\d{4}-\\d{2}-\\d{2}"), "")
+            .replace(Regex("\\s+#agent\\b"), "")
+            .trim()
+
     fun parseBlock(lineIdx: Int, raw: String, todayIso: String, isEditing: Boolean): NoteBlock {
         val trimmed = raw.trim()
         var isHeading = false
@@ -198,14 +206,7 @@ object BrulionBlockParser {
         val hasAgent = trimmed.contains("#agent") || trimmed.contains("@agent")
         val hasConflict = trimmed.contains("#conflict")
 
-        // Strip trailing emoji metadata markers from rendered display prose so Nocny 2
-        // renders crisp semantic mono badges instead of clashing bitmap emojis.
-        val cleanDisplay = display
-            .replace(Regex("\\s*⏰\\s*\\d{2}:\\d{2}"), "")
-            .replace(Regex("\\s*📅\\s*\\d{4}-\\d{2}-\\d{2}"), "")
-            .replace(Regex("\\s*✅\\s*\\d{4}-\\d{2}-\\d{2}"), "")
-            .replace(Regex("\\s+#agent\\b"), "")
-            .trim()
+        val cleanDisplay = cleanDisplayText(display)
 
         val (tick, tickLabel) = when {
             isEditing -> MarginTickKind.Edit to "editing"
