@@ -1,0 +1,330 @@
+namespace brulion_history
+
+/// Classifies a conflict copy's base path into `Note`, `Comment`, `Settings`, or `Chat`.
+priv fn classify_conflict_kind(base_path: str) -> ConflictKind {
+    let lo = brulion_vault.fold_case(base_path)
+    if lo.starts_with(".brulion/comments/") {
+        .Comment
+    } else if lo == ".brulion/config.json"
+        || (lo.starts_with(".brulion/config.") && lo.ends_with(".json"))
+    {
+        .Settings
+    } else if lo.starts_with(".brulion/chats/") {
+        .Chat
+    } else {
+        .Note
+    }
+}
+
+/// Parses a vault-relative path to detect Brulion (`.conflict-`), Syncthing (`.sync-conflict-`),
+/// or generic (`.conflict.`) conflict sibling files and derive the matching `base_path` and `kind`.
+pub fn parse_conflict_path(rel_path: str) -> Option<ConflictItem> {
+    let base = path_basename(rel_path)
+    if base.is_empty() {
+        return .None
+    }
+    let dir = brulion_vault.parent_folder(rel_path)
+    let lo = brulion_vault.fold_case(base)
+
+    let b: [u8] = base
+    let markers = [".sync-conflict-", ".conflict-"]
+    for marker in markers {
+        if (try lo.rfind(marker)) is .Ok(at) {
+            let tail_start = at + marker.len()
+            if at == 0u64 || at > b.len() || tail_start >= b.len() {
+                continue
+            }
+            let head_b = std.bytes.Bytes.with_capacity(at)
+            head_b.push_bytes(b[0..at])
+            let head = head_b.to_str() ?? ""
+            if head.is_empty() {
+                continue
+            }
+            let tail_b = std.bytes.Bytes.with_capacity(b.len() - tail_start)
+            tail_b.push_bytes(b[tail_start..b.len()])
+            let tail = tail_b.to_str() ?? ""
+            let ext = match (try tail.rfind(".")) {
+                .Ok(dot) => {
+                    let tb: [u8] = tail
+                    let eb = std.bytes.Bytes.with_capacity(tb.len() - dot)
+                    eb.push_bytes(tb[dot..tb.len()])
+                    eb.to_str() ?? ""
+                }
+                .Err(_) => ""
+            }
+            let base_name = "${head}${ext}"
+            let base_path = if dir.is_empty() {
+                base_name
+            } else {
+                "${dir}/${base_name}"
+            }
+            let kind = classify_conflict_kind(base_path)
+            return .Some(ConflictItem {
+                conflict_path: rel_path.clone()
+                base_path
+                kind
+            })
+        }
+    }
+
+    if (try lo.rfind(".conflict.")) is .Ok(at) {
+        let tail_start = at + 10u64
+        if at > 0u64 && at <= b.len() && tail_start < b.len() {
+            let head_b = std.bytes.Bytes.with_capacity(at)
+            head_b.push_bytes(b[0..at])
+            let head = head_b.to_str() ?? ""
+            let tail_b = std.bytes.Bytes.with_capacity(b.len() - tail_start)
+            tail_b.push_bytes(b[tail_start..b.len()])
+            let tail = tail_b.to_str() ?? ""
+            let ext = match (try tail.rfind(".")) {
+                .Ok(dot) => {
+                    let tb: [u8] = tail
+                    let eb = std.bytes.Bytes.with_capacity(tb.len() - dot)
+                    eb.push_bytes(tb[dot..tb.len()])
+                    eb.to_str() ?? ""
+                }
+                .Err(_) => ".${tail}"
+            }
+            let base_name = "${head}${ext}"
+            let base_path = if dir.is_empty() {
+                base_name
+            } else {
+                "${dir}/${base_name}"
+            }
+            let kind = classify_conflict_kind(base_path)
+            return .Some(ConflictItem {
+                conflict_path: rel_path.clone()
+                base_path
+                kind
+            })
+        }
+    }
+
+    .None
+}
+
+/// Lists all detected sync conflict copies across regular vault notes, `.brulion/comments/`,
+/// `.brulion/config*.json`, and `.brulion/chats/`, sorted deterministically by `conflict_path`.
+pub fn conflict_list(root: str) -> Vec<ConflictItem>
+    needs { std.sys.Fs }
+    fails { HistoryError }
+{
+    let clean_root = validate_vault_root(root)?
+    let out: Vec<ConflictItem> = []
+
+    // 1. Regular vault note conflict copies (recursively skipping ignored/hidden folders).
+    scan_note_conflicts_recursive(clean_root, "", mut out)?
+
+    // 2. Shared-notebook comment conflict copies under `.brulion/comments/`.
+    scan_internal_conflict_dir(clean_root, ".brulion/comments", .Comment, mut out)?
+
+    // 3. Notebook settings conflict copies under `.brulion/` (`config.conflict-*.json`, etc.).
+    scan_internal_conflict_dir(clean_root, ".brulion", .Settings, mut out)?
+
+    // 4. Persisted agent chat thread conflict copies under `.brulion/chats/`.
+    scan_internal_conflict_dir(clean_root, ".brulion/chats", .Chat, mut out)?
+
+    out.sort_by { (a: ConflictItem, b: ConflictItem) -> Ordering =>
+        a.conflict_path.cmp(b.conflict_path)
+    }
+    out
+}
+
+priv fn scan_note_conflicts_recursive(
+    clean_root: str,
+    prefix: str,
+    mut out: Vec<ConflictItem>,
+) -> ()
+    needs { std.sys.Fs }
+    fails { HistoryError }
+{
+    let dir_full = if prefix.is_empty() {
+        clean_root.clone()
+    } else {
+        join_confined(clean_root, prefix)?
+    }
+    let exists = std.sys.Fs.exists(dir_full) catch {
+        e => fail map_io_err(e)
+    }
+    if !exists {
+        return
+    }
+    let entries = std.sys.Fs.list(dir_full) catch {
+        e => fail map_io_err(e)
+    }
+    for entry in entries {
+        let name = entry.name
+        if name.is_empty() || name.starts_with(".") || brulion_vault.is_ignored_folder(name) {
+            continue
+        }
+        let rel = if prefix.is_empty() {
+            name.clone()
+        } else {
+            "${prefix}/${name}"
+        }
+        if entry.kind is .Dir {
+            scan_note_conflicts_recursive(clean_root, rel, mut out)?
+        } else if entry.kind is .File {
+            if parse_conflict_path(rel) is .Some(item) {
+                out.push(move item)
+            }
+        }
+    }
+}
+
+priv fn scan_internal_conflict_dir(
+    clean_root: str,
+    sub_rel: str,
+    expected_kind: ConflictKind,
+    mut out: Vec<ConflictItem>,
+) -> ()
+    needs { std.sys.Fs }
+    fails { HistoryError }
+{
+    let dir_full = join_confined(clean_root, sub_rel)?
+    let exists = std.sys.Fs.exists(dir_full) catch {
+        e => fail map_io_err(e)
+    }
+    if !exists {
+        return
+    }
+    let entries = std.sys.Fs.list(dir_full) catch {
+        e => fail map_io_err(e)
+    }
+    for entry in entries {
+        if !(entry.kind is .File) || entry.name.is_empty() || entry.name.starts_with(".") {
+            continue
+        }
+        let rel = "${sub_rel}/${entry.name}"
+        if parse_conflict_path(rel) is .Some(item) {
+            if item.kind == expected_kind {
+                out.push(move item)
+            }
+        }
+    }
+}
+
+/// Deterministic merge format for `.KeepBoth`: `<<<<<<< local / ======= / >>>>>>> remote`.
+pub fn format_keep_both_merge(local_text: str, remote_text: str) -> str {
+    let out = std.text.Builder.with_capacity(local_text.len() + remote_text.len() + 64u64)
+    out.push_str("<<<<<<< local\n")
+    out.push_str(local_text)
+    if !local_text.is_empty() && !local_text.ends_with("\n") {
+        out.push_byte(10u8)
+    }
+    out.push_str("=======\n")
+    out.push_str(remote_text)
+    if !remote_text.is_empty() && !remote_text.ends_with("\n") {
+        out.push_byte(10u8)
+    }
+    out.push_str(">>>>>>> remote\n")
+    out.finish()
+}
+
+/// Validates a conflict file path (regular jailed vault file or allowlisted `.brulion/` file)
+/// and parses its `ConflictItem`.
+priv fn validate_conflict_rel(raw_path: str) -> ConflictItem fails { HistoryError } {
+    let lo = brulion_vault.fold_case(raw_path)
+    let clean_rel = if lo.starts_with(".brulion/") {
+        normalize_internal_conflict_rel(raw_path)?
+    } else {
+        brulion_vault.normalize_vault_rel(raw_path) catch {
+            _ => fail .InvalidPath
+        }
+    }
+    match parse_conflict_path(clean_rel) {
+        .Some(item) => item
+        .None => fail .NotConflict
+    }
+}
+
+/// Resolves a sync conflict copy (`KeepLocal`, `KeepRemote`, `KeepBoth`, or `CustomMerged(text)`),
+/// writing the chosen content to `base_path` (when needed) and moving the resolved conflict copy
+/// safely into `.trash/`. Returns the resulting `TrashItem`.
+pub fn conflict_resolve(
+    root: str,
+    conflict_path: str,
+    resolution: ConflictResolution,
+    deleted_at: str = "",
+) -> TrashItem
+    needs { std.sys.Fs }
+    fails { HistoryError }
+{
+    let clean_root = validate_vault_root(root)?
+    let item = validate_conflict_rel(conflict_path)?
+
+    let conflict_full = join_confined(clean_root, item.conflict_path)?
+    let conflict_exists = std.sys.Fs.exists(conflict_full) catch {
+        e => fail map_io_err(e)
+    }
+    if !conflict_exists {
+        fail .NotFound
+    }
+
+    // Validate base_path through the matching jail before writing anything.
+    let clean_base = if item.kind is .Note {
+        brulion_vault.normalize_vault_rel(item.base_path) catch {
+            _ => fail .InvalidPath
+        }
+    } else {
+        normalize_internal_conflict_rel(item.base_path)?
+    }
+    let base_full = join_confined(clean_root, clean_base)?
+
+    match resolution {
+        .KeepLocal => {}
+        .KeepRemote => {
+            let remote_bytes = std.sys.Fs.read(conflict_full) catch {
+                e => fail map_io_err(e)
+            }
+            ensure_parent_confined(clean_root, clean_base)?
+            std.sys.Fs.write(base_full, remote_bytes) catch {
+                e => fail map_io_err(e)
+            }
+        }
+        .KeepBoth => {
+            let base_exists = std.sys.Fs.exists(base_full) catch {
+                e => fail map_io_err(e)
+            }
+            let local_text = if base_exists {
+                std.sys.Fs.read_text(base_full) catch {
+                    std.sys.IoError { kind, path } => fail map_io_err(std.sys.IoError { kind, path })
+                    std.Malformed { .. } => fail .MalformedData("invalid UTF-8 in local file: ${clean_base}")
+                }
+            } else {
+                ""
+            }
+            let remote_text = std.sys.Fs.read_text(conflict_full) catch {
+                std.sys.IoError { kind, path } => fail map_io_err(std.sys.IoError { kind, path })
+                std.Malformed { .. } => fail .MalformedData("invalid UTF-8 in conflict file: ${item.conflict_path}")
+            }
+            let merged = format_keep_both_merge(local_text, remote_text)
+            ensure_parent_confined(clean_root, clean_base)?
+            std.sys.write_text(base_full, merged) catch {
+                e => fail map_io_err(e)
+            }
+        }
+        .CustomMerged(text) => {
+            ensure_parent_confined(clean_root, clean_base)?
+            std.sys.write_text(base_full, text) catch {
+                e => fail map_io_err(e)
+            }
+        }
+    }
+
+    // Move the resolved conflict copy safely to `.trash/` instead of permanently deleting it.
+    trash_move_validated_file(clean_root, item.conflict_path, deleted_at)?
+}
+
+priv fn ensure_parent_confined(clean_root: str, rel: str) -> ()
+    needs { std.sys.Fs }
+    fails { HistoryError }
+{
+    let parent = brulion_vault.parent_folder(rel)
+    if !parent.is_empty() {
+        let parent_full = join_confined(clean_root, parent)?
+        std.sys.Fs.make_dir_all(parent_full) catch {
+            e => fail map_io_err(e)
+        }
+    }
+}

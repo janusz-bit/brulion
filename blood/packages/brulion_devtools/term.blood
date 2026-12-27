@@ -1,0 +1,1861 @@
+namespace brulion_devtools
+
+// =============================================================================
+// Pure-Blood VT100 / xterm-256color / Truecolor Terminal Emulator (`caps: []`)
+// Port of `rust/crates/brulion-term`:
+//   - Paul Williams DEC-compatible escape-sequence state machine
+//   - Streaming UTF-8 decoder (handles Polish diacritics & split multi-byte sequences)
+//   - Main + Alternate screen buffers (`?47`, `?1047`, `?1048`, `?1049`)
+//   - Bounded scrollback ring buffer (`cols × rows`, bounded `history_limit`)
+//   - C0 controls (BEL, BS, HT, LF/VT/FF, CR), CSI cursor/erase/scroll/SGR
+//   - OSC 0/2 title extraction (control & BiDi stripped), OSC 7 cwd extraction
+//   - Strict OSC 52 clipboard-exfil blocking (never leaks clipboard or emits Reply)
+//   - Bounds-safe resize without out-of-bounds panics + structured `TermSnapshot`
+// =============================================================================
+
+pub const TERM_MAX_COLS: u64 = 1000u64
+pub const TERM_MAX_ROWS: u64 = 500u64
+pub const TERM_MAX_OSC_LEN: u64 = 4096u64
+pub const TERM_MAX_TITLE_LEN: u64 = 256u64
+pub const TERM_MAX_CSI_PARAMS: u64 = 32u64
+pub const TERM_MAX_PARAM_VALUE: i64 = 65535i64
+
+/// DEC-compatible parser state machine states.
+@derive(Copy, Eq, Hash, Show)
+pub enum TermParserState {
+    Ground
+    Escape
+    EscapeIntermediate
+    CsiEntry
+    CsiParam
+    CsiIntermediate
+    CsiIgnore
+    DcsEntry
+    DcsParam
+    DcsIntermediate
+    DcsPassthrough
+    DcsIgnore
+    OscString
+    SosPmApcString
+}
+
+/// Cursor position, wrap state, origin mode, and active SGR pen.
+@derive(Copy, Eq, Hash, Show)
+pub struct TermCursorState {
+    pub row: u64 = 0u64
+    pub col: u64 = 0u64
+    pub pending_wrap: bool = false
+    pub origin_mode: bool = false
+    pub pen: TermPen
+}
+
+/// Pure-Blood VT100/xterm-256color/truecolor terminal emulator.
+@derive(Eq, Show)
+pub struct Terminal {
+    pub cols: u64
+    pub rows: u64
+    pub main_lines: Vec<TermLine>
+    pub alt_lines: Vec<TermLine>
+    pub alt_screen: bool
+
+    // Bounded scrollback ring buffer (`history_start` is the oldest entry).
+    pub history: Vec<TermLine>
+    pub history_start: u64
+    pub history_count: u64
+    pub history_limit: u64
+
+    // Cursor & saved cursors (DECSC / DECRC).
+    pub cursor: TermCursorState
+    pub saved_main: TermCursorState
+    pub saved_alt: TermCursorState
+    pub has_saved_main: bool
+    pub has_saved_alt: bool
+    pub cursor_visible: bool
+    pub auto_wrap: bool
+    pub insert_mode: bool
+    pub new_line_mode: bool
+    pub scroll_top: u64
+    pub scroll_bottom: u64
+    pub tab_stops: Vec<bool>
+
+    // Window metadata and security metrics.
+    pub title: str
+    pub working_directory: str
+    pub osc52_blocked_count: u64
+    pub events: Vec<TermEvent>
+
+    // Parser state between `feed_bytes` calls.
+    pub parser_state: TermParserState
+    pub utf8_need: u32
+    pub utf8_code: u32
+    pub utf8_lower: u8
+    pub utf8_upper: u8
+    pub csi_params: Vec<i64>
+    pub csi_sub: Vec<bool>
+    pub in_number: bool
+    pub after_separator: bool
+    pub next_is_sub: bool
+    pub params_full: bool
+    pub intermediates: Vec<u8>
+    pub too_many_intermediates: bool
+    pub csi_prefix: u8
+    pub osc_buf: Vec<u8>
+}
+
+// =============================================================================
+// Internal Helpers: Clamping, Line Construction, UTF-8 & Sanitization
+// =============================================================================
+
+/// Clamps requested terminal columns into `[1, TERM_MAX_COLS]`.
+pub fn clamp_term_cols(cols: u64) -> u64 {
+    if cols < 1u64 {
+        1u64
+    } else if cols > TERM_MAX_COLS {
+        TERM_MAX_COLS
+    } else {
+        cols
+    }
+}
+
+/// Clamps requested terminal rows into `[1, TERM_MAX_ROWS]`.
+pub fn clamp_term_rows(rows: u64) -> u64 {
+    if rows < 1u64 {
+        1u64
+    } else if rows > TERM_MAX_ROWS {
+        TERM_MAX_ROWS
+    } else {
+        rows
+    }
+}
+
+priv fn make_blank_line(cols: u64, pen: TermPen) -> TermLine {
+    let cells: Vec<TermCell> = Vec.with_capacity(cols)
+    for _ in 0u64..cols {
+        cells.push(TermCell.blank_with(pen))
+    }
+    TermLine { cells, wrapped: false }
+}
+
+priv fn make_plain_lines(cols: u64, rows: u64) -> Vec<TermLine> {
+    let pen = TermPen.plain()
+    let out: Vec<TermLine> = Vec.with_capacity(rows)
+    for _ in 0u64..rows {
+        out.push(make_blank_line(cols, pen))
+    }
+    out
+}
+
+priv fn make_default_tab_stops(cols: u64) -> Vec<bool> {
+    let stops: Vec<bool> = Vec.with_capacity(cols)
+    for c in 0u64..cols {
+        stops.push(c > 0u64 && c % 8u64 == 0u64)
+    }
+    stops
+}
+
+priv fn codepoint_to_string(cp: u32) -> str {
+    let b = std.bytes.Bytes.with_capacity(4u64)
+    brulion_vault.push_codepoint(mut b, cp)
+    b.to_str() ?? "\u{FFFD}"
+}
+
+priv fn is_control_or_bidi(cp: u32) -> bool {
+    if cp < 0x20u32 || cp == 0x7Fu32 {
+        return true
+    }
+    if cp >= 0x80u32 && cp <= 0x9Fu32 {
+        return true
+    }
+    if cp == 0x2028u32 || cp == 0x2029u32 {
+        return true
+    }
+    if cp >= 0x202Au32 && cp <= 0x202Eu32 {
+        return true
+    }
+    if cp >= 0x2066u32 && cp <= 0x2069u32 {
+        return true
+    }
+    false
+}
+
+/// Returns `true` if `s` contains any C0/DEL/C1 control or BiDi override codepoint.
+pub fn has_term_control_hazard(s: str) -> bool {
+    for cp in s.chars() {
+        if is_control_or_bidi(cp) {
+            return true
+        }
+    }
+    false
+}
+
+/// Lossy UTF-8 decoding for OSC payloads (1 U+FFFD per invalid byte).
+priv fn decode_utf8_lossy(data: [u8]) -> str {
+    let out = std.bytes.Bytes.with_capacity(data.len())
+    let i = 0u64
+    let n = data.len()
+    while i < n {
+        let b0 = data[i]
+        if b0 < 0x80u8 {
+            out.push_byte(b0)
+            i += 1u64
+        } else if b0 >= 0xC2u8 && b0 <= 0xDFu8 && i + 1u64 < n {
+            let b1 = data[i + 1u64]
+            if b1 >= 0x80u8 && b1 <= 0xBFu8 {
+                out.push_byte(b0)
+                out.push_byte(b1)
+                i += 2u64
+            } else {
+                out.push_str("\u{FFFD}")
+                i += 1u64
+            }
+        } else if b0 >= 0xE0u8 && b0 <= 0xEFu8 && i + 2u64 < n {
+            let b1 = data[i + 1u64]
+            let b2 = data[i + 2u64]
+            let b1_lo = if b0 == 0xE0u8 { 0xA0u8 } else { 0x80u8 }
+            let b1_hi = if b0 == 0xEDu8 { 0x9Fu8 } else { 0xBFu8 }
+            if b1 >= b1_lo && b1 <= b1_hi && b2 >= 0x80u8 && b2 <= 0xBFu8 {
+                out.push_byte(b0)
+                out.push_byte(b1)
+                out.push_byte(b2)
+                i += 3u64
+            } else {
+                out.push_str("\u{FFFD}")
+                i += 1u64
+            }
+        } else if b0 >= 0xF0u8 && b0 <= 0xF4u8 && i + 3u64 < n {
+            let b1 = data[i + 1u64]
+            let b2 = data[i + 2u64]
+            let b3 = data[i + 3u64]
+            let b1_lo = if b0 == 0xF0u8 { 0x90u8 } else { 0x80u8 }
+            let b1_hi = if b0 == 0xF4u8 { 0x8Fu8 } else { 0xBFu8 }
+            if b1 >= b1_lo && b1 <= b1_hi && b2 >= 0x80u8 && b2 <= 0xBFu8 && b3 >= 0x80u8 && b3 <= 0xBFu8 {
+                out.push_byte(b0)
+                out.push_byte(b1)
+                out.push_byte(b2)
+                out.push_byte(b3)
+                i += 4u64
+            } else {
+                out.push_str("\u{FFFD}")
+                i += 1u64
+            }
+        } else {
+            out.push_str("\u{FFFD}")
+            i += 1u64
+        }
+    }
+    out.to_str() ?? ""
+}
+
+priv fn sanitize_osc_text(raw: str, max_chars: u64) -> str {
+    let out = std.bytes.Bytes.with_capacity(raw.len())
+    let count = 0u64
+    for cp in raw.chars() {
+        if count >= max_chars {
+            break
+        }
+        if !is_control_or_bidi(cp) {
+            brulion_vault.push_codepoint(mut out, cp)
+            count += 1u64
+        }
+    }
+    out.to_str() ?? ""
+}
+
+priv fn hex_nibble(b: u8) -> Option<u8> {
+    if b >= 48u8 && b <= 57u8 {
+        .Some(b - 48u8)
+    } else if b >= 65u8 && b <= 70u8 {
+        .Some(b - 55u8)
+    } else if b >= 97u8 && b <= 102u8 {
+        .Some(b - 87u8)
+    } else {
+        .None
+    }
+}
+
+priv fn decode_file_url_path(raw: str) -> Option<str> {
+    let lo = brulion_vault.fold_case(raw)
+    if !lo.starts_with("file:") {
+        return .None
+    }
+    let rest = raw[5u64..raw.len()]
+    let path_part = if rest.starts_with("//") {
+        let after = rest[2u64..rest.len()]
+        let slash = try after.find("/")
+        match slash {
+            .Ok(idx) => after[idx..after.len()].clone()
+            .Err(_) => ""
+        }
+    } else {
+        rest.clone()
+    }
+    if path_part.is_empty() {
+        return .None
+    }
+    // Percent-decode while rejecting malformed escapes and control bytes.
+    let bytes = std.bytes.of_str(path_part)
+    let out = std.bytes.Bytes.with_capacity(bytes.len())
+    let i = 0u64
+    while i < bytes.len() {
+        if bytes[i] == 37u8 {
+            if i + 2u64 >= bytes.len() {
+                return .None
+            }
+            let .Some(hi) = hex_nibble(bytes[i + 1u64]) else {
+                return .None
+            }
+            let .Some(lo_n) = hex_nibble(bytes[i + 2u64]) else {
+                return .None
+            }
+            let decoded = (hi << 4u8) | lo_n
+            if decoded < 0x20u8 || decoded == 0x7Fu8 {
+                return .None
+            }
+            out.push_byte(decoded)
+            i += 3u64
+        } else {
+            let b = bytes[i]
+            if b < 0x20u8 || b == 0x7Fu8 {
+                return .None
+            }
+            out.push_byte(b)
+            i += 1u64
+        }
+    }
+    let decoded_str = decode_utf8_lossy(out.view_of())
+    let clean = sanitize_osc_text(decoded_str, TERM_MAX_OSC_LEN)
+    if clean.is_empty() { .None } else { .Some(clean) }
+}
+
+/// Returns the plain text of `line` with trailing ASCII spaces stripped.
+pub fn TermLine.trimmed_text(line: TermLine) -> str {
+    let end = line.cells.len()
+    while end > 0u64 && line.cells[end - 1u64].ch == " " {
+        end -= 1u64
+    }
+    let out = std.bytes.Bytes.with_capacity(end)
+    for i in 0u64..end {
+        out.push_str(line.cells[i].ch)
+    }
+    out.to_str() ?? ""
+}
+
+// =============================================================================
+// Terminal Construction & Reset
+// =============================================================================
+
+/// Allocates a fresh terminal of `cols × rows` (clamped safely) with bounded scrollback.
+pub fn Terminal.new(cols: u64, rows: u64, scrollback_limit: u64) -> Terminal {
+    let c = clamp_term_cols(cols)
+    let r = clamp_term_rows(rows)
+    let cur = TermCursorState {
+        row: 0u64
+        col: 0u64
+        pending_wrap: false
+        origin_mode: false
+        pen: TermPen.plain()
+    }
+    Terminal {
+        cols: c
+        rows: r
+        main_lines: make_plain_lines(c, r)
+        alt_lines: make_plain_lines(c, r)
+        alt_screen: false
+        history: []
+        history_start: 0u64
+        history_count: 0u64
+        history_limit: scrollback_limit
+        cursor: cur
+        saved_main: cur
+        saved_alt: cur
+        has_saved_main: false
+        has_saved_alt: false
+        cursor_visible: true
+        auto_wrap: true
+        insert_mode: false
+        new_line_mode: false
+        scroll_top: 0u64
+        scroll_bottom: r - 1u64
+        tab_stops: make_default_tab_stops(c)
+        title: ""
+        working_directory: ""
+        osc52_blocked_count: 0u64
+        events: []
+        parser_state: .Ground
+        utf8_need: 0u32
+        utf8_code: 0u32
+        utf8_lower: 0x80u8
+        utf8_upper: 0xBFu8
+        csi_params: []
+        csi_sub: []
+        in_number: false
+        after_separator: false
+        next_is_sub: false
+        params_full: false
+        intermediates: []
+        too_many_intermediates: false
+        csi_prefix: 0u8
+        osc_buf: []
+    }
+}
+
+/// Resets screen content, modes, cursor, and parser state (RIS).
+pub fn Terminal.reset(mut t: Terminal) {
+    t.main_lines = make_plain_lines(t.cols, t.rows)
+    t.alt_lines = make_plain_lines(t.cols, t.rows)
+    t.alt_screen = false
+    let cur = TermCursorState {
+        row: 0u64
+        col: 0u64
+        pending_wrap: false
+        origin_mode: false
+        pen: TermPen.plain()
+    }
+    t.cursor = cur
+    t.saved_main = cur
+    t.saved_alt = cur
+    t.has_saved_main = false
+    t.has_saved_alt = false
+    t.cursor_visible = true
+    t.auto_wrap = true
+    t.insert_mode = false
+    t.new_line_mode = false
+    t.scroll_top = 0u64
+    t.scroll_bottom = t.rows - 1u64
+    t.tab_stops = make_default_tab_stops(t.cols)
+    t.parser_state = .Ground
+    t.utf8_need = 0u32
+    t.utf8_code = 0u32
+    t.utf8_lower = 0x80u8
+    t.utf8_upper = 0xBFu8
+    t.clear_parser_seq()
+    t.osc_buf.clear()
+}
+
+priv fn Terminal.clear_parser_seq(mut t: Terminal) {
+    t.csi_params.clear()
+    t.csi_sub.clear()
+    t.in_number = false
+    t.after_separator = false
+    t.next_is_sub = false
+    t.params_full = false
+    t.intermediates.clear()
+    t.too_many_intermediates = false
+    t.csi_prefix = 0u8
+}
+
+priv fn Terminal.enter_state(mut t: Terminal, st: TermParserState) {
+    t.parser_state = st
+    match st {
+        .Escape | .CsiEntry | .DcsEntry => t.clear_parser_seq()
+        .OscString => t.osc_buf.clear()
+        _ => {}
+    }
+}
+
+priv fn Terminal.collect_intermediate(mut t: Terminal, b: u8) {
+    if t.intermediates.len() < 2u64 {
+        t.intermediates.push(b)
+    } else {
+        t.too_many_intermediates = true
+    }
+}
+
+priv fn Terminal.push_csi_param(mut t: Terminal, value: i64) {
+    t.csi_params.push(value)
+    t.csi_sub.push(t.next_is_sub)
+}
+
+priv fn Terminal.feed_csi_param(mut t: Terminal, b: u8) {
+    if b == 59u8 || b == 58u8 {
+        // ';' or ':'
+        if !t.in_number && t.csi_params.len() < TERM_MAX_CSI_PARAMS {
+            t.push_csi_param(-1i64)
+        }
+        t.in_number = false
+        t.params_full = false
+        t.after_separator = true
+        t.next_is_sub = b == 58u8
+        return
+    }
+    t.after_separator = false
+    if !t.in_number {
+        t.in_number = true
+        if t.csi_params.len() >= TERM_MAX_CSI_PARAMS {
+            t.params_full = true
+            return
+        }
+        t.push_csi_param(0i64)
+    }
+    if t.params_full {
+        return
+    }
+    let idx = t.csi_params.len() - 1u64
+    let digit = (b - 48u8).to_i64()
+    let next_val = t.csi_params[idx] * 10i64 + digit
+    t.csi_params[idx] = if next_val > TERM_MAX_PARAM_VALUE { TERM_MAX_PARAM_VALUE } else { next_val }
+}
+
+priv fn Terminal.csi_param_at(t: Terminal, idx: u64, fallback: i64, zero_is_default: bool) -> i64 {
+    if idx >= t.csi_params.len() {
+        return fallback
+    }
+    let v = t.csi_params[idx]
+    if v < 0i64 || (zero_is_default && v == 0i64) {
+        fallback
+    } else {
+        v
+    }
+}
+
+// =============================================================================
+// Scrollback Ring Buffer & Screen Primitives
+// =============================================================================
+
+priv fn Terminal.push_history(mut t: Terminal, move line: TermLine) {
+    if t.history_limit == 0u64 {
+        return
+    }
+    if t.history.len() < t.history_limit {
+        t.history.push(move line)
+        t.history_count += 1u64
+    } else {
+        t.history[t.history_start] = move line
+        t.history_start = (t.history_start + 1u64) % t.history.len()
+    }
+}
+
+/// Number of scrollback lines visible (0 while the alternate screen is active).
+pub fn Terminal.scrollback_len(t: Terminal) -> u64 {
+    if t.alt_screen { 0u64 } else { t.history_count }
+}
+
+/// Returns trimmed text of scrollback line `idx` (`0` = oldest), or `""` if out of bounds.
+pub fn Terminal.scrollback_line_text(t: Terminal, idx: u64) -> str {
+    if t.alt_screen || idx >= t.history_count || t.history.is_empty() {
+        return ""
+    }
+    let slot = (t.history_start + idx) % t.history.len()
+    t.history[slot].trimmed_text()
+}
+
+/// Clears all scrollback history.
+pub fn Terminal.clear_history(mut t: Terminal) {
+    t.history.clear()
+    t.history_start = 0u64
+    t.history_count = 0u64
+}
+
+priv fn Terminal.set_cell_active(mut t: Terminal, row: u64, col: u64, move cell: TermCell) {
+    if row >= t.rows || col >= t.cols {
+        return
+    }
+    if t.alt_screen {
+        t.alt_lines[row].cells[col] = move cell
+    } else {
+        t.main_lines[row].cells[col] = move cell
+    }
+}
+
+priv fn Terminal.set_row_wrapped(mut t: Terminal, row: u64, wrapped: bool) {
+    if row >= t.rows {
+        return
+    }
+    if t.alt_screen {
+        t.alt_lines[row].wrapped = wrapped
+    } else {
+        t.main_lines[row].wrapped = wrapped
+    }
+}
+
+priv fn Terminal.blank_row_range(mut t: Terminal, row: u64, from_col: u64, to_col: u64) {
+    if row >= t.rows {
+        return
+    }
+    let hi = if to_col > t.cols { t.cols } else { to_col }
+    if from_col >= hi {
+        return
+    }
+    let pen = t.cursor.pen
+    for c in from_col..hi {
+        t.set_cell_active(row, c, TermCell.blank_with(pen))
+    }
+}
+
+priv fn Terminal.scroll_region_up(mut t: Terminal, top: u64, bottom: u64, count_raw: u64) {
+    if top > bottom || bottom >= t.rows {
+        return
+    }
+    let span = bottom - top + 1u64
+    let count = if count_raw > span { span } else { count_raw }
+    if count == 0u64 {
+        return
+    }
+    if top == 0u64 && !t.alt_screen {
+        for i in 0u64..count {
+            let scrolled = t.main_lines[top + i].clone()
+            t.push_history(move scrolled)
+        }
+    }
+    let pen = t.cursor.pen
+    let move_count = span - count
+    for i in 0u64..move_count {
+        let src = top + count + i
+        let dst = top + i
+        if t.alt_screen {
+            t.alt_lines[dst] = t.alt_lines[src].clone()
+        } else {
+            t.main_lines[dst] = t.main_lines[src].clone()
+        }
+    }
+    for i in (bottom + 1u64 - count)..(bottom + 1u64) {
+        if t.alt_screen {
+            t.alt_lines[i] = make_blank_line(t.cols, pen)
+        } else {
+            t.main_lines[i] = make_blank_line(t.cols, pen)
+        }
+    }
+}
+
+priv fn Terminal.scroll_region_down(mut t: Terminal, top: u64, bottom: u64, count_raw: u64) {
+    if top > bottom || bottom >= t.rows {
+        return
+    }
+    let span = bottom - top + 1u64
+    let count = if count_raw > span { span } else { count_raw }
+    if count == 0u64 {
+        return
+    }
+    let pen = t.cursor.pen
+    let move_count = span - count
+    let k = move_count
+    while k > 0u64 {
+        let idx = k - 1u64
+        let src = top + idx
+        let dst = top + count + idx
+        if t.alt_screen {
+            t.alt_lines[dst] = t.alt_lines[src].clone()
+        } else {
+            t.main_lines[dst] = t.main_lines[src].clone()
+        }
+        k -= 1u64
+    }
+    for i in top..(top + count) {
+        if t.alt_screen {
+            t.alt_lines[i] = make_blank_line(t.cols, pen)
+        } else {
+            t.main_lines[i] = make_blank_line(t.cols, pen)
+        }
+    }
+}
+
+priv fn Terminal.index_down(mut t: Terminal) {
+    t.cursor.pending_wrap = false
+    if t.cursor.row == t.scroll_bottom {
+        t.scroll_region_up(t.scroll_top, t.scroll_bottom, 1u64)
+    } else if t.cursor.row + 1u64 < t.rows {
+        t.cursor.row += 1u64
+    }
+}
+
+priv fn Terminal.reverse_index(mut t: Terminal) {
+    t.cursor.pending_wrap = false
+    if t.cursor.row == t.scroll_top {
+        t.scroll_region_down(t.scroll_top, t.scroll_bottom, 1u64)
+    } else if t.cursor.row > 0u64 {
+        t.cursor.row -= 1u64
+    }
+}
+
+priv fn Terminal.carriage_return(mut t: Terminal) {
+    t.cursor.col = 0u64
+    t.cursor.pending_wrap = false
+}
+
+priv fn Terminal.backspace(mut t: Terminal) {
+    t.cursor.pending_wrap = false
+    if t.cursor.col > 0u64 {
+        t.cursor.col -= 1u64
+    }
+}
+
+priv fn Terminal.line_feed(mut t: Terminal) {
+    t.index_down()
+    if t.new_line_mode {
+        t.carriage_return()
+    }
+}
+
+priv fn Terminal.tab_forward(mut t: Terminal, count: u64) {
+    t.cursor.pending_wrap = false
+    let n = 0u64
+    while n < count && t.cursor.col + 1u64 < t.cols {
+        let c = t.cursor.col + 1u64
+        while c + 1u64 < t.cols && !t.tab_stops[c] {
+            c += 1u64
+        }
+        t.cursor.col = c
+        n += 1u64
+    }
+}
+
+priv fn Terminal.tab_backward(mut t: Terminal, count: u64) {
+    t.cursor.pending_wrap = false
+    let n = 0u64
+    while n < count && t.cursor.col > 0u64 {
+        let c = t.cursor.col - 1u64
+        while c > 0u64 && !t.tab_stops[c] {
+            c -= 1u64
+        }
+        t.cursor.col = c
+        n += 1u64
+    }
+}
+
+priv fn Terminal.move_to_row(mut t: Terminal, row_i: i64) {
+    t.cursor.pending_wrap = false
+    let target = if t.cursor.origin_mode {
+        let shifted = row_i + t.scroll_top.to_i64()
+        let lo = t.scroll_top.to_i64()
+        let hi = t.scroll_bottom.to_i64()
+        if shifted < lo { lo } else if shifted > hi { hi } else { shifted }
+    } else {
+        let hi = (t.rows - 1u64).to_i64()
+        if row_i < 0i64 { 0i64 } else if row_i > hi { hi } else { row_i }
+    }
+    t.cursor.row = target.to_u64()
+}
+
+priv fn Terminal.move_to_col(mut t: Terminal, col_i: i64) {
+    t.cursor.pending_wrap = false
+    let hi = (t.cols - 1u64).to_i64()
+    let clamped = if col_i < 0i64 { 0i64 } else if col_i > hi { hi } else { col_i }
+    t.cursor.col = clamped.to_u64()
+}
+
+priv fn Terminal.move_up(mut t: Terminal, count: u64) {
+    t.cursor.pending_wrap = false
+    let limit = if t.cursor.row >= t.scroll_top { t.scroll_top } else { 0u64 }
+    let next = if t.cursor.row > count { t.cursor.row - count } else { 0u64 }
+    t.cursor.row = if next < limit { limit } else { next }
+}
+
+priv fn Terminal.move_down(mut t: Terminal, count: u64) {
+    t.cursor.pending_wrap = false
+    let limit = if t.cursor.row <= t.scroll_bottom { t.scroll_bottom } else { t.rows - 1u64 }
+    let next = t.cursor.row + count
+    t.cursor.row = if next > limit { limit } else { next }
+}
+
+priv fn Terminal.move_forward(mut t: Terminal, count: u64) {
+    t.cursor.pending_wrap = false
+    let next = t.cursor.col + count
+    t.cursor.col = if next >= t.cols { t.cols - 1u64 } else { next }
+}
+
+priv fn Terminal.move_backward(mut t: Terminal, count: u64) {
+    t.cursor.pending_wrap = false
+    t.cursor.col = if t.cursor.col > count { t.cursor.col - count } else { 0u64 }
+}
+
+priv fn Terminal.insert_chars(mut t: Terminal, count_raw: u64) {
+    t.cursor.pending_wrap = false
+    let avail = t.cols - t.cursor.col
+    let count = if count_raw > avail { avail } else { count_raw }
+    if count == 0u64 {
+        return
+    }
+    let row = t.cursor.row
+    let col = t.cursor.col
+    let pen = t.cursor.pen
+    let move_n = t.cols - col - count
+    let k = move_n
+    while k > 0u64 {
+        let idx = k - 1u64
+        let src = col + idx
+        let dst = col + count + idx
+        if t.alt_screen {
+            t.alt_lines[row].cells[dst] = t.alt_lines[row].cells[src].clone()
+        } else {
+            t.main_lines[row].cells[dst] = t.main_lines[row].cells[src].clone()
+        }
+        k -= 1u64
+    }
+    for c in col..(col + count) {
+        t.set_cell_active(row, c, TermCell.blank_with(pen))
+    }
+}
+
+priv fn Terminal.delete_chars(mut t: Terminal, count_raw: u64) {
+    t.cursor.pending_wrap = false
+    let avail = t.cols - t.cursor.col
+    let count = if count_raw > avail { avail } else { count_raw }
+    if count == 0u64 {
+        return
+    }
+    let row = t.cursor.row
+    let col = t.cursor.col
+    let pen = t.cursor.pen
+    let move_n = t.cols - col - count
+    for i in 0u64..move_n {
+        let src = col + count + i
+        let dst = col + i
+        if t.alt_screen {
+            t.alt_lines[row].cells[dst] = t.alt_lines[row].cells[src].clone()
+        } else {
+            t.main_lines[row].cells[dst] = t.main_lines[row].cells[src].clone()
+        }
+    }
+    for c in (t.cols - count)..t.cols {
+        t.set_cell_active(row, c, TermCell.blank_with(pen))
+    }
+}
+
+priv fn Terminal.erase_in_line(mut t: Terminal, mode: i64) {
+    t.cursor.pending_wrap = false
+    let row = t.cursor.row
+    let col = t.cursor.col
+    match mode {
+        0i64 => {
+            t.blank_row_range(row, col, t.cols)
+            t.set_row_wrapped(row, false)
+        }
+        1i64 => t.blank_row_range(row, 0u64, col + 1u64)
+        2i64 => {
+            t.blank_row_range(row, 0u64, t.cols)
+            t.set_row_wrapped(row, false)
+        }
+        _ => {}
+    }
+}
+
+priv fn Terminal.erase_in_display(mut t: Terminal, mode: i64) {
+    let row = t.cursor.row
+    match mode {
+        0i64 => {
+            t.erase_in_line(0i64)
+            for r in (row + 1u64)..t.rows {
+                t.blank_row_range(r, 0u64, t.cols)
+                t.set_row_wrapped(r, false)
+            }
+        }
+        1i64 => {
+            for r in 0u64..row {
+                t.blank_row_range(r, 0u64, t.cols)
+                t.set_row_wrapped(r, false)
+            }
+            t.erase_in_line(1i64)
+        }
+        2i64 => {
+            for r in 0u64..t.rows {
+                t.blank_row_range(r, 0u64, t.cols)
+                t.set_row_wrapped(r, false)
+            }
+            t.cursor.pending_wrap = false
+        }
+        3i64 => t.clear_history()
+        _ => {}
+    }
+}
+
+priv fn Terminal.save_cursor(mut t: Terminal) {
+    if t.alt_screen {
+        t.saved_alt = t.cursor
+        t.has_saved_alt = true
+    } else {
+        t.saved_main = t.cursor
+        t.has_saved_main = true
+    }
+}
+
+priv fn Terminal.restore_cursor(mut t: Terminal) {
+    let has = if t.alt_screen { t.has_saved_alt } else { t.has_saved_main }
+    if !has {
+        t.cursor = TermCursorState {
+            row: 0u64
+            col: 0u64
+            pending_wrap: false
+            origin_mode: false
+            pen: TermPen.plain()
+        }
+    } else if t.alt_screen {
+        t.cursor = t.saved_alt
+    } else {
+        t.cursor = t.saved_main
+    }
+    if t.cursor.row >= t.rows {
+        t.cursor.row = t.rows - 1u64
+    }
+    if t.cursor.col >= t.cols {
+        t.cursor.col = t.cols - 1u64
+        t.cursor.pending_wrap = false
+    }
+    if !t.auto_wrap {
+        t.cursor.pending_wrap = false
+    }
+}
+
+priv fn Terminal.set_alt_screen(mut t: Terminal, on: bool, clear_alt: bool) {
+    if on == t.alt_screen {
+        return
+    }
+    if clear_alt {
+        t.alt_lines = make_plain_lines(t.cols, t.rows)
+    }
+    t.alt_screen = on
+    if t.cursor.row >= t.rows {
+        t.cursor.row = t.rows - 1u64
+    }
+    if t.cursor.col >= t.cols {
+        t.cursor.col = t.cols - 1u64
+    }
+    t.cursor.pending_wrap = false
+}
+
+priv fn Terminal.print_codepoint(mut t: Terminal, cp: u32) {
+    // Drop C0/DEL/C1 controls that arrive in UTF-8.
+    if cp < 0x20u32 || cp == 0x7Fu32 || (cp >= 0x80u32 && cp <= 0x9Fu32) {
+        return
+    }
+    if t.cursor.pending_wrap {
+        t.set_row_wrapped(t.cursor.row, true)
+        t.cursor.col = 0u64
+        t.index_down()
+    }
+    if t.insert_mode {
+        t.insert_chars(1u64)
+    }
+    let ch = codepoint_to_string(cp)
+    let pen = t.cursor.pen
+    t.set_cell_active(
+        t.cursor.row
+        t.cursor.col
+        TermCell {
+            ch
+            fg: pen.fg
+            bg: pen.bg
+            attrs: pen.attrs
+        }
+    )
+    if t.cursor.col + 1u64 >= t.cols {
+        t.cursor.col = t.cols - 1u64
+        t.cursor.pending_wrap = t.auto_wrap
+    } else {
+        t.cursor.col += 1u64
+    }
+}
+
+// =============================================================================
+// SGR, CSI, ESC, and OSC Dispatch
+// =============================================================================
+
+priv fn parse_u8_param(v: i64) -> Option<u8> {
+    if v >= 0i64 && v <= 255i64 {
+        .Some(v.to_u8())
+    } else {
+        .None
+    }
+}
+
+priv fn Terminal.parse_extended_color(t: Terminal, i: u64) -> Option<(TermColor, u64)> {
+    let n = t.csi_params.len()
+    if i + 1u64 < n && t.csi_sub[i + 1u64] {
+        // Colon sub-parameters: 38:5:idx, 38:2:r:g:b, or 38:2:cs:r:g:b.
+        let subs: Vec<i64> = []
+        let j = i + 1u64
+        while j < n && t.csi_sub[j] {
+            if subs.len() < 6u64 {
+                subs.push(t.csi_params[j])
+            }
+            j += 1u64
+        }
+        let last = j - 1u64
+        if subs.len() >= 2u64 && subs[0u64] == 5i64 {
+            let .Some(idx) = parse_u8_param(subs[1u64]) else {
+                return .None
+            }
+            return .Some((.Indexed(idx), last))
+        }
+        if subs.len() >= 4u64 && subs[0u64] == 2i64 {
+            let at = if subs.len() >= 5u64 { 2u64 } else { 1u64 }
+            let .Some(r) = parse_u8_param(subs[at]) else { return .None }
+            let .Some(g) = parse_u8_param(subs[at + 1u64]) else { return .None }
+            let .Some(b) = parse_u8_param(subs[at + 2u64]) else { return .None }
+            return .Some((.Rgb { r, g, b }, last))
+        }
+        return .None
+    }
+    if i + 1u64 >= n {
+        return .None
+    }
+    let mode = t.csi_params[i + 1u64]
+    if mode == 5i64 {
+        if i + 2u64 >= n {
+            return .None
+        }
+        let .Some(idx) = parse_u8_param(t.csi_params[i + 2u64]) else {
+            return .None
+        }
+        .Some((.Indexed(idx), i + 2u64))
+    } else if mode == 2i64 {
+        if i + 4u64 >= n {
+            return .None
+        }
+        let .Some(r) = parse_u8_param(t.csi_params[i + 2u64]) else { return .None }
+        let .Some(g) = parse_u8_param(t.csi_params[i + 3u64]) else { return .None }
+        let .Some(b) = parse_u8_param(t.csi_params[i + 4u64]) else { return .None }
+        .Some((.Rgb { r, g, b }, i + 4u64))
+    } else {
+        .None
+    }
+}
+
+priv fn Terminal.dispatch_sgr(mut t: Terminal) {
+    let n = t.csi_params.len()
+    if n == 0u64 {
+        t.cursor.pen = TermPen.plain()
+        return
+    }
+    let i = 0u64
+    while i < n {
+        if t.csi_sub[i] {
+            i += 1u64
+            continue
+        }
+        let raw_v = t.csi_params[i]
+        let v = if raw_v < 0i64 { 0i64 } else { raw_v }
+        if v == 0i64 {
+            t.cursor.pen = TermPen.plain()
+        } else if v == 1i64 {
+            t.cursor.pen.attrs.bold = true
+        } else if v == 2i64 {
+            t.cursor.pen.attrs.dim = true
+        } else if v == 3i64 {
+            t.cursor.pen.attrs.italic = true
+        } else if v == 4i64 {
+            if i + 1u64 < n && t.csi_sub[i + 1u64] {
+                i += 1u64
+                t.cursor.pen.attrs.underline = t.csi_params[i] != 0i64
+                while i + 1u64 < n && t.csi_sub[i + 1u64] {
+                    i += 1u64
+                }
+            } else {
+                t.cursor.pen.attrs.underline = true
+            }
+        } else if v == 5i64 || v == 6i64 {
+            t.cursor.pen.attrs.blink = true
+        } else if v == 7i64 {
+            t.cursor.pen.attrs.inverse = true
+        } else if v == 8i64 {
+            t.cursor.pen.attrs.invisible = true
+        } else if v == 9i64 {
+            t.cursor.pen.attrs.strikethrough = true
+        } else if v == 22i64 {
+            t.cursor.pen.attrs.bold = false
+            t.cursor.pen.attrs.dim = false
+        } else if v == 23i64 {
+            t.cursor.pen.attrs.italic = false
+        } else if v == 24i64 {
+            t.cursor.pen.attrs.underline = false
+        } else if v == 25i64 {
+            t.cursor.pen.attrs.blink = false
+        } else if v == 27i64 {
+            t.cursor.pen.attrs.inverse = false
+        } else if v == 28i64 {
+            t.cursor.pen.attrs.invisible = false
+        } else if v == 29i64 {
+            t.cursor.pen.attrs.strikethrough = false
+        } else if v >= 30i64 && v <= 37i64 {
+            t.cursor.pen.fg = .Indexed((v - 30i64).to_u8())
+        } else if v == 38i64 || v == 48i64 {
+            let .Some((color, last)) = t.parse_extended_color(i) else {
+                return
+            }
+            if v == 38i64 {
+                t.cursor.pen.fg = color
+            } else {
+                t.cursor.pen.bg = color
+            }
+            i = last
+        } else if v == 39i64 {
+            t.cursor.pen.fg = .Default
+        } else if v >= 40i64 && v <= 47i64 {
+            t.cursor.pen.bg = .Indexed((v - 40i64).to_u8())
+        } else if v == 49i64 {
+            t.cursor.pen.bg = .Default
+        } else if v >= 90i64 && v <= 97i64 {
+            t.cursor.pen.fg = .Indexed((v - 90i64 + 8i64).to_u8())
+        } else if v >= 100i64 && v <= 107i64 {
+            t.cursor.pen.bg = .Indexed((v - 100i64 + 8i64).to_u8())
+        }
+        i += 1u64
+    }
+}
+
+priv fn Terminal.set_private_mode(mut t: Terminal, mode: i64, on: bool) {
+    match mode {
+        6i64 => {
+            t.cursor.origin_mode = on
+            t.move_to_row(0i64)
+            t.move_to_col(0i64)
+        }
+        7i64 => {
+            t.auto_wrap = on
+            if !on {
+                t.cursor.pending_wrap = false
+            }
+        }
+        25i64 => t.cursor_visible = on
+        47i64 => t.set_alt_screen(on, false)
+        1047i64 => t.set_alt_screen(on, !on)
+        1048i64 => {
+            if on {
+                t.save_cursor()
+            } else {
+                t.restore_cursor()
+            }
+        }
+        1049i64 => {
+            if on {
+                t.save_cursor()
+                t.set_alt_screen(true, true)
+            } else {
+                t.set_alt_screen(false, false)
+                t.restore_cursor()
+            }
+        }
+        _ => {}
+    }
+}
+
+priv fn Terminal.dispatch_csi(mut t: Terminal, final_byte: u8) {
+    if t.too_many_intermediates {
+        return
+    }
+    if t.after_separator && t.csi_params.len() < TERM_MAX_CSI_PARAMS {
+        t.push_csi_param(-1i64)
+    }
+    if !t.intermediates.is_empty() {
+        return
+    }
+    if t.csi_prefix == 63u8 {
+        // '?' private modes
+        if final_byte == 104u8 || final_byte == 108u8 {
+            let on = final_byte == 104u8
+            let n = t.csi_params.len()
+            for i in 0u64..n {
+                if !t.csi_sub[i] && t.csi_params[i] >= 0i64 {
+                    t.set_private_mode(t.csi_params[i], on)
+                }
+            }
+        } else if final_byte == 74u8 {
+            t.erase_in_display(t.csi_param_at(0u64, 0i64, false))
+        } else if final_byte == 75u8 {
+            t.erase_in_line(t.csi_param_at(0u64, 0i64, false))
+        }
+        return
+    }
+    if t.csi_prefix != 0u8 {
+        return
+    }
+    let one = t.csi_param_at(0u64, 1i64, true)
+    let one_u = if one < 0i64 { 0u64 } else { one.to_u64() }
+    match final_byte {
+        64u8 => t.insert_chars(one_u) // '@' ICH
+        65u8 => t.move_up(one_u) // 'A' CUU
+        66u8 => t.move_down(one_u) // 'B' CUD
+        67u8 | 97u8 => t.move_forward(one_u) // 'C' / 'a' CUF
+        68u8 => t.move_backward(one_u) // 'D' CUB
+        69u8 => {
+            // 'E' CNL
+            t.move_down(one_u)
+            t.carriage_return()
+        }
+        70u8 => {
+            // 'F' CPL
+            t.move_up(one_u)
+            t.carriage_return()
+        }
+        71u8 | 96u8 => t.move_to_col(one - 1i64) // 'G' / '`' CHA
+        72u8 | 102u8 => {
+            // 'H' / 'f' CUP / HVP
+            let col = t.csi_param_at(1u64, 1i64, true)
+            t.move_to_row(one - 1i64)
+            t.move_to_col(col - 1i64)
+        }
+        73u8 => t.tab_forward(one_u) // 'I' CHT
+        74u8 => t.erase_in_display(t.csi_param_at(0u64, 0i64, false)) // 'J' ED
+        75u8 => t.erase_in_line(t.csi_param_at(0u64, 0i64, false)) // 'K' EL
+        76u8 => {
+            // 'L' IL
+            if t.cursor.row >= t.scroll_top && t.cursor.row <= t.scroll_bottom {
+                t.scroll_region_down(t.cursor.row, t.scroll_bottom, one_u)
+                t.cursor.col = 0u64
+                t.cursor.pending_wrap = false
+            }
+        }
+        77u8 => {
+            // 'M' DL
+            if t.cursor.row >= t.scroll_top && t.cursor.row <= t.scroll_bottom {
+                let top = t.cursor.row
+                let bottom = t.scroll_bottom
+                let span = bottom - top + 1u64
+                let cnt = if one_u > span { span } else { one_u }
+                if cnt > 0u64 {
+                    let move_n = span - cnt
+                    for i in 0u64..move_n {
+                        if t.alt_screen {
+                            t.alt_lines[top + i] = t.alt_lines[top + cnt + i].clone()
+                        } else {
+                            t.main_lines[top + i] = t.main_lines[top + cnt + i].clone()
+                        }
+                    }
+                    let pen = t.cursor.pen
+                    for i in (bottom + 1u64 - cnt)..(bottom + 1u64) {
+                        if t.alt_screen {
+                            t.alt_lines[i] = make_blank_line(t.cols, pen)
+                        } else {
+                            t.main_lines[i] = make_blank_line(t.cols, pen)
+                        }
+                    }
+                }
+                t.cursor.col = 0u64
+                t.cursor.pending_wrap = false
+            }
+        }
+        80u8 => t.delete_chars(one_u) // 'P' DCH
+        83u8 => t.scroll_region_up(t.scroll_top, t.scroll_bottom, one_u) // 'S' SU
+        84u8 => {
+            // 'T' SD
+            if t.csi_params.len() <= 1u64 {
+                t.scroll_region_down(t.scroll_top, t.scroll_bottom, one_u)
+            }
+        }
+        88u8 => {
+            // 'X' ECH
+            t.cursor.pending_wrap = false
+            t.blank_row_range(t.cursor.row, t.cursor.col, t.cursor.col + one_u)
+        }
+        90u8 => t.tab_backward(one_u) // 'Z' CBT
+        100u8 => t.move_to_row(one - 1i64) // 'd' VPA
+        101u8 => t.move_down(one_u) // 'e' VPR
+        103u8 => {
+            // 'g' TBC
+            let mode = t.csi_param_at(0u64, 0i64, false)
+            if mode == 0i64 {
+                t.tab_stops[t.cursor.col] = false
+            } else if mode == 3i64 {
+                for i in 0u64..t.tab_stops.len() {
+                    t.tab_stops[i] = false
+                }
+            }
+        }
+        104u8 | 108u8 => {
+            // 'h' / 'l' ANSI modes
+            let on = final_byte == 104u8
+            let n = t.csi_params.len()
+            for i in 0u64..n {
+                if !t.csi_sub[i] {
+                    if t.csi_params[i] == 4i64 {
+                        t.insert_mode = on
+                    } else if t.csi_params[i] == 20i64 {
+                        t.new_line_mode = on
+                    }
+                }
+            }
+        }
+        109u8 => t.dispatch_sgr() // 'm' SGR
+        110u8 => {
+            // 'n' DSR
+            let mode = t.csi_param_at(0u64, 0i64, false)
+            if mode == 5i64 {
+                let rep = std.bytes.Bytes.with_capacity(6u64)
+                rep.push_byte(27u8)
+                rep.push_str("[0n")
+                t.events.push(.Reply(rep.to_str() ?? ""))
+            } else if mode == 6i64 {
+                let base_row = if t.cursor.origin_mode { t.scroll_top } else { 0u64 }
+                let r1 = t.cursor.row - base_row + 1u64
+                let c1 = t.cursor.col + 1u64
+                let rep = std.bytes.Bytes.with_capacity(16u64)
+                rep.push_byte(27u8)
+                rep.push_str("[${r1};${c1}R")
+                t.events.push(.Reply(rep.to_str() ?? ""))
+            }
+        }
+        114u8 => {
+            // 'r' DECSTBM scroll region
+            let top_i = one - 1i64
+            let bot_i = t.csi_param_at(1u64, t.rows.to_i64(), true) - 1i64
+            let top_c = if top_i < 0i64 { 0i64 } else { top_i }
+            let max_r = (t.rows - 1u64).to_i64()
+            let bot_c = if bot_i > max_r { max_r } else { bot_i }
+            if top_c < bot_c {
+                t.scroll_top = top_c.to_u64()
+                t.scroll_bottom = bot_c.to_u64()
+                t.move_to_row(0i64)
+                t.move_to_col(0i64)
+            }
+        }
+        115u8 => {
+            if t.csi_params.is_empty() {
+                t.save_cursor()
+            }
+        }
+        117u8 => {
+            if t.csi_params.is_empty() {
+                t.restore_cursor()
+            }
+        }
+        _ => {}
+    }
+}
+
+priv fn Terminal.dispatch_esc(mut t: Terminal, final_byte: u8) {
+    if !t.intermediates.is_empty() {
+        return
+    }
+    match final_byte {
+        55u8 => t.save_cursor() // '7' DECSC
+        56u8 => t.restore_cursor() // '8' DECRC
+        68u8 => t.index_down() // 'D' IND
+        69u8 => {
+            // 'E' NEL
+            t.carriage_return()
+            t.index_down()
+        }
+        72u8 => t.tab_stops[t.cursor.col] = true // 'H' HTS
+        77u8 => t.reverse_index() // 'M' RI
+        99u8 => t.reset() // 'c' RIS
+        _ => {}
+    }
+}
+
+priv fn Terminal.dispatch_osc(mut t: Terminal) {
+    let data = t.osc_buf.view_of()
+    let semi = data.len()
+    for i in 0u64..data.len() {
+        if data[i] == 59u8 {
+            semi = i
+            break
+        }
+    }
+    let head = decode_utf8_lossy(data[0u64..semi]).trim()
+    let cmd_opt: Option<i64> = try std.num.parse_i64(head)
+    let .Some(cmd) = cmd_opt else {
+        t.osc_buf.clear()
+        return
+    }
+    let payload_slice = if semi < data.len() {
+        data[(semi + 1u64)..data.len()]
+    } else {
+        data[data.len()..data.len()]
+    }
+
+    if cmd == 52i64 {
+        // STRICT SECURITY INVARIANT: OSC 52 clipboard read/write is ALWAYS blocked.
+        // Never emit a Reply, never touch title/cwd/screen.
+        t.osc52_blocked_count += 1u64
+        t.events.push(.Osc52Blocked)
+    } else if cmd == 0i64 || cmd == 2i64 {
+        let decoded = decode_utf8_lossy(payload_slice)
+        let clean_title = sanitize_osc_text(decoded, TERM_MAX_TITLE_LEN)
+        if clean_title != t.title {
+            t.title = clean_title.clone()
+            t.events.push(.TitleChanged(move clean_title))
+        }
+    } else if cmd == 7i64 {
+        let decoded = decode_utf8_lossy(payload_slice)
+        if decode_file_url_path(decoded) is .Some(path) {
+            if path != t.working_directory {
+                t.working_directory = path.clone()
+                t.events.push(.WorkingDirectoryChanged(move path))
+            }
+        }
+    }
+    t.osc_buf.clear()
+}
+
+priv fn Terminal.execute_c0(mut t: Terminal, b: u8) {
+    match b {
+        0x07u8 => t.events.push(.Bell)
+        0x08u8 => t.backspace()
+        0x09u8 => t.tab_forward(1u64)
+        0x0Au8 | 0x0Bu8 | 0x0Cu8 => t.line_feed()
+        0x0Du8 => t.carriage_return()
+        _ => {}
+    }
+}
+
+priv fn Terminal.feed_ground_byte(mut t: Terminal, b: u8) {
+    if t.utf8_need > 0u32 {
+        if b >= t.utf8_lower && b <= t.utf8_upper {
+            t.utf8_code = (t.utf8_code << 6u32) | (b & 0x3Fu8).to_u32()
+            t.utf8_lower = 0x80u8
+            t.utf8_upper = 0xBFu8
+            t.utf8_need -= 1u32
+            if t.utf8_need == 0u32 {
+                t.print_codepoint(t.utf8_code)
+            }
+            return
+        }
+        t.utf8_need = 0u32
+        t.print_codepoint(0xFFFDu32)
+    }
+    if b < 0x20u8 {
+        if b == 0x1Bu8 {
+            t.enter_state(.Escape)
+        } else {
+            t.execute_c0(b)
+        }
+        return
+    }
+    if b < 0x7Fu8 {
+        t.print_codepoint(b.to_u32())
+        return
+    }
+    if b == 0x7Fu8 {
+        return
+    }
+    t.utf8_lower = 0x80u8
+    t.utf8_upper = 0xBFu8
+    if b >= 0xC2u8 && b <= 0xDFu8 {
+        t.utf8_need = 1u32
+        t.utf8_code = (b & 0x1Fu8).to_u32()
+    } else if b >= 0xE0u8 && b <= 0xEFu8 {
+        t.utf8_need = 2u32
+        t.utf8_code = (b & 0x0Fu8).to_u32()
+        if b == 0xE0u8 {
+            t.utf8_lower = 0xA0u8
+        } else if b == 0xEDu8 {
+            t.utf8_upper = 0x9Fu8
+        }
+    } else if b >= 0xF0u8 && b <= 0xF4u8 {
+        t.utf8_need = 3u32
+        t.utf8_code = (b & 0x07u8).to_u32()
+        if b == 0xF0u8 {
+            t.utf8_lower = 0x90u8
+        } else if b == 0xF4u8 {
+            t.utf8_upper = 0x8Fu8
+        }
+    } else {
+        t.print_codepoint(0xFFFDu32)
+    }
+}
+
+priv fn Terminal.feed_byte(mut t: Terminal, b: u8) {
+    if t.parser_state == .Ground {
+        t.feed_ground_byte(b)
+        return
+    }
+    // CAN (0x18) and SUB (0x1A) abort any active escape sequence.
+    if b == 0x18u8 || b == 0x1Au8 {
+        t.osc_buf.clear()
+        t.enter_state(.Ground)
+        return
+    }
+    // ESC (0x1B) terminates an OSC string (for ST = ESC \) and starts a new Escape.
+    if b == 0x1Bu8 {
+        if t.parser_state == .OscString {
+            t.dispatch_osc()
+        }
+        t.enter_state(.Escape)
+        return
+    }
+
+    match t.parser_state {
+        .Ground => {}
+        .Escape => {
+            if b < 0x20u8 {
+                t.execute_c0(b)
+            } else if b >= 0x80u8 {
+                t.enter_state(.Ground)
+                t.feed_ground_byte(b)
+            } else if b <= 0x2Fu8 {
+                t.collect_intermediate(b)
+                t.parser_state = .EscapeIntermediate
+            } else if b == 80u8 {
+                t.enter_state(.DcsEntry) // 'P'
+            } else if b == 91u8 {
+                t.enter_state(.CsiEntry) // '['
+            } else if b == 93u8 {
+                t.enter_state(.OscString) // ']'
+            } else if b == 88u8 || b == 94u8 || b == 95u8 {
+                t.enter_state(.SosPmApcString) // 'X', '^', '_'
+            } else if b == 0x7Fu8 {
+                // DEL ignored
+            } else {
+                t.dispatch_esc(b)
+                t.enter_state(.Ground)
+            }
+        }
+        .EscapeIntermediate => {
+            if b < 0x20u8 {
+                t.execute_c0(b)
+            } else if b >= 0x80u8 {
+                t.enter_state(.Ground)
+                t.feed_ground_byte(b)
+            } else if b <= 0x2Fu8 {
+                t.collect_intermediate(b)
+            } else if b == 0x7Fu8 {
+                // ignore
+            } else {
+                if !t.too_many_intermediates {
+                    t.dispatch_esc(b)
+                }
+                t.enter_state(.Ground)
+            }
+        }
+        .CsiEntry | .CsiParam => {
+            if b < 0x20u8 {
+                t.execute_c0(b)
+            } else if b >= 0x80u8 {
+                t.parser_state = .CsiIgnore
+            } else if b <= 0x2Fu8 {
+                t.collect_intermediate(b)
+                t.parser_state = .CsiIntermediate
+            } else if b <= 0x3Bu8 {
+                t.feed_csi_param(b)
+                t.parser_state = .CsiParam
+            } else if b <= 0x3Fu8 {
+                if t.parser_state == .CsiEntry {
+                    t.csi_prefix = b
+                    t.parser_state = .CsiParam
+                } else {
+                    t.parser_state = .CsiIgnore
+                }
+            } else if b == 0x7Fu8 {
+                // ignore
+            } else {
+                t.dispatch_csi(b)
+                t.enter_state(.Ground)
+            }
+        }
+        .CsiIntermediate => {
+            if b < 0x20u8 {
+                t.execute_c0(b)
+            } else if b >= 0x80u8 || (b >= 0x30u8 && b <= 0x3Fu8) {
+                t.parser_state = .CsiIgnore
+            } else if b <= 0x2Fu8 {
+                t.collect_intermediate(b)
+            } else if b == 0x7Fu8 {
+                // ignore
+            } else {
+                t.dispatch_csi(b)
+                t.enter_state(.Ground)
+            }
+        }
+        .CsiIgnore => {
+            if b < 0x20u8 {
+                t.execute_c0(b)
+            } else if b >= 0x40u8 && b <= 0x7Eu8 {
+                t.enter_state(.Ground)
+            }
+        }
+        .DcsEntry | .DcsParam => {
+            if b < 0x20u8 || b == 0x7Fu8 {
+                // ignore
+            } else if b >= 0x80u8 {
+                t.parser_state = .DcsIgnore
+            } else if b <= 0x2Fu8 {
+                t.collect_intermediate(b)
+                t.parser_state = .DcsIntermediate
+            } else if b <= 0x3Bu8 {
+                t.parser_state = .DcsParam
+            } else if b <= 0x3Fu8 {
+                t.parser_state = if t.parser_state == .DcsEntry { .DcsParam } else { .DcsIgnore }
+            } else {
+                t.parser_state = .DcsPassthrough
+            }
+        }
+        .DcsIntermediate => {
+            if b < 0x20u8 || b == 0x7Fu8 {
+                // ignore
+            } else if b >= 0x80u8 || (b >= 0x30u8 && b <= 0x3Fu8) {
+                t.parser_state = .DcsIgnore
+            } else if b <= 0x2Fu8 {
+                t.collect_intermediate(b)
+            } else {
+                t.parser_state = .DcsPassthrough
+            }
+        }
+        .DcsPassthrough | .DcsIgnore | .SosPmApcString => {}
+        .OscString => {
+            if b == 0x07u8 {
+                t.dispatch_osc()
+                t.enter_state(.Ground)
+            } else if b < 0x20u8 {
+                // ignore C0 inside OSC
+            } else if t.osc_buf.len() < TERM_MAX_OSC_LEN {
+                t.osc_buf.push(b)
+            }
+        }
+    }
+}
+
+/// Feeds raw bytes into the terminal state machine (handles split UTF-8 and escape sequences).
+pub fn Terminal.feed_bytes(mut t: Terminal, data: [u8]) {
+    for b in data {
+        t.feed_byte(b)
+    }
+}
+
+/// Feeds a UTF-8 string into the terminal state machine.
+pub fn Terminal.feed(mut t: Terminal, text: str) {
+    let bytes = std.bytes.of_str(text)
+    t.feed_bytes(bytes.view_of())
+}
+
+// =============================================================================
+// Bounds-Safe Resize
+// =============================================================================
+
+priv fn resize_line_cols(line: TermLine, new_cols: u64) -> TermLine {
+    let cells: Vec<TermCell> = Vec.with_capacity(new_cols)
+    let keep = if line.cells.len() < new_cols { line.cells.len() } else { new_cols }
+    for i in 0u64..keep {
+        cells.push(line.cells[i].clone())
+    }
+    for _ in keep..new_cols {
+        cells.push(TermCell.plain_space())
+    }
+    TermLine { cells, wrapped: line.wrapped }
+}
+
+/// Resizes both main and alternate screens to `new_cols × new_rows` (clamped safely),
+/// pushing overflowed top main rows into scrollback and clamping all cursors & margins.
+pub fn Terminal.resize(mut t: Terminal, new_cols_raw: u64, new_rows_raw: u64) {
+    let new_cols = clamp_term_cols(new_cols_raw)
+    let new_rows = clamp_term_rows(new_rows_raw)
+    if new_cols == t.cols && new_rows == t.rows {
+        return
+    }
+    let old_cols = t.cols
+    let old_rows = t.rows
+    let main_cur_row = if t.alt_screen { t.saved_main.row } else { t.cursor.row }
+    let alt_cur_row = if t.alt_screen { t.cursor.row } else { t.saved_alt.row }
+
+    // Resize main screen rows & columns.
+    let resized_main: Vec<TermLine> = []
+    let main_drop = 0u64
+    if new_rows < old_rows {
+        let up = if main_cur_row + 1u64 > new_rows {
+            main_cur_row + 1u64 - new_rows
+        } else {
+            0u64
+        }
+        main_drop = if up > t.main_lines.len() { t.main_lines.len() } else { up }
+        for i in 0u64..main_drop {
+            t.push_history(resize_line_cols(t.main_lines[i], new_cols))
+        }
+        let end_idx = main_drop + new_rows
+        let lim = if end_idx > t.main_lines.len() { t.main_lines.len() } else { end_idx }
+        for i in main_drop..lim {
+            resized_main.push(resize_line_cols(t.main_lines[i], new_cols))
+        }
+        while resized_main.len() < new_rows {
+            resized_main.push(make_blank_line(new_cols, TermPen.plain()))
+        }
+    } else {
+        for i in 0u64..t.main_lines.len() {
+            resized_main.push(resize_line_cols(t.main_lines[i], new_cols))
+        }
+        while resized_main.len() < new_rows {
+            resized_main.push(make_blank_line(new_cols, TermPen.plain()))
+        }
+    }
+    t.main_lines = move resized_main
+
+    // Resize alternate screen rows & columns.
+    let resized_alt: Vec<TermLine> = []
+    let alt_drop = 0u64
+    if new_rows < old_rows {
+        let up = if alt_cur_row + 1u64 > new_rows {
+            alt_cur_row + 1u64 - new_rows
+        } else {
+            0u64
+        }
+        alt_drop = if up > t.alt_lines.len() { t.alt_lines.len() } else { up }
+        let end_idx = alt_drop + new_rows
+        let lim = if end_idx > t.alt_lines.len() { t.alt_lines.len() } else { end_idx }
+        for i in alt_drop..lim {
+            resized_alt.push(resize_line_cols(t.alt_lines[i], new_cols))
+        }
+        while resized_alt.len() < new_rows {
+            resized_alt.push(make_blank_line(new_cols, TermPen.plain()))
+        }
+    } else {
+        for i in 0u64..t.alt_lines.len() {
+            resized_alt.push(resize_line_cols(t.alt_lines[i], new_cols))
+        }
+        while resized_alt.len() < new_rows {
+            resized_alt.push(make_blank_line(new_cols, TermPen.plain()))
+        }
+    }
+    t.alt_lines = move resized_alt
+
+    t.cols = new_cols
+    t.rows = new_rows
+
+    let active_drop = if t.alt_screen { alt_drop } else { main_drop }
+    t.cursor.row = if t.cursor.row > active_drop { t.cursor.row - active_drop } else { 0u64 }
+    if t.cursor.row >= new_rows {
+        t.cursor.row = new_rows - 1u64
+    }
+    if t.cursor.col >= new_cols {
+        t.cursor.col = new_cols - 1u64
+    }
+    t.cursor.pending_wrap = false
+
+    t.saved_main.row = if t.saved_main.row > main_drop { t.saved_main.row - main_drop } else { 0u64 }
+    if t.saved_main.row >= new_rows {
+        t.saved_main.row = new_rows - 1u64
+    }
+    if t.saved_main.col >= new_cols {
+        t.saved_main.col = new_cols - 1u64
+    }
+    t.saved_main.pending_wrap = false
+
+    t.saved_alt.row = if t.saved_alt.row > alt_drop { t.saved_alt.row - alt_drop } else { 0u64 }
+    if t.saved_alt.row >= new_rows {
+        t.saved_alt.row = new_rows - 1u64
+    }
+    if t.saved_alt.col >= new_cols {
+        t.saved_alt.col = new_cols - 1u64
+    }
+    t.saved_alt.pending_wrap = false
+
+    t.scroll_top = 0u64
+    t.scroll_bottom = new_rows - 1u64
+
+    // Preserve existing tab stops up to min(old_cols, new_cols), set 8-col defaults beyond.
+    let new_stops: Vec<bool> = Vec.with_capacity(new_cols)
+    let keep_stops = if old_cols < new_cols { old_cols } else { new_cols }
+    for c in 0u64..keep_stops {
+        new_stops.push(t.tab_stops[c])
+    }
+    for c in keep_stops..new_cols {
+        new_stops.push(c > 0u64 && c % 8u64 == 0u64)
+    }
+    t.tab_stops = move new_stops
+}
+
+// =============================================================================
+// Inspection, Events, Invariants, and Snapshot Export
+// =============================================================================
+
+/// Drains and returns all host events emitted since the previous call.
+pub fn Terminal.take_events(mut t: Terminal) -> Vec<TermEvent> {
+    let out: Vec<TermEvent> = []
+    for ev in t.events {
+        out.push(ev.clone())
+    }
+    t.events.clear()
+    out
+}
+
+/// Returns the trimmed text of active screen row `row`, or `""` when out of bounds.
+pub fn Terminal.line_text(t: Terminal, row: u64) -> str {
+    if row >= t.rows {
+        return ""
+    }
+    if t.alt_screen {
+        t.alt_lines[row].trimmed_text()
+    } else {
+        t.main_lines[row].trimmed_text()
+    }
+}
+
+/// Returns the cell at `(row, col)` on the active screen, if in bounds.
+pub fn Terminal.cell_at(t: Terminal, row: u64, col: u64) -> Option<TermCell> {
+    if row >= t.rows || col >= t.cols {
+        return .None
+    }
+    if t.alt_screen {
+        .Some(t.alt_lines[row].cells[col].clone())
+    } else {
+        .Some(t.main_lines[row].cells[col].clone())
+    }
+}
+
+/// Returns the entire active viewport as newline-separated trimmed text lines.
+pub fn Terminal.plain_text(t: Terminal) -> str {
+    let rows_out: Vec<str> = Vec.with_capacity(t.rows)
+    for r in 0u64..t.rows {
+        rows_out.push(t.line_text(r))
+    }
+    std.text.join(rows_out, "\n")
+}
+
+/// Exports a full structured snapshot of the active viewport, cells, cursor, and metadata.
+pub fn Terminal.snapshot(t: Terminal) -> TermSnapshot {
+    let lines_out: Vec<TermSnapshotRow> = Vec.with_capacity(t.rows)
+    for r in 0u64..t.rows {
+        let src = if t.alt_screen { t.alt_lines[r].clone() } else { t.main_lines[r].clone() }
+        let text = src.trimmed_text()
+        let wrapped = src.wrapped
+        lines_out.push(TermSnapshotRow {
+            row: r
+            text
+            wrapped
+            cells: src.cells
+        })
+    }
+    TermSnapshot {
+        cols: t.cols
+        rows: t.rows
+        cursor_x: t.cursor.col
+        cursor_y: t.cursor.row
+        cursor_visible: t.cursor_visible
+        alt_screen: t.alt_screen
+        title: t.title.clone()
+        working_directory: t.working_directory.clone()
+        scrollback_len: t.scrollback_len()
+        osc52_blocked_count: t.osc52_blocked_count
+        lines: lines_out
+        plain_text: t.plain_text()
+    }
+}
+
+/// Verifies all structural, cursor, scroll-region, scrollback, and title-safety invariants.
+pub fn Terminal.check_invariants(t: Terminal) -> bool {
+    if t.cols < 1u64 || t.cols > TERM_MAX_COLS {
+        return false
+    }
+    if t.rows < 1u64 || t.rows > TERM_MAX_ROWS {
+        return false
+    }
+    if t.cursor.col >= t.cols || t.cursor.row >= t.rows {
+        return false
+    }
+    if t.saved_main.col >= t.cols || t.saved_main.row >= t.rows {
+        return false
+    }
+    if t.saved_alt.col >= t.cols || t.saved_alt.row >= t.rows {
+        return false
+    }
+    if t.scroll_top > t.scroll_bottom || t.scroll_bottom >= t.rows {
+        return false
+    }
+    if t.main_lines.len() != t.rows || t.alt_lines.len() != t.rows {
+        return false
+    }
+    if t.tab_stops.len() != t.cols {
+        return false
+    }
+    for r in 0u64..t.rows {
+        if t.main_lines[r].cells.len() != t.cols || t.alt_lines[r].cells.len() != t.cols {
+            return false
+        }
+    }
+    if t.history_count > t.history_limit {
+        return false
+    }
+    if !t.history.is_empty() && t.history_start >= t.history.len() {
+        return false
+    }
+    if has_term_control_hazard(t.title) || has_term_control_hazard(t.working_directory) {
+        return false
+    }
+    true
+}

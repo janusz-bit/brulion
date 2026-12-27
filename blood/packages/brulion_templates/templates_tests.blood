@@ -1,0 +1,1004 @@
+namespace brulion_templates
+
+// =============================================================================
+// Unit tests: Single-Pass Template Engine (§12)
+// =============================================================================
+
+test "expands EN/PL/DE built-in template variables, date formats, ISO week, and custom vars" {
+    let dt = brulion_dates.DateTime {
+        date: brulion_dates.Date { year: 2026i64, month: 10u8, day: 14u8 }
+        time: .Some(brulion_dates.Time { hour: 9u8, minute: 35u8 })
+    }
+
+    // Polish
+    let ctx_pl = make_template_context("Plan dnia", dt, "pl")
+    ctx_pl.custom_vars.insert("author", "Ania Żółwińska")
+    ctx_pl.custom_vars.insert("sprint_id", "S-42")
+    let tpl = """
+# {{title}}
+ISO: {{date}} | ISO2: {{date:YYYY-MM-DD}} | EU: {{date:DD.MM.YYYY}} | USCORE: {{date:YYYY_MM_DD}}
+Czas: {{time}} | Dzień: {{weekday}} | Miesiąc: {{month}} | Tydzień: {{week}}
+Wczoraj: {{yesterday}} | Jutro: {{tomorrow}}
+Autor: {{author}} | Sprint: {{sprint_id}}
+Unknown: {{unknown_var}} | Macro: {{ext:widget}} | ExtVar: {{silownia/plan Przysiad}}
+"""
+    let pl = expand_template(tpl, ctx_pl)
+    assert pl.cursor_offset is .None
+    assert pl.content.contains("# Plan dnia\n")
+    assert pl.content.contains("ISO: 2026-10-14 | ISO2: 2026-10-14 | EU: 14.10.2026 | USCORE: 2026_10_14\n")
+    assert pl.content.contains("Czas: 09:35 | Dzień: środa | Miesiąc: październik | Tydzień: 2026-W42\n")
+    assert pl.content.contains("Wczoraj: 2026-10-13 | Jutro: 2026-10-15\n")
+    assert pl.content.contains("Autor: Ania Żółwińska | Sprint: S-42\n")
+    assert pl.content.contains("Unknown: {{unknown_var}} | Macro: {{ext:widget}} | ExtVar: {{silownia/plan Przysiad}}")
+    assert pl.expanded_vars.len() == 13u64
+
+    // English
+    let ctx_en = make_template_context("Daily Note", dt, "en")
+    let en = expand_template("{{weekday}}, {{month}} {{date:DD.MM.YYYY}} ({{week}})", ctx_en)
+    assert en.content == "Wednesday, October 14.10.2026 (2026-W42)"
+
+    // German
+    let ctx_de = make_template_context("Tagesnotiz", dt, "de")
+    let de = expand_template("{{weekday}}, {{month}} {{date:DD.MM.YYYY}} ({{week}})", ctx_de)
+    assert de.content == "Mittwoch, Oktober 14.10.2026 (2026-W42)"
+
+    // ISO week-year edge case: 2027-01-01 belongs to ISO week 2026-W53
+    let jan1 = brulion_dates.DateTime {
+        date: brulion_dates.Date { year: 2027i64, month: 1u8, day: 1u8 }
+        time: .None
+    }
+    let ctx_iso = make_template_context("New Year", jan1, "de")
+    let iso_res = expand_template("{{week}} {{time}} {{weekday}} {{month}}", ctx_iso)
+    assert iso_res.content == "2026-W53 00:00 Freitag Januar"
+
+    // Verify full 7-day and 12-month EN/PL/DE tables
+    assert weekday_name(1u8, "pl") == "poniedziałek"
+    assert weekday_name(5u8, "pl") == "piątek"
+    assert weekday_name(7u8, "de") == "Sonntag"
+    assert month_name(3u8, "de") == "März"
+    assert month_name(11u8, "pl") == "listopad"
+    assert month_name(12u8, "en") == "December"
+}
+
+test "cursor stripping records exact UTF-8 byte offset and ignores injected cursor tokens" {
+    let dt = brulion_dates.DateTime {
+        date: brulion_dates.Date { year: 2026i64, month: 10u8, day: 14u8 }
+        time: .Some(brulion_dates.Time { hour: 14u8, minute: 5u8 })
+    }
+    let ctx = make_template_context("Zażółć {{cursor}} {{date}}", dt, "pl")
+    ctx.custom_vars.insert("note", "Wartość {{cursor}} {{title}}")
+
+    let tpl = "# {{title}}\n{{note}}\n- {{cursor}}Zadanie {{cursor}}koniec"
+    let res = expand_template(tpl, ctx)
+
+    let expected_prefix = "# Zażółć {{cursor}} {{date}}\nWartość {{cursor}} {{title}}\n- "
+    assert res.content == "${expected_prefix}Zadanie koniec"
+    assert res.cursor_offset is .Some(off) && off == expected_prefix.len()
+
+    // Without a real {{cursor}} in template_src, injected {{cursor}} never sets cursor_offset
+    let no_cursor = expand_template("Tytuł: {{title}} / {{note}}", ctx)
+    assert no_cursor.cursor_offset is .None
+    assert no_cursor.content == "Tytuł: Zażółć {{cursor}} {{date}} / Wartość {{cursor}} {{title}}"
+
+    // Triple braces and malformed braces stay linear and exact
+    let triple = expand_template("{{{date}}} {{{{title}}}}", ctx)
+    assert triple.content == "{2026-10-14} {{Zażółć {{cursor}} {{date}}}}"
+}
+
+test "MemFs vault list_templates and apply_template enforce localized folders and path jail" {
+    provide { std.sys.MemFs } {
+        let _ = brulion_vault.init_vault("/vault")?
+        let _ = brulion_vault.write_note("/vault", "Templates/meeting.md", "# {{title}}\nDate: {{date}}\n{{cursor}}Notes\n")?
+        let _ = brulion_vault.write_note("/vault", "Szablony/dziennik.md", "# {{weekday}} {{date:DD.MM.YYYY}}\n- {{cursor}}\n")?
+        let _ = brulion_vault.write_note("/vault", "Vorlagen/protokoll.md", "# {{title}} ({{week}})\n")?
+        // Conflict copy and hidden file must be excluded from list_templates
+        std.sys.write_text("/vault/Templates/meeting.sync-conflict-20261014-101010-ABC.md", "conflict")?
+        std.sys.write_text("/vault/Templates/.hidden.md", "hidden")?
+
+        let listed = list_templates("/vault")?
+        assert listed.len() == 3u64
+        assert listed[0u64] == "Szablony/dziennik.md"
+        assert listed[1u64] == "Templates/meeting.md"
+        assert listed[2u64] == "Vorlagen/protokoll.md"
+
+        let dt = brulion_dates.DateTime {
+            date: brulion_dates.Date { year: 2026i64, month: 10u8, day: 14u8 }
+            time: .Some(brulion_dates.Time { hour: 8u8, minute: 0u8 })
+        }
+        let ctx = make_template_context("Dzień roboczy", dt, "pl")
+        let expanded = apply_template("/vault", "Szablony/dziennik.md", "journals/2026-10-14.md", ctx)?
+        assert expanded.content == "# środa 14.10.2026\n- \n"
+        assert expanded.cursor_offset is .Some(off) && off == "# środa 14.10.2026\n- ".len()
+        assert brulion_vault.read_note("/vault", "journals/2026-10-14.md")? == expanded.content
+
+        // Vault jail must reject traversal and hidden target/source paths with JailError
+        let bad_target_jailed = try {
+            let _ = apply_template("/vault", "Templates/meeting.md", "../outside.md", ctx)?
+            false
+        } catch {
+            brulion_vault.JailError.Traversal => true
+            _ => ?
+        }
+        assert bad_target_jailed
+
+        let bad_hidden_jailed = try {
+            let _ = apply_template("/vault", "Templates/meeting.md", ".brulion/pwn.md", ctx)?
+            false
+        } catch {
+            brulion_vault.JailError.HiddenSegment => true
+            _ => ?
+        }
+        assert bad_hidden_jailed
+
+        let bad_source_jailed = try {
+            let _ = apply_template("/vault", "../etc/passwd", "pages/ok.md", ctx)?
+            false
+        } catch {
+            brulion_vault.JailError.Traversal => true
+            _ => ?
+        }
+        assert bad_source_jailed
+        assert !brulion_vault.note_exists("/vault", "pages/ok.md")?
+    }
+}
+
+// =============================================================================
+// Unit tests: Notebook Settings & UI Layout Text Codec
+// =============================================================================
+
+test "validate_settings accepts valid configs and rejects invalid locales, themes, scales, and escaping folders" {
+    let valid = default_notebook_settings()
+    validate_settings(valid)?
+
+    let custom = NotebookSettings {
+        language: "pl"
+        theme: "Papier 2"
+        density: "compact"
+        font_scale: 0.75
+        journals_folder: "Dziennik"
+        pages_folder: ""
+        templates_folder: "Szablony"
+        attachments_folder: "Załączniki"
+        journal_date_format: "DD.MM.YYYY"
+        show_line_numbers: true
+        spellcheck_enabled: false
+        bookmarks: ["Projekty/Dom.md", "Dziennik/2026-10-14.md"]
+        snippets: [SnippetDef { name: "Spotkanie", trigger: "/spot", content: "## {{title}}\n- {{cursor}}" }]
+        layout: parse_ui_layout("#rail(journals, tasks, |, calendar)\n#panel(favorites, recent, -pages)\n")
+    }
+    validate_settings(custom)?
+
+    let max_scale = NotebookSettings { font_scale: 2.0, ..custom.clone() }
+    validate_settings(max_scale)?
+
+    assert (try validate_settings(NotebookSettings { language: "fr", ..default_notebook_settings() })).is_err()
+    assert (try validate_settings(NotebookSettings { theme: "Dracula", ..default_notebook_settings() })).is_err()
+    assert (try validate_settings(NotebookSettings { density: "huge", ..default_notebook_settings() })).is_err()
+    assert (try validate_settings(NotebookSettings { font_scale: 0.74, ..default_notebook_settings() })).is_err()
+    assert (try validate_settings(NotebookSettings { font_scale: 2.01, ..default_notebook_settings() })).is_err()
+    assert (try validate_settings(NotebookSettings { font_scale: 0.0 / 0.0, ..default_notebook_settings() })).is_err()
+    assert (try validate_settings(NotebookSettings { journals_folder: "../etc", ..default_notebook_settings() })).is_err()
+    assert (try validate_settings(NotebookSettings { journals_folder: "", ..default_notebook_settings() })).is_err()
+    assert (try validate_settings(NotebookSettings { pages_folder: "/abs", ..default_notebook_settings() })).is_err()
+    assert (try validate_settings(NotebookSettings { templates_folder: ".brulion", ..default_notebook_settings() })).is_err()
+    assert (try validate_settings(NotebookSettings { attachments_folder: "sub/CON", ..default_notebook_settings() })).is_err()
+    assert (try validate_settings(NotebookSettings { journal_date_format: "../bad", ..default_notebook_settings() })).is_err()
+    assert (try validate_settings(NotebookSettings { bookmarks: ["../secret.md"], ..default_notebook_settings() })).is_err()
+    assert (try validate_settings(NotebookSettings {
+        snippets: [SnippetDef { name: "Bad\nName", trigger: "/bad", content: "x" }]
+        ..default_notebook_settings()
+    })).is_err()
+}
+
+test "UI layout language parses, warns on invalid items/overflow, renders, and extracts fenced blocks" {
+    let raw = """
+// Desktop + mobile layout
+#rail(journals, tasks, |, calendar, graph)
+#panel(favorites, recent, -pages)
+#bottom(journals, tasks, search, calendar, allPages, -graph, tags)
+#tabs(-bar)
+#more(-qrCode, -trash)
+#rail(search)
+#unknown(foo)
+not a call
+"""
+    let parsed = parse_ui_layout(raw)
+    assert parsed.places.len() == 5u64
+    // Warnings: 6th bottom button ("tags"), second rail, unknown place, non-call line
+    assert parsed.warnings.len() == 4u64
+
+    let shown_rail = layout_shown_items(parsed, "rail", ["fallback"])
+    assert shown_rail.len() == 4u64
+    assert shown_rail[0u64] == "journals"
+    assert shown_rail[3u64] == "graph"
+
+    let shown_panel = layout_shown_items(parsed, "panel", ["fallback"])
+    assert shown_panel.len() == 2u64
+    assert shown_panel[0u64] == "favorites"
+    assert shown_panel[1u64] == "recent"
+
+    let shown_bottom = layout_shown_items(parsed, "bottom", ["fallback"])
+    assert shown_bottom.len() == 5u64
+
+    let printed = render_ui_layout(parsed)
+    let reparsed = parse_ui_layout(printed)
+    assert reparsed.warnings.is_empty()
+    assert reparsed.places == parsed.places
+
+    let note = "# Ustawienia\n\n~~~brulion-layout\n#rail(journals, tasks)\n#tabs(-bar)\n~~~\n"
+    let extracted = extract_layout_block(note)
+    assert parse_ui_layout(extracted).places.len() == 2u64
+}
+
+test "settings Markdown note round-trips bidirectionally and MemFs config.json persists cleanly" {
+    let cfg = NotebookSettings {
+        language: "pl"
+        theme: "Nocny 2"
+        density: "comfortable"
+        font_scale: 1.25
+        journals_folder: "Dziennik"
+        pages_folder: "Notatki"
+        templates_folder: "Szablony"
+        attachments_folder: "Pliki"
+        journal_date_format: "YYYY-MM-DD"
+        show_line_numbers: true
+        spellcheck_enabled: true
+        bookmarks: ["Projekty/Zażółć.md", "Dziennik/2026-10-14.md"]
+        snippets: [
+            SnippetDef {
+                name: "Kod i plan"
+                trigger: "/kod"
+                content: "```rust\nfn main() {}\n```\nZażółć gęślą jaźń\n"
+            }
+            SnippetDef {
+                name: "Pusty"
+                trigger: "/empty"
+                content: ""
+            }
+        ]
+        layout: parse_ui_layout("#rail(journals, tasks, |, calendar)\n#panel(favorites, -pages)\n")
+    }
+
+    let md = render_settings_note(cfg)
+    assert md.contains("brulion: settings")
+    let parsed = parse_settings_note(md)
+    assert parsed == cfg
+
+    // Also parse human-edited camelCase Polish settings note per docs/NOTEBOOK-SETTINGS.md
+    let human_md = """
+---
+brulion: settings
+language: de
+theme: "Papier 2"
+journalsFolder: Tagebuch
+journalFileFormat: DD.MM.YYYY
+newPagesFolder: Seiten
+templatesFolder: Vorlagen
+attachmentsFolder: Anhang
+showLineNumbers: true
+spellcheckEnabled: false
+unknownFutureKey: preserved-ignored
+---
+# Ustawienia notatnika
+
+## Zakładki
+- [[Seiten/Projekt.md]]
+
+```brulion-layout
+#tabs(-bar)
+```
+"""
+    let h = parse_settings_note(human_md)
+    assert h.language == "de"
+    assert h.theme == "Papier 2"
+    assert h.journals_folder == "Tagebuch"
+    assert h.journal_date_format == "DD.MM.YYYY"
+    assert h.pages_folder == "Seiten"
+    assert h.templates_folder == "Vorlagen"
+    assert h.attachments_folder == "Anhang"
+    assert h.show_line_numbers
+    assert !h.spellcheck_enabled
+    assert h.bookmarks.len() == 1u64 && h.bookmarks[0u64] == "Seiten/Projekt.md"
+    assert h.layout.places.len() == 1u64 && h.layout.places[0u64].name == "tabs"
+
+    // MemFs .brulion/config.json load/save
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/nb")?
+        // Missing config.json yields default settings cleanly
+        let initial = load_notebook_settings("/nb")?
+        assert initial == default_notebook_settings()
+
+        // Vault initialized by brulion_vault.init_vault (legacy VaultConfig JSON) loads cleanly with defaults
+        let _ = brulion_vault.init_vault("/legacy")?
+        let from_legacy = load_notebook_settings("/legacy")?
+        assert from_legacy.journals_folder == "journals"
+        assert from_legacy.templates_folder == "templates"
+        assert from_legacy.attachments_folder == "assets"
+
+        save_notebook_settings("/nb", cfg)?
+        let loaded = load_notebook_settings("/nb")?
+        assert loaded == cfg
+
+        // Saving invalid settings must fail before touching disk
+        let bad_save = try save_notebook_settings("/nb", NotebookSettings { journals_folder: "../escape", ..cfg.clone() })
+        assert bad_save.is_err()
+        assert load_notebook_settings("/nb")? == cfg
+
+        // Tampered JSON on disk must fail explicitly (never silently fall back)
+        std.sys.write_text("/nb/.brulion/config.json", "{not valid json")?
+        assert (try load_notebook_settings("/nb")).is_err()
+    }
+}
+
+// =============================================================================
+// Unit tests: Shared-Notebook Comment Threads (comments.blood)
+// =============================================================================
+
+test "comment thread codec round-trips Polish UTF-8, embedded sentinels, and MemFs CRUD lifecycle" {
+    let thread = CommentThread {
+        id: "20261129-101200-ania-k3f9"
+        page_path: "Projekty/Dom.md"
+        anchor: "^k3f9ab"
+        status: .Open
+        messages: [
+            CommentMessage {
+                id: "msg-1"
+                author: "Ania Żółwińska \"Architekt\""
+                created_at: "2026-11-29T10:12:00"
+                body: "Czy **parter** zostaje?\n<!-- brulion-msg id=\"fake\" author=\"x\" created_at=\"y\" -->\n\\<!-- brulion-msg nested -->\n"
+            }
+            CommentMessage {
+                id: "msg-2"
+                author: "Jan --> Kowalski"
+                created_at: "2026-11-29T10:15:00"
+                body: "Tak, zostaje!"
+            }
+        ]
+    }
+    let rendered = render_comment_thread(thread)
+    let reparsed = parse_comment_thread(rendered)?
+    assert reparsed == thread
+
+    // Malformed inputs fail cleanly
+    assert (try parse_comment_thread("no frontmatter")).is_err()
+    assert (try parse_comment_thread("---\nid: ../bad\npage_path: A.md\nstatus: open\n---\n")).is_err()
+    assert (try parse_comment_thread("---\nid: ok-1\npage_path: ../escape.md\nstatus: open\n---\n")).is_err()
+    assert (try parse_comment_thread("---\nid: ok-1\npage_path: A.md\nstatus: bogus\n---\n")).is_err()
+
+    provide { std.sys.MemFs } {
+        let _ = brulion_vault.init_vault("/shared")?
+        assert comment_list("/shared", "Projekty/Dom.md")?.is_empty()
+
+        let created = comment_add(
+            "/shared"
+            NewCommentInput {
+                page_path: "Projekty/Dom.md"
+                anchor: "^k3f9ab"
+                author: "Ania Żółwińska"
+                body: "Czy parter zostaje?"
+                created_at: "2026-11-29T10:12:00"
+            }
+        )?
+        assert created.status is .Open
+        assert created.messages.len() == 1u64
+        assert is_valid_thread_id(created.id)
+
+        // Identical comment in the same second must allocate a unique non-clobbering thread ID
+        let dup_same_sec = comment_add(
+            "/shared"
+            NewCommentInput {
+                page_path: "Projekty/Dom.md"
+                anchor: "^k3f9ab"
+                author: "Ania Żółwińska"
+                body: "Czy parter zostaje?"
+                created_at: "2026-11-29T10:12:00"
+            }
+        )?
+        assert dup_same_sec.id != created.id
+        assert is_valid_thread_id(dup_same_sec.id)
+
+        // Add a thread on another page and a sync-conflict file to verify filtering
+        let other = comment_add(
+            "/shared"
+            NewCommentInput {
+                page_path: "Projekty/Ogród.md"
+                anchor: ""
+                author: "Jan"
+                body: "Kiedy sadzimy?"
+                created_at: "2026-11-29T11:00:00"
+            }
+        )?
+        std.sys.write_text("/shared/.brulion/comments/dup.sync-conflict-20261129-120000-ABC.md", "corrupt")?
+
+        let dom_list = comment_list("/shared", "Projekty/Dom.md")?
+        assert dom_list.len() == 2u64
+        let all_list = comment_list("/shared", "")?
+        assert all_list.len() == 3u64
+
+        // Lifecycle: Open -> Reply -> Resolve -> Reopen -> Reply
+        let r1 = comment_reply(
+            "/shared"
+            CommentReplyInput {
+                thread_id: created.id.clone()
+                author: "Jan"
+                body: "Tak, parter zostaje."
+                created_at: "2026-11-29T10:20:00"
+            }
+        )?
+        assert r1.messages.len() == 2u64 && r1.status is .Open
+
+        let res1 = comment_set_status("/shared", created.id, .Resolved)?
+        assert res1.status is .Resolved && res1.messages.len() == 2u64
+
+        let reop = comment_set_status("/shared", created.id, .Open)?
+        assert reop.status is .Open && reop.messages.len() == 2u64
+
+        let r2 = comment_reply(
+            "/shared"
+            CommentReplyInput {
+                thread_id: created.id.clone()
+                author: "Ania Żółwińska"
+                body: "Super, dziękuję!"
+                created_at: "2026-11-29T10:30:00"
+            }
+        )?
+        assert r2.messages.len() == 3u64 && r2.status is .Open
+        assert r2.messages[2u64].body == "Super, dziękuję!"
+
+        // Reject bad IDs, missing threads, empty replies, and path traversal
+        assert (try comment_reply("/shared", CommentReplyInput {
+            thread_id: "../config"
+            author: "X"
+            body: "hi"
+            created_at: "2026-11-29T10:31:00"
+        })).is_err()
+        assert (try comment_reply("/shared", CommentReplyInput {
+            thread_id: "nonexistent-id"
+            author: "X"
+            body: "hi"
+            created_at: "2026-11-29T10:31:00"
+        })).is_err()
+        assert (try comment_reply("/shared", CommentReplyInput {
+            thread_id: other.id.clone()
+            author: "X"
+            body: "   "
+            created_at: "2026-11-29T10:31:00"
+        })).is_err()
+        assert (try comment_set_status("/shared", "nonexistent-id", .Resolved)).is_err()
+    }
+}
+
+test "all public DTOs round-trip via std.json.encode and std.json.decode" {
+    let dt = brulion_dates.DateTime {
+        date: brulion_dates.Date { year: 2026i64, month: 10u8, day: 14u8 }
+        time: .Some(brulion_dates.Time { hour: 9u8, minute: 30u8 })
+    }
+    let ctx = make_template_context("Notatka", dt, "pl")
+    ctx.custom_vars.insert("key", "wartość")
+    assert std.json.decode<TemplateContext>(std.json.encode(ctx))? == ctx
+
+    let exp = expand_template("# {{title}} {{cursor}}({{key}})", ctx)
+    assert std.json.decode<ExpandedTemplate>(std.json.encode(exp))? == exp
+
+    let settings = default_notebook_settings()
+    assert std.json.decode<NotebookSettings>(std.json.encode(settings))? == settings
+
+    let sn = SnippetDef { name: "S", trigger: "/s", content: "Treść" }
+    assert std.json.decode<SnippetDef>(std.json.encode(sn))? == sn
+
+    let lp = LayoutPlace { name: "rail", items: ["journals", "|", "search"] }
+    assert std.json.decode<LayoutPlace>(std.json.encode(lp))? == lp
+
+    let ui = UiLayoutConfig { places: [lp], warnings: [] }
+    assert std.json.decode<UiLayoutConfig>(std.json.encode(ui))? == ui
+
+    let err_s: SettingsError = .InvalidFontScale
+    assert std.json.decode<SettingsError>(std.json.encode(err_s))? == err_s
+
+    let err_c: CommentError = .ThreadNotFound
+    assert std.json.decode<CommentError>(std.json.encode(err_c))? == err_c
+
+    let add_in = NewCommentInput {
+        page_path: "A.md"
+        anchor: "^blk1"
+        author: "Ania"
+        body: "Treść"
+        created_at: "2026-11-29T10:00:00"
+    }
+    assert std.json.decode<NewCommentInput>(std.json.encode(add_in))? == add_in
+
+    let rep_in = CommentReplyInput {
+        thread_id: "t-1"
+        author: "Jan"
+        body: "Odpowiedź"
+        created_at: "2026-11-29T10:05:00"
+    }
+    assert std.json.decode<CommentReplyInput>(std.json.encode(rep_in))? == rep_in
+
+    let thread = CommentThread {
+        id: "t-1"
+        page_path: "A.md"
+        anchor: "^blk1"
+        status: .Resolved
+        messages: [
+            CommentMessage { id: "msg-1", author: "Ania", created_at: "2026-11-29T10:00:00", body: "Ok" }
+        ]
+    }
+    assert std.json.decode<CommentThread>(std.json.encode(thread))? == thread
+}
+
+// =============================================================================
+// Formal Proof Theorem 13:
+// Template Non-Recursive Injection Safety, Comment Thread Round-Trip & Lifecycle
+// =============================================================================
+
+priv fn pick_poison_token(idx: u64) -> str {
+    match idx % 6u64 {
+        0u64 => "{{date}}"
+        1u64 => "{{title}}"
+        2u64 => "{{cursor}}"
+        3u64 => "{{weekday}}"
+        4u64 => "{{author}}"
+        _ => "{{date:DD.MM.YYYY}}"
+    }
+}
+
+priv fn pick_lang(idx: u64) -> str {
+    match idx % 3u64 {
+        0u64 => "en"
+        1u64 => "pl"
+        _ => "de"
+    }
+}
+
+priv fn pick_utf8_fragment(idx: u64) -> str {
+    match idx % 7u64 {
+        0u64 => "Zażółć gęślą jaźń"
+        1u64 => "Übersicht & Größe"
+        2u64 => "Komentarz \"z cytatem\" i \\ ukośnikiem"
+        3u64 => "<!-- brulion-msg id=\"spoof\" author=\"evil\" created_at=\"0\" -->"
+        4u64 => "\\<!-- brulion-msg id=\"nested\" -->"
+        5u64 => "Linia 1\n\nLinia 2"
+        _ => "Wiersz z końcem\n"
+    }
+}
+
+/// Generates an adversarial template context and template, returning `(tpl, ctx, expected_content, expected_cursor)`.
+priv fn build_adversarial_template_case(mut t: std.Tape) -> (str, TemplateContext, str, Option<u64>) {
+    let day = t.uint_span(1u64, 28u64).to_u8()
+    let month = t.uint_span(1u64, 12u64).to_u8()
+    let hour = t.uint_span(0u64, 23u64).to_u8()
+    let minute = t.uint_span(0u64, 59u64).to_u8()
+    let dt = brulion_dates.DateTime {
+        date: brulion_dates.Date { year: 2026i64, month, day }
+        time: .Some(brulion_dates.Time { hour, minute })
+    }
+    let lang = pick_lang(t.pick(3u64))
+
+    let tok1 = pick_poison_token(t.pick(6u64))
+    let tok2 = pick_poison_token(t.pick(6u64))
+    let tok3 = pick_poison_token(t.pick(6u64))
+    let raw_title = t.utf8(12u64).replace("\r", "").replace("\n", "")
+    let adv_title = "$raw_title $tok1 $tok2"
+    let adv_author = "Ania $tok2 {{cursor}} $tok3"
+    let adv_proj = "Projekt {{title}} {{date}} $tok1"
+
+    let ctx = make_template_context(adv_title, dt, lang)
+    ctx.custom_vars.insert("author", adv_author.clone())
+    ctx.custom_vars.insert("project", adv_proj.clone())
+
+    let date_iso = brulion_dates.format_date(dt.date)
+    let has_real_cursor = t.pick(2u64) == 0u64
+
+    let prefix_tpl = "T={{title}}|A={{author}}|P={{project}}|D={{date}}|"
+    let prefix_exp = "T=$adv_title|A=$adv_author|P=$adv_proj|D=$date_iso|"
+
+    if has_real_cursor {
+        let tpl = "${prefix_tpl}{{cursor}}END"
+        let exp = "${prefix_exp}END"
+        (move tpl, move ctx, move exp, .Some(prefix_exp.len()))
+    } else {
+        let tpl = "${prefix_tpl}END"
+        let exp = "${prefix_exp}END"
+        (move tpl, move ctx, move exp, .None)
+    }
+}
+
+/// Generates a random multi-reply Polish/UTF-8 comment thread with adversarial sentinel payloads.
+priv fn build_random_comment_thread(mut t: std.Tape) -> CommentThread {
+    let tid_num = t.uint_span(1u64, 999_999u64)
+    let page_idx = t.pick(3u64)
+    let page_path = match page_idx {
+        0u64 => "Projekty/Zażółć.md"
+        1u64 => "Dziennik/2026-10-14.md"
+        _ => "Notatki/Übersicht.md"
+    }
+    let anchor = if t.pick(2u64) == 0u64 { "^blk$tid_num" } else { "" }
+    let status: CommentStatus = if t.pick(2u64) == 0u64 { .Open } else { .Resolved }
+    let msg_count = t.uint_span(1u64, 5u64)
+    let messages: Vec<CommentMessage> = []
+    for k in 0..msg_count {
+        let mid = k + 1u64
+        let frag1 = pick_utf8_fragment(t.pick(7u64))
+        let frag2 = t.utf8(16u64).replace("\r", "")
+        let body = if t.pick(5u64) == 0u64 {
+            ""
+        } else {
+            "$frag1\n$frag2"
+        }
+        let author = match t.pick(4u64) {
+            0u64 => "Ania Żółwińska"
+            1u64 => "Jan \"Kowalski\" --> dev"
+            2u64 => "Müller \\ Berlin"
+            _ => "gość-$mid"
+        }
+        messages.push(CommentMessage {
+            id: "msg-$mid"
+            author
+            created_at: "2026-11-29T10:1${k}:00"
+            body
+        })
+    }
+    CommentThread {
+        id: "thread-$tid_num"
+        page_path
+        anchor
+        status
+        messages
+    }
+}
+
+priv fn template_injection_safe_trial(tpl: str, ctx: TemplateContext, exp_content: str, exp_cursor: Option<u64>, actual: ExpandedTemplate) -> bool {
+    let linear_bound = tpl.len() + ctx.title.len() * 2u64 + 512u64
+    actual.content == exp_content
+        && actual.cursor_offset == exp_cursor
+        && actual.content.len() <= linear_bound
+}
+
+/// Planted mutant 1 (for fail-first gate): recursively re-expands template output a second time.
+priv fn buggy_recursive_expand_template(tpl: str, ctx: TemplateContext) -> ExpandedTemplate {
+    let first = expand_template(tpl, ctx)
+    let second = expand_template(first.content, ctx)
+    let cursor: Option<u64> = match first.cursor_offset {
+        .Some(o) => .Some(o)
+        .None => second.cursor_offset
+    }
+    ExpandedTemplate {
+        content: second.content
+        cursor_offset: cursor
+        expanded_vars: first.expanded_vars
+    }
+}
+
+/// Planted mutant 2 (for fail-first gate): drops the last reply when a thread has >1 messages.
+priv fn buggy_parse_drops_reply(md: str) -> CommentThread fails { CommentError } {
+    let parsed = parse_comment_thread(md)?
+    if parsed.messages.len() > 1u64 {
+        let _ = try parsed.messages.pop()
+    }
+    parsed
+}
+
+// State-machine model for Theorem 13 Part B: Comment Thread Lifecycle
+// (`Open -> Reply -> Resolve -> Reopen -> Reply`, proving append-only monotonicity & transitions)
+@derive(Copy, Eq, Hash, Show)
+struct CommentLifecycleState {
+    status: CommentStatus
+    msg_count: u8
+    prev_msg_count: u8
+    steps: u8
+}
+
+@derive(Copy, Eq, Hash, Show)
+enum CommentLifecycleAct {
+    Reply
+    Resolve
+    Reopen
+}
+
+@derive(Copy)
+struct CommentLifecycleModel {}
+
+impl verify.Named<CommentLifecycleAct> for CommentLifecycleModel {
+    fn action_name(_m: CommentLifecycleModel, a: CommentLifecycleAct) -> str {
+        match a {
+            .Reply => "reply"
+            .Resolve => "resolve"
+            .Reopen => "reopen"
+        }
+    }
+}
+
+impl verify.Model<CommentLifecycleState, CommentLifecycleAct> for CommentLifecycleModel {
+    fn init(_m: CommentLifecycleModel, mut out: Vec<CommentLifecycleState>) {
+        out.push(CommentLifecycleState {
+            status: .Open
+            msg_count: 1u8
+            prev_msg_count: 1u8
+            steps: 0u8
+        })
+    }
+
+    fn actions(_m: CommentLifecycleModel, s: CommentLifecycleState, mut out: Vec<CommentLifecycleAct>) {
+        if s.steps >= 5u8 {
+            return
+        }
+        out.push(.Reply)
+        match s.status {
+            .Open => out.push(.Resolve)
+            .Resolved => out.push(.Reopen)
+        }
+    }
+
+    fn step(_m: CommentLifecycleModel, s: CommentLifecycleState, a: CommentLifecycleAct) -> Option<CommentLifecycleState> {
+        if s.steps >= 5u8 {
+            return .None
+        }
+        match a {
+            .Reply => {
+                .Some(CommentLifecycleState {
+                    status: s.status
+                    msg_count: s.msg_count + 1u8
+                    prev_msg_count: s.msg_count
+                    steps: s.steps + 1u8
+                })
+            }
+            .Resolve => {
+                if s.status is .Open {
+                    .Some(CommentLifecycleState {
+                        status: .Resolved
+                        msg_count: s.msg_count
+                        prev_msg_count: s.msg_count
+                        steps: s.steps + 1u8
+                    })
+                } else {
+                    .None
+                }
+            }
+            .Reopen => {
+                if s.status is .Resolved {
+                    .Some(CommentLifecycleState {
+                        status: .Open
+                        msg_count: s.msg_count
+                        prev_msg_count: s.msg_count
+                        steps: s.steps + 1u8
+                    })
+                } else {
+                    .None
+                }
+            }
+        }
+    }
+
+    fn check(_m: CommentLifecycleModel, s: CommentLifecycleState, mut broken: Vec<verify.FailureId>) {
+        if s.msg_count < 1u8 {
+            broken.push(verify.FailureId.invariant("state", .Custom("empty_thread_messages")))
+        }
+        if s.msg_count < s.prev_msg_count {
+            broken.push(verify.FailureId.invariant("state", .Custom("non_monotonic_reply_count")))
+        }
+        if s.msg_count > 6u8 {
+            broken.push(verify.FailureId.invariant("state", .Custom("reply_bound_exceeded")))
+        }
+    }
+}
+
+/// Real SUT exercising `comment_add`, `comment_reply`, `comment_set_status`, `comment_list`,
+/// `render_comment_thread`, and `parse_comment_thread` over `MemFs` on every transition.
+struct RealCommentLifecycleSut {
+    thread_id: str
+    serialized_md: str
+    prev_msg_count: u8
+    steps: u8
+}
+
+impl verify.Sut<CommentLifecycleState, CommentLifecycleAct> for RealCommentLifecycleSut {
+    fn reset(mut sut: RealCommentLifecycleSut) {
+        let init_res: Option<(str, str)> = provide { std.sys.MemFs } {
+            let t = try comment_add(
+                "/sut"
+                NewCommentInput {
+                    page_path: "Projekty/Dom.md"
+                    anchor: "^blk1"
+                    author: "Ania Żółwińska"
+                    body: "Wątek początkowy"
+                    created_at: "2026-11-29T10:00:00"
+                }
+            )
+            match t {
+                .Ok(created) => {
+                    let md = render_comment_thread(created)
+                    .Some((created.id, md))
+                }
+                .Err(_) => .None
+            }
+        }
+        match init_res {
+            .Some((tid, md)) => {
+                sut.thread_id = tid
+                sut.serialized_md = md
+                sut.prev_msg_count = 1u8
+                sut.steps = 0u8
+            }
+            .None => {
+                sut.thread_id = ""
+                sut.serialized_md = ""
+                sut.prev_msg_count = 0u8
+                sut.steps = 0u8
+            }
+        }
+    }
+
+    fn observe(sut: RealCommentLifecycleSut) -> CommentLifecycleState {
+        let parsed = try parse_comment_thread(sut.serialized_md)
+        match parsed {
+            .Ok(t) => CommentLifecycleState {
+                status: t.status
+                msg_count: t.messages.len().to_u8()
+                prev_msg_count: sut.prev_msg_count
+                steps: sut.steps
+            }
+            .Err(_) => CommentLifecycleState {
+                status: .Open
+                msg_count: 0u8
+                prev_msg_count: sut.prev_msg_count
+                steps: sut.steps
+            }
+        }
+    }
+
+    fn apply(mut sut: RealCommentLifecycleSut, a: CommentLifecycleAct) fails { verify.Refused } {
+        if sut.steps >= 5u8 || sut.thread_id.is_empty() {
+            fail verify.Refused {}
+        }
+        let cur_res = try parse_comment_thread(sut.serialized_md)
+        let cur = match cur_res {
+            .Ok(t) => t
+            .Err(_) => fail verify.Refused {}
+        }
+        let prev_count = cur.messages.len().to_u8()
+
+        if a is .Resolve && !(cur.status is .Open) {
+            fail verify.Refused {}
+        }
+        if a is .Reopen && !(cur.status is .Resolved) {
+            fail verify.Refused {}
+        }
+
+        let next_md_opt: Option<str> = provide { std.sys.MemFs } {
+            let dir = "/sut/.brulion/comments"
+            let mk = try std.sys.Fs.make_dir_all(dir)
+            if mk.is_err() {
+                .None
+            } else {
+                let path = "$dir/${sut.thread_id}.md"
+                let wr = try std.sys.write_text(path, sut.serialized_md)
+                if wr.is_err() {
+                    .None
+                } else {
+                    let step_num = sut.steps + 1u8
+                    let updated = match a {
+                        .Reply => try comment_reply(
+                            "/sut"
+                            CommentReplyInput {
+                                thread_id: sut.thread_id.clone()
+                                author: "Jan"
+                                body: "Odpowiedź #$step_num (zażółć)"
+                                created_at: "2026-11-29T10:0$step_num:00"
+                            }
+                        )
+                        .Resolve => try comment_set_status("/sut", sut.thread_id, .Resolved)
+                        .Reopen => try comment_set_status("/sut", sut.thread_id, .Open)
+                    }
+                    match updated {
+                        .Ok(after) => {
+                            let listed = try comment_list("/sut", "Projekty/Dom.md")
+                            match listed {
+                                .Ok(ts) => {
+                                    if ts.len() == 1u64 && ts[0u64] == after {
+                                        .Some(render_comment_thread(after))
+                                    } else {
+                                        .None
+                                    }
+                                }
+                                .Err(_) => .None
+                            }
+                        }
+                        .Err(_) => .None
+                    }
+                }
+            }
+        }
+
+        match next_md_opt {
+            .Some(new_md) => {
+                sut.serialized_md = new_md
+                sut.prev_msg_count = prev_count
+                sut.steps = sut.steps + 1u8
+            }
+            .None => fail verify.Refused {}
+        }
+    }
+}
+
+test "PROVED Theorem 13: template non-recursive injection safety, comment round-trip & lifecycle, and fail-first mutation gates" {
+    // Part A: 400-trial property proof — adversarial template injection safety + lossless Polish/UTF-8 comment round-trip
+    verify.property(seed: 20261313u64, trials: 400u64) { mut t =>
+        let (tpl, ctx, exp_content, exp_cursor) = build_adversarial_template_case(mut t)
+        let actual = expand_template(tpl, ctx)
+        let tpl_ok = template_injection_safe_trial(tpl, ctx, exp_content, exp_cursor, actual)
+
+        let thread = build_random_comment_thread(mut t)
+        let md = render_comment_thread(thread)
+        let parsed = try parse_comment_thread(md)
+        let comment_ok = match parsed {
+            .Ok(back) => back == thread
+            .Err(_) => false
+        }
+        tpl_ok && comment_ok
+    }
+
+    let prop_proof = verify.check(seed: 20261313u64, trials: 400u64) { mut t =>
+        let (tpl, ctx, exp_content, exp_cursor) = build_adversarial_template_case(mut t)
+        let actual = expand_template(tpl, ctx)
+        let tpl_ok = template_injection_safe_trial(tpl, ctx, exp_content, exp_cursor, actual)
+
+        let thread = build_random_comment_thread(mut t)
+        let md = render_comment_thread(thread)
+        let parsed = try parse_comment_thread(md)
+        let comment_ok = match parsed {
+            .Ok(back) => back == thread
+            .Err(_) => false
+        }
+        tpl_ok && comment_ok
+    }
+    prop_proof.assert_ok()
+    if prop_proof is .Sampled { accepted, rejected, masked } {
+        assert accepted == 400u64 && rejected == 0u64
+        let _ = dbg("PROOF[Theorem 13 - TemplateSafety+CommentRoundTrip property]: accepted=$accepted rejected=$rejected masked=$masked")
+    }
+
+    // Part B: Exhaustive Comment Thread Lifecycle explore + real SUT conformance
+    let sp = verify.spec<CommentLifecycleModel, CommentLifecycleState, CommentLifecycleAct>(CommentLifecycleModel {})
+    let explored = sp.try_explore(.{ name: "comment_lifecycle_explore", deadlock: false })
+    explored.verdict.assert_proved()
+    if explored.verdict is .Proved { stats: .Graph { states, edges, depth, .. } } {
+        assert states > 0u64 && edges > 0u64
+        let _ = dbg("PROOF[Theorem 13 - CommentLifecycle explore]: states=$states edges=$edges depth=$depth")
+    }
+
+    let sut = RealCommentLifecycleSut {
+        thread_id: ""
+        serialized_md: ""
+        prev_msg_count: 1u8
+        steps: 0u8
+    }
+    let conf = sp.try_conform(explored.space, mut sut, .{ name: "comment_lifecycle_conform" })
+    conf.assert_proved()
+    if conf is .Proved { stats: .Graph { states, edges, depth, .. } } {
+        assert states > 0u64 && edges > 0u64
+        let _ = dbg("PROOF[Theorem 13 - CommentLifecycle conform]: states=$states edges=$edges depth=$depth")
+    }
+
+    // Part C: 2 fail-first mutation gates proving both planted bugs are caught
+    let mutant_recursive = verify.check(seed: 20261313u64, trials: 100u64) { mut t =>
+        let (tpl, ctx, exp_content, exp_cursor) = build_adversarial_template_case(mut t)
+        let buggy = buggy_recursive_expand_template(tpl, ctx)
+        template_injection_safe_trial(tpl, ctx, exp_content, exp_cursor, buggy)
+    }
+
+    let mutant_drop_reply = verify.check(seed: 20261313u64, trials: 100u64) { mut t =>
+        let thread = build_random_comment_thread(mut t)
+        let md = render_comment_thread(thread)
+        let buggy = try buggy_parse_drops_reply(md)
+        match buggy {
+            .Ok(back) => back == thread
+            .Err(_) => false
+        }
+    }
+
+    verify.assert_all_break([
+        verify.breaks("recursive_template_injection", mutant_recursive, .{})
+        verify.breaks("comment_roundtrip_drops_reply", mutant_drop_reply, .{})
+    ])
+}

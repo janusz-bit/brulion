@@ -1,0 +1,1103 @@
+namespace brulion_base
+
+// =============================================================================
+// Test Helpers
+// =============================================================================
+
+priv fn build_ksiazki_vault() -> brulion_index.VaultIndex fails { brulion_index.IndexError } {
+    let idx = brulion_index.VaultIndex.new()
+    let _ = idx.create(
+        "Książki/Lalka.md"
+        "---\nautor: \"[[Bolesław Prus]]\"\ncena: 39.9\nstrony: 680\nstan: czytam\nokladka: \"[[lalka.jpg]]\"\ntags: [książka]\n---\nPowieść.\n"
+    )?
+    let _ = idx.create(
+        "Książki/Quo vadis.md"
+        "---\nautor: \"[[Henryk Sienkiewicz]]\"\ncena: 25\nstrony: 600\nstan: do przeczytania\ntags: [książka]\n---\nPowieść.\n"
+    )?
+    let _ = idx.create(
+        "Książki/Ferdydurke.md"
+        "---\nautor: \"[[Witold Gombrowicz]]\"\ncena: 45\nstrony: 300\nstan: przeczytana\ntags: [książka/polska]\n---\nPowieść.\n"
+    )?
+    let _ = idx.create(
+        "Inne/Tygrys.md"
+        "---\ncena: 10\ntags: [książka]\n---\nInna.\n"
+    )?
+    let _ = idx.create("Ludzie/Bolesław Prus.md", "Pisarz.\n")?
+    idx
+}
+
+priv fn ksiazki_base_src() -> str {
+    """
+# Książki do przeczytania — Obsidian 1.9 format with comments and mixed styles.
+filters:
+  and:
+    - file.hasTag("książka")
+    - file.inFolder("Książki")
+formulas:
+  cena_brutto: "cena * 1.23"
+  opis: 'if(cena, cena.toFixed(2) + " zł", "")'
+  na_strone: "(formula.cena_brutto / strony).toFixed(3)"
+properties:
+  autor:
+    displayName: Autor
+  formula.cena_brutto:
+    displayName: "Cena brutto"
+  file.name:
+    displayName: Tytuł
+summaries:
+  sredniaZaokr: 'values.mean().round(1)'
+views:
+  - type: table
+    name: Wszystkie
+    order:
+      - file.name
+      - autor
+      - cena
+      - formula.cena_brutto
+      - strony
+    sort:
+      - property: cena
+        direction: DESC
+    summaries:
+      cena: Sum
+      strony: sredniaZaokr
+  - type: cards   # a gallery
+    name: Okładki
+    image: note.okladka
+    order: [file.name, autor]
+  - type: kanban
+    name: Stan
+    groupBy:
+      property: note.stan
+      direction: ASC
+    groupOrder:
+      - do przeczytania
+      - czytam
+      - przeczytana
+    order:
+      - file.name
+      - stan
+  - type: list
+    name: Tanie
+    filters: 'cena < 30'
+    limit: 1
+    order:
+      - file.name
+  - type: map
+    name: Mapa
+    order: [file.name]
+"""
+}
+
+priv fn abs_f64(x: f64) -> f64 {
+    if x < 0.0 { 0.0 - x } else { x }
+}
+
+priv fn rows_contain_path(rows: Vec<BaseRow>, path: str) -> bool {
+    for r in rows {
+        if r.path == path {
+            break true
+        }
+    } else {
+        false
+    }
+}
+
+priv fn is_subset_rows(sub: Vec<BaseRow>, sup: Vec<BaseRow>) -> bool {
+    for r in sub {
+        if !rows_contain_path(sup, r.path) {
+            break false
+        }
+    } else {
+        true
+    }
+}
+
+priv fn are_disjoint_rows(a: Vec<BaseRow>, b: Vec<BaseRow>) -> bool {
+    for r in a {
+        if rows_contain_path(b, r.path) {
+            break false
+        }
+    } else {
+        true
+    }
+}
+
+// =============================================================================
+// Unit Tests: ksiazki.base, Filters, Formulas, Views, Summaries, Negative Cases
+// =============================================================================
+
+test "ksiazki.base Polish books vault: filters, formulas, labels, sorting, grouping, limit, summaries, and JSON" {
+    let idx = build_ksiazki_vault()?
+    let spec = parse_base(ksiazki_base_src())?
+
+    assert spec.views.len() == 5u64
+    assert spec.formulas.len() == 3u64
+    // Topological order: `cena_brutto` must precede `na_strone`
+    let idx_brutto: u64 = for i in 0..spec.formulas.len() {
+        if spec.formulas[i].canonical_name == "cenabrutto" {
+            break i
+        }
+    } else {
+        99u64
+    }
+    let idx_nastrone: u64 = for i in 0..spec.formulas.len() {
+        if spec.formulas[i].canonical_name == "nastrone" {
+            break i
+        }
+    } else {
+        99u64
+    }
+    assert idx_brutto < idx_nastrone
+
+    // 1. Default view (empty view_name -> first view "Wszystkie")
+    let table = eval_base_view(idx, spec, "")?
+    assert table.view_name == "Wszystkie"
+    assert table.view_type is .Table
+    assert table.rows.len() == 3u64
+    assert table.total_matched == 3u64
+    assert !table.limited
+    // Sorted by `cena DESC`: Ferdydurke (45), Lalka (39.9), Quo vadis (25)
+    assert table.rows[0u64].path == "Książki/Ferdydurke.md"
+    assert table.rows[1u64].path == "Książki/Lalka.md"
+    assert table.rows[2u64].path == "Książki/Quo vadis.md"
+
+    // Display labels from `properties:`
+    assert table.columns.len() == 5u64
+    assert table.columns[0u64].label == "Tytuł"
+    assert table.columns[1u64].label == "Autor"
+    assert table.columns[2u64].label == "cena"
+    assert table.columns[3u64].label == "Cena brutto"
+    assert table.columns[4u64].label == "strony"
+
+    // Lalka cells: file.name, autor, cena, formula.cena_brutto (39.9 * 1.23 = 49.077), strony
+    let lalka = table.rows[1u64]
+    assert lalka.cells[0u64].display == "Lalka.md"
+    assert lalka.cells[1u64].display == "[[Bolesław Prus]]"
+    assert lalka.cells[2u64].num_value is .Some(v2) && abs_f64(v2 - 39.9) < 0.000001
+    assert lalka.cells[3u64].display == "49.077"
+    assert lalka.cells[4u64].display == "680"
+
+    // Summaries: Sum(cena) == 109.9, custom sredniaZaokr(strony) == 526.7
+    assert table.summaries.len() == 2u64
+    assert table.summaries[0u64].kind is .Sum
+    assert table.summaries[0u64].display == "109.9"
+    assert table.summaries[0u64].num_value is .Some(sc) && abs_f64(sc - 109.9) < 0.000000001
+    assert table.summaries[1u64].kind is .Custom
+    assert table.summaries[1u64].display == "526.7"
+
+    // JSON serialization via @derive(std.Json)
+    let json = std.json.encode(table)
+    assert json.contains("\"Wszystkie\"")
+    assert json.contains("Książki/Lalka.md")
+    assert json.contains("49.077")
+    assert json.contains("109.9")
+
+    // 2. Cards view ("Okładki")
+    let cards = eval_base_view(idx, spec, "Okładki")?
+    assert cards.view_type is .Cards
+    assert cards.rows.len() == 3u64
+    let lalka_cover: str = for r in cards.rows {
+        if r.path == "Książki/Lalka.md" {
+            break r.cover.clone()
+        }
+    } else {
+        ""
+    }
+    assert lalka_cover == "[[lalka.jpg]]"
+
+    // 3. Kanban view ("stan", case-insensitive) with groupBy + groupOrder
+    let kanban = eval_base_view(idx, spec, "stan")?
+    assert kanban.view_type is .Kanban
+    assert kanban.groups.len() == 3u64
+    assert kanban.groups[0u64].label == "do przeczytania" && kanban.groups[0u64].row_indices.len() == 1u64
+    assert kanban.groups[1u64].label == "czytam" && kanban.groups[1u64].row_indices.len() == 1u64
+    assert kanban.groups[2u64].label == "przeczytana" && kanban.groups[2u64].row_indices.len() == 1u64
+    assert kanban.rows[kanban.groups[0u64].row_indices[0u64]].path == "Książki/Quo vadis.md"
+
+    // 4. List view ("Tanie") with view-level filter `cena < 30` and `limit: 1`
+    let list_view = run_base(idx, ksiazki_base_src(), "Tanie")?
+    assert list_view.view_type is .List
+    assert list_view.rows.len() == 1u64
+    assert list_view.rows[0u64].path == "Książki/Quo vadis.md"
+
+    // 5. Map view ("Mapa")
+    let map_view = eval_base_view(idx, spec, "Mapa")?
+    assert map_view.view_type is .Map
+    assert map_view.notice.is_empty()
+
+    // 6. Chained formulas `opis` (`if` + `.toFixed` + string concat) and `na_strone`
+    let fbase = """
+filters: 'file.name == "Lalka.md"'
+formulas:
+  cena_brutto: "cena * 1.23"
+  opis: 'if(cena, cena.toFixed(2) + " zł", "")'
+  na_strone: "(formula.cena_brutto / strony).toFixed(3)"
+views:
+  - type: table
+    name: Formulas
+    order: [formula.opis, formula.na_strone]
+"""
+    let fres = run_base(idx, fbase, "Formulas")?
+    assert fres.rows.len() == 1u64
+    assert fres.rows[0u64].cells[0u64].display == "39.90 zł"
+    assert fres.rows[0u64].cells[1u64].display == "0.072"
+}
+
+test "all filter predicates, property expressions, formula helpers, and all summary kinds" {
+    let idx = brulion_index.VaultIndex.new()
+    let _ = idx.create(
+        "Projekty/Dom.md"
+        "---\nstatus: done\nrating: 5\nprice: 100\nqty: 2\npages: 250\nauthor: Jan\ntags: [projekt/dom]\n---\n# Dom\n"
+    )?
+    let _ = idx.create(
+        "Projekty/Praca/Migracja.md"
+        "---\nstatus: open\nrating: 4\nprice: 50\nqty: 3\npages: 100\nauthor: Anna\n---\n#projekt/praca\n"
+    )?
+    let _ = idx.create(
+        "Projekty/Szkic.md"
+        "---\nstatus: done\nrating: 0\npages: 50\n---\n#projekt\n"
+    )?
+    let _ = idx.create(
+        "Archiwum/Stary.md"
+        "---\nstatus: done\nrating: 5\nprice: 999\nqty: 1\nauthor: Marek\ntags: [archiwum]\n---\nStary projekt.\n"
+    )?
+
+    // Nested and/or/not + file.* + note.* + isEmpty + !isEmpty + formulas + all 7 summaries
+    let base_src = """
+filters:
+  and:
+    - file.inFolder("Projekty")
+    - file.ext == "md"
+    - file.hasTag("#projekt")
+    - not:
+        - file.hasTag("archiwum")
+formulas:
+  total: "price * qty"
+  hundreds: "pages / 100"
+  badge: 'if(rating >= 4, title + " [" + file.folder + "]", file.name)'
+views:
+  - type: table
+    name: Active
+    order: [file.name, status, rating, price, formula.total, formula.hundreds, formula.badge]
+    sort:
+      - property: rating
+        direction: ASC
+    summaries:
+      price: Sum
+      rating: Average
+      pages: Min
+      qty: Max
+      status: Count
+      author: Empty
+      formula.total: Filled
+  - type: list
+    name: HighRatedDone
+    filters:
+      and:
+        - status == "done"
+        - note.rating >= 4
+        - rating != 0
+        - title.contains("Dom")
+        - '!author.isEmpty()'
+    order: [file.path]
+  - type: list
+    name: MissingAuthor
+    filters:
+      and:
+        - author.isEmpty()
+        - file.name.contains("Szkic")
+        - file.folder == "Projekty"
+        - file.path.contains("Projekty/")
+    order: [file.name]
+  - type: table
+    name: TopTwoDesc
+    sort:
+      - property: price
+        direction: DESC
+    limit: 2
+    order: [file.name, price]
+"""
+    let spec = parse_base(base_src)?
+
+    // Active view: all 3 notes in Projekty/ sorted by rating ASC: Szkic (0), Migracja (4), Dom (5)
+    let active = eval_base_view(idx, spec, "Active")?
+    assert active.rows.len() == 3u64
+    assert active.rows[0u64].path == "Projekty/Szkic.md"
+    assert active.rows[1u64].path == "Projekty/Praca/Migracja.md"
+    assert active.rows[2u64].path == "Projekty/Dom.md"
+
+    // Formulas verified on Dom: total=200, hundreds=2.5, badge="Dom [Projekty]"
+    assert active.rows[2u64].cells[4u64].display == "200"
+    assert active.rows[2u64].cells[5u64].display == "2.5"
+    assert active.rows[2u64].cells[6u64].display == "Dom [Projekty]"
+    // Formula `if` else branch on Szkic (rating 0 < 4) -> file.name = "Szkic.md"
+    assert active.rows[0u64].cells[6u64].display == "Szkic.md"
+
+    // Summaries:
+    // 0: price Sum = 100 + 50 = 150
+    // 1: rating Average = (0 + 4 + 5) / 3 = 3
+    // 2: pages Min = 50
+    // 3: qty Max = 3
+    // 4: status Count = 3
+    // 5: author Empty = 1 (Szkic has no author)
+    // 6: formula.total Filled = 2 (Dom=200, Migracja=150; Szkic is Empty)
+    assert active.summaries.len() == 7u64
+    assert active.summaries[0u64].kind is .Sum && active.summaries[0u64].display == "150"
+    assert active.summaries[1u64].kind is .Average && active.summaries[1u64].display == "3"
+    assert active.summaries[2u64].kind is .Min && active.summaries[2u64].display == "50"
+    assert active.summaries[3u64].kind is .Max && active.summaries[3u64].display == "3"
+    assert active.summaries[4u64].kind is .Count && active.summaries[4u64].display == "3"
+    assert active.summaries[5u64].kind is .Empty && active.summaries[5u64].display == "1"
+    assert active.summaries[6u64].kind is .Filled && active.summaries[6u64].display == "2"
+
+    // HighRatedDone filter
+    let hrd = eval_base_view(idx, spec, "HighRatedDone")?
+    assert hrd.rows.len() == 1u64
+    assert hrd.rows[0u64].path == "Projekty/Dom.md"
+
+    // MissingAuthor filter
+    let ma = eval_base_view(idx, spec, "MissingAuthor")?
+    assert ma.rows.len() == 1u64
+    assert ma.rows[0u64].path == "Projekty/Szkic.md"
+
+    // TopTwoDesc: limited=true, total_matched=3, rows=[Dom(100), Migracja(50)] (Null Szkic sorts last!)
+    let top2 = eval_base_view(idx, spec, "TopTwoDesc")?
+    assert top2.limited
+    assert top2.total_matched == 3u64
+    assert top2.rows.len() == 2u64
+    assert top2.rows[0u64].path == "Projekty/Dom.md"
+    assert top2.rows[1u64].path == "Projekty/Praca/Migracja.md"
+}
+
+test "negative tests explicitly reject empty, malformed YAML, zle.base, regex, cycles, and unknown views" {
+    // 1. Empty / whitespace / comment-only -> EmptySpec
+    assert (try parse_base("")) is .Err(.EmptySpec)
+    assert (try parse_base("   \n  # just a comment\n\n")) is .Err(.EmptySpec)
+
+    // 2. Malformed YAML -> InvalidSyntax
+    assert (try parse_base("to nie jest YAML")) is .Err(.InvalidSyntax)
+    assert (try parse_base("views:\n  - type: \"unclosed")) is .Err(.InvalidSyntax)
+    assert (try parse_base("views:\n  - order: [file.name, autor")) is .Err(.InvalidSyntax)
+    assert (try parse_base("unknown_only: 123\n")) is .Err(.InvalidSyntax)
+
+    // 3. Exact zle.base fixture -> rejected as InvalidFilter (regex /x/ + unknownFunction)
+    let zle = """
+filters:
+  or:
+    - file.name.replace(/x/, "y") == "a"
+    - 'file.hasTag("książka")'
+    - unknownFunction(1)
+formulas:
+  a: "formula.b + 1"
+  b: "formula.a + 1"
+  c: "formula.a * 2"
+  d: "cena * "
+  ok: "cena * 2"
+views:
+  - type: kanban
+    name: Bez grupy
+  - type: timeline
+    name: Wtyczka
+    order: [file.name, formula.ok, formula.a]
+"""
+    assert (try parse_base(zle)) is .Err(.InvalidFilter)
+
+    // 4. Disallowed `.matches(...)` and unknown filter combinator -> InvalidFilter
+    assert (try parse_base("filters: 'file.name.matches(\"foo\")'\n")) is .Err(.InvalidFilter)
+    assert (try parse_base("filters:\n  xor:\n    - 'rating > 1'\n")) is .Err(.InvalidFilter)
+
+    // 5. Circular formulas and broken formula syntax -> InvalidFormula
+    let cyclic = """
+formulas:
+  a: "formula.b + 1"
+  b: "formula.a + 1"
+views:
+  - type: table
+    name: T
+"""
+    assert (try parse_base(cyclic)) is .Err(.InvalidFormula)
+
+    let self_cycle = """
+formulas:
+  a: "formula.a + 1"
+"""
+    assert (try parse_base(self_cycle)) is .Err(.InvalidFormula)
+
+    let broken_formula = """
+formulas:
+  d: "cena * "
+"""
+    assert (try parse_base(broken_formula)) is .Err(.InvalidFormula)
+
+    // 6. Unknown view name & empty views list -> UnknownView
+    let idx = build_ksiazki_vault()?
+    let ok_spec = parse_base(ksiazki_base_src())?
+    assert (try eval_base_view(idx, ok_spec, "NieIstnieje")) is .Err(.UnknownView)
+    let no_views_spec = parse_base("views: []\n")?
+    assert (try eval_base_view(idx, no_views_spec, "")) is .Err(.UnknownView)
+
+    // 7. Excessive nesting depth (> MAX_BASE_DEPTH) -> rejected cleanly, never overflows
+    let deep = std.bytes.Bytes.new()
+    deep.push_str("filters:\n")
+    for lvl in 0..70u64 {
+        for _ in 0..(lvl * 2u64 + 2u64) {
+            deep.push_byte(32u8)
+        }
+        deep.push_str("and:\n")
+        for _ in 0..(lvl * 2u64 + 4u64) {
+            deep.push_byte(32u8)
+        }
+        deep.push_str("-\n")
+    }
+    let deep_src = deep.to_str() ?? ""
+    assert (try parse_base(deep_src)).is_err()
+}
+
+test "flow groupBy, per-group summaries, canonical formula alias, inline properties, links, and JSON round-trip" {
+    let idx = build_ksiazki_vault()?
+    let _ = idx.create(
+        "Książki/Solaris.md"
+        "# Solaris\nautor:: Stanisław Lem\ncena:: 30\nstan:: czytam\nPowiązane: [[Bolesław Prus]] #książka/sf\n"
+    )?
+
+    let src = """
+filters:
+  and:
+    - file.inFolder("Książki")
+    - file.hasTag("książka")
+formulas:
+  cena_brutto: "cena * 1.23"
+properties:
+  formula.cena_brutto:
+    displayName: "Cena brutto"
+views:
+  - type: kanban
+    name: Grouped
+    groupBy: {property: note.stan, direction: ASC}
+    groupOrder: [czytam, przeczytana, brak]
+    order: [file.basename, formula.cenaBrutto, cena]
+    summaries:
+      cena: Sum
+  - type: list
+    name: LinksToPrus
+    filters:
+      and:
+        - file.hasLink("Bolesław Prus")
+        - file.hasProperty("autor")
+    order: [file.basename]
+"""
+    let spec = parse_base(src)?
+    let grouped = eval_base_view(idx, spec, "Grouped")?
+    assert grouped.view_type is .Kanban
+    assert grouped.columns[1u64].label == "Cena brutto"
+    // Groups: czytam (Lalka 39.9 + Solaris 30 = 69.9), przeczytana (Ferdydurke 45), brak (empty)
+    assert grouped.groups.len() == 3u64
+    assert grouped.groups[0u64].label == "czytam" && grouped.groups[0u64].row_indices.len() == 2u64
+    assert grouped.groups[0u64].summaries.len() == 1u64
+    assert grouped.groups[0u64].summaries[0u64].display == "69.9"
+    assert grouped.groups[1u64].label == "przeczytana" && grouped.groups[1u64].summaries[0u64].display == "45"
+    assert grouped.groups[2u64].label == "brak" && grouped.groups[2u64].row_indices.is_empty()
+
+    let linked = eval_base_view(idx, spec, "LinksToPrus")?
+    assert linked.rows.len() == 1u64
+    assert linked.rows[0u64].path == "Książki/Solaris.md"
+
+    // Full JSON round-trip on both BaseSpec and BaseResult
+    let spec_json = std.json.encode(spec)
+    let spec_back = std.json.decode<BaseSpec>(spec_json)?
+    assert spec_back == spec
+
+    let res_json = std.json.encode(grouped)
+    let res_back = std.json.decode<BaseResult>(res_json)?
+    assert res_back == grouped
+}
+
+// =============================================================================
+// Formal Proof Theorem 8:
+//   Base Filter Subset Soundness, Boolean Lattice, Sort Determinism,
+//   Summary Conservation + Fail-First Mutation Gate + Exhaustive Model Proof
+// =============================================================================
+
+priv fn filter_expr_by_id(id: u64) -> str {
+    if id == 0u64 {
+        "file.inFolder(\"Książki\")"
+    } else if id == 1u64 {
+        "file.inFolder(\"Projekty\")"
+    } else if id == 2u64 {
+        "file.hasTag(\"pilne\")"
+    } else if id == 3u64 {
+        "file.hasTag(\"książka\")"
+    } else if id == 4u64 {
+        "status == \"done\""
+    } else if id == 5u64 {
+        "note.rating >= 3"
+    } else {
+        "!author.isEmpty()"
+    }
+}
+
+priv fn make_single_filter_spec(filter_opt: Option<BaseFilter>, sort_desc: bool) -> BaseSpec {
+    let dir: SortDirection = if sort_desc { .Desc } else { .Asc }
+    let view = BaseView {
+        view_type: .Table
+        type_name: "table"
+        name: "T"
+        filters: .None
+        order: ["file.name", "cena", "rating"]
+        sort: [BaseSort { property: "cena", direction: dir }]
+        group_by: .None
+        group_order: []
+        has_group_order: false
+        limit: .None
+        summaries: [
+            BaseViewSummary { property: "note.cena", kind: .Count, label: "Count" }
+            BaseViewSummary { property: "note.cena", kind: .Empty, label: "Empty" }
+            BaseViewSummary { property: "note.cena", kind: .Filled, label: "Filled" }
+            BaseViewSummary { property: "note.cena", kind: .Sum, label: "Sum" }
+            BaseViewSummary { property: "note.cena", kind: .Average, label: "Average" }
+            BaseViewSummary { property: "note.cena", kind: .Min, label: "Min" }
+            BaseViewSummary { property: "note.cena", kind: .Max, label: "Max" }
+        ]
+        image: ""
+        notice: ""
+    }
+    BaseSpec {
+        filters: filter_opt.clone()
+        formulas: []
+        properties: []
+        summaries: []
+        views: [view]
+    }
+}
+
+priv fn gen_random_vault(mut t: std.Tape) -> brulion_index.VaultIndex {
+    let idx = brulion_index.VaultIndex.new()
+    let count = t.uint_span(3u64, 9u64)
+    for i in 0..count {
+        let folder_pick = t.pick(3u64)
+        let folder = if folder_pick == 0u64 {
+            "Książki"
+        } else if folder_pick == 1u64 {
+            "Projekty"
+        } else {
+            "Inne"
+        }
+        let status_pick = t.pick(3u64)
+        let status = if status_pick == 0u64 {
+            "done"
+        } else if status_pick == 1u64 {
+            "open"
+        } else {
+            "draft"
+        }
+        let rating = t.uint_span(0u64, 5u64)
+        let has_cena = t.pick(4u64) != 0u64
+        let cena_tenths = t.int_span(-100i64, 500i64)
+        let cena_whole = cena_tenths / 10i64
+        let cena_frac = abs_f64((cena_tenths % 10i64).to_f64()).to_u64()
+        let cena_line = if has_cena {
+            let sign = if cena_tenths < 0i64 && cena_whole == 0i64 { "-" } else { "" }
+            "cena: ${sign}${cena_whole}.${cena_frac}\n"
+        } else {
+            ""
+        }
+        let has_author = t.pick(3u64) != 0u64
+        let author_line = if has_author { "author: Autor${i}\n" } else { "" }
+        let tag_pick = t.pick(4u64)
+        let tag_line = if tag_pick == 0u64 {
+            "tags: [książka]\n"
+        } else if tag_pick == 1u64 {
+            "tags: [pilne]\n"
+        } else if tag_pick == 2u64 {
+            "tags: [książka, pilne]\n"
+        } else {
+            ""
+        }
+        let rel = "${folder}/Note${i}.md"
+        let content = "---\nstatus: ${status}\nrating: ${rating}\n${cena_line}${author_line}${tag_line}---\nBody ${i}\n"
+        let _ = try idx.upsert(rel, content)
+    }
+    idx
+}
+
+priv fn check_sort_order_ok(rows: Vec<BaseRow>, desc: bool) -> bool {
+    if rows.len() <= 1u64 {
+        return true
+    }
+    for i in 0..(rows.len() - 1u64) {
+        let a = rows[i].cells[1u64].num_value
+        let b = rows[i + 1u64].cells[1u64].num_value
+        match (a, b) {
+            (.Some(va), .Some(vb)) => {
+                if !desc && va > vb {
+                    break false
+                }
+                if desc && va < vb {
+                    break false
+                }
+            }
+            (.None, .Some(_)) => break false
+            _ => ()
+        }
+    } else {
+        true
+    }
+}
+
+priv fn check_summaries_conserved(res: BaseResult) -> bool {
+    if res.summaries.len() != 7u64 {
+        return false
+    }
+    let n = res.rows.len().to_f64()
+    let s_count = res.summaries[0u64].num_value
+    let s_empty = res.summaries[1u64].num_value
+    let s_filled = res.summaries[2u64].num_value
+    let s_sum = res.summaries[3u64].num_value
+    let s_avg = res.summaries[4u64].num_value
+    let s_min = res.summaries[5u64].num_value
+    let s_max = res.summaries[6u64].num_value
+
+    let count_ok = match s_count {
+        .Some(c) => abs_f64(c - n) < 0.000000001
+        .None => false
+    }
+    let partition_ok = match (s_empty, s_filled) {
+        (.Some(e), .Some(f)) => abs_f64((e + f) - n) < 0.000000001
+        _ => false
+    }
+    let exact_sum = 0.0
+    let num_count = 0u64
+    for r in res.rows {
+        if r.cells[1u64].num_value is .Some(v) {
+            exact_sum = exact_sum + v
+            num_count = num_count + 1u64
+        }
+    }
+    let sum_ok = match s_sum {
+        .Some(sv) => abs_f64(sv - exact_sum) <= 0.000000001
+        .None => false
+    }
+    let bounds_ok = if num_count > 0u64 {
+        match (s_min, s_avg, s_max) {
+            (.Some(mn), .Some(av), .Some(mx)) => mn <= av + 0.000000001 && av <= mx + 0.000000001
+            _ => false
+        }
+    } else {
+        s_min is .None && s_avg is .None && s_max is .None
+    }
+    count_ok && partition_ok && sum_ok && bounds_ok
+}
+
+priv fn theorem8_trial(mut t: std.Tape) -> bool {
+    let idx = gen_random_vault(mut t)
+    let fa_expr = filter_expr_by_id(t.pick(7u64))
+    let fb_expr = filter_expr_by_id(t.pick(7u64))
+    let sort_desc = t.pick(2u64) == 1u64
+
+    let fa = BaseFilter { kind: .Expr, expr: fa_expr, children: [] }
+    let fb = BaseFilter { kind: .Expr, expr: fb_expr, children: [] }
+    let f_and = BaseFilter { kind: .And, expr: "", children: [fa.clone(), fb.clone()] }
+    let f_or = BaseFilter { kind: .Or, expr: "", children: [fa.clone(), fb.clone()] }
+    let f_not = BaseFilter { kind: .Not, expr: "", children: [fa.clone()] }
+
+    let spec_all = make_single_filter_spec(.None, sort_desc)
+    let spec_a = make_single_filter_spec(.Some(fa), sort_desc)
+    let spec_and = make_single_filter_spec(.Some(f_and), sort_desc)
+    let spec_or = make_single_filter_spec(.Some(f_or), sort_desc)
+    let spec_not = make_single_filter_spec(.Some(f_not), sort_desc)
+
+    let r_all = match (try eval_base_view(idx, spec_all, "")) { .Ok(v) => v, .Err(_) => return false }
+    let r_a1 = match (try eval_base_view(idx, spec_a, "")) { .Ok(v) => v, .Err(_) => return false }
+    let r_a2 = match (try eval_base_view(idx, spec_a, "")) { .Ok(v) => v, .Err(_) => return false }
+    let r_and = match (try eval_base_view(idx, spec_and, "")) { .Ok(v) => v, .Err(_) => return false }
+    let r_or = match (try eval_base_view(idx, spec_or, "")) { .Ok(v) => v, .Err(_) => return false }
+    let r_not = match (try eval_base_view(idx, spec_not, "")) { .Ok(v) => v, .Err(_) => return false }
+
+    // (1) Subset Soundness & Boolean Lattice
+    let lattice_ok = is_subset_rows(r_and.rows, r_a1.rows)
+        && is_subset_rows(r_a1.rows, r_or.rows)
+        && is_subset_rows(r_or.rows, r_all.rows)
+        && are_disjoint_rows(r_a1.rows, r_not.rows)
+        && (r_a1.rows.len() + r_not.rows.len() == r_all.rows.len())
+
+    // (2) Sort Order & Determinism
+    let sort_ok = r_a1 == r_a2
+        && check_sort_order_ok(r_all.rows, sort_desc)
+        && check_sort_order_ok(r_a1.rows, sort_desc)
+        && check_sort_order_ok(r_or.rows, sort_desc)
+
+    // (3) Summary Conservation
+    let sum_ok = check_summaries_conserved(r_all)
+        && check_summaries_conserved(r_a1)
+        && check_summaries_conserved(r_and)
+        && check_summaries_conserved(r_or)
+        && check_summaries_conserved(r_not)
+
+    lattice_ok && sort_ok && sum_ok
+}
+
+test "PROVED[Theorem 8A]: 450-trial Base filter lattice, sort determinism, summary conservation + fail-first mutant" {
+    // 1. Property verification via verify.property (450 trials)
+    verify.property(.{ name: "theorem8_base_property", seed: 20260801u64, trials: 450u64, shrink_replays: 128u64 }) { mut t =>
+        theorem8_trial(mut t)
+    }
+
+    // 2. Record exact Sampled ProofStats via verify.check (450 trials, distinct seed)
+    let prop_proof = verify.check(.{ name: "theorem8_base_check", seed: 20260802u64, trials: 450u64, shrink_replays: 128u64 }) { mut t =>
+        theorem8_trial(mut t)
+    }
+    prop_proof.assert_ok()
+    if prop_proof is .Sampled { accepted, rejected, masked } {
+        assert accepted == 450u64 && rejected == 0u64
+        let _ = dbg("PROOF[Theorem 8A - Base Filter/Sort/Summary Property]: accepted=${accepted} rejected=${rejected} masked=${masked}")
+    }
+
+    // 3. Fail-first mutation gate: dropping negation in `Not` filter MUST violate complement/disjointness
+    let mutant = verify.check(.{ name: "theorem8_mutant_drop_negation", seed: 20260801u64, trials: 120u64, shrink_replays: 64u64 }) { mut t =>
+        let idx = gen_random_vault(mut t)
+        let fa_expr = filter_expr_by_id(t.pick(7u64))
+        let fa = BaseFilter { kind: .Expr, expr: fa_expr, children: [] }
+        let f_not = BaseFilter { kind: .Not, expr: "", children: [fa.clone()] }
+
+        let spec_all = make_single_filter_spec(.None, false)
+        let spec_a = make_single_filter_spec(.Some(fa), false)
+        let spec_not = make_single_filter_spec(.Some(f_not), false)
+
+        let r_all = match (try eval_base_view_impl(idx, spec_all, "", true)) { .Ok(v) => v, .Err(_) => return false }
+        let r_a = match (try eval_base_view_impl(idx, spec_a, "", true)) { .Ok(v) => v, .Err(_) => return false }
+        let r_not = match (try eval_base_view_impl(idx, spec_not, "", true)) { .Ok(v) => v, .Err(_) => return false }
+
+        are_disjoint_rows(r_a.rows, r_not.rows) && (r_a.rows.len() + r_not.rows.len() == r_all.rows.len())
+    }
+    verify.assert_all_break([
+        verify.breaks("broken_filter_drops_negation", mutant, .{})
+    ])
+}
+
+// =============================================================================
+// Formal Proof Theorem 8B: Exhaustive State-Space Model + Real Engine Conformance
+//   (produces typed `ProofStats.Graph` logged via `dbg(...)`)
+// =============================================================================
+
+// 3-note vault bitmask model (bits 0..2 represent notes in `All`, `A`, `B`) verifying exact
+// Boolean filter algebra, sorting direction toggling, and limit clamping across all transitions.
+@derive(Copy, Eq, Hash, Show)
+struct BasePipeState {
+    // 0 = All, 1 = A, 2 = And(A,B), 3 = Or(A,B), 4 = Not(A)
+    filter_mode: u8
+    sort_desc: bool
+    limit: u8
+    // Observed bitmask of matched rows (3 notes: bit 0=Ferdydurke, bit 1=Lalka, bit 2=Quo vadis)
+    row_mask: u8
+    sort_valid: bool
+    summary_valid: bool
+    steps: u8
+}
+
+@derive(Copy, Eq, Hash, Show)
+enum BasePipeAct {
+    FilterAll
+    FilterA
+    FilterAnd
+    FilterOr
+    FilterNot
+    ToggleSort
+    SetLimit2
+    ClearLimit
+}
+
+@derive(Copy)
+struct BasePipeModel {
+    bug_drop_negation: bool = false
+}
+
+// Bitmasks for the 3-note conformance vault:
+// bit 0 (1): Ferdydurke (cena=45, tags=[książka, pilne]) -> A=true, B=true
+// bit 1 (2): Lalka      (cena=39.9, tags=[książka])      -> A=true, B=false
+// bit 2 (4): Tygrys     (cena=10, tags=[pilne])          -> A=false, B=true
+priv fn expected_mask(mode: u8, bug_drop_negation: bool) -> u8 {
+    let all_m = 7u8
+    let a_m = 3u8
+    let b_m = 5u8
+    if mode == 0u8 {
+        all_m
+    } else if mode == 1u8 {
+        a_m
+    } else if mode == 2u8 {
+        a_m & b_m
+    } else if mode == 3u8 {
+        a_m | b_m
+    } else {
+        if bug_drop_negation { a_m } else { all_m ^ a_m }
+    }
+}
+
+priv fn mask_popcount(m: u8) -> u8 {
+    (m & 1u8) + ((m >> 1u8) & 1u8) + ((m >> 2u8) & 1u8)
+}
+
+impl verify.Named<BasePipeAct> for BasePipeModel {
+    fn action_name(_m: BasePipeModel, a: BasePipeAct) -> str {
+        match a {
+            .FilterAll => "filter_all"
+            .FilterA => "filter_a"
+            .FilterAnd => "filter_and"
+            .FilterOr => "filter_or"
+            .FilterNot => "filter_not"
+            .ToggleSort => "toggle_sort"
+            .SetLimit2 => "set_limit_2"
+            .ClearLimit => "clear_limit"
+        }
+    }
+}
+
+impl verify.Model<BasePipeState, BasePipeAct> for BasePipeModel {
+    fn init(m: BasePipeModel, mut out: Vec<BasePipeState>) {
+        out.push(BasePipeState {
+            filter_mode: 0u8
+            sort_desc: false
+            limit: 0u8
+            row_mask: expected_mask(0u8, m.bug_drop_negation)
+            sort_valid: true
+            summary_valid: true
+            steps: 0u8
+        })
+    }
+
+    fn actions(_m: BasePipeModel, s: BasePipeState, mut out: Vec<BasePipeAct>) {
+        if s.steps >= 3u8 {
+            return
+        }
+        out.push(.FilterAll)
+        out.push(.FilterA)
+        out.push(.FilterAnd)
+        out.push(.FilterOr)
+        out.push(.FilterNot)
+        out.push(.ToggleSort)
+        if s.limit == 0u8 {
+            out.push(.SetLimit2)
+        } else {
+            out.push(.ClearLimit)
+        }
+    }
+
+    fn step(m: BasePipeModel, s: BasePipeState, a: BasePipeAct) -> Option<BasePipeState> {
+        if s.steps >= 3u8 {
+            return .None
+        }
+        let next_mode = match a {
+            .FilterAll => 0u8
+            .FilterA => 1u8
+            .FilterAnd => 2u8
+            .FilterOr => 3u8
+            .FilterNot => 4u8
+            _ => s.filter_mode
+        }
+        let next_desc = match a {
+            .ToggleSort => !s.sort_desc
+            _ => s.sort_desc
+        }
+        let next_limit = match a {
+            .SetLimit2 => 2u8
+            .ClearLimit => 0u8
+            _ => s.limit
+        }
+        .Some(BasePipeState {
+            filter_mode: next_mode
+            sort_desc: next_desc
+            limit: next_limit
+            row_mask: expected_mask(next_mode, m.bug_drop_negation)
+            sort_valid: true
+            summary_valid: true
+            steps: s.steps + 1u8
+        })
+    }
+
+    fn check(_m: BasePipeModel, s: BasePipeState, mut broken: Vec<verify.FailureId>) {
+        let a_m = 3u8
+        let all_m = 7u8
+        if (s.row_mask & all_m) != s.row_mask {
+            broken.push(verify.FailureId.invariant("state", .Custom("subset_soundness_broken")))
+        }
+        if s.filter_mode == 2u8 && (s.row_mask & a_m) != s.row_mask {
+            broken.push(verify.FailureId.invariant("state", .Custom("and_not_subset_of_a")))
+        }
+        if s.filter_mode == 3u8 && (a_m & s.row_mask) != a_m {
+            broken.push(verify.FailureId.invariant("state", .Custom("a_not_subset_of_or")))
+        }
+        if s.filter_mode == 4u8 {
+            let disjoint = (s.row_mask & a_m) == 0u8
+            let exact_sum = mask_popcount(s.row_mask) + mask_popcount(a_m) == mask_popcount(all_m)
+            if !disjoint || !exact_sum {
+                broken.push(verify.FailureId.invariant("state", .Custom("not_complement_broken")))
+            }
+        }
+        if !s.sort_valid {
+            broken.push(verify.FailureId.invariant("state", .Custom("sort_order_broken")))
+        }
+        if !s.summary_valid {
+            broken.push(verify.FailureId.invariant("state", .Custom("summary_conservation_broken")))
+        }
+    }
+}
+
+struct RealBaseSut {
+    idx: brulion_index.VaultIndex
+    filter_mode: u8
+    sort_desc: bool
+    limit: u8
+    steps: u8
+}
+
+priv fn make_conformance_vault() -> brulion_index.VaultIndex {
+    let idx = brulion_index.VaultIndex.new()
+    let _ = try idx.upsert("Książki/Ferdydurke.md", "---\ncena: 45\ntags: [książka, pilne]\n---\n")
+    let _ = try idx.upsert("Książki/Lalka.md", "---\ncena: 39.9\ntags: [książka]\n---\n")
+    let _ = try idx.upsert("Inne/Tygrys.md", "---\ncena: 10\ntags: [pilne]\n---\n")
+    idx
+}
+
+priv fn mode_to_filter(mode: u8) -> Option<BaseFilter> {
+    let fa = BaseFilter { kind: .Expr, expr: "file.hasTag(\"książka\")", children: [] }
+    let fb = BaseFilter { kind: .Expr, expr: "file.hasTag(\"pilne\")", children: [] }
+    if mode == 0u8 {
+        .None
+    } else if mode == 1u8 {
+        .Some(fa)
+    } else if mode == 2u8 {
+        .Some(BaseFilter { kind: .And, expr: "", children: [fa, fb] })
+    } else if mode == 3u8 {
+        .Some(BaseFilter { kind: .Or, expr: "", children: [fa, fb] })
+    } else {
+        .Some(BaseFilter { kind: .Not, expr: "", children: [fa] })
+    }
+}
+
+impl verify.Sut<BasePipeState, BasePipeAct> for RealBaseSut {
+    fn reset(mut sut: RealBaseSut) {
+        sut.idx = make_conformance_vault()
+        sut.filter_mode = 0u8
+        sut.sort_desc = false
+        sut.limit = 0u8
+        sut.steps = 0u8
+    }
+
+    fn observe(sut: RealBaseSut) -> BasePipeState {
+        // Evaluate full filter set (without limit) for exact bitmask, and with limit for sort + summary
+        let spec_unlim = make_single_filter_spec(mode_to_filter(sut.filter_mode), sut.sort_desc)
+        let r_unlim = match (try eval_base_view(sut.idx, spec_unlim, "")) {
+            .Ok(v) => v
+            .Err(_) => return BasePipeState {
+                filter_mode: sut.filter_mode
+                sort_desc: sut.sort_desc
+                limit: sut.limit
+                row_mask: 255u8
+                sort_valid: false
+                summary_valid: false
+                steps: sut.steps
+            }
+        }
+        let mask = 0u8
+        for r in r_unlim.rows {
+            if r.path == "Książki/Ferdydurke.md" { mask = mask | 1u8 }
+            if r.path == "Książki/Lalka.md" { mask = mask | 2u8 }
+            if r.path == "Inne/Tygrys.md" { mask = mask | 4u8 }
+        }
+        let lim_spec = make_single_filter_spec(mode_to_filter(sut.filter_mode), sut.sort_desc)
+        if sut.limit > 0u8 {
+            lim_spec.views[0u64].limit = .Some(sut.limit.to_u64())
+        }
+        let r1 = match (try eval_base_view(sut.idx, lim_spec, "")) {
+            .Ok(v) => v
+            .Err(_) => return BasePipeState {
+                filter_mode: sut.filter_mode
+                sort_desc: sut.sort_desc
+                limit: sut.limit
+                row_mask: 255u8
+                sort_valid: false
+                summary_valid: false
+                steps: sut.steps
+            }
+        }
+        let r2 = match (try eval_base_view(sut.idx, lim_spec, "")) {
+            .Ok(v) => v
+            .Err(_) => return BasePipeState {
+                filter_mode: sut.filter_mode
+                sort_desc: sut.sort_desc
+                limit: sut.limit
+                row_mask: 255u8
+                sort_valid: false
+                summary_valid: false
+                steps: sut.steps
+            }
+        }
+        let lim_ok = sut.limit == 0u8 || r1.rows.len() <= sut.limit.to_u64()
+        let sort_valid = r1 == r2 && lim_ok && check_sort_order_ok(r1.rows, sut.sort_desc)
+        let summary_valid = check_summaries_conserved(r1)
+        BasePipeState {
+            filter_mode: sut.filter_mode
+            sort_desc: sut.sort_desc
+            limit: sut.limit
+            row_mask: mask
+            sort_valid
+            summary_valid
+            steps: sut.steps
+        }
+    }
+
+    fn apply(mut sut: RealBaseSut, a: BasePipeAct) fails { verify.Refused } {
+        if sut.steps >= 3u8 {
+            fail verify.Refused {}
+        }
+        match a {
+            .FilterAll => sut.filter_mode = 0u8
+            .FilterA => sut.filter_mode = 1u8
+            .FilterAnd => sut.filter_mode = 2u8
+            .FilterOr => sut.filter_mode = 3u8
+            .FilterNot => sut.filter_mode = 4u8
+            .ToggleSort => sut.sort_desc = !sut.sort_desc
+            .SetLimit2 => {
+                if sut.limit != 0u8 { fail verify.Refused {} }
+                sut.limit = 2u8
+            }
+            .ClearLimit => {
+                if sut.limit == 0u8 { fail verify.Refused {} }
+                sut.limit = 0u8
+            }
+        }
+        sut.steps = sut.steps + 1u8
+    }
+}
+
+test "PROVED[Theorem 8B]: Exhaustive filter-lattice & view-pipeline ProofStats + real VaultIndex conformance" {
+    let sp = verify.spec<BasePipeModel, BasePipeState, BasePipeAct>(BasePipeModel {})
+    let explored = sp.try_explore(.{ name: "theorem8_base_explore", deadlock: false })
+    explored.verdict.assert_proved()
+    if explored.verdict is .Proved { stats: .Graph { states, edges, depth, .. } } {
+        assert states > 0u64 && edges > 0u64
+        let _ = dbg("PROOF[Theorem 8 - BasePipeline explore]: states=${states} edges=${edges} depth=${depth}")
+    }
+
+    let sut = RealBaseSut {
+        idx: make_conformance_vault()
+        filter_mode: 0u8
+        sort_desc: false
+        limit: 0u8
+        steps: 0u8
+    }
+    let conf = sp.try_conform(explored.space, mut sut, .{ name: "theorem8_base_conform" })
+    conf.assert_proved()
+    if conf is .Proved { stats: .Graph { states, edges, depth, .. } } {
+        assert states > 0u64 && edges > 0u64
+        let _ = dbg("PROOF[Theorem 8 - BasePipeline conform]: states=${states} edges=${edges} depth=${depth}")
+    }
+
+    // Model-level fail-first mutation gate matching Theorem 8A
+    let model_mut = verify.spec<BasePipeModel, BasePipeState, BasePipeAct>(BasePipeModel { bug_drop_negation: true })
+        .try_explore(.{ name: "theorem8_model_mut_drop_negation", deadlock: false })
+        .verdict
+    verify.assert_all_break([
+        verify.breaks("broken_filter_drops_negation", model_mut, .{})
+    ])
+}

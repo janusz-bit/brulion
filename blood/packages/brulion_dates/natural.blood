@@ -1,0 +1,343 @@
+namespace brulion_dates
+
+/// Result of extracting a natural-language date/time phrase from user capture input.
+@derive(Eq, Show, std.Json)
+pub struct CaptureResult {
+    pub title: str
+    pub datetime: Option<DateTime>
+    pub formatted_task: str
+}
+
+/// Parses a natural-language date/time phrase in Polish, English, or German relative to `now`
+/// per docs/SYNTAX.md §8, guarding against street names (`ul. 3 Maja`), version numbers
+/// (`wersji 2.11`, `chapter 3.10`), and greetings (`Guten Morgen`).
+pub fn parse_natural_datetime(phrase: str, now: DateTime) -> DateTime fails { DateError } {
+    let trimmed = phrase.trim()
+    if trimmed.is_empty() {
+        fail .InvalidPhrase
+    }
+    let lower = brulion_vault.fold_case(trimmed)
+
+    // Guard against street names, greetings, and version/chapter numbers (docs/SYNTAX.md §8).
+    if is_protected_non_date(lower) {
+        fail .InvalidPhrase
+    }
+
+    // Direct ISO date/datetime fast path.
+    let iso = try parse_iso_datetime(trimmed)
+    if iso is .Ok(dt) {
+        return dt
+    }
+
+    let words = split_words(lower)
+    if words.is_empty() {
+        fail .InvalidPhrase
+    }
+
+    // Extract optional trailing or embedded time ("o 9", "o 7:30", "at 14:30", "at 6pm", "um 18 uhr", "um halb 8").
+    let parsed_time: Option<Time> = .None
+    let date_words: Vec<str> = []
+    let i = 0u64
+    while i < words.len() {
+        let w = words[i]
+        if (w == "o" || w == "at" || w == "um") && i + 1u64 < words.len() {
+            if w == "um" && words[i + 1u64] == "halb" && i + 2u64 < words.len() {
+                let h = parse_small_u8(words[i + 2u64])
+                if h is .Some(hv) && hv >= 1u8 && hv <= 24u8 {
+                    let real_h = if hv == 1u8 { 0u8 } else { hv - 1u8 }
+                    parsed_time = .Some(Time { hour: real_h, minute: 30u8 })
+                    i = i + 3u64
+                    continue
+                }
+            }
+            let t = parse_natural_time_token(words[i + 1u64])
+            if t is .Some(tv) {
+                parsed_time = .Some(tv)
+                i = i + 2u64
+                if i < words.len() && words[i] == "uhr" {
+                    i = i + 1u64
+                }
+                continue
+            }
+        }
+        date_words.push(w.clone())
+        i = i + 1u64
+    }
+
+    // Relative hour offsets: "za N godzin" / "in N hours" / "in N stunden"
+    if date_words.len() == 3u64 && (date_words[0u64] == "za" || date_words[0u64] == "in") {
+        let n_opt = parse_small_u64(date_words[1u64])
+        let u = date_words[2u64]
+        if n_opt is .Some(n) && n >= 1u64 && n <= 1000u64 {
+            if u == "godzinę" || u == "godzine" || u == "godziny" || u == "godzin" || u == "hour" || u == "hours" || u == "stunde" || u == "stunden" {
+                let base_min = datetime_to_minutes(now, Time { hour: 9u8, minute: 0u8 })
+                let target_min = base_min + (n * 60u64).to_i64()
+                let days = if target_min >= 0i64 { target_min / 1440i64 } else { (target_min - 1439i64) / 1440i64 }
+                let rem = target_min - days * 1440i64
+                let h = (rem / 60i64).to_u8()
+                let m = (rem % 60i64).to_u8()
+                return DateTime { date: epoch_days_to_date(days), time: .Some(Time { hour: h, minute: m }) }
+            }
+            if u == "dzień" || u == "dzien" || u == "dni" || u == "day" || u == "days" || u == "tag" || u == "tage" || u == "tagen" {
+                return DateTime { date: add_days(now.date, n.to_i64()), time: parsed_time }
+            }
+            if u == "tydzień" || u == "tydzien" || u == "tygodnie" || u == "tygodni" || u == "week" || u == "weeks" || u == "woche" || u == "wochen" {
+                return DateTime { date: add_days(now.date, (n * 7u64).to_i64()), time: parsed_time }
+            }
+        }
+    }
+
+    // Two-word relative shortcuts: "za tydzień"
+    if date_words.len() == 2u64 && date_words[0u64] == "za" && (date_words[1u64] == "tydzień" || date_words[1u64] == "tydzien") {
+        return DateTime { date: add_days(now.date, 7i64), time: parsed_time }
+    }
+
+    // Time-only phrase like "o 9" / "at 14:30" -> today at that time
+    if date_words.is_empty() {
+        if parsed_time is .Some(tv) {
+            return DateTime { date: now.date, time: .Some(tv) }
+        }
+        fail .InvalidPhrase
+    }
+
+    let joined = std.text.join(date_words, " ")
+
+    if joined == "dziś" || joined == "dzis" || joined == "dzisiaj" || joined == "today" || joined == "heute" {
+        return DateTime { date: now.date, time: parsed_time }
+    }
+    if joined == "jutro" || joined == "tomorrow" || joined == "morgen" {
+        return DateTime { date: add_days(now.date, 1i64), time: parsed_time }
+    }
+    if joined == "pojutrze" || joined == "übermorgen" || joined == "ubermorgen" {
+        return DateTime { date: add_days(now.date, 2i64), time: parsed_time }
+    }
+    if joined == "wczoraj" || joined == "yesterday" || joined == "gestern" {
+        return DateTime { date: add_days(now.date, -1i64), time: parsed_time }
+    }
+
+    // Weekday phrases: "w piątek", "next friday", "am freitag", "w przyszły poniedziałek"
+    let wd_res = parse_weekday_phrase(date_words, now.date)
+    if wd_res is .Some(d) {
+        return DateTime { date: d, time: parsed_time }
+    }
+
+    // Dotted dates: "15.10.2026" or "15.10"
+    if date_words.len() == 1u64 {
+        let dot = parse_dotted_date(date_words[0u64], now.date)
+        if dot is .Some(d) {
+            return DateTime { date: d, time: parsed_time }
+        }
+    }
+
+    fail .InvalidPhrase
+}
+
+/// Extracts a trailing natural-language reminder phrase from quick capture text
+/// (e.g. `"Zadzwonić jutro o 9"` at `2026-10-14 10:30` -> `"- [ ] Zadzwonić ⏰ 2026-10-15 09:00"`).
+pub fn capture_task_line(input: str, now: DateTime) -> CaptureResult {
+    let trimmed = input.trim()
+    let words = split_words(trimmed)
+    if words.is_empty() {
+        return CaptureResult { title: "", datetime: .None, formatted_task: "- [ ] " }
+    }
+
+    // Try longest matching suffix (up to last 5 tokens) as a natural date/time phrase.
+    let max_span = if words.len() > 5u64 { 5u64 } else { words.len() }
+    let span = max_span
+    while span >= 1u64 {
+        let start = words.len() - span
+        let suffix_words: Vec<str> = []
+        for j in start..words.len() {
+            suffix_words.push(words[j].clone())
+        }
+        let suffix = std.text.join(suffix_words, " ")
+        let parsed = try parse_natural_datetime(suffix, now)
+        if parsed is .Ok(dt) {
+            let prefix_words: Vec<str> = []
+            for j in 0..start {
+                prefix_words.push(words[j].clone())
+            }
+            let title = if prefix_words.is_empty() {
+                trimmed.clone()
+            } else {
+                std.text.join(prefix_words, " ")
+            }
+            let stamp = format_datetime(dt)
+            return CaptureResult {
+                title: title.clone()
+                datetime: .Some(dt)
+                formatted_task: "- [ ] $title ⏰ $stamp"
+            }
+        }
+        span = span - 1u64
+    }
+
+    CaptureResult {
+        title: trimmed.clone()
+        datetime: .None
+        formatted_task: "- [ ] $trimmed"
+    }
+}
+
+fn is_protected_non_date(lower: str) -> bool {
+    lower.starts_with("ul. ")
+        || lower.starts_with("al. ")
+        || lower.starts_with("pl. ")
+        || lower.starts_with("os. ")
+        || lower.contains("ul. 3 maja")
+        || lower.contains("11 listopada")
+        || lower.starts_with("wersji ")
+        || lower.starts_with("rozdział ")
+        || lower.starts_with("chapter ")
+        || lower.starts_with("kapitel ")
+        || lower.starts_with("pkt. ")
+        || lower.contains("guten morgen")
+        || lower.contains("jeden morgen")
+        || lower.contains("koniec roku szkolnego")
+}
+
+fn parse_natural_time_token(tok: str) -> Option<Time> {
+    let clean = tok.trim()
+    // HH:MM
+    let hm = try parse_time(clean)
+    if hm is .Ok(t) {
+        return .Some(t)
+    }
+    // 6pm / 9am
+    if clean.ends_with("pm") && clean.len() > 2u64 {
+        let num = cut_suffix(clean, 2u64)
+        let h_opt = parse_small_u8(num)
+        if h_opt is .Some(h) && h >= 1u8 && h <= 12u8 {
+            let h24 = if h == 12u8 { 12u8 } else { h + 12u8 }
+            return .Some(Time { hour: h24, minute: 0u8 })
+        }
+    }
+    if clean.ends_with("am") && clean.len() > 2u64 {
+        let num = cut_suffix(clean, 2u64)
+        let h_opt = parse_small_u8(num)
+        if h_opt is .Some(h) && h >= 1u8 && h <= 12u8 {
+            let h24 = if h == 12u8 { 0u8 } else { h }
+            return .Some(Time { hour: h24, minute: 0u8 })
+        }
+    }
+    // Bare hour "9" / "18"
+    let h_opt = parse_small_u8(clean)
+    if h_opt is .Some(h) && h <= 23u8 {
+        return .Some(Time { hour: h, minute: 0u8 })
+    }
+    .None
+}
+
+fn parse_weekday_phrase(words: Vec<str>, base: Date) -> Option<Date> {
+    if words.is_empty() || words.len() > 3u64 {
+        return .None
+    }
+    let last = strip_trailing_dot(words[words.len() - 1u64])
+    let target_wd = match weekday_number(last) {
+        .Some(w) => w
+        .None => return .None
+    }
+    let force_next_week = false
+    if words.len() == 2u64 {
+        let p = words[0u64]
+        if p == "next" || p == "przyszły" || p == "przyszly" || p == "nächsten" || p == "nachsten" {
+            force_next_week = true
+        } else if p != "w" && p != "we" && p != "on" && p != "am" && p != "kommenden" {
+            return .None
+        }
+    } else if words.len() == 3u64 {
+        if words[0u64] == "w" && (words[1u64] == "przyszły" || words[1u64] == "przyszly" || words[1u64] == "przyszłą" || words[1u64] == "przyszla") {
+            force_next_week = true
+        } else {
+            return .None
+        }
+    }
+    let cur = iso_weekday(base).to_i64()
+    let tgt = target_wd.to_i64()
+    let delta = ((tgt - cur) % 7i64 + 7i64) % 7i64
+    if delta == 0i64 {
+        delta = 7i64
+    }
+    if force_next_week && delta < 7i64 {
+        delta = delta + 7i64
+    }
+    .Some(add_days(base, delta))
+}
+
+fn weekday_number(w: str) -> Option<u8> {
+    if w == "poniedziałek" || w == "poniedzialek" || w == "pon" || w == "monday" || w == "mon" || w == "montag" || w == "mo" {
+        return .Some(1u8)
+    }
+    if w == "wtorek" || w == "wt" || w == "tuesday" || w == "tue" || w == "dienstag" || w == "di" {
+        return .Some(2u8)
+    }
+    if w == "środa" || w == "sroda" || w == "środę" || w == "srode" || w == "śr" || w == "wednesday" || w == "wed" || w == "mittwoch" || w == "mi" {
+        return .Some(3u8)
+    }
+    if w == "czwartek" || w == "czw" || w == "thursday" || w == "thu" || w == "donnerstag" {
+        return .Some(4u8)
+    }
+    if w == "piątek" || w == "piatek" || w == "pt" || w == "friday" || w == "fri" || w == "freitag" || w == "fr" {
+        return .Some(5u8)
+    }
+    if w == "sobota" || w == "sobotę" || w == "sobote" || w == "sob" || w == "saturday" || w == "sat" || w == "samstag" || w == "sa" {
+        return .Some(6u8)
+    }
+    if w == "niedziela" || w == "niedzielę" || w == "niedziele" || w == "nd" || w == "sunday" || w == "sun" || w == "sonntag" {
+        return .Some(7u8)
+    }
+    .None
+}
+
+fn parse_dotted_date(tok: str, base: Date) -> Option<Date> {
+    let clean = strip_trailing_dot(tok)
+    let parts = clean.split(".")
+    if parts.len() == 2u64 {
+        let d_opt = parse_small_u8(parts[0u64])
+        let m_opt = parse_small_u8(parts[1u64])
+        if d_opt is .Some(d) && m_opt is .Some(m) {
+            let cand = try make_date(base.year, m, d)
+            if cand is .Ok(dt) {
+                if date_to_epoch_days(dt) < date_to_epoch_days(base) {
+                    let nxt = try make_date(base.year + 1i64, m, d)
+                    if nxt is .Ok(dt2) {
+                        return .Some(dt2)
+                    }
+                }
+                return .Some(dt)
+            }
+        }
+    } else if parts.len() == 3u64 {
+        let d_opt = parse_small_u8(parts[0u64])
+        let m_opt = parse_small_u8(parts[1u64])
+        let y_opt = parse_small_u64(parts[2u64])
+        if d_opt is .Some(d) && m_opt is .Some(m) && y_opt is .Some(y) {
+            let cand = try make_date(y.to_i64(), m, d)
+            if cand is .Ok(dt) {
+                return .Some(dt)
+            }
+        }
+    }
+    .None
+}
+
+fn strip_trailing_dot(s: str) -> str {
+    if s.ends_with(".") {
+        cut_suffix(s, 1u64)
+    } else {
+        s.clone()
+    }
+}
+
+fn parse_small_u8(s: str) -> Option<u8> {
+    let n: Option<u64> = try std.num.parse_u64(s)
+    match n {
+        .Some(v) if v <= 255u64 => .Some(v.to_u8())
+        _ => .None
+    }
+}
+
+fn parse_small_u64(s: str) -> Option<u64> {
+    let n: Option<u64> = try std.num.parse_u64(s)
+    n
+}

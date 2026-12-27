@@ -1,0 +1,759 @@
+namespace brulion_templates
+
+/// Lifecycle status of a shared-notebook comment thread (docs/SYNTAX.md §4).
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum CommentStatus {
+    Open
+    Resolved
+}
+
+/// One message inside a comment thread stored in `.brulion/comments/<thread_id>.md`.
+@derive(Eq, Hash, Show, std.Json)
+pub struct CommentMessage {
+    pub id: str
+    pub author: str
+    pub created_at: str
+    pub body: str
+}
+
+/// Shared-notebook comment thread anchored to a page or block (`^block-id`).
+@derive(Eq, Show, std.Json)
+pub struct CommentThread {
+    pub id: str
+    pub page_path: str
+    pub anchor: str
+    pub status: CommentStatus
+    pub messages: Vec<CommentMessage>
+}
+
+/// Typed error returned by comment thread codec and vault storage operations.
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum CommentError {
+    MissingFrontmatter
+    MissingField
+    InvalidStatus
+    InvalidThreadId
+    InvalidPagePath
+    EmptyBody
+    MalformedMessage
+    ThreadNotFound
+    InvalidRoot
+    IoError
+}
+
+/// Parameters for creating a new shared-notebook comment thread via [[comment_add]].
+@derive(Eq, Hash, Show, std.Json)
+pub struct NewCommentInput {
+    pub page_path: str
+    pub anchor: str
+    pub author: str
+    pub body: str
+    pub created_at: str
+}
+
+/// Parameters for appending a reply to an existing comment thread via [[comment_reply]].
+@derive(Eq, Hash, Show, std.Json)
+pub struct CommentReplyInput {
+    pub thread_id: str
+    pub author: str
+    pub body: str
+    pub created_at: str
+}
+
+/// Returns `true` when `id` is a safe comment thread identifier (`[A-Za-z0-9_-]`, `1..=128` bytes),
+/// preventing path traversal or conflict-copy spoofing inside `.brulion/comments/`.
+pub fn is_valid_thread_id(id: str) -> bool {
+    let b: [u8] = id
+    if b.len() == 0u64 || b.len() > 128u64 {
+        return false
+    }
+    for i in 0..b.len() {
+        let ch = b[i]
+        let ok = (ch >= 65u8 && ch <= 90u8)
+            || (ch >= 97u8 && ch <= 122u8)
+            || (ch >= 48u8 && ch <= 57u8)
+            || ch == 45u8
+            || ch == 95u8
+        if !ok {
+            return false
+        }
+    }
+    true
+}
+
+/// Returns the vault-relative path `.brulion/comments/<thread_id>.md` after validating `thread_id`.
+pub fn comment_thread_rel_path(thread_id: str) -> str fails { CommentError } {
+    if !is_valid_thread_id(thread_id) {
+        fail .InvalidThreadId
+    }
+    ".brulion/comments/$thread_id.md"
+}
+
+/// Losslessly renders a [[CommentThread]] to Markdown with YAML frontmatter and
+/// delimiter-collision-safe `<!-- brulion-msg ... -->` message blocks.
+///
+/// Satisfies `parse_comment_thread(render_comment_thread(t)) == t` for arbitrary valid
+/// multi-reply UTF-8 / Polish threads (including embedded sentinel strings and newlines).
+pub fn render_comment_thread(t: CommentThread) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("---\n")
+    out.push_str("id: ")
+    out.push_str(encode_yaml_scalar(t.id))
+    out.push_byte(10u8)
+    out.push_str("page_path: ")
+    out.push_str(encode_yaml_scalar(t.page_path))
+    out.push_byte(10u8)
+    out.push_str("anchor: ")
+    out.push_str(encode_yaml_scalar(t.anchor))
+    out.push_byte(10u8)
+    out.push_str("status: ")
+    out.push_str(status_to_str(t.status))
+    out.push_byte(10u8)
+    out.push_str("---\n")
+
+    for msg in t.messages {
+        out.push_str("<!-- brulion-msg id=")
+        out.push_str(encode_msg_attr(msg.id))
+        out.push_str(" author=")
+        out.push_str(encode_msg_attr(msg.author))
+        out.push_str(" created_at=")
+        out.push_str(encode_msg_attr(msg.created_at))
+        out.push_str(" -->\n")
+
+        let body_lines = split_lines_exact_nonempty(msg.body)
+        for line in body_lines {
+            out.push_str(stuff_msg_line(line))
+            out.push_byte(10u8)
+        }
+    }
+
+    out.to_str() ?? ""
+}
+
+/// Parses a `.brulion/comments/<thread_id>.md` Markdown document into a [[CommentThread]].
+pub fn parse_comment_thread(md: str) -> CommentThread fails { CommentError } {
+    let lines = split_lf_lines(md)
+    let n = lines.len()
+    if n < 2u64 || strip_cr(lines[0u64]).trim() != "---" {
+        fail .MissingFrontmatter
+    }
+
+    let close = for j in 1..n {
+        if strip_cr(lines[j]).trim() == "---" {
+            break j
+        }
+    } else {
+        0u64
+    }
+    if close == 0u64 {
+        fail .MissingFrontmatter
+    }
+
+    let id = ""
+    let has_id = false
+    let page_path = ""
+    let has_page = false
+    let anchor = ""
+    let status: CommentStatus = .Open
+    let has_status = false
+
+    for j in 1..close {
+        let line = strip_cr(lines[j]).trim()
+        if line.is_empty() || line.starts_with("#") {
+            continue
+        }
+        if split_kv_line(line) is .Some((raw_k, raw_v)) {
+            let k = ascii_lower(raw_k)
+            let v = decode_yaml_scalar(raw_v)
+            if k == "id" {
+                id = v
+                has_id = true
+            } else if k == "page_path" || k == "note" {
+                page_path = v
+                has_page = true
+            } else if k == "anchor" || k == "block" {
+                anchor = v
+            } else if k == "status" {
+                status = parse_status_str(v)?
+                has_status = true
+            }
+        }
+    }
+
+    if !has_id || !has_page || !has_status {
+        fail .MissingField
+    }
+    if !is_valid_thread_id(id) {
+        fail .InvalidThreadId
+    }
+    let norm_page = normalize_comment_page_path(page_path)?
+
+    let messages: Vec<CommentMessage> = []
+    let in_message = false
+    let cur_id = ""
+    let cur_author = ""
+    let cur_created_at = ""
+    let cur_body_lines: Vec<str> = []
+
+    for j in (close + 1u64)..n {
+        let raw_line = lines[j]
+        if raw_line.starts_with("<!-- brulion-msg ") {
+            if in_message {
+                messages.push(CommentMessage {
+                    id: cur_id.clone()
+                    author: cur_author.clone()
+                    created_at: cur_created_at.clone()
+                    body: join_lines_lf(cur_body_lines)
+                })
+                cur_body_lines.clear()
+            }
+            let hdr = parse_msg_header_line(raw_line)?
+            cur_id = hdr.id
+            cur_author = hdr.author
+            cur_created_at = hdr.created_at
+            in_message = true
+        } else if in_message {
+            cur_body_lines.push(unstuff_msg_line(raw_line))
+        } else if !strip_cr(raw_line).trim().is_empty() {
+            fail .MalformedMessage
+        }
+    }
+
+    if in_message {
+        messages.push(CommentMessage {
+            id: cur_id
+            author: cur_author
+            created_at: cur_created_at
+            body: join_lines_lf(cur_body_lines)
+        })
+    }
+
+    CommentThread {
+        id
+        page_path: norm_page
+        anchor
+        status
+        messages
+    }
+}
+
+/// Lists all valid comment threads in `<root>/.brulion/comments/`.
+/// When `page_path` is non-empty, returns only threads anchored to that page (case-folded match);
+/// when `page_path` is empty, returns all threads in deterministic filename order.
+pub fn comment_list(root: str, page_path: str) -> Vec<CommentThread> needs { std.sys.Fs } fails { CommentError } {
+    let clean_root = check_comment_root(root)?
+    let filter_key = if page_path.is_empty() {
+        ""
+    } else {
+        let norm = normalize_comment_page_path(page_path)?
+        brulion_vault.fold_case(norm)
+    }
+
+    let dir_path = "$clean_root/.brulion/comments"
+    let exists = std.sys.Fs.exists(dir_path) catch {
+        std.sys.IoError { .. } => fail .IoError
+    }
+    if !exists {
+        return []
+    }
+
+    let entries = std.sys.Fs.list(dir_path) catch {
+        std.sys.IoError { .. } => fail .IoError
+    }
+    let names: Vec<str> = []
+    for entry in entries {
+        if !(entry.kind is .Dir) && is_comment_md_filename(entry.name) {
+            names.push(entry.name.clone())
+        }
+    }
+    names.sort()
+
+    let out: Vec<CommentThread> = []
+    for name in names {
+        let full = "$dir_path/$name"
+        let raw = std.sys.Fs.read_text(full) catch {
+            std.sys.IoError { .. } => fail .IoError
+            std.Malformed { .. } => fail .MalformedMessage
+        }
+        let thread = parse_comment_thread(raw)?
+        if filter_key.is_empty() || brulion_vault.fold_case(thread.page_path) == filter_key {
+            out.push(move thread)
+        }
+    }
+    out
+}
+
+/// Creates a new `Open` comment thread under `<root>/.brulion/comments/<thread_id>.md`
+/// with one initial message and returns the persisted [[CommentThread]].
+pub fn comment_add(
+    root: str
+    input: NewCommentInput
+) -> CommentThread needs { std.sys.Fs } fails { CommentError } {
+    let clean_root = check_comment_root(root)?
+    let norm_page = normalize_comment_page_path(input.page_path)?
+    if input.body.trim().is_empty() {
+        fail .EmptyBody
+    }
+
+    let dir_path = "$clean_root/.brulion/comments"
+    std.sys.Fs.make_dir_all(dir_path) catch {
+        std.sys.IoError { .. } => fail .IoError
+    }
+
+    let base_id = make_thread_id(ThreadIdSeed {
+        created_at: input.created_at.clone()
+        author: input.author.clone()
+        page_path: norm_page.clone()
+        anchor: input.anchor.clone()
+        body: input.body.clone()
+    })
+    let thread_id = allocate_unique_thread_id(dir_path, base_id)?
+
+    let thread = CommentThread {
+        id: thread_id.clone()
+        page_path: norm_page
+        anchor: input.anchor.clone()
+        status: .Open
+        messages: [
+            CommentMessage {
+                id: "msg-1"
+                author: input.author.clone()
+                created_at: input.created_at.clone()
+                body: input.body.clone()
+            }
+        ]
+    }
+    let full = "$dir_path/$thread_id.md"
+    let rendered = render_comment_thread(thread)
+    std.sys.write_text(full, rendered) catch {
+        std.sys.IoError { .. } => fail .IoError
+    }
+    thread
+}
+
+/// Appends a reply message to an existing thread `<root>/.brulion/comments/<thread_id>.md`,
+/// preserving all prior messages and the thread's status, and returns the updated [[CommentThread]].
+pub fn comment_reply(
+    root: str
+    input: CommentReplyInput
+) -> CommentThread needs { std.sys.Fs } fails { CommentError } {
+    let clean_root = check_comment_root(root)?
+    let rel = comment_thread_rel_path(input.thread_id)?
+    if input.body.trim().is_empty() {
+        fail .EmptyBody
+    }
+    let full = "$clean_root/$rel"
+    let exists = std.sys.Fs.exists(full) catch {
+        std.sys.IoError { .. } => fail .IoError
+    }
+    if !exists {
+        fail .ThreadNotFound
+    }
+    let raw = std.sys.Fs.read_text(full) catch {
+        std.sys.IoError { .. } => fail .IoError
+        std.Malformed { .. } => fail .MalformedMessage
+    }
+    let thread = parse_comment_thread(raw)?
+    let next_id = next_message_id(thread.messages)
+    thread.messages.push(CommentMessage {
+        id: next_id
+        author: input.author.clone()
+        created_at: input.created_at.clone()
+        body: input.body.clone()
+    })
+    let rendered = render_comment_thread(thread)
+    std.sys.write_text(full, rendered) catch {
+        std.sys.IoError { .. } => fail .IoError
+    }
+    thread
+}
+
+/// Updates the lifecycle status (`Open` / `Resolved`) of an existing thread without altering
+/// its messages, and returns the updated [[CommentThread]].
+pub fn comment_set_status(
+    root: str
+    thread_id: str
+    status: CommentStatus
+) -> CommentThread needs { std.sys.Fs } fails { CommentError } {
+    let clean_root = check_comment_root(root)?
+    let rel = comment_thread_rel_path(thread_id)?
+    let full = "$clean_root/$rel"
+    let exists = std.sys.Fs.exists(full) catch {
+        std.sys.IoError { .. } => fail .IoError
+    }
+    if !exists {
+        fail .ThreadNotFound
+    }
+    let raw = std.sys.Fs.read_text(full) catch {
+        std.sys.IoError { .. } => fail .IoError
+        std.Malformed { .. } => fail .MalformedMessage
+    }
+    let thread = parse_comment_thread(raw)?
+    thread.status = status
+    let rendered = render_comment_thread(thread)
+    std.sys.write_text(full, rendered) catch {
+        std.sys.IoError { .. } => fail .IoError
+    }
+    thread
+}
+
+// =============================================================================
+// Internal helpers
+// =============================================================================
+
+priv struct ParsedMsgHeader {
+    id: str
+    author: str
+    created_at: str
+}
+
+priv fn status_to_str(status: CommentStatus) -> str {
+    match status {
+        .Open => "open"
+        .Resolved => "resolved"
+    }
+}
+
+priv fn parse_status_str(raw: str) -> CommentStatus fails { CommentError } {
+    let lo = ascii_lower(raw.trim())
+    if lo == "open" {
+        .Open
+    } else if lo == "resolved" {
+        .Resolved
+    } else {
+        fail .InvalidStatus
+    }
+}
+
+priv fn normalize_comment_page_path(raw: str) -> str fails { CommentError } {
+    let res = try brulion_vault.normalize_vault_rel(raw)
+    match res {
+        .Ok(norm) => norm
+        .Err(_) => fail .InvalidPagePath
+    }
+}
+
+priv fn check_comment_root(root: str) -> str fails { CommentError } {
+    let b: [u8] = root
+    if b.len() == 0u64 {
+        fail .InvalidRoot
+    }
+    for i in 0..b.len() {
+        if b[i] == 0u8 {
+            fail .InvalidRoot
+        }
+    }
+    strip_root_slashes(root)
+}
+
+priv fn is_comment_md_filename(name: str) -> bool {
+    if name.is_empty() || name.starts_with(".") {
+        return false
+    }
+    let lo = brulion_vault.fold_case(name)
+    if !lo.ends_with(".md") {
+        return false
+    }
+    if brulion_vault.is_temp_or_conflict_name(name) || lo.contains(".conflict-") {
+        return false
+    }
+    true
+}
+
+priv fn encode_msg_attr(value: str) -> str {
+    let b: [u8] = value
+    let out = std.bytes.Bytes.with_capacity(b.len() + 4u64)
+    out.push_byte(34u8)
+    for i in 0..b.len() {
+        let ch = b[i]
+        if ch == 92u8 {
+            out.push_str(r"\\")
+        } else if ch == 34u8 {
+            out.push_str(r#"\""#)
+        } else if ch == 10u8 {
+            out.push_str(r"\n")
+        } else if ch == 13u8 {
+            out.push_str(r"\r")
+        } else if ch == 9u8 {
+            out.push_str(r"\t")
+        } else if ch == 62u8 {
+            // Escape '>' so '-->' can never close the HTML comment prematurely
+            out.push_str(r"\>")
+        } else {
+            out.push_byte(ch)
+        }
+    }
+    out.push_byte(34u8)
+    out.to_str() ?? "\"\""
+}
+
+priv fn parse_msg_header_line(raw_line: str) -> ParsedMsgHeader fails { CommentError } {
+    let line = strip_cr(raw_line)
+    let prefix = "<!-- brulion-msg "
+    let suffix = " -->"
+    if !line.starts_with(prefix) || !line.ends_with(suffix) {
+        fail .MalformedMessage
+    }
+    let b: [u8] = line
+    let start = prefix.len()
+    let end = b.len() - suffix.len()
+    if start > end {
+        fail .MalformedMessage
+    }
+
+    let id = ""
+    let has_id = false
+    let author = ""
+    let has_author = false
+    let created_at = ""
+    let has_created_at = false
+
+    let i = start
+    while i < end {
+        while i < end && (b[i] == 32u8 || b[i] == 9u8) {
+            i = i + 1u64
+        }
+        if i >= end {
+            break
+        }
+        let key_start = i
+        while i < end && b[i] != 61u8 && b[i] != 32u8 && b[i] != 9u8 {
+            i = i + 1u64
+        }
+        let key = slice_bytes_str(b, key_start, i)
+        if i >= end || b[i] != 61u8 {
+            fail .MalformedMessage
+        }
+        i = i + 1u64
+        if i >= end || b[i] != 34u8 {
+            fail .MalformedMessage
+        }
+        i = i + 1u64
+        let val_buf = std.bytes.Bytes.new()
+        let closed_quote = false
+        while i < end {
+            if b[i] == 92u8 {
+                if i + 1u64 >= end {
+                    fail .MalformedMessage
+                }
+                let esc = b[i + 1u64]
+                if esc == 110u8 {
+                    val_buf.push_byte(10u8)
+                } else if esc == 114u8 {
+                    val_buf.push_byte(13u8)
+                } else if esc == 116u8 {
+                    val_buf.push_byte(9u8)
+                } else if esc == 34u8 {
+                    val_buf.push_byte(34u8)
+                } else if esc == 92u8 {
+                    val_buf.push_byte(92u8)
+                } else if esc == 62u8 {
+                    val_buf.push_byte(62u8)
+                } else {
+                    val_buf.push_byte(esc)
+                }
+                i = i + 2u64
+            } else if b[i] == 34u8 {
+                closed_quote = true
+                i = i + 1u64
+                break
+            } else {
+                val_buf.push_byte(b[i])
+                i = i + 1u64
+            }
+        }
+        if !closed_quote {
+            fail .MalformedMessage
+        }
+        let val = val_buf.to_str() catch {
+            std.Malformed { .. } => fail .MalformedMessage
+        }
+        if key == "id" {
+            id = val
+            has_id = true
+        } else if key == "author" {
+            author = val
+            has_author = true
+        } else if key == "created_at" {
+            created_at = val
+            has_created_at = true
+        }
+    }
+
+    if !has_id || !has_author || !has_created_at {
+        fail .MalformedMessage
+    }
+    ParsedMsgHeader { id, author, created_at }
+}
+
+/// Returns `true` when `line` begins with zero or more backslashes followed by `<!-- brulion-msg `.
+priv fn starts_with_stuffed_marker(line: str) -> bool {
+    let b: [u8] = line
+    let i = 0u64
+    while i < b.len() && b[i] == 92u8 {
+        i = i + 1u64
+    }
+    let rest = slice_bytes_str(b, i, b.len())
+    rest.starts_with("<!-- brulion-msg ")
+}
+
+priv fn stuff_msg_line(line: str) -> str {
+    if starts_with_stuffed_marker(line) {
+        "\\$line"
+    } else {
+        line.clone()
+    }
+}
+
+priv fn unstuff_msg_line(line: str) -> str {
+    let b: [u8] = line
+    if b.len() > 0u64 && b[0u64] == 92u8 {
+        let rest = slice_bytes_str(b, 1u64, b.len())
+        if starts_with_stuffed_marker(rest) {
+            return rest
+        }
+    }
+    line.clone()
+}
+
+priv fn split_lines_exact_nonempty(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let b: [u8] = s
+    if b.len() == 0u64 {
+        return out
+    }
+    let start = 0u64
+    for i in 0..b.len() {
+        if b[i] == 10u8 {
+            out.push(slice_bytes_str(b, start, i))
+            start = i + 1u64
+        }
+    }
+    out.push(slice_bytes_str(b, start, b.len()))
+    out
+}
+
+priv struct ThreadIdSeed {
+    created_at: str
+    author: str
+    page_path: str
+    anchor: str
+    body: str
+}
+
+priv fn make_thread_id(seed: ThreadIdSeed) -> str {
+    let stamp = compact_timestamp_slug(seed.created_at)
+    let slug = make_author_slug(seed.author)
+    let hash_hex = short_fnv_hex("${seed.created_at}|${seed.author}|${seed.page_path}|${seed.anchor}|${seed.body}")
+    "$stamp-$slug-$hash_hex"
+}
+
+priv fn compact_timestamp_slug(created_at: str) -> str {
+    let digits = std.bytes.Bytes.with_capacity(14u64)
+    let b: [u8] = created_at
+    for i in 0..b.len() {
+        let ch = b[i]
+        if ch >= 48u8 && ch <= 57u8 && digits.len() < 14u64 {
+            digits.push_byte(ch)
+        }
+    }
+    let ds = digits.to_str() ?? ""
+    if ds.len() >= 14u64 {
+        let db: [u8] = ds
+        let d_part = slice_bytes_str(db, 0u64, 8u64)
+        let t_part = slice_bytes_str(db, 8u64, 14u64)
+        "$d_part-$t_part"
+    } else if ds.len() >= 8u64 {
+        let db: [u8] = ds
+        slice_bytes_str(db, 0u64, 8u64)
+    } else {
+        "00000000-000000"
+    }
+}
+
+priv fn make_author_slug(author: str) -> str {
+    let folded = brulion_vault.fold_search(author)
+    let b: [u8] = folded
+    let out = std.bytes.Bytes.with_capacity(24u64)
+    let in_sep = true
+    for i in 0..b.len() {
+        let ch = b[i]
+        let is_alnum = (ch >= 97u8 && ch <= 122u8) || (ch >= 48u8 && ch <= 57u8)
+        if is_alnum {
+            if out.len() < 24u64 {
+                out.push_byte(ch)
+                in_sep = false
+            }
+        } else if !in_sep && out.len() < 24u64 {
+            out.push_byte(45u8)
+            in_sep = true
+        }
+    }
+    let raw = out.to_str() ?? ""
+    let rb: [u8] = raw
+    let end = rb.len()
+    while end > 0u64 && rb[end - 1u64] == 45u8 {
+        end = end - 1u64
+    }
+    let trimmed = slice_bytes_str(rb, 0u64, end)
+    if trimmed.is_empty() {
+        "anon"
+    } else {
+        trimmed
+    }
+}
+
+priv fn short_fnv_hex(input: str) -> str {
+    let h: u64 = 0xcbf2_9ce4_8422_2325u64
+    let b: [u8] = input
+    for i in 0..b.len() {
+        h = h ^ b[i].to_u64()
+        h = h.wrapping_mul(0x0000_0100_0000_01b3u64)
+    }
+    let out = std.bytes.Bytes.with_capacity(8u64)
+    let mask = h & 0xFFFF_FFFFu64
+    out.push_hex(mask, 8u64, .Lower)
+    out.to_str() ?? "00000000"
+}
+
+priv fn allocate_unique_thread_id(dir_path: str, base_id: str) -> str needs { std.sys.Fs } fails { CommentError } {
+    let first_path = "$dir_path/$base_id.md"
+    let first_exists = std.sys.Fs.exists(first_path) catch {
+        std.sys.IoError { .. } => fail .IoError
+    }
+    if !first_exists {
+        return base_id.clone()
+    }
+    let seq = 2u64
+    while seq < 10_000u64 {
+        let cand = "$base_id-$seq"
+        let cand_path = "$dir_path/$cand.md"
+        let exists = std.sys.Fs.exists(cand_path) catch {
+            std.sys.IoError { .. } => fail .IoError
+        }
+        if !exists {
+            return cand
+        }
+        seq = seq + 1u64
+    }
+    fail .IoError
+}
+
+priv fn next_message_id(messages: Vec<CommentMessage>) -> str {
+    let n = messages.len() + 1u64
+    while true {
+        let cand = "msg-$n"
+        let clash = for m in messages {
+            if m.id == cand {
+                break true
+            }
+        } else {
+            false
+        }
+        if !clash {
+            return cand
+        }
+        n = n + 1u64
+    }
+    "msg-1"
+}

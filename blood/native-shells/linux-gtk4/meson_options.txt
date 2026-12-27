@@ -1,0 +1,13 @@
+option(
+  'brulion_blood_libdir',
+  type: 'string',
+  value: '',
+  description: 'Optional directory containing libbrulion_blood.so / libbrulion_blood.a',
+)
+
+option(
+  'build_gui',
+  type: 'feature',
+  value: 'auto',
+  description: 'Build the full GTK4 + Libadwaita GUI executable alongside headless C11 tests',
+)

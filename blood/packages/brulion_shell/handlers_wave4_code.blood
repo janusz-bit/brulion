@@ -1,0 +1,523 @@
+namespace brulion_shell
+
+// =============================================================================
+// Wave 4 RPC Handlers (Part 3 — 29 NativeBlood methods):
+//   - Sync Engine: sync.{status,trigger} (2)
+//   - Macros: macros.{list,save,delete,expand} (4)
+//   - Extensions Governance & Built-ins: extensions.* (16)
+//   - Code Mode Projects & AI Agent Threads: projects.list (1) + agents.* (6)
+// =============================================================================
+
+@derive(Eq, Show, std.Json)
+pub struct MacroDeleteDto {
+    pub name: str
+    pub deleted: bool
+}
+
+@derive(Eq, Show, std.Json)
+pub struct AgentDeleteDto {
+    pub thread_id: str
+    pub deleted: bool
+}
+
+priv fn wave4_sync_err(method: str, e: brulion_sync.SyncError) -> ShellReply {
+    match e {
+        .InvalidPath => err_reply(method, .NativeBlood, "invalid_path", "Path rejected by sync jail")
+        .InvalidConfig(msg) => err_reply(method, .NativeBlood, "invalid_config", msg)
+        .NotFound => err_reply(method, .NativeBlood, "not_found", "Sync target not found")
+        .Disabled => err_reply(method, .NativeBlood, "sync_disabled", "Synchronization is disabled")
+        .SameVaultRoot => err_reply(method, .NativeBlood, "invalid_config", "Local and remote sync roots must differ")
+        .HostTlsRequired => err_reply(method, .NativeBlood, "host_tls_required", "Remote HTTPS/TLS sync requires audited Rust transport")
+        .IoError(msg) => err_reply(method, .NativeBlood, "io_error", msg)
+        .MalformedData(msg) => err_reply(method, .NativeBlood, "malformed_data", msg)
+    }
+}
+
+priv fn wave4_code_err(method: str, e: brulion_code.CodeError) -> ShellReply {
+    match e {
+        .InvalidPath => err_reply(method, .NativeBlood, "invalid_path", "Path rejected by vault jail")
+        .InvalidName => err_reply(method, .NativeBlood, "invalid_params", "Invalid identifier or macro name")
+        .InvalidInput => err_reply(method, .NativeBlood, "invalid_params", "Invalid input parameter")
+        .NotFound => err_reply(method, .NativeBlood, "not_found", "Requested item not found")
+        .AlreadyExists => err_reply(method, .NativeBlood, "already_exists", "Item already exists")
+        .MacroCycleOrDepthLimit => err_reply(method, .NativeBlood, "macro_cycle_or_depth", "Macro cycle or recursion depth limit exceeded")
+        .NotApproved => err_reply(method, .NativeBlood, "not_approved", "Extension version is not approved on this device")
+        .Disabled => err_reply(method, .NativeBlood, "extension_disabled", "Extension is disabled")
+        .FingerprintMismatch => err_reply(method, .NativeBlood, "fingerprint_mismatch", "Extension source fingerprint changed since review")
+        .HostSandboxVmRequired => err_reply(method, .NativeBlood, "host_sandbox_vm_required", "Arbitrary Luau/WASM bytecode requires host mlua/wasmi runtime")
+        .HostLlmProviderRequired => err_reply(method, .NativeBlood, "host_llm_provider_required", "External LLM turn saved; host provider execution required")
+        .IoError => err_reply(method, .NativeBlood, "io_error", "Filesystem I/O error")
+        .MalformedData => err_reply(method, .NativeBlood, "malformed_data", "Malformed stored JSON or UTF-8 data")
+    }
+}
+
+priv fn parse_sync_backend_param(raw: str, fallback: brulion_sync.SyncBackendKind) -> brulion_sync.SyncBackendKind {
+    let f = brulion_vault.fold_case(raw.trim())
+    if f == "local" || f == "localfolder" || f == "folder" {
+        .LocalFolder
+    } else if f == "syncthing" {
+        .Syncthing
+    } else if f == "webdav" || f == "nextcloud" {
+        .WebDav
+    } else if f == "github" {
+        .GitHub
+    } else if f == "caldav" {
+        .CalDav
+    } else {
+        fallback
+    }
+}
+
+priv fn sync_cfg_from_params(s: AppShell, params_json: str) -> brulion_sync.SyncConfig {
+    let backend = match param_str(params_json, "backend", "kind") {
+        .Some(v) => parse_sync_backend_param(v, s.sync_config.backend)
+        .None => s.sync_config.backend
+    }
+    let target = param_str_or(params_json, ["target", "remoteRoot"], s.sync_config.target_path_or_url)
+    let dev = param_str_or(params_json, ["deviceId", "device_id"], s.sync_config.device_id)
+    let enabled = param_bool_or(params_json, "enabled", "", s.sync_config.enabled)
+    brulion_sync.SyncConfig {
+        backend
+        target_path_or_url: target
+        device_id: dev
+        enabled
+    }
+}
+
+priv fn dispatch_wave4_sync_code(
+    mut s: AppShell
+    method: str
+    params_json: str
+) -> Option<ShellReply> needs { std.sys.Fs } {
+    let is_w4_sc = method == "sync.status"
+        || method == "sync.trigger"
+        || method == "macros.list"
+        || method == "macros.save"
+        || method == "macros.delete"
+        || method == "macros.expand"
+        || method == "extensions.list"
+        || method == "extensions.toggle"
+        || method == "extensions.runCommand"
+        || method == "extensions.getSource"
+        || method == "extensions.saveSource"
+        || method == "extensions.restoreBuiltIn"
+        || method == "extensions.approvalReview"
+        || method == "extensions.approveVersion"
+        || method == "extensions.getSettings"
+        || method == "extensions.setSetting"
+        || method == "extensions.resetSettings"
+        || method == "extensions.contributions"
+        || method == "extensions.activateContribution"
+        || method == "extensions.answerQuestion"
+        || method == "extensions.sandboxRenderView"
+        || method == "extensions.sandboxEvalConsole"
+        || method == "projects.list"
+        || method == "agents.list"
+        || method == "agents.send"
+        || method == "agents.fork"
+        || method == "agents.rename"
+        || method == "agents.delete"
+        || method == "agents.recordTurn"
+    if !is_w4_sc {
+        return .None
+    }
+
+    let root = match s.vault_root {
+        .Some(r) => r.clone()
+        .None => return .Some(err_reply(method, .NativeBlood, "vault_closed", "No vault is currently open"))
+    }
+    let now_ts = wave3_now_iso(s)
+
+    // ── Sync (2 RPCs) ──────────────────────────────────────────────────────────
+    if method == "sync.status" {
+        let cfg = sync_cfg_from_params(s, params_json)
+        let rep = match (try brulion_sync.sync_status(root, cfg)) {
+            .Ok(r) => r
+            .Err(e) => return .Some(wave4_sync_err(method, e))
+        }
+        return .Some(ok_reply(method, std.json.encode(rep)))
+    }
+
+    if method == "sync.trigger" {
+        let cfg = sync_cfg_from_params(s, params_json)
+        s.sync_config = cfg.clone()
+        let rep = match (try brulion_sync.sync_trigger(root, cfg, now_ts)) {
+            .Ok(r) => r
+            .Err(e) => return .Some(wave4_sync_err(method, e))
+        }
+        wave3_reload_index(mut s, root)
+        s.events.push(.Notification, std.json.encode(rep))
+        return .Some(ok_reply(method, std.json.encode(rep)))
+    }
+
+    // ── Macros (4 RPCs) ────────────────────────────────────────────────────────
+    if method == "macros.list" {
+        let list = match (try brulion_code.macro_list(root)) {
+            .Ok(v) => v
+            .Err(e) => return .Some(wave4_code_err(method, e))
+        }
+        return .Some(ok_reply(method, std.json.encode(list)))
+    }
+
+    if method == "macros.save" {
+        let name = match param_str(params_json, "name", "id") {
+            .Some(v) => v
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing macro name"))
+        }
+        let body = param_str_or(params_json, ["body", "template"], "")
+        let desc = param_str_or(params_json, ["description", "desc"], "")
+        let saved = match (try brulion_code.macro_save(root, brulion_code.MacroDef { name, body, description: desc })) {
+            .Ok(m) => m
+            .Err(e) => return .Some(wave4_code_err(method, e))
+        }
+        return .Some(ok_reply(method, std.json.encode(saved)))
+    }
+
+    if method == "macros.delete" {
+        let name = match param_str(params_json, "name", "id") {
+            .Some(v) => v
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing macro name"))
+        }
+        let deleted = match (try brulion_code.macro_delete(root, name)) {
+            .Ok(b) => b
+            .Err(e) => return .Some(wave4_code_err(method, e))
+        }
+        return .Some(ok_reply(method, std.json.encode(MacroDeleteDto { name, deleted })))
+    }
+
+    if method == "macros.expand" {
+        let input = param_str_or(params_json, ["input", "text"], "")
+        let depth = param_u64(params_json, "maxDepth", "max_depth") ?? brulion_code.MAX_MACRO_DEPTH
+        let defs = match (try brulion_code.macro_list(root)) {
+            .Ok(v) => v
+            .Err(e) => return .Some(wave4_code_err(method, e))
+        }
+        let res = match (try brulion_code.macro_expand(defs, input, depth)) {
+            .Ok(r) => r
+            .Err(e) => return .Some(wave4_code_err(method, e))
+        }
+        return .Some(ok_reply(method, std.json.encode(res)))
+    }
+
+    // ── Extensions Governance & Built-ins (16 RPCs) ────────────────────────────
+    if method == "extensions.list" {
+        let list = match (try brulion_code.extensions_list(root)) {
+            .Ok(v) => v
+            .Err(e) => return .Some(wave4_code_err(method, e))
+        }
+        return .Some(ok_reply(method, std.json.encode(list)))
+    }
+
+    if method == "extensions.toggle" {
+        let eid = match param_str(params_json, "extId", "id") {
+            .Some(v) => v
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing extId"))
+        }
+        let enabled = param_bool_or(params_json, "enabled", "", true)
+        let info = match (try brulion_code.extensions_toggle(root, eid, enabled)) {
+            .Ok(r) => r
+            .Err(e) => return .Some(wave4_code_err(method, e))
+        }
+        return .Some(ok_reply(method, std.json.encode(info)))
+    }
+
+    if method == "extensions.getSource" {
+        let eid = match param_str(params_json, "extId", "id") {
+            .Some(v) => v
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing extId"))
+        }
+        let src = match (try brulion_code.extensions_get_source(root, eid)) {
+            .Ok(r) => r
+            .Err(e) => return .Some(wave4_code_err(method, e))
+        }
+        return .Some(ok_reply(method, std.json.encode(src)))
+    }
+
+    if method == "extensions.saveSource" {
+        let eid = match param_str(params_json, "extId", "id") {
+            .Some(v) => v
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing extId"))
+        }
+        let src = match param_str(params_json, "source", "content") {
+            .Some(v) => v
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing source"))
+        }
+        let info = match (try brulion_code.extensions_save_source(root, eid, src)) {
+            .Ok(r) => r
+            .Err(e) => return .Some(wave4_code_err(method, e))
+        }
+        wave3_reload_index(mut s, root)
+        return .Some(ok_reply(method, std.json.encode(info)))
+    }
+
+    if method == "extensions.restoreBuiltIn" {
+        let eid = match param_str(params_json, "extId", "id") {
+            .Some(v) => v
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing extId"))
+        }
+        let info = match (try brulion_code.extensions_restore_builtin(root, eid)) {
+            .Ok(r) => r
+            .Err(e) => return .Some(wave4_code_err(method, e))
+        }
+        wave3_reload_index(mut s, root)
+        return .Some(ok_reply(method, std.json.encode(info)))
+    }
+
+    if method == "extensions.approvalReview" {
+        let eid = match param_str(params_json, "extId", "id") {
+            .Some(v) => v
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing extId"))
+        }
+        let rev = match (try brulion_code.extensions_approval_review(root, eid)) {
+            .Ok(r) => r
+            .Err(e) => return .Some(wave4_code_err(method, e))
+        }
+        return .Some(ok_reply(method, std.json.encode(rev)))
+    }
+
+    if method == "extensions.approveVersion" {
+        let eid = match param_str(params_json, "extId", "id") {
+            .Some(v) => v
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing extId"))
+        }
+        let fp = match param_str(params_json, "expectedFingerprint", "fingerprint") {
+            .Some(v) => v
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing expectedFingerprint"))
+        }
+        let info = match (try brulion_code.extensions_approve_version(root, eid, fp)) {
+            .Ok(r) => r
+            .Err(e) => return .Some(wave4_code_err(method, e))
+        }
+        return .Some(ok_reply(method, std.json.encode(info)))
+    }
+
+    if method == "extensions.getSettings" {
+        let eid = match param_str(params_json, "extId", "id") {
+            .Some(v) => v
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing extId"))
+        }
+        let st = match (try brulion_code.extensions_get_settings(root, eid)) {
+            .Ok(r) => r
+            .Err(e) => return .Some(wave4_code_err(method, e))
+        }
+        return .Some(ok_reply(method, std.json.encode(st)))
+    }
+
+    if method == "extensions.setSetting" {
+        let eid = match param_str(params_json, "extId", "id") {
+            .Some(v) => v
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing extId"))
+        }
+        let key = match param_str(params_json, "key", "name") {
+            .Some(v) => v
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing key"))
+        }
+        let value = param_str_or(params_json, ["value", "val"], "")
+        let inp = brulion_code.ExtensionSettingInput { ext_id: eid, key, value }
+        let st = match (try brulion_code.extensions_set_setting(root, inp)) {
+            .Ok(r) => r
+            .Err(e) => return .Some(wave4_code_err(method, e))
+        }
+        return .Some(ok_reply(method, std.json.encode(st)))
+    }
+
+    if method == "extensions.resetSettings" {
+        let eid = match param_str(params_json, "extId", "id") {
+            .Some(v) => v
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing extId"))
+        }
+        let st = match (try brulion_code.extensions_reset_settings(root, eid)) {
+            .Ok(r) => r
+            .Err(e) => return .Some(wave4_code_err(method, e))
+        }
+        return .Some(ok_reply(method, std.json.encode(st)))
+    }
+
+    if method == "extensions.contributions" {
+        let list = match (try brulion_code.extensions_contributions(root)) {
+            .Ok(v) => v
+            .Err(e) => return .Some(wave4_code_err(method, e))
+        }
+        return .Some(ok_reply(method, std.json.encode(list)))
+    }
+
+    if method == "extensions.activateContribution" {
+        let eid = match param_str(params_json, "extId", "id") {
+            .Some(v) => v
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing extId"))
+        }
+        let kind = param_str_or(params_json, ["kind", "type"], "command")
+        let cid = match param_str(params_json, "contribId", "commandId") {
+            .Some(v) => v
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing contribId"))
+        }
+        let target = brulion_code.ContributionTarget { ext_id: eid, kind, contrib_id: cid }
+        let res = match (try brulion_code.extensions_activate_contribution(root, target, s.now.date)) {
+            .Ok(r) => r
+            .Err(e) => return .Some(wave4_code_err(method, e))
+        }
+        return .Some(ok_reply(method, std.json.encode(res)))
+    }
+
+    if method == "extensions.answerQuestion" {
+        let qid = match param_str(params_json, "questionId", "id") {
+            .Some(v) => v
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing questionId"))
+        }
+        let answer = param_str_or(params_json, ["answer", "value"], "")
+        let res = match (try brulion_code.extensions_answer_question(root, qid, answer)) {
+            .Ok(r) => r
+            .Err(e) => return .Some(wave4_code_err(method, e))
+        }
+        return .Some(ok_reply(method, std.json.encode(res)))
+    }
+
+    if method == "extensions.runCommand" {
+        let eid = match param_str(params_json, "extId", "id") {
+            .Some(v) => v
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing extId"))
+        }
+        let cid = match param_str(params_json, "commandId", "command") {
+            .Some(v) => v
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing commandId"))
+        }
+        let args = param_str_or(params_json, ["args", "input"], "")
+        let req = brulion_code.ExtensionCommandRequest { ext_id: eid, command_id: cid, args }
+        let res = match (try brulion_code.extensions_run_command(root, req, s.now.date)) {
+            .Ok(r) => r
+            .Err(e) => return .Some(wave4_code_err(method, e))
+        }
+        return .Some(ok_reply(method, std.json.encode(res)))
+    }
+
+    if method == "extensions.sandboxRenderView" {
+        let eid = match param_str(params_json, "extId", "id") {
+            .Some(v) => v
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing extId"))
+        }
+        let vid = param_str_or(params_json, ["viewId", "view"], "overview")
+        let res = match (try brulion_code.extensions_sandbox_render_view(root, eid, vid, s.now.date)) {
+            .Ok(r) => r
+            .Err(e) => return .Some(wave4_code_err(method, e))
+        }
+        return .Some(ok_reply(method, std.json.encode(res)))
+    }
+
+    if method == "extensions.sandboxEvalConsole" {
+        let expr = match param_str(params_json, "expr", "code") {
+            .Some(v) => v
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing expr"))
+        }
+        let res = match (try brulion_code.extensions_sandbox_eval_console(root, expr, s.now.date)) {
+            .Ok(r) => r
+            .Err(e) => return .Some(wave4_code_err(method, e))
+        }
+        return .Some(ok_reply(method, std.json.encode(res)))
+    }
+
+    // ── Projects & AI Agent Threads (7 RPCs) ───────────────────────────────────
+    if method == "projects.list" {
+        let list = match (try brulion_code.projects_list(root)) {
+            .Ok(v) => v
+            .Err(e) => return .Some(wave4_code_err(method, e))
+        }
+        return .Some(ok_reply(method, std.json.encode(list)))
+    }
+
+    if method == "agents.list" {
+        let list = match (try brulion_code.agents_list(root)) {
+            .Ok(v) => v
+            .Err(e) => return .Some(wave4_code_err(method, e))
+        }
+        return .Some(ok_reply(method, std.json.encode(list)))
+    }
+
+    if method == "agents.recordTurn" {
+        let tid = match param_str(params_json, "threadId", "id") {
+            .Some(v) => v
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing threadId"))
+        }
+        let role = param_str_or(params_json, ["role", "sender"], "user")
+        let content = param_str_or(params_json, ["content", "text"], "")
+        let status = param_str_or(params_json, ["status", "state"], "complete")
+        let inp = brulion_code.RecordTurnInput {
+            thread_id: tid
+            role
+            content
+            now_iso: now_ts
+            status
+        }
+        let updated = match (try brulion_code.agents_record_turn(root, inp)) {
+            .Ok(t) => t
+            .Err(e) => return .Some(wave4_code_err(method, e))
+        }
+        return .Some(ok_reply(method, std.json.encode(updated)))
+    }
+
+    if method == "agents.send" {
+        let tid = match param_str(params_json, "threadId", "id") {
+            .Some(v) => v
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing threadId"))
+        }
+        let prompt = match param_str(params_json, "prompt", "content") {
+            .Some(v) => v
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing prompt"))
+        }
+        let provider = param_str_or(params_json, ["provider", "agent"], "brulion-local")
+        let req = brulion_code.AgentSendRequest {
+            thread_id: tid
+            prompt
+            provider
+            now_iso: now_ts
+        }
+        let updated = match (try brulion_code.agents_send(root, req)) {
+            .Ok(t) => t
+            .Err(e) => return .Some(wave4_code_err(method, e))
+        }
+        return .Some(ok_reply(method, std.json.encode(updated)))
+    }
+
+    if method == "agents.fork" {
+        let tid = match param_str(params_json, "threadId", "id") {
+            .Some(v) => v
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing threadId"))
+        }
+        let up_to = param_u64(params_json, "upToTurnIdx", "turnIndex") ?? 0u64
+        let title = param_str_or(params_json, ["newTitle", "title"], "Forked thread")
+        let forked = match (try brulion_code.agents_fork(root, tid, up_to, title, now_ts)) {
+            .Ok(t) => t
+            .Err(e) => return .Some(wave4_code_err(method, e))
+        }
+        return .Some(ok_reply(method, std.json.encode(forked)))
+    }
+
+    if method == "agents.rename" {
+        let tid = match param_str(params_json, "threadId", "id") {
+            .Some(v) => v
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing threadId"))
+        }
+        let title = match param_str(params_json, "newTitle", "title") {
+            .Some(v) => v
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing newTitle"))
+        }
+        let updated = match (try brulion_code.agents_rename(root, tid, title)) {
+            .Ok(t) => t
+            .Err(e) => return .Some(wave4_code_err(method, e))
+        }
+        return .Some(ok_reply(method, std.json.encode(updated)))
+    }
+
+    if method == "agents.delete" {
+        let tid = match param_str(params_json, "threadId", "id") {
+            .Some(v) => v
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing threadId"))
+        }
+        let deleted = match (try brulion_code.agents_delete(root, tid, now_ts)) {
+            .Ok(b) => b
+            .Err(e) => return .Some(wave4_code_err(method, e))
+        }
+        return .Some(ok_reply(method, std.json.encode(AgentDeleteDto { thread_id: tid, deleted })))
+    }
+
+    .None
+}

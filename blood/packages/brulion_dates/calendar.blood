@@ -1,0 +1,279 @@
+namespace brulion_dates
+
+/// Pure Gregorian calendar date (local wall-clock date, docs/SYNTAX.md §6/§8).
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub struct Date {
+    pub year: i64
+    pub month: u8
+    pub day: u8
+}
+
+/// Pure local wall-clock time (hour 0..=23, minute 0..=59).
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub struct Time {
+    pub hour: u8
+    pub minute: u8
+}
+
+/// Combined local date and optional time.
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub struct DateTime {
+    pub date: Date
+    pub time: Option<Time>
+}
+
+/// ISO-8601 week-year and week number (Monday=1..Sunday=7, docs/SYNTAX.md §1).
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub struct IsoWeek {
+    pub week_year: i64
+    pub week: u8
+}
+
+@derive(Copy, Eq, Show)
+pub enum DateError {
+    InvalidDate
+    InvalidTime
+    InvalidFormat
+    InvalidPhrase
+}
+
+/// Returns `true` when `year` is a Gregorian leap year.
+pub fn is_leap_year(year: i64) -> bool {
+    (year % 4i64 == 0i64 && year % 100i64 != 0i64) || (year % 400i64 == 0i64)
+}
+
+/// Exact day count for month `1..=12` in `year`.
+pub fn days_in_month(year: i64, month: u8) -> u8 {
+    match month {
+        1u8 | 3u8 | 5u8 | 7u8 | 8u8 | 10u8 | 12u8 => 31u8
+        4u8 | 6u8 | 9u8 | 11u8 => 30u8
+        2u8 => if is_leap_year(year) { 29u8 } else { 28u8 }
+        _ => 0u8
+    }
+}
+
+/// Provably total date validity predicate.
+pub fn is_valid_date(year: i64, month: u8, day: u8) -> bool {
+    if year < 1i64 || year > 9999i64 {
+        return false
+    }
+    if month < 1u8 || month > 12u8 {
+        return false
+    }
+    let dim = days_in_month(year, month)
+    day >= 1u8 && day <= dim
+}
+
+/// Provably total time validity predicate.
+pub fn is_valid_time(hour: u8, minute: u8) -> bool {
+    hour <= 23u8 && minute <= 59u8
+}
+
+pub fn make_date(year: i64, month: u8, day: u8) -> Date fails { DateError }
+    ensures { d => is_valid_date(d.year, d.month, d.day) }
+{
+    if !is_valid_date(year, month, day) {
+        fail .InvalidDate
+    }
+    Date { year, month, day }
+}
+
+pub fn make_time(hour: u8, minute: u8) -> Time fails { DateError }
+    ensures { t => is_valid_time(t.hour, t.minute) }
+{
+    if !is_valid_time(hour, minute) {
+        fail .InvalidTime
+    }
+    Time { hour, minute }
+}
+
+/// Howard Hinnant's civil-to-days bijection (days since 1970-01-01, exact for all proleptic Gregorian dates).
+pub fn date_to_epoch_days(d: Date) -> i64 {
+    let y = if d.month <= 2u8 { d.year - 1i64 } else { d.year }
+    let era = if y >= 0i64 { y / 400i64 } else { (y - 399i64) / 400i64 }
+    let yoe = y - era * 400i64
+    let m = d.month.to_i64()
+    let mp = if m > 2i64 { m - 3i64 } else { m + 9i64 }
+    let doy = (153i64 * mp + 2i64) / 5i64 + d.day.to_i64() - 1i64
+    let doe = yoe * 365i64 + yoe / 4i64 - yoe / 100i64 + doy
+    era * 146097i64 + doe - 719468i64
+}
+
+/// Exact inverse of `date_to_epoch_days`.
+pub fn epoch_days_to_date(z: i64) -> Date {
+    let z2 = z + 719468i64
+    let era = if z2 >= 0i64 { z2 / 146097i64 } else { (z2 - 146096i64) / 146097i64 }
+    let doe = z2 - era * 146097i64
+    let yoe = (doe - doe / 1460i64 + doe / 36524i64 - doe / 146096i64) / 365i64
+    let y = yoe + era * 400i64
+    let doy = doe - (365i64 * yoe + yoe / 4i64 - yoe / 100i64)
+    let mp = (5i64 * doy + 2i64) / 153i64
+    let day = (doy - (153i64 * mp + 2i64) / 5i64 + 1i64).to_u8()
+    let month = (if mp < 10i64 { mp + 3i64 } else { mp - 9i64 }).to_u8()
+    let year = if month <= 2u8 { y + 1i64 } else { y }
+    Date { year, month, day }
+}
+
+/// Adds `delta_days` (positive or negative) to a valid Gregorian date.
+pub fn add_days(d: Date, delta_days: i64) -> Date {
+    epoch_days_to_date(date_to_epoch_days(d) + delta_days)
+}
+
+/// Adds `delta_months` clamping the day to the target month's last valid day (e.g. Jan 31 + 1m -> Feb 28/29).
+pub fn add_months(d: Date, delta_months: i64) -> Date {
+    let total = (d.year * 12i64 + (d.month.to_i64() - 1i64)) + delta_months
+    let year = if total >= 0i64 { total / 12i64 } else { (total - 11i64) / 12i64 }
+    let month0 = total - year * 12i64
+    let month = (month0 + 1i64).to_u8()
+    let dim = days_in_month(year, month)
+    let day = if d.day > dim { dim } else { d.day }
+    Date { year, month, day }
+}
+
+/// ISO weekday: 1 = Monday .. 7 = Sunday. (1970-01-01 was Thursday = 4.)
+pub fn iso_weekday(d: Date) -> u8 {
+    let days = date_to_epoch_days(d)
+    let rem = ((days + 3i64) % 7i64 + 7i64) % 7i64
+    (rem + 1i64).to_u8()
+}
+
+/// ISO-8601 week number & week-year per docs/SYNTAX.md §1 (e.g. 2027-01-01 -> 2026-W53, 2024-12-30 -> 2025-W01).
+pub fn iso_week(d: Date) -> IsoWeek {
+    let wd = iso_weekday(d).to_i64()
+    // Thursday of the same ISO week determines the week-year.
+    let thu = add_days(d, 4i64 - wd)
+    let jan1 = Date { year: thu.year, month: 1u8, day: 1u8 }
+    let ordinal = date_to_epoch_days(thu) - date_to_epoch_days(jan1)
+    let week = (ordinal / 7i64 + 1i64).to_u8()
+    IsoWeek { week_year: thu.year, week }
+}
+
+/// Formats a date as canonical `YYYY-MM-DD`.
+pub fn format_date(d: Date) -> str {
+    let out = std.bytes.Bytes.with_capacity(10u64)
+    push_padded_u64(mut out, std.num.max(d.year, 0i64).to_u64(), 4u64)
+    out.push_byte(45u8)
+    push_padded_u64(mut out, d.month.to_u64(), 2u64)
+    out.push_byte(45u8)
+    push_padded_u64(mut out, d.day.to_u64(), 2u64)
+    out.to_str() ?? ""
+}
+
+/// Formats a time as canonical `HH:MM`.
+pub fn format_time(t: Time) -> str {
+    let out = std.bytes.Bytes.with_capacity(5u64)
+    push_padded_u64(mut out, t.hour.to_u64(), 2u64)
+    out.push_byte(58u8)
+    push_padded_u64(mut out, t.minute.to_u64(), 2u64)
+    out.to_str() ?? ""
+}
+
+/// Formats a DateTime as `YYYY-MM-DD` or `YYYY-MM-DD HH:MM`.
+pub fn format_datetime(dt: DateTime) -> str {
+    let ds = format_date(dt.date)
+    match dt.time {
+        .Some(t) => {
+            let ts = format_time(t)
+            "$ds $ts"
+        }
+        .None => ds
+    }
+}
+
+/// Formats an ISO week as `YYYY-Www` (docs/SYNTAX.md §1).
+pub fn format_iso_week(w: IsoWeek) -> str {
+    let out = std.bytes.Bytes.with_capacity(8u64)
+    push_padded_u64(mut out, std.num.max(w.week_year, 0i64).to_u64(), 4u64)
+    out.push_str("-W")
+    push_padded_u64(mut out, w.week.to_u64(), 2u64)
+    out.to_str() ?? ""
+}
+
+/// Parses canonical `YYYY-MM-DD`.
+pub fn parse_iso_date(s: str) -> Date fails { DateError } {
+    let b: [u8] = s
+    if b.len() != 10u64 || b[4u64] != 45u8 || b[7u64] != 45u8 {
+        fail .InvalidFormat
+    }
+    let y = parse_digits_u64(b, 0u64, 4u64)?
+    let m = parse_digits_u64(b, 5u64, 2u64)?
+    let d = parse_digits_u64(b, 8u64, 2u64)?
+    make_date(y.to_i64(), m.to_u8(), d.to_u8())?
+}
+
+/// Parses canonical `HH:MM` (allowing `H:MM` as well).
+pub fn parse_time(s: str) -> Time fails { DateError } {
+    let b: [u8] = s
+    let colon = for i in 0..b.len() {
+        if b[i] == 58u8 {
+            break i
+        }
+    } else {
+        b.len()
+    }
+    if colon >= b.len() || colon == 0u64 || colon > 2u64 || b.len() - colon - 1u64 != 2u64 {
+        fail .InvalidFormat
+    }
+    let h = parse_digits_u64(b, 0u64, colon)?
+    let m = parse_digits_u64(b, colon + 1u64, 2u64)?
+    make_time(h.to_u8(), m.to_u8())?
+}
+
+/// Parses `YYYY-MM-DD` or `YYYY-MM-DD HH:MM`.
+pub fn parse_iso_datetime(s: str) -> DateTime fails { DateError } {
+    let trimmed = s.trim()
+    if trimmed.len() == 10u64 {
+        return DateTime { date: parse_iso_date(trimmed)?, time: .None }
+    }
+    let b: [u8] = trimmed
+    if b.len() >= 15u64 && b[10u64] == 32u8 {
+        let d_part = slice_ascii(b, 0u64, 10u64)
+        let t_part = slice_ascii(b, 11u64, b.len())
+        let date = parse_iso_date(d_part)?
+        let time = parse_time(t_part)?
+        return DateTime { date, time: .Some(time) }
+    }
+    fail .InvalidFormat
+}
+
+/// Converts a DateTime into local minutes since 1970-01-01 00:00 (for deterministic reminder ordering).
+pub fn datetime_to_minutes(dt: DateTime, default_time: Time) -> i64 {
+    let t = match dt.time {
+        .Some(v) => v
+        .None => default_time
+    }
+    date_to_epoch_days(dt.date) * 1440i64 + t.hour.to_i64() * 60i64 + t.minute.to_i64()
+}
+
+fn push_padded_u64(mut out: std.bytes.Bytes, v: u64, width: u64) {
+    let tmp = std.bytes.Bytes.new()
+    tmp.push_u64(v)
+    let len = tmp.len()
+    if len < width {
+        for _ in 0..(width - len) {
+            out.push_byte(48u8)
+        }
+    }
+    out.push_bytes(tmp.view_of())
+}
+
+fn parse_digits_u64(b: [u8], start: u64, count: u64) -> u64 fails { DateError } {
+    if count == 0u64 || start + count > b.len() {
+        fail .InvalidFormat
+    }
+    let acc = 0u64
+    for i in start..(start + count) {
+        let ch = b[i]
+        if ch < 48u8 || ch > 57u8 {
+            fail .InvalidFormat
+        }
+        acc = acc * 10u64 + (ch - 48u8).to_u64()
+    }
+    acc
+}
+
+fn slice_ascii(b: [u8], start: u64, end: u64) -> str {
+    let out = std.bytes.Bytes.with_capacity(end - start)
+    out.push_bytes(b[start..end])
+    out.to_str() ?? ""
+}

@@ -1,0 +1,897 @@
+namespace brulion_cli
+
+/// Standalone native Blood CLI (`brulion-blood`), parity-compatible with Waves 1–3 `brulion-cli` commands,
+/// 229-method `AppShell` RPC engine, pure-Blood MCP server, IPC remote control, and SQLite 3 FTS5.
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        run_cli(std.os.args()) catch {
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("brulion-blood: I/O error")
+                1u8
+            }
+        }
+    }
+}
+
+pub fn run_cli(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let vault = ""
+    let now_str = "2026-10-14 10:30"
+    let read_only = false
+    let allow_destructive = false
+    let pos: Vec<str> = []
+    let i = 0u64
+    while i < args.len() {
+        let a = args[i]
+        if a == "--vault" && i + 1u64 < args.len() {
+            vault = args[i + 1u64].clone()
+            i = i + 2u64
+            continue
+        }
+        if a == "--now" && i + 1u64 < args.len() {
+            now_str = args[i + 1u64].clone()
+            i = i + 2u64
+            continue
+        }
+        if a == "--read-only" {
+            read_only = true
+            i = i + 1u64
+            continue
+        }
+        if a == "--allow-destructive" {
+            allow_destructive = true
+            i = i + 1u64
+            continue
+        }
+        pos.push(a.clone())
+        i = i + 1u64
+    }
+
+    if pos.is_empty() || pos[0u64] == "help" || pos[0u64] == "--help" {
+        print_help()?
+        return 0u8
+    }
+
+    let cmd = pos[0u64]
+    if cmd == "version" {
+        write_line("brulion-blood 0.55.0 (blood 0.0.24, wave 6)")?
+        return 0u8
+    }
+
+    let now = match (try brulion_dates.parse_iso_datetime(now_str)) {
+        .Ok(dt) => dt
+        .Err(_) => brulion_dates.DateTime {
+            date: brulion_dates.Date { year: 2026i64, month: 10u8, day: 14u8 }
+            time: .Some(brulion_dates.Time { hour: 10u8, minute: 30u8 })
+        }
+    }
+
+    if cmd == "init" {
+        let target = if pos.len() >= 2u64 { pos[1u64].clone() } else { vault.clone() }
+        if target.is_empty() {
+            std.sys.Stdio.eprintln("usage: brulion-blood init <vault-dir>")
+            return 2u8
+        }
+        let cfg = brulion_vault.init_vault(target) catch {
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("brulion-blood: failed to initialize vault on disk")
+                return 1u8
+            }
+            brulion_vault.JailError.Empty | brulion_vault.JailError.NullByte | brulion_vault.JailError.AbsolutePath | brulion_vault.JailError.Traversal | brulion_vault.JailError.HiddenSegment | brulion_vault.JailError.IgnoredFolder | brulion_vault.JailError.ReservedName | brulion_vault.JailError.TooLong => {
+                std.sys.Stdio.eprintln("brulion-blood: invalid vault path")
+                return 1u8
+            }
+        }
+        write_line(std.json.encode(cfg))?
+        return 0u8
+    }
+
+    if cmd == "info" {
+        if vault.is_empty() {
+            std.sys.Stdio.eprintln("usage: brulion-blood --vault <dir> info")
+            return 2u8
+        }
+        let resp = dispatch_rpc(vault, "app.bootstrap", "", now)
+        if !resp.ok {
+            std.sys.Stdio.eprintln("brulion-blood: ${resp.error_message}")
+            return 1u8
+        }
+        write_line(resp.result_json)?
+        return 0u8
+    }
+
+    if cmd == "capture" {
+        if read_only {
+            std.sys.Stdio.eprintln("brulion-blood: refused in --read-only mode")
+            return 7u8
+        }
+        if vault.is_empty() || pos.len() < 2u64 {
+            std.sys.Stdio.eprintln("usage: brulion-blood --vault <dir> [--now \"YYYY-MM-DD HH:MM\"] capture <text>")
+            return 2u8
+        }
+        let payload = capture_to_journal(vault, now, pos[1u64]) catch {
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("brulion-blood: capture I/O error")
+                return 1u8
+            }
+            std.Malformed { .. } => {
+                std.sys.Stdio.eprintln("brulion-blood: invalid UTF-8 in journal")
+                return 1u8
+            }
+            brulion_vault.JailError.Empty | brulion_vault.JailError.NullByte | brulion_vault.JailError.AbsolutePath | brulion_vault.JailError.Traversal | brulion_vault.JailError.HiddenSegment | brulion_vault.JailError.IgnoredFolder | brulion_vault.JailError.ReservedName | brulion_vault.JailError.TooLong => {
+                std.sys.Stdio.eprintln("brulion-blood: journal path rejected by vault jail")
+                return 1u8
+            }
+        }
+        write_line(std.json.encode(payload))?
+        return 0u8
+    }
+
+    if cmd == "search" {
+        if vault.is_empty() || pos.len() < 2u64 {
+            std.sys.Stdio.eprintln("usage: brulion-blood --vault <dir> search <query>")
+            return 2u8
+        }
+        let resp = dispatch_rpc(vault, "search.query", pos[1u64], now)
+        if !resp.ok {
+            std.sys.Stdio.eprintln("brulion-blood: ${resp.error_message}")
+            return 1u8
+        }
+        write_line(resp.result_json)?
+        return 0u8
+    }
+
+    if cmd == "tasks" {
+        if vault.is_empty() {
+            std.sys.Stdio.eprintln("usage: brulion-blood --vault <dir> tasks")
+            return 2u8
+        }
+        let resp = dispatch_rpc(vault, "tasks.list", "", now)
+        if !resp.ok {
+            std.sys.Stdio.eprintln("brulion-blood: ${resp.error_message}")
+            return 1u8
+        }
+        write_line(resp.result_json)?
+        return 0u8
+    }
+
+    if cmd == "habits" {
+        if vault.is_empty() {
+            std.sys.Stdio.eprintln("usage: brulion-blood --vault <dir> habits")
+            return 2u8
+        }
+        let resp = dispatch_rpc(vault, "habits.summary", "", now)
+        if !resp.ok {
+            std.sys.Stdio.eprintln("brulion-blood: ${resp.error_message}")
+            return 1u8
+        }
+        write_line(resp.result_json)?
+        return 0u8
+    }
+
+    if cmd == "ast" {
+        if vault.is_empty() || pos.len() < 2u64 {
+            std.sys.Stdio.eprintln("usage: brulion-blood --vault <dir> ast <rel-note-path>")
+            return 2u8
+        }
+        let content = brulion_vault.read_note(vault, pos[1u64]) catch {
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("brulion-blood: note not found")
+                return 3u8
+            }
+            std.Malformed { .. } => {
+                std.sys.Stdio.eprintln("brulion-blood: malformed UTF-8 in note")
+                return 1u8
+            }
+            brulion_vault.JailError.Empty | brulion_vault.JailError.NullByte | brulion_vault.JailError.AbsolutePath | brulion_vault.JailError.Traversal | brulion_vault.JailError.HiddenSegment | brulion_vault.JailError.IgnoredFolder | brulion_vault.JailError.ReservedName | brulion_vault.JailError.TooLong => {
+                std.sys.Stdio.eprintln("brulion-blood: note path rejected by vault jail")
+                return 7u8
+            }
+        }
+        write_line(std.json.encode(brulion_markdown.parse_ast(content)))?
+        return 0u8
+    }
+
+    if cmd == "query" {
+        if vault.is_empty() || pos.len() < 2u64 {
+            std.sys.Stdio.eprintln("usage: brulion-blood --vault <dir> query <query-expr>")
+            return 2u8
+        }
+        let resp = dispatch_rpc(vault, "query.run", pos[1u64], now)
+        if !resp.ok {
+            std.sys.Stdio.eprintln("brulion-blood: ${resp.error_message}")
+            return 6u8
+        }
+        write_line(resp.result_json)?
+        return 0u8
+    }
+
+    if cmd == "base" {
+        if vault.is_empty() || pos.len() < 2u64 {
+            std.sys.Stdio.eprintln("usage: brulion-blood --vault <dir> base <spec-or-rel-path> [view]")
+            return 2u8
+        }
+        let spec_arg = pos[1u64]
+        let spec_src = if spec_arg.ends_with(".base") {
+            let full = brulion_vault.resolve_in_vault(vault, spec_arg) catch {
+                brulion_vault.JailError.Empty | brulion_vault.JailError.NullByte | brulion_vault.JailError.AbsolutePath | brulion_vault.JailError.Traversal | brulion_vault.JailError.HiddenSegment | brulion_vault.JailError.IgnoredFolder | brulion_vault.JailError.ReservedName | brulion_vault.JailError.TooLong => {
+                    std.sys.Stdio.eprintln("brulion-blood: base path rejected by vault jail")
+                    return 7u8
+                }
+            }
+            let raw = std.sys.Fs.read(full) catch {
+                std.sys.IoError { .. } => {
+                    std.sys.Stdio.eprintln("brulion-blood: base file not found")
+                    return 3u8
+                }
+            }
+            raw.to_str() catch {
+                std.Malformed { .. } => {
+                    std.sys.Stdio.eprintln("brulion-blood: malformed UTF-8 in base file")
+                    return 1u8
+                }
+            }
+        } else {
+            spec_arg.clone()
+        }
+        let view_name = if pos.len() >= 3u64 { pos[2u64].clone() } else { "" }
+        let idx = load_vault_index(vault) catch {
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("brulion-blood: failed to index vault")
+                return 1u8
+            }
+            std.Malformed { .. } => {
+                std.sys.Stdio.eprintln("brulion-blood: invalid UTF-8 in vault")
+                return 1u8
+            }
+            brulion_vault.JailError.Empty | brulion_vault.JailError.NullByte | brulion_vault.JailError.AbsolutePath | brulion_vault.JailError.Traversal | brulion_vault.JailError.HiddenSegment | brulion_vault.JailError.IgnoredFolder | brulion_vault.JailError.ReservedName | brulion_vault.JailError.TooLong => {
+                std.sys.Stdio.eprintln("brulion-blood: vault path rejected by jail")
+                return 7u8
+            }
+        }
+        let res = match (try brulion_base.run_base(idx, spec_src, view_name)) {
+            .Ok(r) => r
+            .Err(_) => {
+                std.sys.Stdio.eprintln("brulion-blood: invalid base specification")
+                return 6u8
+            }
+        }
+        write_line(std.json.encode(res))?
+        return 0u8
+    }
+
+    if cmd == "card" {
+        if pos.len() < 2u64 || vault.is_empty() {
+            std.sys.Stdio.eprintln("usage: brulion-blood --vault <dir> card <list|due|stats>")
+            return 2u8
+        }
+        let sub = pos[1u64]
+        let rpc_name = if sub == "list" {
+            "cards.list"
+        } else if sub == "due" {
+            "cards.due"
+        } else if sub == "stats" {
+            "cards.stats"
+        } else {
+            std.sys.Stdio.eprintln("brulion-blood: unknown card subcommand '${sub}'")
+            return 2u8
+        }
+        let resp = dispatch_rpc(vault, rpc_name, "", now)
+        if !resp.ok {
+            std.sys.Stdio.eprintln("brulion-blood: ${resp.error_message}")
+            return 1u8
+        }
+        write_line(resp.result_json)?
+        return 0u8
+    }
+
+    if cmd == "gym" {
+        if pos.len() < 2u64 {
+            std.sys.Stdio.eprintln("usage: brulion-blood [--vault <dir>] gym <volume|weights|exercises [query]>")
+            return 2u8
+        }
+        let sub = pos[1u64]
+        if sub == "exercises" {
+            let q = if pos.len() >= 3u64 { pos[2u64].clone() } else { "" }
+            let resp = dispatch_rpc(vault, "gym.exercises", q, now)
+            write_line(resp.result_json)?
+            return 0u8
+        }
+        if vault.is_empty() {
+            std.sys.Stdio.eprintln("usage: brulion-blood --vault <dir> gym <volume|weights>")
+            return 2u8
+        }
+        let rpc_name = if sub == "volume" {
+            "gym.volume"
+        } else if sub == "weights" {
+            "gym.weights"
+        } else {
+            std.sys.Stdio.eprintln("brulion-blood: unknown gym subcommand '${sub}'")
+            return 2u8
+        }
+        let resp = dispatch_rpc(vault, rpc_name, "", now)
+        if !resp.ok {
+            std.sys.Stdio.eprintln("brulion-blood: ${resp.error_message}")
+            return 1u8
+        }
+        write_line(resp.result_json)?
+        return 0u8
+    }
+
+    if cmd == "sqlite" {
+        if vault.is_empty() || pos.len() < 2u64 {
+            std.sys.Stdio.eprintln("usage: brulion-blood --vault <dir> sqlite <sync|search <query>>")
+            return 2u8
+        }
+        let sub = pos[1u64]
+        if sub == "sync" {
+            let resp = dispatch_rpc(vault, "sqlite.sync", "", now)
+            if !resp.ok {
+                std.sys.Stdio.eprintln("brulion-blood: ${resp.error_message}")
+                return 1u8
+            }
+            write_line(resp.result_json)?
+            return 0u8
+        }
+        if sub == "search" {
+            if pos.len() < 3u64 {
+                std.sys.Stdio.eprintln("usage: brulion-blood --vault <dir> sqlite search <query>")
+                return 2u8
+            }
+            let resp = dispatch_rpc(vault, "sqlite.search", pos[2u64], now)
+            if !resp.ok {
+                std.sys.Stdio.eprintln("brulion-blood: ${resp.error_message}")
+                return 1u8
+            }
+            write_line(resp.result_json)?
+            return 0u8
+        }
+        std.sys.Stdio.eprintln("brulion-blood: unknown sqlite subcommand '${sub}'")
+        return 2u8
+    }
+
+    if cmd == "trash" {
+        if vault.is_empty() || pos.len() < 2u64 {
+            std.sys.Stdio.eprintln("usage: brulion-blood --vault <dir> trash <list|restore <id>|empty>")
+            return 2u8
+        }
+        let sub = pos[1u64]
+        let shell = open_cli_shell(vault, now)
+        let rep = if sub == "list" {
+            shell.call("trash.list", "{}")
+        } else if sub == "restore" && pos.len() >= 3u64 {
+            let id_json = std.json.encode(pos[2u64])
+            shell.call("trash.restore", "{\"entryId\":${id_json}}")
+        } else if sub == "empty" {
+            if !allow_destructive {
+                std.sys.Stdio.eprintln("brulion-blood: trash empty requires --allow-destructive")
+                return 7u8
+            }
+            shell.call("trash.empty", "{}")
+        } else {
+            std.sys.Stdio.eprintln("usage: brulion-blood --vault <dir> trash <list|restore <id>|empty>")
+            return 2u8
+        }
+        write_line(if rep.ok { rep.result_json } else { std.json.encode(rep) })?
+        return if rep.ok { 0u8 } else { 1u8 }
+    }
+
+    if cmd == "history" {
+        if vault.is_empty() || pos.len() < 3u64 {
+            std.sys.Stdio.eprintln("usage: brulion-blood --vault <dir> history <list <path>|show <path> <ver>|restore <path> <ver>>")
+            return 2u8
+        }
+        let sub = pos[1u64]
+        let p_json = std.json.encode(pos[2u64])
+        let shell = open_cli_shell(vault, now)
+        let rep = if sub == "list" {
+            shell.call("history.list", "{\"path\":${p_json}}")
+        } else if sub == "show" && pos.len() >= 4u64 {
+            let v_json = std.json.encode(pos[3u64])
+            shell.call("history.read", "{\"path\":${p_json},\"versionId\":${v_json}}")
+        } else if sub == "restore" && pos.len() >= 4u64 {
+            if !allow_destructive {
+                std.sys.Stdio.eprintln("brulion-blood: history restore requires --allow-destructive")
+                return 7u8
+            }
+            let v_json = std.json.encode(pos[3u64])
+            shell.call("history.restore", "{\"path\":${p_json},\"versionId\":${v_json}}")
+        } else {
+            std.sys.Stdio.eprintln("usage: brulion-blood --vault <dir> history <list <path>|show <path> <ver>|restore <path> <ver>>")
+            return 2u8
+        }
+        write_line(if rep.ok { rep.result_json } else { std.json.encode(rep) })?
+        return if rep.ok { 0u8 } else { 1u8 }
+    }
+
+    if cmd == "conflict" {
+        if vault.is_empty() || pos.len() < 2u64 {
+            std.sys.Stdio.eprintln("usage: brulion-blood --vault <dir> conflict <list|resolve <path> <local|remote|both>>")
+            return 2u8
+        }
+        let sub = pos[1u64]
+        let shell = open_cli_shell(vault, now)
+        let rep = if sub == "list" {
+            shell.call("conflicts.list", "{}")
+        } else if sub == "resolve" && pos.len() >= 4u64 {
+            let p_json = std.json.encode(pos[2u64])
+            let r_json = std.json.encode(pos[3u64])
+            shell.call("conflicts.resolve", "{\"conflictPath\":${p_json},\"resolution\":${r_json}}")
+        } else {
+            std.sys.Stdio.eprintln("usage: brulion-blood --vault <dir> conflict <list|resolve <path> <local|remote|both>>")
+            return 2u8
+        }
+        write_line(if rep.ok { rep.result_json } else { std.json.encode(rep) })?
+        return if rep.ok { 0u8 } else { 1u8 }
+    }
+
+    if cmd == "template" {
+        if vault.is_empty() || pos.len() < 2u64 {
+            std.sys.Stdio.eprintln("usage: brulion-blood --vault <dir> template <list|apply <tpl> <target> [title]>")
+            return 2u8
+        }
+        let sub = pos[1u64]
+        let shell = open_cli_shell(vault, now)
+        let rep = if sub == "list" {
+            shell.call("templates.list", "{}")
+        } else if sub == "apply" && pos.len() >= 4u64 {
+            let t_json = std.json.encode(pos[2u64])
+            let dst_json = std.json.encode(pos[3u64])
+            let title_json = std.json.encode(if pos.len() >= 5u64 { pos[4u64].clone() } else { brulion_vault.page_title_from_rel(pos[3u64]) })
+            shell.call("templates.createPage", "{\"templatePath\":${t_json},\"targetPath\":${dst_json},\"title\":${title_json}}")
+        } else {
+            std.sys.Stdio.eprintln("usage: brulion-blood --vault <dir> template <list|apply <tpl> <target> [title]>")
+            return 2u8
+        }
+        write_line(if rep.ok { rep.result_json } else { std.json.encode(rep) })?
+        return if rep.ok { 0u8 } else { 1u8 }
+    }
+
+    if cmd == "comment" {
+        if vault.is_empty() || pos.len() < 2u64 {
+            std.sys.Stdio.eprintln("usage: brulion-blood --vault <dir> comment <list [page]|add <page> <author> <body>|resolve <thread-id>>")
+            return 2u8
+        }
+        let sub = pos[1u64]
+        let shell = open_cli_shell(vault, now)
+        let rep = if sub == "list" {
+            let p_json = std.json.encode(if pos.len() >= 3u64 { pos[2u64].clone() } else { "" })
+            shell.call("comments.list", "{\"pagePath\":${p_json}}")
+        } else if sub == "add" && pos.len() >= 5u64 {
+            let p_json = std.json.encode(pos[2u64])
+            let a_json = std.json.encode(pos[3u64])
+            let b_json = std.json.encode(pos[4u64])
+            shell.call("comments.add", "{\"pagePath\":${p_json},\"author\":${a_json},\"body\":${b_json}}")
+        } else if sub == "resolve" && pos.len() >= 3u64 {
+            let id_json = std.json.encode(pos[2u64])
+            shell.call("comments.resolve", "{\"threadId\":${id_json}}")
+        } else {
+            std.sys.Stdio.eprintln("usage: brulion-blood --vault <dir> comment <list [page]|add <page> <author> <body>|resolve <thread-id>>")
+            return 2u8
+        }
+        write_line(if rep.ok { rep.result_json } else { std.json.encode(rep) })?
+        return if rep.ok { 0u8 } else { 1u8 }
+    }
+
+    if cmd == "shell" {
+        if pos.len() < 2u64 {
+            std.sys.Stdio.eprintln("usage: brulion-blood [--vault <dir>] shell <canonical-rpc-method> [params-json]")
+            return 2u8
+        }
+        let params = if pos.len() >= 3u64 { pos[2u64].clone() } else { "{}" }
+        let shell = if !vault.is_empty() { open_cli_shell(vault, now) } else { brulion_shell.AppShell.new(now) }
+        let rep = shell.call(pos[1u64], params)
+        write_line(std.json.encode(rep))?
+        return if rep.ok { 0u8 } else { 1u8 }
+    }
+
+    if cmd == "mcp" {
+        if vault.is_empty() {
+            std.sys.Stdio.eprintln("usage: brulion-blood --vault <dir> [--read-only] [--allow-destructive] mcp [json-line]")
+            return 2u8
+        }
+        let policy = brulion_mcp.McpPolicy {
+            read_only
+            allow_destructive
+            vault_root: vault.clone()
+            now
+        }
+        let srv = match (try brulion_mcp.BrulionMcpServer.new(policy)) {
+            .Ok(s) => s
+            .Err(_) => {
+                std.sys.Stdio.eprintln("brulion-blood: failed to initialize MCP server")
+                return 1u8
+            }
+        }
+        if pos.len() >= 2u64 {
+            if srv.handle_json_line(pos[1u64]) is .Some(reply) {
+                write_line(reply)?
+            }
+            return 0u8
+        }
+        let stdin_bytes = std.sys.Stdio.read_all_bytes(8_388_608u64)?
+        let replies = srv.feed_chunk(stdin_bytes.view_of())
+        for r in replies {
+            write_line(r)?
+        }
+        if srv.finish_stream() is .Some(tail_reply) {
+            write_line(tail_reply)?
+        }
+        return 0u8
+    }
+
+    if cmd == "ipc" {
+        if pos.len() < 3u64 {
+            std.sys.Stdio.eprintln("usage: brulion-blood ipc <auth-token> <ndjson-line>")
+            return 2u8
+        }
+        let sess = brulion_ipc.IpcAppSession.new(pos[1u64])
+        let out = sess.handle_frame(pos[2u64])
+        let trimmed = out.trim()
+        write_line(trimmed)?
+        return 0u8
+    }
+
+    if cmd == "backup" {
+        if vault.is_empty() || pos.len() < 2u64 {
+            std.sys.Stdio.eprintln("usage: brulion-blood --vault <dir> backup <list|create|restore <id>>")
+            return 2u8
+        }
+        let sub = pos[1u64]
+        let shell = open_cli_shell(vault, now)
+        let rep = if sub == "list" {
+            shell.call("backups.list", "{}")
+        } else if sub == "create" {
+            if read_only {
+                std.sys.Stdio.eprintln("brulion-blood: refused in --read-only mode")
+                return 7u8
+            }
+            shell.call("backups.create", "{}")
+        } else if sub == "restore" && pos.len() >= 3u64 {
+            if !allow_destructive {
+                std.sys.Stdio.eprintln("brulion-blood: backup restore requires --allow-destructive")
+                return 7u8
+            }
+            shell.call("backups.restore", "{\"backupId\":${std.json.encode(pos[2u64])}}")
+        } else {
+            std.sys.Stdio.eprintln("usage: brulion-blood --vault <dir> backup <list|create|restore <id>>")
+            return 2u8
+        }
+        write_line(if rep.ok { rep.result_json } else { std.json.encode(rep) })?
+        return if rep.ok { 0u8 } else { 1u8 }
+    }
+
+    if cmd == "export" {
+        if vault.is_empty() || pos.len() < 2u64 {
+            std.sys.Stdio.eprintln("usage: brulion-blood --vault <dir> export <page-path> [html|markdown|json]")
+            return 2u8
+        }
+        let fmt = if pos.len() >= 3u64 { pos[2u64].clone() } else { "html" }
+        let shell = open_cli_shell(vault, now)
+        let rep = shell.call("io.exportPage", "{\"path\":${std.json.encode(pos[1u64])},\"format\":${std.json.encode(fmt)}}")
+        write_line(if rep.ok { rep.result_json } else { std.json.encode(rep) })?
+        return if rep.ok { 0u8 } else { 1u8 }
+    }
+
+    if cmd == "qr" {
+        if pos.len() < 2u64 {
+            std.sys.Stdio.eprintln("usage: brulion-blood qr <encode <data>|receive <payload>|page <path>>")
+            return 2u8
+        }
+        let sub = pos[1u64]
+        let shell = brulion_shell.AppShell.new(now)
+        let rep = if sub == "encode" && pos.len() >= 3u64 {
+            shell.call("qr.encode", "{\"data\":${std.json.encode(pos[2u64])}}")
+        } else if sub == "receive" && pos.len() >= 3u64 {
+            shell.call("qr.receive", "{\"payload\":${std.json.encode(pos[2u64])}}")
+        } else if sub == "page" && pos.len() >= 3u64 {
+            shell.call("page.qr", "{\"path\":${std.json.encode(pos[2u64])}}")
+        } else {
+            std.sys.Stdio.eprintln("usage: brulion-blood qr <encode <data>|receive <payload>|page <path>>")
+            return 2u8
+        }
+        write_line(if rep.ok { rep.result_json } else { std.json.encode(rep) })?
+        return if rep.ok { 0u8 } else { 1u8 }
+    }
+
+    if cmd == "spell" {
+        if vault.is_empty() || pos.len() < 3u64 {
+            std.sys.Stdio.eprintln("usage: brulion-blood --vault <dir> spell <check <text>|suggest <word>|add <word>>")
+            return 2u8
+        }
+        let sub = pos[1u64]
+        let shell = open_cli_shell(vault, now)
+        let rep = if sub == "check" {
+            shell.call("spell.check", "{\"markdown\":${std.json.encode(pos[2u64])}}")
+        } else if sub == "suggest" {
+            shell.call("spell.suggest", "{\"word\":${std.json.encode(pos[2u64])}}")
+        } else if sub == "add" {
+            if read_only {
+                std.sys.Stdio.eprintln("brulion-blood: refused in --read-only mode")
+                return 7u8
+            }
+            shell.call("spell.addWord", "{\"word\":${std.json.encode(pos[2u64])}}")
+        } else {
+            std.sys.Stdio.eprintln("usage: brulion-blood --vault <dir> spell <check <text>|suggest <word>|add <word>>")
+            return 2u8
+        }
+        write_line(if rep.ok { rep.result_json } else { std.json.encode(rep) })?
+        return if rep.ok { 0u8 } else { 1u8 }
+    }
+
+    if cmd == "sync" {
+        if vault.is_empty() || pos.len() < 2u64 {
+            std.sys.Stdio.eprintln("usage: brulion-blood --vault <dir> sync <status [backend]|trigger <local|syncthing> [remote-dir]>")
+            return 2u8
+        }
+        let sub = pos[1u64]
+        let shell = open_cli_shell(vault, now)
+        let rep = if sub == "status" {
+            let b = if pos.len() >= 3u64 { pos[2u64].clone() } else { "syncthing" }
+            shell.call("sync.status", "{\"backend\":${std.json.encode(b)}}")
+        } else if sub == "trigger" {
+            if read_only {
+                std.sys.Stdio.eprintln("brulion-blood: refused in --read-only mode")
+                return 7u8
+            }
+            let b = if pos.len() >= 3u64 { pos[2u64].clone() } else { "syncthing" }
+            let tgt = if pos.len() >= 4u64 { pos[3u64].clone() } else { "" }
+            shell.call("sync.trigger", "{\"backend\":${std.json.encode(b)},\"target\":${std.json.encode(tgt)}}")
+        } else {
+            std.sys.Stdio.eprintln("usage: brulion-blood --vault <dir> sync <status [backend]|trigger <local|syncthing> [remote-dir]>")
+            return 2u8
+        }
+        write_line(if rep.ok { rep.result_json } else { std.json.encode(rep) })?
+        return if rep.ok { 0u8 } else { 1u8 }
+    }
+
+    if cmd == "ext" {
+        if vault.is_empty() || pos.len() < 2u64 {
+            std.sys.Stdio.eprintln("usage: brulion-blood --vault <dir> ext <list|review <id>|eval <expr>>")
+            return 2u8
+        }
+        let sub = pos[1u64]
+        let shell = open_cli_shell(vault, now)
+        let rep = if sub == "list" {
+            shell.call("extensions.list", "{}")
+        } else if sub == "review" && pos.len() >= 3u64 {
+            shell.call("extensions.approvalReview", "{\"extId\":${std.json.encode(pos[2u64])}}")
+        } else if sub == "eval" && pos.len() >= 3u64 {
+            shell.call("extensions.sandboxEvalConsole", "{\"expr\":${std.json.encode(pos[2u64])}}")
+        } else {
+            std.sys.Stdio.eprintln("usage: brulion-blood --vault <dir> ext <list|review <id>|eval <expr>>")
+            return 2u8
+        }
+        write_line(if rep.ok { rep.result_json } else { std.json.encode(rep) })?
+        return if rep.ok { 0u8 } else { 1u8 }
+    }
+
+    if cmd == "macro" {
+        if vault.is_empty() || pos.len() < 2u64 {
+            std.sys.Stdio.eprintln("usage: brulion-blood --vault <dir> macro <list|save <name> <body>|expand <text>>")
+            return 2u8
+        }
+        let sub = pos[1u64]
+        let shell = open_cli_shell(vault, now)
+        let rep = if sub == "list" {
+            shell.call("macros.list", "{}")
+        } else if sub == "save" && pos.len() >= 4u64 {
+            if read_only {
+                std.sys.Stdio.eprintln("brulion-blood: refused in --read-only mode")
+                return 7u8
+            }
+            shell.call("macros.save", "{\"name\":${std.json.encode(pos[2u64])},\"body\":${std.json.encode(pos[3u64])}}")
+        } else if sub == "expand" && pos.len() >= 3u64 {
+            shell.call("macros.expand", "{\"input\":${std.json.encode(pos[2u64])}}")
+        } else {
+            std.sys.Stdio.eprintln("usage: brulion-blood --vault <dir> macro <list|save <name> <body>|expand <text>>")
+            return 2u8
+        }
+        write_line(if rep.ok { rep.result_json } else { std.json.encode(rep) })?
+        return if rep.ok { 0u8 } else { 1u8 }
+    }
+
+    if cmd == "agent" {
+        if vault.is_empty() || pos.len() < 2u64 {
+            std.sys.Stdio.eprintln("usage: brulion-blood --vault <dir> agent <list|send <thread-id> <prompt> [provider]>")
+            return 2u8
+        }
+        let sub = pos[1u64]
+        let shell = open_cli_shell(vault, now)
+        let rep = if sub == "list" {
+            shell.call("agents.list", "{}")
+        } else if sub == "send" && pos.len() >= 4u64 {
+            if read_only {
+                std.sys.Stdio.eprintln("brulion-blood: refused in --read-only mode")
+                return 7u8
+            }
+            let prov = if pos.len() >= 5u64 { pos[4u64].clone() } else { "brulion-local" }
+            shell.call("agents.send", "{\"threadId\":${std.json.encode(pos[2u64])},\"prompt\":${std.json.encode(pos[3u64])},\"provider\":${std.json.encode(prov)}}")
+        } else {
+            std.sys.Stdio.eprintln("usage: brulion-blood --vault <dir> agent <list|send <thread-id> <prompt> [provider]>")
+            return 2u8
+        }
+        write_line(if rep.ok { rep.result_json } else { std.json.encode(rep) })?
+        return if rep.ok { 0u8 } else { 1u8 }
+    }
+
+    if cmd == "vim" {
+        if pos.len() < 3u64 {
+            std.sys.Stdio.eprintln("usage: brulion-blood vim <text> <keys>")
+            return 2u8
+        }
+        let shell = brulion_shell.AppShell.new(now)
+        let rep = shell.call("vim.feed", "{\"text\":${std.json.encode(pos[1u64])},\"keys\":${std.json.encode(pos[2u64])}}")
+        write_line(if rep.ok { rep.result_json } else { std.json.encode(rep) })?
+        return if rep.ok { 0u8 } else { 1u8 }
+    }
+
+    if cmd == "tui" {
+        if vault.is_empty() {
+            std.sys.Stdio.eprintln("usage: brulion-blood --vault <dir> tui [cols] [rows] [keys]")
+            return 2u8
+        }
+        let cols = if pos.len() >= 2u64 {
+            let parsed: Option<u64> = try std.num.parse_u64(pos[1u64])
+            parsed ?? 100u64
+        } else {
+            100u64
+        }
+        let rows = if pos.len() >= 3u64 {
+            let parsed: Option<u64> = try std.num.parse_u64(pos[2u64])
+            parsed ?? 30u64
+        } else {
+            30u64
+        }
+        let app = brulion_tui.TuiApp.open(vault, now, cols, rows)
+        if pos.len() >= 4u64 {
+            let keys = brulion_tui.decode_input_bytes(pos[3u64])
+            for k in keys {
+                let keep = app.handle_key(k)
+                if !keep {
+                    break
+                }
+            }
+        }
+        let grid = app.render()
+        write_line(grid.plain_text_snapshot())?
+        return 0u8
+    }
+
+    if cmd == "codegen" {
+        if pos.len() < 2u64 {
+            std.sys.Stdio.eprintln("usage: brulion-blood codegen <swift|kotlin|gtk4|csharp|all>")
+            return 2u8
+        }
+        let tgt = pos[1u64]
+        if tgt == "all" {
+            let bundles = brulion_codegen.generate_all_targets()
+            write_line(std.json.encode(bundles))?
+            return 0u8
+        }
+        let lang = match tgt {
+            "swift" => brulion_codegen.TargetLang.Swift
+            "kotlin" => brulion_codegen.TargetLang.Kotlin
+            "gtk4" => brulion_codegen.TargetLang.Gtk4C
+            "csharp" => brulion_codegen.TargetLang.CSharp
+            _ => {
+                std.sys.Stdio.eprintln("brulion-blood: unknown codegen target '$tgt'")
+                return 2u8
+            }
+        }
+        let bundle = brulion_codegen.generate_for_target(lang)
+        write_line(std.json.encode(bundle))?
+        return 0u8
+    }
+
+    if cmd == "tokens" {
+        if pos.len() >= 4u64 && pos[1u64] == "wcag" {
+            let ratio = brulion_ui_state.wcag_contrast_ratio(pos[2u64], pos[3u64])
+            let aa = brulion_ui_state.meets_wcag_aa(pos[2u64], pos[3u64])
+            let aa_large = brulion_ui_state.meets_wcag_aa_large(pos[2u64], pos[3u64])
+            write_line("{\"fg\":${std.json.encode(pos[2u64])},\"bg\":${std.json.encode(pos[3u64])},\"ratio\":${ratio},\"aa\":${aa},\"aaLarge\":${aa_large}}")?
+            return 0u8
+        }
+        write_line(brulion_ui_state.export_design_tokens_json())?
+        return 0u8
+    }
+
+    if cmd == "i18n" {
+        if pos.len() < 3u64 {
+            std.sys.Stdio.eprintln("usage: brulion-blood i18n <en|pl|de> <key> [count]")
+            return 2u8
+        }
+        let loc = brulion_ui_state.parse_locale(pos[1u64])
+        let out = if pos.len() >= 4u64 {
+            let cnt_opt: Option<u64> = try std.num.parse_u64(pos[3u64])
+            brulion_ui_state.translate_plural(loc, pos[2u64], cnt_opt ?? 0u64)
+        } else {
+            brulion_ui_state.translate(loc, pos[2u64])
+        }
+        write_line(out)?
+        return 0u8
+    }
+
+    if cmd == "shells-audit" {
+        let rep = brulion_ui_shells.audit_platform_parity()
+        write_line(std.json.encode(rep))?
+        return if rep.passed { 0u8 } else { 1u8 }
+    }
+
+    if cmd == "calc" {
+        if pos.len() < 2u64 {
+            std.sys.Stdio.eprintln("usage: brulion-blood calc <expr>")
+            return 2u8
+        }
+        let rows = brulion_calc.eval_block(pos[1u64])
+        write_line(std.json.encode(rows))?
+        return 0u8
+    }
+
+    if cmd == "date" {
+        if pos.len() < 2u64 {
+            std.sys.Stdio.eprintln("usage: brulion-blood [--now \"YYYY-MM-DD HH:MM\"] date <phrase>")
+            return 2u8
+        }
+        let dt = match (try brulion_dates.parse_natural_datetime(pos[1u64], now)) {
+            .Ok(v) => v
+            .Err(_) => {
+                std.sys.Stdio.eprintln("brulion-blood: could not parse date phrase")
+                return 1u8
+            }
+        }
+        write_line(brulion_dates.format_datetime(dt))?
+        return 0u8
+    }
+
+    if cmd == "rpc" {
+        if pos.len() < 2u64 {
+            std.sys.Stdio.eprintln("usage: brulion-blood [--vault <dir>] rpc <method> [arg]")
+            return 2u8
+        }
+        let arg = if pos.len() >= 3u64 { pos[2u64].clone() } else { "" }
+        let resp = dispatch_rpc(vault, pos[1u64], arg, now)
+        write_line(std.json.encode(resp))?
+        return if resp.ok { 0u8 } else { 1u8 }
+    }
+
+    if cmd == "bench-workload" {
+        let iters = if pos.len() >= 2u64 {
+            let n: Option<u64> = try std.num.parse_u64(pos[1u64])
+            n ?? 1000u64
+        } else {
+            1000u64
+        }
+        let t0 = std.perf.now_ns()
+        let checksum = run_deterministic_workload(iters)
+        let elapsed_ns = std.perf.now_ns() - t0
+        write_line("{\"iterations\":$iters,\"checksum\":$checksum,\"elapsed_ns\":$elapsed_ns}")?
+        return 0u8
+    }
+
+    if dispatch_wave6_cmd(cmd, vault, now, read_only, pos)? is .Some(rc) {
+        return rc
+    }
+
+    std.sys.Stdio.eprintln("brulion-blood: unknown command '$cmd'")
+    2u8
+}
+
+priv fn open_cli_shell(vault: str, now: brulion_dates.DateTime) -> brulion_shell.AppShell needs { std.sys.Fs } {
+    let shell = brulion_shell.AppShell.new(now)
+    let p_json = std.json.encode(vault)
+    let _ = shell.call("vault.open", "{\"path\":${p_json}}")
+    shell
+}
+
+priv fn print_help() -> () needs { std.sys.Stdio } fails { std.sys.IoError } {
+    write_line("Brulion Blood CLI (Wave 6 — 217/229 NativeBlood AppShell + 12 RustCryptoFfi, Viz SVG, PDF/Semantic Docs, Periodic/Schedule/AI-Usage, VT100/GitCLI, Static Publisher, RPC TSGen)")?
+    write_line("Global options: --vault <dir> --now \"YYYY-MM-DD HH:MM\" --read-only --allow-destructive")?
+    write_line("Commands: version, init, info, capture, search, tasks, habits, ast, query, base, card, gym, sqlite, trash, history, conflict, template, comment, backup, export, qr, spell, sync, ext, macro, agent, vim, tui, codegen, tokens, i18n, shells-audit, chart, diagram, pdf-outline, semantic, periodic, schedule, ai-usage, term, git-status, publish, tsgen, shell, mcp, ipc, calc, date, rpc, bench-workload")?
+}
+
+priv fn write_line(s: str) -> () needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let buf = std.bytes.Bytes.with_capacity(s.len() + 1u64)
+    buf.push_str(s)
+    buf.push_byte(10u8)
+    std.sys.Stdio.write_out(buf.view_of())?
+}

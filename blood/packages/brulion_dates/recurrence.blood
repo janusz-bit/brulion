@@ -1,0 +1,150 @@
+namespace brulion_dates
+
+/// Canonical recurrence cadence (docs/SYNTAX.md §7 — Obsidian Tasks, Polish, and German).
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum RecurrenceUnit {
+    Day
+    Weekday
+    Week
+    Month
+    Year
+}
+
+/// Parsed recurrence rule with interval >= 1 and optional `when done` semantics.
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub struct RecurrenceRule {
+    pub unit: RecurrenceUnit
+    pub interval: u64
+    pub when_done: bool
+}
+
+/// Formats a recurrence rule in canonical Obsidian Tasks form (`every day`, `every 3 days`, ...).
+pub fn format_recurrence(rule: RecurrenceRule) -> str {
+    let base = match rule.unit {
+        .Day => if rule.interval <= 1u64 { "every day" } else { "every ${rule.interval} days" }
+        .Weekday => "every weekday"
+        .Week => if rule.interval <= 1u64 { "every week" } else { "every ${rule.interval} weeks" }
+        .Month => if rule.interval <= 1u64 { "every month" } else { "every ${rule.interval} months" }
+        .Year => if rule.interval <= 1u64 { "every year" } else { "every ${rule.interval} years" }
+    }
+    if rule.when_done {
+        "$base when done"
+    } else {
+        base
+    }
+}
+
+/// Parses a recurrence rule in English, Polish, or German (docs/SYNTAX.md §7).
+pub fn parse_recurrence(raw: str) -> RecurrenceRule fails { DateError } {
+    let lower = brulion_vault.fold_case(raw.trim())
+    if lower.is_empty() {
+        fail .InvalidPhrase
+    }
+    let when_done = lower.ends_with("when done")
+        || lower.ends_with("po wykonaniu")
+        || lower.ends_with("nach erledigung")
+
+    let core = strip_when_done(lower)
+
+    if core == "every day" || core == "daily" || core == "codziennie" || core == "co dzień" || core == "täglich" || core == "jeden tag" {
+        return RecurrenceRule { unit: .Day, interval: 1u64, when_done }
+    }
+    if core == "every weekday" || core == "w dni robocze" || core == "dni robocze" || core == "werktags" {
+        return RecurrenceRule { unit: .Weekday, interval: 1u64, when_done }
+    }
+    if core == "every week" || core == "weekly" || core == "co tydzień" || core == "tygodniowo" || core == "jede woche" || core == "wöchentlich" {
+        return RecurrenceRule { unit: .Week, interval: 1u64, when_done }
+    }
+    if core == "every month" || core == "monthly" || core == "co miesiąc" || core == "miesięcznie" || core == "jeden monat" || core == "monatlich" {
+        return RecurrenceRule { unit: .Month, interval: 1u64, when_done }
+    }
+    if core == "every year" || core == "yearly" || core == "co rok" || core == "rocznie" || core == "jedes jahr" || core == "jährlich" {
+        return RecurrenceRule { unit: .Year, interval: 1u64, when_done }
+    }
+
+    // Parse "every N <unit>" / "co N <unit>" / "alle N <unit>"
+    let tokens = split_words(core)
+    if tokens.len() >= 3u64 && (tokens[0u64] == "every" || tokens[0u64] == "co" || tokens[0u64] == "alle") {
+        let n = std.num.parse_u64(tokens[1u64]) catch {
+            std.Malformed { .. } | std.Overflow { .. } => fail .InvalidPhrase
+        }
+        if n == 0u64 || n > 1000u64 {
+            fail .InvalidPhrase
+        }
+        let u = tokens[2u64]
+        if u == "day" || u == "days" || u == "dzień" || u == "dni" || u == "tag" || u == "tage" || u == "tagen" {
+            return RecurrenceRule { unit: .Day, interval: n, when_done }
+        }
+        if u == "week" || u == "weeks" || u == "tydzień" || u == "tygodnie" || u == "tygodni" || u == "woche" || u == "wochen" {
+            return RecurrenceRule { unit: .Week, interval: n, when_done }
+        }
+        if u == "month" || u == "months" || u == "miesiąc" || u == "miesiące" || u == "miesięcy" || u == "monat" || u == "monate" {
+            return RecurrenceRule { unit: .Month, interval: n, when_done }
+        }
+        if u == "year" || u == "years" || u == "rok" || u == "lata" || u == "lat" || u == "jahr" || u == "jahre" {
+            return RecurrenceRule { unit: .Year, interval: n, when_done }
+        }
+    }
+
+    fail .InvalidPhrase
+}
+
+/// Advances a date by one recurrence step. Always strictly advances (`next > base`).
+pub fn next_occurrence(rule: RecurrenceRule, due: Date, completed: Date) -> Date
+    requires rule.interval >= 1u64 && rule.interval <= 1000u64
+    ensures { nxt => date_to_epoch_days(nxt) > date_to_epoch_days(if rule.when_done { completed } else { due }) }
+{
+    let base = if rule.when_done { completed } else { due }
+    let step = rule.interval.to_i64()
+    match rule.unit {
+        .Day => add_days(base, step)
+        .Weekday => {
+            let wd = iso_weekday(base)
+            if wd == 5u8 {
+                add_days(base, 3i64)
+            } else if wd == 6u8 {
+                add_days(base, 2i64)
+            } else {
+                add_days(base, 1i64)
+            }
+        }
+        .Week => add_days(base, step * 7i64)
+        .Month => add_months(base, step)
+        .Year => add_months(base, step * 12i64)
+    }
+}
+
+fn strip_when_done(s: str) -> str {
+    if s.ends_with(" when done") {
+        return cut_suffix(s, 10u64).trim()
+    }
+    if s.ends_with(" po wykonaniu") {
+        return cut_suffix(s, 13u64).trim()
+    }
+    if s.ends_with(" nach erledigung") {
+        return cut_suffix(s, 16u64).trim()
+    }
+    s.clone()
+}
+
+fn cut_suffix(s: str, n: u64) -> str {
+    let b: [u8] = s
+    if n >= b.len() {
+        return ""
+    }
+    let out = std.bytes.Bytes.with_capacity(b.len() - n)
+    out.push_bytes(b[0..(b.len() - n)])
+    out.to_str() ?? ""
+}
+
+fn split_words(s: str) -> Vec<str> {
+    let parts = s.split(" ")
+    let out: Vec<str> = []
+    for p in parts {
+        let t = p.trim()
+        if !t.is_empty() {
+            out.push(move t)
+        }
+    }
+    out
+}

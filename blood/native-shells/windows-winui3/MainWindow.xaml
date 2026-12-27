@@ -1,0 +1,122 @@
+<Window
+    x:Class="Brulion.WinUI.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="Brulion">
+
+    <Grid Background="#000000" RequestedTheme="Dark">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*" />
+            <RowDefinition Height="26" />
+        </Grid.RowDefinitions>
+
+        <NavigationView
+            x:Name="NavView"
+            Grid.Row="0"
+            Background="#08080a"
+            IsBackButtonVisible="Collapsed"
+            IsSettingsVisible="True"
+            PaneDisplayMode="LeftCompact"
+            CompactPaneLength="56"
+            OpenPaneLength="212"
+            SelectionChanged="NavView_SelectionChanged">
+            <NavigationView.MenuItems>
+                <NavigationViewItem Content="Notes" Tag="Notes" Icon="Document" />
+                <NavigationViewItem Content="Journal" Tag="Journal" Icon="Calendar" />
+                <NavigationViewItem Content="Calendar" Tag="Calendar" Icon="CalendarDay" />
+                <NavigationViewItem Content="Tasks" Tag="Tasks" Icon="Accept" />
+                <NavigationViewItem Content="Habits" Tag="Habits" Icon="OutlineStar" />
+                <NavigationViewItem Content="Flashcards" Tag="Flashcards" Icon="Library" />
+                <NavigationViewItem Content="Gym" Tag="Gym" Icon="Play" />
+                <NavigationViewItem Content="Graph" Tag="Graph" Icon="Globe" />
+                <NavigationViewItem Content="Canvas" Tag="Canvas" Icon="Edit" />
+                <NavigationViewItem Content="Bases" Tag="Bases" Icon="ViewAll" />
+                <NavigationViewItem Content="Code" Tag="Code" Icon="Permissions" />
+                <NavigationViewItem Content="Search" Tag="Search" Icon="Find" />
+            </NavigationView.MenuItems>
+
+            <Grid Background="#000000">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="248" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="300" />
+                </Grid.ColumnDefinitions>
+
+                <!-- Layer 1: Page Tree & Quick Search -->
+                <StackPanel Grid.Column="0" Background="#0e0e11" Padding="12" Spacing="8">
+                    <TextBox
+                        x:Name="SearchBox"
+                        PlaceholderText="Search vault..."
+                        Text="{x:Bind ViewModel.SearchQuery, Mode=TwoWay}"
+                        KeyDown="SearchBox_KeyDown" />
+                    <TextBlock Text="Pages" Foreground="#ededf0" FontWeight="SemiBold" />
+                    <TextBlock
+                        Text="{x:Bind ViewModel.TreeJson, Mode=OneWay}"
+                        Foreground="#a9a9b1"
+                        TextWrapping="Wrap"
+                        FontFamily="Cascadia Mono"
+                        FontSize="12" />
+                </StackPanel>
+
+                <!-- Ground: Editor + Fail-Closed Rust-TCB Crypto Banner -->
+                <Grid Grid.Column="1" Background="#000000" Padding="16">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <InfoBar
+                        Grid.Row="0"
+                        IsOpen="True"
+                        IsClosable="False"
+                        Severity="Informational"
+                        Title="Hybrid Rust Crypto TCB"
+                        Message="{x:Bind ViewModel.CryptoTcbBannerText, Mode=OneWay}" />
+
+                    <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="8" Margin="0,8,0,8">
+                        <Button Content="Save Note" Click="SaveButton_Click" MinHeight="36" Background="#ff7a66" Foreground="#1a0703" />
+                        <Button Content="Today's Journal" Click="JournalButton_Click" MinHeight="36" />
+                        <Button Content="Toggle Theme" Click="ThemeButton_Click" MinHeight="36" />
+                    </StackPanel>
+
+                    <TextBox
+                        Grid.Row="2"
+                        AcceptsReturn="True"
+                        TextWrapping="Wrap"
+                        Background="#000000"
+                        Foreground="#ededf0"
+                        FontFamily="Georgia"
+                        FontSize="16"
+                        Text="{x:Bind ViewModel.EditorContent, Mode=TwoWay}" />
+                </Grid>
+
+                <!-- Layer 1: Inspector & Host Events -->
+                <StackPanel Grid.Column="2" Background="#0e0e11" Padding="12" Spacing="8">
+                    <TextBlock Text="Tasks &amp; Events" Foreground="#ededf0" FontWeight="SemiBold" />
+                    <TextBlock
+                        Text="{x:Bind ViewModel.TasksJson, Mode=OneWay}"
+                        Foreground="#a9a9b1"
+                        TextWrapping="Wrap"
+                        FontFamily="Cascadia Mono"
+                        FontSize="11" />
+                    <TextBlock
+                        Text="{x:Bind ViewModel.EventsJson, Mode=OneWay}"
+                        Foreground="#94949c"
+                        TextWrapping="Wrap"
+                        FontFamily="Cascadia Mono"
+                        FontSize="11" />
+                </StackPanel>
+            </Grid>
+        </NavigationView>
+
+        <!-- Layer 0: 26px Desktop Status Bar -->
+        <Grid Grid.Row="1" Background="#08080a" Padding="12,0">
+            <StackPanel Orientation="Horizontal" Spacing="16" VerticalAlignment="Center">
+                <TextBlock Text="Brulion WinUI 3" Foreground="#ededf0" FontFamily="Cascadia Mono" FontSize="11" />
+                <TextBlock Text="{x:Bind ViewModel.ActiveDestination, Mode=OneWay}" Foreground="#ff7a66" FontFamily="Cascadia Mono" FontSize="11" />
+                <TextBlock Text="{x:Bind ViewModel.StatusMessage, Mode=OneWay}" Foreground="#a9a9b1" FontFamily="Cascadia Mono" FontSize="11" />
+            </StackPanel>
+        </Grid>
+    </Grid>
+</Window>

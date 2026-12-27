@@ -1,0 +1,211 @@
+namespace brulion_base
+
+/// Maximum size of a `.base` specification in bytes (1 MiB, per docs/SYNTAX.md §10).
+pub const MAX_BASE_BYTES: u64 = 1048576u64
+
+/// Maximum nesting depth for YAML structures, filter groups, and expressions (docs/SYNTAX.md §10).
+pub const MAX_BASE_DEPTH: u64 = 64u64
+
+/// Typed error returned by `.base` parsing, validation, and view evaluation.
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum BaseError {
+    EmptySpec
+    InvalidSyntax
+    InvalidFilter
+    UnknownView
+    InvalidFormula
+}
+
+/// Supported Obsidian Bases view types (docs/SYNTAX.md §10).
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum BaseViewType {
+    Table
+    Cards
+    List
+    Kanban
+    Map
+}
+
+/// Sort or group ordering direction.
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum SortDirection {
+    Asc
+    Desc
+}
+
+/// Summary aggregation function for a view column.
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum SummaryKind {
+    Sum
+    Average
+    Min
+    Max
+    Count
+    Empty
+    Filled
+    Range
+    Median
+    Unique
+    Custom
+}
+
+/// Node kind in a Bases filter tree (`and:`, `or:`, `not:`, or leaf expression).
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum BaseFilterKind {
+    Expr
+    And
+    Or
+    Not
+}
+
+/// Nested boolean filter AST (bounded to `MAX_BASE_DEPTH` levels).
+@derive(Eq, Show, std.Json)
+pub struct BaseFilter {
+    pub kind: BaseFilterKind
+    pub expr: str
+    pub children: Vec<BaseFilter>
+}
+
+/// Computed formula column definition (stored in dependency-safe topological order).
+@derive(Eq, Show, std.Json)
+pub struct BaseFormula {
+    pub name: str
+    pub canonical_name: str
+    pub expr: str
+}
+
+/// Display metadata for a property or formula column (`properties:` section).
+@derive(Eq, Show, std.Json)
+pub struct BasePropertyDef {
+    pub id: str
+    pub display_name: str
+}
+
+/// Top-level custom summary formula over `values` (`summaries:` section).
+@derive(Eq, Show, std.Json)
+pub struct BaseCustomSummary {
+    pub name: str
+    pub expr: str
+}
+
+/// Single sort criterion in a view's `sort:` list.
+@derive(Eq, Show, std.Json)
+pub struct BaseSort {
+    pub property: str
+    pub direction: SortDirection
+}
+
+/// Grouping specification (`groupBy:` in a view).
+@derive(Eq, Show, std.Json)
+pub struct BaseGroupBy {
+    pub property: str
+    pub direction: SortDirection
+}
+
+/// Summary binding for a single column inside a view's `summaries:` map.
+@derive(Eq, Show, std.Json)
+pub struct BaseViewSummary {
+    pub property: str
+    pub kind: SummaryKind
+    pub label: str
+}
+
+/// Single view definition from the `.base` `views:` list.
+@derive(Eq, Show, std.Json)
+pub struct BaseView {
+    pub view_type: BaseViewType
+    pub type_name: str
+    pub name: str
+    pub filters: Option<BaseFilter>
+    pub order: Vec<str>
+    pub sort: Vec<BaseSort>
+    pub group_by: Option<BaseGroupBy>
+    pub group_order: Vec<str>
+    pub has_group_order: bool
+    pub limit: Option<u64>
+    pub summaries: Vec<BaseViewSummary>
+    pub image: str
+    pub notice: str
+}
+
+/// Parsed and validated Obsidian Bases specification (`.base` file or ```base block).
+@derive(Eq, Show, std.Json)
+pub struct BaseSpec {
+    pub filters: Option<BaseFilter>
+    pub formulas: Vec<BaseFormula>
+    pub properties: Vec<BasePropertyDef>
+    pub summaries: Vec<BaseCustomSummary>
+    pub views: Vec<BaseView>
+}
+
+/// Typed value classification for a rendered cell in a `BaseRow`.
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum BaseCellKind {
+    Empty
+    Text
+    Number
+    Bool
+    List
+}
+
+/// Rendered cell value for one column of a `BaseRow`.
+@derive(Eq, Show, std.Json)
+pub struct BaseCell {
+    pub column_id: str
+    pub kind: BaseCellKind
+    pub display: str
+    pub num_value: Option<f64>
+    pub bool_value: Option<bool>
+}
+
+/// Column header metadata for an evaluated view.
+@derive(Eq, Show, std.Json)
+pub struct BaseColumn {
+    pub id: str
+    pub label: str
+    pub is_formula: bool
+}
+
+/// Single evaluated row (one vault note matching base + view filters).
+@derive(Eq, Show, std.Json)
+pub struct BaseRow {
+    pub path: str
+    pub title: str
+    pub folder: str
+    pub cells: Vec<BaseCell>
+    pub cover: str
+    pub group_key: str
+}
+
+/// Computed summary aggregation cell for a column (table-wide or per-group).
+@derive(Eq, Show, std.Json)
+pub struct BaseSummaryCell {
+    pub column_id: str
+    pub kind: SummaryKind
+    pub label: str
+    pub display: str
+    pub num_value: Option<f64>
+}
+
+/// Group bucket when a view specifies `groupBy`.
+@derive(Eq, Show, std.Json)
+pub struct BaseGroup {
+    pub key: str
+    pub label: str
+    pub row_indices: Vec<u64>
+    pub summaries: Vec<BaseSummaryCell>
+}
+
+/// Complete JSON-serializable output of evaluating an Obsidian Bases view over a `VaultIndex`.
+@derive(Eq, Show, std.Json)
+pub struct BaseResult {
+    pub view_name: str
+    pub view_type: BaseViewType
+    pub notice: str
+    pub total_matched: u64
+    pub limited: bool
+    pub columns: Vec<BaseColumn>
+    pub rows: Vec<BaseRow>
+    pub groups: Vec<BaseGroup>
+    pub summaries: Vec<BaseSummaryCell>
+}

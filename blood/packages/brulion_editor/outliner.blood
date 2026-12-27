@@ -1,0 +1,1226 @@
+namespace brulion_editor
+
+const MAX_DOC_UNDO_DEPTH: u64 = 128u64
+
+@derive(Copy, Eq, Show)
+priv struct FenceOpen {
+    marker: u8
+    length: u64
+}
+
+@derive(Eq, Show)
+priv struct ClassifiedLine {
+    kind: BlockKind
+    indent: u64
+    text: str
+    heading_level: u8
+    task_done: bool
+    block_id: str
+}
+
+/// Checks if a line opens a fenced code block (``` or ~~~, >= 3 chars, <= 3 leading spaces).
+priv fn detect_fence_open(clean: str) -> Option<FenceOpen> {
+    let b: [u8] = clean
+    let n = b.len()
+    let i = 0u64
+    while i < n && i < 3u64 && b[i] == 32u8 {
+        i = i + 1u64
+    }
+    if i >= n {
+        return .None
+    }
+    let ch = b[i]
+    if ch != 96u8 && ch != 126u8 {
+        return .None
+    }
+    let count = 0u64
+    while i + count < n && b[i + count] == ch {
+        count = count + 1u64
+    }
+    if count < 3u64 {
+        return .None
+    }
+    // Backtick fence info strings may not contain backticks (CommonMark §4.5).
+    if ch == 96u8 {
+        let j = i + count
+        while j < n {
+            if b[j] == 96u8 {
+                return .None
+            }
+            j = j + 1u64
+        }
+    }
+    .Some(FenceOpen { marker: ch, length: count })
+}
+
+/// Checks if a line closes an active fenced code block.
+priv fn is_fence_close_line(clean: str, fence: FenceOpen) -> bool {
+    let b: [u8] = clean
+    let n = b.len()
+    let i = 0u64
+    while i < n && i < 3u64 && b[i] == 32u8 {
+        i = i + 1u64
+    }
+    let count = 0u64
+    while i + count < n && b[i + count] == fence.marker {
+        count = count + 1u64
+    }
+    if count < fence.length {
+        return false
+    }
+    let j = i + count
+    while j < n {
+        if b[j] != 32u8 && b[j] != 9u8 {
+            return false
+        }
+        j = j + 1u64
+    }
+    true
+}
+
+/// Counts leading indentation columns (2 spaces or 1 tab = 1 indent level).
+priv fn compute_indent_level(clean: str) -> u64 {
+    let b: [u8] = clean
+    let cols = 0u64
+    let i = 0u64
+    while i < b.len() {
+        if b[i] == 32u8 {
+            cols = cols + 1u64
+        } else if b[i] == 9u8 {
+            cols = cols + 2u64
+        } else {
+            break
+        }
+        i = i + 1u64
+    }
+    cols / 2u64
+}
+
+priv fn skip_leading_ws(b: [u8]) -> u64 {
+    let i = 0u64
+    while i < b.len() && (b[i] == 32u8 || b[i] == 9u8) {
+        i = i + 1u64
+    }
+    i
+}
+
+priv fn is_valid_block_id_byte(c: u8) -> bool {
+    is_ascii_alnum(c) || c == 45u8 || c == 95u8
+}
+
+/// Extracts an Obsidian `^block-id` at the end of a non-code line (trailing after whitespace or standalone).
+priv fn extract_line_block_id(clean: str) -> str {
+    let trimmed = clean.trim()
+    let b: [u8] = trimmed
+    let n = b.len()
+    if n < 2u64 {
+        return ""
+    }
+    // Scan backwards from end across valid block-id bytes
+    let k = n
+    while k > 0u64 && is_valid_block_id_byte(b[k - 1u64]) {
+        k = k - 1u64
+    }
+    if k == n || k == 0u64 {
+        return ""
+    }
+    if b[k - 1u64] != 94u8 {
+        return ""
+    }
+    // Must be standalone (`^id`) or preceded by space/tab (`text ^id`)
+    let caret_pos = k - 1u64
+    if caret_pos == 0u64 || b[caret_pos - 1u64] == 32u8 || b[caret_pos - 1u64] == 9u8 {
+        slice_bytes_to_str(b, k, n)
+    } else {
+        ""
+    }
+}
+
+/// Strips a trailing `^block-id` token from text when present.
+priv fn strip_trailing_block_id(s: str) -> str {
+    let trimmed = s.trim()
+    let bid = extract_line_block_id(trimmed)
+    if bid.is_empty() {
+        return trimmed
+    }
+    let b: [u8] = trimmed
+    let suffix_len = bid.len() + 1u64 // '^' + id
+    if b.len() <= suffix_len {
+        return ""
+    }
+    slice_bytes_to_str(b, 0u64, b.len() - suffix_len).trim()
+}
+
+/// Strips optional CommonMark closing `#` sequence from an ATX heading title.
+priv fn clean_atx_heading_text(raw_title: str) -> str {
+    let t = raw_title.trim()
+    let b: [u8] = t
+    let n = b.len()
+    if n == 0u64 {
+        return ""
+    }
+    let end = n
+    while end > 0u64 && b[end - 1u64] == 35u8 {
+        end = end - 1u64
+    }
+    if end == 0u64 {
+        return ""
+    }
+    if end < n && (b[end - 1u64] == 32u8 || b[end - 1u64] == 9u8) {
+        slice_bytes_to_str(b, 0u64, end).trim()
+    } else {
+        t
+    }
+}
+
+/// Classifies a single line outside an open code fence into `BlockKind`, `text`, and metadata.
+priv fn classify_non_fence_line(raw: str) -> ClassifiedLine {
+    let clean = strip_trailing_cr(raw)
+    let indent = compute_indent_level(clean)
+    let b: [u8] = clean
+    let n = b.len()
+    let ws_end = skip_leading_ws(b)
+    if ws_end == n {
+        return ClassifiedLine {
+            kind: .Blank
+            indent
+            text: ""
+            heading_level: 0u8
+            task_done: false
+            block_id: ""
+        }
+    }
+
+    let bid = extract_line_block_id(clean)
+    let first = b[ws_end]
+
+    // 1. ATX Heading: up to 3 leading spaces, 1..6 '#' followed by space/tab or EOL
+    if ws_end <= 3u64 && first == 35u8 {
+        let hashes = 0u64
+        while ws_end + hashes < n && b[ws_end + hashes] == 35u8 {
+            hashes = hashes + 1u64
+        }
+        if hashes >= 1u64 && hashes <= 6u64 {
+            let after = ws_end + hashes
+            if after == n || b[after] == 32u8 || b[after] == 9u8 {
+                let body_raw = if after < n {
+                    slice_bytes_to_str(b, after + 1u64, n)
+                } else {
+                    ""
+                }
+                let heading_txt = clean_atx_heading_text(strip_trailing_block_id(body_raw))
+                return ClassifiedLine {
+                    kind: .Heading
+                    indent: 0u64
+                    text: heading_txt
+                    heading_level: hashes.to_u8()
+                    task_done: false
+                    block_id: bid
+                }
+            }
+        }
+    }
+
+    // 2. Blockquote / Callout: `>`
+    if first == 62u8 {
+        let after = ws_end + 1u64
+        if after < n && b[after] == 32u8 {
+            after = after + 1u64
+        }
+        return ClassifiedLine {
+            kind: .Quote
+            indent
+            text: slice_bytes_to_str(b, after, n)
+            heading_level: 0u8
+            task_done: false
+            block_id: bid
+        }
+    }
+
+    // 3. Task or Bullet list: `- `, `* `, `+ `
+    if (first == 45u8 || first == 42u8 || first == 43u8)
+        && ws_end + 1u64 < n
+        && (b[ws_end + 1u64] == 32u8 || b[ws_end + 1u64] == 9u8)
+    {
+        let content_start = ws_end + 2u64
+        if content_start + 3u64 <= n
+            && b[content_start] == 91u8
+            && b[content_start + 2u64] == 93u8
+            && (content_start + 3u64 == n
+                || b[content_start + 3u64] == 32u8
+                || b[content_start + 3u64] == 9u8)
+        {
+            let mark = b[content_start + 1u64]
+            if mark == 32u8 || mark == 120u8 || mark == 88u8 || mark == 47u8 || mark == 45u8 {
+                let text_start = if content_start + 3u64 < n {
+                    content_start + 4u64
+                } else {
+                    n
+                }
+                return ClassifiedLine {
+                    kind: .Task
+                    indent
+                    text: slice_bytes_to_str(b, text_start, n)
+                    heading_level: 0u8
+                    task_done: mark == 120u8 || mark == 88u8
+                    block_id: bid
+                }
+            }
+        }
+        return ClassifiedLine {
+            kind: .Bullet
+            indent
+            text: slice_bytes_to_str(b, content_start, n)
+            heading_level: 0u8
+            task_done: false
+            block_id: bid
+        }
+    }
+
+    // 4. Numbered list: 1..9 digits followed by `.` or `)` and space/tab
+    if is_ascii_digit(first) {
+        let d = 0u64
+        while ws_end + d < n && d < 9u64 && is_ascii_digit(b[ws_end + d]) {
+            d = d + 1u64
+        }
+        let sep = ws_end + d
+        if d > 0u64
+            && sep + 1u64 < n
+            && (b[sep] == 46u8 || b[sep] == 41u8)
+            && (b[sep + 1u64] == 32u8 || b[sep + 1u64] == 9u8)
+        {
+            return ClassifiedLine {
+                kind: .Numbered
+                indent
+                text: slice_bytes_to_str(b, sep + 2u64, n)
+                heading_level: 0u8
+                task_done: false
+                block_id: bid
+            }
+        }
+    }
+
+    // 5. Default: Paragraph
+    ClassifiedLine {
+        kind: .Paragraph
+        indent
+        text: slice_bytes_to_str(b, ws_end, n)
+        heading_level: 0u8
+        task_done: false
+        block_id: bid
+    }
+}
+
+/// Recomputes `line_idx`, `kind`, `indent`, `text`, `heading_level`, `task_done`, and `block_id`
+/// for all blocks in place while preserving each block's `id`, `raw`, and `collapsed` state.
+priv fn reclassify_blocks(mut blocks: Vec<EditorBlock>) {
+    let active_fence: Option<FenceOpen> = .None
+    for i in 0..blocks.len() {
+        let raw = blocks[i].raw.clone()
+        let clean = strip_trailing_cr(raw)
+        if active_fence is .Some(fence) {
+            if is_fence_close_line(clean, fence) {
+                active_fence = .None
+            }
+            blocks[i].line_idx = i
+            blocks[i].kind = .CodeFence
+            blocks[i].indent = compute_indent_level(clean)
+            blocks[i].text = clean
+            blocks[i].heading_level = 0u8
+            blocks[i].task_done = false
+            blocks[i].block_id = ""
+        } else if detect_fence_open(clean) is .Some(opened) {
+            active_fence = .Some(opened)
+            blocks[i].line_idx = i
+            blocks[i].kind = .CodeFence
+            blocks[i].indent = compute_indent_level(clean)
+            blocks[i].text = clean
+            blocks[i].heading_level = 0u8
+            blocks[i].task_done = false
+            blocks[i].block_id = ""
+        } else {
+            let info = classify_non_fence_line(raw)
+            blocks[i].line_idx = i
+            blocks[i].kind = info.kind
+            blocks[i].indent = info.indent
+            blocks[i].text = info.text
+            blocks[i].heading_level = info.heading_level
+            blocks[i].task_done = info.task_done
+            blocks[i].block_id = info.block_id
+        }
+    }
+}
+
+/// Opens a Markdown document into an `EditorDocument` (`editor.open`).
+/// Preserves exact line bytes and trailing newline state for lossless round-tripping.
+pub fn open_document(path: str, markdown: str) -> EditorDocument {
+    let split = split_lines_lossless(markdown)
+    let blocks: Vec<EditorBlock> = Vec.with_capacity<EditorBlock>(split.lines.len())
+    for i in 0..split.lines.len() {
+        blocks.push(EditorBlock {
+            id: "blk-${i}"
+            line_idx: i
+            kind: .Paragraph
+            indent: 0u64
+            raw: split.lines[i].clone()
+            text: ""
+            heading_level: 0u8
+            task_done: false
+            collapsed: false
+            block_id: ""
+        })
+    }
+    reclassify_blocks(mut blocks)
+    let next_seq = blocks.len()
+    EditorDocument {
+        path: path.clone()
+        blocks: move blocks
+        trailing_newline: split.trailing_newline
+        dirty: false
+        undo_stack: []
+        next_block_seq: next_seq
+    }
+}
+
+/// Renders an `EditorDocument` back to Markdown losslessly:
+/// `render_document(open_document(path, md)) == md` for all UTF-8 strings `md`.
+pub fn render_document(doc: EditorDocument) -> str {
+    let n = doc.blocks.len()
+    if n == 0u64 {
+        return ""
+    }
+    let out = std.text.Builder.with_capacity(n * 32u64)
+    for i in 0..n {
+        if i > 0u64 {
+            out.push_byte(10u8)
+        }
+        out.push_str(doc.blocks[i].raw)
+    }
+    if doc.trailing_newline {
+        out.push_byte(10u8)
+    }
+    out.finish()
+}
+
+/// Returns a cloned snapshot of all blocks in `doc` (`editor.blocks`).
+pub fn editor_blocks(doc: EditorDocument) -> Vec<EditorBlock> {
+    doc.blocks.clone()
+}
+
+priv fn push_doc_undo_snapshot(mut doc: EditorDocument) {
+    if doc.undo_stack.len() >= MAX_DOC_UNDO_DEPTH {
+        let trimmed: Vec<Vec<EditorBlock>> = Vec.with_capacity<Vec<EditorBlock>>(MAX_DOC_UNDO_DEPTH)
+        for i in 1..doc.undo_stack.len() {
+            trimmed.push(doc.undo_stack[i].clone())
+        }
+        doc.undo_stack = move trimmed
+    }
+    doc.undo_stack.push(doc.blocks.clone())
+}
+
+/// Toggles the checkbox marker of a Task/Bullet/Paragraph raw line while preserving indent & CRLF.
+priv fn toggle_task_raw(raw: str, kind: BlockKind) -> str {
+    let cr = if has_trailing_cr(raw) { "\r" } else { "" }
+    let clean = strip_trailing_cr(raw)
+    let b: [u8] = clean
+    let n = b.len()
+    let ws = skip_leading_ws(b)
+    let lead = slice_bytes_to_str(b, 0u64, ws)
+
+    match kind {
+        .Task => {
+            // Pattern: <lead><marker><space>[<mark>]<rest>
+            let content_start = ws + 2u64
+            if content_start + 3u64 <= n && b[content_start] == 91u8 && b[content_start + 2u64] == 93u8 {
+                let mark = b[content_start + 1u64]
+                let new_mark = if mark == 120u8 || mark == 88u8 { " " } else { "x" }
+                let before = slice_bytes_to_str(b, 0u64, content_start + 1u64)
+                let after = slice_bytes_to_str(b, content_start + 2u64, n)
+                "${before}${new_mark}${after}${cr}"
+            } else {
+                raw.clone()
+            }
+        }
+        .Bullet => {
+            if ws + 2u64 <= n {
+                let marker = slice_bytes_to_str(b, 0u64, ws + 2u64)
+                let rest = slice_bytes_to_str(b, ws + 2u64, n)
+                "${marker}[ ] ${rest}${cr}"
+            } else {
+                raw.clone()
+            }
+        }
+        .Paragraph => {
+            let rest = slice_bytes_to_str(b, ws, n)
+            "${lead}- [ ] ${rest}${cr}"
+        }
+        .Heading | .Numbered | .Quote | .CodeFence | .Blank => raw.clone()
+    }
+}
+
+/// Outdents one level (1 tab or up to 2 leading spaces) from a raw line without losing content.
+priv fn outdent_raw(raw: str) -> str {
+    let b: [u8] = raw
+    let n = b.len()
+    if n == 0u64 {
+        return ""
+    }
+    if b[0u64] == 9u8 {
+        slice_bytes_to_str(b, 1u64, n)
+    } else if n >= 2u64 && b[0u64] == 32u8 && b[1u64] == 32u8 {
+        slice_bytes_to_str(b, 2u64, n)
+    } else if b[0u64] == 32u8 {
+        slice_bytes_to_str(b, 1u64, n)
+    } else {
+        raw.clone()
+    }
+}
+
+/// Applies an `EditorCommand` to `doc` atomically (`editor.command`), recording an undo snapshot
+/// before any mutation and maintaining consistent block classification and indices.
+pub fn apply_command(mut doc: EditorDocument, cmd: EditorCommand) -> EditorDocument fails { EditorError } {
+    let n = doc.blocks.len()
+    match cmd {
+        .Indent(idx) => {
+            if idx >= n {
+                fail .OutOfBounds
+            }
+            push_doc_undo_snapshot(mut doc)
+            let cur = doc.blocks[idx].raw.clone()
+            doc.blocks[idx].raw = "  ${cur}"
+            reclassify_blocks(mut doc.blocks)
+            doc.dirty = true
+        }
+        .Outdent(idx) => {
+            if idx >= n {
+                fail .OutOfBounds
+            }
+            push_doc_undo_snapshot(mut doc)
+            let cur = doc.blocks[idx].raw.clone()
+            doc.blocks[idx].raw = outdent_raw(cur)
+            reclassify_blocks(mut doc.blocks)
+            doc.dirty = true
+        }
+        .MoveUp(idx) => {
+            if idx >= n {
+                fail .OutOfBounds
+            }
+            push_doc_undo_snapshot(mut doc)
+            if idx > 0u64 {
+                let upper = doc.blocks[idx - 1u64].clone()
+                let lower = doc.blocks[idx].clone()
+                doc.blocks[idx - 1u64] = move lower
+                doc.blocks[idx] = move upper
+                reclassify_blocks(mut doc.blocks)
+                doc.dirty = true
+            }
+        }
+        .MoveDown(idx) => {
+            if idx >= n {
+                fail .OutOfBounds
+            }
+            push_doc_undo_snapshot(mut doc)
+            if idx + 1u64 < n {
+                let upper = doc.blocks[idx].clone()
+                let lower = doc.blocks[idx + 1u64].clone()
+                doc.blocks[idx] = move lower
+                doc.blocks[idx + 1u64] = move upper
+                reclassify_blocks(mut doc.blocks)
+                doc.dirty = true
+            }
+        }
+        .ToggleCollapse(idx) => {
+            if idx >= n {
+                fail .OutOfBounds
+            }
+            push_doc_undo_snapshot(mut doc)
+            doc.blocks[idx].collapsed = !doc.blocks[idx].collapsed
+        }
+        .ToggleTask(idx) => {
+            if idx >= n {
+                fail .OutOfBounds
+            }
+            push_doc_undo_snapshot(mut doc)
+            let cur_raw = doc.blocks[idx].raw.clone()
+            let cur_kind = doc.blocks[idx].kind
+            doc.blocks[idx].raw = toggle_task_raw(cur_raw, cur_kind)
+            reclassify_blocks(mut doc.blocks)
+            doc.dirty = true
+        }
+        .InsertBelow { index, text } => {
+            if n == 0u64 {
+                if index != 0u64 {
+                    fail .OutOfBounds
+                }
+                push_doc_undo_snapshot(mut doc)
+                let seq = doc.next_block_seq
+                doc.next_block_seq = seq + 1u64
+                doc.blocks.push(EditorBlock {
+                    id: "blk-${seq}"
+                    line_idx: 0u64
+                    kind: .Paragraph
+                    indent: 0u64
+                    raw: text.clone()
+                    text: ""
+                    heading_level: 0u8
+                    task_done: false
+                    collapsed: false
+                    block_id: ""
+                })
+                reclassify_blocks(mut doc.blocks)
+                doc.dirty = true
+            } else {
+                if index >= n {
+                    fail .OutOfBounds
+                }
+                push_doc_undo_snapshot(mut doc)
+                let seq = doc.next_block_seq
+                doc.next_block_seq = seq + 1u64
+                let inserted = EditorBlock {
+                    id: "blk-${seq}"
+                    line_idx: index + 1u64
+                    kind: .Paragraph
+                    indent: 0u64
+                    raw: text.clone()
+                    text: ""
+                    heading_level: 0u8
+                    task_done: false
+                    collapsed: false
+                    block_id: ""
+                }
+                let rebuilt: Vec<EditorBlock> = Vec.with_capacity<EditorBlock>(n + 1u64)
+                for i in 0..(index + 1u64) {
+                    rebuilt.push(doc.blocks[i].clone())
+                }
+                rebuilt.push(move inserted)
+                for i in (index + 1u64)..n {
+                    rebuilt.push(doc.blocks[i].clone())
+                }
+                doc.blocks = move rebuilt
+                reclassify_blocks(mut doc.blocks)
+                doc.dirty = true
+            }
+        }
+        .DeleteBlock(idx) => {
+            if idx >= n {
+                fail .OutOfBounds
+            }
+            push_doc_undo_snapshot(mut doc)
+            let rebuilt: Vec<EditorBlock> = Vec.with_capacity<EditorBlock>(n - 1u64)
+            for i in 0..n {
+                if i != idx {
+                    rebuilt.push(doc.blocks[i].clone())
+                }
+            }
+            doc.blocks = move rebuilt
+            reclassify_blocks(mut doc.blocks)
+            doc.dirty = true
+        }
+        .UpdateText { index, raw } => {
+            if index >= n {
+                fail .OutOfBounds
+            }
+            push_doc_undo_snapshot(mut doc)
+            doc.blocks[index].raw = raw.clone()
+            reclassify_blocks(mut doc.blocks)
+            doc.dirty = true
+        }
+    }
+    doc.clone()
+}
+
+/// Restores the exact previous block snapshot from `doc.undo_stack`.
+pub fn undo_document(mut doc: EditorDocument) -> EditorDocument fails { EditorError } {
+    if doc.undo_stack.is_empty() {
+        fail .EmptyDocument
+    }
+    let last_idx = doc.undo_stack.len() - 1u64
+    let prev = doc.undo_stack[last_idx].clone()
+    doc.undo_stack.truncate(last_idx)
+    doc.blocks = move prev
+    reclassify_blocks(mut doc.blocks)
+    doc.clone()
+}
+
+// =============================================================================
+// Heading Outline Extraction (`editor.headings`)
+// =============================================================================
+
+/// Finds the line index right after YAML frontmatter (`--- ... ---`), or 0 if none.
+priv fn skip_frontmatter_end(lines: [str]) -> u64 {
+    let n = lines.len()
+    if n < 2u64 || strip_trailing_cr(lines[0u64]).trim() != "---" {
+        return 0u64
+    }
+    for j in 1..n {
+        if strip_trailing_cr(lines[j]).trim() == "---" {
+            return j + 1u64
+        }
+    }
+    0u64
+}
+
+/// Extracts ATX headings from `markdown` while strictly respecting YAML frontmatter
+/// and fenced code blocks (`` ``` `` and `~~~`).
+pub fn extract_headings(markdown: str) -> Vec<HeadingOutlineItem> {
+    let split = split_lines_lossless(markdown)
+    let lines = split.lines
+    let n = lines.len()
+    let out: Vec<HeadingOutlineItem> = []
+    let active_fence: Option<FenceOpen> = .None
+    let start_line = skip_frontmatter_end(lines.view_of())
+
+    for i in start_line..n {
+        let clean = strip_trailing_cr(lines[i])
+        if active_fence is .Some(fence) {
+            if is_fence_close_line(clean, fence) {
+                active_fence = .None
+            }
+            continue
+        }
+        if detect_fence_open(clean) is .Some(opened) {
+            active_fence = .Some(opened)
+            continue
+        }
+        let info = classify_non_fence_line(clean)
+        if info.kind is .Heading {
+            let slug = brulion_markdown.heading_slug(info.text)
+            out.push(HeadingOutlineItem {
+                level: info.heading_level
+                text: info.text
+                slug
+                line_idx: i
+                block_id: info.block_id
+            })
+        }
+    }
+    out
+}
+
+// =============================================================================
+// Block References & Vault Resolution (`editor.blockRefs`)
+// =============================================================================
+
+/// Validates that `s` is a non-empty Obsidian/Logseq block ID (`[A-Za-z0-9_-]+`).
+priv fn is_valid_block_id(s: str) -> bool {
+    let b: [u8] = s
+    if b.len() == 0u64 {
+        return false
+    }
+    for i in 0..b.len() {
+        if !is_valid_block_id_byte(b[i]) {
+            return false
+        }
+    }
+    true
+}
+
+/// Extracts all `^block-id` anchor definitions in `markdown` (outside YAML frontmatter & code fences).
+pub fn extract_block_anchors(markdown: str) -> Vec<BlockRefMatch> {
+    let split = split_lines_lossless(markdown)
+    let lines = split.lines
+    let n = lines.len()
+    let out: Vec<BlockRefMatch> = []
+    let active_fence: Option<FenceOpen> = .None
+    let start_line = skip_frontmatter_end(lines.view_of())
+
+    for i in start_line..n {
+        let clean = strip_trailing_cr(lines[i])
+        if active_fence is .Some(fence) {
+            if is_fence_close_line(clean, fence) {
+                active_fence = .None
+            }
+            continue
+        }
+        if detect_fence_open(clean) is .Some(opened) {
+            active_fence = .Some(opened)
+            continue
+        }
+        let bid = extract_line_block_id(clean)
+        if !bid.is_empty() {
+            let stripped = strip_trailing_block_id(clean)
+            // Standalone `^id` anchors the immediately preceding non-blank line (Obsidian §4).
+            let target_line = i
+            let target_text = stripped
+            if target_text.is_empty() && i > start_line {
+                let prev = strip_trailing_cr(lines[i - 1u64]).trim()
+                if !prev.is_empty() {
+                    target_line = i - 1u64
+                    target_text = prev
+                }
+            }
+            out.push(BlockRefMatch {
+                kind: .AnchorDef
+                raw: "^${bid}"
+                block_id: bid
+                target_page: ""
+                alias: ""
+                line_idx: i
+                resolved: true
+                resolved_path: ""
+                resolved_line_idx: target_line
+                resolved_text: target_text
+            })
+        }
+    }
+    out
+}
+
+/// Scans a single non-code line for `((^id))`, `((id))`, `[[Page#^id|Alias]]`, `![[Page#^id]]`, `[[#^id]]`.
+priv fn scan_line_block_refs(clean: str, line_idx: u64, mut out: Vec<BlockRefMatch>) {
+    let b: [u8] = clean
+    let n = b.len()
+    let i = 0u64
+    let in_code = false
+    let code_ticks = 0u64
+
+    while i < n {
+        // Track inline code spans (`...`) so code examples never trigger block refs
+        if b[i] == 96u8 {
+            let run = 0u64
+            while i + run < n && b[i + run] == 96u8 {
+                run = run + 1u64
+            }
+            if !in_code {
+                in_code = true
+                code_ticks = run
+            } else if run == code_ticks {
+                in_code = false
+                code_ticks = 0u64
+            }
+            i = i + run
+            continue
+        }
+        if in_code {
+            i = i + 1u64
+            continue
+        }
+
+        // 1. Paren block ref: `((^id))` or `((id))`
+        if i + 4u64 < n && b[i] == 40u8 && b[i + 1u64] == 40u8 {
+            let close = 0u64
+            let found_close = false
+            let j = i + 2u64
+            while j + 1u64 < n {
+                if b[j] == 41u8 && b[j + 1u64] == 41u8 {
+                    close = j
+                    found_close = true
+                    break
+                }
+                j = j + 1u64
+            }
+            if found_close {
+                let inner = slice_bytes_to_str(b, i + 2u64, close).trim()
+                let ib: [u8] = inner
+                let bid = if ib.len() > 0u64 && ib[0u64] == 94u8 {
+                    slice_bytes_to_str(ib, 1u64, ib.len())
+                } else {
+                    inner.clone()
+                }
+                if is_valid_block_id(bid) {
+                    out.push(BlockRefMatch {
+                        kind: .ParenRef
+                        raw: slice_bytes_to_str(b, i, close + 2u64)
+                        block_id: bid
+                        target_page: ""
+                        alias: ""
+                        line_idx
+                        resolved: false
+                        resolved_path: ""
+                        resolved_line_idx: 0u64
+                        resolved_text: ""
+                    })
+                    i = close + 2u64
+                    continue
+                }
+            }
+        }
+
+        // 2. Wiki block ref / embed: `[[Page#^id]]`, `[[Page#^id|Alias]]`, `![[Page#^id]]`, `[[#^id]]`
+        let is_embed = i + 4u64 < n && b[i] == 33u8 && b[i + 1u64] == 91u8 && b[i + 2u64] == 91u8
+        let is_wiki = !is_embed && i + 3u64 < n && b[i] == 91u8 && b[i + 1u64] == 91u8
+        if is_embed || is_wiki {
+            let start_inner = if is_embed { i + 3u64 } else { i + 2u64 }
+            let close = 0u64
+            let found_close = false
+            let j = start_inner
+            while j + 1u64 < n {
+                if b[j] == 93u8 && b[j + 1u64] == 93u8 {
+                    close = j
+                    found_close = true
+                    break
+                }
+                j = j + 1u64
+            }
+            if found_close {
+                let inner = slice_bytes_to_str(b, start_inner, close)
+                let ib: [u8] = inner
+                // Split optional `|alias`
+                let pipe_pos = ib.len()
+                for k in 0..ib.len() {
+                    if ib[k] == 124u8 {
+                        pipe_pos = k
+                        break
+                    }
+                }
+                let link_part = slice_bytes_to_str(ib, 0u64, pipe_pos)
+                let alias_part = if pipe_pos < ib.len() {
+                    slice_bytes_to_str(ib, pipe_pos + 1u64, ib.len()).trim()
+                } else {
+                    ""
+                }
+                // Look for `#^block-id` inside link_part
+                let lb: [u8] = link_part
+                let hash_caret = lb.len()
+                let k = 0u64
+                while k + 1u64 < lb.len() {
+                    if lb[k] == 35u8 && lb[k + 1u64] == 94u8 {
+                        hash_caret = k
+                        break
+                    }
+                    k = k + 1u64
+                }
+                if hash_caret < lb.len() {
+                    let target_page = slice_bytes_to_str(lb, 0u64, hash_caret).trim()
+                    let bid = slice_bytes_to_str(lb, hash_caret + 2u64, lb.len()).trim()
+                    if is_valid_block_id(bid) {
+                        out.push(BlockRefMatch {
+                            kind: if is_embed { .WikiBlockEmbed } else { .WikiBlockRef }
+                            raw: slice_bytes_to_str(b, i, close + 2u64)
+                            block_id: bid
+                            target_page
+                            alias: alias_part
+                            line_idx
+                            resolved: false
+                            resolved_path: ""
+                            resolved_line_idx: 0u64
+                            resolved_text: ""
+                        })
+                        i = close + 2u64
+                        continue
+                    }
+                }
+            }
+        }
+
+        i = i + 1u64
+    }
+}
+
+/// Extracts all block references (`((^id))`, `((id))`, `[[Page#^id]]`, `![[Page#^id]]`, `[[#^id]]`)
+/// from `markdown` while ignoring YAML frontmatter, fenced code blocks, and inline code spans.
+pub fn extract_block_refs(markdown: str) -> Vec<BlockRefMatch> {
+    let split = split_lines_lossless(markdown)
+    let lines = split.lines
+    let n = lines.len()
+    let out: Vec<BlockRefMatch> = []
+    let active_fence: Option<FenceOpen> = .None
+    let start_line = skip_frontmatter_end(lines.view_of())
+
+    for i in start_line..n {
+        let clean = strip_trailing_cr(lines[i])
+        if active_fence is .Some(fence) {
+            if is_fence_close_line(clean, fence) {
+                active_fence = .None
+            }
+            continue
+        }
+        if detect_fence_open(clean) is .Some(opened) {
+            active_fence = .Some(opened)
+            continue
+        }
+        scan_line_block_refs(clean, i, mut out)
+    }
+    out
+}
+
+priv fn find_anchor_in_content(content: str, target_id_folded: str) -> Option<(u64, str)> {
+    let anchors = extract_block_anchors(content)
+    for a in anchors {
+        if brulion_vault.fold_case(a.block_id) == target_id_folded {
+            return .Some((a.resolved_line_idx, a.resolved_text.clone()))
+        }
+    }
+    .None
+}
+
+/// Finds a block anchor `^block-id` anywhere in `idx` (deterministic sorted path order).
+pub fn find_block_by_id(idx: brulion_index.VaultIndex, block_id: str) -> Option<BlockRefMatch> {
+    let cleaned = block_id.trim()
+    let cb: [u8] = cleaned
+    let raw_id = if cb.len() > 0u64 && cb[0u64] == 94u8 {
+        slice_bytes_to_str(cb, 1u64, cb.len())
+    } else {
+        cleaned
+    }
+    if !is_valid_block_id(raw_id) {
+        return .None
+    }
+    let id_folded = brulion_vault.fold_case(raw_id)
+    let keys: Vec<str> = []
+    for k in idx.pages.keys_view() {
+        keys.push(k.clone())
+    }
+    keys.sort()
+    for k in keys {
+        if idx.pages.get_view(k) is .Some(p) {
+            if find_anchor_in_content(p.content, id_folded) is .Some(found) {
+                return .Some(BlockRefMatch {
+                    kind: .AnchorDef
+                    raw: "^${raw_id}"
+                    block_id: raw_id
+                    target_page: p.title.clone()
+                    alias: ""
+                    line_idx: found.0
+                    resolved: true
+                    resolved_path: p.path.clone()
+                    resolved_line_idx: found.0
+                    resolved_text: found.1
+                })
+            }
+        }
+    }
+    .None
+}
+
+/// Extracts and resolves all block references in `markdown` against `idx` (`editor.blockRefs`).
+/// Resolves `[[Page#^id]]` via `VaultIndex.resolve_link`, and `((^id))` / `[[#^id]]` against
+/// same-document anchors first and then across all indexed vault pages deterministically.
+pub fn resolve_block_refs(idx: brulion_index.VaultIndex, markdown: str) -> Vec<BlockRefMatch> {
+    let refs = extract_block_refs(markdown)
+    let local_anchors = extract_block_anchors(markdown)
+    let sorted_keys: Vec<str> = []
+    for k in idx.pages.keys_view() {
+        sorted_keys.push(k.clone())
+    }
+    sorted_keys.sort()
+
+    for i in 0..refs.len() {
+        let id_folded = brulion_vault.fold_case(refs[i].block_id)
+        let target_page = refs[i].target_page.clone()
+        if !target_page.is_empty() {
+            if idx.resolve_link(target_page) is .Some(page_path) {
+                let page_key = brulion_vault.fold_case(page_path)
+                if idx.pages.get_view(page_key) is .Some(p) {
+                    if find_anchor_in_content(p.content, id_folded) is .Some(found) {
+                        refs[i].resolved = true
+                        refs[i].resolved_path = p.path.clone()
+                        refs[i].resolved_line_idx = found.0
+                        refs[i].resolved_text = found.1
+                    }
+                }
+            }
+        } else {
+            // 1. Check same-document anchor first
+            let found_local = for la in local_anchors {
+                if brulion_vault.fold_case(la.block_id) == id_folded {
+                    refs[i].resolved = true
+                    refs[i].resolved_path = ""
+                    refs[i].resolved_line_idx = la.resolved_line_idx
+                    refs[i].resolved_text = la.resolved_text.clone()
+                    break true
+                }
+            } else {
+                false
+            }
+            // 2. Otherwise search vault pages in sorted path order
+            if !found_local {
+                for k in sorted_keys {
+                    if idx.pages.get_view(k) is .Some(p) {
+                        if find_anchor_in_content(p.content, id_folded) is .Some(found) {
+                            refs[i].resolved = true
+                            refs[i].resolved_path = p.path.clone()
+                            refs[i].resolved_line_idx = found.0
+                            refs[i].resolved_text = found.1
+                            break
+                        }
+                    }
+                }
+            }
+        }
+    }
+    refs
+}
+
+// =============================================================================
+// Smart Live Input Rules (`editor.inputRule`)
+// =============================================================================
+
+/// Clamps `byte_offset` down to the nearest valid UTF-8 codepoint boundary in `s`.
+priv fn clamp_utf8_boundary(s: str, byte_offset: u64) -> u64 {
+    let b: [u8] = s
+    let pos = if byte_offset > b.len() { b.len() } else { byte_offset }
+    while pos > 0u64 && pos < b.len() && (b[pos] & 0xC0u8) == 0x80u8 {
+        pos = pos - 1u64
+    }
+    pos
+}
+
+/// Returns true if `prefix` leaves the cursor inside an unclosed inline code span, inline math,
+/// or URL where typography replacements (`->`, `<-`, `--`) must not fire.
+priv fn is_inline_rule_protected(prefix: str) -> bool {
+    let b: [u8] = prefix
+    let n = b.len()
+    let ticks = 0u64
+    let dollars = 0u64
+    let i = 0u64
+    while i < n {
+        if b[i] == 92u8 && i + 1u64 < n {
+            i = i + 2u64
+            continue
+        }
+        if b[i] == 96u8 {
+            ticks = ticks + 1u64
+        } else if b[i] == 36u8 && (ticks % 2u64) == 0u64 {
+            dollars = dollars + 1u64
+        }
+        i = i + 1u64
+    }
+    if (ticks % 2u64) == 1u64 || (dollars % 2u64) == 1u64 {
+        return true
+    }
+    // Check if the current whitespace-delimited token is a URL
+    let tok_start = n
+    while tok_start > 0u64 && !is_ascii_ws(b[tok_start - 1u64]) {
+        tok_start = tok_start - 1u64
+    }
+    let tok = to_ascii_lower(slice_bytes_to_str(b, tok_start, n))
+    tok.starts_with("http://") || tok.starts_with("https://") || tok.starts_with("mailto:")
+}
+
+/// Evaluates live editor input rules at `(line, cursor_col)` (`editor.inputRule`):
+/// - Block triggers at line start: `[] ` -> `- [ ] `, `[x] ` -> `- [x] `, `# `..`###### ` heading,
+///   `> ` quote / `> [!kind] ` callout.
+/// - Inline typography rules (protected in inline code, math, and URLs):
+///   `->` -> `→`, `<-` -> `←`, `--` (not `---`) -> `—`.
+pub fn apply_input_rule(line: str, cursor_col: u64) -> InputRuleResult {
+    let col = clamp_utf8_boundary(line, cursor_col)
+    let b: [u8] = line
+    let n = b.len()
+    let prefix = slice_bytes_to_str(b, 0u64, col)
+    let suffix = slice_bytes_to_str(b, col, n)
+    let pb: [u8] = prefix
+    let ws = skip_leading_ws(pb)
+    let lead = slice_bytes_to_str(pb, 0u64, ws)
+    let trimmed_prefix = slice_bytes_to_str(pb, ws, pb.len())
+
+    // 1. Task triggers at line start (preserving leading indentation)
+    if trimmed_prefix == "[] " {
+        let replacement = "${lead}- [ ] "
+        return InputRuleResult {
+            matched: true
+            rule_name: "task_open"
+            line: "${replacement}${suffix}"
+            cursor_col: replacement.len()
+            block_kind: .Some(.Task)
+            heading_level: 0u8
+        }
+    }
+    if trimmed_prefix == "[x] " || trimmed_prefix == "[X] " {
+        let replacement = "${lead}- [x] "
+        return InputRuleResult {
+            matched: true
+            rule_name: "task_done"
+            line: "${replacement}${suffix}"
+            cursor_col: replacement.len()
+            block_kind: .Some(.Task)
+            heading_level: 0u8
+        }
+    }
+
+    // 2. Heading trigger `# ` .. `###### ` at line start (<= 3 leading spaces)
+    if ws <= 3u64 {
+        let tb: [u8] = trimmed_prefix
+        if tb.len() >= 2u64 && tb.len() <= 7u64 && tb[tb.len() - 1u64] == 32u8 {
+            let all_hashes = for j in 0..(tb.len() - 1u64) {
+                if tb[j] != 35u8 {
+                    break false
+                }
+            } else {
+                true
+            }
+            if all_hashes {
+                let level = (tb.len() - 1u64).to_u8()
+                return InputRuleResult {
+                    matched: true
+                    rule_name: "heading"
+                    line: line.clone()
+                    cursor_col: col
+                    block_kind: .Some(.Heading)
+                    heading_level: level
+                }
+            }
+        }
+    }
+
+    // 3. Quote & callout triggers at line start
+    if trimmed_prefix == "> " {
+        return InputRuleResult {
+            matched: true
+            rule_name: "quote"
+            line: line.clone()
+            cursor_col: col
+            block_kind: .Some(.Quote)
+            heading_level: 0u8
+        }
+    }
+    if trimmed_prefix.starts_with("> [!") && trimmed_prefix.ends_with("] ") {
+        return InputRuleResult {
+            matched: true
+            rule_name: "callout"
+            line: line.clone()
+            cursor_col: col
+            block_kind: .Some(.Quote)
+            heading_level: 0u8
+        }
+    }
+
+    // 4. Inline typography triggers (skipped in code spans, math, and URLs)
+    if !is_inline_rule_protected(prefix) {
+        if prefix.ends_with("->") {
+            let head = slice_bytes_to_str(pb, 0u64, pb.len() - 2u64)
+            let repl = "${head}→"
+            return InputRuleResult {
+                matched: true
+                rule_name: "arrow_right"
+                line: "${repl}${suffix}"
+                cursor_col: repl.len()
+                block_kind: .None
+                heading_level: 0u8
+            }
+        }
+        if prefix.ends_with("<-") {
+            let head = slice_bytes_to_str(pb, 0u64, pb.len() - 2u64)
+            let repl = "${head}←"
+            return InputRuleResult {
+                matched: true
+                rule_name: "arrow_left"
+                line: "${repl}${suffix}"
+                cursor_col: repl.len()
+                block_kind: .None
+                heading_level: 0u8
+            }
+        }
+        if prefix.ends_with("--") && !prefix.ends_with("---") {
+            let head = slice_bytes_to_str(pb, 0u64, pb.len() - 2u64)
+            let repl = "${head}—"
+            return InputRuleResult {
+                matched: true
+                rule_name: "em_dash"
+                line: "${repl}${suffix}"
+                cursor_col: repl.len()
+                block_kind: .None
+                heading_level: 0u8
+            }
+        }
+    }
+
+    InputRuleResult {
+        matched: false
+        rule_name: ""
+        line: line.clone()
+        cursor_col: col
+        block_kind: .None
+        heading_level: 0u8
+    }
+}

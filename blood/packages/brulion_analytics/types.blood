@@ -1,0 +1,346 @@
+namespace brulion_analytics
+
+/// Unified error type for `brulion_analytics` (stats, periodic notes, day scheduler, AI usage/limits/reports).
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum AnalyticsError {
+    InvalidDate
+    InvalidTime
+    InvalidPeriod
+    InvalidPath
+    InvalidWindow
+    InvalidSchedule
+    InvalidInterval
+    QuotaExceeded
+    MalformedInput
+}
+
+/// UI localization language supported across Brulion (Polish, English, German).
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum UiLocale {
+    Polish
+    English
+    German
+}
+
+/// Canonical two-letter locale code (`"pl"`, `"en"`, `"de"`).
+pub fn locale_code(locale: UiLocale) -> str {
+    match locale {
+        .Polish => "pl"
+        .English => "en"
+        .German => "de"
+    }
+}
+
+/// Parses a locale identifier (`"pl"`, `"pl-PL"`, `"en"`, `"de"`, etc.), defaulting to `.English`.
+pub fn parse_locale(raw: str) -> UiLocale {
+    let lo = brulion_vault.fold_case(raw.trim())
+    if lo == "pl" || lo.starts_with("pl-") || lo.starts_with("pl_") || lo == "polish" || lo == "polski" {
+        .Polish
+    } else if lo == "de" || lo.starts_with("de-") || lo.starts_with("de_") || lo == "german" || lo == "deutsch" {
+        .German
+    } else {
+        .English
+    }
+}
+
+/// Grammatical month name form for localized labels (`brulion-periodic` / `brulion-dates`).
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum MonthForm {
+    Nominative
+    Genitive
+    Short
+}
+
+/// Exact Polish noun declension for non-negative integers (`1 minuta`, `2 minuty`, `5 minut`, `22 minuty`).
+pub fn polish_plural(n: u64, one: str, few: str, many: str) -> str {
+    if n == 1u64 {
+        return one.clone()
+    }
+    let mod100 = n % 100u64
+    let mod10 = n % 10u64
+    if mod10 >= 2u64 && mod10 <= 4u64 && (mod100 < 12u64 || mod100 > 14u64) {
+        few.clone()
+    } else {
+        many.clone()
+    }
+}
+
+/// Localized month name for `month` in `1..=12` (Polish nominative/genitive/short, English full/short, German full/short).
+pub fn month_name(month: u8, locale: UiLocale, form: MonthForm) -> str {
+    match locale {
+        .Polish => match form {
+            .Nominative => match month {
+                1u8 => "styczeń"
+                2u8 => "luty"
+                3u8 => "marzec"
+                4u8 => "kwiecień"
+                5u8 => "maj"
+                6u8 => "czerwiec"
+                7u8 => "lipiec"
+                8u8 => "sierpień"
+                9u8 => "wrzesień"
+                10u8 => "październik"
+                11u8 => "listopad"
+                12u8 => "grudzień"
+                _ => ""
+            }
+            .Genitive => match month {
+                1u8 => "stycznia"
+                2u8 => "lutego"
+                3u8 => "marca"
+                4u8 => "kwietnia"
+                5u8 => "maja"
+                6u8 => "czerwca"
+                7u8 => "lipca"
+                8u8 => "sierpnia"
+                9u8 => "września"
+                10u8 => "października"
+                11u8 => "listopada"
+                12u8 => "grudnia"
+                _ => ""
+            }
+            .Short => match month {
+                1u8 => "sty"
+                2u8 => "lut"
+                3u8 => "mar"
+                4u8 => "kwi"
+                5u8 => "maj"
+                6u8 => "cze"
+                7u8 => "lip"
+                8u8 => "sie"
+                9u8 => "wrz"
+                10u8 => "paź"
+                11u8 => "lis"
+                12u8 => "gru"
+                _ => ""
+            }
+        }
+        .English => match form {
+            .Short => match month {
+                1u8 => "Jan"
+                2u8 => "Feb"
+                3u8 => "Mar"
+                4u8 => "Apr"
+                5u8 => "May"
+                6u8 => "Jun"
+                7u8 => "Jul"
+                8u8 => "Aug"
+                9u8 => "Sep"
+                10u8 => "Oct"
+                11u8 => "Nov"
+                12u8 => "Dec"
+                _ => ""
+            }
+            .Nominative | .Genitive => match month {
+                1u8 => "January"
+                2u8 => "February"
+                3u8 => "March"
+                4u8 => "April"
+                5u8 => "May"
+                6u8 => "June"
+                7u8 => "July"
+                8u8 => "August"
+                9u8 => "September"
+                10u8 => "October"
+                11u8 => "November"
+                12u8 => "December"
+                _ => ""
+            }
+        }
+        .German => match form {
+            .Short => match month {
+                1u8 => "Jan."
+                2u8 => "Feb."
+                3u8 => "März"
+                4u8 => "Apr."
+                5u8 => "Mai"
+                6u8 => "Juni"
+                7u8 => "Juli"
+                8u8 => "Aug."
+                9u8 => "Sep."
+                10u8 => "Okt."
+                11u8 => "Nov."
+                12u8 => "Dez."
+                _ => ""
+            }
+            .Nominative | .Genitive => match month {
+                1u8 => "Januar"
+                2u8 => "Februar"
+                3u8 => "März"
+                4u8 => "April"
+                5u8 => "Mai"
+                6u8 => "Juni"
+                7u8 => "Juli"
+                8u8 => "August"
+                9u8 => "September"
+                10u8 => "Oktober"
+                11u8 => "November"
+                12u8 => "Dezember"
+                _ => ""
+            }
+        }
+    }
+}
+
+/// Capitalizes the first Unicode code point of a lowercase Polish/English/German word.
+pub fn capitalize_first(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    let first = true
+    for c in s.chars() {
+        if first {
+            first = false
+            if c >= 97u32 && c <= 122u32 {
+                out.push_byte((c - 32u32).to_u8())
+            } else if c == 0x0105u32 {
+                out.push_str("Ą")
+            } else if c == 0x0107u32 {
+                out.push_str("Ć")
+            } else if c == 0x0119u32 {
+                out.push_str("Ę")
+            } else if c == 0x0142u32 {
+                out.push_str("Ł")
+            } else if c == 0x0144u32 {
+                out.push_str("Ń")
+            } else if c == 0x00F3u32 {
+                out.push_str("Ó")
+            } else if c == 0x015Bu32 {
+                out.push_str("Ś")
+            } else if c == 0x017Au32 {
+                out.push_str("Ź")
+            } else if c == 0x017Cu32 {
+                out.push_str("Ż")
+            } else if c == 0x00E4u32 {
+                out.push_str("Ä")
+            } else if c == 0x00F6u32 {
+                out.push_str("Ö")
+            } else if c == 0x00FCu32 {
+                out.push_str("Ü")
+            } else {
+                brulion_vault.push_codepoint(mut out, c)
+            }
+        } else {
+            brulion_vault.push_codepoint(mut out, c)
+        }
+    }
+    out.to_str() ?? s.clone()
+}
+
+/// Formats an unsigned integer zero-padded to at least `width` digits.
+pub fn zero_pad_u64(v: u64, width: u64) -> str {
+    let digits = "${v}"
+    if digits.len() >= width {
+        return digits
+    }
+    let out = std.text.Builder.with_capacity(width)
+    for _ in 0..(width - digits.len()) {
+        out.push_byte(48u8)
+    }
+    out.push_str(digits)
+    out.finish()
+}
+
+/// Formats exact integer microdollars (`1 USD = 1_000_000 microdollars`) as `$X.XXXX` (zero floating-point drift).
+pub fn format_microdollars_usd(micros: u64) -> str {
+    let whole = micros / 1_000_000u64
+    let frac4 = (micros % 1_000_000u64) / 100u64
+    let frac_str = zero_pad_u64(frac4, 4u64)
+    let out = std.text.Builder.with_capacity(16u64)
+    out.push_byte(36u8)
+    out.push_str("${whole}.${frac_str}")
+    out.finish()
+}
+
+/// Formats exact integer microdollars to full 6-digit microdollar precision (`$X.XXXXXX`).
+pub fn format_microdollars_exact(micros: u64) -> str {
+    let whole = micros / 1_000_000u64
+    let frac6 = micros % 1_000_000u64
+    let frac_str = zero_pad_u64(frac6, 6u64)
+    let out = std.text.Builder.with_capacity(20u64)
+    out.push_byte(36u8)
+    out.push_str("${whole}.${frac_str}")
+    out.finish()
+}
+
+/// Formats basis points (`10000 = 100.0%`) as exact decimal percentage without floats.
+pub fn format_bps_percent(bps: u64) -> str {
+    let whole = bps / 100u64
+    let tenths = (bps % 100u64) / 10u64
+    "${whole}.${tenths}%"
+}
+
+/// Formats a minute-of-day (`0..=1440`) as `HH:MM` (`1440` formats as `"24:00"`).
+pub fn format_minutes_hm(minutes: u64) -> str {
+    let clamped = std.num.min(minutes, 1440u64)
+    let h = clamped / 60u64
+    let m = clamped % 60u64
+    "${zero_pad_u64(h, 2u64)}:${zero_pad_u64(m, 2u64)}"
+}
+
+/// Extracts a valid UTF-8 byte slice `[start..end)` from `s`.
+priv fn slice_bytes(s: str, start: u64, end: u64) -> str {
+    let b: [u8] = s
+    if start >= end || start >= b.len() {
+        return ""
+    }
+    let hi = std.num.min(end, b.len())
+    let out = std.bytes.Bytes.with_capacity(hi - start)
+    out.push_bytes(b[start..hi])
+    out.to_str() ?? ""
+}
+
+/// Parses an ASCII unsigned decimal string strictly (no signs, spaces, or non-digits).
+priv fn parse_strict_u64(s: str) -> Option<u64> {
+    let b: [u8] = s
+    if b.len() == 0u64 || b.len() > 19u64 {
+        return .None
+    }
+    let acc = 0u64
+    for i in 0..b.len() {
+        let ch = b[i]
+        if ch < 48u8 || ch > 57u8 {
+            return .None
+        }
+        acc = acc * 10u64 + (ch - 48u8).to_u64()
+    }
+    .Some(acc)
+}
+
+/// Collapses ASCII whitespace runs (`' '`, `'\t'`, `'\n'`, `'\r'`) into single spaces and trims ends.
+priv fn simplify_ws(s: str) -> str {
+    let b: [u8] = s
+    let out = std.bytes.Bytes.with_capacity(b.len())
+    let pending_space = false
+    let wrote_any = false
+    for i in 0..b.len() {
+        let ch = b[i]
+        let is_sp = ch == 32u8 || ch == 9u8 || ch == 10u8 || ch == 13u8
+        if is_sp {
+            if wrote_any {
+                pending_space = true
+            }
+        } else {
+            if pending_space {
+                out.push_byte(32u8)
+                pending_space = false
+            }
+            out.push_byte(ch)
+            wrote_any = true
+        }
+    }
+    out.to_str() ?? ""
+}
+
+/// Splits a string on ASCII spaces, omitting empty tokens.
+priv fn split_ascii_words(s: str) -> Vec<str> {
+    let simp = simplify_ws(s)
+    if simp.is_empty() {
+        return []
+    }
+    let out: Vec<str> = []
+    for tok in simp.split(" ") {
+        if !tok.is_empty() {
+            out.push(tok.clone())
+        }
+    }
+    out
+}

@@ -1,0 +1,150 @@
+namespace brulion_dates
+
+/// Lifecycle phase of a single Brulion reminder or alarm (docs/SYNTAX.md §6).
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum ReminderPhase {
+    Pending
+    Firing
+    Snoozed
+    Dismissed
+    SuppressedDone
+}
+
+/// Deterministic reminder/alarm state machine enforcing Brulion §6 invariants:
+/// 1. Completed or cancelled tasks NEVER enter `Firing`.
+/// 2. Alarms (`is_alarm == true`) stay `Firing` until explicitly dismissed or snoozed.
+/// 3. Non-recurring reminders terminate in `Dismissed`; recurring reminders reschedule strictly
+///    in the future (`due_min > prev_due_min`) and return to `Pending`.
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub struct ReminderEntry {
+    pub phase: ReminderPhase
+    pub due_min: i64
+    pub snooze_until_min: i64
+    pub is_alarm: bool
+    pub recurring: bool
+    pub repeat_minutes: i64
+    pub task_completed: bool
+    pub fired_count: u64
+}
+
+@derive(Copy, Eq, Hash, Show)
+pub enum ReminderKind {
+    Reminder
+    Alarm
+}
+
+@derive(Copy, Eq, Hash, Show)
+pub enum ReminderRepeat {
+    Once
+    EveryMinutes(i64)
+}
+
+pub fn make_reminder(due_min: i64, kind: ReminderKind, repeat: ReminderRepeat) -> ReminderEntry
+    requires match repeat { .Once => true, .EveryMinutes(m) => m > 0i64 }
+{
+    let is_alarm = kind is .Alarm
+    let recurring = !(repeat is .Once)
+    let repeat_minutes = match repeat {
+        .Once => 0i64
+        .EveryMinutes(m) => m
+    }
+    ReminderEntry {
+        phase: .Pending
+        due_min
+        snooze_until_min: due_min
+        is_alarm
+        recurring
+        repeat_minutes
+        task_completed: false
+        fired_count: 0u64
+    }
+}
+
+/// Advances wall-clock time to `now_min`, firing any pending/snoozed reminder whose time arrived
+/// and whose owning task is not completed.
+pub fn reminder_tick(entry: ReminderEntry, now_min: i64) -> ReminderEntry
+    ensures { r => !r.task_completed || !(r.phase is .Firing) }
+{
+    if entry.task_completed {
+        return ReminderEntry { phase: .SuppressedDone, ..entry }
+    }
+    match entry.phase {
+        .Pending => {
+            if now_min >= entry.due_min {
+                ReminderEntry {
+                    phase: .Firing
+                    fired_count: entry.fired_count + 1u64
+                    ..entry
+                }
+            } else {
+                entry
+            }
+        }
+        .Snoozed => {
+            if now_min >= entry.snooze_until_min {
+                ReminderEntry {
+                    phase: .Firing
+                    fired_count: entry.fired_count + 1u64
+                    ..entry
+                }
+            } else {
+                entry
+            }
+        }
+        .Firing => entry
+        .Dismissed => entry
+        .SuppressedDone => entry
+    }
+}
+
+/// Snoozes a currently firing reminder/alarm by `delta_min > 0` minutes from `now_min`.
+pub fn reminder_snooze(entry: ReminderEntry, now_min: i64, delta_min: i64) -> ReminderEntry
+    requires delta_min > 0i64
+{
+    if entry.task_completed {
+        return ReminderEntry { phase: .SuppressedDone, ..entry }
+    }
+    match entry.phase {
+        .Firing => ReminderEntry {
+            phase: .Snoozed
+            snooze_until_min: now_min + delta_min
+            ..entry
+        }
+        _ => entry
+    }
+}
+
+/// Dismisses a firing or snoozed reminder; recurring reminders immediately advance strictly
+/// forward to their next occurrence.
+pub fn reminder_dismiss(entry: ReminderEntry) -> ReminderEntry {
+    if entry.task_completed {
+        return ReminderEntry { phase: .SuppressedDone, ..entry }
+    }
+    match entry.phase {
+        .Firing | .Snoozed => {
+            if entry.recurring && entry.repeat_minutes > 0i64 {
+                let next_due = entry.due_min + entry.repeat_minutes
+                ReminderEntry {
+                    phase: .Pending
+                    due_min: next_due
+                    snooze_until_min: next_due
+                    ..entry
+                }
+            } else {
+                ReminderEntry { phase: .Dismissed, ..entry }
+            }
+        }
+        _ => entry
+    }
+}
+
+/// Marks the owning task as done or cancelled: immediately suppresses any active or pending alarm.
+pub fn reminder_mark_done(entry: ReminderEntry) -> ReminderEntry
+    ensures { r => r.task_completed && !(r.phase is .Firing) }
+{
+    ReminderEntry {
+        phase: .SuppressedDone
+        task_completed: true
+        ..entry
+    }
+}

@@ -30,6 +30,10 @@ crate-type = ["cdylib", "rlib"]
 # port, open only to the holder of a token the app writes for the test (`src/e2e_control.rs`).
 # Windows has no control socket yet, so its tests come this way. Never in a release build.
 e2e = []
+# Links the native Blood C11 ABI engine (`libbrulion_blood`, built from `blood/packages/brulion_cabi`
+# via `./blood/scripts/build-cabi.sh`) into `src-tauri` while preserving the Tauri v2 + React 19 UI
+# and keeping audited E2EE (`encryption.*`/`lock.*`) and TLS pinned to Rust.
+blood-engine = []
 
 [build-dependencies]
 tauri-build = { version = "2.7", features = [] }

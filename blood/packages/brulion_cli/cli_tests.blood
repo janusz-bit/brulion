@@ -1,0 +1,497 @@
+namespace brulion_cli
+
+test "end-to-end Waves 1-3 CLI, 229-method AppShell, MCP stdio, IPC, history/trash, templates, comments over MemFs" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let rc1 = run_cli(["init", "/vault"])?
+        assert rc1 == 0u8
+
+        // Exact parity check with nix/packages/cli-rs.nix:
+        let rc2 = run_cli(["--vault", "/vault", "--now", "2026-10-14 10:30", "capture", "Zadzwonić jutro o 9"])?
+        assert rc2 == 0u8
+        let journal = brulion_vault.read_note("/vault", "journals/2026-10-14.md")?
+        assert journal.contains("- [ ] Zadzwonić ⏰ 2026-10-15 09:00")
+
+        // Seed Wave 2 + Wave 3 notes (full AST, flashcards, gym workout, template, conflict copy)
+        let _ = brulion_vault.write_note("/vault", "Projekty/Plan.md", sample_note_markdown())?
+        let _ = brulion_vault.write_note("/vault", "Fiszki/Polski.md", "# Fiszki #fiszki/polski\n\nStolica Polski::Warszawa\nNajwiększa rzeka:::Wisła\n")?
+        let _ = brulion_vault.write_note("/vault", "journals/2026-10-13.md", "# 2026-10-13\n\ntrening:: Przysiad 4×5 100 kg\nwaga:: 78,5 kg\n")?
+        let _ = brulion_vault.write_note("/vault", "Templates/Spotkanie.md", "# {{title}}\nData: {{date}}\n{{cursor}}Notatki\n")?
+        let _ = brulion_vault.write_note("/vault", "Sync.md", "# Lokalna\n")?
+        let _ = brulion_vault.write_note("/vault", "Sync.conflict-20261014.md", "# Zdalna\n")?
+
+        assert run_cli(["--vault", "/vault", "info"])? == 0u8
+        assert run_cli(["--vault", "/vault", "search", "Zadzwonić"])? == 0u8
+        assert run_cli(["calc", "20% of 150"])? == 0u8
+        assert run_cli(["--vault", "/vault", "ast", "Projekty/Plan.md"])? == 0u8
+        assert run_cli(["--vault", "/vault", "query", "not done\ntag includes #ogród"])? == 0u8
+        assert run_cli(["--vault", "/vault", "card", "stats"])? == 0u8
+        assert run_cli(["--vault", "/vault", "gym", "volume"])? == 0u8
+        assert run_cli(["--vault", "/vault", "gym", "weights"])? == 0u8
+        assert run_cli(["gym", "exercises", "przysiad"])? == 0u8
+
+        // Wave 3 CLI commands: template, comment, conflict, trash, history, shell, mcp, ipc
+        assert run_cli(["--vault", "/vault", "template", "list"])? == 0u8
+        assert run_cli(["--vault", "/vault", "--now", "2026-10-14 10:30", "template", "apply", "Templates/Spotkanie.md", "Notatki/Sprint.md", "Sprint 1"])? == 0u8
+        let created_from_tpl = brulion_vault.read_note("/vault", "Notatki/Sprint.md")?
+        assert created_from_tpl.contains("# Sprint 1")
+        assert created_from_tpl.contains("2026-10-14")
+
+        assert run_cli(["--vault", "/vault", "comment", "add", "Projekty/Plan.md", "Janusz", "Dobry plan"])? == 0u8
+        assert run_cli(["--vault", "/vault", "comment", "list", "Projekty/Plan.md"])? == 0u8
+
+        assert run_cli(["--vault", "/vault", "conflict", "list"])? == 0u8
+        assert run_cli(["--vault", "/vault", "conflict", "resolve", "Sync.conflict-20261014.md", "local"])? == 0u8
+        assert run_cli(["--vault", "/vault", "trash", "list"])? == 0u8
+
+        // Read-only capture MUST be refused with exit code 7
+        assert run_cli(["--vault", "/vault", "--read-only", "capture", "Blocked"])? == 7u8
+
+        // Canonical 229-method AppShell CLI dispatch: NativeBlood ok, RustCryptoFfi fails closed!
+        assert run_cli(["--vault", "/vault", "shell", "app.bootstrap", "{}"])? == 0u8
+        assert run_cli(["--vault", "/vault", "shell", "encryption.status", "{\"pageId\":\"Projekty/Plan.md\"}"])? == 1u8
+
+        // Live MCP stdio session via Capture feed_text (multi-message NDJSON stream)
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.feed_text(
+            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{},\"clientInfo\":{\"name\":\"test\",\"version\":\"1\"}}}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\",\"params\":{}}\n"
+        )
+        let mcp_rc = run_cli(["--vault", "/vault", "--read-only", "mcp"])?
+        assert mcp_rc == 0u8
+        let mcp_out = std.sys.Stdio.Capture.stdout_text()?
+        assert mcp_out.contains("protocolVersion")
+        assert mcp_out.contains("brulion_search")
+
+        // Live IPC NDJSON command
+        let ipc_req = brulion_ipc.encode_ndjson_request(7i64, "secret-tok", "app.state", "{}")?
+        assert run_cli(["ipc", "secret-tok", ipc_req])? == 0u8
+
+        // Wave 4 CLI commands: backup, export, qr, spell, sync, ext, macro, agent, vim
+        assert run_cli(["--vault", "/vault", "backup", "create"])? == 0u8
+        assert run_cli(["--vault", "/vault", "backup", "list"])? == 0u8
+        assert run_cli(["--vault", "/vault", "export", "Projekty/Plan.md", "html"])? == 0u8
+        assert run_cli(["qr", "encode", "Brulion Wave 4"])? == 0u8
+        assert run_cli(["qr", "receive", "brulion://open?page=Projekty/Plan.md"])? == 0u8
+        assert run_cli(["--vault", "/vault", "spell", "suggest", "notatkaa"])? == 0u8
+        assert run_cli(["--vault", "/vault", "sync", "status", "syncthing"])? == 0u8
+        assert run_cli(["--vault", "/vault", "ext", "list"])? == 0u8
+        assert run_cli(["--vault", "/vault", "ext", "eval", "brulion.today()"])? == 0u8
+        assert run_cli(["--vault", "/vault", "macro", "save", "hi", "Witaj $$1"])? == 0u8
+        assert run_cli(["--vault", "/vault", "macro", "expand", "{{hi Janusz}}"])? == 0u8
+        assert run_cli(["--vault", "/vault", "agent", "send", "cli-thr", "/info"])? == 0u8
+        assert run_cli(["--vault", "/vault", "agent", "list"])? == 0u8
+        assert run_cli(["vim", "A\nB", "jdd"])? == 0u8
+
+        // Wave 5 CLI commands: TUI snapshot, 4-platform codegen, design tokens + WCAG, trilingual i18n, native shell parity audit
+        assert run_cli(["--vault", "/vault", "tui", "100", "30", "t"])? == 0u8
+        assert run_cli(["codegen", "swift"])? == 0u8
+        assert run_cli(["codegen", "kotlin"])? == 0u8
+        assert run_cli(["codegen", "gtk4"])? == 0u8
+        assert run_cli(["codegen", "csharp"])? == 0u8
+        assert run_cli(["tokens"])? == 0u8
+        assert run_cli(["tokens", "wcag", "#ededf0", "#000000"])? == 0u8
+        assert run_cli(["i18n", "pl", "nav.notes"])? == 0u8
+        assert run_cli(["i18n", "pl", "count.tasks", "23"])? == 0u8
+        assert run_cli(["shells-audit"])? == 0u8
+
+        let now = brulion_dates.parse_iso_datetime("2026-10-14 10:30")?
+
+        // Wave 2 + Wave 3 + Wave 4 RPC verification
+        let ast_resp = dispatch_rpc("/vault", "markdown.ast", sample_note_markdown(), now)
+        assert ast_resp.ok
+        assert ast_resp.result_json.contains("Kosiarka")
+
+        let q_resp = dispatch_rpc("/vault", "query.run", "not done\ntag includes #ogród", now)
+        assert q_resp.ok
+        assert q_resp.result_json.contains("Kupić nasiona")
+
+        let base_spec = "filters:\n  and:\n    - file.inFolder(\"Projekty\")\nviews:\n  - type: table\n    name: Projekty\n    order:\n      - file.name\n      - rating\n    summaries:\n      rating: Sum\n"
+        let b_resp = dispatch_rpc("/vault", "base.eval", base_spec, now)
+        assert b_resp.ok
+        assert b_resp.result_json.contains("Plan")
+
+        let c_resp = dispatch_rpc("/vault", "cards.stats", "", now)
+        assert c_resp.ok
+        assert c_resp.result_json.contains("\"total\":3")
+
+        let g_resp = dispatch_rpc("/vault", "gym.volume", "", now)
+        assert g_resp.ok
+        assert g_resp.result_json.contains("Quadriceps")
+        assert g_resp.result_json.contains("2000")
+
+        // Unmigrated/host-only legacy RPC method MUST return explicit error, never a fake ok:true stub
+        let resp = dispatch_rpc("/vault", "encryption.encryptNote", "", now)
+        assert !resp.ok
+        assert resp.error_code == "unsupported_in_wave4"
+
+        // Deterministic benchmark workload sanity
+        assert run_deterministic_workload(10u64) > 0u64
+    }
+}
+
+test "end-to-end pure-Blood SQLite FTS5 CLI sync and search on disk" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("brulion-cli-sqlite-")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let root = std.r#test.TempDir.path(tmp)
+        let _ = brulion_vault.init_vault(root)?
+        let _ = brulion_vault.write_note(root, "Przyroda.md", "# Przyroda\nObserwacja żółwia błotnego.\n")?
+        let _ = brulion_vault.write_note(root, "Plan.md", sample_note_markdown())?
+
+        let now = brulion_dates.parse_iso_datetime("2026-10-14 10:30")?
+        let sync1 = dispatch_rpc(root, "sqlite.sync", "", now)
+        assert sync1.ok
+        assert sync1.result_json.contains("\"added\":2")
+
+        let sync2 = dispatch_rpc(root, "sqlite.sync", "", now)
+        assert sync2.ok
+        assert sync2.result_json.contains("\"unchanged\":2")
+
+        let fts = dispatch_rpc(root, "sqlite.search", "zolw", now)
+        assert fts.ok
+        assert fts.result_json.contains("Przyroda.md")
+    }
+}
+
+priv fn build_sample_outline_pdf() -> Vec<u8> {
+    let objs: Vec<str> = [
+        "<< /Type /Catalog /Pages 2 0 R /Outlines 4 0 R >>"
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>"
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] >>"
+        "<< /Type /Outlines /First 5 0 R /Last 6 0 R >>"
+        "<< /Title (Wstep) /Parent 4 0 R /Next 6 0 R /Dest [3 0 R /XYZ 0 600 0] >>"
+        "<< /Title <FEFF 005A 0061 017C 00F3 0142 0107> /Parent 4 0 R /Dest [3 0 R /XYZ 0 200 0] >>"
+    ]
+    let out = std.bytes.Bytes.with_capacity(1024u64)
+    out.push_str("%PDF-1.4\n")
+    let offsets: Vec<u64> = Vec.with_capacity(objs.len())
+    for i in 0..objs.len() {
+        offsets.push(out.len())
+        out.push_u64(i + 1u64)
+        out.push_str(" 0 obj\n")
+        out.push_str(objs[i])
+        out.push_str("\nendobj\n")
+    }
+    let xref_off = out.len()
+    out.push_str("xref\n0 ")
+    out.push_u64(objs.len() + 1u64)
+    out.push_str("\n0000000000 65535 f \n")
+    for off in move offsets {
+        let s = std.text.show(off)
+        let pad = if s.len() < 10u64 { 10u64 - s.len() } else { 0u64 }
+        for _p in 0..pad {
+            out.push_byte(48u8)
+        }
+        out.push_str(s)
+        out.push_str(" 00000 n \n")
+    }
+    out.push_str("trailer\n<< /Size 7 /Root 1 0 R >>\nstartxref\n")
+    out.push_u64(xref_off)
+    out.push_str("\n%%EOF\n")
+    std.bytes.Bytes.into_vec(move out)
+}
+
+test "Wave 6 CLI commands: chart, diagram, pdf-outline, semantic, periodic, schedule, ai-usage, term, git-status, publish, tsgen" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        assert run_cli(["init", "/vault"])? == 0u8
+
+        // Help & version reflect Wave 6
+        std.sys.Stdio.Capture.clear_stdout()
+        assert run_cli(["version"])? == 0u8
+        assert (std.sys.Stdio.Capture.stdout_text()?).contains("wave 6")
+
+        std.sys.Stdio.Capture.clear_stdout()
+        assert run_cli(["--help"])? == 0u8
+        let help_txt = std.sys.Stdio.Capture.stdout_text()?
+        assert help_txt.contains("chart")
+        assert help_txt.contains("diagram")
+        assert help_txt.contains("pdf-outline")
+        assert help_txt.contains("semantic")
+        assert help_txt.contains("periodic")
+        assert help_txt.contains("schedule")
+        assert help_txt.contains("ai-usage")
+        assert help_txt.contains("term")
+        assert help_txt.contains("git-status")
+        assert help_txt.contains("publish")
+        assert help_txt.contains("tsgen")
+
+        // Seed vault notes, chart spec, diagram spec, and a real binary PDF with outline
+        let _ = brulion_vault.write_note(
+            "/vault",
+            "Projekty/Plan.md",
+            "---\ntitle: Plan główny\n---\n# Plan główny\n\n- [ ] Przegląd architektury 📅 2026-10-14 ⏫\n- [ ] Dokumentacja Wave 6 📅 2026-10-14\n\nZobacz [[Notatki/Przyroda]] oraz %%🔐sekretny_fragment🔐%%\n",
+        )?
+        let _ = brulion_vault.write_note(
+            "/vault",
+            "Notatki/Przyroda.md",
+            "# Przyroda\n\nObserwacja żółwia błotnego nad jeziorem w parku narodowym.\n",
+        )?
+        let _ = brulion_vault.write_note(
+            "/vault",
+            "Tajne/Sekret.md",
+            "---\npublish: false\n---\n\nPRIVATE_SECRET_BODY_DO_NOT_PUBLISH\n",
+        )?
+        std.sys.Fs.make_dir_all("/vault/Charts")?
+        std.sys.write_text(
+            "/vault/Charts/rev.chart",
+            "type: bar\ntitle: Przychód\nlabels: Sty, Lut\nvalues: 1200, 1500\n",
+        )?
+        std.sys.Fs.make_dir_all("/vault/Diagrams")?
+        std.sys.write_text(
+            "/vault/Diagrams/flow.mmd",
+            "flowchart TD\n  A[Start] --> B{Decyzja}\n  B -->|Tak| C[Koniec]\n  B -->|Nie| A\n",
+        )?
+        std.sys.Fs.make_dir_all("/vault/Docs")?
+        let pdf_bytes = build_sample_outline_pdf()
+        std.sys.Fs.write("/vault/Docs/sample.pdf", pdf_bytes)?
+
+        // 1. chart (inline Nocny 2 + vault file Papier 2 + jail & missing file checks)
+        std.sys.Stdio.Capture.clear_stdout()
+        assert run_cli(["chart", "type: bar\ntitle: Sprzedaż\nlabels: A, B\nvalues: 10, 20\n"])? == 0u8
+        let chart_svg = std.sys.Stdio.Capture.stdout_text()?
+        assert chart_svg.contains("<svg")
+        assert chart_svg.contains("data-theme=\"nocny2\"")
+        assert brulion_viz.svg_is_xss_safe(chart_svg)
+
+        std.sys.Stdio.Capture.clear_stdout()
+        assert run_cli(["--vault", "/vault", "chart", "Charts/rev.chart", "papier2"])? == 0u8
+        let chart_light = std.sys.Stdio.Capture.stdout_text()?
+        assert chart_light.contains("data-theme=\"papier2\"")
+        assert chart_light.contains("Przychód")
+        assert brulion_viz.svg_is_xss_safe(chart_light)
+
+        assert run_cli(["--vault", "/vault", "chart", "../escape.chart"])? == 7u8
+        assert run_cli(["--vault", "/vault", "chart", "Charts/missing.chart"])? == 3u8
+        assert run_cli(["chart", "type: invalid_hologram\n"])? == 6u8
+
+        // 2. diagram (inline sequenceDiagram + vault cyclic flowchart + unknown type)
+        std.sys.Stdio.Capture.clear_stdout()
+        assert run_cli(["diagram", "sequenceDiagram\n  Alice->>Bob: Cześć\n  Bob-->>Alice: OK\n"])? == 0u8
+        let seq_svg = std.sys.Stdio.Capture.stdout_text()?
+        assert seq_svg.contains("<svg")
+        assert seq_svg.contains("Cześć")
+        assert brulion_viz.svg_is_xss_safe(seq_svg)
+
+        std.sys.Stdio.Capture.clear_stdout()
+        assert run_cli(["--vault", "/vault", "diagram", "Diagrams/flow.mmd", "papier2"])? == 0u8
+        let flow_svg = std.sys.Stdio.Capture.stdout_text()?
+        assert flow_svg.contains("data-theme=\"papier2\"")
+        assert flow_svg.contains("Decyzja")
+        assert brulion_viz.svg_is_xss_safe(flow_svg)
+
+        assert run_cli(["diagram", "unknownDiagram\n  A --> B\n"])? == 6u8
+
+        // 3. pdf-outline (real binary PDF with ASCII + UTF-16BE Polish title + jail check)
+        std.sys.Stdio.Capture.clear_stdout()
+        assert run_cli(["--vault", "/vault", "pdf-outline", "Docs/sample.pdf"])? == 0u8
+        let outline_json = std.sys.Stdio.Capture.stdout_text()?
+        let outline = std.json.decode<Vec<brulion_docs.PdfOutlineEntry>>(outline_json.trim())?
+        assert outline.len() == 2u64
+        assert outline[0u64].title == "Wstep"
+        assert outline[0u64].page == 1u64
+        assert outline[1u64].title == "Zażółć"
+        assert run_cli(["--vault", "/vault", "pdf-outline", "../secret.pdf"])? == 7u8
+        assert run_cli(["--vault", "/vault", "pdf-outline", "Docs/missing.pdf"])? == 3u8
+
+        // 4. semantic (offline BM25 and TF-IDF across vault, testing PL diacritic folding)
+        std.sys.Stdio.Capture.clear_stdout()
+        assert run_cli(["--vault", "/vault", "semantic", "zolwia jeziorem", "bm25", "5"])? == 0u8
+        let sem_bm25 = std.json.decode<Vec<brulion_docs.SemanticHit>>((std.sys.Stdio.Capture.stdout_text()?).trim())?
+        assert !sem_bm25.is_empty()
+        assert sem_bm25[0u64].doc_id == "Notatki/Przyroda.md"
+
+        std.sys.Stdio.Capture.clear_stdout()
+        assert run_cli(["--vault", "/vault", "semantic", "żółwia", "tfidf", "3"])? == 0u8
+        let sem_tfidf = std.json.decode<Vec<brulion_docs.SemanticHit>>((std.sys.Stdio.Capture.stdout_text()?).trim())?
+        assert !sem_tfidf.is_empty()
+        assert sem_tfidf[0u64].doc_id == "Notatki/Przyroda.md"
+
+        // 5. periodic (format + range + shorthand across PL / DE / EN)
+        std.sys.Stdio.Capture.clear_stdout()
+        assert run_cli(["periodic", "format", "daily", "2026-10-14", "pl"])? == 0u8
+        let p_pl = std.json.decode<PeriodicEntryPayload>((std.sys.Stdio.Capture.stdout_text()?).trim())?
+        assert p_pl.id == "2026-10-14"
+        assert p_pl.locale == "pl"
+        assert p_pl.label.contains("października")
+
+        std.sys.Stdio.Capture.clear_stdout()
+        assert run_cli(["periodic", "format", "weekly", "2026-10-14", "de"])? == 0u8
+        let p_de = std.json.decode<PeriodicEntryPayload>((std.sys.Stdio.Capture.stdout_text()?).trim())?
+        assert p_de.id == "2026-W42"
+        assert p_de.locale == "de"
+
+        std.sys.Stdio.Capture.clear_stdout()
+        assert run_cli(["periodic", "range", "monthly", "2026-01-01", "2026-03-31", "en"])? == 0u8
+        let p_range = std.json.decode<Vec<PeriodicEntryPayload>>((std.sys.Stdio.Capture.stdout_text()?).trim())?
+        assert p_range.len() == 3u64
+        assert p_range[0u64].id == "2026-01"
+        assert p_range[2u64].id == "2026-03"
+
+        std.sys.Stdio.Capture.clear_stdout()
+        assert run_cli(["--now", "2026-10-14 10:30", "periodic", "weekly", "pl"])? == 0u8
+        let p_short = std.json.decode<PeriodicEntryPayload>((std.sys.Stdio.Capture.stdout_text()?).trim())?
+        assert p_short.id == "2026-W42"
+        assert p_short.locale == "pl"
+
+        // 6. schedule (vault JSON + vault PL Markdown + inline JSON with FixedEvent)
+        std.sys.Stdio.Capture.clear_stdout()
+        assert run_cli(["--vault", "/vault", "--now", "2026-10-14 08:00", "schedule", "2026-10-14", "json", "45"])? == 0u8
+        let sched = std.json.decode<brulion_analytics.DaySchedule>((std.sys.Stdio.Capture.stdout_text()?).trim())?
+        assert sched.blocks.len() == 2u64
+        assert !brulion_analytics.has_scheduled_overlaps(sched)
+        assert brulion_analytics.scheduled_within_work_window(sched)
+
+        std.sys.Stdio.Capture.clear_stdout()
+        assert run_cli(["--vault", "/vault", "schedule", "2026-10-14", "pl"])? == 0u8
+        assert (std.sys.Stdio.Capture.stdout_text()?).contains("# Plan dnia 2026-10-14")
+
+        let sched_req = ScheduleJsonInput {
+            date: "2026-10-14"
+            events: [
+                brulion_analytics.FixedEvent { id: "ev-1", title: "Standup", start_min: 540u64, end_min: 570u64 }
+            ]
+            tasks: [
+                brulion_analytics.TaskToSchedule {
+                    id: "t-1"
+                    title: "Deep work"
+                    priority: .High
+                    duration_min: 60u64
+                    deadline_min: .Some(720u64)
+                    preferred_start_min: .None
+                }
+            ]
+            ..ScheduleJsonInput {}
+        }
+        std.sys.Stdio.Capture.clear_stdout()
+        assert run_cli(["schedule", std.json.encode(sched_req)])? == 0u8
+        let sched_inline = std.json.decode<brulion_analytics.DaySchedule>((std.sys.Stdio.Capture.stdout_text()?).trim())?
+        assert sched_inline.blocks.len() == 2u64
+        assert !brulion_analytics.has_scheduled_overlaps(sched_inline)
+
+        // 7. ai-usage (exact microdollar cost + Allow / Block quota verdict + unknown model)
+        std.sys.Stdio.Capture.clear_stdout()
+        assert run_cli(["--now", "2026-10-14 10:30", "ai-usage", "claude-sonnet-4-5", "10000", "2000", "5000", "500000"])? == 0u8
+        let usage_ok = std.json.decode<AiUsagePayload>((std.sys.Stdio.Capture.stdout_text()?).trim())?
+        assert usage_ok.cost_known
+        assert usage_ok.cost_micros == 61500u64
+        assert usage_ok.verdict == .Allow
+
+        std.sys.Stdio.Capture.clear_stdout()
+        assert run_cli(["--now", "2026-10-14 10:30", "ai-usage", "claude-sonnet-4-5", "10000", "2000", "5000", "10000"])? == 0u8
+        let usage_blk = std.json.decode<AiUsagePayload>((std.sys.Stdio.Capture.stdout_text()?).trim())?
+        assert usage_blk.verdict == .Block
+        assert usage_blk.blocking_rule_id == "daily-budget"
+
+        std.sys.Stdio.Capture.clear_stdout()
+        assert run_cli(["ai-usage", "unknown-custom-model", "500", "200"])? == 0u8
+        let usage_unk = std.json.decode<AiUsagePayload>((std.sys.Stdio.Capture.stdout_text()?).trim())?
+        assert !usage_unk.cost_known
+        assert usage_unk.cost_micros == 0u64
+
+        // 8. term (ANSI + OSC 52 stripping + stdin plain mode)
+        std.sys.Stdio.Capture.clear_stdout()
+        assert run_cli(["term", "\x1b[31mZażółć\x1b[0m\x1b]52;c;cHduZWQ=\x07\r\nBrulion", "40", "5", "json"])? == 0u8
+        let snap = std.json.decode<brulion_devtools.TermSnapshot>((std.sys.Stdio.Capture.stdout_text()?).trim())?
+        assert snap.osc52_blocked_count == 1u64
+        assert snap.plain_text.contains("Zażółć")
+        assert snap.plain_text.contains("Brulion")
+        assert !snap.plain_text.contains("cHduZWQ=")
+
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.feed_text("\x1b[1mHello\x1b[0m")
+        assert run_cli(["term", "--stdin", "20", "2", "plain"])? == 0u8
+        assert (std.sys.Stdio.Capture.stdout_text()?).contains("Hello")
+
+        // 9. git-status (inline porcelain=v2 + stdin mode)
+        let st_raw = "# branch.oid 0123456789abcdef0123456789abcdef01234567\n# branch.head main\n# branch.upstream origin/main\n# branch.ab +2 -1\n1 M. N... 100644 100644 100644 aaaaaaa bbbbbbb src/main.blood\n? notes/żółw.md\n"
+        std.sys.Stdio.Capture.clear_stdout()
+        assert run_cli(["git-status", st_raw.clone()])? == 0u8
+        let gs = std.json.decode<brulion_devtools.GitStatus>((std.sys.Stdio.Capture.stdout_text()?).trim())?
+        assert gs.branch.head == "main"
+        assert gs.branch.ahead == 2u64
+        assert gs.branch.behind == 1u64
+        assert gs.entries.len() == 2u64
+        assert gs.entries[1u64].path == "notes/żółw.md"
+
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.feed_text(st_raw)
+        assert run_cli(["git-status", "-"])? == 0u8
+        let gs_in = std.json.decode<brulion_devtools.GitStatus>((std.sys.Stdio.Capture.stdout_text()?).trim())?
+        assert gs_in.entries.len() == 2u64
+
+        // 10. publish (XSS-safe bundle + write to --out + read-only refusal + honest HostCryptoRequired refusal)
+        std.sys.Stdio.Capture.clear_stdout()
+        assert run_cli(["--vault", "/vault", "publish", "--title", "Mój Brulion", "--theme", "nocny2"])? == 0u8
+        let bundle = std.json.decode<brulion_publish.SiteBundle>((std.sys.Stdio.Capture.stdout_text()?).trim())?
+        assert bundle.published_pages.len() == 2u64
+        assert bundle.fragments_removed == 1u64
+        assert bundle.csp_header == brulion_publish.PUBLISH_CSP_HEADER
+        for sf in bundle.files {
+            assert !sf.content.contains("PRIVATE_SECRET_BODY_DO_NOT_PUBLISH")
+            assert !sf.content.contains("sekretny_fragment")
+        }
+
+        std.sys.Stdio.Capture.clear_stdout()
+        assert run_cli(["--vault", "/vault", "publish", "--out", "/site", "--title", "Mój Brulion"])? == 0u8
+        let pub_sum = std.json.decode<PublishSummaryPayload>((std.sys.Stdio.Capture.stdout_text()?).trim())?
+        assert pub_sum.out_dir == "/site"
+        assert pub_sum.published_pages.len() == 2u64
+        assert std.sys.Fs.exists("/site/index.html")?
+        assert std.sys.Fs.exists("/site/style.css")?
+
+        assert run_cli(["--vault", "/vault", "--read-only", "publish", "--out", "/site-ro"])? == 7u8
+        assert run_cli(["--vault", "/vault", "publish", "--protect-password"])? == 7u8
+
+        // 11. tsgen (canonical 229/229 audit + file emission + read-only refusal)
+        std.sys.Stdio.Capture.clear_stdout()
+        assert run_cli(["tsgen", "--canonical", "--audit"])? == 0u8
+        let ts_rep = std.json.decode<brulion_tsgen.ParityReport>((std.sys.Stdio.Capture.stdout_text()?).trim())?
+        assert ts_rep.passed
+        assert ts_rep.canonical_count == 229u64
+        assert ts_rep.emitted_method_names_count == 229u64
+
+        std.sys.Stdio.Capture.clear_stdout()
+        assert run_cli(["tsgen", "--canonical", "--out", "/gen/protocol.ts"])? == 0u8
+        let ts_sum = std.json.decode<TsgenSummaryPayload>((std.sys.Stdio.Capture.stdout_text()?).trim())?
+        assert ts_sum.method_count == 229u64
+        let gen_ts = std.sys.Fs.read_text("/gen/protocol.ts")?
+        assert gen_ts.contains("export interface RpcMethods {")
+        assert gen_ts.contains("export const RPC_METHOD_NAMES = [")
+
+        assert run_cli(["--read-only", "tsgen", "--canonical", "--out", "/gen/ro.ts"])? == 7u8
+    }
+}
+
+test "Wave 6 live host tsgen: real contracts/rpc-contract.v1.json 229/229 parity against web/src/rpc/protocol.generated.ts" {
+    provide { std.sys.Host } {
+        let prefix = if std.sys.Fs.exists("workspace.blood")? { ".." } else { "." }
+        let contract_path = "${prefix}/${brulion_tsgen.RPC_CONTRACT_JSON_PATH}"
+        let shipped_path = "${prefix}/${brulion_tsgen.OUTPUT_PATH}"
+        assert std.sys.Fs.exists(contract_path)?
+        assert std.sys.Fs.exists(shipped_path)?
+
+        provide { std.sys.Stdio.Capture } {
+            std.sys.Stdio.Capture.clear_stdout()
+            let rc = run_cli(["tsgen", contract_path.clone(), "--compat", "--audit", shipped_path.clone()])?
+            assert rc == 0u8
+            let rep = std.json.decode<brulion_tsgen.ParityReport>((std.sys.Stdio.Capture.stdout_text()?).trim())?
+            assert rep.passed
+            assert rep.canonical_count == 229u64
+            assert rep.contract_count == 229u64
+            assert rep.emitted_rpc_methods_count == 229u64
+            assert rep.emitted_method_names_count == 229u64
+            assert rep.shipped_method_names_count == 229u64
+            assert rep.missing_methods.is_empty()
+            assert rep.extra_methods.is_empty()
+            assert rep.findings.is_empty()
+
+            // Verify byte-for-byte stdout emission matches shipped web/src/rpc/protocol.generated.ts
+            std.sys.Stdio.Capture.clear_stdout()
+            assert run_cli(["tsgen", contract_path, "--compat"])? == 0u8
+            let emitted_ts = std.sys.Stdio.Capture.stdout_text()?
+            let shipped_ts = std.sys.Fs.read_text(shipped_path)?
+            assert emitted_ts == shipped_ts
+        }
+    }
+}
+
+

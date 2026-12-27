@@ -1,0 +1,198 @@
+namespace brulion_calc
+
+// =============================================================================
+// Unit tests: docs/SYNTAX.md §9 exact examples
+// =============================================================================
+
+test "docs/SYNTAX.md §9 canonical calc block example matches exactly" {
+    let block = """
+cena = 12.50
+ilość = 4
+cena * ilość
+rabat = 15%
+ans - rabat
+5 km to mi
+20% of 150
+sum
+"""
+    let rows = eval_block(block)
+    assert rows.len() == 8u64
+    assert rows[0u64].ok && rows[0u64].formatted == "12.5"
+    assert rows[1u64].ok && rows[1u64].formatted == "4"
+    assert rows[2u64].ok && rows[2u64].formatted == "50"
+    assert rows[3u64].ok && rows[3u64].formatted == "15%"
+    assert rows[4u64].ok && rows[4u64].formatted == "42.5"
+    assert rows[5u64].ok && rows[5u64].formatted == "3.11 mi"
+    assert rows[6u64].ok && rows[6u64].formatted == "30"
+    // Plain numbers summed (12.5 + 4 + 50 + 42.5 + 30 = 139); 3.11 mi excluded per §9
+    assert rows[7u64].ok && rows[7u64].formatted == "139"
+}
+
+test "currencies, labels, Polish commas, half-away-from-zero rounding, and safety errors" {
+    let scope = Map.new<str, CalcValue>()
+    assert format_value(eval_expr("12 zł + 5 zł", scope)?, true) == "17 zł"
+    assert format_value(eval_expr("20,70 zł * 5%", scope)?, true) == "1,04 zł"
+    assert format_value(eval_expr("-20,70 zł * 5%", scope)?, true) == "-1,04 zł"
+    assert format_value(eval_expr("round(0.75 * 0.3, 2)", scope)?, false) == "0.23"
+    assert format_value(eval_expr("Czynsz: 1800", scope)?, false) == "1800"
+    assert format_value(eval_expr("sqrt(2,25)", scope)?, true) == "1,5"
+    assert format_value(eval_expr("pow(2, 5)", scope)?, false) == "32"
+
+    // Different currencies must NEVER be silently mixed
+    let bad_mix = try eval_expr("12 zł + €5", scope)
+    assert bad_mix.is_err()
+
+    // Division by zero must return Err(.DivisionByZero), never trap or produce Inf/NaN
+    let div0 = try eval_expr("42 / (3 - 3)", scope)
+    assert div0 is .Err(.DivisionByZero)
+}
+
+// =============================================================================
+// Formal Proof Theorem 4: Differential Oracle Equivalence (`verify.compare`),
+//   Algebraic Laws (`verify.property`), Zero-Alloc Budget (`@budget`),
+//   and Fail-First Mutation Gate (`verify.breaks`)
+// =============================================================================
+
+@derive(Copy, Eq, Show)
+struct ArithCase {
+    a: i64
+    b: i64
+    c: i64
+    op1: u8
+    op2: u8
+}
+
+fn format_arith_expr(k: ArithCase) -> str {
+    let s1 = match k.op1 {
+        0u8 => "+"
+        1u8 => "-"
+        _ => "*"
+    }
+    let s2 = match k.op2 {
+        0u8 => "+"
+        1u8 => "-"
+        _ => "*"
+    }
+    "(${k.a} $s1 ${k.b}) $s2 ${k.c}"
+}
+
+fn oracle_eval(k: ArithCase) -> i64 {
+    let left = match k.op1 {
+        0u8 => k.a + k.b
+        1u8 => k.a - k.b
+        _ => k.a * k.b
+    }
+    match k.op2 {
+        0u8 => left + k.c
+        1u8 => left - k.c
+        _ => left * k.c
+    }
+}
+
+fn calc_eval_i64(k: ArithCase) -> i64 {
+    let scope = Map.new<str, CalcValue>()
+    let expr = format_arith_expr(k)
+    let res = try eval_expr(expr, scope)
+    match res {
+        .Ok(v) => v.num.to_i64()
+        .Err(_) => -999999999i64
+    }
+}
+
+fn buggy_eval_i64(k: ArithCase) -> i64 {
+    // Planted operator-precedence bug: drops parentheses
+    let scope = Map.new<str, CalcValue>()
+    let s1 = match k.op1 {
+        0u8 => "+"
+        1u8 => "-"
+        _ => "*"
+    }
+    let s2 = match k.op2 {
+        0u8 => "+"
+        1u8 => "-"
+        _ => "*"
+    }
+    let expr = "${k.a} $s1 ${k.b} $s2 ${k.c}"
+    let res = try eval_expr(expr, scope)
+    match res {
+        .Ok(v) => v.num.to_i64()
+        .Err(_) => -999999999i64
+    }
+}
+
+test "PROVED: differential equivalence vs exact integer oracle + fail-first precedence mutant" {
+    verify.compare<ArithCase, i64>(
+        .{ name: "calc_vs_oracle", seed: 42u64, trials: 400u64, shrink_replays: 256u64 }
+        { mut t: std.Tape =>
+            ArithCase {
+                a: t.int_span(-500i64, 500i64)
+                b: t.int_span(-500i64, 500i64)
+                c: t.int_span(-500i64, 500i64)
+                op1: t.pick(3u64).to_u8()
+                op2: t.pick(3u64).to_u8()
+            }
+        }
+        { k: ArithCase => calc_eval_i64(k) }
+        { k: ArithCase => oracle_eval(k) }
+    )
+
+    // Fail-first mutation gate: dropping parentheses MUST be caught by differential proof
+    let mutant = verify.check_compare<ArithCase, i64>(
+        .{ name: "calc_mutant_parens", seed: 42u64, trials: 200u64, shrink_replays: 128u64 }
+        { mut t: std.Tape =>
+            ArithCase {
+                a: t.int_span(-50i64, 50i64)
+                b: t.int_span(-50i64, 50i64)
+                c: t.int_span(-50i64, 50i64)
+                op1: t.pick(3u64).to_u8()
+                op2: t.pick(3u64).to_u8()
+            }
+        }
+        { k: ArithCase => buggy_eval_i64(k) }
+        { k: ArithCase => oracle_eval(k) }
+    )
+    verify.assert_all_break([
+        verify.breaks("dropped_parentheses_precedence", mutant, .{})
+    ])
+}
+
+test "PROVED: algebraic laws (distributivity, unit round-trip, division totality)" {
+    verify.property(seed: 1337u64, trials: 300u64) { mut t =>
+        let a = t.int_span(-200i64, 200i64)
+        let b = t.int_span(-200i64, 200i64)
+        let c = t.int_span(-200i64, 200i64)
+        let scope = Map.new<str, CalcValue>()
+        let lhs = try eval_expr("$a * ($b + $c)", scope)
+        let rhs = try eval_expr("$a * $b + $a * $c", scope)
+        let km_rt = try eval_expr("${std.num.max(a, 1i64)} km to mi to km", scope)
+        let div0 = try eval_expr("$a / 0", scope)
+        let dist_ok = match (lhs, rhs) {
+            (.Ok(l), .Ok(r)) => l.num == r.num
+            _ => false
+        }
+        let unit_ok = match km_rt {
+            .Ok(u) => {
+                let want = std.num.max(a, 1i64).to_f64() * 1000.0
+                let diff = if u.num >= want { u.num - want } else { want - u.num }
+                diff < 0.000001
+            }
+            _ => false
+        }
+        dist_ok && unit_ok && div0 is .Err(.DivisionByZero)
+    }
+}
+
+// Compile-checked allocation budget on hot pure numeric kernel (`@budget`)
+@budget(max_heap_allocs: 0)
+fn zero_alloc_round_kernel(x: f64) -> f64 {
+    let r = round_half_away(x, 2i64)
+    let s = sqrt_newton(if r < 0.0 { 0.0 - r } else { r })
+    s
+}
+
+test "PROVED: @budget(max_heap_allocs: 0) on numeric rounding and sqrt kernel" {
+    let out = zero_alloc_round_kernel(144.0)
+    assert out == 12.0
+    let out2 = zero_alloc_round_kernel(-20.70 * 0.05)
+    assert out2 > 1.01 && out2 < 1.02
+}

@@ -1,0 +1,68 @@
+namespace brulion_shell
+
+/// Typed lifecycle and state-change event emitted by `AppShell` to host frontends.
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum HostEventKind {
+    VaultOpened
+    VaultClosed
+    PageCreated
+    PageUpdated
+    PageDeleted
+    PageRenamed
+    TasksChanged
+    SettingsChanged
+    ThemeChanged
+    Notification
+}
+
+/// Monotonically sequenced host event serialized as JSON for UI shells and C ABI pollers.
+@derive(Eq, Show, std.Json)
+pub struct HostEvent {
+    pub seq: u64
+    pub kind: HostEventKind
+    pub payload_json: str
+}
+
+/// Strictly monotonic FIFO queue of `HostEvent`s with zero drops and zero duplicate sequence IDs.
+@derive(Eq, Show)
+pub struct EventQueue {
+    pub next_seq: u64
+    pub pending: Vec<HostEvent>
+}
+
+/// Creates an empty `EventQueue` starting at sequence number `1`.
+pub fn EventQueue.new() -> EventQueue {
+    EventQueue {
+        next_seq: 1u64
+        pending: []
+    }
+}
+
+/// Appends one event with the next monotonic sequence number and returns its assigned `seq`.
+pub fn EventQueue.push(mut q: EventQueue, kind: HostEventKind, payload_json: str) -> u64
+    ensures { seq => seq >= 1u64 }
+{
+    let seq = q.next_seq
+    q.next_seq = seq + 1u64
+    q.pending.push(HostEvent {
+        seq
+        kind
+        payload_json: payload_json.clone()
+    })
+    seq
+}
+
+/// Drains all queued events in strict FIFO order without dropping or duplicating any sequence ID.
+pub fn EventQueue.drain(mut q: EventQueue) -> Vec<HostEvent> {
+    std.mem.take(mut q.pending)
+}
+
+/// Returns the number of events currently waiting to be drained.
+pub fn EventQueue.len(q: EventQueue) -> u64 {
+    q.pending.len()
+}
+
+/// Returns `true` when no events are currently queued.
+pub fn EventQueue.is_empty(q: EventQueue) -> bool {
+    q.pending.is_empty()
+}

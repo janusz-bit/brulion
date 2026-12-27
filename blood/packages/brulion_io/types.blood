@@ -1,0 +1,451 @@
+namespace brulion_io
+
+/// Maximum allowed attachment payload size (16 MiB).
+pub const MAX_ATTACHMENT_BYTES: u64 = 16777216u64
+
+/// Error returned by Brulion vault backup, import/export, and attachment operations.
+@derive(Eq, Show, std.Json)
+pub enum IoEngineError {
+    InvalidPath
+    InvalidId
+    NotFound
+    ChecksumMismatch
+    MalformedData(str)
+    UnsupportedFormat(str)
+    DisallowedExtension(str)
+    FileTooLarge(u64)
+    IoError(str)
+}
+
+// =============================================================================
+// Vault Backup DTOs
+// =============================================================================
+
+/// Persistent vault backup configuration stored in `.brulion/backup-config.json`.
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub struct BackupConfig {
+    pub enabled: bool = true
+    pub interval_hours: u64 = 24u64
+    pub keep_last: u64 = 10u64
+    pub include_attachments: bool = false
+}
+
+/// Single jailed Markdown note captured inside a `BackupManifest`.
+@derive(Eq, Show, std.Json)
+pub struct BackupFileEntry {
+    pub rel_path: str
+    pub content: str
+    pub fingerprint: str
+    pub size_bytes: u64
+}
+
+/// Complete, tamper-evident JSON snapshot stored under `.brulion/backups/<id>.json`.
+@derive(Eq, Show, std.Json)
+pub struct BackupManifest {
+    pub id: str
+    pub created_at: str
+    pub note_count: u64
+    pub total_bytes: u64
+    pub manifest_checksum: str
+    pub files: Vec<BackupFileEntry>
+}
+
+/// Lightweight listing entry returned by `backup_list`.
+@derive(Eq, Show, std.Json)
+pub struct BackupSummary {
+    pub id: str
+    pub created_at: str
+    pub note_count: u64
+    pub total_bytes: u64
+    pub manifest_checksum: str
+    pub file_path: str
+}
+
+/// Result returned by `backup_restore` and `backup_restore_from_manifest`.
+@derive(Eq, Show, std.Json)
+pub struct BackupRestoreResult {
+    pub restored_backup_id: str
+    pub safety_backup_id: str
+    pub restored_notes: u64
+    pub restored_bytes: u64
+    pub trashed_extra_notes: u64
+}
+
+/// Result returned by `backup_run_scheduled`.
+@derive(Eq, Show, std.Json)
+pub struct BackupRunResult {
+    pub created: bool
+    pub backup_id: Option<str>
+    pub pruned_count: u64
+    pub total_backups: u64
+    pub last_run_epoch_secs: u64
+}
+
+/// Internal schedule bookkeeping persisted in `.brulion/backup-state.json`.
+@derive(Eq, Show, std.Json)
+priv struct BackupScheduleState {
+    pub has_run: bool = false
+    pub last_run_epoch_secs: u64 = 0u64
+    pub last_backup_id: str = ""
+}
+
+// =============================================================================
+// Import / Export DTOs
+// =============================================================================
+
+/// Supported import/export format descriptor returned by `supported_io_formats`.
+@derive(Eq, Show, std.Json)
+pub struct IoFormatInfo {
+    pub id: str
+    pub name: str
+    pub extensions: Vec<str>
+    pub can_import: bool
+    pub can_export: bool
+}
+
+/// Inferred column data type produced by `analyze_csv`.
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum CsvColumnType {
+    Number
+    Date
+    Bool
+    Text
+}
+
+/// Metadata and inferred type for one CSV column.
+@derive(Eq, Show, std.Json)
+pub struct CsvColumnInfo {
+    pub index: u64
+    pub name: str
+    pub inferred_type: CsvColumnType
+    pub non_empty_count: u64
+}
+
+/// Full RFC 4180 CSV analysis result returned by `analyze_csv`.
+@derive(Eq, Show, std.Json)
+pub struct CsvAnalysis {
+    pub delimiter: str
+    pub headers: Vec<str>
+    pub columns: Vec<CsvColumnInfo>
+    pub row_count: u64
+    pub sample_rows: Vec<Vec<str>>
+    pub rows: Vec<Vec<str>>
+}
+
+/// One source file passed to `import_files`.
+@derive(Eq, Show, std.Json)
+pub struct ImportFileItem {
+    pub file_name: str
+    pub content: str
+    pub target_folder: str = ""
+}
+
+/// One note written during `import_files`.
+@derive(Eq, Show, std.Json)
+pub struct ImportedPageInfo {
+    pub source_name: str
+    pub rel_path: str
+    pub bytes_written: u64
+}
+
+/// Summary returned by `import_files`.
+@derive(Eq, Show, std.Json)
+pub struct ImportResult {
+    pub format: str
+    pub imported_count: u64
+    pub skipped_count: u64
+    pub total_bytes: u64
+    pub pages: Vec<ImportedPageInfo>
+    pub warnings: Vec<str>
+}
+
+/// Dry-run plan entry for one note returned inside `ExportPlan`.
+@derive(Eq, Show, std.Json)
+pub struct ExportPlanItem {
+    pub source_rel_path: str
+    pub output_rel_path: str
+    pub source_bytes: u64
+    pub estimated_output_bytes: u64
+}
+
+/// Dry-run export plan returned by `export_plan`.
+@derive(Eq, Show, std.Json)
+pub struct ExportPlan {
+    pub target_format: str
+    pub file_count: u64
+    pub total_source_bytes: u64
+    pub total_output_bytes: u64
+    pub items: Vec<ExportPlanItem>
+}
+
+/// Rendered single-page export returned by `export_page`.
+@derive(Eq, Show, std.Json)
+pub struct ExportedPage {
+    pub rel_path: str
+    pub title: str
+    pub format: str
+    pub mime_type: str
+    pub suggested_file_name: str
+    pub content: str
+    pub size_bytes: u64
+}
+
+// =============================================================================
+// Attachment DTOs
+// =============================================================================
+
+/// Discovered vault attachment under `attachments/` or `assets/` with reverse references.
+@derive(Eq, Show, std.Json)
+pub struct AttachmentInfo {
+    pub rel_path: str
+    pub file_name: str
+    pub extension: str
+    pub size_bytes: u64
+    pub referenced_by: Vec<str>
+}
+
+/// Result returned by `save_attachment` after jailed write into `attachments/`.
+@derive(Eq, Show, std.Json)
+pub struct SavedAttachment {
+    pub rel_path: str
+    pub file_name: str
+    pub extension: str
+    pub size_bytes: u64
+    pub embed_markdown: str
+}
+
+// =============================================================================
+// Deterministic 4-Lane 256-Bit FNV-1a Fingerprint (ZERO std.crypto)
+// =============================================================================
+
+/// Computes a deterministic 64-char lowercase hex 256-bit fingerprint using 4 independent
+/// seeded 64-bit FNV-1a lanes (zero dependency on `std.crypto`).
+pub fn fnv256_hex(data: [u8]) -> str {
+    let h0 = 0xcbf29ce484222325u64
+    let h1 = 0x84222325cbf29ce4u64
+    let h2 = 0x9e3779b97f4a7c15u64
+    let h3 = 0x517cc1b727220a95u64
+    let p0 = 0x100000001b3u64
+    let p1 = 0x100000001b5u64
+    for i in 0..data.len() {
+        let b = data[i].to_u64()
+        h0 = (h0 ^ b).wrapping_mul(p0)
+        h1 = (h1 ^ (b.wrapping_add(i))).wrapping_mul(p1)
+        h2 = (h2 ^ (b.wrapping_mul(31u64))).wrapping_mul(p0)
+        h3 = (h3 ^ (b ^ (i.wrapping_mul(17u64)))).wrapping_mul(p1)
+    }
+    let len_tag = data.len()
+    h0 = (h0 ^ len_tag).wrapping_mul(p0)
+    h1 = (h1 ^ len_tag.wrapping_mul(3u64)).wrapping_mul(p1)
+    h2 = (h2 ^ len_tag.wrapping_mul(7u64)).wrapping_mul(p0)
+    h3 = (h3 ^ len_tag.wrapping_mul(13u64)).wrapping_mul(p1)
+    let out = std.text.Builder.with_capacity(64u64)
+    out.push_hex(h0, 16u64, std.enc.Case.Lower)
+    out.push_hex(h1, 16u64, std.enc.Case.Lower)
+    out.push_hex(h2, 16u64, std.enc.Case.Lower)
+    out.push_hex(h3, 16u64, std.enc.Case.Lower)
+    out.finish()
+}
+
+/// Computes deterministic 64-char lowercase hex 256-bit FNV-1a fingerprint of UTF-8 text.
+pub fn fnv256_hex_str(text: str) -> str {
+    let b: [u8] = text
+    fnv256_hex(b)
+}
+
+// =============================================================================
+// Shared Path, Confinement, ID & Formatting Helpers
+// =============================================================================
+
+/// Validates a strict single-segment backup ID (`[A-Za-z0-9_-]`, non-empty, <= 160 bytes).
+/// Rejects `/`, `\`, `..`, `.`, NUL bytes, leading dots, and spaces.
+pub fn validate_backup_id(id: str) -> str fails { IoEngineError } {
+    let b: [u8] = id
+    if b.len() == 0u64 || b.len() > 160u64 {
+        fail .InvalidId
+    }
+    if b[0u64] == 46u8 {
+        fail .InvalidId
+    }
+    for i in 0..b.len() {
+        let ch = b[i]
+        let ok = (ch >= 48u8 && ch <= 57u8)
+            || (ch >= 65u8 && ch <= 90u8)
+            || (ch >= 97u8 && ch <= 122u8)
+            || ch == 45u8
+            || ch == 95u8
+        if !ok {
+            fail .InvalidId
+        }
+    }
+    id.clone()
+}
+
+/// Validates and normalizes `root` (non-empty, zero NUL bytes, trailing slashes stripped).
+priv fn validate_vault_root(root: str) -> str fails { IoEngineError } {
+    let b: [u8] = root
+    if b.len() == 0u64 {
+        fail .InvalidPath
+    }
+    for i in 0..b.len() {
+        if b[i] == 0u8 {
+            fail .InvalidPath
+        }
+    }
+    let end = b.len()
+    while end > 1u64 && b[end - 1u64] == 47u8 {
+        end = end - 1u64
+    }
+    if end == b.len() {
+        root.clone()
+    } else {
+        let out = std.bytes.Bytes.with_capacity(end)
+        out.push_bytes(b[0..end])
+        out.to_str() catch {
+            _ => fail .InvalidPath
+        }
+    }
+}
+
+/// Joins a relative path under `clean_root` and verifies strict vault-root confinement.
+priv fn join_confined(clean_root: str, rel: str) -> str fails { IoEngineError } {
+    if rel.is_empty() {
+        fail .InvalidPath
+    }
+    let full = if clean_root == "/" {
+        "/${rel}"
+    } else {
+        "${clean_root}/${rel}"
+    }
+    if !brulion_vault.is_confined_to(clean_root, full) {
+        fail .InvalidPath
+    }
+    full
+}
+
+/// Maps `std.sys.IoError` to `IoEngineError`, preserving `NotFound` explicitly.
+priv fn map_io_err(e: std.sys.IoError) -> IoEngineError {
+    match e.kind {
+        .NotFound => .NotFound
+        _ => .IoError("${std.text.show(e.kind)}: ${e.path}")
+    }
+}
+
+/// Sanitizes an arbitrary string into a bounded lowercase ASCII `[a-z0-9-]` slug.
+priv fn sanitize_ascii_slug(raw: str, max_len: u64) -> str {
+    let out = std.text.Builder.with_capacity(max_len)
+    let prev_dash = true
+    let count = 0u64
+    let b: [u8] = raw
+    for i in 0..b.len() {
+        if count >= max_len {
+            break
+        }
+        let ch = b[i]
+        if ch >= 65u8 && ch <= 90u8 {
+            out.push_byte(ch + 32u8)
+            count = count + 1u64
+            prev_dash = false
+        } else if (ch >= 97u8 && ch <= 122u8) || (ch >= 48u8 && ch <= 57u8) {
+            out.push_byte(ch)
+            count = count + 1u64
+            prev_dash = false
+        } else if !prev_dash {
+            out.push_byte(45u8)
+            count = count + 1u64
+            prev_dash = true
+        }
+    }
+    let s = out.finish()
+    let trimmed = trim_edge_dashes(s)
+    if trimmed.is_empty() {
+        "snap"
+    } else {
+        trimmed
+    }
+}
+
+priv fn trim_edge_dashes(s: str) -> str {
+    let b: [u8] = s
+    let start = 0u64
+    let end = b.len()
+    while start < end && b[start] == 45u8 {
+        start = start + 1u64
+    }
+    while end > start && b[end - 1u64] == 45u8 {
+        end = end - 1u64
+    }
+    if start >= end {
+        ""
+    } else if start == 0u64 && end == b.len() {
+        s.clone()
+    } else {
+        slice_bytes_str(s, start, end)
+    }
+}
+
+/// Formats a `u64` left-padded with `'0'` to at least `width` decimal digits.
+priv fn zero_pad_u64(n: u64, width: u64) -> str {
+    let digits = "${n}"
+    if digits.len() >= width {
+        return digits
+    }
+    let pad = width - digits.len()
+    let out = std.text.Builder.with_capacity(width)
+    for _ in 0..pad {
+        out.push_byte(48u8)
+    }
+    out.push_str(digits)
+    out.finish()
+}
+
+/// Extracts a valid UTF-8 substring on byte offsets `[start..end)`.
+priv fn slice_bytes_str(s: str, start: u64, end: u64) -> str {
+    let b: [u8] = s
+    if start >= end || start >= b.len() {
+        return ""
+    }
+    let hi = if end > b.len() { b.len() } else { end }
+    let out = std.bytes.Bytes.with_capacity(hi - start)
+    out.push_bytes(b[start..hi])
+    out.to_str() ?? ""
+}
+
+/// Extracts the basename after the last `/` or `\`.
+priv fn path_basename(raw: str) -> str {
+    let b: [u8] = raw
+    let pos = b.len()
+    let found = false
+    while pos > 0u64 {
+        pos = pos - 1u64
+        if b[pos] == 47u8 || b[pos] == 92u8 {
+            found = true
+            break
+        }
+    }
+    if !found {
+        raw.clone()
+    } else {
+        slice_bytes_str(raw, pos + 1u64, b.len())
+    }
+}
+
+/// Splits a single filename into `(stem, ext_without_dot)`.
+/// Returns `(name, "")` when there is no internal dot.
+priv fn split_name_ext(name: str) -> (str, str) {
+    let b: [u8] = name
+    let pos = b.len()
+    let found = false
+    while pos > 0u64 {
+        pos = pos - 1u64
+        if b[pos] == 46u8 {
+            found = true
+            break
+        }
+    }
+    if found && pos > 0u64 && pos + 1u64 < b.len() {
+        (slice_bytes_str(name, 0u64, pos), slice_bytes_str(name, pos + 1u64, b.len()))
+    } else {
+        (name.clone(), "")
+    }
+}

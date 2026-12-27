@@ -1,0 +1,57 @@
+namespace brulion_plugin_asystent
+
+// =============================================================================
+// Brulion WASM Plugin ABI v1 Entrypoints — `asystent` (AI Assistant)
+// =============================================================================
+
+@export("brulion_abi_version")
+pub fn brulion_abi_version() -> i32 {
+    brulion_plugin_sdk.ABI_VERSION
+}
+
+@export("brulion_alloc")
+pub fn brulion_alloc(len: i32) -> i32 {
+    provide { brulion_wasm_plugin_abi.BloodRtAlloc } {
+        brulion_wasm_plugin_abi.guest_alloc(len)
+    }
+}
+
+@export("brulion_dealloc")
+pub fn brulion_dealloc(ptr: i32, len: i32) {
+    provide { brulion_wasm_plugin_abi.BloodRtAlloc } {
+        brulion_wasm_plugin_abi.guest_dealloc(ptr, len)
+    }
+}
+
+@export("brulion_manifest")
+pub fn brulion_manifest() -> i64 {
+    provide {
+        brulion_wasm_plugin_abi.BloodRtAlloc
+        brulion_wasm_plugin_abi.WasmBrulionHost
+        brulion_wasm_plugin_abi.WasmPluginHostLayer
+        brulion_plugins_builtin.AsystentPluginLayer
+        std.Unsafe
+    } {
+        let json = brulion_plugin_sdk.dispatch_guest_manifest_json()
+        brulion_wasm_plugin_abi.leak_guest_str(json)
+    }
+}
+
+@export("brulion_call")
+pub fn brulion_call(req_ptr: i32, req_len: i32) -> i64 {
+    provide {
+        brulion_wasm_plugin_abi.BloodRtAlloc
+        brulion_wasm_plugin_abi.WasmBrulionHost
+        brulion_wasm_plugin_abi.WasmPluginHostLayer
+        brulion_plugins_builtin.AsystentPluginLayer
+        std.Unsafe
+    } {
+        let resp_json = match (try brulion_wasm_plugin_abi.read_guest_utf8(req_ptr, req_len)) {
+            .Ok(req_json) => brulion_plugin_sdk.dispatch_guest_call_json(req_json)
+            .Err(err) => brulion_plugin_sdk.encode_call_response(
+                brulion_plugin_sdk.CallResponse.err_msg(err.message())
+            )
+        }
+        brulion_wasm_plugin_abi.leak_guest_str(resp_json)
+    }
+}

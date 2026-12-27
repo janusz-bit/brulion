@@ -1,0 +1,1601 @@
+namespace brulion_ui_state
+
+// =============================================================================
+// Platform-Neutral UI Orchestration State Machine (`UiStoreState`)
+// Extracted from `web/src/store/appStore.ts`, `web/src/utils/latestWins.ts`,
+// `web/src/shell/useViewport.ts`, `web/src/shell/overlayStack.ts`, and
+// `web/src/shell/sourceSaves.ts` per `docs/NATIVE-UI.md` Phase N2.
+//
+// Subsystems:
+//   1. Latest-Wins Race Guard (`RequestLane` + monotonic `u64` epochs across all 6 lanes)
+//   2. Unsaved-Work & Quit-Negotiation Controller (`DirtyDraftRegistry` + `GuardOutcome`)
+//   3. Encrypted-Note Lock & Clipboard Scrubbing Controller (`LockState`)
+//   4. Navigation, Responsive Band, Pane Visibility & Overlay Stack + JSON Action Dispatch
+//
+// Zero ambient authority (`caps: []`), zero `std.crypto`.
+// =============================================================================
+
+// -----------------------------------------------------------------------------
+// 1. Latest-Wins Race Guard (`RequestLane` & `RaceGuard`)
+// -----------------------------------------------------------------------------
+
+/// Independent asynchronous request lanes guarded by monotonic latest-wins epochs.
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum RequestLane {
+    Vault
+    Page
+    Search
+    Tasks
+    Graph
+    AiStream
+}
+
+/// Canonical string identifier for a `RequestLane`.
+pub fn request_lane_name(lane: RequestLane) -> str {
+    match lane {
+        .Vault => "vault"
+        .Page => "page"
+        .Search => "search"
+        .Tasks => "tasks"
+        .Graph => "graph"
+        .AiStream => "aiStream"
+    }
+}
+
+/// Parses a `RequestLane` identifier (`"vault"`, `"page"`, `"search"`, `"tasks"`, `"graph"`,
+/// `"aiStream"` / `"ai_stream"`).
+pub fn parse_request_lane(name: str) -> Option<RequestLane> {
+    match name {
+        "vault" | "Vault" => .Some(.Vault)
+        "page" | "Page" => .Some(.Page)
+        "search" | "Search" => .Some(.Search)
+        "tasks" | "Tasks" => .Some(.Tasks)
+        "graph" | "Graph" => .Some(.Graph)
+        "aiStream" | "ai_stream" | "AiStream" => .Some(.AiStream)
+        _ => .None
+    }
+}
+
+/// Per-lane epoch and last-accepted response snapshot.
+@derive(Eq, Show, std.Json)
+pub struct LaneState {
+    pub active_epoch: u64 = 0u64
+    pub applied_epoch: u64 = 0u64
+    pub last_payload: str = ""
+}
+
+/// Latest-wins race coordinator across all 6 asynchronous request lanes.
+///
+/// Safety invariant:
+/// - `begin_request(lane)` strictly increments that lane's `active_epoch` and returns it.
+/// - `apply_response(lane, epoch, payload)` strictly rejects any response where
+///   `epoch == 0` or `epoch < active_epoch` or `epoch > active_epoch`.
+/// - `on_vault_switch()` / `invalidate_all()` strictly bumps `active_epoch` on ALL 6 lanes,
+///   guaranteeing no in-flight response from a previous vault can ever be applied.
+@derive(Eq, Show, std.Json)
+pub struct RaceGuard {
+    pub vault: LaneState
+    pub page: LaneState
+    pub search: LaneState
+    pub tasks: LaneState
+    pub graph: LaneState
+    pub ai_stream: LaneState
+    pub vault_switch_count: u64
+}
+
+pub fn RaceGuard.new() -> RaceGuard {
+    RaceGuard {
+        vault: LaneState {}
+        page: LaneState {}
+        search: LaneState {}
+        tasks: LaneState {}
+        graph: LaneState {}
+        ai_stream: LaneState {}
+        vault_switch_count: 0u64
+    }
+}
+
+/// Returns the current active epoch for `lane`.
+pub fn RaceGuard.active_epoch(rg: RaceGuard, lane: RequestLane) -> u64 {
+    match lane {
+        .Vault => rg.vault.active_epoch
+        .Page => rg.page.active_epoch
+        .Search => rg.search.active_epoch
+        .Tasks => rg.tasks.active_epoch
+        .Graph => rg.graph.active_epoch
+        .AiStream => rg.ai_stream.active_epoch
+    }
+}
+
+/// Returns the highest epoch accepted and applied on `lane`.
+pub fn RaceGuard.applied_epoch(rg: RaceGuard, lane: RequestLane) -> u64 {
+    match lane {
+        .Vault => rg.vault.applied_epoch
+        .Page => rg.page.applied_epoch
+        .Search => rg.search.applied_epoch
+        .Tasks => rg.tasks.applied_epoch
+        .Graph => rg.graph.applied_epoch
+        .AiStream => rg.ai_stream.applied_epoch
+    }
+}
+
+/// Returns the last accepted payload recorded for `lane`.
+pub fn RaceGuard.last_payload(rg: RaceGuard, lane: RequestLane) -> str {
+    match lane {
+        .Vault => rg.vault.last_payload.clone()
+        .Page => rg.page.last_payload.clone()
+        .Search => rg.search.last_payload.clone()
+        .Tasks => rg.tasks.last_payload.clone()
+        .Graph => rg.graph.last_payload.clone()
+        .AiStream => rg.ai_stream.last_payload.clone()
+    }
+}
+
+/// Starts a new request on `lane`, monotonically incrementing its `active_epoch` and returning
+/// the new epoch token. All earlier tickets on `lane` immediately become stale.
+pub fn RaceGuard.begin_request(mut rg: RaceGuard, lane: RequestLane) -> u64 {
+    match lane {
+        .Vault => {
+            rg.vault.active_epoch = rg.vault.active_epoch + 1u64
+            rg.vault.active_epoch
+        }
+        .Page => {
+            rg.page.active_epoch = rg.page.active_epoch + 1u64
+            rg.page.active_epoch
+        }
+        .Search => {
+            rg.search.active_epoch = rg.search.active_epoch + 1u64
+            rg.search.active_epoch
+        }
+        .Tasks => {
+            rg.tasks.active_epoch = rg.tasks.active_epoch + 1u64
+            rg.tasks.active_epoch
+        }
+        .Graph => {
+            rg.graph.active_epoch = rg.graph.active_epoch + 1u64
+            rg.graph.active_epoch
+        }
+        .AiStream => {
+            rg.ai_stream.active_epoch = rg.ai_stream.active_epoch + 1u64
+            rg.ai_stream.active_epoch
+        }
+    }
+}
+
+priv fn apply_lane_response(mut lane_state: LaneState, epoch: u64, payload: str) -> bool {
+    if epoch == 0u64 || epoch < lane_state.active_epoch || epoch > lane_state.active_epoch {
+        return false
+    }
+    lane_state.applied_epoch = epoch
+    lane_state.last_payload = payload.clone()
+    true
+}
+
+/// Attempts to apply a response bearing `epoch` on `lane`.
+/// Strictly rejects stale (`epoch < active_epoch`), unissued (`epoch == 0`), or future
+/// (`epoch > active_epoch`) epochs without modifying state.
+pub fn RaceGuard.apply_response(mut rg: RaceGuard, lane: RequestLane, epoch: u64, payload: str) -> bool {
+    match lane {
+        .Vault => apply_lane_response(mut rg.vault, epoch, payload)
+        .Page => apply_lane_response(mut rg.page, epoch, payload)
+        .Search => apply_lane_response(mut rg.search, epoch, payload)
+        .Tasks => apply_lane_response(mut rg.tasks, epoch, payload)
+        .Graph => apply_lane_response(mut rg.graph, epoch, payload)
+        .AiStream => apply_lane_response(mut rg.ai_stream, epoch, payload)
+    }
+}
+
+/// Invalidates in-flight requests on a single `lane` by advancing its active epoch.
+pub fn RaceGuard.invalidate_lane(mut rg: RaceGuard, lane: RequestLane) -> u64 {
+    rg.begin_request(lane)
+}
+
+/// Bumps `active_epoch` on ALL 6 lanes simultaneously and clears stale lane payloads.
+/// Called on vault switches so no in-flight response from the previous vault can ever land.
+pub fn RaceGuard.invalidate_all(mut rg: RaceGuard) {
+    rg.vault.active_epoch = rg.vault.active_epoch + 1u64
+    rg.vault.last_payload = ""
+    rg.page.active_epoch = rg.page.active_epoch + 1u64
+    rg.page.last_payload = ""
+    rg.search.active_epoch = rg.search.active_epoch + 1u64
+    rg.search.last_payload = ""
+    rg.tasks.active_epoch = rg.tasks.active_epoch + 1u64
+    rg.tasks.last_payload = ""
+    rg.graph.active_epoch = rg.graph.active_epoch + 1u64
+    rg.graph.last_payload = ""
+    rg.ai_stream.active_epoch = rg.ai_stream.active_epoch + 1u64
+    rg.ai_stream.last_payload = ""
+    rg.vault_switch_count = rg.vault_switch_count + 1u64
+}
+
+/// Alias for `invalidate_all` invoked whenever the active notebook/vault changes.
+pub fn RaceGuard.on_vault_switch(mut rg: RaceGuard) {
+    rg.invalidate_all()
+}
+
+// -----------------------------------------------------------------------------
+// 2. Unsaved-Work & Quit-Negotiation Controller (`DirtyDraftRegistry`)
+// -----------------------------------------------------------------------------
+
+/// Outcome of a guarded destructive or leave transition (closing a tab, switching vaults, quitting).
+@derive(Eq, Show, std.Json)
+pub enum GuardOutcome {
+    Allowed
+    NeedsConfirmation { dirty_paths: Vec<str> }
+}
+
+/// One unsaved in-memory edit tracked by `DirtyDraftRegistry`.
+@derive(Eq, Show, std.Json)
+pub struct DirtyDraft {
+    pub path: str
+    pub revision: u64
+    pub summary: str
+}
+
+/// Tracks all unsaved drafts across tabs/editors so closing a tab, switching notebooks, or
+/// quitting the application can NEVER silently discard dirty work.
+@derive(Eq, Show, std.Json)
+pub struct DirtyDraftRegistry {
+    pub drafts: Map<str, DirtyDraft>
+    pub next_revision: u64
+}
+
+pub fn DirtyDraftRegistry.new() -> DirtyDraftRegistry {
+    DirtyDraftRegistry {
+        drafts: Map.new<str, DirtyDraft>()
+        next_revision: 0u64
+    }
+}
+
+/// Marks `path` as having unsaved local edits and returns its monotonic draft revision.
+/// Empty paths are ignored and return `0`.
+pub fn DirtyDraftRegistry.mark_dirty(mut reg: DirtyDraftRegistry, path: str, summary: str) -> u64 {
+    if path.is_empty() {
+        return 0u64
+    }
+    reg.next_revision = reg.next_revision + 1u64
+    let rev = reg.next_revision
+    reg.drafts.insert(path.clone(), DirtyDraft {
+        path: path.clone()
+        revision: rev
+        summary: summary.clone()
+    })
+    rev
+}
+
+/// Clears the dirty flag for `path` after a confirmed save. Returns `true` if `path` was dirty.
+pub fn DirtyDraftRegistry.mark_saved(mut reg: DirtyDraftRegistry, path: str) -> bool {
+    reg.drafts.remove(path).is_some()
+}
+
+/// Revision-aware save acknowledgement: only clears the dirty flag if no newer edit (`revision > saved_revision`)
+/// happened while the save was in flight.
+pub fn DirtyDraftRegistry.mark_saved_revision(mut reg: DirtyDraftRegistry, path: str, saved_revision: u64) -> bool {
+    let should_clear = match reg.drafts.get_view_str(path) {
+        .Some(draft) => draft.revision <= saved_revision
+        .None => false
+    }
+    if should_clear {
+        let _ = reg.drafts.remove(path)
+        true
+    } else {
+        false
+    }
+}
+
+/// Explicitly discards the dirty draft for `path` (only after user confirmation).
+pub fn DirtyDraftRegistry.discard_draft(mut reg: DirtyDraftRegistry, path: str) -> bool {
+    reg.drafts.remove(path).is_some()
+}
+
+/// Explicitly discards all dirty drafts (only after user force-discard confirmation).
+/// Returns the number of discarded drafts.
+pub fn DirtyDraftRegistry.discard_all_drafts(mut reg: DirtyDraftRegistry) -> u64 {
+    let n = reg.drafts.len()
+    reg.drafts.clear()
+    n
+}
+
+pub fn DirtyDraftRegistry.is_dirty(reg: DirtyDraftRegistry, path: str) -> bool {
+    reg.drafts.contains_str(path)
+}
+
+pub fn DirtyDraftRegistry.dirty_count(reg: DirtyDraftRegistry) -> u64 {
+    reg.drafts.len()
+}
+
+pub fn DirtyDraftRegistry.has_dirty_drafts(reg: DirtyDraftRegistry) -> bool {
+    !reg.drafts.is_empty()
+}
+
+/// Returns all currently dirty draft paths in deterministic sorted order.
+pub fn DirtyDraftRegistry.dirty_paths(reg: DirtyDraftRegistry) -> Vec<str> {
+    let ks = reg.drafts.keys_view()
+    let out: Vec<str> = Vec.with_capacity(ks.len())
+    for i in 0..ks.len() {
+        out.push(ks[i].clone())
+    }
+    out.sort()
+    out
+}
+
+/// Checks whether closing `path`'s tab may proceed immediately or needs confirmation.
+/// Never drops the draft.
+pub fn DirtyDraftRegistry.request_close_tab(reg: DirtyDraftRegistry, path: str) -> GuardOutcome {
+    if reg.is_dirty(path) {
+        .NeedsConfirmation { dirty_paths: [path.clone()] }
+    } else {
+        .Allowed
+    }
+}
+
+/// Checks whether switching vaults may proceed immediately or needs confirmation.
+/// Never drops any dirty draft.
+pub fn DirtyDraftRegistry.request_switch_vault(reg: DirtyDraftRegistry) -> GuardOutcome {
+    let dirty = reg.dirty_paths()
+    if dirty.is_empty() {
+        .Allowed
+    } else {
+        .NeedsConfirmation { dirty_paths: move dirty }
+    }
+}
+
+/// Checks whether quitting the application may proceed immediately or needs confirmation.
+/// Never drops any dirty draft.
+pub fn DirtyDraftRegistry.request_quit(reg: DirtyDraftRegistry) -> GuardOutcome {
+    let dirty = reg.dirty_paths()
+    if dirty.is_empty() {
+        .Allowed
+    } else {
+        .NeedsConfirmation { dirty_paths: move dirty }
+    }
+}
+
+// -----------------------------------------------------------------------------
+// 3. Encrypted-Note Lock & Clipboard Scrubbing Controller (`LockState`)
+// -----------------------------------------------------------------------------
+
+/// Session state for unlocked encrypted notes and sensitive clipboard scrubbing.
+///
+/// Zero-leak invariant:
+/// After `relock_all()`, `lock_app()`, `on_vault_switch()`, or `on_idle_timeout(...)`,
+/// `unlocked_notes.is_empty() && !clipboard_secret_armed` ALWAYS holds and `lock_epoch`
+/// strictly increases.
+@derive(Eq, Show)
+pub struct LockState {
+    pub unlocked_notes: Set<str>
+    pub clipboard_secret_armed: bool
+    pub clipboard_epoch: u64
+    pub lock_epoch: u64
+    pub app_locked: bool
+    pub scrub_count: u64
+}
+
+pub fn LockState.new() -> LockState {
+    LockState {
+        unlocked_notes: Set.new<str>()
+        clipboard_secret_armed: false
+        clipboard_epoch: 0u64
+        lock_epoch: 0u64
+        app_locked: false
+        scrub_count: 0u64
+    }
+}
+
+/// Records `path` as unlocked in the active session keyring.
+/// Refuses (`false`) if the app is locked or `path` is empty.
+pub fn LockState.unlock_note(mut ls: LockState, path: str) -> bool {
+    if ls.app_locked || path.is_empty() {
+        return false
+    }
+    let _ = ls.unlocked_notes.insert(path.clone())
+    true
+}
+
+/// Locks a single encrypted note and bumps `lock_epoch` if it was unlocked.
+pub fn LockState.lock_note(mut ls: LockState, path: str) -> bool {
+    let removed = ls.unlocked_notes.remove(path)
+    if removed {
+        ls.lock_epoch = ls.lock_epoch + 1u64
+    }
+    removed
+}
+
+/// Returns `true` iff the app is unlocked and `path` is currently in `unlocked_notes`.
+pub fn LockState.is_note_unlocked(ls: LockState, path: str) -> bool {
+    !ls.app_locked && ls.unlocked_notes.contains_str(path)
+}
+
+/// Returns all currently unlocked note paths in deterministic sorted order.
+pub fn LockState.unlocked_paths(ls: LockState) -> Vec<str> {
+    let items = ls.unlocked_notes.items_view()
+    let out: Vec<str> = Vec.with_capacity(items.len())
+    for i in 0..items.len() {
+        out.push(items[i].clone())
+    }
+    out.sort()
+    out
+}
+
+/// Arms the sensitive-clipboard scrub timer and returns the new `clipboard_epoch`.
+/// Returns `0` when the app is locked.
+pub fn LockState.arm_secret_clipboard(mut ls: LockState) -> u64 {
+    if ls.app_locked {
+        return 0u64
+    }
+    ls.clipboard_secret_armed = true
+    ls.clipboard_epoch = ls.clipboard_epoch + 1u64
+    ls.clipboard_epoch
+}
+
+/// Scrubs an armed secret clipboard if `expected_epoch == 0` (unconditional) or matches
+/// the current `clipboard_epoch`.
+pub fn LockState.scrub_clipboard(mut ls: LockState, expected_epoch: u64) -> bool {
+    if !ls.clipboard_secret_armed {
+        return false
+    }
+    if expected_epoch != 0u64 && expected_epoch != ls.clipboard_epoch {
+        return false
+    }
+    ls.clipboard_secret_armed = false
+    ls.clipboard_epoch = ls.clipboard_epoch + 1u64
+    ls.scrub_count = ls.scrub_count + 1u64
+    true
+}
+
+/// Relocks all encrypted notes, disarms and scrubs any armed secret clipboard, and
+/// strictly increments `lock_epoch`.
+pub fn LockState.relock_all(mut ls: LockState) {
+    ls.unlocked_notes.clear()
+    if ls.clipboard_secret_armed {
+        ls.clipboard_secret_armed = false
+        ls.clipboard_epoch = ls.clipboard_epoch + 1u64
+        ls.scrub_count = ls.scrub_count + 1u64
+    }
+    ls.lock_epoch = ls.lock_epoch + 1u64
+}
+
+/// Locks the entire application after scrubbing all unlocked notes and secret clipboard state.
+pub fn LockState.lock_app(mut ls: LockState) {
+    ls.relock_all()
+    ls.app_locked = true
+}
+
+/// Unlocks the application shell. Previously relocked notes stay locked until explicitly unlocked.
+pub fn LockState.unlock_app(mut ls: LockState) {
+    ls.app_locked = false
+}
+
+/// Vault-switch scrub barrier: relocks all encrypted notes, scrubs secret clipboard, bumps `lock_epoch`.
+pub fn LockState.on_vault_switch(mut ls: LockState) {
+    ls.relock_all()
+}
+
+/// Idle-timeout scrub barrier: relocks all encrypted notes, scrubs secret clipboard, bumps `lock_epoch`,
+/// and optionally locks the entire application shell.
+pub fn LockState.on_idle_timeout(mut ls: LockState, lock_entire_app: bool) {
+    ls.relock_all()
+    if lock_entire_app {
+        ls.app_locked = true
+    }
+}
+
+/// True if any encrypted note remains unlocked or a sensitive clipboard secret is still armed.
+pub fn LockState.has_secret_exposure(ls: LockState) -> bool {
+    !ls.unlocked_notes.is_empty() || ls.clipboard_secret_armed
+}
+
+// -----------------------------------------------------------------------------
+// 4. Navigation, Responsive Band, Pane Visibility & Overlay Stack
+// -----------------------------------------------------------------------------
+
+/// Canonical Brulion navigation destinations (all 13 core rail destinations plus the
+/// specialized workspace/document destinations matching `DestinationKind` in `protocol.generated.ts`).
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum Destination {
+    Journal
+    Calendar
+    Tasks
+    Flashcards
+    Habits
+    Gym
+    Canvas
+    Bases
+    AllPages
+    Tags
+    Graph
+    Search
+    Attachments
+    Agents
+    Projects
+    Extensions
+    Extension
+    Settings
+    Page
+    Pdf
+    WebViewer
+}
+
+/// Canonical camelCase destination identifier matching `DestinationKind`.
+pub fn destination_id(d: Destination) -> str {
+    match d {
+        .Journal => "journal"
+        .Calendar => "calendar"
+        .Tasks => "tasks"
+        .Flashcards => "flashcards"
+        .Habits => "habits"
+        .Gym => "gym"
+        .Canvas => "canvas"
+        .Bases => "bases"
+        .AllPages => "allPages"
+        .Tags => "tags"
+        .Graph => "graph"
+        .Search => "search"
+        .Attachments => "attachments"
+        .Agents => "agents"
+        .Projects => "projects"
+        .Extensions => "extensions"
+        .Extension => "extension"
+        .Settings => "settings"
+        .Page => "page"
+        .Pdf => "pdf"
+        .WebViewer => "webViewer"
+    }
+}
+
+/// Parses a destination identifier string (case-tolerant camelCase / snake_case).
+pub fn parse_destination(s: str) -> Option<Destination> {
+    match s {
+        "journal" | "journals" | "Journal" => .Some(.Journal)
+        "calendar" | "Calendar" => .Some(.Calendar)
+        "tasks" | "Tasks" => .Some(.Tasks)
+        "flashcards" | "Flashcards" => .Some(.Flashcards)
+        "habits" | "Habits" => .Some(.Habits)
+        "gym" | "Gym" => .Some(.Gym)
+        "canvas" | "Canvas" => .Some(.Canvas)
+        "bases" | "Bases" => .Some(.Bases)
+        "allPages" | "all_pages" | "AllPages" => .Some(.AllPages)
+        "tags" | "Tags" => .Some(.Tags)
+        "graph" | "Graph" => .Some(.Graph)
+        "search" | "Search" => .Some(.Search)
+        "attachments" | "Attachments" => .Some(.Attachments)
+        "agents" | "Agents" => .Some(.Agents)
+        "projects" | "Projects" => .Some(.Projects)
+        "extensions" | "Extensions" => .Some(.Extensions)
+        "extension" | "Extension" => .Some(.Extension)
+        "settings" | "Settings" => .Some(.Settings)
+        "page" | "Page" => .Some(.Page)
+        "pdf" | "Pdf" => .Some(.Pdf)
+        "webViewer" | "web_viewer" | "WebViewer" => .Some(.WebViewer)
+        _ => .None
+    }
+}
+
+/// Maps a `Destination` to its canonical `i18n.blood` catalog key.
+pub fn destination_label_key(d: Destination) -> str {
+    match d {
+        .Journal => "nav.journal"
+        .Calendar => "nav.calendar"
+        .Tasks => "nav.tasks"
+        .Flashcards => "nav.flashcards"
+        .Habits => "nav.habits"
+        .Gym => "nav.gym"
+        .Canvas => "nav.canvas"
+        .Bases => "nav.bases"
+        .AllPages => "nav.all_pages"
+        .Tags => "nav.tags"
+        .Graph => "nav.graph"
+        .Search => "nav.search"
+        .Attachments => "nav.attachments"
+        .Agents => "nav.agents"
+        .Projects => "nav.projects"
+        .Extensions => "nav.extensions"
+        .Extension => "nav.extension"
+        .Settings => "nav.settings"
+        .Page => "nav.page"
+        .Pdf => "nav.pdf"
+        .WebViewer => "nav.web_viewer"
+    }
+}
+
+/// The 13 core top-level Brulion rail destinations in canonical order.
+pub fn core_rail_destinations() -> Vec<Destination> {
+    [
+        .Journal
+        .Calendar
+        .Tasks
+        .Flashcards
+        .Habits
+        .Canvas
+        .AllPages
+        .Tags
+        .Graph
+        .Search
+        .Agents
+        .Extensions
+        .Settings
+    ]
+}
+
+/// All 21 Brulion destinations matching `DestinationKind` in `contracts/rpc-contract.v1.json`.
+pub fn all_destinations() -> Vec<Destination> {
+    [
+        .Journal
+        .Calendar
+        .Tasks
+        .Flashcards
+        .Habits
+        .Gym
+        .Canvas
+        .Bases
+        .AllPages
+        .Tags
+        .Graph
+        .Search
+        .Attachments
+        .Agents
+        .Projects
+        .Extensions
+        .Extension
+        .Settings
+        .Page
+        .Pdf
+        .WebViewer
+    ]
+}
+
+/// Responsive layout band (`DESIGN.md` "Breakpoints").
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum ViewportBand {
+    Phone
+    Tablet
+    Desktop
+}
+
+/// Full viewport classification matching `web/src/shell/useViewport.ts`.
+@derive(Copy, Eq, Show, std.Json)
+pub struct ViewportInfo {
+    pub width_px: u32
+    pub height_px: u32
+    pub band: ViewportBand
+    pub uses_pill: bool
+    pub is_landscape_phone: bool
+}
+
+/// Options for mobile/Android IME-aware viewport classification (`web/src/shell/useViewport.ts`).
+@derive(Copy, Eq, Show, std.Json)
+pub struct ViewportOptions {
+    pub coarse_pointer: bool = false
+    pub android_native: bool = false
+    pub unoccluded_height_px: u32 = 0u32
+}
+
+/// Classifies `(width_px, height_px)` with full mobile/Android IME options matching `useViewport.ts`.
+pub fn classify_viewport_with_options(
+    width_px: u32,
+    height_px: u32,
+    opts: ViewportOptions,
+) -> ViewportInfo {
+    let safe_height = if height_px > 0u32 { height_px } else { 800u32 }
+    let orientation_height = if opts.unoccluded_height_px > safe_height {
+        opts.unoccluded_height_px
+    } else {
+        safe_height
+    }
+    let is_landscape = width_px > orientation_height
+    let is_phone_height = orientation_height < BREAKPOINT_LANDSCAPE_PHONE_MAX_HEIGHT_EXCLUSIVE_PX
+    let is_landscape_phone = width_px >= BREAKPOINT_LANDSCAPE_PHONE_MIN_WIDTH_PX
+        && is_landscape
+        && is_phone_height
+        && (width_px < BREAKPOINT_LANDSCAPE_PHONE_MAX_WIDTH_EXCLUSIVE_PX
+            || opts.coarse_pointer
+            || opts.android_native)
+
+    if is_landscape_phone {
+        return ViewportInfo {
+            width_px
+            height_px: safe_height
+            band: .Phone
+            uses_pill: true
+            is_landscape_phone: true
+        }
+    }
+
+    let band = if width_px < BREAKPOINT_PHONE_MAX_EXCLUSIVE_PX {
+        ViewportBand.Phone
+    } else if width_px < BREAKPOINT_TABLET_MAX_EXCLUSIVE_PX {
+        ViewportBand.Tablet
+    } else {
+        ViewportBand.Desktop
+    }
+    ViewportInfo {
+        width_px
+        height_px: safe_height
+        band
+        uses_pill: width_px < BREAKPOINT_PILL_MAX_EXCLUSIVE_PX
+        is_landscape_phone: false
+    }
+}
+
+/// Classifies `(width_px, height_px)` into `Phone` / `Tablet` / `Desktop` with landscape phone
+/// and floating pill rules (`DESIGN.md` "Breakpoints" & `contracts/design-tokens.v1.json`).
+pub fn classify_viewport(width_px: u32, height_px: u32) -> ViewportInfo {
+    classify_viewport_with_options(width_px, height_px, ViewportOptions {})
+}
+
+/// Input toggles for computing canonical Nocny 2 pane visibility.
+@derive(Copy, Eq, Show, std.Json)
+pub struct PaneLayoutInput {
+    pub viewport: ViewportInfo
+    pub destination: Destination
+    pub focus_mode: bool = false
+    pub sidebar_open: bool = true
+    pub inspector_open: bool = false
+    pub keyboard_visible: bool = false
+    pub mobile_drawer_open: bool = false
+    pub mobile_inspector_open: bool = false
+}
+
+/// Resolved visibility of shell chrome panes from `DESIGN.md` "Layout".
+@derive(Copy, Eq, Show, std.Json)
+pub struct PaneVisibility {
+    pub show_rail: bool
+    pub show_tree: bool
+    pub show_tabs: bool
+    pub show_inspector_pane: bool
+    pub show_inspector_drawer: bool
+    pub show_nav_drawer: bool
+    pub show_pill: bool
+    pub show_statusbar: bool
+    pub show_mobile_app_bar: bool
+}
+
+/// Computes canonical Nocny 2 pane visibility for the current viewport, destination, and toggles.
+pub fn compute_pane_visibility(inp: PaneLayoutInput) -> PaneVisibility {
+    if inp.focus_mode {
+        return PaneVisibility {
+            show_rail: false
+            show_tree: false
+            show_tabs: false
+            show_inspector_pane: false
+            show_inspector_drawer: false
+            show_nav_drawer: false
+            show_pill: false
+            show_statusbar: false
+            show_mobile_app_bar: false
+        }
+    }
+    let is_desktop = inp.viewport.band is .Desktop
+    let is_tablet = inp.viewport.band is .Tablet
+    let is_agents = inp.destination is .Agents
+    let is_settings = inp.destination is .Settings
+
+    // DESIGN.md "Agents / One navigation column": rail folds into Agents thread list while sidebar is open.
+    let show_rail = if is_desktop {
+        !(is_agents && inp.sidebar_open)
+    } else if is_tablet && !inp.viewport.uses_pill {
+        true
+    } else {
+        false
+    }
+    // DESIGN.md "Desktop": page tree is replaced by Settings' own section column in Settings.
+    let show_tree = is_desktop && inp.sidebar_open && !is_settings
+    let show_tabs = is_desktop
+    let show_inspector_pane = is_desktop && inp.inspector_open && !is_settings
+    let show_inspector_drawer = !is_desktop && inp.mobile_inspector_open
+    let show_nav_drawer = inp.viewport.uses_pill && inp.mobile_drawer_open
+    // DESIGN.md "Keyboard up (phone)": pill hides while on-screen keyboard is up.
+    let show_pill = inp.viewport.uses_pill && !inp.keyboard_visible
+    // DESIGN.md "Tablet": no status bar on Tablet/Phone.
+    let show_statusbar = is_desktop
+    let show_mobile_app_bar = inp.viewport.uses_pill
+
+    PaneVisibility {
+        show_rail
+        show_tree
+        show_tabs
+        show_inspector_pane
+        show_inspector_drawer
+        show_nav_drawer
+        show_pill
+        show_statusbar
+        show_mobile_app_bar
+    }
+}
+
+/// Overlay / modal surface kinds ordered by `DESIGN.md` "Stacking".
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum OverlayKind {
+    CommandPalette
+    QuickSwitcher
+    Modal
+    Sheet
+    Drawer
+    Popover
+    Tooltip
+    LockScreen
+    UnsavedPrompt
+    Custom
+}
+
+/// Canonical z-index layer for an `OverlayKind` from `tokens.blood`.
+pub fn overlay_kind_z_index(kind: OverlayKind) -> u32 {
+    match kind {
+        .LockScreen => Z_LOCK
+        .Modal | .UnsavedPrompt | .CommandPalette | .QuickSwitcher => Z_MODAL
+        .Sheet | .Drawer => Z_OVERLAY
+        .Popover => Z_POPOVER
+        .Tooltip => Z_FLOATING
+        .Custom => Z_MODAL
+    }
+}
+
+/// Parses an `OverlayKind` string.
+pub fn parse_overlay_kind(s: str) -> Option<OverlayKind> {
+    match s {
+        "commandPalette" | "command_palette" | "CommandPalette" => .Some(.CommandPalette)
+        "quickSwitcher" | "quick_switcher" | "QuickSwitcher" => .Some(.QuickSwitcher)
+        "modal" | "Modal" => .Some(.Modal)
+        "sheet" | "Sheet" => .Some(.Sheet)
+        "drawer" | "Drawer" => .Some(.Drawer)
+        "popover" | "Popover" => .Some(.Popover)
+        "tooltip" | "Tooltip" => .Some(.Tooltip)
+        "lockScreen" | "lock_screen" | "LockScreen" => .Some(.LockScreen)
+        "unsavedPrompt" | "unsaved_prompt" | "UnsavedPrompt" => .Some(.UnsavedPrompt)
+        "custom" | "Custom" => .Some(.Custom)
+        _ => .None
+    }
+}
+
+/// One entry in the top-of-stack overlay coordinator (`web/src/shell/overlayStack.ts`).
+@derive(Eq, Show, std.Json)
+pub struct OverlayEntry {
+    pub id: str
+    pub kind: OverlayKind
+    pub blocking: bool
+    pub passive: bool
+    pub z_index: u32
+}
+
+/// LIFO modal/overlay stack matching `web/src/shell/overlayStack.ts`.
+@derive(Eq, Show, std.Json)
+pub struct OverlayStack {
+    pub entries: Vec<OverlayEntry>
+}
+
+pub fn OverlayStack.new() -> OverlayStack {
+    OverlayStack { entries: [] }
+}
+
+pub fn OverlayStack.depth(stack: OverlayStack) -> u64 {
+    stack.entries.len()
+}
+
+pub fn OverlayStack.is_empty(stack: OverlayStack) -> bool {
+    stack.entries.is_empty()
+}
+
+/// Pushes an overlay entry onto the stack, moving any existing entry with the same `id` to the top.
+pub fn OverlayStack.push(mut stack: OverlayStack, entry: OverlayEntry) {
+    if entry.id.is_empty() {
+        return
+    }
+    let kept: Vec<OverlayEntry> = Vec.with_capacity(stack.entries.len() + 1u64)
+    for i in 0..stack.entries.len() {
+        if stack.entries[i].id != entry.id {
+            kept.push(stack.entries[i].clone())
+        }
+    }
+    kept.push(entry.clone())
+    stack.entries = move kept
+}
+
+/// Removes an overlay entry by `id`. Returns `true` if removed.
+pub fn OverlayStack.remove(mut stack: OverlayStack, id: str) -> bool {
+    let found = false
+    let kept: Vec<OverlayEntry> = Vec.with_capacity(stack.entries.len())
+    for i in 0..stack.entries.len() {
+        if stack.entries[i].id == id {
+            found = true
+        } else {
+            kept.push(stack.entries[i].clone())
+        }
+    }
+    if found {
+        stack.entries = move kept
+    }
+    found
+}
+
+/// Handles `Escape` on the topmost overlay: pops the top entry unless it is a `LockScreen`
+/// (which cannot be dismissed by Escape). Returns the dismissed overlay ID if any.
+pub fn OverlayStack.pop_escape(mut stack: OverlayStack) -> Option<str> {
+    if stack.entries.is_empty() {
+        return .None
+    }
+    let last_idx = stack.entries.len() - 1u64
+    if stack.entries[last_idx].kind is .LockScreen {
+        return .None
+    }
+    let id = stack.entries[last_idx].id.clone()
+    stack.entries.truncate(last_idx)
+    .Some(id)
+}
+
+/// Returns the topmost overlay's ID, if any.
+pub fn OverlayStack.top_id(stack: OverlayStack) -> Option<str> {
+    if stack.entries.is_empty() {
+        .None
+    } else {
+        .Some(stack.entries[stack.entries.len() - 1u64].id.clone())
+    }
+}
+
+/// True if any blocking overlay (modal, lock screen, unsaved prompt) is open.
+pub fn OverlayStack.has_blocking_overlay(stack: OverlayStack) -> bool {
+    for i in 0..stack.entries.len() {
+        if stack.entries[i].blocking {
+            return true
+        }
+    }
+    false
+}
+
+/// True if a non-passive popup/popover is open above the topmost blocking dialog.
+pub fn OverlayStack.has_open_popup(stack: OverlayStack) -> bool {
+    let i = stack.entries.len()
+    while i > 0u64 {
+        i = i - 1u64
+        let entry = stack.entries[i]
+        if entry.blocking {
+            return false
+        }
+        if !entry.passive {
+            return true
+        }
+    }
+    false
+}
+
+/// Clears all overlays except any active `LockScreen`.
+pub fn OverlayStack.clear_non_lock(mut stack: OverlayStack) {
+    let kept: Vec<OverlayEntry> = []
+    for i in 0..stack.entries.len() {
+        if stack.entries[i].kind is .LockScreen {
+            kept.push(stack.entries[i].clone())
+        }
+    }
+    stack.entries = move kept
+}
+
+// -----------------------------------------------------------------------------
+// Unified Platform-Neutral UI State Machine (`UiStoreState`)
+// -----------------------------------------------------------------------------
+
+/// Complete platform-neutral UI orchestration state machine consumed by native shells,
+/// TUI, browser WASM, and the C ABI bridge.
+@derive(Eq, Show)
+pub struct UiStoreState {
+    pub active_vault: str
+    pub locale: Locale
+    pub theme_mode: ThemeMode
+    pub surface: str
+    pub accent: AccentPreset
+    pub destination: Destination
+    pub active_page: Option<str>
+    pub tabs: Vec<str>
+    pub history_back: Vec<Destination>
+    pub history_forward: Vec<Destination>
+    pub viewport: ViewportInfo
+    pub sidebar_open: bool
+    pub inspector_open: bool
+    pub focus_mode: bool
+    pub keyboard_visible: bool
+    pub mobile_drawer_open: bool
+    pub mobile_inspector_open: bool
+    pub quit_pending: bool
+    pub quit_confirmed: bool
+    pub race_guard: RaceGuard
+    pub dirty_drafts: DirtyDraftRegistry
+    pub lock_state: LockState
+    pub overlays: OverlayStack
+}
+
+/// Creates a fresh `UiStoreState` with Nocny 2 desktop defaults (`1280x800`, `Journal`, `En`).
+pub fn UiStoreState.new(active_vault: str) -> UiStoreState {
+    UiStoreState {
+        active_vault: active_vault.clone()
+        locale: .En
+        theme_mode: .Dark
+        surface: "nocny2"
+        accent: .Coral
+        destination: .Journal
+        active_page: .None
+        tabs: []
+        history_back: []
+        history_forward: []
+        viewport: classify_viewport(1280u32, 800u32)
+        sidebar_open: true
+        inspector_open: false
+        focus_mode: false
+        keyboard_visible: false
+        mobile_drawer_open: false
+        mobile_inspector_open: false
+        quit_pending: false
+        quit_confirmed: false
+        race_guard: RaceGuard.new()
+        dirty_drafts: DirtyDraftRegistry.new()
+        lock_state: LockState.new()
+        overlays: OverlayStack.new()
+    }
+}
+
+/// Computes current pane visibility from `state`.
+pub fn UiStoreState.pane_visibility(state: UiStoreState) -> PaneVisibility {
+    compute_pane_visibility(PaneLayoutInput {
+        viewport: state.viewport
+        destination: state.destination
+        focus_mode: state.focus_mode
+        sidebar_open: state.sidebar_open
+        inspector_open: state.inspector_open
+        keyboard_visible: state.keyboard_visible
+        mobile_drawer_open: state.mobile_drawer_open
+        mobile_inspector_open: state.mobile_inspector_open
+    })
+}
+
+/// Navigates to `dest` (and optional `page_path`), updating back/forward history and opening
+/// a tab when `page_path` is provided.
+pub fn UiStoreState.navigate(mut state: UiStoreState, dest: Destination, page_path: Option<str>) {
+    if state.destination != dest {
+        state.history_back.push(state.destination)
+        state.history_forward.clear()
+        state.destination = dest
+    }
+    if page_path is .Some(p) && !p.is_empty() {
+        state.active_page = .Some(p.clone())
+        let exists = false
+        for i in 0..state.tabs.len() {
+            if state.tabs[i] == p {
+                exists = true
+            }
+        }
+        if !exists {
+            state.tabs.push(p.clone())
+        }
+    }
+    if state.viewport.uses_pill {
+        state.mobile_drawer_open = false
+    }
+}
+
+/// Navigates back in destination history. Returns `true` if destination changed.
+pub fn UiStoreState.go_back(mut state: UiStoreState) -> bool {
+    if state.history_back.is_empty() {
+        return false
+    }
+    let idx = state.history_back.len() - 1u64
+    let prev = state.history_back[idx]
+    state.history_back.truncate(idx)
+    state.history_forward.push(state.destination)
+    state.destination = prev
+    true
+}
+
+/// Navigates forward in destination history. Returns `true` if destination changed.
+pub fn UiStoreState.go_forward(mut state: UiStoreState) -> bool {
+    if state.history_forward.is_empty() {
+        return false
+    }
+    let idx = state.history_forward.len() - 1u64
+    let next = state.history_forward[idx]
+    state.history_forward.truncate(idx)
+    state.history_back.push(state.destination)
+    state.destination = next
+    true
+}
+
+/// Guarded tab close: refuses with `.NeedsConfirmation` if `path` has unsaved changes unless
+/// `force_discard == true`. Never silently drops dirty drafts.
+pub fn UiStoreState.close_tab(mut state: UiStoreState, path: str, force_discard: bool) -> GuardOutcome {
+    if !force_discard {
+        let check = state.dirty_drafts.request_close_tab(path)
+        if !(check is .Allowed) {
+            return check
+        }
+    } else {
+        let _ = state.dirty_drafts.discard_draft(path)
+    }
+
+    let kept: Vec<str> = Vec.with_capacity(state.tabs.len())
+    for i in 0..state.tabs.len() {
+        if state.tabs[i] != path {
+            kept.push(state.tabs[i].clone())
+        }
+    }
+    state.tabs = move kept
+    if state.active_page is .Some(ap) && ap == path {
+        state.active_page = if state.tabs.is_empty() {
+            .None
+        } else {
+            .Some(state.tabs[state.tabs.len() - 1u64].clone())
+        }
+    }
+    .Allowed
+}
+
+/// Guarded vault switch:
+/// - Refuses with `.NeedsConfirmation { dirty_paths }` if any dirty draft exists unless `force_discard == true`.
+/// - When allowed: bumps ALL 6 `RequestLane` epochs (`race_guard.on_vault_switch()`), relocks all
+///   encrypted notes & scrubs secret clipboard (`lock_state.on_vault_switch()`), clears non-lock
+///   overlays and tabs, and activates `next_vault_id`.
+pub fn UiStoreState.switch_vault(mut state: UiStoreState, next_vault_id: str, force_discard: bool) -> GuardOutcome {
+    if !force_discard {
+        let check = state.dirty_drafts.request_switch_vault()
+        if !(check is .Allowed) {
+            return check
+        }
+    } else {
+        let _ = state.dirty_drafts.discard_all_drafts()
+    }
+
+    state.active_vault = next_vault_id.clone()
+    state.tabs.clear()
+    state.active_page = .None
+    state.history_back.clear()
+    state.history_forward.clear()
+    state.quit_pending = false
+    state.quit_confirmed = false
+    state.overlays.clear_non_lock()
+    state.race_guard.on_vault_switch()
+    state.lock_state.on_vault_switch()
+    .Allowed
+}
+
+/// Guarded application quit:
+/// - Refuses with `.NeedsConfirmation { dirty_paths }` (and pushes `UnsavedPrompt` overlay) if any
+///   dirty draft exists unless `force_discard == true`. Never silently drops dirty drafts.
+/// - When allowed: relocks all encrypted notes and scrubs secret clipboard before confirming quit.
+pub fn UiStoreState.request_quit(mut state: UiStoreState, force_discard: bool) -> GuardOutcome {
+    if !force_discard {
+        let check = state.dirty_drafts.request_quit()
+        if !(check is .Allowed) {
+            state.quit_pending = true
+            state.overlays.push(OverlayEntry {
+                id: "unsaved-quit-prompt"
+                kind: .UnsavedPrompt
+                blocking: true
+                passive: false
+                z_index: Z_MODAL
+            })
+            return check
+        }
+    } else {
+        let _ = state.dirty_drafts.discard_all_drafts()
+    }
+
+    let _ = state.overlays.remove("unsaved-quit-prompt")
+    state.lock_state.relock_all()
+    state.quit_pending = false
+    state.quit_confirmed = true
+    .Allowed
+}
+
+/// Locks the entire application, scrubbing unlocked notes & secret clipboard and pushing the
+/// non-escapable `LockScreen` overlay (`z_index = Z_LOCK = 120`).
+pub fn UiStoreState.lock_app(mut state: UiStoreState) {
+    state.lock_state.lock_app()
+    state.overlays.push(OverlayEntry {
+        id: "app-lock-screen"
+        kind: .LockScreen
+        blocking: true
+        passive: false
+        z_index: Z_LOCK
+    })
+}
+
+/// Unlocks the application shell and removes the `LockScreen` overlay (notes stay locked).
+pub fn UiStoreState.unlock_app(mut state: UiStoreState) {
+    state.lock_state.unlock_app()
+    let _ = state.overlays.remove("app-lock-screen")
+}
+
+/// Handles an idle timeout: scrubs all unlocked notes and secret clipboard, and optionally locks app.
+pub fn UiStoreState.on_idle_timeout(mut state: UiStoreState, lock_entire_app: bool) {
+    state.lock_state.on_idle_timeout(lock_entire_app)
+    if lock_entire_app {
+        state.overlays.push(OverlayEntry {
+            id: "app-lock-screen"
+            kind: .LockScreen
+            blocking: true
+            passive: false
+            z_index: Z_LOCK
+        })
+    }
+}
+
+// -----------------------------------------------------------------------------
+// JSON Action Dispatcher (`dispatch_ui_action_json`)
+// -----------------------------------------------------------------------------
+
+/// Structured JSON reply returned by `dispatch_ui_action_json`.
+@derive(Eq, Show, std.Json)
+pub struct UiActionReply {
+    pub ok: bool
+    pub action: str
+    pub result_json: str
+    pub error_code: str
+    pub error_message: str
+}
+
+/// Serializable UI state snapshot returned by `"get_state"`.
+@derive(Eq, Show, std.Json)
+pub struct UiStateSnapshot {
+    pub active_vault: str
+    pub locale: str
+    pub theme_mode: ThemeMode
+    pub surface: str
+    pub accent: str
+    pub destination: str
+    pub active_page: Option<str>
+    pub tabs: Vec<str>
+    pub viewport: ViewportInfo
+    pub panes: PaneVisibility
+    pub focus_mode: bool
+    pub quit_pending: bool
+    pub quit_confirmed: bool
+    pub dirty_paths: Vec<str>
+    pub unlocked_notes: Vec<str>
+    pub clipboard_secret_armed: bool
+    pub clipboard_epoch: u64
+    pub lock_epoch: u64
+    pub app_locked: bool
+    pub overlay_depth: u64
+    pub has_blocking_overlay: bool
+    pub race_guard: RaceGuard
+}
+
+/// Produces a deterministic serializable snapshot of `state`.
+pub fn UiStoreState.snapshot(state: UiStoreState) -> UiStateSnapshot {
+    UiStateSnapshot {
+        active_vault: state.active_vault.clone()
+        locale: locale_code(state.locale)
+        theme_mode: state.theme_mode
+        surface: state.surface.clone()
+        accent: accent_preset_name(state.accent)
+        destination: destination_id(state.destination)
+        active_page: state.active_page.clone()
+        tabs: state.tabs.clone()
+        viewport: state.viewport
+        panes: state.pane_visibility()
+        focus_mode: state.focus_mode
+        quit_pending: state.quit_pending
+        quit_confirmed: state.quit_confirmed
+        dirty_paths: state.dirty_drafts.dirty_paths()
+        unlocked_notes: state.lock_state.unlocked_paths()
+        clipboard_secret_armed: state.lock_state.clipboard_secret_armed
+        clipboard_epoch: state.lock_state.clipboard_epoch
+        lock_epoch: state.lock_state.lock_epoch
+        app_locked: state.lock_state.app_locked
+        overlay_depth: state.overlays.depth()
+        has_blocking_overlay: state.overlays.has_blocking_overlay()
+        race_guard: state.race_guard.clone()
+    }
+}
+
+priv fn ok_action_json(action: str, result_json: str) -> str {
+    std.json.encode(UiActionReply {
+        ok: true
+        action: action.clone()
+        result_json: result_json.clone()
+        error_code: ""
+        error_message: ""
+    })
+}
+
+priv fn err_action_json(action: str, error_code: str, error_message: str) -> str {
+    std.json.encode(UiActionReply {
+        ok: false
+        action: action.clone()
+        result_json: "null"
+        error_code: error_code.clone()
+        error_message: error_message.clone()
+    })
+}
+
+@derive(Copy, Eq, Show, std.Json)
+priv struct EpochResult {
+    pub epoch: u64
+}
+
+@derive(Copy, Eq, Show, std.Json)
+priv struct ApplyResponseResult {
+    pub applied: bool
+    pub active_epoch: u64
+    pub applied_epoch: u64
+}
+
+@derive(Copy, Eq, Show, std.Json)
+priv struct DirtyResult {
+    pub revision: u64
+    pub dirty_count: u64
+}
+
+@derive(Copy, Eq, Show, std.Json)
+priv struct BoolResult {
+    pub changed: bool
+}
+
+@derive(Copy, Eq, Show, std.Json)
+priv struct LockSummaryResult {
+    pub unlocked_count: u64
+    pub clipboard_secret_armed: bool
+    pub clipboard_epoch: u64
+    pub lock_epoch: u64
+    pub app_locked: bool
+}
+
+priv fn lock_summary_json(ls: LockState) -> str {
+    std.json.encode(LockSummaryResult {
+        unlocked_count: ls.unlocked_notes.len()
+        clipboard_secret_armed: ls.clipboard_secret_armed
+        clipboard_epoch: ls.clipboard_epoch
+        lock_epoch: ls.lock_epoch
+        app_locked: ls.app_locked
+    })
+}
+
+priv fn dispatch_ui_action_inner(mut state: UiStoreState, action_json: str) -> str fails { std.json.Bad } {
+    let raw: [u8] = action_json
+    let cur = std.json.Cursor.new(raw)
+    let kind = cur.kind()?
+    if !(kind is .Object) {
+        return err_action_json("", "invalid_action", "Action payload must be a JSON object")
+    }
+    let action = cur.str_or("action", "")?
+    if action.is_empty() {
+        return err_action_json("", "missing_action", "Missing required 'action' field")
+    }
+
+    match action {
+        "get_state" => ok_action_json(action, std.json.encode(state.snapshot()))
+        "navigate" => {
+            let dest_s = cur.str_or("destination", "")?
+            let dest = match parse_destination(dest_s) {
+                .Some(d) => d
+                .None => return err_action_json(action, "invalid_destination", "Unknown destination '$dest_s'")
+            }
+            let page_path = cur.opt_str("page_path")?
+            state.navigate(dest, page_path)
+            ok_action_json(action, std.json.encode(state.snapshot()))
+        }
+        "go_back" => {
+            let changed = state.go_back()
+            ok_action_json(action, std.json.encode(BoolResult { changed }))
+        }
+        "go_forward" => {
+            let changed = state.go_forward()
+            ok_action_json(action, std.json.encode(BoolResult { changed }))
+        }
+        "close_tab" => {
+            let path = cur.str_or("path", "")?
+            if path.is_empty() {
+                return err_action_json(action, "missing_param", "Missing required 'path'")
+            }
+            let force = cur.bool_or("force_discard", false)?
+            let outcome = state.close_tab(path, force)
+            ok_action_json(action, std.json.encode(outcome))
+        }
+        "set_viewport" => {
+            let w = cur.u64_or("width_px", 0u64)?
+            let h = cur.u64_or("height_px", 800u64)?
+            if w == 0u64 || w > 65535u64 || h > 65535u64 {
+                return err_action_json(action, "invalid_params", "'width_px' must be in 1..=65535")
+            }
+            let coarse = cur.bool_or("coarse_pointer", false)?
+            let android = cur.bool_or("android_native", false)?
+            let unoccluded = cur.u64_or("unoccluded_height_px", 0u64)?
+            let unoccluded_u32 = if unoccluded > 65535u64 { 65535u32 } else { unoccluded.to_u32() }
+            state.viewport = classify_viewport_with_options(
+                w.to_u32(),
+                h.to_u32(),
+                ViewportOptions {
+                    coarse_pointer: coarse
+                    android_native: android
+                    unoccluded_height_px: unoccluded_u32
+                },
+            )
+            ok_action_json(action, std.json.encode(state.viewport))
+        }
+        "toggle_sidebar" => {
+            state.sidebar_open = !state.sidebar_open
+            ok_action_json(action, std.json.encode(state.pane_visibility()))
+        }
+        "toggle_inspector" => {
+            state.inspector_open = !state.inspector_open
+            ok_action_json(action, std.json.encode(state.pane_visibility()))
+        }
+        "set_focus_mode" => {
+            let enabled = cur.bool_or("enabled", false)?
+            state.focus_mode = enabled
+            ok_action_json(action, std.json.encode(state.pane_visibility()))
+        }
+        "set_keyboard_visible" => {
+            let visible = cur.bool_or("visible", false)?
+            state.keyboard_visible = visible
+            ok_action_json(action, std.json.encode(state.pane_visibility()))
+        }
+        "set_locale" => {
+            let loc_s = cur.str_or("locale", "")?
+            let loc = match parse_locale_opt(loc_s) {
+                .Some(l) => l
+                .None => return err_action_json(action, "invalid_locale", "Unsupported locale '$loc_s'")
+            }
+            state.locale = loc
+            ok_action_json(action, std.json.encode(locale_code(loc)))
+        }
+        "set_theme" => {
+            let mode_s = cur.str_or("mode", "dark")?
+            let mode = match mode_s {
+                "dark" | "Dark" => ThemeMode.Dark
+                "light" | "Light" => ThemeMode.Light
+                _ => return err_action_json(action, "invalid_params", "Theme mode must be 'dark' or 'light'")
+            }
+            let surf = cur.str_or("surface", if mode is .Dark { "nocny2" } else { "papier2" })?
+            let acc_name = cur.str_or("accent", "coral")?
+            let custom_hex = cur.str_or("custom_accent", "")?
+            state.theme_mode = mode
+            state.surface = surf
+            state.accent = parse_accent_preset(acc_name, custom_hex)
+            ok_action_json(action, std.json.encode(state.snapshot()))
+        }
+        "begin_request" => {
+            let lane_s = cur.str_or("lane", "")?
+            let lane = match parse_request_lane(lane_s) {
+                .Some(l) => l
+                .None => return err_action_json(action, "invalid_lane", "Unknown request lane '$lane_s'")
+            }
+            let epoch = state.race_guard.begin_request(lane)
+            ok_action_json(action, std.json.encode(EpochResult { epoch }))
+        }
+        "apply_response" => {
+            let lane_s = cur.str_or("lane", "")?
+            let lane = match parse_request_lane(lane_s) {
+                .Some(l) => l
+                .None => return err_action_json(action, "invalid_lane", "Unknown request lane '$lane_s'")
+            }
+            let epoch = cur.u64_or("epoch", 0u64)?
+            let payload = cur.str_or("payload", "")?
+            let applied = state.race_guard.apply_response(lane, epoch, payload)
+            ok_action_json(action, std.json.encode(ApplyResponseResult {
+                applied
+                active_epoch: state.race_guard.active_epoch(lane)
+                applied_epoch: state.race_guard.applied_epoch(lane)
+            }))
+        }
+        "mark_dirty" => {
+            let path = cur.str_or("path", "")?
+            if path.is_empty() {
+                return err_action_json(action, "missing_param", "Missing required 'path'")
+            }
+            let summary = cur.str_or("summary", "")?
+            let revision = state.dirty_drafts.mark_dirty(path, summary)
+            ok_action_json(action, std.json.encode(DirtyResult {
+                revision
+                dirty_count: state.dirty_drafts.dirty_count()
+            }))
+        }
+        "mark_saved" => {
+            let path = cur.str_or("path", "")?
+            if path.is_empty() {
+                return err_action_json(action, "missing_param", "Missing required 'path'")
+            }
+            let rev_opt = cur.opt_u64("revision")?
+            let changed = match rev_opt {
+                .Some(r) => state.dirty_drafts.mark_saved_revision(path, r)
+                .None => state.dirty_drafts.mark_saved(path)
+            }
+            ok_action_json(action, std.json.encode(BoolResult { changed }))
+        }
+        "discard_draft" => {
+            let path = cur.str_or("path", "")?
+            let changed = state.dirty_drafts.discard_draft(path)
+            ok_action_json(action, std.json.encode(BoolResult { changed }))
+        }
+        "request_switch_vault" => {
+            let vault_id = cur.str_or("vault_id", "")?
+            if vault_id.is_empty() {
+                return err_action_json(action, "missing_param", "Missing required 'vault_id'")
+            }
+            let force = cur.bool_or("force_discard", false)?
+            let outcome = state.switch_vault(vault_id, force)
+            ok_action_json(action, std.json.encode(outcome))
+        }
+        "request_quit" => {
+            let force = cur.bool_or("force_discard", false)?
+            let outcome = state.request_quit(force)
+            ok_action_json(action, std.json.encode(outcome))
+        }
+        "unlock_note" => {
+            let path = cur.str_or("path", "")?
+            if path.is_empty() {
+                return err_action_json(action, "missing_param", "Missing required 'path'")
+            }
+            let changed = state.lock_state.unlock_note(path)
+            ok_action_json(action, std.json.encode(BoolResult { changed }))
+        }
+        "lock_note" => {
+            let path = cur.str_or("path", "")?
+            let changed = state.lock_state.lock_note(path)
+            ok_action_json(action, std.json.encode(BoolResult { changed }))
+        }
+        "arm_secret_clipboard" => {
+            let epoch = state.lock_state.arm_secret_clipboard()
+            ok_action_json(action, std.json.encode(EpochResult { epoch }))
+        }
+        "scrub_clipboard" => {
+            let epoch = cur.u64_or("epoch", 0u64)?
+            let changed = state.lock_state.scrub_clipboard(epoch)
+            ok_action_json(action, std.json.encode(BoolResult { changed }))
+        }
+        "relock_all" => {
+            state.lock_state.relock_all()
+            ok_action_json(action, lock_summary_json(state.lock_state))
+        }
+        "lock_app" => {
+            state.lock_app()
+            ok_action_json(action, lock_summary_json(state.lock_state))
+        }
+        "unlock_app" => {
+            state.unlock_app()
+            ok_action_json(action, lock_summary_json(state.lock_state))
+        }
+        "on_idle_timeout" => {
+            let lock_all = cur.bool_or("lock_app", false)?
+            state.on_idle_timeout(lock_all)
+            ok_action_json(action, lock_summary_json(state.lock_state))
+        }
+        "push_overlay" => {
+            let id = cur.str_or("id", "")?
+            if id.is_empty() {
+                return err_action_json(action, "missing_param", "Missing required 'id'")
+            }
+            let kind_s = cur.str_or("kind", "modal")?
+            let ov_kind = match parse_overlay_kind(kind_s) {
+                .Some(k) => k
+                .None => return err_action_json(action, "invalid_overlay_kind", "Unknown overlay kind '$kind_s'")
+            }
+            let blocking = cur.bool_or("blocking", !(ov_kind is .Popover || ov_kind is .Tooltip))?
+            let passive = cur.bool_or("passive", ov_kind is .Tooltip)?
+            state.overlays.push(OverlayEntry {
+                id
+                kind: ov_kind
+                blocking
+                passive
+                z_index: overlay_kind_z_index(ov_kind)
+            })
+            ok_action_json(action, std.json.encode(state.overlays))
+        }
+        "pop_overlay" => {
+            let popped = state.overlays.pop_escape()
+            ok_action_json(action, std.json.encode(popped))
+        }
+        "remove_overlay" => {
+            let id = cur.str_or("id", "")?
+            let changed = state.overlays.remove(id)
+            ok_action_json(action, std.json.encode(BoolResult { changed }))
+        }
+        _ => err_action_json(action, "unknown_action", "Unknown UI action '$action'")
+    }
+}
+
+/// Dispatches a JSON-encoded UI action against `state` and returns a structured `UiActionReply`
+/// JSON string (`{ ok, action, result_json, error_code, error_message }`).
+///
+/// Malformed JSON, missing required fields, or unknown action names always fail explicitly
+/// with `ok: false` and a structured `error_code`.
+pub fn dispatch_ui_action_json(mut state: UiStoreState, action_json: str) -> str {
+    dispatch_ui_action_inner(mut state, action_json) catch {
+        bad => err_action_json("", "invalid_json", bad.format())
+    }
+}

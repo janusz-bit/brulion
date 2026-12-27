@@ -1,0 +1,492 @@
+namespace brulion_wasm
+
+/// Current JSON vault snapshot schema version.
+pub const SNAPSHOT_VERSION: u64 = 1u64
+
+/// Validation or I/O failure during vault snapshot import or vault file operations.
+@derive(Copy, Eq, Hash, Show)
+pub enum SnapshotError {
+    InvalidJson
+    UnsupportedVersion
+    UnsafePath
+    PrivateChatsPath
+    ConflictingPath
+    InvalidBase64
+    InvalidEncoding
+    IoError
+}
+
+/// Single encoded file inside a `VaultSnapshot` (`encoding` is `"utf8"` or `"base64"`).
+@derive(Eq, Show, std.Json)
+pub struct SnapshotEntry {
+    pub path: str
+    pub encoding: str
+    pub content: str
+}
+
+/// Deterministic JSON snapshot of a browser vault inside `MemoryVolume`.
+@derive(Eq, Show, std.Json)
+pub struct VaultSnapshot {
+    pub version: u64
+    pub vault_path: str
+    pub entries: Vec<SnapshotEntry>
+}
+
+/// Syncable vault file metadata matching `src-wasm/src/bridge.rs::VaultFileEntry`.
+@derive(Eq, Show, std.Json)
+pub struct VaultFileMeta {
+    pub path: str
+    pub size: u64
+    pub mtime: i64
+}
+
+priv struct DecodedSnapshotEntry {
+    path: str
+    bytes: Vec<u8>
+}
+
+/// Strips trailing `/` from a non-root vault path and validates that it is a safe absolute path.
+pub fn normalize_vault_root(raw: str) -> str fails { SnapshotError } {
+    let trimmed = raw.trim()
+    let b: [u8] = trimmed
+    if b.len() == 0u64 || b[0u64] != 47u8 {
+        fail .UnsafePath
+    }
+    for i in 0..b.len() {
+        if b[i] == 0u8 || b[i] == 92u8 {
+            fail .UnsafePath
+        }
+    }
+    let end = b.len()
+    while end > 1u64 && b[end - 1u64] == 47u8 {
+        end = end - 1u64
+    }
+    if end <= 1u64 {
+        fail .UnsafePath
+    }
+    let clean = slice_utf8_bytes(b, 0u64, end)
+    let first = true
+    for seg in clean.split("/") {
+        if first {
+            first = false
+            continue
+        }
+        if seg.is_empty() || seg == "." || seg == ".." {
+            fail .UnsafePath
+        }
+    }
+    clean
+}
+
+/// Returns `true` if `rel` (case-insensitively) points to `.brulion/chats` or inside `.brulion/chats/`.
+pub fn is_private_chats_path(rel: str) -> bool {
+    let lo = brulion_vault.fold_case(rel)
+    lo == ".brulion/chats" || lo.starts_with(".brulion/chats/")
+}
+
+/// Validates a relative path for vault snapshots and vault file operations.
+/// Rejects empty paths, leading/trailing `/`, `..`/`.` traversal, NUL bytes, backslashes,
+/// Windows drive letters (`C:...`), segments > 255 bytes, and `.brulion/chats/` private paths.
+pub fn validate_snapshot_rel_path(raw: str) -> str fails { SnapshotError } {
+    let b: [u8] = raw
+    if b.len() == 0u64 {
+        fail .UnsafePath
+    }
+    if b[0u64] == 47u8 || b[b.len() - 1u64] == 47u8 {
+        fail .UnsafePath
+    }
+    if has_drive_letter_prefix(b) {
+        fail .UnsafePath
+    }
+    for i in 0..b.len() {
+        if b[i] == 0u8 || b[i] == 92u8 {
+            fail .UnsafePath
+        }
+    }
+    let count = 0u64
+    for part in raw.split("/") {
+        if part.is_empty() || part == "." || part == ".." || part.len() > 255u64 {
+            fail .UnsafePath
+        }
+        count += 1u64
+    }
+    if count == 0u64 {
+        fail .UnsafePath
+    }
+    if is_private_chats_path(raw) {
+        fail .PrivateChatsPath
+    }
+    raw.clone()
+}
+
+/// Returns `true` if a normalized relative path is syncable across browser WebDAV/file sync.
+/// Strictly excludes `.brulion/chats/`, `.trash/`, `.git/`, `.stfolder/`, `.stversions/`,
+/// `.brulion/history/`, `.brulion/state/`, `.brulion/backups/`, `.brulion-backups/`,
+/// `node_modules/`, and temporary/sync-conflict files.
+pub fn is_syncable_rel_path(rel: str) -> bool {
+    if (try validate_snapshot_rel_path(rel)) is .Err(_) {
+        return false
+    }
+    let lo = brulion_vault.fold_case(rel)
+    if lo == ".trash" || lo.starts_with(".trash/")
+        || lo == ".git" || lo.starts_with(".git/")
+        || lo == ".stfolder" || lo.starts_with(".stfolder/")
+        || lo == ".stversions" || lo.starts_with(".stversions/")
+        || lo == ".brulion-backups" || lo.starts_with(".brulion-backups/")
+        || lo == "node_modules" || lo.starts_with("node_modules/")
+        || lo == ".brulion/history" || lo.starts_with(".brulion/history/")
+        || lo == ".brulion/state" || lo.starts_with(".brulion/state/")
+        || lo == ".brulion/backups" || lo.starts_with(".brulion/backups/")
+    {
+        return false
+    }
+    for seg in rel.split("/") {
+        if brulion_vault.is_temp_or_conflict_name(seg) {
+            return false
+        }
+    }
+    true
+}
+
+/// Validates a relative path for `read`/`write`/`delete` vault file operations.
+pub fn validate_sync_rel_path(raw: str) -> str fails { SnapshotError } {
+    let clean = validate_snapshot_rel_path(raw)?
+    if !is_syncable_rel_path(clean) {
+        fail .UnsafePath
+    }
+    clean
+}
+
+/// Recursively walks `vault_path` in deterministic sorted relative path order and serializes
+/// all non-private files as a `VaultSnapshot` JSON string (`"utf8"` for valid UTF-8, `"base64"`
+/// for binary payloads). Private `.brulion/chats/` paths are never exported.
+pub fn export_snapshot_json(vault_path: str) -> str needs { std.sys.Fs } {
+    let root = match (try normalize_vault_root(vault_path)) {
+        .Ok(r) => r
+        .Err(_) => {
+            return std.json.encode(VaultSnapshot {
+                version: SNAPSHOT_VERSION
+                vault_path: vault_path.clone()
+                entries: []
+            })
+        }
+    }
+    let rels = collect_sorted_files(root)
+
+    let entries: Vec<SnapshotEntry> = []
+    for rel in rels {
+        if is_private_chats_path(rel) {
+            continue
+        }
+        let full = "${root}/${rel}"
+        let raw_opt: Option<Vec<u8>> = try std.sys.Fs.read(full)
+        match raw_opt {
+            .Some(raw) => {
+                let utf8_opt: Option<str> = try std.bytes.to_str(raw.view_of())
+                match utf8_opt {
+                    .Some(text) => entries.push(SnapshotEntry {
+                        path: rel.clone()
+                        encoding: "utf8"
+                        content: text
+                    })
+                    .None => entries.push(SnapshotEntry {
+                        path: rel.clone()
+                        encoding: "base64"
+                        content: std.enc.base64_str(raw.view_of(), .Standard)
+                    })
+                }
+            }
+            .None => {}
+        }
+    }
+
+    std.json.encode(VaultSnapshot {
+        version: SNAPSHOT_VERSION
+        vault_path: root
+        entries
+    })
+}
+
+/// Parses, validates, and atomically imports a `VaultSnapshot` JSON string into `vault_path`.
+///
+/// Atomic all-or-nothing guarantee: JSON parsing, version check (`version == 1`), EVERY entry
+/// path check (traversal, absolute, NUL, drive letters, backslashes, `.brulion/chats/`),
+/// duplicate/file-vs-dir conflict detection, AND Base64 decoding complete BEFORE any file inside
+/// `vault_path` is removed or written. Returns the number of restored files.
+pub fn import_snapshot_json(
+    vault_path: str
+    snapshot_json: str
+) -> u64 needs { std.sys.Fs } fails { SnapshotError } {
+    let root = normalize_vault_root(vault_path)?
+    let snap = std.json.decode<VaultSnapshot>(snapshot_json) catch {
+        std.json.Bad { .. } => fail .InvalidJson
+    }
+    if snap.version != SNAPSHOT_VERSION {
+        fail .UnsupportedVersion
+    }
+
+    // Phase 1: Validate every entry and decode every payload before ANY filesystem mutation!
+    let seen_paths = Set.new<str>()
+    let decoded: Vec<DecodedSnapshotEntry> = []
+    for entry in snap.entries {
+        let rel = validate_snapshot_rel_path(entry.path)?
+        if !seen_paths.insert(rel.clone()) {
+            fail .ConflictingPath
+        }
+        let bytes = decode_entry_bytes(entry.encoding, entry.content)?
+        decoded.push(DecodedSnapshotEntry { path: rel, bytes })
+    }
+
+    // Reject file-vs-directory prefix conflicts (e.g. `"a"` and `"a/b.md"` in one snapshot).
+    for item in decoded {
+        let b: [u8] = item.path
+        for i in 0..b.len() {
+            if b[i] == 47u8 {
+                let prefix = slice_utf8_bytes(b, 0u64, i)
+                if seen_paths.contains(prefix) {
+                    fail .ConflictingPath
+                }
+            }
+        }
+    }
+
+    // Phase 2: All checks passed — cleanly replace vault contents and write restored files.
+    std.sys.Fs.remove_tree(root) catch {
+        std.sys.IoError { .. } => fail .IoError
+    }
+    std.sys.Fs.make_dir_all(root) catch {
+        std.sys.IoError { .. } => fail .IoError
+    }
+
+    let written = 0u64
+    for item in move decoded {
+        let parent = brulion_vault.parent_folder(item.path)
+        if !parent.is_empty() {
+            std.sys.Fs.make_dir_all("${root}/${parent}") catch {
+                std.sys.IoError { .. } => fail .IoError
+            }
+        }
+        std.sys.Fs.write("${root}/${item.path}", item.bytes) catch {
+            std.sys.IoError { .. } => fail .IoError
+        }
+        written += 1u64
+    }
+    written
+}
+
+/// Lists all syncable files in `vault_path` in sorted path order as a JSON array of
+/// `{ path, size, mtime }`. Strictly excludes `.brulion/chats/` and non-syncable folders.
+pub fn list_vault_files_json(vault_path: str) -> str needs { std.sys.Fs } {
+    let root = match (try normalize_vault_root(vault_path)) {
+        .Ok(r) => r
+        .Err(_) => return "[]"
+    }
+    let rels = collect_sorted_files(root)
+
+    let out: Vec<VaultFileMeta> = []
+    for rel in rels {
+        if !is_syncable_rel_path(rel) {
+            continue
+        }
+        let full = "${root}/${rel}"
+        let st_opt: Option<std.sys.Stat> = try std.sys.Fs.stat(full)
+        if st_opt is .Some(st) {
+            if st.kind is .File {
+                out.push(VaultFileMeta {
+                    path: rel.clone()
+                    size: st.len
+                    mtime: st.modified.ns / 1_000_000i64
+                })
+            }
+        }
+    }
+    std.json.encode(out)
+}
+
+/// Reads raw bytes of one syncable file inside `vault_path`, returning `.None` if absent.
+pub fn read_vault_file_bytes(
+    vault_path: str
+    rel_path: str
+) -> Option<Vec<u8>> needs { std.sys.Fs } fails { SnapshotError } {
+    let root = normalize_vault_root(vault_path)?
+    let rel = validate_sync_rel_path(rel_path)?
+    let full = "${root}/${rel}"
+    let exists = std.sys.Fs.exists(full) catch {
+        std.sys.IoError { .. } => fail .IoError
+    }
+    if !exists {
+        return .None
+    }
+    let st = std.sys.Fs.stat(full) catch {
+        std.sys.IoError { .. } => fail .IoError
+    }
+    if !(st.kind is .File) {
+        fail .ConflictingPath
+    }
+    let data = std.sys.Fs.read(full) catch {
+        std.sys.IoError { .. } => fail .IoError
+    }
+    .Some(data)
+}
+
+/// Writes raw bytes to one syncable path inside `vault_path`, creating parent dirs if needed.
+pub fn write_vault_file_bytes(
+    vault_path: str
+    rel_path: str
+    data: [u8]
+) needs { std.sys.Fs } fails { SnapshotError } {
+    let root = normalize_vault_root(vault_path)?
+    let rel = validate_sync_rel_path(rel_path)?
+    let full = "${root}/${rel}"
+
+    let target_exists = std.sys.Fs.exists(full) catch {
+        std.sys.IoError { .. } => fail .IoError
+    }
+    if target_exists {
+        let st = std.sys.Fs.stat(full) catch {
+            std.sys.IoError { .. } => fail .IoError
+        }
+        if st.kind is .Dir {
+            fail .ConflictingPath
+        }
+    }
+
+    // Ensure no ancestor prefix is an existing non-directory file.
+    let rb: [u8] = rel
+    for i in 0..rb.len() {
+        if rb[i] == 47u8 {
+            let prefix = slice_utf8_bytes(rb, 0u64, i)
+            let pfull = "${root}/${prefix}"
+            let pexists = std.sys.Fs.exists(pfull) catch {
+                std.sys.IoError { .. } => fail .IoError
+            }
+            if pexists {
+                let pst = std.sys.Fs.stat(pfull) catch {
+                    std.sys.IoError { .. } => fail .IoError
+                }
+                if !(pst.kind is .Dir) {
+                    fail .ConflictingPath
+                }
+            }
+        }
+    }
+
+    let parent = brulion_vault.parent_folder(rel)
+    if !parent.is_empty() {
+        std.sys.Fs.make_dir_all("${root}/${parent}") catch {
+            std.sys.IoError { .. } => fail .IoError
+        }
+    } else {
+        std.sys.Fs.make_dir_all(root) catch {
+            std.sys.IoError { .. } => fail .IoError
+        }
+    }
+    std.sys.Fs.write(full, slice_to_vec(data)) catch {
+        std.sys.IoError { .. } => fail .IoError
+    }
+}
+
+/// Deletes one syncable file inside `vault_path`. Returns `true` if removed, `false` if absent.
+pub fn delete_vault_file(
+    vault_path: str
+    rel_path: str
+) -> bool needs { std.sys.Fs } fails { SnapshotError } {
+    let root = normalize_vault_root(vault_path)?
+    let rel = validate_sync_rel_path(rel_path)?
+    let full = "${root}/${rel}"
+    let exists = std.sys.Fs.exists(full) catch {
+        std.sys.IoError { .. } => fail .IoError
+    }
+    if !exists {
+        return false
+    }
+    let st = std.sys.Fs.stat(full) catch {
+        std.sys.IoError { .. } => fail .IoError
+    }
+    if st.kind is .Dir {
+        fail .ConflictingPath
+    }
+    std.sys.Fs.remove(full) catch {
+        std.sys.IoError { .. } => fail .IoError
+    }
+    true
+}
+
+// =============================================================================
+// Internal Helpers
+// =============================================================================
+
+priv fn decode_entry_bytes(encoding: str, content: str) -> Vec<u8> fails { SnapshotError } {
+    if encoding == "utf8" {
+        let b: [u8] = content
+        return slice_to_vec(b)
+    }
+    if encoding == "base64" {
+        let b: [u8] = content
+        let decoded = std.enc.base64_decode_vec(b, .Standard) catch {
+            std.Malformed { .. } => fail .InvalidBase64
+        }
+        return decoded
+    }
+    fail .InvalidEncoding
+}
+
+priv fn collect_sorted_files(root: str) -> Vec<str> needs { std.sys.Fs } {
+    let rels: Vec<str> = try {
+        let found: Vec<str> = []
+        collect_all_files_recursive(root, "", mut found)?
+        found.sort()
+        found
+    } catch {
+        std.sys.IoError { .. } => []
+    }
+    rels
+}
+
+priv fn collect_all_files_recursive(
+    root: str
+    prefix: str
+    mut out: Vec<str>
+) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir_path = if prefix.is_empty() { root.clone() } else { "${root}/${prefix}" }
+    let exists = std.sys.Fs.exists(dir_path)?
+    if !exists {
+        return
+    }
+    let entries = std.sys.Fs.list(dir_path)?
+    for entry in entries {
+        let name = entry.name
+        if name.is_empty() || name == "." || name == ".." {
+            continue
+        }
+        let rel = if prefix.is_empty() { name.clone() } else { "${prefix}/${name}" }
+        if entry.kind is .Dir {
+            collect_all_files_recursive(root, rel, mut out)?
+        } else if entry.kind is .File {
+            out.push(move rel)
+        }
+    }
+}
+
+priv fn has_drive_letter_prefix(b: [u8]) -> bool {
+    if b.len() < 2u64 {
+        return false
+    }
+    let c0 = b[0u64]
+    let is_alpha = (c0 >= 65u8 && c0 <= 90u8) || (c0 >= 97u8 && c0 <= 122u8)
+    is_alpha && b[1u64] == 58u8
+}
+
+priv fn slice_utf8_bytes(b: [u8], start: u64, end: u64) -> str {
+    let buf = std.bytes.Bytes.with_capacity(end - start)
+    buf.push_bytes(b[start..end])
+    buf.to_str() ?? ""
+}
+
+priv fn slice_to_vec(b: [u8]) -> Vec<u8> {
+    let out = Vec.with_capacity_u8(b.len())
+    for i in 0..b.len() {
+        out.push(b[i])
+    }
+    out
+}

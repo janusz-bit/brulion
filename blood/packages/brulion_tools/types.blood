@@ -1,0 +1,120 @@
+namespace brulion_tools
+
+/// Unified error type returned by `brulion_tools` across QR, Spellcheck, Widgets, and Media Models.
+@derive(Eq, Show, std.Json)
+pub enum ToolsError {
+    InvalidPath
+    NotFound
+    HostTlsRequired
+    PayloadTooLarge
+    UnsafePayload(str)
+    InvalidInput(str)
+    UnsupportedAction(str)
+    MalformedData(str)
+    IoError(str)
+}
+
+/// Maps `std.sys.IoError` to `ToolsError`, preserving `.NotFound` cleanly.
+priv fn map_io_err(e: std.sys.IoError) -> ToolsError {
+    match e.kind {
+        .NotFound => .NotFound
+        _ => .IoError("${std.text.show(e.kind)}: ${e.path}")
+    }
+}
+
+/// Validates and normalizes a vault root directory path (non-empty, no NUL bytes, trailing `/` stripped).
+priv fn validate_vault_root(root: str) -> str fails { ToolsError } {
+    let b: [u8] = root
+    if b.len() == 0u64 {
+        fail .InvalidPath
+    }
+    for i in 0..b.len() {
+        if b[i] == 0u8 {
+            fail .InvalidPath
+        }
+    }
+    let end = b.len()
+    while end > 1u64 && b[end - 1u64] == 47u8 {
+        end = end - 1u64
+    }
+    if end == b.len() {
+        root.clone()
+    } else {
+        let out = std.bytes.Bytes.with_capacity(end)
+        out.push_bytes(b[0..end])
+        out.to_str() catch {
+            _ => fail .InvalidPath
+        }
+    }
+}
+
+/// Joins a relative path inside `clean_root` and enforces strict vault-root confinement via `brulion_vault`.
+priv fn join_confined(clean_root: str, rel: str) -> str fails { ToolsError } {
+    if rel.is_empty() {
+        fail .InvalidPath
+    }
+    let full = if clean_root == "/" {
+        "/$rel"
+    } else {
+        "$clean_root/$rel"
+    }
+    if !brulion_vault.is_confined_to(clean_root, full) {
+        fail .InvalidPath
+    }
+    full
+}
+
+/// Returns `true` when `s` contains any ASCII control character (`< 0x20` or `0x7F`).
+priv fn has_any_control_byte(s: str) -> bool {
+    let b: [u8] = s
+    for i in 0..b.len() {
+        if b[i] < 32u8 || b[i] == 127u8 {
+            return true
+        }
+    }
+    false
+}
+
+/// Returns `true` when `s` contains a forbidden control byte (anything `< 0x20` except `\t`, `\n`, `\r`, or `0x7F`).
+priv fn has_forbidden_control_byte(s: str) -> bool {
+    let b: [u8] = s
+    for i in 0..b.len() {
+        let ch = b[i]
+        if ch == 127u8 {
+            return true
+        }
+        if ch < 32u8 && ch != 9u8 && ch != 10u8 && ch != 13u8 {
+            return true
+        }
+    }
+    false
+}
+
+/// Slices a UTF-8 string on known valid byte boundaries `[start..end)`.
+priv fn slice_utf8_bytes(b: [u8], start: u64, end: u64) -> str {
+    if start >= end || start >= b.len() {
+        return ""
+    }
+    let clamped_end = if end > b.len() { b.len() } else { end }
+    let out = std.bytes.Bytes.with_capacity(clamped_end - start)
+    out.push_bytes(b[start..clamped_end])
+    out.to_str() ?? ""
+}
+
+/// Formats an unsigned 64-bit integer as lowercase fixed 16-char hexadecimal (non-cryptographic checksum display).
+priv fn hex_u64(v: u64) -> str {
+    let digits: [u8] = "0123456789abcdef"
+    let out = std.bytes.Bytes.with_capacity(16u64)
+    let shift = 60u64
+    let done = false
+    while !done {
+        let nibble = (v >> shift) & 15u64
+        out.push_byte(digits[nibble])
+        if shift == 0u64 {
+            done = true
+        } else {
+            shift = shift - 4u64
+        }
+    }
+    out.to_str() ?? ""
+}

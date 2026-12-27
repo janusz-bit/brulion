@@ -1,0 +1,848 @@
+namespace brulion_analytics
+
+/// Supported periodic note granularities (daily, ISO weekly, monthly, quarterly, yearly).
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum PeriodKind {
+    Daily
+    Weekly
+    Monthly
+    Quarterly
+    Yearly
+}
+
+/// Canonical identifier for any periodic note.
+/// Unused fields are always `0` so structural equality, ordering, and hashing are canonical.
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub struct PeriodId {
+    pub kind: PeriodKind
+    /// Calendar year (`1..=9999`), or ISO week-year for `.Weekly`.
+    pub year: i64
+    /// `1..=12` for `.Daily` / `.Monthly`, else `0`.
+    pub month: u8
+    /// `1..=31` for `.Daily`, else `0`.
+    pub day: u8
+    /// `1..=53` for `.Weekly`, else `0`.
+    pub week: u8
+    /// `1..=4` for `.Quarterly`, else `0`.
+    pub quarter: u8
+}
+
+/// Vault folder and template settings for periodic notes (mirrors `brulion-periodic::PeriodicSettings`).
+@derive(Eq, Show, std.Json)
+pub struct PeriodicSettings {
+    pub daily_folder: str
+    pub weekly_folder: str
+    pub monthly_folder: str
+    pub quarterly_folder: str
+    pub yearly_folder: str
+    pub daily_template: str
+    pub weekly_template: str
+    pub monthly_template: str
+    pub quarterly_template: str
+    pub yearly_template: str
+}
+
+/// Default Brulion periodic folder layout (`journals/` + `templates/`).
+pub fn PeriodicSettings.default_settings() -> PeriodicSettings {
+    PeriodicSettings {
+        daily_folder: "journals"
+        weekly_folder: "journals"
+        monthly_folder: "journals"
+        quarterly_folder: "journals"
+        yearly_folder: "journals"
+        daily_template: "templates/daily.md"
+        weekly_template: "templates/weekly.md"
+        monthly_template: "templates/monthly.md"
+        quarterly_template: "templates/quarterly.md"
+        yearly_template: "templates/yearly.md"
+    }
+}
+
+/// Canonical ASCII route/CLI name for `kind` (`"day"`, `"week"`, `"month"`, `"quarter"`, `"year"`).
+pub fn period_kind_name(kind: PeriodKind) -> str {
+    match kind {
+        .Daily => "day"
+        .Weekly => "week"
+        .Monthly => "month"
+        .Quarterly => "quarter"
+        .Yearly => "year"
+    }
+}
+
+/// Parses a period kind name in English, Polish, or German (case- and diacritic-insensitive).
+pub fn parse_period_kind_name(raw: str) -> Option<PeriodKind> {
+    let k = brulion_vault.fold_search(raw.trim())
+    if k == "day" || k == "daily" || k == "days" || k == "dzien" || k == "dzienna" || k == "dzienny" || k == "tag" || k == "taglich" || k == "d" {
+        .Some(.Daily)
+    } else if k == "week" || k == "weekly" || k == "weeks" || k == "tydzien" || k == "tygodniowa" || k == "tygodniowy" || k == "woche" || k == "wochentlich" || k == "w" {
+        .Some(.Weekly)
+    } else if k == "month" || k == "monthly" || k == "months" || k == "miesiac" || k == "miesieczna" || k == "miesieczny" || k == "monat" || k == "monatlich" || k == "m" {
+        .Some(.Monthly)
+    } else if k == "quarter" || k == "quarterly" || k == "quarters" || k == "kwartal" || k == "kwartalna" || k == "kwartalny" || k == "quartal" || k == "q" {
+        .Some(.Quarterly)
+    } else if k == "year" || k == "yearly" || k == "years" || k == "rok" || k == "roczna" || k == "roczny" || k == "jahr" || k == "jahrlich" || k == "y" {
+        .Some(.Yearly)
+    } else {
+        .None
+    }
+}
+
+/// Exact count of ISO-8601 weeks in `year`: `52` or `53` (`0` outside `1..=9999`).
+/// Dec 28 always falls in the final ISO week of its year (`brulion-periodic::iso_weeks_in_year`).
+pub fn iso_weeks_in_year(year: i64) -> u8 {
+    if year < 1i64 || year > 9999i64 {
+        return 0u8
+    }
+    let dec28 = brulion_dates.Date { year, month: 12u8, day: 28u8 }
+    brulion_dates.iso_week(dec28).week
+}
+
+/// Returns the Monday starting ISO week `(year, week)` (`brulion-periodic::iso_week_start`).
+pub fn iso_week_start(year: i64, week: u8) -> brulion_dates.Date fails { AnalyticsError } {
+    let max_weeks = iso_weeks_in_year(year)
+    if max_weeks == 0u8 || week < 1u8 || week > max_weeks {
+        fail .InvalidPeriod
+    }
+    // January 4 is always in ISO week 1.
+    let jan4 = brulion_dates.Date { year, month: 1u8, day: 4u8 }
+    let wd = brulion_dates.iso_weekday(jan4).to_i64()
+    let delta = 1i64 - wd + 7i64 * (week.to_i64() - 1i64)
+    brulion_dates.add_days(jan4, delta)
+}
+
+/// Provably total validity predicate for canonical `PeriodId`.
+pub fn is_valid_period(p: PeriodId) -> bool {
+    if p.year < 1i64 || p.year > 9999i64 {
+        return false
+    }
+    match p.kind {
+        .Daily => p.week == 0u8 && p.quarter == 0u8 && brulion_dates.is_valid_date(p.year, p.month, p.day)
+        .Weekly => {
+            let max_w = iso_weeks_in_year(p.year)
+            p.month == 0u8 && p.day == 0u8 && p.quarter == 0u8 && p.week >= 1u8 && p.week <= max_w
+        }
+        .Monthly => p.day == 0u8 && p.week == 0u8 && p.quarter == 0u8 && p.month >= 1u8 && p.month <= 12u8
+        .Quarterly => p.month == 0u8 && p.day == 0u8 && p.week == 0u8 && p.quarter >= 1u8 && p.quarter <= 4u8
+        .Yearly => p.month == 0u8 && p.day == 0u8 && p.week == 0u8 && p.quarter == 0u8
+    }
+}
+
+/// Constructs the canonical `PeriodId` of granularity `kind` containing `date`.
+pub fn period_from_date(kind: PeriodKind, date: brulion_dates.Date) -> PeriodId fails { AnalyticsError } {
+    if !brulion_dates.is_valid_date(date.year, date.month, date.day) {
+        fail .InvalidDate
+    }
+    match kind {
+        .Daily => PeriodId {
+            kind: .Daily
+            year: date.year
+            month: date.month
+            day: date.day
+            week: 0u8
+            quarter: 0u8
+        }
+        .Weekly => {
+            let iw = brulion_dates.iso_week(date)
+            if iw.week_year < 1i64 || iw.week_year > 9999i64 {
+                fail .InvalidPeriod
+            }
+            PeriodId {
+                kind: .Weekly
+                year: iw.week_year
+                month: 0u8
+                day: 0u8
+                week: iw.week
+                quarter: 0u8
+            }
+        }
+        .Monthly => PeriodId {
+            kind: .Monthly
+            year: date.year
+            month: date.month
+            day: 0u8
+            week: 0u8
+            quarter: 0u8
+        }
+        .Quarterly => {
+            let q = ((date.month - 1u8) / 3u8) + 1u8
+            PeriodId {
+                kind: .Quarterly
+                year: date.year
+                month: 0u8
+                day: 0u8
+                week: 0u8
+                quarter: q
+            }
+        }
+        .Yearly => PeriodId {
+            kind: .Yearly
+            year: date.year
+            month: 0u8
+            day: 0u8
+            week: 0u8
+            quarter: 0u8
+        }
+    }
+}
+
+/// Formats a `PeriodId` into its canonical ISO/Brulion identifier:
+/// `YYYY-MM-DD`, `YYYY-Www`, `YYYY-MM`, `YYYY-Qq`, or `YYYY`.
+pub fn format_period_id(p: PeriodId) -> str {
+    let y = zero_pad_u64(std.num.max(p.year, 0i64).to_u64(), 4u64)
+    match p.kind {
+        .Daily => "${y}-${zero_pad_u64(p.month.to_u64(), 2u64)}-${zero_pad_u64(p.day.to_u64(), 2u64)}"
+        .Weekly => "${y}-W${zero_pad_u64(p.week.to_u64(), 2u64)}"
+        .Monthly => "${y}-${zero_pad_u64(p.month.to_u64(), 2u64)}"
+        .Quarterly => "${y}-Q${p.quarter}"
+        .Yearly => y
+    }
+}
+
+/// Parses a canonical periodic identifier (`YYYY-MM-DD`, `YYYY-Www`, `YYYY-MM`, `YYYY-Qq`, `YYYY`).
+/// Strictly validates Gregorian leap days and ISO 52/53-week counts.
+pub fn parse_period_id(raw: str) -> PeriodId fails { AnalyticsError } {
+    let s = raw.trim()
+    let b: [u8] = s
+    let n = b.len()
+
+    // Yearly: YYYY
+    if n == 4u64 {
+        let y_opt = parse_strict_u64(s)
+        if y_opt is .Some(y) && y >= 1u64 && y <= 9999u64 {
+            return PeriodId {
+                kind: .Yearly
+                year: y.to_i64()
+                month: 0u8
+                day: 0u8
+                week: 0u8
+                quarter: 0u8
+            }
+        }
+        fail .InvalidPeriod
+    }
+
+    // Quarterly (YYYY-Qq) or Monthly (YYYY-MM)
+    if n == 7u64 && b[4u64] == 45u8 {
+        let y_opt = parse_strict_u64(slice_bytes(s, 0u64, 4u64))
+        let y = match y_opt {
+            .Some(v) if v >= 1u64 && v <= 9999u64 => v.to_i64()
+            _ => fail .InvalidPeriod
+        }
+        if b[5u64] == 81u8 || b[5u64] == 113u8 {
+            let qch = b[6u64]
+            if qch >= 49u8 && qch <= 52u8 {
+                return PeriodId {
+                    kind: .Quarterly
+                    year: y
+                    month: 0u8
+                    day: 0u8
+                    week: 0u8
+                    quarter: qch - 48u8
+                }
+            }
+            fail .InvalidPeriod
+        }
+        let m_opt = parse_strict_u64(slice_bytes(s, 5u64, 7u64))
+        if m_opt is .Some(m) && m >= 1u64 && m <= 12u64 {
+            return PeriodId {
+                kind: .Monthly
+                year: y
+                month: m.to_u8()
+                day: 0u8
+                week: 0u8
+                quarter: 0u8
+            }
+        }
+        fail .InvalidPeriod
+    }
+
+    // Weekly: YYYY-Www
+    if n == 8u64 && b[4u64] == 45u8 && (b[5u64] == 87u8 || b[5u64] == 119u8) {
+        let y_opt = parse_strict_u64(slice_bytes(s, 0u64, 4u64))
+        let w_opt = parse_strict_u64(slice_bytes(s, 6u64, 8u64))
+        if y_opt is .Some(y) && w_opt is .Some(w) && y >= 1u64 && y <= 9999u64 {
+            let yi = y.to_i64()
+            let max_w = iso_weeks_in_year(yi).to_u64()
+            if w >= 1u64 && w <= max_w {
+                return PeriodId {
+                    kind: .Weekly
+                    year: yi
+                    month: 0u8
+                    day: 0u8
+                    week: w.to_u8()
+                    quarter: 0u8
+                }
+            }
+        }
+        fail .InvalidPeriod
+    }
+
+    // Daily: YYYY-MM-DD
+    if n == 10u64 {
+        let d = brulion_dates.parse_iso_date(s) catch {
+            _ => fail .InvalidPeriod
+        }
+        return period_from_date(.Daily, d)?
+    }
+
+    fail .InvalidPeriod
+}
+
+/// First calendar day (inclusive) of period `p`.
+pub fn period_start_date(p: PeriodId) -> brulion_dates.Date fails { AnalyticsError } {
+    if !is_valid_period(p) {
+        fail .InvalidPeriod
+    }
+    match p.kind {
+        .Daily => brulion_dates.Date { year: p.year, month: p.month, day: p.day }
+        .Weekly => iso_week_start(p.year, p.week)?
+        .Monthly => brulion_dates.Date { year: p.year, month: p.month, day: 1u8 }
+        .Quarterly => {
+            let start_m = (p.quarter - 1u8) * 3u8 + 1u8
+            brulion_dates.Date { year: p.year, month: start_m, day: 1u8 }
+        }
+        .Yearly => brulion_dates.Date { year: p.year, month: 1u8, day: 1u8 }
+    }
+}
+
+/// Last calendar day (inclusive) of period `p`.
+pub fn period_end_date(p: PeriodId) -> brulion_dates.Date fails { AnalyticsError } {
+    if !is_valid_period(p) {
+        fail .InvalidPeriod
+    }
+    match p.kind {
+        .Daily => brulion_dates.Date { year: p.year, month: p.month, day: p.day }
+        .Weekly => {
+            let mon = iso_week_start(p.year, p.week)?
+            brulion_dates.add_days(mon, 6i64)
+        }
+        .Monthly => {
+            let dim = brulion_dates.days_in_month(p.year, p.month)
+            brulion_dates.Date { year: p.year, month: p.month, day: dim }
+        }
+        .Quarterly => {
+            let end_m = p.quarter * 3u8
+            let dim = brulion_dates.days_in_month(p.year, end_m)
+            brulion_dates.Date { year: p.year, month: end_m, day: dim }
+        }
+        .Yearly => brulion_dates.Date { year: p.year, month: 12u8, day: 31u8 }
+    }
+}
+
+/// Returns `true` iff calendar date `d` lies inside `[period_start_date(p), period_end_date(p)]`.
+pub fn period_contains_date(p: PeriodId, d: brulion_dates.Date) -> bool {
+    if !brulion_dates.is_valid_date(d.year, d.month, d.day) {
+        return false
+    }
+    let bounds = try {
+        let s = period_start_date(p)?
+        let e = period_end_date(p)?
+        (s, e)
+    }
+    match bounds {
+        .Ok(se) => {
+            let ep = brulion_dates.date_to_epoch_days(d)
+            ep >= brulion_dates.date_to_epoch_days(se.0) && ep <= brulion_dates.date_to_epoch_days(se.1)
+        }
+        .Err(_) => false
+    }
+}
+
+/// Exact number of calendar days covered by period `p` (`1`, `7`, `28..31`, `90..92`, `365..366`).
+pub fn period_day_count(p: PeriodId) -> u64 fails { AnalyticsError } {
+    let s = period_start_date(p)?
+    let e = period_end_date(p)?
+    let diff = brulion_dates.date_to_epoch_days(e) - brulion_dates.date_to_epoch_days(s)
+    (diff + 1i64).to_u64()
+}
+
+/// Exact signed period navigation (`delta > 0` forward, `delta < 0` backward).
+/// Bijective across Gregorian leap years and ISO 52/53-week boundaries:
+/// `shift_period(shift_period(p, k), -k) == p` whenever both are within years `1..=9999`.
+pub fn shift_period(p: PeriodId, delta: i64) -> PeriodId fails { AnalyticsError } {
+    if !is_valid_period(p) {
+        fail .InvalidPeriod
+    }
+    match p.kind {
+        .Daily => {
+            let start = period_start_date(p)?
+            let shifted = brulion_dates.add_days(start, delta)
+            if !brulion_dates.is_valid_date(shifted.year, shifted.month, shifted.day) {
+                fail .InvalidPeriod
+            }
+            period_from_date(.Daily, shifted)?
+        }
+        .Weekly => {
+            let mon = iso_week_start(p.year, p.week)?
+            let shifted_mon = brulion_dates.add_days(mon, delta * 7i64)
+            let iw = brulion_dates.iso_week(shifted_mon)
+            if iw.week_year < 1i64 || iw.week_year > 9999i64 {
+                fail .InvalidPeriod
+            }
+            PeriodId {
+                kind: .Weekly
+                year: iw.week_year
+                month: 0u8
+                day: 0u8
+                week: iw.week
+                quarter: 0u8
+            }
+        }
+        .Monthly => {
+            let total = p.year * 12i64 + (p.month.to_i64() - 1i64) + delta
+            if total < 12i64 {
+                fail .InvalidPeriod
+            }
+            let ny = total / 12i64
+            let nm = (total % 12i64 + 1i64).to_u8()
+            if ny < 1i64 || ny > 9999i64 {
+                fail .InvalidPeriod
+            }
+            PeriodId {
+                kind: .Monthly
+                year: ny
+                month: nm
+                day: 0u8
+                week: 0u8
+                quarter: 0u8
+            }
+        }
+        .Quarterly => {
+            let total = p.year * 4i64 + (p.quarter.to_i64() - 1i64) + delta
+            if total < 4i64 {
+                fail .InvalidPeriod
+            }
+            let ny = total / 4i64
+            let nq = (total % 4i64 + 1i64).to_u8()
+            if ny < 1i64 || ny > 9999i64 {
+                fail .InvalidPeriod
+            }
+            PeriodId {
+                kind: .Quarterly
+                year: ny
+                month: 0u8
+                day: 0u8
+                week: 0u8
+                quarter: nq
+            }
+        }
+        .Yearly => {
+            let ny = p.year + delta
+            if ny < 1i64 || ny > 9999i64 {
+                fail .InvalidPeriod
+            }
+            PeriodId {
+                kind: .Yearly
+                year: ny
+                month: 0u8
+                day: 0u8
+                week: 0u8
+                quarter: 0u8
+            }
+        }
+    }
+}
+
+/// Immediately following period (`shift_period(p, 1)`).
+pub fn next_period(p: PeriodId) -> PeriodId fails { AnalyticsError } {
+    shift_period(p, 1i64)?
+}
+
+/// Immediately preceding period (`shift_period(p, -1)`).
+pub fn prev_period(p: PeriodId) -> PeriodId fails { AnalyticsError } {
+    shift_period(p, -1i64)?
+}
+
+/// Returns the configured folder for `kind`.
+pub fn folder_for_kind(kind: PeriodKind, settings: PeriodicSettings) -> str {
+    match kind {
+        .Daily => settings.daily_folder.clone()
+        .Weekly => settings.weekly_folder.clone()
+        .Monthly => settings.monthly_folder.clone()
+        .Quarterly => settings.quarterly_folder.clone()
+        .Yearly => settings.yearly_folder.clone()
+    }
+}
+
+/// Returns the configured template path for `kind`.
+pub fn template_for_kind(kind: PeriodKind, settings: PeriodicSettings) -> str {
+    match kind {
+        .Daily => settings.daily_template.clone()
+        .Weekly => settings.weekly_template.clone()
+        .Monthly => settings.monthly_template.clone()
+        .Quarterly => settings.quarterly_template.clone()
+        .Yearly => settings.yearly_template.clone()
+    }
+}
+
+/// Computes the vault-jailed note path (`<folder>/<id>.md`) for period `p`.
+/// Enforces full `brulion_vault` confinement (rejects traversal, hidden segments, absolute paths, Windows reserved names).
+pub fn period_note_path(p: PeriodId, settings: PeriodicSettings) -> str fails { AnalyticsError } {
+    if !is_valid_period(p) {
+        fail .InvalidPeriod
+    }
+    let id = format_period_id(p)
+    let raw_folder = folder_for_kind(p.kind, settings).trim()
+    let raw_rel = if raw_folder.is_empty() {
+        "${id}.md"
+    } else {
+        "${raw_folder}/${id}.md"
+    }
+    brulion_vault.note_rel_path(raw_rel) catch {
+        _ => fail .InvalidPath
+    }
+}
+
+/// Parses a vault-relative note path back into its `PeriodId` when it lies in the configured folder for its kind.
+pub fn period_from_note_path(path: str, settings: PeriodicSettings) -> Option<PeriodId> {
+    let norm = match (try brulion_vault.note_rel_path(path)) {
+        .Ok(v) => v
+        .Err(_) => return .None
+    }
+    let stem = brulion_vault.page_title_from_rel(norm)
+    let p = match (try parse_period_id(stem)) {
+        .Ok(v) => v
+        .Err(_) => return .None
+    }
+    let expected = match (try period_note_path(p, settings)) {
+        .Ok(v) => v
+        .Err(_) => return .None
+    }
+    if brulion_vault.fold_case(norm) == brulion_vault.fold_case(expected) {
+        .Some(p)
+    } else {
+        .None
+    }
+}
+
+/// Lists all periods of granularity `kind` overlapping `[from, to]` in chronological order.
+/// Returns `[]` when `from > to`.
+pub fn list_periods_in_range(
+    kind: PeriodKind,
+    from: brulion_dates.Date,
+    to: brulion_dates.Date,
+) -> Vec<PeriodId> fails { AnalyticsError } {
+    if !brulion_dates.is_valid_date(from.year, from.month, from.day)
+        || !brulion_dates.is_valid_date(to.year, to.month, to.day)
+    {
+        fail .InvalidDate
+    }
+    let from_ep = brulion_dates.date_to_epoch_days(from)
+    let to_ep = brulion_dates.date_to_epoch_days(to)
+    if from_ep > to_ep {
+        return []
+    }
+    let first = period_from_date(kind, from)?
+    let last = period_from_date(kind, to)?
+    let out: Vec<PeriodId> = []
+    let cur = first
+    loop {
+        out.push(cur)
+        if cur == last {
+            break
+        }
+        cur = next_period(cur)?
+    }
+    out
+}
+
+/// Enumerates every calendar date inside period `p` in chronological order.
+pub fn period_dates(p: PeriodId) -> Vec<brulion_dates.Date> fails { AnalyticsError } {
+    let s = period_start_date(p)?
+    let e = period_end_date(p)?
+    let start_ep = brulion_dates.date_to_epoch_days(s)
+    let end_ep = brulion_dates.date_to_epoch_days(e)
+    let out: Vec<brulion_dates.Date> = []
+    let cur = start_ep
+    while cur <= end_ep {
+        out.push(brulion_dates.epoch_days_to_date(cur))
+        cur = cur + 1i64
+    }
+    out
+}
+
+priv fn fmt_label_date(d: brulion_dates.Date, locale: UiLocale) -> str {
+    let m = match locale {
+        .Polish => month_name(d.month, .Polish, .Genitive)
+        .English => month_name(d.month, .English, .Short)
+        .German => month_name(d.month, .German, .Short)
+    }
+    match locale {
+        .Polish => "${d.day} ${m} ${d.year}"
+        .German => "${d.day}. ${m} ${d.year}"
+        .English => "${m} ${d.day}, ${d.year}"
+    }
+}
+
+/// Localized UI label for `p` in Polish, English, or German (matches `brulion-periodic::period_label`):
+/// - Weekly PL: `"Tydzień 45 (2–8 listopada 2026)"`, EN: `"Week 45 (Nov 2–8, 2026)"`, DE: `"Woche 50 (7.–13. Dez. 2026)"`
+/// - Monthly PL: `"Listopad 2026"`, EN: `"November 2026"`, DE: `"Dezember 2026"`
+/// - Quarterly PL: `"Kwartał 4 2026"`, EN: `"Q4 2026"`, DE: `"Quartal 4 2026"`
+pub fn period_label(p: PeriodId, locale: UiLocale) -> str {
+    if !is_valid_period(p) {
+        return ""
+    }
+    match p.kind {
+        .Daily => fmt_label_date(brulion_dates.Date { year: p.year, month: p.month, day: p.day }, locale)
+        .Monthly => {
+            let m = capitalize_first(month_name(p.month, locale, .Nominative))
+            "${m} ${p.year}"
+        }
+        .Quarterly => match locale {
+            .Polish => "Kwartał ${p.quarter} ${p.year}"
+            .English => "Q${p.quarter} ${p.year}"
+            .German => "Quartal ${p.quarter} ${p.year}"
+        }
+        .Yearly => match locale {
+            .Polish => "Rok ${p.year}"
+            .English | .German => "${p.year}"
+        }
+        .Weekly => {
+            let bounds = try {
+                let s = period_start_date(p)?
+                let e = period_end_date(p)?
+                (s, e)
+            }
+            let se = match bounds {
+                .Ok(pair) => pair
+                .Err(_) => return ""
+            }
+            let s = se.0
+            let e = se.1
+            let sm = match locale {
+                .Polish => month_name(s.month, .Polish, .Genitive)
+                .English => month_name(s.month, .English, .Short)
+                .German => month_name(s.month, .German, .Short)
+            }
+            let range = if s.year != e.year {
+                "${fmt_label_date(s, locale)} – ${fmt_label_date(e, locale)}"
+            } else if s.month != e.month {
+                match locale {
+                    .Polish => "${s.day} ${sm} – ${fmt_label_date(e, locale)}"
+                    .German => "${s.day}. ${sm} – ${fmt_label_date(e, locale)}"
+                    .English => "${sm} ${s.day} – ${fmt_label_date(e, locale)}"
+                }
+            } else {
+                match locale {
+                    .Polish => "${s.day}–${fmt_label_date(e, locale)}"
+                    .German => "${s.day}.–${fmt_label_date(e, locale)}"
+                    .English => "${sm} ${s.day}–${e.day}, ${e.year}"
+                }
+            }
+            let word = match locale {
+                .Polish => "Tydzień"
+                .English => "Week"
+                .German => "Woche"
+            }
+            "${word} ${p.week} (${range})"
+        }
+    }
+}
+
+priv fn month_from_folded_word(w: str) -> Option<u8> {
+    let cleaned = if w.ends_with(".") { slice_bytes(w, 0u64, w.len() - 1u64) } else { w.clone() }
+    for m_u64 in 1u64..13u64 {
+        let m = m_u64.to_u8()
+        let locales = [UiLocale.Polish, UiLocale.English, UiLocale.German]
+        let forms = [MonthForm.Nominative, MonthForm.Genitive, MonthForm.Short]
+        for loc in locales {
+            for frm in forms {
+                let nm = brulion_vault.fold_search(month_name(m, loc, frm))
+                let nm_c = if nm.ends_with(".") { slice_bytes(nm, 0u64, nm.len() - 1u64) } else { nm }
+                if !nm_c.is_empty() && nm_c == cleaned {
+                    return .Some(m)
+                }
+            }
+        }
+    }
+    .None
+}
+
+priv fn relative_period_offset(kind: PeriodKind, folded: str) -> Option<i64> {
+    let words = split_ascii_words(folded)
+    if words.is_empty() {
+        return .Some(0i64)
+    }
+    let idx = 0u64
+    if words.len() > 1u64 && (words[0u64] == "w" || words[0u64] == "the" || words[0u64] == "im" || words[0u64] == "in") {
+        idx = 1u64
+    }
+    let rem = words.len() - idx
+    if rem == 1u64 {
+        let one = words[idx]
+        if parse_period_kind_name(one) is .Some(pk) && pk == kind {
+            return .Some(0i64)
+        }
+        return .None
+    }
+    if rem != 2u64 {
+        return .None
+    }
+    let qual = words[idx]
+    let noun = words[idx + 1u64]
+    let noun_ok = match parse_period_kind_name(noun) {
+        .Some(pk) => pk == kind
+        .None => match kind {
+            .Weekly => noun == "tydz" || noun == "tydz." || noun == "tygodnia" || noun == "tygodniu"
+            .Monthly => noun == "mies" || noun == "mies." || noun == "miesiaca" || noun == "miesiacu"
+            .Quarterly => noun == "kwartalu" || noun == "kwartale"
+            .Yearly => noun == "roku" || noun == "jahre" || noun == "jahres"
+            .Daily => noun == "dniu" || noun == "dnia"
+        }
+    }
+    if !noun_ok {
+        return .None
+    }
+    if qual == "ten" || qual == "tym" || qual == "tego" || qual == "biezacy" || qual == "biezacym"
+        || qual == "obecny" || qual == "aktualny" || qual == "this" || qual == "current"
+        || qual == "diese" || qual == "dieser" || qual == "dieses" || qual == "diesem"
+    {
+        .Some(0i64)
+    } else if qual == "przyszly" || qual == "przyszlym" || qual == "nastepny" || qual == "nastepnym"
+        || qual == "kolejny" || qual == "next" || qual == "following"
+        || qual == "nachste" || qual == "nachster" || qual == "nachstes" || qual == "nachstem"
+    {
+        .Some(1i64)
+    } else if qual == "zeszly" || qual == "zeszlym" || qual == "poprzedni" || qual == "poprzednim"
+        || qual == "ubiegly" || qual == "miniony" || qual == "last" || qual == "previous" || qual == "past"
+        || qual == "letzte" || qual == "letzter" || qual == "letztes" || qual == "letztem"
+    {
+        .Some(-1i64)
+    } else {
+        .None
+    }
+}
+
+/// Parses a user-typed periodic phrase (Polish, English, or German) relative to `today`:
+/// `"ten tydzień"`, `"next month"`, `"letztes Jahr"`, `"2026-W45"`, `"W45 2026"`, `"listopad 2026"`, `"Q4 2026"`, etc.
+pub fn parse_period_phrase(kind: PeriodKind, phrase: str, today: brulion_dates.Date) -> PeriodId fails { AnalyticsError } {
+    if !brulion_dates.is_valid_date(today.year, today.month, today.day) {
+        fail .InvalidDate
+    }
+    let trimmed = phrase.trim()
+    let folded = simplify_ws(brulion_vault.fold_search(trimmed))
+
+    // 1. Relative phrase ("", "ten tydzień", "next month", "letzte woche")
+    if relative_period_offset(kind, folded) is .Some(offset) {
+        let base = period_from_date(kind, today)?
+        return shift_period(base, offset)?
+    }
+
+    // 2. Canonical ID matching requested kind
+    let direct = try parse_period_id(trimmed)
+    if direct is .Ok(pid) && pid.kind == kind {
+        return pid
+    }
+
+    // 3. Explicit shorthand per kind
+    let words = split_ascii_words(folded)
+    match kind {
+        .Weekly => {
+            // "w45", "w45 2026", "tydzien 45", "week 45 2026"
+            let cur_iso_year = brulion_dates.iso_week(today).week_year
+            if words.len() >= 1u64 {
+                let first = words[0u64]
+                if first.starts_with("w") && first.len() >= 2u64 && first.len() <= 3u64 {
+                    let w_opt = parse_strict_u64(slice_bytes(first, 1u64, first.len()))
+                    if w_opt is .Some(wv) {
+                        let yr = if words.len() == 2u64 {
+                            match parse_strict_u64(words[1u64]) {
+                                .Some(y) if words[1u64].len() == 4u64 => y.to_i64()
+                                _ => fail .InvalidPeriod
+                            }
+                        } else if words.len() == 1u64 {
+                            cur_iso_year
+                        } else {
+                            fail .InvalidPeriod
+                        }
+                        let max_w = iso_weeks_in_year(yr).to_u64()
+                        if wv >= 1u64 && wv <= max_w {
+                            return PeriodId { kind: .Weekly, year: yr, month: 0u8, day: 0u8, week: wv.to_u8(), quarter: 0u8 }
+                        }
+                        fail .InvalidPeriod
+                    }
+                }
+                if (first == "tydzien" || first == "tydz" || first == "tydz." || first == "week" || first == "wk" || first == "woche")
+                    && words.len() >= 2u64 && words.len() <= 3u64
+                {
+                    let w_opt = parse_strict_u64(words[1u64])
+                    if w_opt is .Some(wv) {
+                        let yr = if words.len() == 3u64 {
+                            match parse_strict_u64(words[2u64]) {
+                                .Some(y) if words[2u64].len() == 4u64 => y.to_i64()
+                                _ => fail .InvalidPeriod
+                            }
+                        } else {
+                            cur_iso_year
+                        }
+                        let max_w = iso_weeks_in_year(yr).to_u64()
+                        if wv >= 1u64 && wv <= max_w {
+                            return PeriodId { kind: .Weekly, year: yr, month: 0u8, day: 0u8, week: wv.to_u8(), quarter: 0u8 }
+                        }
+                        fail .InvalidPeriod
+                    }
+                }
+            }
+        }
+        .Monthly => {
+            // "listopad", "listopad 2026", "nov 2026", "dezember 2026"
+            if words.len() >= 1u64 && words.len() <= 2u64 {
+                if month_from_folded_word(words[0u64]) is .Some(m) {
+                    let yr = if words.len() == 2u64 {
+                        match parse_strict_u64(words[1u64]) {
+                            .Some(y) if words[1u64].len() == 4u64 && y >= 1u64 && y <= 9999u64 => y.to_i64()
+                            _ => fail .InvalidPeriod
+                        }
+                    } else {
+                        today.year
+                    }
+                    return PeriodId { kind: .Monthly, year: yr, month: m, day: 0u8, week: 0u8, quarter: 0u8 }
+                }
+            }
+        }
+        .Quarterly => {
+            // "q4", "q4 2026", "kwartal 4 2026", "quartal 2 2026"
+            if words.len() >= 1u64 && words.len() <= 3u64 {
+                let first = words[0u64]
+                if first.starts_with("q") && first.len() == 2u64 {
+                    if parse_strict_u64(slice_bytes(first, 1u64, 2u64)) is .Some(qv) && qv >= 1u64 && qv <= 4u64 {
+                        let yr = if words.len() == 2u64 {
+                            match parse_strict_u64(words[1u64]) {
+                                .Some(y) if words[1u64].len() == 4u64 && y >= 1u64 && y <= 9999u64 => y.to_i64()
+                                _ => fail .InvalidPeriod
+                            }
+                        } else if words.len() == 1u64 {
+                            today.year
+                        } else {
+                            fail .InvalidPeriod
+                        }
+                        return PeriodId { kind: .Quarterly, year: yr, month: 0u8, day: 0u8, week: 0u8, quarter: qv.to_u8() }
+                    }
+                }
+                if (first == "kwartal" || first == "quarter" || first == "quartal") && words.len() >= 2u64 {
+                    if parse_strict_u64(words[1u64]) is .Some(qv) && qv >= 1u64 && qv <= 4u64 {
+                        let yr = if words.len() == 3u64 {
+                            match parse_strict_u64(words[2u64]) {
+                                .Some(y) if words[2u64].len() == 4u64 && y >= 1u64 && y <= 9999u64 => y.to_i64()
+                                _ => fail .InvalidPeriod
+                            }
+                        } else {
+                            today.year
+                        }
+                        return PeriodId { kind: .Quarterly, year: yr, month: 0u8, day: 0u8, week: 0u8, quarter: qv.to_u8() }
+                    }
+                }
+            }
+        }
+        .Yearly | .Daily => {}
+    }
+
+    // 4. Fallback: any ISO or natural date understood by `brulion_dates` maps to its containing period.
+    let now_dt = brulion_dates.DateTime { date: today, time: .None }
+    let nat = try brulion_dates.parse_natural_datetime(trimmed, now_dt)
+    if nat is .Ok(dt) {
+        return period_from_date(kind, dt.date)?
+    }
+
+    fail .InvalidPeriod
+}

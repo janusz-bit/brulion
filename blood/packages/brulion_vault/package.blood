@@ -1,0 +1,9 @@
+Package {
+    name: "brulion_vault"
+    version: "0.55.0"
+    caps: []
+    test_caps: [.Fs, .Clock, .Env, .Scheduler, .Stdio]
+    test_deps: [
+        Dep { name: "verify", source: .Blood }
+    ]
+}

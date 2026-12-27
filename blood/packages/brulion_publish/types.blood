@@ -1,0 +1,815 @@
+namespace brulion_publish
+
+// =============================================================================
+// Constants & TCB Security Policies
+// =============================================================================
+
+/// Strict Content-Security-Policy applied to every statically published HTML page.
+pub const PUBLISH_CSP_HEADER: str = "default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none';"
+
+/// Maximum Chrome/Firefox Native Messaging frame size (1 MiB = 1_048_576 bytes).
+pub const NATIVE_MSG_MAX_BYTES: u64 = 1048576u64
+
+/// Maximum accepted clipped web URL byte length.
+pub const CLIP_MAX_URL_BYTES: u64 = 8192u64
+
+/// Maximum kept title length (bytes/chars bound).
+pub const CLIP_MAX_TITLE_CHARS: u64 = 300u64
+
+/// Maximum kept metadata value length (author, site, description).
+pub const CLIP_MAX_META_CHARS: u64 = 2000u64
+
+/// Maximum kept tags per clip.
+pub const CLIP_MAX_TAGS: u64 = 32u64
+
+/// Maximum length of a single clipped tag.
+pub const CLIP_MAX_TAG_CHARS: u64 = 64u64
+
+/// Hard upper cap on automation workflow cascade/recursion depth (`max_depth <= 8`).
+pub const AUTOMATION_MAX_DEPTH_HARD_CAP: u64 = 8u64
+
+/// Maximum webhook HTTP request body size (1 MiB).
+pub const WEBHOOK_MAX_BODY_BYTES: u64 = 1048576u64
+
+/// Maximum webhook prompt body excerpt length (16 KiB).
+pub const WEBHOOK_MAX_TEXT_BYTES: u64 = 16384u64
+
+/// Exact length of a base64url 256-bit webhook token (43 ASCII characters).
+pub const WEBHOOK_TOKEN_CHARS: u64 = 43u64
+
+/// Minimum interval between webhook runs in milliseconds (60 seconds).
+pub const WEBHOOK_MIN_INTERVAL_MS: u64 = 60000u64
+
+/// Maximum SecretDrop lifetime in milliseconds (15 minutes = 900_000 ms).
+pub const SECRETDROP_MAX_LIFETIME_MS: u64 = 900000u64
+
+/// Canonical GitHub release API URL for Brulion updates.
+pub const APPUPDATE_API_URL: str = "https://api.github.com/repos/janusz-bit/brulion/releases/latest"
+
+// =============================================================================
+// Error Types (Explicit, Honest TCB Boundaries — Zero Green Stubs)
+// =============================================================================
+
+/// Failure returned by the static site publisher.
+@derive(Eq, Show, std.Json)
+pub enum PublishError {
+    /// Password-protected site encryption (PBKDF2-HMAC-SHA256 + AES-256-GCM) MUST stay
+    /// in the audited Rust host TCB (`brulion-crypto` / `brulion-publish::protect`).
+    HostCryptoRequired(str)
+    /// Invalid site base URL (must be empty or http(s) without control chars/credentials).
+    InvalidBaseUrl(str)
+    /// Invalid input parameter or configuration.
+    InvalidInput(str)
+}
+
+/// Failure returned by the Web Clipper & Native Messaging codec.
+@derive(Eq, Show, std.Json)
+pub enum ClipperError {
+    InvalidUrl(str)
+    CredentialsInUrl
+    ControlCharsInUrl
+    UrlTooLong
+    FrameTooLarge(u64)
+    FrameTruncated
+    TrailingBytes
+    InvalidUtf8
+    InvalidJson(str)
+    NotJsonObject
+}
+
+/// Failure returned by the Automation evaluator & Webhook SSRF/body checks.
+@derive(Eq, Show, std.Json)
+pub enum AutomationError {
+    InvalidWebhookUrl(str)
+    SsrfBlocked(str)
+    CredentialsInUrl
+    HttpSchemeBlocked
+    InvalidFolder(str)
+    WebhookBodyTooLarge(u64)
+    WebhookInvalidUtf8
+    WebhookBinaryBody
+    WebhookUnsupportedCharset(str)
+}
+
+/// Failure returned by Importers, SecretDrop metadata checks, and SemVer/AppUpdate codecs.
+@derive(Eq, Show, std.Json)
+pub enum ImportError {
+    MalformedJson(str)
+    InvalidPath(str)
+    /// SecretDrop envelope attempted to carry a plaintext key/secret or unencrypted cipher.
+    PlaintextSecretRefused(str)
+    /// SecretDrop decryption & OS 0600 private-file lifecycle MUST run in audited Rust host TCB.
+    HostCryptoRequired(str)
+    InvalidEnvelope(str)
+    InvalidSemVer(str)
+    UnsupportedFormat(str)
+}
+
+// =============================================================================
+// Static Site Publisher Types (`publish.blood`)
+// =============================================================================
+
+/// Design-system theme rendered into the published site's `style.css`.
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum PublishTheme {
+    /// Nocny 2 dark palette (`#000000` ground, `#ff7a66` coral accent).
+    Nocny2
+    /// Papier 2 light palette (`#fbfcfd` ground, `#b8461c` coral accent).
+    Papier2
+    /// Automatic prefers-color-scheme switch between Papier 2 and Nocny 2.
+    Auto
+}
+
+/// Reason a vault note was excluded from the published bundle.
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum PublishLeftOutReason {
+    Chat
+    Trash
+    Hidden
+    Encrypted
+    Private
+    NotMarked
+    Extension
+    Conversation
+    Template
+    ConflictCopy
+    InvalidPath
+}
+
+/// Single input note supplied to the sans-I/O static site builder.
+@derive(Eq, Show, std.Json)
+pub struct PublishNoteInput {
+    pub rel_path: str
+    pub content: str
+    pub updated_at: str = ""
+}
+
+/// Configuration for building a static HTML site bundle.
+@derive(Eq, Show, std.Json)
+pub struct PublishOptions {
+    pub site_title: str = "Brulion"
+    pub site_description: str = "Published with Brulion"
+    pub base_url: str = "https://example.invalid"
+    pub footer: str = "Published with Brulion"
+    pub theme: PublishTheme = .Auto
+    pub only_marked: bool = false
+    pub include_extension_pages: bool = false
+    pub include_ai_conversations: bool = false
+    pub templates_folder: str = "Templates"
+    pub nojekyll: bool = false
+    /// When `true`, `build_static_site` explicitly returns `PublishError.HostCryptoRequired`
+    /// so the audited Rust host performs PBKDF2-HMAC-SHA256 + AES-256-GCM site sealing.
+    pub protect_with_password: bool = false
+}
+
+/// Record of an excluded vault file and the exact privacy rule that kept it out.
+@derive(Eq, Show, std.Json)
+pub struct PublishLeftOut {
+    pub rel_path: str
+    pub reason: PublishLeftOutReason
+}
+
+/// One generated static asset in the published site bundle.
+@derive(Eq, Show, std.Json)
+pub struct SiteFile {
+    pub path: str
+    pub content: str
+    pub content_type: str
+    pub size_bytes: u64
+    pub fingerprint: str
+}
+
+/// Result of stripping inline encrypted fragments from a single Markdown note.
+@derive(Eq, Show, std.Json)
+pub struct StrippedMarkdown {
+    pub text: str
+    pub removed_fragments: u64
+    pub whole_page_encrypted: bool
+}
+
+/// Complete deterministic static site bundle produced by `build_static_site`.
+@derive(Eq, Show, std.Json)
+pub struct SiteBundle {
+    pub site_title: str
+    pub base_url: str
+    pub csp_header: str
+    pub files: Vec<SiteFile>
+    pub published_pages: Vec<str>
+    pub left_out: Vec<PublishLeftOut>
+    pub fragments_removed: u64
+    pub total_bytes: u64
+}
+
+/// Manifest entry recorded from a previous publish for incremental diff planning.
+@derive(Eq, Show, std.Json)
+pub struct PublishedManifestEntry {
+    pub path: str
+    pub fingerprint: str
+    pub size_bytes: u64
+}
+
+/// Incremental publish action for one site file.
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum PublishDiffAction {
+    Upload
+    Update
+    Unchanged
+    Delete
+}
+
+/// Planned incremental publish operation for a single file.
+@derive(Eq, Show, std.Json)
+pub struct PlannedPublishFile {
+    pub path: str
+    pub action: PublishDiffAction
+    pub size_bytes: u64
+}
+
+// =============================================================================
+// Web Clipper & Native Messaging Types (`clipper.blood`)
+// =============================================================================
+
+/// Supported UI/template locales for clipped note formatting.
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum ClipLocale {
+    En
+    Pl
+    De
+}
+
+/// Kind of web clip captured by the browser extension.
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum ClipKind {
+    Article
+    Selection
+    Page
+    Bookmark
+    Link
+}
+
+/// Input payload from a browser clip request (untrusted web content).
+@derive(Eq, Show, std.Json)
+pub struct ClipInput {
+    pub kind: ClipKind = .Article
+    pub url: str = ""
+    pub title: str = ""
+    pub html: str = ""
+    pub selection_html: str = ""
+    pub selection_text: str = ""
+    pub author: str = ""
+    pub site: str = ""
+    pub published: str = ""
+    pub description: str = ""
+    pub tags: Vec<str> = []
+    pub template_id: str = "brulion"
+    pub custom_template: str = ""
+    pub clipped_date: str = "2026-01-01"
+    pub clipped_time: str = "12:00"
+    pub locale: ClipLocale = .En
+}
+
+/// Sanitized web URL with extracted lowercase domain (without leading `www.`).
+@derive(Eq, Show, std.Json)
+pub struct SanitizedClipUrl {
+    pub url: str
+    pub scheme: str
+    pub host: str
+    pub domain: str
+}
+
+/// Extracted readable Markdown & sanitization metrics from untrusted clipped HTML.
+@derive(Eq, Show, std.Json)
+pub struct ClippedMarkdown {
+    pub markdown: str
+    pub stripped_unsafe: u64
+    pub had_structure: bool
+}
+
+/// Formatted clip note ready to be saved into the vault.
+@derive(Eq, Show, std.Json)
+pub struct FormattedClipNote {
+    pub suggested_title: str
+    pub url: str
+    pub domain: str
+    pub tags: Vec<str>
+    pub markdown: str
+    pub stripped_unsafe: u64
+}
+
+/// Streaming decoder error for Chrome/Firefox Native Messaging frames.
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum NativeFrameStatus {
+    Ok
+    TooLarge
+    Truncated
+    InvalidUtf8
+    InvalidJson
+    NotObject
+}
+
+/// One decoded frame from `NativeFrameDecoder`.
+@derive(Eq, Show, std.Json)
+pub struct NativeFrame {
+    pub status: NativeFrameStatus
+    pub declared_len: u64
+    pub payload_json: str
+}
+
+/// Incremental streaming decoder for 4-byte LE length-prefixed Native Messaging frames.
+@derive(Eq, Show)
+pub struct NativeFrameDecoder {
+    pub buffer: Vec<u8>
+    pub offset: u64
+    pub max_bytes: u64
+    pub broken: bool
+}
+
+// =============================================================================
+// Automation & Webhooks Types (`automation.blood`)
+// =============================================================================
+
+/// Declarative workflow trigger kind.
+@derive(Eq, Hash, Show, std.Json)
+pub enum WorkflowTrigger {
+    OnSave
+    OnCreate
+    OnTag(str)
+    OnTaskDone
+    OnSchedule(str)
+}
+
+/// Declarative workflow condition predicate (all conditions on a rule must match).
+@derive(Eq, Hash, Show, std.Json)
+pub enum WorkflowCondition {
+    PathPrefix(str)
+    HasTag(str)
+    FrontmatterEquals { key: str, value: str }
+    ContentContains(str)
+    TitleContains(str)
+    TaskCountAtLeast(u64)
+}
+
+/// Declarative workflow action executed when a rule triggers and matches.
+@derive(Eq, Hash, Show, std.Json)
+pub enum WorkflowAction {
+    AddTag(str)
+    SetProperty { key: str, value: str }
+    AppendText(str)
+    MoveToFolder(str)
+    TriggerWebhook { webhook_id: str, url: str }
+    EmitEvent(WorkflowTrigger)
+}
+
+/// One declarative automation rule.
+@derive(Eq, Show, std.Json)
+pub struct WorkflowRule {
+    pub id: str
+    pub enabled: bool = true
+    pub trigger: WorkflowTrigger
+    pub conditions: Vec<WorkflowCondition> = []
+    pub actions: Vec<WorkflowAction> = []
+}
+
+/// Note state snapshot evaluated and transformed by automation workflows.
+@derive(Eq, Show, std.Json)
+pub struct WorkflowNoteState {
+    pub rel_path: str
+    pub title: str
+    pub content: str
+    pub tags: Vec<str>
+    pub properties: Vec<brulion_markdown.Property>
+    pub task_count: u64
+}
+
+/// One planned outbound webhook dispatch emitted by an automation rule.
+@derive(Eq, Show, std.Json)
+pub struct PlannedWebhookDispatch {
+    pub rule_id: str
+    pub webhook_id: str
+    pub url: str
+    pub payload_json: str
+}
+
+/// One execution step recorded during workflow evaluation.
+@derive(Eq, Show, std.Json)
+pub struct WorkflowStepRecord {
+    pub step_index: u64
+    pub depth: u64
+    pub rule_id: str
+    pub trigger_label: str
+    pub action_summary: str
+}
+
+/// Deterministic trace and final state produced by `evaluate_workflows`.
+@derive(Eq, Show, std.Json)
+pub struct WorkflowEvalResult {
+    pub note: WorkflowNoteState
+    pub steps: Vec<WorkflowStepRecord>
+    pub webhooks: Vec<PlannedWebhookDispatch>
+    pub blocked_webhooks: Vec<str>
+    pub max_depth_reached: u64
+    pub effective_max_depth: u64
+    pub halted_by_depth_limit: bool
+    pub halted_by_cycle: bool
+}
+
+/// Automation URI access level (`brulion-automation/src/policy.rs`).
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum AutomationAccess {
+    Open
+    Write
+    Run
+}
+
+/// Device policy for `brulion://` automation links without a valid key.
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum LinkPolicy {
+    Ask
+    Key
+    Off
+}
+
+/// Validation state of an automation key presented in a URI.
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum KeyState {
+    Missing
+    Valid
+    Wrong
+}
+
+/// Policy decision for a `brulion://` automation URI.
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum PolicyDecisionKind {
+    Allow
+    Confirm
+    Refuse
+}
+
+/// Full policy verdict for an automation request.
+@derive(Eq, Show, std.Json)
+pub struct PolicyVerdict {
+    pub decision: PolicyDecisionKind
+    pub error: str
+}
+
+/// SSRF validation policy for outbound webhook URLs.
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub struct WebhookUrlPolicy {
+    /// Default `false`: only `https://` allowed.
+    pub allow_http: bool = false
+    /// Default `false`: blocks loopback, RFC1918 private, link-local, CGNAT, and non-global IPv6.
+    pub allow_private_ips: bool = false
+    /// Default `false`: always blocks cloud metadata (`169.254.169.254` / `metadata.google.internal`).
+    pub allow_metadata_ip: bool = false
+}
+
+/// Validated outbound webhook target URL.
+@derive(Eq, Show, std.Json)
+pub struct ValidatedWebhookUrl {
+    pub url: str
+    pub scheme: str
+    pub host: str
+    pub port: u16
+    pub is_ip_literal: bool
+}
+
+/// Kind of incoming webhook body (`brulion-webhook`).
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum WebhookBodyKind {
+    Empty
+    Text
+    Json
+    Form
+}
+
+/// Parsed incoming webhook body bounded to `WEBHOOK_MAX_TEXT_BYTES`.
+@derive(Eq, Show, std.Json)
+pub struct WebhookBody {
+    pub kind: WebhookBodyKind
+    pub text: str
+    pub raw_bytes: u64
+    pub truncated: bool
+}
+
+/// Sans-I/O retry-backoff configuration for outbound webhook deliveries.
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub struct WebhookRetryConfig {
+    pub max_attempts: u64 = 5u64
+    pub base_delay_ms: u64 = 1000u64
+    pub max_delay_ms: u64 = 60000u64
+}
+
+/// Decision produced by `plan_webhook_retry`.
+@derive(Eq, Show, std.Json)
+pub struct WebhookRetryPlan {
+    pub should_retry: bool
+    pub delay_ms: u64
+    pub next_attempt: u64
+    pub reason: str
+}
+
+// =============================================================================
+// Importers, SecretDrop & SemVer Types (`importers.blood`)
+// =============================================================================
+
+/// Supported external note source dialect for normalization.
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum ImportSourceKind {
+    Notion
+    Roam
+    Logseq
+    Obsidian
+}
+
+/// Normalized Brulion Markdown note produced by an importer.
+@derive(Eq, Show, std.Json)
+pub struct ImportedNote {
+    pub rel_path: str
+    pub title: str
+    pub markdown: str
+    pub stripped_ids: u64
+    pub converted_links: u64
+    pub converted_tasks: u64
+    pub warnings: Vec<str>
+}
+
+/// Result of converting a Microsoft To Do JSON export into Brulion Markdown notes.
+@derive(Eq, Show, std.Json)
+pub struct MsTodoImportResult {
+    pub notes: Vec<ImportedNote>
+    pub total_lists: u64
+    pub total_tasks: u64
+    pub warnings: Vec<str>
+}
+
+/// Validated metadata of a SecretDrop encrypted envelope (zero plaintext secrets).
+@derive(Eq, Show, std.Json)
+pub struct SecretDropEnvelopeMeta {
+    pub schema_version: u64
+    pub envelope_id: str
+    pub owner: str
+    pub cipher: str
+    pub kdf: str
+    pub lifetime_ms: u64
+    pub created_at_ms: u64
+    pub expires_at_ms: u64
+    pub encrypted_payload_bytes: u64
+    pub requires_host_decrypt: bool
+}
+
+/// Parsed Semantic Version 2.0.0 (`major.minor.patch[-prerelease][+build]`).
+@derive(Eq, Hash, Show, std.Json)
+pub struct SemVer {
+    pub major: u64
+    pub minor: u64
+    pub patch: u64
+    pub prerelease: Vec<str>
+    pub build: str
+}
+
+/// Parsed GitHub release update check outcome (`brulion-appupdate`).
+@derive(Eq, Show, std.Json)
+pub struct ReleaseUpdateInfo {
+    pub latest: SemVer
+    pub latest_canonical: str
+    pub release_url: str
+    pub is_newer: bool
+}
+
+// =============================================================================
+// Shared Pure Helpers (Zero std.crypto, Zero std.Unsafe, Zero Capabilities)
+// =============================================================================
+
+/// Extracts a valid UTF-8 substring on byte offsets `[start..end)`.
+pub fn slice_bytes_str(s: str, start: u64, end: u64) -> str {
+    let b: [u8] = s
+    if start >= end || start >= b.len() {
+        return ""
+    }
+    let hi = if end > b.len() { b.len() } else { end }
+    let out = std.bytes.Bytes.with_capacity(hi - start)
+    out.push_bytes(b[start..hi])
+    out.to_str() ?? ""
+}
+
+/// Lowercases ASCII uppercase letters (`A..=Z` -> `a..=z`) without touching UTF-8 multibytes.
+pub fn to_ascii_lower(s: str) -> str {
+    let b: [u8] = s
+    let out = std.bytes.Bytes.with_capacity(b.len())
+    for i in 0..b.len() {
+        let ch = b[i]
+        if ch >= 65u8 && ch <= 90u8 {
+            out.push_byte(ch + 32u8)
+        } else {
+            out.push_byte(ch)
+        }
+    }
+    out.to_str() ?? ""
+}
+
+/// ASCII case-insensitive equality.
+pub fn eq_ascii_ci(a: str, b: str) -> bool {
+    if a.len() != b.len() {
+        return false
+    }
+    let ba: [u8] = a
+    let bb: [u8] = b
+    for i in 0..ba.len() {
+        let ca = if ba[i] >= 65u8 && ba[i] <= 90u8 { ba[i] + 32u8 } else { ba[i] }
+        let cb = if bb[i] >= 65u8 && bb[i] <= 90u8 { bb[i] + 32u8 } else { bb[i] }
+        if ca != cb {
+            return false
+        }
+    }
+    true
+}
+
+/// ASCII case-insensitive substring containment check.
+pub fn contains_ascii_ci(haystack: str, needle: str) -> bool {
+    if needle.is_empty() {
+        return true
+    }
+    to_ascii_lower(haystack).contains(to_ascii_lower(needle))
+}
+
+/// ASCII case-insensitive prefix check.
+pub fn starts_with_ascii_ci(s: str, prefix: str) -> bool {
+    if prefix.len() > s.len() {
+        return false
+    }
+    eq_ascii_ci(slice_bytes_str(s, 0u64, prefix.len()), prefix)
+}
+
+/// ASCII case-insensitive suffix check.
+pub fn ends_with_ascii_ci(s: str, suffix: str) -> bool {
+    if suffix.len() > s.len() {
+        return false
+    }
+    eq_ascii_ci(slice_bytes_str(s, s.len() - suffix.len(), s.len()), suffix)
+}
+
+/// Splits `text` into lines, normalizing `\r\n` and lone `\r` to `\n`.
+pub fn split_lines_lf(text: str) -> Vec<str> {
+    let lines: Vec<str> = []
+    let b: [u8] = text
+    let n = b.len()
+    let start = 0u64
+    let i = 0u64
+    while i < n {
+        if b[i] == 10u8 {
+            let end = if i > start && b[i - 1u64] == 13u8 { i - 1u64 } else { i }
+            lines.push(slice_bytes_str(text, start, end))
+            start = i + 1u64
+        } else if b[i] == 13u8 {
+            if i + 1u64 < n && b[i + 1u64] == 10u8 {
+                lines.push(slice_bytes_str(text, start, i))
+                i = i + 1u64
+                start = i + 1u64
+            } else {
+                lines.push(slice_bytes_str(text, start, i))
+                start = i + 1u64
+            }
+        }
+        i = i + 1u64
+    }
+    lines.push(slice_bytes_str(text, start, n))
+    lines
+}
+
+/// Escapes all 5 HTML special characters (`&`, `<`, `>`, `"`, `'`).
+pub fn html_escape(raw: str) -> str {
+    let b: [u8] = raw
+    let out = std.bytes.Bytes.with_capacity(b.len() + 16u64)
+    for i in 0..b.len() {
+        let ch = b[i]
+        if ch == 38u8 {
+            out.push_str("&amp;")
+        } else if ch == 60u8 {
+            out.push_str("&lt;")
+        } else if ch == 62u8 {
+            out.push_str("&gt;")
+        } else if ch == 34u8 {
+            out.push_str("&quot;")
+        } else if ch == 39u8 {
+            out.push_str("&#39;")
+        } else {
+            out.push_byte(ch)
+        }
+    }
+    out.to_str() ?? ""
+}
+
+/// Escapes XML 1.0 text/attribute entities (`&`, `<`, `>`, `"`, `'`) and strips illegal XML control bytes.
+pub fn xml_escape(raw: str) -> str {
+    let b: [u8] = raw
+    let out = std.bytes.Bytes.with_capacity(b.len() + 16u64)
+    for i in 0..b.len() {
+        let ch = b[i]
+        if ch == 38u8 {
+            out.push_str("&amp;")
+        } else if ch == 60u8 {
+            out.push_str("&lt;")
+        } else if ch == 62u8 {
+            out.push_str("&gt;")
+        } else if ch == 34u8 {
+            out.push_str("&quot;")
+        } else if ch == 39u8 {
+            out.push_str("&apos;")
+        } else if ch < 32u8 && ch != 9u8 && ch != 10u8 && ch != 13u8 {
+            // Strip XML 1.0 illegal control characters.
+            continue
+        } else {
+            out.push_byte(ch)
+        }
+    }
+    out.to_str() ?? ""
+}
+
+/// Computes a deterministic non-cryptographic 64-hex-char 4-lane FNV-1a fingerprint
+/// for incremental publish diffing (zero `std.crypto`).
+@overflow(wrap)
+pub fn fnv256_hex_str(text: str) -> str {
+    let b: [u8] = text
+    let h0: u64 = 14695981039346656037u64
+    let h1: u64 = 12638153115695167455u64
+    let h2: u64 = 7809847782465536322u64
+    let h3: u64 = 15831943782058173921u64
+    let prime: u64 = 1099511628211u64
+
+    for i in 0..b.len() {
+        let v = b[i].to_u64()
+        h0 = (h0 ^ v) * prime
+        h1 = (h1 ^ (v + (i & 255u64))) * prime
+        h2 = (h2 ^ ((v * 31u64) + 17u64)) * prime
+        h3 = (h3 ^ (v ^ 165u64)) * prime
+    }
+    let n = b.len()
+    h0 = (h0 ^ n) * prime
+    h1 = (h1 ^ (n * 7u64)) * prime
+    h2 = (h2 ^ (n * 13u64)) * prime
+    h3 = (h3 ^ (n * 29u64)) * prime
+
+    let out = std.text.Builder.with_capacity(64u64)
+    push_hex_u64(mut out, h0)
+    push_hex_u64(mut out, h1)
+    push_hex_u64(mut out, h2)
+    push_hex_u64(mut out, h3)
+    out.finish()
+}
+
+priv fn push_hex_u64(mut out: std.text.Builder, val: u64) {
+    let shift = 60u64
+    for _ in 0..16 {
+        let nibble = ((val >> shift) & 15u64).to_u8()
+        let ch = if nibble < 10u8 { 48u8 + nibble } else { 87u8 + nibble }
+        out.push_byte(ch)
+        if shift >= 4u64 {
+            shift = shift - 4u64
+        }
+    }
+}
+
+/// Checks if a byte is an ASCII whitespace character (`' '`, `\t`, `\n`, `\r`, `\x0b`, `\x0c`).
+pub fn is_ascii_ws_byte(ch: u8) -> bool {
+    ch == 32u8 || ch == 9u8 || ch == 10u8 || ch == 11u8 || ch == 12u8 || ch == 13u8
+}
+
+/// Checks if a byte is an ASCII digit `'0'..='9'`.
+pub fn is_ascii_digit_byte(ch: u8) -> bool {
+    ch >= 48u8 && ch <= 57u8
+}
+
+/// Checks if a byte is an ASCII hex digit `[0-9A-Fa-f]`.
+pub fn is_ascii_hex_byte(ch: u8) -> bool {
+    (ch >= 48u8 && ch <= 57u8)
+        || (ch >= 65u8 && ch <= 70u8)
+        || (ch >= 97u8 && ch <= 102u8)
+}
+
+/// Decodes a single ASCII hex nibble (`0..15`), or `.None` if invalid.
+pub fn hex_nibble(ch: u8) -> Option<u8> {
+    if ch >= 48u8 && ch <= 57u8 {
+        .Some(ch - 48u8)
+    } else if ch >= 65u8 && ch <= 70u8 {
+        .Some(ch - 55u8)
+    } else if ch >= 97u8 && ch <= 102u8 {
+        .Some(ch - 87u8)
+    } else {
+        .None
+    }
+}
+
+/// Parses an unsigned decimal integer strictly from ASCII digits (rejects empty or non-digits).
+pub fn parse_ascii_u64(s: str) -> Option<u64> {
+    let b: [u8] = s
+    if b.is_empty() || b.len() > 20u64 {
+        return .None
+    }
+    for i in 0..b.len() {
+        if !is_ascii_digit_byte(b[i]) {
+            return .None
+        }
+    }
+    let parsed: Option<u64> = try std.num.parse_u64(s)
+    parsed
+}

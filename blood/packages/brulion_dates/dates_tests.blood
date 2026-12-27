@@ -1,0 +1,356 @@
+namespace brulion_dates
+
+// =============================================================================
+// Unit tests: ISO weeks, natural PL/EN/DE dates, recurrence, capture parity
+// =============================================================================
+
+test "ISO week boundaries match docs/SYNTAX.md §1" {
+    // 2027-01-01 is in 2026-W53; 2024-12-30 is in 2025-W01
+    assert format_iso_week(iso_week(make_date(2027i64, 1u8, 1u8)?)) == "2026-W53"
+    assert format_iso_week(iso_week(make_date(2024i64, 12u8, 30u8)?)) == "2025-W01"
+    assert format_iso_week(iso_week(make_date(2026i64, 10u8, 14u8)?)) == "2026-W42"
+}
+
+test "natural dates and capture parity across PL, EN, and DE" {
+    let now = parse_iso_datetime("2026-10-14 10:30")?
+    // Exact parity with nix/packages/cli-rs.nix installCheckPhase:
+    let cap = capture_task_line("Zadzwonić jutro o 9", now)
+    assert cap.formatted_task == "- [ ] Zadzwonić ⏰ 2026-10-15 09:00"
+
+    assert format_datetime(parse_natural_datetime("tomorrow at 6pm", now)?) == "2026-10-15 18:00"
+    assert format_datetime(parse_natural_datetime("morgen um halb 8", now)?) == "2026-10-15 07:30"
+    assert format_datetime(parse_natural_datetime("za 2 dni o 14:15", now)?) == "2026-10-16 14:15"
+    assert format_datetime(parse_natural_datetime("in 3 hours", now)?) == "2026-10-14 13:30"
+    assert format_datetime(parse_natural_datetime("pojutrze", now)?) == "2026-10-16"
+
+    // Protected non-dates (streets, greetings, versions — docs/SYNTAX.md §8) must be rejected
+    let non_dates = [
+        "ul. 3 Maja 12"
+        "wersji 2.11"
+        "chapter 3.10"
+        "Guten Morgen"
+        "koniec roku szkolnego"
+    ]
+    for phrase in non_dates {
+        let r = try parse_natural_datetime(phrase, now)
+        assert r.is_err()
+    }
+}
+
+test "recurrence rules parse PL/EN/DE and strictly advance" {
+    let r1 = parse_recurrence("co 3 dni po wykonaniu")?
+    assert format_recurrence(r1) == "every 3 days when done"
+    let r2 = parse_recurrence("w dni robocze")?
+    assert format_recurrence(r2) == "every weekday"
+    let r3 = parse_recurrence("alle 2 Wochen")?
+    assert format_recurrence(r3) == "every 2 weeks"
+
+    // Friday -> Monday for weekday recurrence
+    let fri = make_date(2026i64, 10u8, 16u8)?
+    assert format_date(next_occurrence(r2, fri, fri)) == "2026-10-19"
+    // Jan 31 + 1 month -> Feb 28 (non-leap) / Feb 29 (leap)
+    let monthly = parse_recurrence("co miesiąc")?
+    assert format_date(next_occurrence(monthly, make_date(2026i64, 1u8, 31u8)?, make_date(2026i64, 1u8, 31u8)?)) == "2026-02-28"
+    assert format_date(next_occurrence(monthly, make_date(2024i64, 1u8, 31u8)?, make_date(2024i64, 1u8, 31u8)?)) == "2024-02-29"
+}
+
+// =============================================================================
+// Formal Proof Theorem 2A: Gregorian Epoch-Day Bijection & Monotonicity
+// =============================================================================
+
+test "PROVED: Hinnant Gregorian epoch-day bijection over 1,000 generated dates" {
+    verify.property(seed: 20261014u64, trials: 1000u64) { mut t =>
+        let year = t.int_span(1600i64, 2400i64)
+        let month = t.uint_span(1u64, 12u64).to_u8()
+        let dim = days_in_month(year, month).to_u64()
+        let day = t.uint_span(1u64, dim).to_u8()
+        let d = Date { year, month, day }
+        let z = date_to_epoch_days(d)
+        let round = epoch_days_to_date(z)
+        let next = add_days(d, 1i64)
+        let wd = iso_weekday(d)
+        let iso_str = format_date(d)
+        let parsed = try parse_iso_date(iso_str)
+        round == d
+            && date_to_epoch_days(next) == z + 1i64
+            && wd >= 1u8
+            && wd <= 7u8
+            && parsed is .Ok(p) && p == d
+    }
+}
+
+// =============================================================================
+// Formal Proof Theorem 2B: Reminder Safety + Temporal Liveness (Tarjan SCC)
+//   + Conformance to Real ReminderEngine + Fail-First Mutation Gate
+// =============================================================================
+
+@derive(Copy, Eq, Hash, Show)
+struct RemState {
+    phase: ReminderPhase
+    now_slot: u8
+    due_slot: u8
+    snooze_slot: u8
+    done: bool
+}
+
+@derive(Copy, Eq, Hash, Show)
+enum RemAct {
+    Tick
+    Snooze
+    Dismiss
+    MarkDone
+}
+
+@derive(Copy, Eq, Hash, Show)
+enum RemProp {
+    PendingOrSnoozed
+    Resolved
+}
+
+@derive(Copy, Eq, Hash, Show)
+enum RemLaw {
+    ClockAdvances
+    UserResolves
+}
+
+@derive(Copy)
+struct RemModel {
+    bug_fire_when_done: bool = false
+    bug_ignore_dismiss: bool = false
+}
+
+impl verify.Named<RemAct> for RemModel {
+    fn action_name(_m: RemModel, a: RemAct) -> str {
+        match a {
+            .Tick => "tick"
+            .Snooze => "snooze"
+            .Dismiss => "dismiss"
+            .MarkDone => "mark_done"
+        }
+    }
+}
+
+impl verify.Model<RemState, RemAct> for RemModel {
+    fn init(_m: RemModel, mut out: Vec<RemState>) {
+        out.push(RemState {
+            phase: .Pending
+            now_slot: 0u8
+            due_slot: 2u8
+            snooze_slot: 2u8
+            done: false
+        })
+    }
+
+    fn actions(_m: RemModel, s: RemState, mut out: Vec<RemAct>) {
+        if s.now_slot < 5u8 {
+            out.push(.Tick)
+        }
+        if s.phase is .Firing && s.now_slot < 4u8 {
+            out.push(.Snooze)
+        }
+        if s.phase is .Firing | .Snoozed {
+            out.push(.Dismiss)
+        }
+        if !s.done && !(s.phase is .Dismissed) {
+            out.push(.MarkDone)
+        }
+        // Stutter action in terminal states so liveness graph has no artificial deadlocks
+        if s.phase is .Dismissed | .SuppressedDone {
+            out.push(.Tick)
+        }
+    }
+
+    fn step(m: RemModel, s: RemState, a: RemAct) -> Option<RemState> {
+        match a {
+            .Tick => {
+                if s.phase is .Dismissed | .SuppressedDone {
+                    return .Some(s)
+                }
+                if s.now_slot >= 5u8 {
+                    return .None
+                }
+                let next_now = s.now_slot + 1u8
+                if s.done {
+                    let ph = if m.bug_fire_when_done { ReminderPhase.Firing } else { ReminderPhase.SuppressedDone }
+                    .Some(RemState { phase: ph, now_slot: next_now, ..s })
+                } else if s.phase is .Pending && next_now >= s.due_slot {
+                    .Some(RemState { phase: .Firing, now_slot: next_now, ..s })
+                } else if s.phase is .Snoozed && next_now >= s.snooze_slot {
+                    .Some(RemState { phase: .Firing, now_slot: next_now, ..s })
+                } else {
+                    .Some(RemState { now_slot: next_now, ..s })
+                }
+            }
+            .Snooze => {
+                if !(s.phase is .Firing) || s.now_slot >= 4u8 {
+                    return .None
+                }
+                .Some(RemState {
+                    phase: .Snoozed
+                    snooze_slot: s.now_slot + 1u8
+                    ..s
+                })
+            }
+            .Dismiss => {
+                if !(s.phase is .Firing | .Snoozed) {
+                    return .None
+                }
+                if m.bug_ignore_dismiss {
+                    .Some(s)
+                } else {
+                    .Some(RemState { phase: .Dismissed, ..s })
+                }
+            }
+            .MarkDone => {
+                if s.done || s.phase is .Dismissed {
+                    return .None
+                }
+                let ph = if m.bug_fire_when_done { ReminderPhase.Firing } else { ReminderPhase.SuppressedDone }
+                .Some(RemState { phase: ph, done: true, ..s })
+            }
+        }
+    }
+
+    fn check(_m: RemModel, s: RemState, mut broken: Vec<verify.FailureId>) {
+        // Safety invariant 1: completed tasks NEVER fire.
+        if s.done && s.phase is .Firing {
+            broken.push(verify.FailureId.invariant("state", .Custom("fired_completed_task")))
+        }
+        // Safety invariant 2: a firing reminder can only be firing at or after its due/snooze slot.
+        if s.phase is .Firing && !s.done && s.now_slot < s.due_slot {
+            broken.push(verify.FailureId.invariant("state", .Custom("premature_fire")))
+        }
+    }
+}
+
+impl verify.Temporal<RemState, RemAct, RemProp, RemLaw> for RemModel {
+    fn holds(_m: RemModel, p: RemProp, s: RemState) -> bool {
+        match p {
+            .PendingOrSnoozed => s.phase is .Pending | .Snoozed | .Firing
+            .Resolved => s.phase is .Dismissed | .SuppressedDone
+        }
+    }
+
+    fn law(_m: RemModel, a: RemAct) -> Option<RemLaw> {
+        match a {
+            .Tick => .Some(.ClockAdvances)
+            .Dismiss => .Some(.UserResolves)
+            _ => .None
+        }
+    }
+
+    fn law_bit(_m: RemModel, law: RemLaw) -> u8 {
+        match law {
+            .ClockAdvances => 0u8
+            .UserResolves => 1u8
+        }
+    }
+
+    fn properties(_m: RemModel, mut props: Vec<verify.Property<RemProp>>, mut fair: Vec<verify.Fairness<RemLaw>>) {
+        // Temporal Liveness Theorem: under Weak Fairness of clock ticks and user dismissal,
+        // every pending/snoozed/firing reminder eventually resolves (P ~> Q) and stays resolved (<>[]Q).
+        props.push(.LeadsTo { trigger: .PendingOrSnoozed, response: .Resolved })
+        props.push(.EventuallyAlways(.Resolved))
+        fair.push(.Weak(.ClockAdvances))
+        fair.push(.Weak(.UserResolves))
+    }
+}
+
+@derive(Copy)
+struct RealReminderSut {
+    entry: ReminderEntry
+    now_slot: u8
+}
+
+impl verify.Sut<RemState, RemAct> for RealReminderSut {
+    fn reset(mut sut: RealReminderSut) {
+        sut.entry = make_reminder(20i64, .Alarm, .Once)
+        sut.now_slot = 0u8
+    }
+
+    fn observe(sut: RealReminderSut) -> RemState {
+        RemState {
+            phase: sut.entry.phase
+            now_slot: sut.now_slot
+            due_slot: (sut.entry.due_min / 10i64).to_u8()
+            snooze_slot: (sut.entry.snooze_until_min / 10i64).to_u8()
+            done: sut.entry.task_completed
+        }
+    }
+
+    fn apply(mut sut: RealReminderSut, a: RemAct) fails { verify.Refused } {
+        match a {
+            .Tick => {
+                if sut.entry.phase is .Dismissed | .SuppressedDone {
+                    return
+                }
+                if sut.now_slot >= 5u8 {
+                    fail verify.Refused {}
+                }
+                sut.now_slot = sut.now_slot + 1u8
+                sut.entry = reminder_tick(sut.entry, sut.now_slot.to_i64() * 10i64)
+            }
+            .Snooze => {
+                if !(sut.entry.phase is .Firing) || sut.now_slot >= 4u8 {
+                    fail verify.Refused {}
+                }
+                sut.entry = reminder_snooze(sut.entry, sut.now_slot.to_i64() * 10i64, 10i64)
+            }
+            .Dismiss => {
+                if !(sut.entry.phase is .Firing | .Snoozed) {
+                    fail verify.Refused {}
+                }
+                sut.entry = reminder_dismiss(sut.entry)
+            }
+            .MarkDone => {
+                if sut.entry.task_completed || sut.entry.phase is .Dismissed {
+                    fail verify.Refused {}
+                }
+                sut.entry = reminder_mark_done(sut.entry)
+            }
+        }
+    }
+}
+
+test "PROVED: reminder safety, Tarjan-SCC liveness, SUT conformance, and mutation gates" {
+    let sp = verify.spec<RemModel, RemState, RemAct>(RemModel {})
+    let explored = sp.try_explore(.{ name: "reminder_safety", deadlock: true })
+    explored.verdict.assert_proved()
+    if explored.verdict is .Proved { stats: .Graph { states, edges, depth, .. } } {
+        assert states > 0u64 && edges > 0u64
+        let _ = dbg("PROOF[Theorem 2 - Reminder safety]: states=$states edges=$edges depth=$depth")
+    }
+
+    let live = sp.try_liveness(explored.space, .{ name: "reminder_liveness" })
+    live.assert_proved()
+    if live is .Proved { stats: .Graph { states, edges, sccs, fair, .. } } {
+        assert states > 0u64 && sccs > 0u64
+        let _ = dbg("PROOF[Theorem 2 - Reminder liveness (Tarjan SCC)]: states=$states edges=$edges sccs=$sccs fair=$fair")
+    }
+
+    let sut = RealReminderSut {
+        entry: make_reminder(20i64, .Alarm, .Once)
+        now_slot: 0u8
+    }
+    let conf = sp.try_conform(explored.space, mut sut, .{ name: "reminder_conform" })
+    conf.assert_proved()
+    if conf is .Proved { stats: .Graph { states, edges, depth, .. } } {
+        assert states > 0u64 && edges > 0u64
+        let _ = dbg("PROOF[Theorem 2 - Reminder conform]: states=$states edges=$edges depth=$depth")
+    }
+
+    // Mutation gate 1: firing a completed task MUST be caught by safety explorer
+    let m1 = verify.spec<RemModel, RemState, RemAct>(RemModel { bug_fire_when_done: true })
+        .try_explore(.{ name: "rem_mut_done", deadlock: true })
+        .verdict
+
+    // Mutation gate 2: stuck dismiss MUST be caught by Tarjan SCC liveness checker
+    let sp2 = verify.spec<RemModel, RemState, RemAct>(RemModel { bug_ignore_dismiss: true })
+    let ex2 = sp2.try_explore(.{ name: "rem_mut_live", deadlock: true })
+    let m2 = sp2.try_liveness(ex2.space, .{ name: "rem_mut_live" })
+
+    verify.assert_all_break([
+        verify.breaks("fire_completed_task", m1, .{})
+        verify.breaks("stuck_dismiss_liveness", m2, .{})
+    ])
+}

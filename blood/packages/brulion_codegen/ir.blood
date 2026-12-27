@@ -1,0 +1,739 @@
+namespace brulion_codegen
+
+/// Target native platform codegen language for Brulion's Phase N3 contract clients.
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum TargetLang {
+    Swift
+    Kotlin
+    Gtk4C
+    CSharp
+}
+
+/// One deterministic source/header/stylesheet file produced by a target generator.
+@derive(Eq, Show, std.Json)
+pub struct GeneratedFile {
+    pub path: str
+    pub content: str
+}
+
+/// Complete generated client bundle for one native target language.
+@derive(Eq, Show, std.Json)
+pub struct CodegenBundle {
+    pub target: TargetLang
+    pub method_count: u64
+    pub native_blood_count: u64
+    pub rust_crypto_count: u64
+    pub files: Vec<GeneratedFile>
+}
+
+/// One color token shared across Nocny 2 (dark) and Papier 2 (light) palettes.
+@derive(Eq, Show, std.Json)
+pub struct ColorToken {
+    pub name: str
+    pub css_var: str
+    pub hex: str
+}
+
+/// Canonical layout, breakpoint, touch-target, radius, and spacing metrics matching
+/// `contracts/design-tokens.v1.json`.
+@derive(Eq, Show, std.Json)
+pub struct DesignMetrics {
+    pub rail_width_px: u64
+    pub rail_expanded_width_px: u64
+    pub tree_width_px: u64
+    pub inspector_width_px: u64
+    pub tabs_height_px: u64
+    pub statusbar_height_px: u64
+    pub measure_px: u64
+    pub phone_max_exclusive_px: u64
+    pub tablet_max_exclusive_px: u64
+    pub pill_max_exclusive_px: u64
+    pub landscape_phone_min_width_px: u64
+    pub landscape_phone_max_height_exclusive_px: u64
+    pub landscape_phone_max_width_exclusive_px: u64
+    pub touch_target_min_px: u64
+    pub touch_target_comfortable_px: u64
+    pub radius_xs_px: u64
+    pub radius_sm_px: u64
+    pub radius_md_px: u64
+    pub radius_lg_px: u64
+    pub radius_xl_px: u64
+    pub radius_sheet_px: u64
+    pub radius_full_px: u64
+    pub space_1_px: u64
+    pub space_2_px: u64
+    pub space_3_px: u64
+    pub space_4_px: u64
+    pub space_5_px: u64
+    pub space_6_px: u64
+    pub space_8_px: u64
+    pub space_10_px: u64
+    pub space_12_px: u64
+}
+
+/// One core trilingual UI message entry synchronized with `contracts/i18n/{en,pl,de}.json`.
+@derive(Eq, Show, std.Json)
+pub struct I18nEntry {
+    pub key: str
+    pub en: str
+    pub pl: str
+    pub de: str
+}
+
+/// Returns the canonical layout, breakpoint, touch-target, radius, and spacing constants
+/// from `contracts/design-tokens.v1.json`.
+pub fn canonical_design_metrics() -> DesignMetrics {
+    DesignMetrics {
+        rail_width_px: 56u64
+        rail_expanded_width_px: 212u64
+        tree_width_px: 248u64
+        inspector_width_px: 300u64
+        tabs_height_px: 36u64
+        statusbar_height_px: 26u64
+        measure_px: 680u64
+        phone_max_exclusive_px: 600u64
+        tablet_max_exclusive_px: 900u64
+        pill_max_exclusive_px: 720u64
+        landscape_phone_min_width_px: 560u64
+        landscape_phone_max_height_exclusive_px: 520u64
+        landscape_phone_max_width_exclusive_px: 1024u64
+        touch_target_min_px: 44u64
+        touch_target_comfortable_px: 48u64
+        radius_xs_px: 4u64
+        radius_sm_px: 7u64
+        radius_md_px: 10u64
+        radius_lg_px: 14u64
+        radius_xl_px: 22u64
+        radius_sheet_px: 28u64
+        radius_full_px: 999u64
+        space_1_px: 4u64
+        space_2_px: 8u64
+        space_3_px: 12u64
+        space_4_px: 16u64
+        space_5_px: 20u64
+        space_6_px: 24u64
+        space_8_px: 32u64
+        space_10_px: 40u64
+        space_12_px: 48u64
+    }
+}
+
+priv fn ctok(name: str, css_var: str, hex: str) -> ColorToken {
+    ColorToken { name: name.clone(), css_var: css_var.clone(), hex: hex.clone() }
+}
+
+/// Returns the canonical 60-token Nocny 2 dark palette matching `contracts/design-tokens.v1.json`.
+pub fn nocny2_palette() -> Vec<ColorToken> {
+    [
+        ctok("accent", "--brulion-accent", "#ff7a66")
+        ctok("accentHover", "--brulion-accent-hover", "#ff8a78")
+        ctok("accentOn", "--brulion-accent-on", "#1a0703")
+        ctok("accentSolid", "--brulion-accent-solid", "#ff7a66")
+        ctok("accentText", "--brulion-accent-text", "#ff8a78")
+        ctok("agent", "--brulion-agent", "#b9a2ff")
+        ctok("agentBg", "--brulion-agent-bg", "#b9a2ff21")
+        ctok("bg", "--brulion-bg", "#000000")
+        ctok("bgElevated", "--brulion-bg-elevated", "#1c1c20")
+        ctok("bgElevated2", "--brulion-bg-elevated2", "#26262b")
+        ctok("bgHover", "--brulion-bg-hover", "#ededf012")
+        ctok("bgInverse", "--brulion-bg-inverse", "#ededf0")
+        ctok("bgPane", "--brulion-bg-pane", "#0e0e11")
+        ctok("bgPressed", "--brulion-bg-pressed", "#ededf01f")
+        ctok("bgRail", "--brulion-bg-rail", "#08080a")
+        ctok("bgSelected", "--brulion-bg-selected", "#ededf01a")
+        ctok("bgSunken", "--brulion-bg-sunken", "#141417")
+        ctok("border", "--brulion-border", "#26262b")
+        ctok("borderControl", "--brulion-border-control", "#7a7a84")
+        ctok("borderStrong", "--brulion-border-strong", "#3a3a42")
+        ctok("borderSubtle", "--brulion-border-subtle", "#1c1c20")
+        ctok("danger", "--brulion-danger", "#ff5d7a")
+        ctok("dangerBg", "--brulion-danger-bg", "#ff5d7a29")
+        ctok("dangerFg", "--brulion-danger-fg", "#1a0307")
+        ctok("dangerHover", "--brulion-danger-hover", "#ff7a91")
+        ctok("dangerText", "--brulion-danger-text", "#ff6e88")
+        ctok("diffAddBg", "--brulion-diff-add-bg", "#7fd1a821")
+        ctok("diffAddStrong", "--brulion-diff-add-strong", "#7fd1a852")
+        ctok("diffDelBg", "--brulion-diff-del-bg", "#ff5d7a24")
+        ctok("diffDelStrong", "--brulion-diff-del-strong", "#ff5d7a5c")
+        ctok("fg", "--brulion-fg", "#ededf0")
+        ctok("fgFaint", "--brulion-fg-faint", "#94949c")
+        ctok("fgInverse", "--brulion-fg-inverse", "#000000")
+        ctok("fgMuted", "--brulion-fg-muted", "#a9a9b1")
+        ctok("focusRing", "--brulion-focus-ring", "#9fc3e6")
+        ctok("info", "--brulion-info", "#86b7ff")
+        ctok("infoBg", "--brulion-info-bg", "#86b7ff24")
+        ctok("infoText", "--brulion-info-text", "#86b7ff")
+        ctok("link", "--brulion-link", "#86b7ff")
+        ctok("linkHover", "--brulion-link-hover", "#b3d0ff")
+        ctok("linkMissing", "--brulion-link-missing", "#a9a9b1")
+        ctok("primary", "--brulion-primary", "#ededf0")
+        ctok("primaryFg", "--brulion-primary-fg", "#000000")
+        ctok("primaryHover", "--brulion-primary-hover", "#ffffff")
+        ctok("primaryPressed", "--brulion-primary-pressed", "#d0d0d6")
+        ctok("scrimModal", "--brulion-scrim-modal", "#080a1099")
+        ctok("selection", "--brulion-selection", "#ff7a664d")
+        ctok("shadow", "--brulion-shadow", "#00000099")
+        ctok("success", "--brulion-success", "#7fd1a8")
+        ctok("successBg", "--brulion-success-bg", "#7fd1a824")
+        ctok("successText", "--brulion-success-text", "#7fd1a8")
+        ctok("syntaxFunction", "--brulion-syntax-function", "#86b7ff")
+        ctok("syntaxKeyword", "--brulion-syntax-keyword", "#c3a6ff")
+        ctok("syntaxMeta", "--brulion-syntax-meta", "#ff8ea1")
+        ctok("syntaxNumber", "--brulion-syntax-number", "#f2b33d")
+        ctok("syntaxString", "--brulion-syntax-string", "#9bd8a9")
+        ctok("syntaxType", "--brulion-syntax-type", "#6fd0dc")
+        ctok("tagBg", "--brulion-tag-bg", "#b9a2ff21")
+        ctok("tagFg", "--brulion-tag-fg", "#b9a2ff")
+        ctok("warningText", "--brulion-warning-text", "#f2b33d")
+    ]
+}
+
+/// Returns the canonical 60-token Papier 2 light palette matching `contracts/design-tokens.v1.json`.
+pub fn papier2_palette() -> Vec<ColorToken> {
+    [
+        ctok("accent", "--brulion-accent", "#b8461c")
+        ctok("accentHover", "--brulion-accent-hover", "#a63f19")
+        ctok("accentOn", "--brulion-accent-on", "#ffffff")
+        ctok("accentSolid", "--brulion-accent-solid", "#b8461c")
+        ctok("accentText", "--brulion-accent-text", "#a63f19")
+        ctok("agent", "--brulion-agent", "#5f3fc9")
+        ctok("agentBg", "--brulion-agent-bg", "#5f3fc91a")
+        ctok("bg", "--brulion-bg", "#fbfcfd")
+        ctok("bgElevated", "--brulion-bg-elevated", "#ffffff")
+        ctok("bgElevated2", "--brulion-bg-elevated2", "#ffffff")
+        ctok("bgHover", "--brulion-bg-hover", "#1f24300d")
+        ctok("bgInverse", "--brulion-bg-inverse", "#1f2430")
+        ctok("bgPane", "--brulion-bg-pane", "#f0f2f5")
+        ctok("bgPressed", "--brulion-bg-pressed", "#1f243017")
+        ctok("bgRail", "--brulion-bg-rail", "#e9ecf0")
+        ctok("bgSelected", "--brulion-bg-selected", "#1f243012")
+        ctok("bgSunken", "--brulion-bg-sunken", "#f0f2f5")
+        ctok("border", "--brulion-border", "#d8dde4")
+        ctok("borderControl", "--brulion-border-control", "#7b828d")
+        ctok("borderStrong", "--brulion-border-strong", "#c3c9d2")
+        ctok("borderSubtle", "--brulion-border-subtle", "#e3e7ec")
+        ctok("danger", "--brulion-danger", "#c01f43")
+        ctok("dangerBg", "--brulion-danger-bg", "#c01f431a")
+        ctok("dangerFg", "--brulion-danger-fg", "#ffffff")
+        ctok("dangerHover", "--brulion-danger-hover", "#a81a3a")
+        ctok("dangerText", "--brulion-danger-text", "#c01f43")
+        ctok("diffAddBg", "--brulion-diff-add-bg", "#1b704621")
+        ctok("diffAddStrong", "--brulion-diff-add-strong", "#1b70464d")
+        ctok("diffDelBg", "--brulion-diff-del-bg", "#c01f431c")
+        ctok("diffDelStrong", "--brulion-diff-del-strong", "#c01f4347")
+        ctok("fg", "--brulion-fg", "#1f2430")
+        ctok("fgFaint", "--brulion-fg-faint", "#5b616e")
+        ctok("fgInverse", "--brulion-fg-inverse", "#fbfcfd")
+        ctok("fgMuted", "--brulion-fg-muted", "#4c5361")
+        ctok("focusRing", "--brulion-focus-ring", "#2f6fd0")
+        ctok("info", "--brulion-info", "#2a5fc0")
+        ctok("infoBg", "--brulion-info-bg", "#2a5fc01f")
+        ctok("infoText", "--brulion-info-text", "#2a5fc0")
+        ctok("link", "--brulion-link", "#2a5fc0")
+        ctok("linkHover", "--brulion-link-hover", "#1f4ea3")
+        ctok("linkMissing", "--brulion-link-missing", "#4c5361")
+        ctok("primary", "--brulion-primary", "#1f2430")
+        ctok("primaryFg", "--brulion-primary-fg", "#fbfcfd")
+        ctok("primaryHover", "--brulion-primary-hover", "#2d3445")
+        ctok("primaryPressed", "--brulion-primary-pressed", "#151923")
+        ctok("scrimModal", "--brulion-scrim-modal", "#cbccd08a")
+        ctok("selection", "--brulion-selection", "#b8461c33")
+        ctok("shadow", "--brulion-shadow", "#1f243029")
+        ctok("success", "--brulion-success", "#1b7046")
+        ctok("successBg", "--brulion-success-bg", "#1b70461a")
+        ctok("successText", "--brulion-success-text", "#1b7046")
+        ctok("syntaxFunction", "--brulion-syntax-function", "#2556b0")
+        ctok("syntaxKeyword", "--brulion-syntax-keyword", "#6a3fd0")
+        ctok("syntaxMeta", "--brulion-syntax-meta", "#ad2340")
+        ctok("syntaxNumber", "--brulion-syntax-number", "#7a4f00")
+        ctok("syntaxString", "--brulion-syntax-string", "#17653f")
+        ctok("syntaxType", "--brulion-syntax-type", "#09626e")
+        ctok("tagBg", "--brulion-tag-bg", "#5f3fc91a")
+        ctok("tagFg", "--brulion-tag-fg", "#5f3fc9")
+        ctok("warningText", "--brulion-warning-text", "#7d5000")
+    ]
+}
+
+/// Core trilingual EN/PL/DE UI catalog synchronized with `contracts/i18n/{en,pl,de}.json`.
+pub fn core_i18n_entries() -> Vec<I18nEntry> {
+    [
+        I18nEntry { key: "appName", en: "Brulion", pl: "Brulion", de: "Brulion" }
+        I18nEntry { key: "navAllPages", en: "All pages", pl: "Wszystkie strony", de: "Alle Seiten" }
+        I18nEntry { key: "navJournal", en: "Journal", pl: "Dziennik", de: "Tagebuch" }
+        I18nEntry { key: "navCalendar", en: "Calendar", pl: "Kalendarz", de: "Kalender" }
+        I18nEntry { key: "navTasks", en: "Tasks", pl: "Zadania", de: "Aufgaben" }
+        I18nEntry { key: "navHabits", en: "Habits", pl: "Nawyki", de: "Gewohnheiten" }
+        I18nEntry { key: "navFlashcards", en: "Flashcards", pl: "Fiszki", de: "Lernkarten" }
+        I18nEntry { key: "navGym", en: "Gym", pl: "Siłownia", de: "Training" }
+        I18nEntry { key: "navGraph", en: "Graph", pl: "Graf", de: "Graph" }
+        I18nEntry { key: "navCanvas", en: "Canvas", pl: "Tablica", de: "Canvas" }
+        I18nEntry { key: "navBases", en: "Bases", pl: "Bazy", de: "Bases" }
+        I18nEntry { key: "navProjects", en: "Projects", pl: "Projekty", de: "Projekte" }
+        I18nEntry { key: "navSearch", en: "Search", pl: "Szukaj", de: "Suchen" }
+        I18nEntry { key: "navSettings", en: "Settings", pl: "Ustawienia", de: "Einstellungen" }
+        I18nEntry { key: "navAgents", en: "Agents", pl: "Agenci", de: "Agenten" }
+        I18nEntry { key: "navTags", en: "Tags", pl: "Tagi", de: "Schlagwörter" }
+        I18nEntry { key: "navAttachments", en: "Attachments", pl: "Załączniki", de: "Anhänge" }
+        I18nEntry { key: "navExtensions", en: "Extensions", pl: "Rozszerzenia", de: "Erweiterungen" }
+        I18nEntry { key: "newPage", en: "New page", pl: "Nowa strona", de: "Neue Seite" }
+        I18nEntry { key: "commonSave", en: "Save", pl: "Zapisz", de: "Speichern" }
+        I18nEntry { key: "commonCancel", en: "Cancel", pl: "Anuluj", de: "Abbrechen" }
+        I18nEntry { key: "commonDelete", en: "Delete", pl: "Usuń", de: "Löschen" }
+        I18nEntry { key: "commonDiscard", en: "Discard", pl: "Odrzuć", de: "Verwerfen" }
+        I18nEntry { key: "commonUndo", en: "Undo", pl: "Cofnij", de: "Rückgängig" }
+        I18nEntry { key: "close", en: "Close", pl: "Zamknij", de: "Schließen" }
+        I18nEntry { key: "lockTitle", en: "Notebook locked", pl: "Brulion zablokowany", de: "Notizbuch gesperrt" }
+        I18nEntry { key: "lockUnlockButton", en: "Unlock", pl: "Odblokuj", de: "Entsperren" }
+        I18nEntry { key: "lockNowButton", en: "Lock now", pl: "Zablokuj teraz", de: "Jetzt sperren" }
+        I18nEntry { key: "lockEncryptedBadge", en: "Encrypted vault", pl: "Szyfrowany brulion", de: "Verschlüsseltes Notizbuch" }
+    ]
+}
+
+// =============================================================================
+// ASCII Classification & Word Splitting Helpers
+// =============================================================================
+
+priv fn is_ascii_upper(b: u8) -> bool {
+    b >= 65u8 && b <= 90u8
+}
+
+priv fn is_ascii_lower(b: u8) -> bool {
+    b >= 97u8 && b <= 122u8
+}
+
+priv fn is_ascii_digit(b: u8) -> bool {
+    b >= 48u8 && b <= 57u8
+}
+
+priv fn is_ascii_alnum(b: u8) -> bool {
+    is_ascii_upper(b) || is_ascii_lower(b) || is_ascii_digit(b)
+}
+
+priv fn to_ascii_lower_byte(b: u8) -> u8 {
+    if is_ascii_upper(b) { b + 32u8 } else { b }
+}
+
+priv fn to_ascii_upper_byte(b: u8) -> u8 {
+    if is_ascii_lower(b) { b - 32u8 } else { b }
+}
+
+/// Splits an identifier/wire name into non-empty ASCII alphanumeric word tokens,
+/// breaking on non-alphanumeric separators and camelCase/PascalCase boundaries.
+priv fn split_identifier_words(raw: str) -> Vec<str> {
+    let b: [u8] = raw
+    let words = Vec.new<str>()
+    let cur = std.bytes.Bytes.new()
+
+    for i in 0..b.len() {
+        let ch = b[i]
+        if !is_ascii_alnum(ch) {
+            if !cur.is_empty() {
+                words.push(cur.to_str() ?? "")
+                cur.clear()
+            }
+        } else {
+            if !cur.is_empty() {
+                let prev = cur.view_of()[cur.len() - 1u64]
+                let split_before = if is_ascii_upper(ch) {
+                    let prev_lower_or_digit = is_ascii_lower(prev) || is_ascii_digit(prev)
+                    let next_is_lower = (i + 1u64 < b.len()) && is_ascii_lower(b[i + 1u64])
+                    prev_lower_or_digit || (is_ascii_upper(prev) && next_is_lower)
+                } else {
+                    false
+                }
+                if split_before {
+                    words.push(cur.to_str() ?? "")
+                    cur.clear()
+                }
+            }
+            cur.push_byte(ch)
+        }
+    }
+    if !cur.is_empty() {
+        words.push(cur.to_str() ?? "")
+    }
+    words
+}
+
+/// Lowercases an ASCII string for reserved-keyword comparison.
+priv fn ascii_lowercase(s: str) -> str {
+    let b: [u8] = s
+    let out = std.bytes.Bytes.with_capacity(b.len())
+    for i in 0..b.len() {
+        out.push_byte(to_ascii_lower_byte(b[i]))
+    }
+    out.to_str() ?? ""
+}
+
+/// Returns `true` if `ident` (checked case-insensitively on ASCII) collides with a
+/// reserved keyword in Swift 6, Kotlin, C11, or C#.
+pub fn is_reserved_keyword(ident: str) -> bool {
+    let lo = ascii_lowercase(ident)
+    match lo {
+        // Shared / C11 / Swift / Kotlin / C# control & type keywords
+        "abstract" | "actor" | "alignas" | "alignof" | "any" | "as" | "associatedtype"
+        | "async" | "atomic" | "auto" | "await" | "base" | "bool" | "break" | "byte"
+        | "case" | "catch" | "char" | "checked" | "class" | "companion" | "const"
+        | "continue" | "data" | "decimal" | "default" | "defer" | "deinit" | "delegate"
+        | "do" | "double" | "else" | "enum" | "event" | "explicit" | "extension" | "extern"
+        | "fallthrough" | "false" | "fileprivate" | "final" | "finally" | "fixed" | "float"
+        | "for" | "foreach" | "fun" | "func" | "generic" | "goto" | "guard" | "if"
+        | "implicit" | "import" | "in" | "infix" | "init" | "inline" | "inout" | "int"
+        | "interface" | "internal" | "is" | "let" | "lock" | "long" | "macro" | "namespace"
+        | "new" | "nil" | "noreturn" | "null" | "object" | "open" | "operator" | "out"
+        | "override" | "package" | "params" | "private" | "protected" | "protocol" | "public"
+        | "readonly" | "ref" | "register" | "repeat" | "restrict" | "rethrows" | "return"
+        | "sbyte" | "sealed" | "self" | "short" | "signed" | "sizeof" | "some" | "stackalloc"
+        | "static" | "string" | "struct" | "subscript" | "super" | "switch" | "this"
+        | "throw" | "throws" | "true" | "try" | "typealias" | "typeof" | "uint" | "ulong"
+        | "unchecked" | "union" | "unsafe" | "unsigned" | "ushort" | "using" | "val" | "var"
+        | "virtual" | "void" | "volatile" | "when" | "where" | "while" | "yield" => true
+        _ => false
+    }
+}
+
+/// Converts a wire method/token name to a deterministic, keyword-safe `camelCase` identifier
+/// (e.g. `"theme.getCssVariables"` -> `"themeGetCssVariables"`).
+pub fn to_camel_case(wire: str) -> str {
+    let words = split_identifier_words(wire)
+    if words.is_empty() {
+        return "unnamedMethod"
+    }
+    let out = std.bytes.Bytes.new()
+    for wi in 0..words.len() {
+        let wb: [u8] = words[wi]
+        for j in 0..wb.len() {
+            if wi == 0u64 {
+                out.push_byte(to_ascii_lower_byte(wb[j]))
+            } else if j == 0u64 {
+                out.push_byte(to_ascii_upper_byte(wb[j]))
+            } else {
+                out.push_byte(to_ascii_lower_byte(wb[j]))
+            }
+        }
+    }
+    let base = out.to_str() ?? "unnamedMethod"
+    let bb: [u8] = base
+    let prefixed = if bb.is_empty() {
+        "unnamedMethod"
+    } else if is_ascii_digit(bb[0u64]) {
+        "m${base}"
+    } else {
+        base
+    }
+    if is_reserved_keyword(prefixed) {
+        "${prefixed}Method"
+    } else {
+        prefixed
+    }
+}
+
+/// Converts a wire method/token name to a deterministic, keyword-safe `PascalCase` identifier
+/// (e.g. `"theme.getCssVariables"` -> `"ThemeGetCssVariables"`).
+pub fn to_pascal_case(wire: str) -> str {
+    let words = split_identifier_words(wire)
+    if words.is_empty() {
+        return "UnnamedMethod"
+    }
+    let out = std.bytes.Bytes.new()
+    for wi in 0..words.len() {
+        let wb: [u8] = words[wi]
+        for j in 0..wb.len() {
+            if j == 0u64 {
+                out.push_byte(to_ascii_upper_byte(wb[j]))
+            } else {
+                out.push_byte(to_ascii_lower_byte(wb[j]))
+            }
+        }
+    }
+    let base = out.to_str() ?? "UnnamedMethod"
+    let bb: [u8] = base
+    let prefixed = if bb.is_empty() {
+        "UnnamedMethod"
+    } else if is_ascii_digit(bb[0u64]) {
+        "M${base}"
+    } else {
+        base
+    }
+    if is_reserved_keyword(prefixed) {
+        "${prefixed}Method"
+    } else {
+        prefixed
+    }
+}
+
+/// Converts a wire method/token name to a deterministic, keyword-safe `UPPER_SNAKE_CASE` identifier
+/// (e.g. `"theme.getCssVariables"` -> `"THEME_GET_CSS_VARIABLES"`).
+pub fn to_upper_snake_case(wire: str) -> str {
+    let words = split_identifier_words(wire)
+    if words.is_empty() {
+        return "UNNAMED_METHOD"
+    }
+    let out = std.bytes.Bytes.new()
+    for wi in 0..words.len() {
+        if wi > 0u64 {
+            out.push_byte(95u8) // '_'
+        }
+        let wb: [u8] = words[wi]
+        for j in 0..wb.len() {
+            out.push_byte(to_ascii_upper_byte(wb[j]))
+        }
+    }
+    let base = out.to_str() ?? "UNNAMED_METHOD"
+    let bb: [u8] = base
+    let prefixed = if bb.is_empty() {
+        "UNNAMED_METHOD"
+    } else if is_ascii_digit(bb[0u64]) {
+        "M_${base}"
+    } else {
+        base
+    }
+    if is_reserved_keyword(prefixed) {
+        "${prefixed}_METHOD"
+    } else {
+        prefixed
+    }
+}
+
+/// Converts a camelCase token name to lowercase `snake_case` (e.g. `"bgElevated2"` -> `"bg_elevated2"`).
+pub fn to_lower_snake_case(wire: str) -> str {
+    let words = split_identifier_words(wire)
+    if words.is_empty() {
+        return "unnamed"
+    }
+    let out = std.bytes.Bytes.new()
+    for wi in 0..words.len() {
+        if wi > 0u64 {
+            out.push_byte(95u8) // '_'
+        }
+        let wb: [u8] = words[wi]
+        for j in 0..wb.len() {
+            out.push_byte(to_ascii_lower_byte(wb[j]))
+        }
+    }
+    out.to_str() ?? "unnamed"
+}
+
+// =============================================================================
+// Injection-Safe String Literal Escapers (C11, Swift 6, Kotlin, C#)
+// =============================================================================
+
+priv fn push_upper_hex_byte(mut out: std.bytes.Bytes, b: u8) {
+    let digits: [u8] = "0123456789ABCDEF"
+    out.push_byte(digits[(b >> 4u8).to_u64()])
+    out.push_byte(digits[(b & 15u8).to_u64()])
+}
+
+priv fn push_octal3_byte(mut out: std.bytes.Bytes, b: u8) {
+    let d0 = 48u8 + ((b >> 6u8) & 7u8)
+    let d1 = 48u8 + ((b >> 3u8) & 7u8)
+    let d2 = 48u8 + (b & 7u8)
+    out.push_byte(d0)
+    out.push_byte(d1)
+    out.push_byte(d2)
+}
+
+/// Escapes `s` for safe embedding inside a C11 `"..."` string literal.
+///
+/// Neutralizes quotes, backslashes, newlines, NUL and all control bytes (`\OOO` fixed 3-digit
+/// octal so following hex digits are never consumed), `?` trigraphs (`\?`), and `*/` (`\052/`).
+pub fn escape_c_string(s: str) -> str {
+    let b: [u8] = s
+    let out = std.bytes.Bytes.with_capacity(b.len() + 8u64)
+    for i in 0..b.len() {
+        let ch = b[i]
+        if ch == 92u8 {
+            // '\\'
+            out.push_str("\\\\")
+        } else if ch == 34u8 {
+            // '"'
+            out.push_str("\\\"")
+        } else if ch == 10u8 {
+            // '\n'
+            out.push_str("\\n")
+        } else if ch == 13u8 {
+            // '\r'
+            out.push_str("\\r")
+        } else if ch == 9u8 {
+            // '\t'
+            out.push_str("\\t")
+        } else if ch == 63u8 {
+            // '?' -> prevents C11 trigraphs like ??/ or ??"
+            out.push_str("\\?")
+        } else if ch == 42u8 && (i + 1u64 < b.len()) && b[i + 1u64] == 47u8 {
+            // '*/' -> octal '*' (052) followed by '/' on next iteration
+            out.push_str("\\052")
+        } else if ch < 32u8 || ch == 127u8 {
+            out.push_byte(92u8)
+            push_octal3_byte(mut out, ch)
+        } else {
+            out.push_byte(ch)
+        }
+    }
+    out.to_str() ?? ""
+}
+
+/// Escapes `s` for safe embedding inside a Swift 6 `"..."` string literal.
+///
+/// Neutralizes quotes, backslashes (including `\(...)` Swift interpolation), newlines, NUL and
+/// all control bytes (`\u{HH}`), and `*/` (`\u{2A}/`).
+pub fn escape_swift_string(s: str) -> str {
+    let b: [u8] = s
+    let out = std.bytes.Bytes.with_capacity(b.len() + 8u64)
+    for i in 0..b.len() {
+        let ch = b[i]
+        if ch == 92u8 {
+            out.push_str("\\\\")
+        } else if ch == 34u8 {
+            out.push_str("\\\"")
+        } else if ch == 10u8 {
+            out.push_str("\\n")
+        } else if ch == 13u8 {
+            out.push_str("\\r")
+        } else if ch == 9u8 {
+            out.push_str("\\t")
+        } else if ch == 42u8 && (i + 1u64 < b.len()) && b[i + 1u64] == 47u8 {
+            out.push_str("\\u{2A}")
+        } else if ch < 32u8 || ch == 127u8 {
+            out.push_str("\\u{")
+            push_upper_hex_byte(mut out, ch)
+            out.push_byte(125u8) // '}'
+        } else {
+            out.push_byte(ch)
+        }
+    }
+    out.to_str() ?? ""
+}
+
+/// Escapes `s` for safe embedding inside a Kotlin `"..."` string literal.
+///
+/// Neutralizes quotes, backslashes, `$` template interpolation (`\$` for both `$id` and `${expr}`),
+/// newlines, NUL and all control bytes (`\u00HH`), and `*/` (`\u002A/`).
+pub fn escape_kotlin_string(s: str) -> str {
+    let b: [u8] = s
+    let out = std.bytes.Bytes.with_capacity(b.len() + 8u64)
+    for i in 0..b.len() {
+        let ch = b[i]
+        if ch == 92u8 {
+            out.push_str("\\\\")
+        } else if ch == 34u8 {
+            out.push_str("\\\"")
+        } else if ch == 36u8 {
+            // '$' -> '\$' blocks Kotlin $ident and ${expr} interpolation injection
+            out.push_byte(92u8)
+            out.push_byte(36u8)
+        } else if ch == 10u8 {
+            out.push_str("\\n")
+        } else if ch == 13u8 {
+            out.push_str("\\r")
+        } else if ch == 9u8 {
+            out.push_str("\\t")
+        } else if ch == 42u8 && (i + 1u64 < b.len()) && b[i + 1u64] == 47u8 {
+            out.push_str("\\u002A")
+        } else if ch < 32u8 || ch == 127u8 {
+            out.push_str("\\u00")
+            push_upper_hex_byte(mut out, ch)
+        } else {
+            out.push_byte(ch)
+        }
+    }
+    out.to_str() ?? ""
+}
+
+/// Escapes `s` for safe embedding inside a regular C# `"..."` string literal.
+///
+/// Neutralizes quotes, backslashes, newlines, NUL and all control bytes (`\u00HH`, fixed 4 hex
+/// digits so subsequent hex letters are never consumed), and `*/` (`\u002A/`).
+pub fn escape_csharp_string(s: str) -> str {
+    let b: [u8] = s
+    let out = std.bytes.Bytes.with_capacity(b.len() + 8u64)
+    for i in 0..b.len() {
+        let ch = b[i]
+        if ch == 92u8 {
+            out.push_str("\\\\")
+        } else if ch == 34u8 {
+            out.push_str("\\\"")
+        } else if ch == 10u8 {
+            out.push_str("\\n")
+        } else if ch == 13u8 {
+            out.push_str("\\r")
+        } else if ch == 9u8 {
+            out.push_str("\\t")
+        } else if ch == 42u8 && (i + 1u64 < b.len()) && b[i + 1u64] == 47u8 {
+            out.push_str("\\u002A")
+        } else if ch < 32u8 || ch == 127u8 {
+            out.push_str("\\u00")
+            push_upper_hex_byte(mut out, ch)
+        } else {
+            out.push_byte(ch)
+        }
+    }
+    out.to_str() ?? ""
+}
+
+// =============================================================================
+// Color Formatting Helpers for Compose (ARGB ULong) & GTK4 CSS
+// =============================================================================
+
+priv fn hex_nibble(b: u8) -> u64 {
+    if b >= 48u8 && b <= 57u8 {
+        (b - 48u8).to_u64()
+    } else if b >= 65u8 && b <= 70u8 {
+        (b - 55u8).to_u64()
+    } else if b >= 97u8 && b <= 102u8 {
+        (b - 87u8).to_u64()
+    } else {
+        0u64
+    }
+}
+
+priv fn hex_pair_u64(hi: u8, lo: u8) -> u64 {
+    (hex_nibble(hi) << 4u64) | hex_nibble(lo)
+}
+
+/// Converts a CSS hex color (`#RRGGBB` or `#RRGGBBAA`) into a Jetpack Compose `0xAARRGGBBUL`
+/// literal (with alpha byte moved to the most-significant position).
+pub fn css_hex_to_compose_argb_ul(hex: str) -> str {
+    let b: [u8] = hex
+    let out = std.bytes.Bytes.with_capacity(12u64)
+    out.push_str("0x")
+    if b.len() == 9u64 && b[0u64] == 35u8 {
+        // #RRGGBBAA -> 0xAARRGGBBUL
+        out.push_byte(to_ascii_upper_byte(b[7u64]))
+        out.push_byte(to_ascii_upper_byte(b[8u64]))
+        for i in 1..7u64 {
+            out.push_byte(to_ascii_upper_byte(b[i]))
+        }
+    } else if b.len() == 7u64 && b[0u64] == 35u8 {
+        // #RRGGBB -> 0xFFRRGGBBUL
+        out.push_str("FF")
+        for i in 1..7u64 {
+            out.push_byte(to_ascii_upper_byte(b[i]))
+        }
+    } else {
+        out.push_str("FF000000")
+    }
+    out.push_str("UL")
+    out.to_str() ?? "0xFF000000UL"
+}
+
+/// Formats a CSS hex color (`#RRGGBB` or `#RRGGBBAA`) for GTK4 / Libadwaita `@define-color`.
+/// Opaque 6-digit hex colors stay `#rrggbb`; 8-digit translucent hex colors expand to `rgba(r, g, b, a)`.
+pub fn css_hex_to_gtk4_color(hex: str) -> str {
+    let b: [u8] = hex
+    if b.len() == 9u64 && b[0u64] == 35u8 {
+        let r = hex_pair_u64(b[1u64], b[2u64])
+        let g = hex_pair_u64(b[3u64], b[4u64])
+        let bl = hex_pair_u64(b[5u64], b[6u64])
+        let a = hex_pair_u64(b[7u64], b[8u64])
+        // Round alpha/255 to 3 decimal places deterministically in integer arithmetic.
+        let milli = (a * 1000u64 + 127u64) / 255u64
+        let whole = milli / 1000u64
+        let frac = milli % 1000u64
+        let d1 = frac / 100u64
+        let d2 = (frac / 10u64) % 10u64
+        let d3 = frac % 10u64
+        return "rgba(${r}, ${g}, ${bl}, ${whole}.${d1}${d2}${d3})"
+    }
+    hex.clone()
+}

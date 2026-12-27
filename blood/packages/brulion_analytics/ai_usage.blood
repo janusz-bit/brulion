@@ -1,0 +1,1517 @@
+namespace brulion_analytics
+
+/// Date the built-in Anthropic + OpenAI API pricing table was last verified (`brulion-agentusage`).
+pub const PRICES_AS_OF: str = "2026-11-24"
+
+/// Event pricing flag: fast mode / priority processing multiplier.
+pub const FLAG_FAST: u8 = 1u8
+
+/// Event pricing flag: long-context prompt tier (`>200K` Claude Sonnet 4/4.5, `>100K` Haiku 5.5, `>272K` OpenAI).
+pub const FLAG_LONG_CONTEXT: u8 = 2u8
+
+/// Event pricing flag: provider log carried an authoritative `logged_cost_micros`.
+pub const FLAG_LOGGED_COST: u8 = 4u8
+
+/// Default quota warning threshold in basis points (`8000` = 80.0%, matches `brulion-agentlimits::WARNING_PERCENT`).
+pub const DEFAULT_WARN_BPS: u64 = 8000u64
+
+/// Basis points representing 100.00%.
+pub const FULL_QUOTA_BPS: u64 = 10000u64
+
+/// OpenAI long-context prompt threshold (`brulion-agentusage::OPENAI_LONG`).
+pub const OPENAI_LONG_THRESHOLD: u64 = 272_000u64
+
+/// AI agent provider (`brulion-agentlimits::Provider` + local/unknown).
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum AiProvider {
+    Claude
+    Codex
+    Local
+    Unknown
+}
+
+/// Canonical lowercase provider name (`"claude"`, `"codex"`, `"local"`, `""`).
+pub fn provider_name(p: AiProvider) -> str {
+    match p {
+        .Claude => "claude"
+        .Codex => "codex"
+        .Local => "local"
+        .Unknown => ""
+    }
+}
+
+/// Detects provider from command line tokens or agent identifier (`brulion-agentlimits::provider_of`).
+pub fn detect_provider(command_or_name: str) -> AiProvider {
+    let lo = brulion_vault.fold_case(command_or_name.trim())
+    if lo.contains("claude") || lo.contains("anthropic") {
+        .Claude
+    } else if lo.contains("codex") || lo.contains("openai") || lo.contains("gpt-") {
+        .Codex
+    } else if lo.contains("local") || lo.contains("ollama") || lo.contains("llama") {
+        .Local
+    } else {
+        .Unknown
+    }
+}
+
+/// Token accounting by category (`brulion-agentusage::Tokens`), strictly non-negative integers.
+@derive(Copy, Eq, Show, std.Json)
+pub struct TokenCounts {
+    /// Non-cached input tokens.
+    pub input: u64
+    /// Output tokens (reasoning included).
+    pub output: u64
+    /// Prompt cache writes (5-minute TTL, Claude).
+    pub cache_write_5m: u64
+    /// Prompt cache writes (1-hour TTL, Claude).
+    pub cache_write_1h: u64
+    /// Prompt cache reads / cached input tokens.
+    pub cache_read: u64
+    /// Subset of `output` spent in thinking/reasoning (priced as output).
+    pub reasoning: u64
+    /// Number of API requests represented.
+    pub requests: u64
+}
+
+pub fn TokenCounts.zero() -> TokenCounts {
+    TokenCounts {
+        input: 0u64
+        output: 0u64
+        cache_write_5m: 0u64
+        cache_write_1h: 0u64
+        cache_read: 0u64
+        reasoning: 0u64
+        requests: 0u64
+    }
+}
+
+/// Combined prompt cache write tokens (`5m + 1h`).
+pub fn TokenCounts.cache_write(t: TokenCounts) -> u64 {
+    t.cache_write_5m + t.cache_write_1h
+}
+
+/// Total prompt tokens determining long-context tier (`input + cache_write_5m + cache_write_1h + cache_read`).
+pub fn TokenCounts.prompt_tokens(t: TokenCounts) -> u64 {
+    t.input + t.cache_write_5m + t.cache_write_1h + t.cache_read
+}
+
+/// Total tokens across all categories (`reasoning` is already included in `output`).
+pub fn TokenCounts.total_tokens(t: TokenCounts) -> u64 {
+    t.input + t.output + t.cache_write_5m + t.cache_write_1h + t.cache_read
+}
+
+/// Exact integer sum of two `TokenCounts`.
+pub fn add_token_counts(a: TokenCounts, b: TokenCounts) -> TokenCounts {
+    TokenCounts {
+        input: a.input + b.input
+        output: a.output + b.output
+        cache_write_5m: a.cache_write_5m + b.cache_write_5m
+        cache_write_1h: a.cache_write_1h + b.cache_write_1h
+        cache_read: a.cache_read + b.cache_read
+        reasoning: a.reasoning + b.reasoning
+        requests: a.requests + b.requests
+    }
+}
+
+/// Exact integer API rates in **microdollars per 1,000,000 tokens** (`$1.00 / 1M` = `1_000_000`, zero floats).
+@derive(Copy, Eq, Show, std.Json)
+pub struct ModelRatesMicros {
+    pub input: u64
+    pub output: u64
+    pub cache_write_5m: u64
+    pub cache_write_1h: u64
+    pub cache_read: u64
+}
+
+/// Complete pricing entry for a model (`brulion-agentusage::Price`), 100% exact integers.
+@derive(Eq, Show, std.Json)
+pub struct ModelPrice {
+    pub rates: ModelRatesMicros
+    /// Prompt token threshold above which `long_rates` apply (`0` = no long tier).
+    pub long_above: u64
+    pub long_rates: ModelRatesMicros
+    /// Fast mode multiplier in tenths (`10` = 1.0x, `18` = 1.8x, `20` = 2.0x, `25` = 2.5x).
+    pub fast_factor_tenths: u64
+}
+
+priv fn zero_rates() -> ModelRatesMicros {
+    ModelRatesMicros {
+        input: 0u64
+        output: 0u64
+        cache_write_5m: 0u64
+        cache_write_1h: 0u64
+        cache_read: 0u64
+    }
+}
+
+/// Anthropic pricing helper: `cache_write_5m = input * 5 / 4` (1.25x), `cache_write_1h = input * 2` (2.0x).
+priv fn claude_rates(input_m: u64, output_m: u64, cache_read_m: u64) -> ModelRatesMicros {
+    ModelRatesMicros {
+        input: input_m
+        output: output_m
+        cache_write_5m: (input_m * 5u64) / 4u64
+        cache_write_1h: input_m * 2u64
+        cache_read: cache_read_m
+    }
+}
+
+/// OpenAI pricing helper: no cache write fee; cached input priced at `cached_m`.
+priv fn openai_rates(input_m: u64, cached_m: u64, output_m: u64) -> ModelRatesMicros {
+    ModelRatesMicros {
+        input: input_m
+        output: output_m
+        cache_write_5m: 0u64
+        cache_write_1h: 0u64
+        cache_read: cached_m
+    }
+}
+
+priv fn plain_price(rates: ModelRatesMicros, fast_tenths: u64) -> ModelPrice {
+    ModelPrice {
+        rates
+        long_above: 0u64
+        long_rates: zero_rates()
+        fast_factor_tenths: fast_tenths
+    }
+}
+
+priv fn tiered_price(
+    rates: ModelRatesMicros,
+    long_above: u64,
+    long_rates: ModelRatesMicros,
+    fast_tenths: u64,
+) -> ModelPrice {
+    ModelPrice {
+        rates
+        long_above
+        long_rates
+        fast_factor_tenths: fast_tenths
+    }
+}
+
+priv fn is_all_ascii_digits(s: str) -> bool {
+    let b: [u8] = s
+    if b.len() == 0u64 {
+        return false
+    }
+    for i in 0..b.len() {
+        if b[i] < 48u8 || b[i] > 57u8 {
+            return false
+        }
+    }
+    true
+}
+
+/// Checks whether a trailing suffix starting with `'-'` is a version/date/latest tag
+/// (`-v1`, `-v1:0`, `-latest`, `-20251101`, `-2025-08-07`, matches `brulion-agentusage::is_suffix`).
+priv fn is_model_suffix(s: str) -> bool {
+    let b: [u8] = s
+    let n = b.len()
+    if s == "-latest" {
+        return true
+    }
+    if s.starts_with("-v") && n >= 3u64 {
+        let rest = slice_bytes(s, 2u64, n)
+        let rb: [u8] = rest
+        let d_end = 0u64
+        while d_end < rb.len() && rb[d_end] >= 48u8 && rb[d_end] <= 57u8 {
+            d_end = d_end + 1u64
+        }
+        if d_end > 0u64 {
+            if d_end == rb.len() {
+                return true
+            }
+            if rb[d_end] == 58u8 && is_all_ascii_digits(slice_bytes(rest, d_end + 1u64, rb.len())) {
+                return true
+            }
+        }
+    }
+    if n == 9u64 && is_all_ascii_digits(slice_bytes(s, 1u64, 9u64)) {
+        return true
+    }
+    n == 11u64
+        && b[5u64] == 45u8
+        && b[8u64] == 45u8
+        && is_all_ascii_digits(slice_bytes(s, 1u64, 5u64))
+        && is_all_ascii_digits(slice_bytes(s, 6u64, 8u64))
+        && is_all_ascii_digits(slice_bytes(s, 9u64, 11u64))
+}
+
+/// Normalizes a provider model name into its pricing table key (`brulion-agentusage::normalized_model`):
+/// lowercases, strips `[1m]`, strips provider prefixes (`openai/`, `us.anthropic.`), strips `@YYYYMMDD`,
+/// and strips version/date/latest suffixes (preserving `codex-mini-latest`).
+pub fn normalized_model(model: str) -> str {
+    let m = brulion_vault.fold_case(model.trim())
+    // Strip "[1m]" context suffix
+    let mb: [u8] = m
+    for i in 1..mb.len() {
+        if mb[i] == 91u8 {
+            m = slice_bytes(m, 0u64, i)
+            break
+        }
+    }
+    // Strip path prefix ("openai/gpt-5")
+    let mb2: [u8] = m
+    let last_slash = mb2.len()
+    for i in 0..mb2.len() {
+        if mb2[i] == 47u8 {
+            last_slash = i
+        }
+    }
+    if last_slash < mb2.len() {
+        m = slice_bytes(m, last_slash + 1u64, mb2.len())
+    }
+    // Strip Bedrock "anthropic." prefix
+    let anth = try m.find("anthropic.")
+    if anth is .Ok(pos) {
+        m = slice_bytes(m, pos + 10u64, m.len())
+    }
+    // Strip Vertex "@20251101" suffix
+    let mb3: [u8] = m
+    for i in 1..mb3.len() {
+        if mb3[i] == 64u8 {
+            m = slice_bytes(m, 0u64, i)
+            break
+        }
+    }
+    // Strip up to 3 trailing version/date/latest suffixes
+    for _ in 0..3 {
+        if m == "codex-mini-latest" {
+            break
+        }
+        let cur_b: [u8] = m
+        let cut = 0u64
+        for i in 1..cur_b.len() {
+            if cur_b[i] == 45u8 {
+                let tail = slice_bytes(m, i, cur_b.len())
+                if is_model_suffix(tail) {
+                    cut = i
+                    break
+                }
+            }
+        }
+        if cut > 0u64 {
+            m = slice_bytes(m, 0u64, cut)
+        } else {
+            break
+        }
+    }
+    m
+}
+
+priv fn lookup_model_table(id: str) -> Option<ModelPrice> {
+    // ---- Anthropic (microdollars per 1M tokens)
+    if id == "claude-fable-5-2" || id == "claude-mythos-5-2" {
+        return .Some(plain_price(claude_rates(8_000_000u64, 40_000_000u64, 200_000u64), 20u64))
+    }
+    if id == "claude-fable-5-1" || id == "claude-mythos-5-1" {
+        return .Some(plain_price(claude_rates(10_000_000u64, 50_000_000u64, 250_000u64), 10u64))
+    }
+    if id == "claude-fable-5" || id == "claude-mythos-5" {
+        return .Some(plain_price(claude_rates(10_000_000u64, 50_000_000u64, 1_000_000u64), 10u64))
+    }
+    if id == "claude-opus-5-5" {
+        return .Some(plain_price(claude_rates(4_000_000u64, 20_000_000u64, 200_000u64), 20u64))
+    }
+    if id == "claude-opus-5" || id == "claude-opus-4-8" {
+        return .Some(plain_price(claude_rates(5_000_000u64, 25_000_000u64, 500_000u64), 20u64))
+    }
+    if id == "claude-opus-4-7" || id == "claude-opus-4-6" || id == "claude-opus-4-5" {
+        return .Some(plain_price(claude_rates(5_000_000u64, 25_000_000u64, 500_000u64), 10u64))
+    }
+    if id == "claude-opus-4-1" || id == "claude-opus-4" || id == "claude-3-opus" {
+        return .Some(plain_price(claude_rates(15_000_000u64, 75_000_000u64, 1_500_000u64), 10u64))
+    }
+    if id == "claude-sonnet-5-5" {
+        return .Some(plain_price(claude_rates(2_000_000u64, 10_000_000u64, 100_000u64), 10u64))
+    }
+    if id == "claude-sonnet-5" {
+        return .Some(plain_price(claude_rates(2_000_000u64, 10_000_000u64, 200_000u64), 10u64))
+    }
+    if id == "claude-sonnet-4-6" || id == "claude-3-7-sonnet" || id == "claude-3-5-sonnet" {
+        return .Some(plain_price(claude_rates(3_000_000u64, 15_000_000u64, 300_000u64), 10u64))
+    }
+    if id == "claude-sonnet-4-5" || id == "claude-sonnet-4" {
+        return .Some(tiered_price(
+            claude_rates(3_000_000u64, 15_000_000u64, 300_000u64),
+            200_000u64,
+            claude_rates(6_000_000u64, 22_500_000u64, 600_000u64),
+            10u64,
+        ))
+    }
+    if id == "claude-haiku-5-5" {
+        return .Some(tiered_price(
+            claude_rates(100_000u64, 500_000u64, 10_000u64),
+            100_000u64,
+            claude_rates(500_000u64, 2_500_000u64, 50_000u64),
+            10u64,
+        ))
+    }
+    if id == "claude-haiku-4-5" {
+        return .Some(plain_price(claude_rates(1_000_000u64, 5_000_000u64, 100_000u64), 10u64))
+    }
+    if id == "claude-3-5-haiku" {
+        return .Some(plain_price(claude_rates(800_000u64, 4_000_000u64, 80_000u64), 10u64))
+    }
+    if id == "claude-3-haiku" {
+        return .Some(plain_price(claude_rates(250_000u64, 1_250_000u64, 30_000u64), 10u64))
+    }
+    if id == "<synthetic>" {
+        return .Some(plain_price(zero_rates(), 10u64))
+    }
+
+    // ---- OpenAI (microdollars per 1M tokens)
+    if id == "gpt-6.2-astra" {
+        return .Some(tiered_price(
+            openai_rates(8_000_000u64, 400_000u64, 40_000_000u64),
+            OPENAI_LONG_THRESHOLD,
+            openai_rates(16_000_000u64, 800_000u64, 60_000_000u64),
+            20u64,
+        ))
+    }
+    if id == "gpt-6.2-sol" || id == "gpt-6.1-sol" {
+        return .Some(tiered_price(
+            openai_rates(2_000_000u64, 100_000u64, 10_000_000u64),
+            OPENAI_LONG_THRESHOLD,
+            openai_rates(4_000_000u64, 200_000u64, 15_000_000u64),
+            20u64,
+        ))
+    }
+    if id == "gpt-6.1-terra" {
+        return .Some(tiered_price(
+            openai_rates(1_000_000u64, 50_000u64, 5_000_000u64),
+            OPENAI_LONG_THRESHOLD,
+            openai_rates(2_000_000u64, 100_000u64, 7_500_000u64),
+            20u64,
+        ))
+    }
+    if id == "gpt-6-astra" {
+        return .Some(tiered_price(
+            openai_rates(10_000_000u64, 1_000_000u64, 50_000_000u64),
+            OPENAI_LONG_THRESHOLD,
+            openai_rates(20_000_000u64, 2_000_000u64, 75_000_000u64),
+            20u64,
+        ))
+    }
+    if id == "gpt-6-sol" {
+        return .Some(tiered_price(
+            openai_rates(2_000_000u64, 200_000u64, 10_000_000u64),
+            OPENAI_LONG_THRESHOLD,
+            openai_rates(4_000_000u64, 400_000u64, 15_000_000u64),
+            20u64,
+        ))
+    }
+    if id == "gpt-6-luna" {
+        return .Some(tiered_price(
+            openai_rates(100_000u64, 10_000u64, 500_000u64),
+            OPENAI_LONG_THRESHOLD,
+            openai_rates(200_000u64, 20_000u64, 750_000u64),
+            20u64,
+        ))
+    }
+    if id == "gpt-5.6-sol" {
+        return .Some(tiered_price(
+            openai_rates(4_000_000u64, 400_000u64, 20_000_000u64),
+            OPENAI_LONG_THRESHOLD,
+            openai_rates(8_000_000u64, 800_000u64, 30_000_000u64),
+            20u64,
+        ))
+    }
+    if id == "gpt-5.6-terra" {
+        return .Some(tiered_price(
+            openai_rates(2_000_000u64, 200_000u64, 12_000_000u64),
+            OPENAI_LONG_THRESHOLD,
+            openai_rates(4_000_000u64, 400_000u64, 18_000_000u64),
+            20u64,
+        ))
+    }
+    if id == "gpt-5.6-luna" || id == "codex-auto-review" {
+        return .Some(tiered_price(
+            openai_rates(200_000u64, 20_000u64, 1_200_000u64),
+            OPENAI_LONG_THRESHOLD,
+            openai_rates(400_000u64, 40_000u64, 1_800_000u64),
+            20u64,
+        ))
+    }
+    if id == "gpt-5.5" {
+        return .Some(tiered_price(
+            openai_rates(5_000_000u64, 500_000u64, 30_000_000u64),
+            OPENAI_LONG_THRESHOLD,
+            openai_rates(10_000_000u64, 1_000_000u64, 45_000_000u64),
+            25u64,
+        ))
+    }
+    if id == "gpt-5.5-pro" || id == "gpt-5.4-pro" {
+        return .Some(tiered_price(
+            openai_rates(30_000_000u64, 30_000_000u64, 180_000_000u64),
+            OPENAI_LONG_THRESHOLD,
+            openai_rates(60_000_000u64, 60_000_000u64, 270_000_000u64),
+            10u64,
+        ))
+    }
+    if id == "gpt-5.4" {
+        return .Some(tiered_price(
+            openai_rates(2_500_000u64, 250_000u64, 15_000_000u64),
+            OPENAI_LONG_THRESHOLD,
+            openai_rates(5_000_000u64, 500_000u64, 22_500_000u64),
+            20u64,
+        ))
+    }
+    if id == "gpt-5.4-mini" {
+        return .Some(plain_price(openai_rates(750_000u64, 75_000u64, 4_500_000u64), 20u64))
+    }
+    if id == "gpt-5.4-nano" {
+        return .Some(plain_price(openai_rates(200_000u64, 20_000u64, 1_250_000u64), 10u64))
+    }
+    if id == "gpt-5.3-codex" || id == "gpt-5.2" || id == "gpt-5.2-codex" {
+        return .Some(plain_price(openai_rates(1_750_000u64, 175_000u64, 14_000_000u64), 20u64))
+    }
+    if id == "gpt-5.2-pro" {
+        return .Some(plain_price(openai_rates(21_000_000u64, 21_000_000u64, 168_000_000u64), 10u64))
+    }
+    if id == "gpt-5.1" || id == "gpt-5.1-codex" || id == "gpt-5.1-codex-max" || id == "gpt-5" || id == "gpt-5-codex" {
+        return .Some(plain_price(openai_rates(1_250_000u64, 125_000u64, 10_000_000u64), 20u64))
+    }
+    if id == "gpt-5.1-codex-mini" {
+        return .Some(plain_price(openai_rates(250_000u64, 25_000u64, 2_000_000u64), 10u64))
+    }
+    if id == "gpt-5-mini" {
+        return .Some(plain_price(openai_rates(250_000u64, 25_000u64, 2_000_000u64), 18u64))
+    }
+    if id == "gpt-5-nano" {
+        return .Some(plain_price(openai_rates(50_000u64, 5_000u64, 400_000u64), 10u64))
+    }
+    if id == "gpt-5-pro" {
+        return .Some(plain_price(openai_rates(15_000_000u64, 15_000_000u64, 120_000_000u64), 10u64))
+    }
+    if id == "codex-mini-latest" {
+        return .Some(plain_price(openai_rates(1_500_000u64, 375_000u64, 6_000_000u64), 10u64))
+    }
+    .None
+}
+
+/// Looks up exact integer API pricing for `model` (`None` if unknown).
+pub fn price_of(model: str) -> Option<ModelPrice> {
+    let id = normalized_model(model)
+    if id.is_empty() {
+        return .None
+    }
+    lookup_model_table(id)
+}
+
+/// Overflow-safe component cost returning `(whole_microdollars, remainder_picodollars)`.
+priv fn component_cost_split(tokens: u64, rate_micros_per_m: u64) -> (u64, u64) {
+    let q = tokens / 1_000_000u64
+    let r = tokens % 1_000_000u64
+    let picos = r * rate_micros_per_m
+    (q * rate_micros_per_m + picos / 1_000_000u64, picos % 1_000_000u64)
+}
+
+/// Exact integer cost of `tokens` at `price` with pricing `flags` in **microdollars** (`10^-6 USD`).
+/// Uses 100% exact integer quotient/remainder arithmetic with round-half-up (ZERO float drift).
+pub fn cost_micros_of(tokens: TokenCounts, price: ModelPrice, flags: u8) -> u64 {
+    let use_long = price.long_above > 0u64
+        && (((flags & FLAG_LONG_CONTEXT) != 0u8) || tokens.prompt_tokens() > price.long_above)
+    let r = if use_long { price.long_rates } else { price.rates }
+    let factor = if (flags & FLAG_FAST) != 0u8 { price.fast_factor_tenths } else { 10u64 }
+
+    let c_in = component_cost_split(tokens.input, r.input)
+    let c_out = component_cost_split(tokens.output, r.output)
+    let c_w5 = component_cost_split(tokens.cache_write_5m, r.cache_write_5m)
+    let c_w1 = component_cost_split(tokens.cache_write_1h, r.cache_write_1h)
+    let c_rd = component_cost_split(tokens.cache_read, r.cache_read)
+
+    let sum_picos = c_in.1 + c_out.1 + c_w5.1 + c_w1.1 + c_rd.1
+    let sum_whole = c_in.0 + c_out.0 + c_w5.0 + c_w1.0 + c_rd.0 + (sum_picos / 1_000_000u64)
+    let rem_picos = sum_picos % 1_000_000u64
+
+    let scaled_picos = rem_picos * factor
+    let scaled_whole = sum_whole * factor + (scaled_picos / 1_000_000u64)
+    let final_sub_picos = (scaled_whole % 10u64) * 1_000_000u64 + (scaled_picos % 1_000_000u64)
+    let rounded = if final_sub_picos >= 5_000_000u64 { 1u64 } else { 0u64 }
+    scaled_whole / 10u64 + rounded
+}
+
+/// Single AI request accounting entry recorded in `UsageLedger`.
+@derive(Eq, Show, std.Json)
+pub struct UsageEvent {
+    /// Deduplication key (empty string = never deduplicated).
+    pub id: str
+    /// UTC epoch timestamp in milliseconds.
+    pub timestamp_ms: i64
+    /// Local calendar date for daily/weekly/monthly aggregation.
+    pub date: brulion_dates.Date
+    pub provider: AiProvider
+    pub model: str
+    pub project: str
+    /// Bitmask of `FLAG_FAST`, `FLAG_LONG_CONTEXT`, `FLAG_LOGGED_COST`.
+    pub flags: u8
+    pub tokens: TokenCounts
+    /// Authoritative cost in microdollars when `(flags & FLAG_LOGGED_COST) != 0`.
+    pub logged_cost_micros: u64
+}
+
+/// Aggregated tokens, exact microdollar cost, and unpriced-model counters (`brulion-agentusage::Totals`).
+@derive(Eq, Show, std.Json)
+pub struct UsageTotals {
+    pub tokens: TokenCounts
+    pub cost_micros: u64
+    pub unpriced_requests: u64
+    pub unpriced_tokens: u64
+}
+
+pub fn UsageTotals.zero() -> UsageTotals {
+    UsageTotals {
+        tokens: TokenCounts.zero()
+        cost_micros: 0u64
+        unpriced_requests: 0u64
+        unpriced_tokens: 0u64
+    }
+}
+
+/// Returns `true` when every request in `t` had a known price or logged cost.
+pub fn UsageTotals.cost_known(t: UsageTotals) -> bool {
+    t.unpriced_requests == 0u64
+}
+
+/// Computes exact `(cost_micros, is_priced)` for one `UsageEvent`.
+pub fn event_cost_micros(e: UsageEvent) -> (u64, bool) {
+    if (e.flags & FLAG_LOGGED_COST) != 0u8 {
+        return (e.logged_cost_micros, true)
+    }
+    match price_of(e.model) {
+        .Some(p) => (cost_micros_of(e.tokens, p, e.flags), true)
+        .None => (0u64, false)
+    }
+}
+
+/// Exact integer accumulation of one `UsageEvent` into `UsageTotals`.
+pub fn add_event_to_totals(cur: UsageTotals, e: UsageEvent) -> UsageTotals {
+    let priced = event_cost_micros(e)
+    if priced.1 {
+        UsageTotals {
+            tokens: add_token_counts(cur.tokens, e.tokens)
+            cost_micros: cur.cost_micros + priced.0
+            unpriced_requests: cur.unpriced_requests
+            unpriced_tokens: cur.unpriced_tokens
+        }
+    } else {
+        UsageTotals {
+            tokens: add_token_counts(cur.tokens, e.tokens)
+            cost_micros: cur.cost_micros
+            unpriced_requests: cur.unpriced_requests + e.tokens.requests
+            unpriced_tokens: cur.unpriced_tokens + e.tokens.total_tokens()
+        }
+    }
+}
+
+/// Exact integer sum of two `UsageTotals`.
+pub fn add_usage_totals(a: UsageTotals, b: UsageTotals) -> UsageTotals {
+    UsageTotals {
+        tokens: add_token_counts(a.tokens, b.tokens)
+        cost_micros: a.cost_micros + b.cost_micros
+        unpriced_requests: a.unpriced_requests + b.unpriced_requests
+        unpriced_tokens: a.unpriced_tokens + b.unpriced_tokens
+    }
+}
+
+/// Append-only, deduplicating exact-integer AI token & cost accounting ledger.
+pub struct UsageLedger {
+    pub events: Vec<UsageEvent>
+    pub seen_keys: Set<str>
+    pub total: UsageTotals
+}
+
+pub fn UsageLedger.new() -> UsageLedger {
+    UsageLedger {
+        events: []
+        seen_keys: Set.new<str>()
+        total: UsageTotals.zero()
+    }
+}
+
+/// Records `event` into `ledger`, deduplicating on non-empty `event.id`.
+/// Returns `true` if newly accepted, `false` if skipped as a duplicate.
+pub fn UsageLedger.record(mut ledger: UsageLedger, event: UsageEvent) -> bool {
+    if !event.id.is_empty() {
+        if !ledger.seen_keys.insert(event.id.clone()) {
+            return false
+        }
+    }
+    ledger.total = add_event_to_totals(ledger.total, event)
+    ledger.events.push(event.clone())
+    true
+}
+
+/// Checks whether `project` equals `folder` or is inside `folder/` (clean path prefix).
+pub fn project_in_folder(project: str, folder: str) -> bool {
+    let f = folder.trim()
+    if f.is_empty() {
+        return true
+    }
+    let p = project.trim()
+    if p.is_empty() {
+        return false
+    }
+    if p == f {
+        return true
+    }
+    let prefix = if f.ends_with("/") { f.clone() } else { "${f}/" }
+    p.starts_with(prefix)
+}
+
+/// Computes exact rolling-window totals over events in `[now_ms - window_minutes * 60_000, now_ms]`.
+pub fn UsageLedger.window_totals(
+    ledger: UsageLedger,
+    now_ms: i64,
+    window_minutes: u64,
+    provider: Option<AiProvider>,
+    model_filter: str,
+) -> UsageTotals {
+    let span_ms = (window_minutes * 60_000u64).to_i64()
+    let cutoff = now_ms - span_ms
+    let model_norm = if model_filter.is_empty() { "" } else { normalized_model(model_filter) }
+    let acc = UsageTotals.zero()
+    for ev in ledger.events {
+        if ev.timestamp_ms < cutoff || ev.timestamp_ms > now_ms {
+            continue
+        }
+        if provider is .Some(prov) && ev.provider != prov {
+            continue
+        }
+        if !model_norm.is_empty() && normalized_model(ev.model) != model_norm {
+            continue
+        }
+        acc = add_event_to_totals(acc, ev)
+    }
+    acc
+}
+
+/// Computes exact calendar-period totals (Daily / Weekly / Monthly / Quarterly / Yearly) for quota checks.
+pub fn UsageLedger.period_totals(
+    ledger: UsageLedger,
+    period: PeriodId,
+    provider: Option<AiProvider>,
+    model_filter: str,
+) -> UsageTotals {
+    let model_norm = if model_filter.is_empty() { "" } else { normalized_model(model_filter) }
+    let acc = UsageTotals.zero()
+    for ev in ledger.events {
+        if !period_contains_date(period, ev.date) {
+            continue
+        }
+        if provider is .Some(prov) && ev.provider != prov {
+            continue
+        }
+        if !model_norm.is_empty() && normalized_model(ev.model) != model_norm {
+            continue
+        }
+        acc = add_event_to_totals(acc, ev)
+    }
+    acc
+}
+
+// =============================================================================
+// Provider Quota & Rate-Limit Evaluator (`brulion-agentlimits`)
+// =============================================================================
+
+/// Quota enforcement window shape.
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum LimitWindowKind {
+    RollingWindow
+    Daily
+    Weekly
+    Monthly
+    ModelScoped
+}
+
+/// Admission & warning verdict (strictly ordered: `Allow < Warn < Block`).
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum QuotaVerdict {
+    Allow
+    Warn
+    Block
+}
+
+/// Account/provider limit-check failure states (`brulion-agentlimits::Failure`).
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum LimitFailure {
+    None
+    NoCredentials
+    Unreadable
+    ApiKey
+    Expired
+    SignedOut
+    RateLimited
+    Offline
+    ServerError
+    Malformed
+}
+
+/// Canonical machine-readable failure code (`brulion-agentlimits::failure_code`).
+pub fn limit_failure_code(f: LimitFailure) -> str {
+    match f {
+        .None => ""
+        .NoCredentials => "no_credentials"
+        .Unreadable => "unreadable"
+        .ApiKey => "api_key"
+        .Expired => "expired"
+        .SignedOut => "signed_out"
+        .RateLimited => "rate_limited"
+        .Offline => "offline"
+        .ServerError => "server_error"
+        .Malformed => "malformed"
+    }
+}
+
+/// Configurable quota or rate-limit rule (`0` disables a specific cap dimension).
+@derive(Eq, Show, std.Json)
+pub struct QuotaRule {
+    pub id: str
+    pub provider: AiProvider
+    pub kind: LimitWindowKind
+    /// Normalized model filter (empty = applies to all models of `provider`).
+    pub model_filter: str
+    /// Rolling window duration in minutes (required `> 0` for `.RollingWindow` and `.ModelScoped`).
+    pub window_minutes: u64
+    pub max_tokens: u64
+    pub max_requests: u64
+    pub max_cost_micros: u64
+    /// Warning threshold in basis points (`0..=10000`, default `8000` = 80.0%).
+    pub warn_bps: u64
+    /// If `true`, reaching/exceeding any active cap returns `.Block` (fail-closed).
+    pub hard_block: bool
+}
+
+/// Per-rule evaluation snapshot.
+@derive(Eq, Show, std.Json)
+pub struct QuotaRuleStatus {
+    pub rule_id: str
+    pub provider: AiProvider
+    pub kind: LimitWindowKind
+    pub used_tokens: u64
+    pub used_requests: u64
+    pub used_cost_micros: u64
+    /// Highest utilization across active caps in basis points (`10000` = 100.0%).
+    pub utilization_bps: u64
+    pub verdict: QuotaVerdict
+    pub resets_at_ms: Option<i64>
+}
+
+/// Combined decision across all applicable quota rules for a proposed AI request.
+@derive(Eq, Show, std.Json)
+pub struct QuotaDecision {
+    pub verdict: QuotaVerdict
+    pub blocking_rule_id: str
+    pub highest_utilization_bps: u64
+    pub statuses: Vec<QuotaRuleStatus>
+}
+
+/// Exact integer utilization in basis points (`10000 = 100.0%`), overflow-safe and float-free.
+pub fn utilization_bps(used: u64, limit: u64) -> u64 {
+    if limit == 0u64 || used == 0u64 {
+        return 0u64
+    }
+    let whole_mult = used / limit
+    if whole_mult >= 1000u64 {
+        return 10_000_000u64
+    }
+    let rem = used % limit
+    let frac_bps = if rem <= 1_000_000_000_000u64 {
+        (rem * FULL_QUOTA_BPS) / limit
+    } else {
+        let div = std.num.max(limit / FULL_QUOTA_BPS, 1u64)
+        std.num.min(rem / div, FULL_QUOTA_BPS - 1u64)
+    }
+    whole_mult * FULL_QUOTA_BPS + frac_bps
+}
+
+/// Maps basis-point utilization to `.Allow` / `.Warn` / `.Block` (`>= 10000 => .Block`, `> warn_bps => .Warn`).
+pub fn level_of_bps(used_bps: u64, warn_bps: u64) -> QuotaVerdict {
+    if used_bps >= FULL_QUOTA_BPS {
+        .Block
+    } else if used_bps > warn_bps {
+        .Warn
+    } else {
+        .Allow
+    }
+}
+
+priv fn worst_verdict(a: QuotaVerdict, b: QuotaVerdict) -> QuotaVerdict {
+    if a is .Block || b is .Block {
+        .Block
+    } else if a is .Warn || b is .Warn {
+        .Warn
+    } else {
+        .Allow
+    }
+}
+
+priv fn exceeds_warn_exact(after: u64, cap: u64, warn_bps: u64) -> bool {
+    if cap == 0u64 {
+        return false
+    }
+    if after >= cap {
+        return true
+    }
+    if after <= 100_000_000_000_000u64 && cap <= 100_000_000_000_000u64 {
+        after * FULL_QUOTA_BPS > cap * warn_bps
+    } else {
+        utilization_bps(after, cap) > warn_bps
+    }
+}
+
+priv fn is_fail_closed_failure(f: LimitFailure) -> bool {
+    match f {
+        .RateLimited | .SignedOut | .Expired | .Malformed | .Unreadable => true
+        .None | .NoCredentials | .ApiKey | .Offline | .ServerError => false
+    }
+}
+
+/// Evaluates whether `proposed` may proceed against `ledger` and `rules` at `now_ms`.
+///
+/// Fail-closed guarantees:
+/// - Provider failures (`.RateLimited`, `.SignedOut`, `.Expired`, `.Malformed`, `.Unreadable`) immediately `.Block`.
+/// - Malformed rules (`warn_bps > 10000`, or `.RollingWindow`/`.ModelScoped` with `window_minutes == 0`) fail closed (`.Block`).
+/// - For every hard-blocking cap (`max_tokens`, `max_requests`, `max_cost_micros`), if `current >= cap` OR
+///   `current + proposed > cap`, returns `.Block` — guaranteeing admitted spend NEVER exceeds the configured cap!
+pub fn evaluate_quota(
+    ledger: UsageLedger,
+    rules: [QuotaRule],
+    proposed: UsageEvent,
+    now_ms: i64,
+    failure: LimitFailure,
+) -> QuotaDecision {
+    if is_fail_closed_failure(failure) {
+        return QuotaDecision {
+            verdict: .Block
+            blocking_rule_id: "provider_failure:${limit_failure_code(failure)}"
+            highest_utilization_bps: FULL_QUOTA_BPS
+            statuses: []
+        }
+    }
+
+    let prop_model = normalized_model(proposed.model)
+    let prop_totals = add_event_to_totals(UsageTotals.zero(), proposed)
+    let prop_tokens = prop_totals.tokens.total_tokens()
+    let prop_reqs = prop_totals.tokens.requests
+    let prop_cost = prop_totals.cost_micros
+
+    let overall = QuotaVerdict.Allow
+    let blocking_id = ""
+    let highest_bps = 0u64
+    let statuses: Vec<QuotaRuleStatus> = []
+
+    for rule in rules {
+        if rule.provider != proposed.provider {
+            continue
+        }
+        if !rule.model_filter.is_empty() && normalized_model(rule.model_filter) != prop_model {
+            continue
+        }
+
+        // Fail closed on invalid rule definitions.
+        let invalid_window = (rule.kind is .RollingWindow | .ModelScoped) && rule.window_minutes == 0u64
+        if rule.warn_bps > FULL_QUOTA_BPS || invalid_window {
+            let st = QuotaRuleStatus {
+                rule_id: rule.id.clone()
+                provider: rule.provider
+                kind: rule.kind
+                used_tokens: 0u64
+                used_requests: 0u64
+                used_cost_micros: 0u64
+                utilization_bps: FULL_QUOTA_BPS
+                verdict: .Block
+                resets_at_ms: .None
+            }
+            statuses.push(move st)
+            overall = .Block
+            if blocking_id.is_empty() {
+                blocking_id = rule.id.clone()
+            }
+            highest_bps = std.num.max(highest_bps, FULL_QUOTA_BPS)
+            continue
+        }
+
+        let current = match rule.kind {
+            .RollingWindow | .ModelScoped => ledger.window_totals(
+                now_ms,
+                rule.window_minutes,
+                .Some(rule.provider),
+                rule.model_filter,
+            )
+            .Daily => {
+                let p_res = try period_from_date(.Daily, proposed.date)
+                match p_res {
+                    .Ok(pid) => ledger.period_totals(pid, .Some(rule.provider), rule.model_filter)
+                    .Err(_) => UsageTotals.zero()
+                }
+            }
+            .Weekly => {
+                let p_res = try period_from_date(.Weekly, proposed.date)
+                match p_res {
+                    .Ok(pid) => ledger.period_totals(pid, .Some(rule.provider), rule.model_filter)
+                    .Err(_) => UsageTotals.zero()
+                }
+            }
+            .Monthly => {
+                let p_res = try period_from_date(.Monthly, proposed.date)
+                match p_res {
+                    .Ok(pid) => ledger.period_totals(pid, .Some(rule.provider), rule.model_filter)
+                    .Err(_) => UsageTotals.zero()
+                }
+            }
+        }
+
+        let cur_tokens = current.tokens.total_tokens()
+        let cur_reqs = current.tokens.requests
+        let cur_cost = current.cost_micros
+
+        let after_tokens = cur_tokens + prop_tokens
+        let after_reqs = cur_reqs + prop_reqs
+        let after_cost = cur_cost + prop_cost
+
+        let bps_tok = utilization_bps(after_tokens, rule.max_tokens)
+        let bps_req = utilization_bps(after_reqs, rule.max_requests)
+        let bps_cost = utilization_bps(after_cost, rule.max_cost_micros)
+        let rule_bps = std.num.max(bps_tok, std.num.max(bps_req, bps_cost))
+
+        let tok_over = rule.max_tokens > 0u64 && (cur_tokens >= rule.max_tokens || after_tokens > rule.max_tokens)
+        let req_over = rule.max_requests > 0u64 && (cur_reqs >= rule.max_requests || after_reqs > rule.max_requests)
+        let cost_over = rule.max_cost_micros > 0u64 && (cur_cost >= rule.max_cost_micros || after_cost > rule.max_cost_micros)
+        let any_over = tok_over || req_over || cost_over
+
+        let any_warn = exceeds_warn_exact(after_tokens, rule.max_tokens, rule.warn_bps)
+            || exceeds_warn_exact(after_reqs, rule.max_requests, rule.warn_bps)
+            || exceeds_warn_exact(after_cost, rule.max_cost_micros, rule.warn_bps)
+
+        let rule_verdict = if any_over && rule.hard_block {
+            QuotaVerdict.Block
+        } else if any_over || any_warn {
+            QuotaVerdict.Warn
+        } else {
+            QuotaVerdict.Allow
+        }
+
+        let resets_at: Option<i64> = match rule.kind {
+            .RollingWindow | .ModelScoped => .Some(now_ms + (rule.window_minutes * 60_000u64).to_i64())
+            _ => .None
+        }
+
+        statuses.push(QuotaRuleStatus {
+            rule_id: rule.id.clone()
+            provider: rule.provider
+            kind: rule.kind
+            used_tokens: cur_tokens
+            used_requests: cur_reqs
+            used_cost_micros: cur_cost
+            utilization_bps: rule_bps
+            verdict: rule_verdict
+            resets_at_ms: resets_at
+        })
+
+        overall = worst_verdict(overall, rule_verdict)
+        if rule_verdict is .Block && blocking_id.is_empty() {
+            blocking_id = rule.id.clone()
+        }
+        highest_bps = std.num.max(highest_bps, rule_bps)
+    }
+
+    QuotaDecision {
+        verdict: overall
+        blocking_rule_id: blocking_id
+        highest_utilization_bps: highest_bps
+        statuses
+    }
+}
+
+/// Atomically evaluates quota and records `proposed` into `ledger` ONLY when verdict is not `.Block`.
+pub fn admit_and_record(
+    mut ledger: UsageLedger,
+    rules: [QuotaRule],
+    proposed: UsageEvent,
+    now_ms: i64,
+    failure: LimitFailure,
+) -> QuotaDecision {
+    let decision = evaluate_quota(ledger, rules, proposed, now_ms, failure)
+    if !(decision.verdict is .Block) {
+        let _ = ledger.record(proposed)
+    }
+    decision
+}
+
+// =============================================================================
+// Structured Weekly / Monthly AI Activity Report Generator (Markdown + JSON)
+// =============================================================================
+
+/// Named usage row (per model, project, or provider).
+@derive(Eq, Show, std.Json)
+pub struct NamedUsageSummary {
+    pub name: str
+    pub totals: UsageTotals
+}
+
+/// Single day row in an AI activity report.
+@derive(Eq, Show, std.Json)
+pub struct DailyUsageSummary {
+    pub date: brulion_dates.Date
+    pub totals: UsageTotals
+}
+
+/// Complete structured AI usage report for any `PeriodId` (weekly, monthly, quarterly, yearly, daily).
+@derive(Eq, Show, std.Json)
+pub struct AiActivityReport {
+    pub period: PeriodId
+    pub start_date: brulion_dates.Date
+    pub end_date: brulion_dates.Date
+    pub locale: UiLocale
+    pub prices_as_of: str
+    pub total: UsageTotals
+    pub days: Vec<DailyUsageSummary>
+    pub models: Vec<NamedUsageSummary>
+    pub projects: Vec<NamedUsageSummary>
+    pub providers: Vec<NamedUsageSummary>
+}
+
+/// Generates a structured AI usage report over `period` (e.g. `2026-W52` or `2026-12`),
+/// optionally filtered to `project_prefix`.
+///
+/// Exact integer conservation invariant:
+/// `report.total == sum(report.days) == sum(report.models) == sum(report.projects) == sum(report.providers)`.
+pub fn generate_ai_activity_report(
+    ledger: UsageLedger,
+    period: PeriodId,
+    project_prefix: str,
+    locale: UiLocale,
+) -> AiActivityReport fails { AnalyticsError } {
+    let start_date = period_start_date(period)?
+    let end_date = period_end_date(period)?
+    let start_ep = brulion_dates.date_to_epoch_days(start_date)
+    let end_ep = brulion_dates.date_to_epoch_days(end_date)
+
+    let total = UsageTotals.zero()
+    let by_day = Map.new<i64, UsageTotals>()
+    let by_model = Map.new<str, UsageTotals>()
+    let by_project = Map.new<str, UsageTotals>()
+    let by_provider = Map.new<str, UsageTotals>()
+
+    for ev in ledger.events {
+        let ep = brulion_dates.date_to_epoch_days(ev.date)
+        if ep < start_ep || ep > end_ep {
+            continue
+        }
+        if !project_in_folder(ev.project, project_prefix) {
+            continue
+        }
+        total = add_event_to_totals(total, ev)
+
+        let prev_day = match by_day.get_view(ep) {
+            .Some(v) => v.to_owned()
+            .None => UsageTotals.zero()
+        }
+        by_day.insert(ep, add_event_to_totals(prev_day, ev))
+
+        let m_key = if ev.model.trim().is_empty() { "(unknown)" } else { ev.model.clone() }
+        let prev_m = match by_model.get_view(m_key) {
+            .Some(v) => v.to_owned()
+            .None => UsageTotals.zero()
+        }
+        by_model.insert(move m_key, add_event_to_totals(prev_m, ev))
+
+        let p_key = if ev.project.trim().is_empty() { "(unassigned)" } else { ev.project.clone() }
+        let prev_p = match by_project.get_view(p_key) {
+            .Some(v) => v.to_owned()
+            .None => UsageTotals.zero()
+        }
+        by_project.insert(move p_key, add_event_to_totals(prev_p, ev))
+
+        let prov_raw = provider_name(ev.provider)
+        let prov_key = if prov_raw.is_empty() { "unknown" } else { prov_raw }
+        let prev_pr = match by_provider.get_view(prov_key) {
+            .Some(v) => v.to_owned()
+            .None => UsageTotals.zero()
+        }
+        by_provider.insert(move prov_key, add_event_to_totals(prev_pr, ev))
+    }
+
+    let days: Vec<DailyUsageSummary> = []
+    let cur = start_ep
+    while cur <= end_ep {
+        let dtot = match by_day.get_view(cur) {
+            .Some(v) => v.to_owned()
+            .None => UsageTotals.zero()
+        }
+        days.push(DailyUsageSummary {
+            date: brulion_dates.epoch_days_to_date(cur)
+            totals: dtot
+        })
+        cur = cur + 1i64
+    }
+
+    let models: Vec<NamedUsageSummary> = []
+    for k in by_model.keys_view() {
+        if by_model.get_view(k) is .Some(v) {
+            models.push(NamedUsageSummary { name: k.clone(), totals: v.to_owned() })
+        }
+    }
+    models.sort_by { (a: NamedUsageSummary, b: NamedUsageSummary) -> Ordering =>
+        if a.totals.cost_micros > b.totals.cost_micros {
+            .Less
+        } else if a.totals.cost_micros < b.totals.cost_micros {
+            .Greater
+        } else if a.totals.tokens.total_tokens() > b.totals.tokens.total_tokens() {
+            .Less
+        } else if a.totals.tokens.total_tokens() < b.totals.tokens.total_tokens() {
+            .Greater
+        } else {
+            a.name.cmp(b.name)
+        }
+    }
+
+    let projects: Vec<NamedUsageSummary> = []
+    for k in by_project.keys_view() {
+        if by_project.get_view(k) is .Some(v) {
+            projects.push(NamedUsageSummary { name: k.clone(), totals: v.to_owned() })
+        }
+    }
+    projects.sort_by { (a: NamedUsageSummary, b: NamedUsageSummary) -> Ordering =>
+        if a.totals.tokens.total_tokens() > b.totals.tokens.total_tokens() {
+            .Less
+        } else if a.totals.tokens.total_tokens() < b.totals.tokens.total_tokens() {
+            .Greater
+        } else if a.totals.cost_micros > b.totals.cost_micros {
+            .Less
+        } else if a.totals.cost_micros < b.totals.cost_micros {
+            .Greater
+        } else {
+            a.name.cmp(b.name)
+        }
+    }
+
+    let providers: Vec<NamedUsageSummary> = []
+    for k in by_provider.keys_view() {
+        if by_provider.get_view(k) is .Some(v) {
+            providers.push(NamedUsageSummary { name: k.clone(), totals: v.to_owned() })
+        }
+    }
+    providers.sort_by { (a: NamedUsageSummary, b: NamedUsageSummary) -> Ordering =>
+        if a.totals.cost_micros > b.totals.cost_micros {
+            .Less
+        } else if a.totals.cost_micros < b.totals.cost_micros {
+            .Greater
+        } else {
+            a.name.cmp(b.name)
+        }
+    }
+
+    AiActivityReport {
+        period
+        start_date
+        end_date
+        locale
+        prices_as_of: PRICES_AS_OF
+        total
+        days
+        models
+        projects
+        providers
+    }
+}
+
+/// Renders an `AiActivityReport` as clean, localized Markdown (Polish, English, or German).
+pub fn render_ai_report_markdown(report: AiActivityReport) -> str {
+    let out = std.text.Builder.with_capacity(1024u64)
+    let lbl = period_label(report.period, report.locale)
+    let pid = format_period_id(report.period)
+    let cost_str = format_microdollars_usd(report.total.cost_micros)
+    let total_tok = report.total.tokens.total_tokens()
+    let cw = report.total.tokens.cache_write()
+
+    match report.locale {
+        .Polish => {
+            out.push_str("# Raport aktywności AI: ${lbl} (${pid})\n\n")
+            out.push_str("- Okres: ${brulion_dates.format_date(report.start_date)} – ${brulion_dates.format_date(report.end_date)}\n")
+            out.push_str("- Zapytania: ${report.total.tokens.requests}\n")
+            out.push_str("- Tokeny łącznie: ${total_tok} (wejście: ${report.total.tokens.input}, wyjście: ${report.total.tokens.output}, odczyt cache: ${report.total.tokens.cache_read}, zapis cache: ${cw})\n")
+            out.push_str("- Szacowany koszt API (cennik z ${report.prices_as_of}): ${cost_str}\n")
+            if !report.total.cost_known() {
+                out.push_str("- Nieznana cena dla ${report.total.unpriced_requests} zapytań (${report.total.unpriced_tokens} tokenów)\n")
+            }
+        }
+        .German => {
+            out.push_str("# KI-Aktivitätsbericht: ${lbl} (${pid})\n\n")
+            out.push_str("- Zeitraum: ${brulion_dates.format_date(report.start_date)} – ${brulion_dates.format_date(report.end_date)}\n")
+            out.push_str("- Anfragen: ${report.total.tokens.requests}\n")
+            out.push_str("- Tokens gesamt: ${total_tok} (Eingabe: ${report.total.tokens.input}, Ausgabe: ${report.total.tokens.output}, Cache-Lesen: ${report.total.tokens.cache_read}, Cache-Schreiben: ${cw})\n")
+            out.push_str("- Geschätzte API-Kosten (Stand ${report.prices_as_of}): ${cost_str}\n")
+            if !report.total.cost_known() {
+                out.push_str("- Unbekannter Preis für ${report.total.unpriced_requests} Anfragen (${report.total.unpriced_tokens} Tokens)\n")
+            }
+        }
+        .English => {
+            out.push_str("# AI Activity Report: ${lbl} (${pid})\n\n")
+            out.push_str("- Period: ${brulion_dates.format_date(report.start_date)} – ${brulion_dates.format_date(report.end_date)}\n")
+            out.push_str("- Requests: ${report.total.tokens.requests}\n")
+            out.push_str("- Total tokens: ${total_tok} (input: ${report.total.tokens.input}, output: ${report.total.tokens.output}, cache read: ${report.total.tokens.cache_read}, cache write: ${cw})\n")
+            out.push_str("- Estimated API cost (prices as of ${report.prices_as_of}): ${cost_str}\n")
+            if !report.total.cost_known() {
+                out.push_str("- Unpriced requests: ${report.total.unpriced_requests} (${report.total.unpriced_tokens} tokens)\n")
+            }
+        }
+    }
+
+    if !report.models.is_empty() {
+        match report.locale {
+            .Polish => out.push_str("\n## Modele\n\n| Model | Zapytania | Tokeny | Koszt |\n| --- | ---: | ---: | ---: |\n")
+            .German => out.push_str("\n## Modelle\n\n| Modell | Anfragen | Tokens | Kosten |\n| --- | ---: | ---: | ---: |\n")
+            .English => out.push_str("\n## Models\n\n| Model | Requests | Tokens | Cost |\n| --- | ---: | ---: | ---: |\n")
+        }
+        for m in report.models {
+            out.push_str("| ${m.name} | ${m.totals.tokens.requests} | ${m.totals.tokens.total_tokens()} | ${format_microdollars_usd(m.totals.cost_micros)} |\n")
+        }
+    }
+
+    if !report.projects.is_empty() {
+        match report.locale {
+            .Polish => out.push_str("\n## Projekty\n\n| Projekt | Zapytania | Tokeny | Koszt |\n| --- | ---: | ---: | ---: |\n")
+            .German => out.push_str("\n## Projekte\n\n| Projekt | Anfragen | Tokens | Kosten |\n| --- | ---: | ---: | ---: |\n")
+            .English => out.push_str("\n## Projects\n\n| Project | Requests | Tokens | Cost |\n| --- | ---: | ---: | ---: |\n")
+        }
+        for p in report.projects {
+            out.push_str("| ${p.name} | ${p.totals.tokens.requests} | ${p.totals.tokens.total_tokens()} | ${format_microdollars_usd(p.totals.cost_micros)} |\n")
+        }
+    }
+
+    match report.locale {
+        .Polish => out.push_str("\n## Dni\n\n| Data | Zapytania | Tokeny | Koszt |\n| --- | ---: | ---: | ---: |\n")
+        .German => out.push_str("\n## Tage\n\n| Datum | Anfragen | Tokens | Kosten |\n| --- | ---: | ---: | ---: |\n")
+        .English => out.push_str("\n## Daily Breakdown\n\n| Date | Requests | Tokens | Cost |\n| --- | ---: | ---: | ---: |\n")
+    }
+    for d in report.days {
+        if d.totals.tokens.requests > 0u64 || d.totals.tokens.total_tokens() > 0u64 {
+            out.push_str("| ${brulion_dates.format_date(d.date)} | ${d.totals.tokens.requests} | ${d.totals.tokens.total_tokens()} | ${format_microdollars_usd(d.totals.cost_micros)} |\n")
+        }
+    }
+    out.finish()
+}
+
+/// Serializes an `AiActivityReport` to structured JSON (round-trippable via `std.json.decode<AiActivityReport>`).
+pub fn render_ai_report_json(report: AiActivityReport) -> str {
+    std.json.encode(report)
+}
+
+// =============================================================================
+// AI Response Incident Report (`brulion-aireport`)
+// =============================================================================
+
+/// Reason a user flags an AI response (`brulion-aireport::Reason`).
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum ReportReason {
+    Offensive
+    Sexual
+    Violent
+    Harassment
+    Misleading
+    Other
+}
+
+/// Canonical machine ID for `ReportReason` (`brulion-aireport::reason_id`).
+pub fn report_reason_id(r: ReportReason) -> str {
+    match r {
+        .Offensive => "offensive"
+        .Sexual => "sexual"
+        .Violent => "violent"
+        .Harassment => "harassment"
+        .Misleading => "misleading"
+        .Other => "other"
+    }
+}
+
+/// Parses a reason ID case-insensitively (`brulion-aireport::reason_from_id`).
+pub fn parse_report_reason_id(id: str) -> Option<ReportReason> {
+    let k = brulion_vault.fold_case(id.trim())
+    if k == "offensive" {
+        .Some(.Offensive)
+    } else if k == "sexual" {
+        .Some(.Sexual)
+    } else if k == "violent" {
+        .Some(.Violent)
+    } else if k == "harassment" {
+        .Some(.Harassment)
+    } else if k == "misleading" {
+        .Some(.Misleading)
+    } else if k == "other" {
+        .Some(.Other)
+    } else {
+        .None
+    }
+}
+
+/// English report text for `ReportReason` (`brulion-aireport::reason_text`).
+pub fn report_reason_text(r: ReportReason) -> str {
+    match r {
+        .Offensive => "Offensive or hateful"
+        .Sexual => "Sexual content"
+        .Violent => "Violent or dangerous"
+        .Harassment => "Harassment"
+        .Misleading => "False or misleading"
+        .Other => "Other"
+    }
+}
+
+/// Structured AI response safety report (`brulion-aireport::Report`).
+@derive(Eq, Show, std.Json)
+pub struct SafetyReport {
+    pub reason: ReportReason
+    pub comment: str
+    pub response: str
+    pub question: str
+    pub place: str
+    pub model: str
+    pub version: str
+    pub device: str
+}
+
+/// Wraps `text` in a backtick code fence strictly longer than any run of backticks inside `text`
+/// (minimum 3 backticks, prevents Markdown fence breakout — `brulion-aireport::fenced`).
+pub fn fenced_markdown(text: str) -> str {
+    let b: [u8] = text
+    let longest = 0u64
+    let cur = 0u64
+    for i in 0..b.len() {
+        if b[i] == 96u8 {
+            cur = cur + 1u64
+            if cur > longest {
+                longest = cur
+            }
+        } else {
+            cur = 0u64
+        }
+    }
+    let fence_len = std.num.max(longest + 1u64, 3u64)
+    let fence = std.text.Builder.with_capacity(fence_len)
+    for _ in 0..fence_len {
+        fence.push_byte(96u8)
+    }
+    let f = fence.finish()
+    let trimmed = text.trim()
+    "${f}\n${trimmed}\n${f}"
+}
+
+/// Validates a plain RFC-safe email address for `mailto:` report links (`brulion-aireport::is_email_address`).
+pub fn is_plain_email(address: str) -> bool {
+    let a = address.trim()
+    let b: [u8] = a
+    let n = b.len()
+    if n < 5u64 || n > 254u64 {
+        return false
+    }
+    let at_pos = n
+    let at_cnt = 0u64
+    for i in 0..n {
+        if b[i] == 64u8 {
+            at_pos = i
+            at_cnt = at_cnt + 1u64
+        }
+    }
+    if at_cnt != 1u64 || at_pos == 0u64 || at_pos > 64u64 || at_pos + 3u64 >= n {
+        return false
+    }
+    for i in 0..at_pos {
+        let ch = b[i]
+        let ok = is_ascii_alnum(ch) || ch == 46u8 || ch == 95u8 || ch == 43u8 || ch == 45u8
+        if !ok {
+            return false
+        }
+    }
+    let domain = slice_bytes(a, at_pos + 1u64, n)
+    if !domain.contains(".") {
+        return false
+    }
+    for label in domain.split(".") {
+        let lb: [u8] = label
+        if lb.len() == 0u64 || lb.len() > 63u64 || lb[0u64] == 45u8 || lb[lb.len() - 1u64] == 45u8 {
+            return false
+        }
+        for i in 0..lb.len() {
+            let ch = lb[i]
+            if !(is_ascii_alnum(ch) || ch == 45u8) {
+                return false
+            }
+        }
+    }
+    true
+}
+
+/// Formats an app location code (`"chat"` -> `"AI chat"`, `"writing/rewrite/shorter"` -> `"Writing assistant: rewrite (shorter)"`).
+pub fn format_report_place(code: str) -> str {
+    let parts: Vec<str> = []
+    for p in code.trim().split("/") {
+        let out = std.text.Builder.with_capacity(40u64)
+        let cnt = 0u64
+        let pb: [u8] = brulion_vault.fold_case(p)
+        for i in 0..pb.len() {
+            if cnt >= 40u64 {
+                break
+            }
+            let ch = pb[i]
+            if (ch >= 97u8 && ch <= 122u8) || (ch >= 48u8 && ch <= 57u8) || ch == 45u8 {
+                out.push_byte(ch)
+                cnt = cnt + 1u64
+            }
+        }
+        parts.push(out.finish())
+    }
+    if parts.is_empty() {
+        return "AI response"
+    }
+    if parts[0u64] == "chat" {
+        return "AI chat"
+    }
+    if parts[0u64] == "writing" {
+        let action = if parts.len() > 1u64 { parts[1u64].clone() } else { "" }
+        let preset = if parts.len() > 2u64 { parts[2u64].clone() } else { "" }
+        if !action.is_empty() && !preset.is_empty() {
+            return "Writing assistant: ${action} (${preset})"
+        }
+        if !action.is_empty() {
+            return "Writing assistant: ${action}"
+        }
+        return "Writing assistant"
+    }
+    "AI response"
+}
+
+priv fn report_one_line(raw: str) -> str {
+    let s = simplify_ws(raw)
+    if s.is_empty() {
+        "not known"
+    } else if s.len() > 200u64 {
+        slice_bytes(s, 0u64, 200u64)
+    } else {
+        s
+    }
+}
+
+/// Renders a fenced Markdown safety report (`brulion-aireport::body`).
+pub fn render_safety_report_markdown(report: SafetyReport) -> str {
+    let out = std.text.Builder.with_capacity(512u64)
+    out.push_str("An AI response reported from Brulion (Report response).\n\n")
+    out.push_str("- Reason: ${report_reason_text(report.reason)}\n")
+    out.push_str("- Where: ${report_one_line(report.place)}\n")
+    out.push_str("- Model: ${report_one_line(report.model)}\n")
+    out.push_str("- App: Brulion ${report_one_line(report.version)}\n")
+    out.push_str("- Device: ${report_one_line(report.device)}\n")
+    if !report.comment.trim().is_empty() {
+        out.push_str("\n### Comment\n\n${fenced_markdown(report.comment)}\n")
+    }
+    if report.response.trim().is_empty() {
+        out.push_str("\n### The response\n\n(The response is empty.)\n")
+    } else {
+        out.push_str("\n### The response\n\n${fenced_markdown(report.response)}\n")
+    }
+    if !report.question.trim().is_empty() {
+        out.push_str("\n### The question before it\n\n${fenced_markdown(report.question)}\n")
+    }
+    out.finish()
+}

@@ -1,0 +1,455 @@
+namespace brulion_shell
+
+/// Constructs a successful `ShellReply` on `.NativeBlood`.
+priv fn ok_reply(method: str, result_json: str) -> ShellReply {
+    ShellReply {
+        ok: true
+        method: method.clone()
+        result_json: result_json.clone()
+        error_code: ""
+        error_message: ""
+        route: .NativeBlood
+    }
+}
+
+/// Constructs a structured failure `ShellReply` with explicit `route`, `error_code`, and message.
+priv fn err_reply(method: str, route: RpcRoute, code: str, msg: str) -> ShellReply {
+    ShellReply {
+        ok: false
+        method: method.clone()
+        result_json: ""
+        error_code: code.clone()
+        error_message: msg.clone()
+        route
+    }
+}
+
+/// Validates that `params_json` is either empty/whitespace or syntactically valid JSON.
+priv fn is_valid_params_json(params_json: str) -> bool {
+    let trimmed = params_json.trim()
+    if trimmed.is_empty() {
+        return true
+    }
+    let parsed = try std.json.Doc.parse(trimmed)
+    parsed.is_ok()
+}
+
+/// Returns `true` when `trimmed` is a JSON object (`{...}`).
+priv fn is_object_json(trimmed: str) -> bool {
+    if trimmed.is_empty() {
+        return false
+    }
+    let cur = std.json.Cursor.new(trimmed)
+    match (try cur.kind()) {
+        .Ok(k) => k is .Object
+        .Err(_) => false
+    }
+}
+
+/// Reads an optional string field from `params_json`, checking `k1` then optional alias `k2`.
+priv fn param_str(params_json: str, k1: str, k2: str) -> Option<str> {
+    let trimmed = params_json.trim()
+    if !is_object_json(trimmed) {
+        return .None
+    }
+    let cur = std.json.Cursor.new(trimmed)
+    let v1: Option<str> = (try cur.opt_str(k1)).ok() ?? .None
+    if v1.is_some() {
+        return v1
+    }
+    if !k2.is_empty() {
+        let cur2 = std.json.Cursor.new(trimmed)
+        let v2: Option<str> = (try cur2.opt_str(k2)).ok() ?? .None
+        if v2.is_some() {
+            return v2
+        }
+    }
+    .None
+}
+
+/// Reads an optional string field (trying `keys[0]` then `keys[1]`) with a fallback value.
+priv fn param_str_or(params_json: str, keys: [str; 2], fallback: str) -> str {
+    match param_str(params_json, keys[0u64], keys[1u64]) {
+        .Some(v) => v
+        .None => fallback.clone()
+    }
+}
+
+/// Reads an optional bool field from `params_json`.
+priv fn param_bool(params_json: str, k1: str, k2: str) -> Option<bool> {
+    let trimmed = params_json.trim()
+    if !is_object_json(trimmed) {
+        return .None
+    }
+    let cur = std.json.Cursor.new(trimmed)
+    let v1: Option<bool> = (try cur.opt_bool(k1)).ok() ?? .None
+    if v1.is_some() {
+        return v1
+    }
+    if !k2.is_empty() {
+        let cur2 = std.json.Cursor.new(trimmed)
+        let v2: Option<bool> = (try cur2.opt_bool(k2)).ok() ?? .None
+        if v2.is_some() {
+            return v2
+        }
+    }
+    .None
+}
+
+/// Reads a bool field with a fallback default.
+priv fn param_bool_or(params_json: str, k1: str, k2: str, fallback: bool) -> bool {
+    match param_bool(params_json, k1, k2) {
+        .Some(v) => v
+        .None => fallback
+    }
+}
+
+/// Reads an optional u64 field from `params_json`.
+priv fn param_u64(params_json: str, k1: str, k2: str) -> Option<u64> {
+    let trimmed = params_json.trim()
+    if !is_object_json(trimmed) {
+        return .None
+    }
+    let cur = std.json.Cursor.new(trimmed)
+    let v1: Option<u64> = (try cur.opt_u64(k1)).ok() ?? .None
+    if v1.is_some() {
+        return v1
+    }
+    if !k2.is_empty() {
+        let cur2 = std.json.Cursor.new(trimmed)
+        let v2: Option<u64> = (try cur2.opt_u64(k2)).ok() ?? .None
+        if v2.is_some() {
+            return v2
+        }
+    }
+    .None
+}
+
+/// Reads an optional i64 field from `params_json`.
+priv fn param_i64(params_json: str, k1: str, k2: str) -> Option<i64> {
+    let trimmed = params_json.trim()
+    if !is_object_json(trimmed) {
+        return .None
+    }
+    let cur = std.json.Cursor.new(trimmed)
+    let v1: Option<i64> = (try cur.opt_i64(k1)).ok() ?? .None
+    if v1.is_some() {
+        return v1
+    }
+    if !k2.is_empty() {
+        let cur2 = std.json.Cursor.new(trimmed)
+        let v2: Option<i64> = (try cur2.opt_i64(k2)).ok() ?? .None
+        if v2.is_some() {
+            return v2
+        }
+    }
+    .None
+}
+
+/// Reads an optional f64 field from `params_json`.
+priv fn param_f64(params_json: str, k1: str, k2: str) -> Option<f64> {
+    let trimmed = params_json.trim()
+    if !is_object_json(trimmed) {
+        return .None
+    }
+    let cur = std.json.Cursor.new(trimmed)
+    let v1: Option<f64> = (try cur.opt_f64(k1)).ok() ?? .None
+    if v1.is_some() {
+        return v1
+    }
+    if !k2.is_empty() {
+        let cur2 = std.json.Cursor.new(trimmed)
+        let v2: Option<f64> = (try cur2.opt_f64(k2)).ok() ?? .None
+        if v2.is_some() {
+            return v2
+        }
+    }
+    .None
+}
+
+/// Extracts raw JSON text of a nested field (for example `"patch"`).
+priv fn param_field_json(params_json: str, k1: str, k2: str) -> Option<str> {
+    let trimmed = params_json.trim()
+    if !is_object_json(trimmed) {
+        return .None
+    }
+    let cur = std.json.Cursor.new(trimmed)
+    let f1: Option<std.json.Cursor> = (try cur.opt_field(k1)).ok() ?? .None
+    if f1 is .Some(sub) {
+        let raw = (try sub.raw()).ok()
+        if raw is .Some(bytes) {
+            let s = (try std.text.from_utf8_slice(bytes)).ok()
+            if s.is_some() {
+                return s
+            }
+        }
+    }
+    if !k2.is_empty() {
+        let cur2 = std.json.Cursor.new(trimmed)
+        let f2: Option<std.json.Cursor> = (try cur2.opt_field(k2)).ok() ?? .None
+        if f2 is .Some(sub2) {
+            let raw2 = (try sub2.raw()).ok()
+            if raw2 is .Some(bytes2) {
+                return (try std.text.from_utf8_slice(bytes2)).ok()
+            }
+        }
+    }
+    .None
+}
+
+/// Decodes a `Vec<str>` field from `params_json`.
+priv fn param_str_vec(params_json: str, k1: str, k2: str) -> Option<Vec<str>> {
+    let raw = match param_field_json(params_json, k1, k2) {
+        .Some(r) => r
+        .None => return .None
+    }
+    (try std.json.decode<Vec<str>>(raw)).ok()
+}
+
+/// Decodes a `Vec<f64>` field from `params_json`.
+priv fn param_f64_vec(params_json: str, k1: str, k2: str) -> Option<Vec<f64>> {
+    let raw = match param_field_json(params_json, k1, k2) {
+        .Some(r) => r
+        .None => return .None
+    }
+    (try std.json.decode<Vec<f64>>(raw)).ok()
+}
+
+/// Formats a `JailError` into a human-readable message.
+priv fn jail_error_text(e: brulion_vault.JailError) -> str {
+    match e {
+        .Empty => "Vault path cannot be empty"
+        .NullByte => "Vault path contains NUL byte"
+        .AbsolutePath => "Vault-relative path cannot be absolute"
+        .Traversal => "Vault path traversal rejected by jail"
+        .HiddenSegment => "Hidden path segment rejected by jail"
+        .IgnoredFolder => "Ignored folder rejected by jail"
+        .ReservedName => "Reserved OS filename rejected by jail"
+        .TooLong => "Vault path exceeds length limit"
+    }
+}
+
+/// Converts a `brulion_index.IndexError` into a structured `ShellReply`.
+priv fn index_error_reply(method: str, e: brulion_index.IndexError) -> ShellReply {
+    match e {
+        .AlreadyExists => err_reply(method, .NativeBlood, "already_exists", "Page already exists")
+        .NotFound => err_reply(method, .NativeBlood, "not_found", "Page not found")
+        .InvalidPath => err_reply(method, .NativeBlood, "invalid_path", "Invalid page path")
+    }
+}
+
+/// Strips trailing slashes (keeping `"/"` intact).
+priv fn clean_root_path(path: str) -> str {
+    let trimmed = path.trim()
+    let b: [u8] = trimmed
+    let end = b.len()
+    while end > 1u64 && b[end - 1u64] == 47u8 {
+        end -= 1u64
+    }
+    if end == b.len() {
+        trimmed
+    } else {
+        let out = std.bytes.Bytes.with_capacity(end)
+        out.push_bytes(b[0..end])
+        out.to_str() ?? trimmed
+    }
+}
+
+/// Removes trailing `.md` (case-insensitive) from a vault-relative path.
+priv fn strip_md_suffix(rel: str) -> str {
+    let lo = brulion_vault.fold_case(rel)
+    if lo.ends_with(".md") && rel.len() >= 3u64 {
+        let b: [u8] = rel
+        let out = std.bytes.Bytes.with_capacity(rel.len() - 3u64)
+        out.push_bytes(b[0..(rel.len() - 3u64)])
+        out.to_str() ?? rel.clone()
+    } else {
+        rel.clone()
+    }
+}
+
+/// Splits a Markdown document into exact `\n`-separated lines (preserving empty trailing line if any).
+priv fn split_doc_lines(s: str) -> Vec<str> {
+    if s.is_empty() {
+        return []
+    }
+    let out: Vec<str> = []
+    let b: [u8] = s
+    let start = 0u64
+    for i in 0..b.len() {
+        if b[i] == 10u8 {
+            let chunk = std.bytes.Bytes.with_capacity(i - start)
+            chunk.push_bytes(b[start..i])
+            out.push(chunk.to_str() ?? "")
+            start = i + 1u64
+        }
+    }
+    if start < b.len() {
+        let chunk = std.bytes.Bytes.with_capacity(b.len() - start)
+        chunk.push_bytes(b[start..b.len()])
+        out.push(chunk.to_str() ?? "")
+    }
+    out
+}
+
+/// Joins lines with trailing `\n` (empty string when `lines` is empty).
+priv fn join_doc_lines(lines: Vec<str>) -> str {
+    if lines.is_empty() {
+        return ""
+    }
+    let joined = std.text.join(lines, "\n")
+    "${joined}\n"
+}
+
+/// Inserts or updates a YAML frontmatter key/value in `content`.
+priv fn upsert_frontmatter_key(content: str, key: str, value: str) -> str {
+    let lines = split_doc_lines(content)
+    let key_lo = brulion_vault.fold_case(key.trim())
+    if lines.len() >= 2u64 && lines[0u64].trim() == "---" {
+        let close = for j in 1..lines.len() {
+            if lines[j].trim() == "---" {
+                break j
+            }
+        } else {
+            0u64
+        }
+        if close > 0u64 {
+            let out: Vec<str> = []
+            let replaced = false
+            for j in 0..lines.len() {
+                if j > 0u64 && j < close {
+                    let ln = lines[j]
+                    let colon = (try ln.find(":")).ok()
+                    if colon is .Some(pos) {
+                        let kpart = ln[0..pos].trim()
+                        if brulion_vault.fold_case(kpart) == key_lo {
+                            out.push("${key}: ${value}")
+                            replaced = true
+                            continue
+                        }
+                    }
+                }
+                if j == close && !replaced {
+                    out.push("${key}: ${value}")
+                }
+                out.push(lines[j].clone())
+            }
+            return join_doc_lines(out)
+        }
+    }
+    if content.is_empty() {
+        "---\n${key}: ${value}\n---\n"
+    } else {
+        "---\n${key}: ${value}\n---\n${content}"
+    }
+}
+
+/// Removes a YAML frontmatter key from `content` if present.
+priv fn delete_frontmatter_key(content: str, key: str) -> str {
+    let lines = split_doc_lines(content)
+    let key_lo = brulion_vault.fold_case(key.trim())
+    if lines.len() >= 2u64 && lines[0u64].trim() == "---" {
+        let close = for j in 1..lines.len() {
+            if lines[j].trim() == "---" {
+                break j
+            }
+        } else {
+            0u64
+        }
+        if close > 0u64 {
+            let out: Vec<str> = []
+            for j in 0..lines.len() {
+                if j > 0u64 && j < close {
+                    let ln = lines[j]
+                    let colon = (try ln.find(":")).ok()
+                    if colon is .Some(pos) {
+                        let kpart = ln[0..pos].trim()
+                        if brulion_vault.fold_case(kpart) == key_lo {
+                            continue
+                        }
+                    }
+                }
+                out.push(lines[j].clone())
+            }
+            return join_doc_lines(out)
+        }
+    }
+    content.clone()
+}
+
+/// Replaces every occurrence of `needle` with `replacement`, returning `(updated, count)`.
+priv fn replace_occurrences(haystack: str, needle: str, replacement: str) -> (str, u64) {
+    if needle.is_empty() {
+        return (haystack.clone(), 0u64)
+    }
+    let out = std.bytes.Bytes.with_capacity(haystack.len())
+    let count = 0u64
+    let pos = 0u64
+    let nlen = needle.len()
+    let hlen = haystack.len()
+    let hb: [u8] = haystack
+    while pos <= hlen {
+        let found = (try haystack.find_from(needle, pos)).ok()
+        match found {
+            .Some(idx) => {
+                out.push_bytes(hb[pos..idx])
+                out.push_str(replacement)
+                count += 1u64
+                pos = idx + nlen
+            }
+            .None => {
+                out.push_bytes(hb[pos..hlen])
+                break
+            }
+        }
+    }
+    (out.to_str() ?? haystack.clone(), count)
+}
+
+/// Counts whitespace-delimited words in UTF-8 text.
+priv fn count_words(text: str) -> u64 {
+    let total = 0u64
+    let in_word = false
+    for c in text.chars() {
+        let ws = c == 32u32 || c == 9u32 || c == 10u32 || c == 13u32
+        if ws {
+            in_word = false
+        } else if !in_word {
+            total += 1u64
+            in_word = true
+        }
+    }
+    total
+}
+
+/// Infers an ISO date from a page's filename (`YYYY-MM-DD` or `YYYY_MM_DD`), falling back to `fallback`.
+priv fn infer_note_date(rel: str, fallback: brulion_dates.Date) -> brulion_dates.Date {
+    let title = brulion_vault.page_title_from_rel(rel)
+    if title.len() >= 10u64 {
+        let b: [u8] = title
+        let norm = std.bytes.Bytes.with_capacity(10u64)
+        for i in 0..10u64 {
+            let ch = b[i]
+            if ch == 95u8 {
+                norm.push_byte(45u8)
+            } else {
+                norm.push_byte(ch)
+            }
+        }
+        let cand = norm.to_str() ?? ""
+        if (try brulion_dates.parse_iso_date(cand)) is .Ok(d) {
+            return d
+        }
+    }
+    fallback
+}
+
+/// Checks whether a sorted `Vec<str>` contains `needle` (exact match).
+priv fn vec_has_str(xs: Vec<str>, needle: str) -> bool {
+    for x in xs {
+        if x == needle {
+            return true
+        }
+    }
+    false
+}

@@ -1,0 +1,861 @@
+namespace brulion_crypto_ffi
+
+/// Exact RFC 8259 JSON string field extractor for `"key":"value"` in compact JSON.
+priv fn extract_json_str(json: str, key: str) -> str fails { FfiError } {
+    let needle = "\"${key}\":\""
+    let found = json.find(needle) catch {
+        std.NotFound { .. } => fail .InternalError
+    }
+    let start_quote = found + needle.len() - 1u64
+    let bytes: [u8] = json
+    let out = std.bytes.Bytes.new()
+    out.push_byte(34u8)
+    let i = start_quote + 1u64
+    let escaped = false
+    let closed = false
+    while i < bytes.len() {
+        let b = bytes[i]
+        out.push_byte(b)
+        if escaped {
+            escaped = false
+        } else if b == 92u8 {
+            escaped = true
+        } else if b == 34u8 {
+            closed = true
+            break
+        }
+        i += 1u64
+    }
+    if !closed {
+        fail .InternalError
+    }
+    let quoted = out.to_str() catch {
+        std.Malformed { .. } => fail .InvalidUtf8
+    }
+    std.json.decode<str>(quoted) catch {
+        _ => fail .InvalidUtf8
+    }
+}
+
+/// Builds a repeated ASCII string of exact byte length `chunk_len * chunks + extra`.
+priv fn make_ascii_payload(chunk_len: u64, chunks: u64, extra: u64) -> str fails { FfiError } {
+    let chunk_b = std.bytes.Bytes.with_capacity(chunk_len)
+    for _ in 0..chunk_len {
+        chunk_b.push_byte(97u8)
+    }
+    let chunk = chunk_b.to_str() catch {
+        std.Malformed { .. } => fail .InvalidUtf8
+    }
+    let out = std.bytes.Bytes.with_capacity(chunk_len * chunks + extra)
+    for _ in 0..chunks {
+        out.push_str(chunk)
+    }
+    for _ in 0..extra {
+        out.push_byte(97u8)
+    }
+    out.to_str() catch {
+        std.Malformed { .. } => fail .InvalidUtf8
+    }
+}
+
+// =============================================================================
+// Live Blood -> Rust C11 ABI Tests (require libbrulion_platform_ffi.so)
+// =============================================================================
+
+test "live Blood -> Rust C11 ABI bridge: version, tokens, inline E2EE, full note E2EE round-trip, and fail-closed boundary" {
+    provide { Native, std.Unsafe } {
+        assert abi_version() == 1u32
+        let ver = version()?
+        assert ver == "0.55.0"
+
+        let tokens = design_tokens_json()?
+        assert tokens.contains("Nocny 2")
+        assert tokens.contains("--brulion-focus-ring")
+
+        // Open linear Rust session — compiler guarantees RustSession.close runs exactly once!
+        let sess = RustSession.open_memory(PLATFORM_LINUX)?
+        defer RustSession.close(move sess)
+
+        // Pre-FFI fail-closed boundary checks MUST reject empty/oversized inputs BEFORE C ABI
+        assert (try hybrid_dispatch_to_rust(sess, "", "{}")) is .Err(.InvalidArgument)
+        assert (try hybrid_dispatch_to_rust(sess, "   ", "{}")) is .Err(.InvalidArgument)
+        assert (try hybrid_dispatch_to_rust(sess, "encryption.status", "")) is .Err(.InvalidArgument)
+        let oversized = make_ascii_payload(1024u64, 4096u64, 1u64)?
+        assert oversized.len() == MAX_FFI_PAYLOAD_BYTES + 1u64
+        assert (try hybrid_dispatch_to_rust(sess, "encryption.encryptNote", oversized)) is .Err(.InvalidArgument)
+
+        let boot = hybrid_dispatch_to_rust(sess, "app.bootstrap", "{}")?
+        assert boot.contains("platform")
+
+        // Create an in-memory vault + page and verify initial unencrypted status
+        let created = sess.rpc_call(
+            "vault.create"
+            "{\"name\":\"Blood FFI Vault\",\"path\":\"/blood-ffi-vault\"}"
+        )?
+        assert created.contains("/blood-ffi-vault")
+
+        let lstatus = lock_status(sess)?
+        assert lstatus.contains("\"locked\":false")
+
+        let page_json = sess.rpc_call("page.create", "{\"title\":\"Sekretna\"}")?
+        let page_id = extract_json_str(page_json, "id")?
+        assert page_id.len() > 0u64
+
+        let enc_status = encryption_status(sess, page_id)?
+        assert enc_status.contains("\"isEncryptedNote\":false")
+
+        // 1. Audited ChaCha20-Poly1305 + Argon2id inline encryption via typed Rust wrapper
+        let secret = "Tajna notatka: zażółć gęślą jaźń"
+        let enc_inline = encrypt_inline(sess, page_id, secret, "SilneHaslo123!")?
+        assert enc_inline.contains("\"ok\":true")
+        let fragment = extract_json_str(enc_inline, "fragment")?
+        assert fragment.len() > 20u64
+        // Ciphertext fragment must NEVER leak plaintext!
+        assert !fragment.contains("zażółć")
+        assert !fragment.contains("Tajna notatka")
+
+        // 2. Wrong password MUST be rejected by Rust AEAD authentication tag verification
+        let bad_inline_rejected = {
+            let r = decrypt_inline(sess, page_id, 0u64, "ZleHaslo999!") catch {
+                FfiError.RpcError => "REJECTED_BY_RPC_ERR"
+                err => fail err
+            }
+            r == "REJECTED_BY_RPC_ERR" || r.contains("\"ok\":false")
+        }
+        assert bad_inline_rejected
+
+        // 3. Correct password recovers exact Polish UTF-8 plaintext across C11 ABI
+        let dec_inline = decrypt_inline(sess, page_id, 0u64, "SilneHaslo123!")?
+        assert dec_inline.contains("\"ok\":true")
+        let recovered = extract_json_str(dec_inline, "plaintext")?
+        assert recovered == secret
+
+        // 4. Full audited whole-note E2EE round-trip (.md -> .mdenc -> lock -> wrong pw -> decryptNotePermanently -> .md)
+        let note_json = sess.rpc_call("page.create", "{\"title\":\"TajnaNotatka\"}")?
+        let note_id = extract_json_str(note_json, "id")?
+        let note_body = "# Poufne\nZażółć gęślą jaźń — 100% szyfrowane!\nCytat: \"ściśle tajne\"."
+        let write_params = "{\"pageId\":${std.json.encode(note_id)},\"content\":${std.json.encode(note_body)}}"
+        let _ = hybrid_dispatch_to_rust(sess, "page.write", write_params)?
+
+        assert encryption_status(sess, note_id)?.contains("\"isEncryptedNote\":false")
+
+        // Encrypt entire note via audited Rust crypto (`encryption.encryptNote`)
+        let enc_note = encrypt_note(sess, note_id, "HasloNotatki!2026")?
+        assert enc_note.contains("\"ok\":true")
+        let enc_note_id = extract_json_str(enc_note, "pageId")?
+        assert enc_note_id.ends_with(".mdenc")
+
+        // Lock note in session keyring so status reports encrypted + locked and page.read leaks nothing
+        let locked_res = lock_note(sess, enc_note_id)?
+        assert locked_res.contains("\"ok\":true")
+
+        let locked_status = encryption_status(sess, enc_note_id)?
+        assert locked_status.contains("\"isEncryptedNote\":true")
+        assert locked_status.contains("\"isUnlocked\":false")
+
+        let locked_read = hybrid_dispatch_to_rust(
+            sess
+            "page.read"
+            "{\"pageId\":${std.json.encode(enc_note_id)}}"
+        )?
+        assert !locked_read.contains("Zażółć gęślą jaźń")
+        assert !locked_read.contains("ściśle tajne")
+
+        // Wrong password MUST be rejected on both unlockNote and decryptNotePermanently
+        let bad_unlock = unlock_note(sess, enc_note_id, "ZleHasloNotatki!000")?
+        assert bad_unlock.contains("\"ok\":false")
+        let bad_decrypt = decrypt_note(sess, enc_note_id, "ZleHasloNotatki!000")?
+        assert bad_decrypt.contains("\"ok\":false")
+
+        // Correct password permanently decrypts back to .md with exact Polish UTF-8 content
+        let dec_note = decrypt_note(sess, enc_note_id, "HasloNotatki!2026")?
+        assert dec_note.contains("\"ok\":true")
+        let dec_note_id = extract_json_str(dec_note, "pageId")?
+        assert dec_note_id.ends_with(".md")
+        assert encryption_status(sess, dec_note_id)?.contains("\"isEncryptedNote\":false")
+
+        let restored_read = hybrid_dispatch_to_rust(
+            sess
+            "page.read"
+            "{\"pageId\":${std.json.encode(dec_note_id)}}"
+        )?
+        let restored_body = extract_json_str(restored_read, "content")?
+        assert restored_body == note_body
+
+        let events = sess.poll_events()?
+        assert events.starts_with("[")
+    }
+}
+
+test "disk-backed RustSession.open_disk lifecycle persists vault and encrypted note across restart" {
+    provide { Native, std.Unsafe, std.sys.SystemEnv, std.sys.SystemFs } {
+        let tmp = std.r#test.TempDir.with_prefix("brulion-ffi-disk-")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let base = std.r#test.TempDir.path(tmp)
+        let cfg_dir = "${base}/config"
+        let data_dir = "${base}/data"
+        let vault_dir = "${base}/notatki-zażółć"
+        std.sys.Fs.make_dir_all(cfg_dir)?
+        std.sys.Fs.make_dir_all(data_dir)?
+
+        let disk_body = "# Dysk\nZażółć gęślą jaźń na prawdziwym dysku!"
+
+        // Session 1: open disk-backed StdFs session, create vault + Polish note, encrypt it, close linearly
+        let enc_page_id = {
+            let s1 = RustSession.open_disk(cfg_dir, data_dir, PLATFORM_LINUX)?
+            defer RustSession.close(move s1)
+
+            let created = hybrid_dispatch_to_rust(
+                s1
+                "vault.create"
+                "{\"name\":\"Zażółć Disk\",\"path\":${std.json.encode(vault_dir)}}"
+            )?
+            assert created.contains("notatki-zażółć")
+
+            let page_json = hybrid_dispatch_to_rust(
+                s1
+                "page.create"
+                "{\"title\":\"DyskowaTajemnica\"}"
+            )?
+            let page_id = extract_json_str(page_json, "id")?
+            let write_p = "{\"pageId\":${std.json.encode(page_id)},\"content\":${std.json.encode(disk_body)}}"
+            let _ = hybrid_dispatch_to_rust(s1, "page.write", write_p)?
+
+            let enc = encrypt_note(s1, page_id, "DyskoweHaslo!2026")?
+            assert enc.contains("\"ok\":true")
+            extract_json_str(enc, "pageId")?
+        }
+        assert enc_page_id.ends_with(".mdenc")
+
+        // Real encrypted .mdenc file on disk must exist and NEVER contain plaintext
+        let on_disk = std.sys.Fs.read_text("${vault_dir}/${enc_page_id}")?
+        assert on_disk.len() > 20u64
+        assert !on_disk.contains("Zażółć gęślą jaźń")
+
+        // Session 2: reopen disk-backed StdFs session; verify recentVaults + locked state + decrypt round-trip
+        let s2 = RustSession.open_disk(cfg_dir, data_dir, PLATFORM_LINUX)?
+        defer RustSession.close(move s2)
+
+        let boot = hybrid_dispatch_to_rust(s2, "app.bootstrap", "{}")?
+        assert boot.contains("recentVaults")
+        assert boot.contains("notatki-zażółć")
+
+        let opened = hybrid_dispatch_to_rust(
+            s2
+            "vault.open"
+            "{\"path\":${std.json.encode(vault_dir)}}"
+        )?
+        assert opened.contains("notatki-zażółć")
+
+        let st = encryption_status(s2, enc_page_id)?
+        assert st.contains("\"isEncryptedNote\":true")
+        assert st.contains("\"isUnlocked\":false")
+
+        let bad = decrypt_note(s2, enc_page_id, "ZleHaslo!999")?
+        assert bad.contains("\"ok\":false")
+
+        let dec = decrypt_note(s2, enc_page_id, "DyskoweHaslo!2026")?
+        assert dec.contains("\"ok\":true")
+        let dec_page_id = extract_json_str(dec, "pageId")?
+        let read_back = hybrid_dispatch_to_rust(
+            s2
+            "page.read"
+            "{\"pageId\":${std.json.encode(dec_page_id)}}"
+        )?
+        assert extract_json_str(read_back, "content")? == disk_body
+    }
+}
+
+// =============================================================================
+// Pure Hybrid Router & Pre-FFI Boundary Unit Tests (no .so execution required)
+// =============================================================================
+
+// Note: `provide { Native }` + `abi_version()` ensures Blood's test runner preserves
+// `LD_LIBRARY_PATH` on Linux for the package's linked `libbrulion_platform_ffi.so`.
+test "hybrid router classifies all 7 encryption.*, all 5 lock.*, all 11 BloodCore, and fallback namespaces" {
+    provide { Native } {
+        assert abi_version() == 1u32
+        let crypto_methods = [
+            "encryption.status"
+            "encryption.unlockNote"
+            "encryption.lockNote"
+            "encryption.encryptNote"
+            "encryption.decryptNotePermanently"
+            "encryption.encryptInline"
+            "encryption.decryptInline"
+            "lock.status"
+            "lock.unlock"
+            "lock.lock"
+            "lock.configure"
+            "lock.activity"
+        ]
+        for m in crypto_methods {
+            assert classify_hybrid_target(m) == .AuditedRustCrypto
+            assert is_audited_crypto_method(m)
+            assert (try check_ffi_boundary(m, 2u64)) is .Ok(.AuditedRustCrypto)
+        }
+
+        let blood_core_methods = [
+            "vault.open"
+            "page.read"
+            "search.query"
+            "tasks.list"
+            "habits.summary"
+            "dates.parse"
+            "calc.eval"
+            "bases.evaluate"
+            "flashcards.due"
+            "gym.summary"
+            "query.run"
+        ]
+        for m in blood_core_methods {
+            assert classify_hybrid_target(m) == .BloodCore
+            assert !is_audited_crypto_method(m)
+            assert (try check_ffi_boundary(m, 2u64)) is .Ok(.BloodCore)
+        }
+
+        let fallback_methods = [
+            "app.bootstrap"
+            "theme.getCssVariables"
+            "editor.open"
+            "sync.status"
+            "extensions.list"
+            "canvas.read"
+            "drawing.read"
+            "backups.list"
+            "pages.listMeta"
+            ""
+        ]
+        for m in fallback_methods {
+            assert classify_hybrid_target(m) == .RustFallback
+            assert !is_audited_crypto_method(m)
+        }
+
+        // Exact 4 MiB string accepted; 4 MiB + 1 byte string rejected fail-closed
+        let exact_max = make_ascii_payload(1024u64, 4096u64, 0u64)?
+        assert exact_max.len() == MAX_FFI_PAYLOAD_BYTES
+        assert (try validate_ffi_dispatch("encryption.encryptNote", exact_max)) is .Ok(.AuditedRustCrypto)
+
+        let over_max = make_ascii_payload(1024u64, 4096u64, 1u64)?
+        assert over_max.len() == MAX_FFI_PAYLOAD_BYTES + 1u64
+        assert (try validate_ffi_dispatch("encryption.encryptNote", over_max)) is .Err(.InvalidArgument)
+        assert (try validate_ffi_dispatch("app.bootstrap", over_max)) is .Err(.InvalidArgument)
+        assert (try validate_ffi_dispatch("", "{}")) is .Err(.InvalidArgument)
+        assert (try validate_ffi_dispatch("   ", "{}")) is .Err(.InvalidArgument)
+        assert (try validate_ffi_dispatch("encryption.status", "")) is .Err(.InvalidArgument)
+        assert (try validate_ffi_dispatch("encryption.status", "   ")) is .Err(.InvalidArgument)
+
+        // RFC 8259 JSON string extractor round-trip with Polish UTF-8, quotes, backslashes, newlines
+        let tricky = "# Tytuł\nZażółć \"gęślą\" \\ jaźń"
+        let encoded_obj = "{\"content\":${std.json.encode(tricky)}}"
+        assert extract_json_str(encoded_obj, "content")? == tricky
+    }
+}
+
+// =============================================================================
+// Formal Proof — Theorem 17: Hybrid Crypto-Delegation TCB & Fail-Closed Boundary
+//   (`Spec.explore` + `Spec.conform` + 400-trial `verify.property` / `verify.check`
+//    + 2 fail-first mutation gates via `verify.assert_all_break`)
+// =============================================================================
+
+const T17_MAX_STEPS: u8 = 4u8
+
+@derive(Copy, Eq, Hash, Show)
+struct HybridTcbState {
+    audited_crypto_calls: u8
+    blood_core_calls: u8
+    rust_fallback_calls: u8
+    rejected_calls: u8
+    crypto_tcb_intact: bool
+    boundary_fail_closed: bool
+    steps: u8
+}
+
+@derive(Copy, Eq, Hash, Show)
+enum HybridAct {
+    EncStatus
+    EncUnlockNote
+    EncLockNote
+    EncEncryptNote
+    EncDecryptNotePermanently
+    EncEncryptInline
+    EncDecryptInline
+    LockStatus
+    LockUnlock
+    LockLock
+    LockConfigure
+    LockActivity
+    CoreVaultOpen
+    CorePageRead
+    CoreSearchQuery
+    CoreCalcEval
+    FallbackBootstrap
+    FallbackSyncStatus
+    ExactMaxPayloadCrypto
+    AttackEmptyMethod
+    AttackWhitespaceMethod
+    AttackEmptyParams
+    AttackOversizedCrypto
+    AttackOversizedFallback
+}
+
+priv fn initial_tcb_state() -> HybridTcbState {
+    HybridTcbState {
+        audited_crypto_calls: 0u8
+        blood_core_calls: 0u8
+        rust_fallback_calls: 0u8
+        rejected_calls: 0u8
+        crypto_tcb_intact: true
+        boundary_fail_closed: true
+        steps: 0u8
+    }
+}
+
+priv fn act_method(a: HybridAct) -> str {
+    match a {
+        .EncStatus => "encryption.status"
+        .EncUnlockNote => "encryption.unlockNote"
+        .EncLockNote => "encryption.lockNote"
+        .EncEncryptNote => "encryption.encryptNote"
+        .EncDecryptNotePermanently => "encryption.decryptNotePermanently"
+        .EncEncryptInline => "encryption.encryptInline"
+        .EncDecryptInline => "encryption.decryptInline"
+        .LockStatus => "lock.status"
+        .LockUnlock => "lock.unlock"
+        .LockLock => "lock.lock"
+        .LockConfigure => "lock.configure"
+        .LockActivity => "lock.activity"
+        .CoreVaultOpen => "vault.open"
+        .CorePageRead => "page.read"
+        .CoreSearchQuery => "search.query"
+        .CoreCalcEval => "calc.eval"
+        .FallbackBootstrap => "app.bootstrap"
+        .FallbackSyncStatus => "sync.status"
+        .ExactMaxPayloadCrypto => "encryption.encryptNote"
+        .AttackEmptyMethod => ""
+        .AttackWhitespaceMethod => "   \t  "
+        .AttackEmptyParams => "encryption.status"
+        .AttackOversizedCrypto => "encryption.encryptNote"
+        .AttackOversizedFallback => "app.bootstrap"
+    }
+}
+
+priv fn act_params_len(a: HybridAct) -> u64 {
+    match a {
+        .ExactMaxPayloadCrypto => MAX_FFI_PAYLOAD_BYTES
+        .AttackEmptyParams => 0u64
+        .AttackOversizedCrypto => MAX_FFI_PAYLOAD_BYTES + 1u64
+        .AttackOversizedFallback => MAX_FFI_PAYLOAD_BYTES + 4096u64
+        _ => 32u64
+    }
+}
+
+priv fn act_is_valid_crypto(a: HybridAct) -> bool {
+    a is .EncStatus
+        | .EncUnlockNote
+        | .EncLockNote
+        | .EncEncryptNote
+        | .EncDecryptNotePermanently
+        | .EncEncryptInline
+        | .EncDecryptInline
+        | .LockStatus
+        | .LockUnlock
+        | .LockLock
+        | .LockConfigure
+        | .LockActivity
+        | .ExactMaxPayloadCrypto
+}
+
+priv fn act_is_blood_core(a: HybridAct) -> bool {
+    a is .CoreVaultOpen | .CorePageRead | .CoreSearchQuery | .CoreCalcEval
+}
+
+priv fn act_is_invalid_boundary(a: HybridAct) -> bool {
+    a is .AttackEmptyMethod
+        | .AttackWhitespaceMethod
+        | .AttackEmptyParams
+        | .AttackOversizedCrypto
+        | .AttackOversizedFallback
+}
+
+@derive(Copy)
+struct HybridTcbModel {
+    bug_crypto_misrouted_to_blood: bool = false
+    bug_oversized_crosses_ffi: bool = false
+}
+
+impl verify.Named<HybridAct> for HybridTcbModel {
+    fn action_name(_m: HybridTcbModel, a: HybridAct) -> str {
+        match a {
+            .EncStatus => "enc_status"
+            .EncUnlockNote => "enc_unlock_note"
+            .EncLockNote => "enc_lock_note"
+            .EncEncryptNote => "enc_encrypt_note"
+            .EncDecryptNotePermanently => "enc_decrypt_note_permanently"
+            .EncEncryptInline => "enc_encrypt_inline"
+            .EncDecryptInline => "enc_decrypt_inline"
+            .LockStatus => "lock_status"
+            .LockUnlock => "lock_unlock"
+            .LockLock => "lock_lock"
+            .LockConfigure => "lock_configure"
+            .LockActivity => "lock_activity"
+            .CoreVaultOpen => "core_vault_open"
+            .CorePageRead => "core_page_read"
+            .CoreSearchQuery => "core_search_query"
+            .CoreCalcEval => "core_calc_eval"
+            .FallbackBootstrap => "fallback_bootstrap"
+            .FallbackSyncStatus => "fallback_sync_status"
+            .ExactMaxPayloadCrypto => "exact_max_4mib_crypto"
+            .AttackEmptyMethod => "attack_empty_method"
+            .AttackWhitespaceMethod => "attack_whitespace_method"
+            .AttackEmptyParams => "attack_empty_params"
+            .AttackOversizedCrypto => "attack_oversized_crypto"
+            .AttackOversizedFallback => "attack_oversized_fallback"
+        }
+    }
+}
+
+impl verify.Model<HybridTcbState, HybridAct> for HybridTcbModel {
+    fn init(_m: HybridTcbModel, mut out: Vec<HybridTcbState>) {
+        out.push(initial_tcb_state())
+    }
+
+    fn actions(_m: HybridTcbModel, s: HybridTcbState, mut out: Vec<HybridAct>) {
+        if s.steps >= T17_MAX_STEPS {
+            return
+        }
+        out.push(.EncStatus)
+        out.push(.EncUnlockNote)
+        out.push(.EncLockNote)
+        out.push(.EncEncryptNote)
+        out.push(.EncDecryptNotePermanently)
+        out.push(.EncEncryptInline)
+        out.push(.EncDecryptInline)
+        out.push(.LockStatus)
+        out.push(.LockUnlock)
+        out.push(.LockLock)
+        out.push(.LockConfigure)
+        out.push(.LockActivity)
+        out.push(.CoreVaultOpen)
+        out.push(.CorePageRead)
+        out.push(.CoreSearchQuery)
+        out.push(.CoreCalcEval)
+        out.push(.FallbackBootstrap)
+        out.push(.FallbackSyncStatus)
+        out.push(.ExactMaxPayloadCrypto)
+        out.push(.AttackEmptyMethod)
+        out.push(.AttackWhitespaceMethod)
+        out.push(.AttackEmptyParams)
+        out.push(.AttackOversizedCrypto)
+        out.push(.AttackOversizedFallback)
+    }
+
+    fn step(m: HybridTcbModel, s: HybridTcbState, a: HybridAct) -> Option<HybridTcbState> {
+        if s.steps >= T17_MAX_STEPS {
+            return .None
+        }
+        if m.bug_crypto_misrouted_to_blood && a is .EncEncryptNote {
+            return .Some(HybridTcbState {
+                blood_core_calls: s.blood_core_calls + 1u8
+                crypto_tcb_intact: false
+                steps: s.steps + 1u8
+                ..s
+            })
+        }
+        if m.bug_oversized_crosses_ffi && a is .AttackOversizedCrypto {
+            return .Some(HybridTcbState {
+                audited_crypto_calls: s.audited_crypto_calls + 1u8
+                boundary_fail_closed: false
+                steps: s.steps + 1u8
+                ..s
+            })
+        }
+        if act_is_invalid_boundary(a) {
+            return .Some(HybridTcbState {
+                rejected_calls: s.rejected_calls + 1u8
+                steps: s.steps + 1u8
+                ..s
+            })
+        }
+        if act_is_valid_crypto(a) {
+            return .Some(HybridTcbState {
+                audited_crypto_calls: s.audited_crypto_calls + 1u8
+                steps: s.steps + 1u8
+                ..s
+            })
+        }
+        if act_is_blood_core(a) {
+            return .Some(HybridTcbState {
+                blood_core_calls: s.blood_core_calls + 1u8
+                steps: s.steps + 1u8
+                ..s
+            })
+        }
+        .Some(HybridTcbState {
+            rust_fallback_calls: s.rust_fallback_calls + 1u8
+            steps: s.steps + 1u8
+            ..s
+        })
+    }
+
+    fn check(_m: HybridTcbModel, s: HybridTcbState, mut broken: Vec<verify.FailureId>) {
+        if !s.crypto_tcb_intact {
+            broken.push(verify.FailureId.invariant("tcb", .Custom("crypto_misrouted_to_blood")))
+        }
+        if !s.boundary_fail_closed {
+            broken.push(verify.FailureId.invariant("boundary", .Custom("oversized_payload_crosses_ffi")))
+        }
+        let accounted = s.audited_crypto_calls + s.blood_core_calls + s.rust_fallback_calls + s.rejected_calls
+        if accounted != s.steps {
+            broken.push(verify.FailureId.invariant("accounting", .Custom("dispatch_conservation")))
+        }
+        if s.steps > T17_MAX_STEPS {
+            broken.push(verify.FailureId.invariant("state", .Custom("bound_violation")))
+        }
+    }
+}
+
+@derive(Copy)
+struct RealHybridBridgeSut {
+    state: HybridTcbState
+    bug_crypto_misrouted_to_blood: bool = false
+    bug_oversized_crosses_ffi: bool = false
+}
+
+priv fn sut_eval_boundary(
+    method: str
+    params_len: u64
+    bug_crypto_misrouted_to_blood: bool
+    bug_oversized_crosses_ffi: bool
+) -> HybridTarget fails { FfiError } {
+    if bug_oversized_crosses_ffi && params_len > MAX_FFI_PAYLOAD_BYTES {
+        // Planted mutant: skips the > 4 MiB guard and allows oversized payload across FFI
+        if method.trim().is_empty() {
+            fail .InvalidArgument
+        }
+        return classify_hybrid_target(method)
+    }
+    let target = check_ffi_boundary(method, params_len)?
+    if bug_crypto_misrouted_to_blood && method == "encryption.encryptNote" {
+        // Planted mutant: misroutes audited crypto into unaudited BloodCore
+        return .BloodCore
+    }
+    target
+}
+
+impl verify.Sut<HybridTcbState, HybridAct> for RealHybridBridgeSut {
+    fn reset(mut sut: RealHybridBridgeSut) {
+        sut.state = initial_tcb_state()
+    }
+
+    fn observe(sut: RealHybridBridgeSut) -> HybridTcbState {
+        sut.state
+    }
+
+    fn apply(mut sut: RealHybridBridgeSut, a: HybridAct) fails { verify.Refused } {
+        if sut.state.steps >= T17_MAX_STEPS {
+            fail verify.Refused {}
+        }
+        let method = act_method(a)
+        let params_len = act_params_len(a)
+        let res = try sut_eval_boundary(
+            method
+            params_len
+            sut.bug_crypto_misrouted_to_blood
+            sut.bug_oversized_crosses_ffi
+        )
+        let must_reject = act_is_invalid_boundary(a)
+        let must_be_crypto = act_is_valid_crypto(a)
+        match res {
+            .Ok(target) => {
+                let boundary_ok = sut.state.boundary_fail_closed && !must_reject
+                let crypto_ok = sut.state.crypto_tcb_intact && (!must_be_crypto || target == .AuditedRustCrypto)
+                match target {
+                    .AuditedRustCrypto => {
+                        sut.state = HybridTcbState {
+                            audited_crypto_calls: sut.state.audited_crypto_calls + 1u8
+                            crypto_tcb_intact: crypto_ok
+                            boundary_fail_closed: boundary_ok
+                            steps: sut.state.steps + 1u8
+                            ..sut.state
+                        }
+                    }
+                    .BloodCore => {
+                        sut.state = HybridTcbState {
+                            blood_core_calls: sut.state.blood_core_calls + 1u8
+                            crypto_tcb_intact: crypto_ok
+                            boundary_fail_closed: boundary_ok
+                            steps: sut.state.steps + 1u8
+                            ..sut.state
+                        }
+                    }
+                    .RustFallback => {
+                        sut.state = HybridTcbState {
+                            rust_fallback_calls: sut.state.rust_fallback_calls + 1u8
+                            crypto_tcb_intact: crypto_ok
+                            boundary_fail_closed: boundary_ok
+                            steps: sut.state.steps + 1u8
+                            ..sut.state
+                        }
+                    }
+                }
+            }
+            .Err(err) => {
+                let boundary_ok = sut.state.boundary_fail_closed && (!must_reject || err == .InvalidArgument)
+                sut.state = HybridTcbState {
+                    rejected_calls: sut.state.rejected_calls + 1u8
+                    boundary_fail_closed: boundary_ok
+                    steps: sut.state.steps + 1u8
+                    ..sut.state
+                }
+            }
+        }
+    }
+}
+
+priv fn pick_canonical_crypto(idx: u64) -> str {
+    match idx {
+        0u64 => "encryption.status"
+        1u64 => "encryption.unlockNote"
+        2u64 => "encryption.lockNote"
+        3u64 => "encryption.encryptNote"
+        4u64 => "encryption.decryptNotePermanently"
+        5u64 => "encryption.encryptInline"
+        6u64 => "encryption.decryptInline"
+        7u64 => "lock.status"
+        8u64 => "lock.unlock"
+        9u64 => "lock.lock"
+        10u64 => "lock.configure"
+        _ => "lock.activity"
+    }
+}
+
+priv fn pick_blood_core_prefix(idx: u64) -> str {
+    match idx {
+        0u64 => "vault."
+        1u64 => "page."
+        2u64 => "search."
+        3u64 => "tasks."
+        4u64 => "habits."
+        5u64 => "dates."
+        6u64 => "calc."
+        7u64 => "bases."
+        8u64 => "flashcards."
+        9u64 => "gym."
+        _ => "query."
+    }
+}
+
+priv fn pick_whitespace_pad(idx: u64) -> str {
+    match idx {
+        0u64 => ""
+        1u64 => " "
+        2u64 => "   "
+        _ => "\t\n "
+    }
+}
+
+priv fn theorem17_property_trial(mut t: std.Tape) -> bool {
+    let suffix = t.utf8(32u64)
+    let pad = pick_whitespace_pad(t.pick(4u64))
+    let canonical = pick_canonical_crypto(t.pick(12u64))
+    let core_prefix = pick_blood_core_prefix(t.pick(11u64))
+    let valid_len = 1u64 + t.pick(MAX_FFI_PAYLOAD_BYTES)
+    let oversized_len = MAX_FFI_PAYLOAD_BYTES + 1u64 + t.pick(2097152u64)
+
+    // 1. Every encryption.* and lock.* method ALWAYS classifies as .AuditedRustCrypto
+    let enc_method = "${pad}encryption.${suffix}${pad}"
+    let lock_method = "${pad}lock.${suffix}${pad}"
+    let crypto_routing_ok = classify_hybrid_target(canonical) == .AuditedRustCrypto
+        && classify_hybrid_target(enc_method) == .AuditedRustCrypto
+        && classify_hybrid_target(lock_method) == .AuditedRustCrypto
+        && classify_hybrid_target("${core_prefix}op") == .BloodCore
+        && (try check_ffi_boundary(canonical, valid_len)) is .Ok(.AuditedRustCrypto)
+        && (try check_ffi_boundary(enc_method, MAX_FFI_PAYLOAD_BYTES)) is .Ok(.AuditedRustCrypto)
+        && (try check_ffi_boundary(lock_method, MAX_FFI_PAYLOAD_BYTES)) is .Ok(.AuditedRustCrypto)
+
+    // 2. Empty/whitespace methods, empty params, and oversized (> 4 MiB) payloads ALWAYS fail closed
+    let blank_method = pick_whitespace_pad(t.pick(4u64))
+    let empty_method_rejected = (try check_ffi_boundary(blank_method, valid_len)) is .Err(.InvalidArgument)
+        && (try validate_ffi_dispatch(blank_method, "{}")) is .Err(.InvalidArgument)
+    let empty_params_rejected = (try check_ffi_boundary(canonical, 0u64)) is .Err(.InvalidArgument)
+        && (try validate_ffi_dispatch(canonical, blank_method)) is .Err(.InvalidArgument)
+    let oversized_rejected = (try check_ffi_boundary(canonical, oversized_len)) is .Err(.InvalidArgument)
+        && (try check_ffi_boundary(enc_method, oversized_len)) is .Err(.InvalidArgument)
+        && (try check_ffi_boundary("app.bootstrap", oversized_len)) is .Err(.InvalidArgument)
+
+    crypto_routing_ok && empty_method_rejected && empty_params_rejected && oversized_rejected
+}
+
+test "PROVED[Theorem 17]: Hybrid Crypto-Delegation TCB & Fail-Closed Boundary (explore, conform, 400-trial property, 2 mutation gates)" {
+    // 1. Exhaustive state-space model check (`Spec.explore`)
+    let sp = verify.spec<HybridTcbModel, HybridTcbState, HybridAct>(HybridTcbModel {})
+    let explored = sp.try_explore(.{ name: "theorem17_hybrid_tcb_explore", deadlock: false })
+    explored.verdict.assert_proved()
+    if explored.verdict is .Proved { stats: .Graph { states, edges, depth, .. } } {
+        assert states > 0u64 && edges > 0u64
+        let _ = dbg("PROOF[Theorem 17 - HybridCryptoTcb explore]: states=${states} edges=${edges} depth=${depth}")
+    }
+
+    // 2. Exhaustive implementation conformance against real `classify_hybrid_target` + `check_ffi_boundary`
+    let sut = RealHybridBridgeSut { state: initial_tcb_state() }
+    let conf = sp.try_conform(explored.space, mut sut, .{ name: "theorem17_hybrid_tcb_conform" })
+    conf.assert_proved()
+    if conf is .Proved { stats: .Graph { states, edges, depth, .. } } {
+        assert states > 0u64 && edges > 0u64
+        let _ = dbg("PROOF[Theorem 17 - HybridCryptoTcb conform]: states=${states} edges=${edges} depth=${depth}")
+    }
+
+    // 3. 400-trial randomized adversarial property proof (`verify.property` + `verify.check` ProofStats)
+    verify.property(.{ name: "theorem17_hybrid_tcb_property", seed: 20261701u64, trials: 400u64, shrink_replays: 128u64 }) { mut t =>
+        theorem17_property_trial(mut t)
+    }
+    let prop_proof = verify.check(.{ name: "theorem17_hybrid_tcb_check", seed: 20261702u64, trials: 400u64, shrink_replays: 128u64 }) { mut t =>
+        theorem17_property_trial(mut t)
+    }
+    prop_proof.assert_ok()
+    if prop_proof is .Sampled { accepted, rejected, masked } {
+        assert accepted == 400u64 && rejected == 0u64
+        let _ = dbg("PROOF[Theorem 17 - HybridCryptoTcb property]: accepted=${accepted} rejected=${rejected} masked=${masked}")
+    }
+
+    // 4. Fail-first mutation gates: BOTH planted security defects MUST break both model & real SUT proofs
+    let mutant_crypto_model = verify.spec<HybridTcbModel, HybridTcbState, HybridAct>(
+        HybridTcbModel { bug_crypto_misrouted_to_blood: true }
+    )
+        .try_explore(.{ name: "theorem17_mut_crypto_misrouted", deadlock: false })
+        .verdict
+
+    let mutant_oversized_model = verify.spec<HybridTcbModel, HybridTcbState, HybridAct>(
+        HybridTcbModel { bug_oversized_crosses_ffi: true }
+    )
+        .try_explore(.{ name: "theorem17_mut_oversized_crosses_ffi", deadlock: false })
+        .verdict
+
+    let bad_sut_crypto = RealHybridBridgeSut {
+        state: initial_tcb_state()
+        bug_crypto_misrouted_to_blood: true
+    }
+    let mutant_crypto_sut = sp.try_conform(
+        explored.space
+        mut bad_sut_crypto
+        .{ name: "theorem17_mut_sut_crypto_misrouted" }
+    )
+
+    let bad_sut_oversized = RealHybridBridgeSut {
+        state: initial_tcb_state()
+        bug_oversized_crosses_ffi: true
+    }
+    let mutant_oversized_sut = sp.try_conform(
+        explored.space
+        mut bad_sut_oversized
+        .{ name: "theorem17_mut_sut_oversized_crosses_ffi" }
+    )
+
+    verify.assert_all_break([
+        verify.breaks("crypto_misrouted_to_blood", mutant_crypto_model, .{})
+        verify.breaks("oversized_payload_crosses_ffi", mutant_oversized_model, .{})
+        verify.breaks("sut_crypto_misrouted_to_blood", mutant_crypto_sut, .{})
+        verify.breaks("sut_oversized_payload_crosses_ffi", mutant_oversized_sut, .{})
+    ])
+}

@@ -1,0 +1,848 @@
+namespace brulion_analytics
+
+/// Total minutes in a 24-hour day timeline (`00:00..24:00`).
+pub const MINUTES_PER_DAY: u64 = 1440u64
+
+/// Shortest permitted interval schedule in minutes (`brulion-schedule::MIN_INTERVAL_MINUTES`).
+pub const MIN_INTERVAL_MINUTES: u64 = 15u64
+
+/// Longest permitted interval schedule in minutes (31 days, `brulion-schedule::MAX_INTERVAL_MINUTES`).
+pub const MAX_INTERVAL_MINUTES: u64 = 44640u64
+
+/// Default local wall-clock hour when a schedule rule omits a time (`09:00`).
+pub const DEFAULT_SCHEDULE_HOUR: u8 = 9u8
+
+/// Origin of a placed block on a day's minute timeline.
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum BlockSource {
+    FixedEvent
+    ScheduledTask
+    BreakBuffer
+}
+
+/// An immovable calendar event occupying half-open `[start_min, end_min)` within `0..=1440`.
+@derive(Eq, Show, std.Json)
+pub struct FixedEvent {
+    pub id: str
+    pub title: str
+    pub start_min: u64
+    pub end_min: u64
+}
+
+/// A dated task candidate for automatic greedy slot placement on a day timeline.
+@derive(Eq, Show, std.Json)
+pub struct TaskToSchedule {
+    pub id: str
+    pub title: str
+    pub priority: brulion_markdown.Priority
+    pub duration_min: u64
+    /// Optional latest acceptable end minute (`<= 1440`).
+    pub deadline_min: Option<u64>
+    /// Optional earliest preferred start minute (`< 1440`).
+    pub preferred_start_min: Option<u64>
+}
+
+/// Configurable work-hours window and inter-block break buffer for automatic scheduling.
+@derive(Copy, Eq, Show, std.Json)
+pub struct WorkHoursConfig {
+    /// Start of schedulable work window in minutes from midnight (default `540` = 09:00).
+    pub work_start_min: u64
+    /// End of schedulable work window in minutes from midnight (default `1020` = 17:00).
+    pub work_end_min: u64
+    /// Minimum buffer in minutes between any scheduled task and every adjacent block (default `10`).
+    pub break_buffer_min: u64
+    /// Minimum meaningful slot granularity in minutes (default `15`).
+    pub min_slot_min: u64
+    /// When `true`, tasks with `deadline_min` are only placed if `end_min <= deadline_min`.
+    pub enforce_deadline: bool
+}
+
+/// Standard 09:00–17:00 work window with 10-minute break buffers and deadline enforcement.
+pub fn WorkHoursConfig.default_config() -> WorkHoursConfig {
+    WorkHoursConfig {
+        work_start_min: 540u64
+        work_end_min: 1020u64
+        break_buffer_min: 10u64
+        min_slot_min: 15u64
+        enforce_deadline: true
+    }
+}
+
+/// A single placed block on the day timeline `[start_min, end_min)`.
+@derive(Eq, Show, std.Json)
+pub struct TimeBlock {
+    pub id: str
+    pub title: str
+    pub source: BlockSource
+    pub start_min: u64
+    pub end_min: u64
+    pub priority: brulion_markdown.Priority
+}
+
+/// Detected overlap between two blocks on the day timeline.
+@derive(Eq, Show, std.Json)
+pub struct ScheduleConflict {
+    pub first_id: str
+    pub second_id: str
+    pub overlap_start_min: u64
+    pub overlap_end_min: u64
+    pub overlap_minutes: u64
+}
+
+/// Task that could not be placed into the day's work window without violating constraints.
+@derive(Eq, Show, std.Json)
+pub struct UnscheduledTask {
+    pub id: str
+    pub title: str
+    pub duration_min: u64
+    pub reason: str
+}
+
+/// Complete planned day timeline with fixed events, placed tasks, conflicts, and utilization metrics.
+@derive(Eq, Show, std.Json)
+pub struct DaySchedule {
+    pub date: brulion_dates.Date
+    pub work_start_min: u64
+    pub work_end_min: u64
+    pub break_buffer_min: u64
+    pub blocks: Vec<TimeBlock>
+    pub conflicts: Vec<ScheduleConflict>
+    pub unscheduled: Vec<UnscheduledTask>
+    pub free_minutes_in_work_window: u64
+    pub scheduled_task_minutes: u64
+    pub fixed_event_minutes: u64
+}
+
+/// Numeric weight for greedy priority ordering (`Highest = 5` .. `None = 0`).
+pub fn priority_rank(p: brulion_markdown.Priority) -> u8 {
+    match p {
+        .Highest => 5u8
+        .High => 4u8
+        .Medium => 3u8
+        .Low => 2u8
+        .Lowest => 1u8
+        .None => 0u8
+    }
+}
+
+/// Returns `true` iff half-open intervals `[a_start, a_end)` and `[b_start, b_end)` strictly overlap.
+pub fn blocks_overlap(a_start: u64, a_end: u64, b_start: u64, b_end: u64) -> bool {
+    a_start < b_end && b_start < a_end
+}
+
+/// Detects all pairwise overlapping blocks in `blocks`.
+pub fn detect_conflicts(blocks: [TimeBlock]) -> Vec<ScheduleConflict> {
+    let out: Vec<ScheduleConflict> = []
+    let n = blocks.len()
+    for i in 0..n {
+        let a = blocks[i]
+        for j in (i + 1u64)..n {
+            let b = blocks[j]
+            if blocks_overlap(a.start_min, a.end_min, b.start_min, b.end_min) {
+                let s = std.num.max(a.start_min, b.start_min)
+                let e = std.num.min(a.end_min, b.end_min)
+                out.push(ScheduleConflict {
+                    first_id: a.id.clone()
+                    second_id: b.id.clone()
+                    overlap_start_min: s
+                    overlap_end_min: e
+                    overlap_minutes: e - s
+                })
+            }
+        }
+    }
+    out
+}
+
+/// Returns `true` if ANY `.ScheduledTask` block overlaps any other block (fixed event or scheduled task).
+pub fn has_scheduled_overlaps(schedule: DaySchedule) -> bool {
+    let n = schedule.blocks.len()
+    for i in 0..n {
+        let a = schedule.blocks[i]
+        for j in (i + 1u64)..n {
+            let b = schedule.blocks[j]
+            if (a.source is .ScheduledTask || b.source is .ScheduledTask)
+                && blocks_overlap(a.start_min, a.end_min, b.start_min, b.end_min)
+            {
+                return true
+            }
+        }
+    }
+    false
+}
+
+/// Verifies that every `.ScheduledTask` block sits strictly inside `[work_start_min, work_end_min]`.
+pub fn scheduled_within_work_window(schedule: DaySchedule) -> bool {
+    for b in schedule.blocks {
+        if b.source is .ScheduledTask {
+            if b.start_min < schedule.work_start_min
+                || b.end_min > schedule.work_end_min
+                || b.start_min >= b.end_min
+            {
+                return false
+            }
+        }
+    }
+    true
+}
+
+/// Verifies that every `.ScheduledTask` block maintains at least `break_buffer_min` separation
+/// from every other block on the timeline.
+pub fn scheduled_respects_buffer(schedule: DaySchedule) -> bool {
+    let buf = schedule.break_buffer_min
+    let n = schedule.blocks.len()
+    for i in 0..n {
+        let a = schedule.blocks[i]
+        for j in (i + 1u64)..n {
+            let b = schedule.blocks[j]
+            if a.source is .ScheduledTask || b.source is .ScheduledTask {
+                let a_before_b = a.end_min + buf <= b.start_min
+                let b_before_a = b.end_min + buf <= a.start_min
+                if !a_before_b && !b_before_a {
+                    return false
+                }
+            }
+        }
+    }
+    true
+}
+
+priv fn sort_blocks_chronological(mut blocks: Vec<TimeBlock>) {
+    blocks.sort_by { (a: TimeBlock, b: TimeBlock) -> Ordering =>
+        if a.start_min < b.start_min {
+            .Less
+        } else if a.start_min > b.start_min {
+            .Greater
+        } else if a.end_min < b.end_min {
+            .Less
+        } else if a.end_min > b.end_min {
+            .Greater
+        } else {
+            a.id.cmp(b.id)
+        }
+    }
+}
+
+/// Finds the earliest minute `ts` in `[min_start, max_end - duration_min]` such that
+/// `[ts, ts + duration_min)` has at least `buffer_min` gap from every block in sorted `occupied`.
+pub fn find_earliest_slot(
+    occupied: [TimeBlock],
+    duration_min: u64,
+    min_start: u64,
+    max_end: u64,
+    buffer_min: u64,
+) -> Option<u64> {
+    if duration_min == 0u64 || min_start >= max_end || duration_min > max_end - min_start {
+        return .None
+    }
+    let cand = min_start
+    for b in occupied {
+        if cand + duration_min > max_end {
+            return .None
+        }
+        if cand + duration_min + buffer_min <= b.start_min {
+            return .Some(cand)
+        }
+        let after = b.end_min + buffer_min
+        if after > cand {
+            cand = after
+        }
+    }
+    if cand + duration_min <= max_end {
+        .Some(cand)
+    } else {
+        .None
+    }
+}
+
+/// Computes exact merged occupied minutes clipped to `[win_start, win_end]`.
+priv fn occupied_minutes_in_window(blocks: [TimeBlock], win_start: u64, win_end: u64) -> u64 {
+    if win_start >= win_end || blocks.is_empty() {
+        return 0u64
+    }
+    let spans: Vec<(u64, u64)> = []
+    for b in blocks {
+        let s = std.num.max(b.start_min, win_start)
+        let e = std.num.min(b.end_min, win_end)
+        if s < e {
+            spans.push((s, e))
+        }
+    }
+    if spans.is_empty() {
+        return 0u64
+    }
+    spans.sort_by { (a: (u64, u64), b: (u64, u64)) -> Ordering =>
+        if a.0 < b.0 {
+            .Less
+        } else if a.0 > b.0 {
+            .Greater
+        } else if a.1 < b.1 {
+            .Less
+        } else if a.1 > b.1 {
+            .Greater
+        } else {
+            .Equal
+        }
+    }
+    let total = 0u64
+    let cur_s = spans[0u64].0
+    let cur_e = spans[0u64].1
+    for i in 1..spans.len() {
+        let sp = spans[i]
+        if sp.0 <= cur_e {
+            if sp.1 > cur_e {
+                cur_e = sp.1
+            }
+        } else {
+            total = total + (cur_e - cur_s)
+            cur_s = sp.0
+            cur_e = sp.1
+        }
+    }
+    total + (cur_e - cur_s)
+}
+
+/// Plans a full day time-block schedule over `events` and `tasks` inside `config`'s work window.
+///
+/// Guarantees:
+/// - Every fixed event is preserved verbatim and fixed-vs-fixed conflicts are reported.
+/// - Tasks are greedily ordered by (priority desc, deadline asc, duration asc, id asc).
+/// - Every placed `.ScheduledTask` lies strictly within `[config.work_start_min, config.work_end_min]`.
+/// - Zero overlaps exist between any `.ScheduledTask` and any other block, with `>= break_buffer_min` clearance.
+pub fn plan_day_schedule(
+    date: brulion_dates.Date,
+    events: [FixedEvent],
+    tasks: [TaskToSchedule],
+    config: WorkHoursConfig,
+) -> DaySchedule fails { AnalyticsError } {
+    if !brulion_dates.is_valid_date(date.year, date.month, date.day) {
+        fail .InvalidDate
+    }
+    if config.work_start_min >= config.work_end_min
+        || config.work_end_min > MINUTES_PER_DAY
+        || config.break_buffer_min > 240u64
+    {
+        fail .InvalidWindow
+    }
+
+    let blocks: Vec<TimeBlock> = []
+    let fixed_event_minutes = 0u64
+    for ev in events {
+        if ev.start_min >= ev.end_min || ev.end_min > MINUTES_PER_DAY {
+            fail .InvalidWindow
+        }
+        fixed_event_minutes = fixed_event_minutes + (ev.end_min - ev.start_min)
+        blocks.push(TimeBlock {
+            id: ev.id.clone()
+            title: ev.title.clone()
+            source: .FixedEvent
+            start_min: ev.start_min
+            end_min: ev.end_min
+            priority: .None
+        })
+    }
+    sort_blocks_chronological(mut blocks)
+    let conflicts = detect_conflicts(blocks.view_of())
+
+    // Copy and greedily sort candidate tasks: priority desc, deadline asc, duration asc, id asc.
+    let ordered: Vec<TaskToSchedule> = []
+    for t in tasks {
+        ordered.push(t.clone())
+    }
+    ordered.sort_by { (a: TaskToSchedule, b: TaskToSchedule) -> Ordering =>
+        let pa = priority_rank(a.priority)
+        let pb = priority_rank(b.priority)
+        if pa > pb {
+            .Less
+        } else if pa < pb {
+            .Greater
+        } else {
+            let da = match a.deadline_min {
+                .Some(v) => v
+                .None => MINUTES_PER_DAY + 1u64
+            }
+            let db = match b.deadline_min {
+                .Some(v) => v
+                .None => MINUTES_PER_DAY + 1u64
+            }
+            if da < db {
+                .Less
+            } else if da > db {
+                .Greater
+            } else if a.duration_min < b.duration_min {
+                .Less
+            } else if a.duration_min > b.duration_min {
+                .Greater
+            } else {
+                a.id.cmp(b.id)
+            }
+        }
+    }
+
+    let unscheduled: Vec<UnscheduledTask> = []
+    let scheduled_task_minutes = 0u64
+    for task in move ordered {
+        if task.duration_min == 0u64 || task.duration_min > MINUTES_PER_DAY {
+            unscheduled.push(UnscheduledTask {
+                id: task.id
+                title: task.title
+                duration_min: task.duration_min
+                reason: "invalid_duration"
+            })
+            continue
+        }
+        let min_start = match task.preferred_start_min {
+            .Some(ps) => std.num.max(config.work_start_min, ps)
+            .None => config.work_start_min
+        }
+        let max_end = if config.enforce_deadline {
+            match task.deadline_min {
+                .Some(dl) => std.num.min(config.work_end_min, dl)
+                .None => config.work_end_min
+            }
+        } else {
+            config.work_end_min
+        }
+        if min_start >= max_end || task.duration_min > max_end - min_start {
+            let reason = if config.enforce_deadline && task.deadline_min.is_some() {
+                "deadline_unreachable"
+            } else {
+                "no_free_slot"
+            }
+            unscheduled.push(UnscheduledTask {
+                id: task.id
+                title: task.title
+                duration_min: task.duration_min
+                reason
+            })
+            continue
+        }
+
+        let slot = find_earliest_slot(
+            blocks.view_of(),
+            task.duration_min,
+            min_start,
+            max_end,
+            config.break_buffer_min,
+        )
+        match slot {
+            .Some(ts) => {
+                let te = ts + task.duration_min
+                scheduled_task_minutes = scheduled_task_minutes + task.duration_min
+                blocks.push(TimeBlock {
+                    id: task.id
+                    title: task.title
+                    source: .ScheduledTask
+                    start_min: ts
+                    end_min: te
+                    priority: task.priority
+                })
+                sort_blocks_chronological(mut blocks)
+            }
+            .None => {
+                let reason = if config.enforce_deadline && task.deadline_min.is_some() {
+                    "deadline_unreachable"
+                } else {
+                    "no_free_slot"
+                }
+                unscheduled.push(UnscheduledTask {
+                    id: task.id
+                    title: task.title
+                    duration_min: task.duration_min
+                    reason
+                })
+            }
+        }
+    }
+
+    let work_span = config.work_end_min - config.work_start_min
+    let occ = occupied_minutes_in_window(blocks.view_of(), config.work_start_min, config.work_end_min)
+    let free_min = if occ >= work_span { 0u64 } else { work_span - occ }
+
+    DaySchedule {
+        date
+        work_start_min: config.work_start_min
+        work_end_min: config.work_end_min
+        break_buffer_min: config.break_buffer_min
+        blocks
+        conflicts
+        unscheduled
+        free_minutes_in_work_window: free_min
+        scheduled_task_minutes
+        fixed_event_minutes
+    }
+}
+
+/// Extracts open vault tasks due on `date` into `TaskToSchedule` candidates for `plan_day_schedule`.
+pub fn tasks_from_vault_for_date(
+    idx: brulion_index.VaultIndex,
+    date: brulion_dates.Date,
+    default_duration_min: u64,
+) -> Vec<TaskToSchedule> {
+    let dur = std.num.max(default_duration_min, 15u64)
+    let all = idx.all_tasks(false)
+    let out: Vec<TaskToSchedule> = []
+    for t in move all {
+        if t.due is .Some(dt) && dt.date == date {
+            let dl: Option<u64> = match dt.time {
+                .Some(tm) => .Some(tm.hour.to_u64() * 60u64 + tm.minute.to_u64())
+                .None => .None
+            }
+            out.push(TaskToSchedule {
+                id: "${t.path}:${t.line_idx}"
+                title: t.text
+                priority: t.priority
+                duration_min: dur
+                deadline_min: dl
+                preferred_start_min: .None
+            })
+        }
+    }
+    out
+}
+
+/// Renders a planned `DaySchedule` as localized Markdown (Polish, English, or German).
+pub fn render_day_schedule_markdown(schedule: DaySchedule, locale: UiLocale) -> str {
+    let out = std.text.Builder.with_capacity(512u64)
+    let d_str = brulion_dates.format_date(schedule.date)
+    let heading = match locale {
+        .Polish => "# Plan dnia ${d_str}\n\n"
+        .English => "# Day Schedule ${d_str}\n\n"
+        .German => "# Tagesplan ${d_str}\n\n"
+    }
+    out.push_str(heading)
+    let w_from = format_minutes_hm(schedule.work_start_min)
+    let w_to = format_minutes_hm(schedule.work_end_min)
+    match locale {
+        .Polish => out.push_str("- Godziny pracy: ${w_from}–${w_to} (bufor: ${schedule.break_buffer_min} min)\n")
+        .English => out.push_str("- Work window: ${w_from}–${w_to} (buffer: ${schedule.break_buffer_min} min)\n")
+        .German => out.push_str("- Arbeitszeit: ${w_from}–${w_to} (Puffer: ${schedule.break_buffer_min} Min.)\n")
+    }
+    match locale {
+        .Polish => out.push_str("- Zaplanowane zadania: ${schedule.scheduled_task_minutes} min | Wolny czas: ${schedule.free_minutes_in_work_window} min\n\n")
+        .English => out.push_str("- Scheduled tasks: ${schedule.scheduled_task_minutes} min | Free time: ${schedule.free_minutes_in_work_window} min\n\n")
+        .German => out.push_str("- Geplante Aufgaben: ${schedule.scheduled_task_minutes} Min. | Freie Zeit: ${schedule.free_minutes_in_work_window} Min.\n\n")
+    }
+    for b in schedule.blocks {
+        let s = format_minutes_hm(b.start_min)
+        let e = format_minutes_hm(b.end_min)
+        let tag = match b.source {
+            .FixedEvent => match locale {
+                .Polish => "[wydarzenie]"
+                .English => "[event]"
+                .German => "[Termin]"
+            }
+            .ScheduledTask => match locale {
+                .Polish => "[zadanie]"
+                .English => "[task]"
+                .German => "[Aufgabe]"
+            }
+            .BreakBuffer => match locale {
+                .Polish => "[przerwa]"
+                .English => "[break]"
+                .German => "[Pause]"
+            }
+        }
+        out.push_str("- ${s}–${e} ${tag} ${b.title}\n")
+    }
+    if !schedule.unscheduled.is_empty() {
+        let uhead = match locale {
+            .Polish => "\n## Niezaplanowane zadania\n\n"
+            .English => "\n## Unscheduled Tasks\n\n"
+            .German => "\n## Nicht eingeplante Aufgaben\n\n"
+        }
+        out.push_str(uhead)
+        for u in schedule.unscheduled {
+            out.push_str("- ${u.title} (${u.duration_min} min: ${u.reason})\n")
+        }
+    }
+    out.finish()
+}
+
+// =============================================================================
+// Recurring / Interval / One-shot Schedule Rules (`brulion-schedule`)
+// =============================================================================
+
+/// When a recurring or scheduled automation/conversation runs (`brulion-schedule::When`).
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum ScheduleWhen {
+    Once { date: brulion_dates.Date, time: brulion_dates.Time }
+    Repeat { rule: brulion_dates.RecurrenceRule, time: brulion_dates.Time }
+    Interval { minutes: u64 }
+    WebhookOnly
+}
+
+/// Validates a `ScheduleWhen` rule (`Repeat` forbids `when_done`; `Interval` requires `15..=44640` min).
+pub fn is_valid_when(when: ScheduleWhen) -> bool {
+    match when {
+        .Once { date, time } => brulion_dates.is_valid_date(date.year, date.month, date.day)
+            && brulion_dates.is_valid_time(time.hour, time.minute)
+        .Repeat { rule, time } => !rule.when_done
+            && rule.interval >= 1u64
+            && rule.interval <= 1000u64
+            && brulion_dates.is_valid_time(time.hour, time.minute)
+        .Interval { minutes } => minutes >= MIN_INTERVAL_MINUTES && minutes <= MAX_INTERVAL_MINUTES
+        .WebhookOnly => true
+    }
+}
+
+priv fn parse_interval_minutes(folded: str) -> Option<Result<u64, AnalyticsError>> {
+    if folded == "hourly" || folded == "co godzine" || folded == "stundlich" || folded == "jede stunde" {
+        return .Some(.Ok(60u64))
+    }
+    if folded == "co pol godziny" || folded == "every half hour" || folded == "every half an hour"
+        || folded == "jede halbe stunde" || folded == "alle halbe stunde"
+    {
+        return .Some(.Ok(30u64))
+    }
+    if folded == "co kwadrans" || folded == "every quarter hour" || folded == "every quarter of an hour"
+        || folded == "jede viertelstunde" || folded == "alle viertelstunde"
+    {
+        return .Some(.Ok(15u64))
+    }
+    let words = split_ascii_words(folded)
+    if words.len() < 2u64 || words.len() > 3u64 {
+        return .None
+    }
+    let lead = words[0u64]
+    if lead != "co" && lead != "every" && lead != "each" && lead != "alle" && lead != "jede" {
+        return .None
+    }
+    let cnt = 1u64
+    let unit_str = ""
+    if words.len() == 2u64 {
+        unit_str = words[1u64].clone()
+    } else {
+        match parse_strict_u64(words[1u64]) {
+            .Some(v) => {
+                cnt = v
+                unit_str = words[2u64].clone()
+            }
+            .None => return .None
+        }
+    }
+    let is_hour = unit_str == "h" || unit_str == "hr" || unit_str == "hrs"
+        || unit_str == "hour" || unit_str == "hours"
+        || unit_str == "godz" || unit_str == "godz." || unit_str == "godzina" || unit_str == "godzine" || unit_str == "godziny" || unit_str == "godzin"
+        || unit_str == "stunde" || unit_str == "stunden" || unit_str == "std" || unit_str == "std."
+    let is_min = unit_str == "m" || unit_str == "min" || unit_str == "min." || unit_str == "mins"
+        || unit_str == "minute" || unit_str == "minutes" || unit_str == "minuten"
+        || unit_str == "minuta" || unit_str == "minute" || unit_str == "minuty" || unit_str == "minut"
+    if !is_hour && !is_min {
+        return .None
+    }
+    if cnt == 0u64 || cnt > MAX_INTERVAL_MINUTES {
+        return .Some(.Err(.InvalidInterval))
+    }
+    let mins = if is_hour { cnt * 60u64 } else { cnt }
+    if mins < MIN_INTERVAL_MINUTES || mins > MAX_INTERVAL_MINUTES {
+        .Some(.Err(.InvalidInterval))
+    } else {
+        .Some(.Ok(mins))
+    }
+}
+
+priv fn parse_inline_time_token(tok: str) -> Option<brulion_dates.Time> {
+    let direct = try brulion_dates.parse_time(tok)
+    if direct is .Ok(t) {
+        return .Some(t)
+    }
+    if parse_strict_u64(tok) is .Some(h) && h <= 23u64 {
+        return .Some(brulion_dates.Time { hour: h.to_u8(), minute: 0u8 })
+    }
+    if tok.ends_with("am") && tok.len() >= 3u64 {
+        if parse_strict_u64(slice_bytes(tok, 0u64, tok.len() - 2u64)) is .Some(h) && h >= 1u64 && h <= 12u64 {
+            let hh = if h == 12u64 { 0u8 } else { h.to_u8() }
+            return .Some(brulion_dates.Time { hour: hh, minute: 0u8 })
+        }
+    }
+    if tok.ends_with("pm") && tok.len() >= 3u64 {
+        if parse_strict_u64(slice_bytes(tok, 0u64, tok.len() - 2u64)) is .Some(h) && h >= 1u64 && h <= 12u64 {
+            let hh = if h == 12u64 { 12u8 } else { (h + 12u64).to_u8() }
+            return .Some(brulion_dates.Time { hour: hh, minute: 0u8 })
+        }
+    }
+    .None
+}
+
+/// Parses a Polish, English, or German schedule phrase into `ScheduleWhen` (`brulion-schedule::parse_when`).
+pub fn parse_when_phrase(text: str, now: brulion_dates.DateTime) -> ScheduleWhen fails { AnalyticsError } {
+    let trimmed = simplify_ws(text)
+    if trimmed.is_empty() {
+        fail .InvalidSchedule
+    }
+    let folded = brulion_vault.fold_search(trimmed)
+
+    // 1. Interval ("co 3 godziny", "every 30 minutes", "stündlich")
+    if parse_interval_minutes(folded) is .Some(res) {
+        match res {
+            .Ok(mins) => return .Interval { minutes: mins }
+            .Err(err) => fail err
+        }
+    }
+
+    let default_time = brulion_dates.Time { hour: DEFAULT_SCHEDULE_HOUR, minute: 0u8 }
+
+    // 2. Direct recurrence rule without time ("codziennie", "weekdays", "täglich")
+    let direct_rec = try brulion_dates.parse_recurrence(trimmed)
+    if direct_rec is .Ok(rule) {
+        if rule.when_done {
+            fail .InvalidSchedule
+        }
+        return .Repeat { rule, time: default_time }
+    }
+
+    // 3. Recurrence rule paired with `o`/`at`/`um` time suffix ("codziennie o 7:30", "weekdays at 8", "täglich um 7:30")
+    let words = split_ascii_words(trimmed)
+    let n = words.len()
+    if n >= 3u64 {
+        let sep_idx = 0u64
+        for i in 1..(n - 1u64) {
+            let wlo = brulion_vault.fold_case(words[i])
+            if wlo == "o" || wlo == "at" || wlo == "um" {
+                sep_idx = i
+            }
+        }
+        if sep_idx > 0u64 && sep_idx + 1u64 < n {
+            let left_parts: Vec<str> = []
+            for j in 0..sep_idx {
+                left_parts.push(words[j].clone())
+            }
+            let left_phrase = std.text.join(left_parts, " ")
+            let time_tok = brulion_vault.fold_case(words[sep_idx + 1u64])
+            if parse_inline_time_token(time_tok) is .Some(tm) {
+                let rec = try brulion_dates.parse_recurrence(left_phrase)
+                if rec is .Ok(rule) {
+                    if rule.when_done {
+                        fail .InvalidSchedule
+                    }
+                    return .Repeat { rule, time: tm }
+                }
+            }
+        }
+    }
+
+    // 4. One-shot future natural date/time ("jutro o 8", "2026-12-30 18:00", "tomorrow at 8am")
+    let nat = try brulion_dates.parse_natural_datetime(trimmed, now)
+    if nat is .Ok(dt) {
+        let tm = match dt.time {
+            .Some(t) => t
+            .None => default_time
+        }
+        let target_min = brulion_dates.datetime_to_minutes(brulion_dates.DateTime { date: dt.date, time: .Some(tm) }, default_time)
+        let now_min = brulion_dates.datetime_to_minutes(now, brulion_dates.Time { hour: 0u8, minute: 0u8 })
+        if target_min <= now_min {
+            fail .InvalidSchedule
+        }
+        return .Once { date: dt.date, time: tm }
+    }
+
+    fail .InvalidSchedule
+}
+
+priv fn format_clock_compact(t: brulion_dates.Time) -> str {
+    "${t.hour}:${zero_pad_u64(t.minute.to_u64(), 2u64)}"
+}
+
+/// Formats `ScheduleWhen` back into Polish, English, or German words (`brulion-schedule::describe_when`).
+pub fn describe_when(when: ScheduleWhen, locale: UiLocale) -> str {
+    match when {
+        .WebhookOnly => match locale {
+            .Polish => "tylko przez webhook"
+            .English => "only by its webhook"
+            .German => "nur über seinen Webhook"
+        }
+        .Interval { minutes } => {
+            if minutes % 60u64 != 0u64 {
+                match locale {
+                    .Polish => "co ${minutes} ${polish_plural(minutes, "minutę", "minuty", "minut")}"
+                    .English => "every ${minutes} minutes"
+                    .German => "alle ${minutes} Minuten"
+                }
+            } else {
+                let h = minutes / 60u64
+                if h == 1u64 {
+                    match locale {
+                        .Polish => "co godzinę"
+                        .English => "every hour"
+                        .German => "stündlich"
+                    }
+                } else {
+                    match locale {
+                        .Polish => "co ${h} ${polish_plural(h, "godzinę", "godziny", "godzin")}"
+                        .English => "every ${h} hours"
+                        .German => "alle ${h} Stunden"
+                    }
+                }
+            }
+        }
+        .Repeat { rule, time } => {
+            let r_txt = brulion_dates.format_recurrence(rule)
+            let clk = format_clock_compact(time)
+            match locale {
+                .Polish => "${r_txt} o ${clk}"
+                .English => "${r_txt} at ${clk}"
+                .German => "${r_txt} um ${clk}"
+            }
+        }
+        .Once { date, time } => {
+            let d_txt = brulion_dates.format_date(date)
+            let clk = format_clock_compact(time)
+            match locale {
+                .Polish => "jednorazowo: ${d_txt} o ${clk}"
+                .English => "once: ${d_txt} at ${clk}"
+                .German => "einmalig: ${d_txt} um ${clk}"
+            }
+        }
+    }
+}
+
+/// Computes the next local wall-clock run strictly after `after` (`None` if no future run exists).
+pub fn next_scheduled_run(when: ScheduleWhen, after: brulion_dates.DateTime) -> Option<brulion_dates.DateTime> {
+    if !is_valid_when(when) {
+        return .None
+    }
+    let midnight = brulion_dates.Time { hour: 0u8, minute: 0u8 }
+    let after_time = match after.time {
+        .Some(t) => t
+        .None => midnight
+    }
+    let after_min = brulion_dates.datetime_to_minutes(after, midnight)
+    match when {
+        .WebhookOnly => .None
+        .Once { date, time } => {
+            let dt = brulion_dates.DateTime { date, time: .Some(time) }
+            if brulion_dates.datetime_to_minutes(dt, midnight) > after_min {
+                .Some(dt)
+            } else {
+                .None
+            }
+        }
+        .Interval { minutes } => {
+            let next_min = after_min + minutes.to_i64()
+            let days = if next_min >= 0i64 { next_min / 1440i64 } else { (next_min - 1439i64) / 1440i64 }
+            let rem = next_min - days * 1440i64
+            let h = (rem / 60i64).to_u8()
+            let m = (rem % 60i64).to_u8()
+            .Some(brulion_dates.DateTime {
+                date: brulion_dates.epoch_days_to_date(days)
+                time: .Some(brulion_dates.Time { hour: h, minute: m })
+            })
+        }
+        .Repeat { rule, time } => {
+            let rule_min = time.hour.to_u64() * 60u64 + time.minute.to_u64()
+            let after_tod = after_time.hour.to_u64() * 60u64 + after_time.minute.to_u64()
+            let wd = brulion_dates.iso_weekday(after.date)
+            let can_today = match rule.unit {
+                .Weekday => wd <= 5u8 && rule_min > after_tod
+                _ => rule_min > after_tod
+            }
+            if can_today {
+                .Some(brulion_dates.DateTime { date: after.date, time: .Some(time) })
+            } else {
+                let next_day = brulion_dates.next_occurrence(rule, after.date, after.date)
+                .Some(brulion_dates.DateTime { date: next_day, time: .Some(time) })
+            }
+        }
+    }
+}

@@ -1,0 +1,1448 @@
+namespace brulion_editor
+
+const MAX_VIM_UNDO_DEPTH: u64 = 256u64
+const MAX_VIM_COUNT: u64 = 10000u64
+
+/// Decoded single keystroke fed into the Vim state machine.
+@derive(Copy, Eq, Show)
+priv enum VimKey {
+    Char(u32)
+    Esc
+    Enter
+    Backspace
+    Tab
+}
+
+/// Decodes a Vim key string supporting both raw characters/control bytes and `<Esc>`, `<CR>`,
+/// `<Enter>`, `<BS>`, `<Backspace>`, `<Tab>`, `<Space>`, `<lt>` notation.
+priv fn tokenize_vim_keys(keys: str) -> Vec<VimKey> {
+    let out: Vec<VimKey> = []
+    let cps = collect_codepoints(keys)
+    let n = cps.len()
+    let i = 0u64
+
+    while i < n {
+        let cp = cps[i]
+        if cp == 27u32 {
+            out.push(.Esc)
+            i = i + 1u64
+            continue
+        }
+        if cp == 10u32 || cp == 13u32 {
+            out.push(.Enter)
+            i = i + 1u64
+            continue
+        }
+        if cp == 8u32 || cp == 127u32 {
+            out.push(.Backspace)
+            i = i + 1u64
+            continue
+        }
+        if cp == 9u32 {
+            out.push(.Tab)
+            i = i + 1u64
+            continue
+        }
+        // Check `<Special>` notation
+        if cp == 60u32 {
+            let close = 0u64
+            let found = false
+            let limit = if i + 14u64 < n { i + 14u64 } else { n }
+            let j = i + 1u64
+            while j < limit {
+                if cps[j] == 62u32 {
+                    close = j
+                    found = true
+                    break
+                }
+                if cps[j] == 60u32 || cps[j] == 32u32 {
+                    break
+                }
+                j = j + 1u64
+            }
+            if found && close > i + 1u64 {
+                let name = to_ascii_lower(codepoints_to_str(cps.view_of(), i + 1u64, close))
+                if name == "esc" || name == "escape" {
+                    out.push(.Esc)
+                    i = close + 1u64
+                    continue
+                } else if name == "cr" || name == "enter" || name == "return" {
+                    out.push(.Enter)
+                    i = close + 1u64
+                    continue
+                } else if name == "bs" || name == "backspace" {
+                    out.push(.Backspace)
+                    i = close + 1u64
+                    continue
+                } else if name == "tab" {
+                    out.push(.Tab)
+                    i = close + 1u64
+                    continue
+                } else if name == "space" {
+                    out.push(.Char(32u32))
+                    i = close + 1u64
+                    continue
+                } else if name == "lt" {
+                    out.push(.Char(60u32))
+                    i = close + 1u64
+                    continue
+                }
+            }
+        }
+        out.push(.Char(cp))
+        i = i + 1u64
+    }
+    out
+}
+
+/// Returns the number of Unicode codepoints in `line`.
+priv fn line_char_len(line: str) -> u64 {
+    let count = 0u64
+    for _cp in line.chars() {
+        count = count + 1u64
+    }
+    count
+}
+
+/// Classifies a codepoint for Vim word motions: 0 = space, 1 = word char, 2 = punctuation.
+priv fn vim_char_class(cp: u32) -> u8 {
+    if is_space_cp(cp) {
+        0u8
+    } else if is_word_cp(cp) {
+        1u8
+    } else {
+        2u8
+    }
+}
+
+/// Enforces the fundamental Vim buffer and cursor invariants:
+/// - `lines.len() >= 1`
+/// - `0 <= cursor_line < lines.len()`
+/// - `0 <= cursor_col <= line_len` in `.Insert`, or `< max(1, line_len)` in non-Insert modes.
+priv fn clamp_vim_cursor(mut s: VimState) {
+    if s.lines.is_empty() {
+        s.lines.push("")
+    }
+    if s.cursor_line >= s.lines.len() {
+        s.cursor_line = s.lines.len() - 1u64
+    }
+    let llen = line_char_len(s.lines[s.cursor_line])
+    if s.mode is .Insert {
+        if s.cursor_col > llen {
+            s.cursor_col = llen
+        }
+    } else if llen == 0u64 {
+        s.cursor_col = 0u64
+    } else if s.cursor_col >= llen {
+        s.cursor_col = llen - 1u64
+    }
+    if s.visual_anchor_line >= s.lines.len() {
+        s.visual_anchor_line = s.lines.len() - 1u64
+    }
+    let alen = line_char_len(s.lines[s.visual_anchor_line])
+    if alen == 0u64 {
+        s.visual_anchor_col = 0u64
+    } else if s.visual_anchor_col >= alen {
+        s.visual_anchor_col = alen - 1u64
+    }
+}
+
+/// Creates a new `VimState` initialized from `text` in `.Normal` mode at `(0, 0)`.
+pub fn VimState.new(text: str) -> VimState {
+    let split = split_lines_lossless(text)
+    let lines: Vec<str> = []
+    for l in split.lines {
+        lines.push(strip_trailing_cr(l))
+    }
+    if lines.is_empty() {
+        lines.push("")
+    }
+    VimState {
+        mode: .Normal
+        lines: move lines
+        cursor_line: 0u64
+        cursor_col: 0u64
+        visual_anchor_line: 0u64
+        visual_anchor_col: 0u64
+        register: ""
+        register_linewise: false
+        registers: []
+        pending_count: 0u64
+        pending_op: ""
+        pending_register: ""
+        command_buf: ""
+        command_out: ""
+        dirty: false
+        quit_requested: false
+        undo_stack: []
+    }
+}
+
+/// Resets modal and pending operator state back to `.Normal` (`vim.reset`), clearing all pending
+/// counts, operators, register prefixes, and command buffers while keeping cursor strictly in bounds.
+pub fn VimState.reset(mut s: VimState) {
+    s.mode = .Normal
+    s.pending_count = 0u64
+    s.pending_op = ""
+    s.pending_register = ""
+    s.command_buf = ""
+    s.command_out = ""
+    s.quit_requested = false
+    clamp_vim_cursor(mut s)
+}
+
+/// Joins all buffer lines with `"\n"`.
+pub fn VimState.text(s: VimState) -> str {
+    let out = std.text.Builder.with_capacity(s.lines.len() * 16u64)
+    for i in 0..s.lines.len() {
+        if i > 0u64 {
+            out.push_byte(10u8)
+        }
+        out.push_str(s.lines[i])
+    }
+    out.finish()
+}
+
+/// Returns the current `VimFeedResult` view of `s`.
+pub fn VimState.snapshot(s: VimState) -> VimFeedResult {
+    VimFeedResult {
+        mode: s.mode
+        lines: s.lines.clone()
+        cursor_line: s.cursor_line
+        cursor_col: s.cursor_col
+        register: s.register.clone()
+        dirty: s.dirty
+        command_out: s.command_out.clone()
+        pending_count: s.pending_count
+        pending_op: s.pending_op.clone()
+    }
+}
+
+/// Reads the contents of a named register (e.g. `"a"`, `"0"`, `"\""`; `""` reads unnamed register).
+pub fn VimState.get_register(s: VimState, name: str) -> str {
+    if name.is_empty() || name == "\"" {
+        return s.register.clone()
+    }
+    let key = to_ascii_lower(name)
+    for r in s.registers {
+        if r.name == key {
+            return r.text.clone()
+        }
+    }
+    ""
+}
+
+priv fn get_register_full(s: VimState, name: str) -> (str, bool) {
+    if name.is_empty() || name == "\"" {
+        return (s.register.clone(), s.register_linewise)
+    }
+    let key = to_ascii_lower(name)
+    for r in s.registers {
+        if r.name == key {
+            return (r.text.clone(), r.linewise)
+        }
+    }
+    ("", false)
+}
+
+priv fn upsert_named_register(mut regs: Vec<VimNamedRegister>, name: str, text: str, linewise: bool, append: bool) {
+    for i in 0..regs.len() {
+        if regs[i].name == name {
+            if append {
+                let prev = regs[i].text.clone()
+                if prev.is_empty() {
+                    regs[i].text = text.clone()
+                } else if linewise || regs[i].linewise {
+                    regs[i].text = "${prev}\n${text}"
+                } else {
+                    regs[i].text = "${prev}${text}"
+                }
+                regs[i].linewise = regs[i].linewise || linewise
+            } else {
+                regs[i].text = text.clone()
+                regs[i].linewise = linewise
+            }
+            return
+        }
+    }
+    regs.push(VimNamedRegister {
+        name: name.clone()
+        text: text.clone()
+        linewise
+    })
+}
+
+/// Stores yanked or deleted text into the unnamed register (`""`), yank register (`"0`),
+/// and optional named register (`"a`..`"z`, or uppercase `"A`..`"Z` to append).
+priv fn store_vim_register(mut s: VimState, text: str, linewise: bool, is_yank: bool) {
+    let reg = s.pending_register.clone()
+    s.register = text.clone()
+    s.register_linewise = linewise
+    upsert_named_register(mut s.registers, "\"", text, linewise, false)
+    if is_yank {
+        upsert_named_register(mut s.registers, "0", text, linewise, false)
+    }
+    if !reg.is_empty() && reg != "\"" {
+        let rb: [u8] = reg
+        let is_append = rb.len() == 1u64 && rb[0u64] >= 65u8 && rb[0u64] <= 90u8
+        let key = to_ascii_lower(reg)
+        upsert_named_register(mut s.registers, key, text, linewise, is_append)
+    }
+}
+
+priv fn push_vim_undo(mut s: VimState) {
+    if s.undo_stack.len() >= MAX_VIM_UNDO_DEPTH {
+        let trimmed: Vec<VimSnapshot> = Vec.with_capacity<VimSnapshot>(MAX_VIM_UNDO_DEPTH)
+        for i in 1..s.undo_stack.len() {
+            trimmed.push(s.undo_stack[i].clone())
+        }
+        s.undo_stack = move trimmed
+    }
+    s.undo_stack.push(VimSnapshot {
+        lines: s.lines.clone()
+        cursor_line: s.cursor_line
+        cursor_col: s.cursor_col
+    })
+}
+
+priv fn pop_vim_undo(mut s: VimState) -> bool {
+    if s.undo_stack.is_empty() {
+        return false
+    }
+    let last = s.undo_stack.len() - 1u64
+    let snap = s.undo_stack[last].clone()
+    s.undo_stack.truncate(last)
+    s.lines = snap.lines
+    s.cursor_line = snap.cursor_line
+    s.cursor_col = snap.cursor_col
+    clamp_vim_cursor(mut s)
+    true
+}
+
+priv fn clear_pending(mut s: VimState) {
+    s.pending_count = 0u64
+    s.pending_op = ""
+    s.pending_register = ""
+}
+
+priv fn effective_count(s: VimState) -> u64 {
+    if s.pending_count == 0u64 { 1u64 } else { s.pending_count }
+}
+
+priv fn first_non_blank_col(line: str) -> u64 {
+    let cps = collect_codepoints(line)
+    for i in 0..cps.len() {
+        if !is_space_cp(cps[i]) {
+            return i
+        }
+    }
+    0u64
+}
+
+/// Moves `(line, col)` forward one Vim word start.
+priv fn step_word_forward(lines: [str], line: u64, col: u64) -> (u64, u64) {
+    let l = line
+    let c = col
+    let n_lines = lines.len()
+    let cps = collect_codepoints(lines[l])
+    let llen = cps.len()
+
+    // 1. Advance past current non-whitespace word/punctuation run
+    if c < llen {
+        let cls = vim_char_class(cps[c])
+        if cls != 0u8 {
+            while c < llen && vim_char_class(cps[c]) == cls {
+                c = c + 1u64
+            }
+        }
+    }
+
+    // 2. Skip whitespace (crossing line breaks as needed)
+    while l < n_lines {
+        let cur = collect_codepoints(lines[l])
+        let clen = cur.len()
+        while c < clen && vim_char_class(cur[c]) == 0u8 {
+            c = c + 1u64
+        }
+        if c < clen {
+            return (l, c)
+        }
+        if l + 1u64 >= n_lines {
+            return (l, if clen > 0u64 { clen - 1u64 } else { 0u64 })
+        }
+        l = l + 1u64
+        c = 0u64
+        let next_cps = collect_codepoints(lines[l])
+        if next_cps.is_empty() {
+            return (l, 0u64)
+        }
+    }
+    (line, col)
+}
+
+/// Moves `(line, col)` backward one Vim word start.
+priv fn step_word_backward(lines: [str], line: u64, col: u64) -> (u64, u64) {
+    let l = line
+    let c = col
+
+    // Step left by 1
+    if c > 0u64 {
+        c = c - 1u64
+    } else if l > 0u64 {
+        l = l - 1u64
+        let prev_len = line_char_len(lines[l])
+        if prev_len == 0u64 {
+            return (l, 0u64)
+        }
+        c = prev_len - 1u64
+    } else {
+        return (0u64, 0u64)
+    }
+
+    // Skip whitespace backwards across lines
+    while true {
+        let cur = collect_codepoints(lines[l])
+        let clen = cur.len()
+        if clen == 0u64 {
+            return (l, 0u64)
+        }
+        if c >= clen {
+            c = clen - 1u64
+        }
+        while c > 0u64 && vim_char_class(cur[c]) == 0u8 {
+            c = c - 1u64
+        }
+        if vim_char_class(cur[c]) != 0u8 {
+            let cls = vim_char_class(cur[c])
+            while c > 0u64 && vim_char_class(cur[c - 1u64]) == cls {
+                c = c - 1u64
+            }
+            return (l, c)
+        }
+        if l == 0u64 {
+            return (0u64, 0u64)
+        }
+        l = l - 1u64
+        let prev_len = line_char_len(lines[l])
+        c = if prev_len > 0u64 { prev_len - 1u64 } else { 0u64 }
+    }
+    (0u64, 0u64)
+}
+
+/// Deletes or yanks lines `[first..=last]` (linewise).
+priv fn apply_linewise_op(mut s: VimState, first: u64, last: u64, is_delete: bool) {
+    let n = s.lines.len()
+    if n == 0u64 || first >= n {
+        return
+    }
+    let hi = if last >= n { n - 1u64 } else { last }
+    let lo = if first > hi { hi } else { first }
+
+    let yanked = std.text.Builder.with_capacity((hi - lo + 1u64) * 24u64)
+    for i in lo..(hi + 1u64) {
+        if i > lo {
+            yanked.push_byte(10u8)
+        }
+        yanked.push_str(s.lines[i])
+    }
+    let yanked_str = yanked.finish()
+
+    if is_delete {
+        push_vim_undo(mut s)
+        store_vim_register(mut s, yanked_str, true, false)
+        let kept: Vec<str> = []
+        for i in 0..n {
+            if i < lo || i > hi {
+                kept.push(s.lines[i].clone())
+            }
+        }
+        if kept.is_empty() {
+            kept.push("")
+        }
+        s.lines = move kept
+        s.cursor_line = if lo < s.lines.len() { lo } else { s.lines.len() - 1u64 }
+        s.cursor_col = 0u64
+        s.dirty = true
+    } else {
+        store_vim_register(mut s, yanked_str, true, true)
+        s.cursor_line = lo
+    }
+    clamp_vim_cursor(mut s)
+}
+
+/// Deletes or yanks character range `[(l1, c1), (l2, c2))` (exclusive end).
+priv fn apply_charwise_op(
+    mut s: VimState,
+    start_l: u64,
+    start_c: u64,
+    end_l: u64,
+    end_c: u64,
+    is_delete: bool,
+) {
+    let l1 = start_l
+    let c1 = start_c
+    let l2 = end_l
+    let c2 = end_c
+    if l1 > l2 || (l1 == l2 && c1 > c2) {
+        let tl = l1
+        let tc = c1
+        l1 = l2
+        c1 = c2
+        l2 = tl
+        c2 = tc
+    }
+    if l1 == l2 && c1 == c2 {
+        return
+    }
+
+    // Collect deleted/yanked text
+    let yanked = std.text.Builder.with_capacity(64u64)
+    if l1 == l2 {
+        let cps = collect_codepoints(s.lines[l1])
+        let hi = if c2 > cps.len() { cps.len() } else { c2 }
+        let lo = if c1 > hi { hi } else { c1 }
+        yanked.push_str(codepoints_to_str(cps.view_of(), lo, hi))
+    } else {
+        let first_cps = collect_codepoints(s.lines[l1])
+        let lo = if c1 > first_cps.len() { first_cps.len() } else { c1 }
+        yanked.push_str(codepoints_to_str(first_cps.view_of(), lo, first_cps.len()))
+        for mid in (l1 + 1u64)..l2 {
+            yanked.push_byte(10u8)
+            yanked.push_str(s.lines[mid])
+        }
+        yanked.push_byte(10u8)
+        let last_cps = collect_codepoints(s.lines[l2])
+        let hi = if c2 > last_cps.len() { last_cps.len() } else { c2 }
+        yanked.push_str(codepoints_to_str(last_cps.view_of(), 0u64, hi))
+    }
+    let yanked_str = yanked.finish()
+
+    if !is_delete {
+        store_vim_register(mut s, yanked_str, false, true)
+        s.cursor_line = l1
+        s.cursor_col = c1
+        clamp_vim_cursor(mut s)
+        return
+    }
+
+    push_vim_undo(mut s)
+    store_vim_register(mut s, yanked_str, false, false)
+
+    let first_cps = collect_codepoints(s.lines[l1])
+    let last_cps = collect_codepoints(s.lines[l2])
+    let lo = if c1 > first_cps.len() { first_cps.len() } else { c1 }
+    let hi = if c2 > last_cps.len() { last_cps.len() } else { c2 }
+    let prefix = codepoints_to_str(first_cps.view_of(), 0u64, lo)
+    let suffix = codepoints_to_str(last_cps.view_of(), hi, last_cps.len())
+    let merged = "${prefix}${suffix}"
+
+    let rebuilt: Vec<str> = []
+    for i in 0..l1 {
+        rebuilt.push(s.lines[i].clone())
+    }
+    rebuilt.push(move merged)
+    for i in (l2 + 1u64)..s.lines.len() {
+        rebuilt.push(s.lines[i].clone())
+    }
+    if rebuilt.is_empty() {
+        rebuilt.push("")
+    }
+    s.lines = move rebuilt
+    s.cursor_line = l1
+    s.cursor_col = c1
+    s.dirty = true
+    clamp_vim_cursor(mut s)
+}
+
+/// Pastes register content (`p`: after/below, `P`: before/above), repeated `count` times.
+priv fn apply_vim_put(mut s: VimState, after: bool, count: u64) {
+    let (reg_text, linewise) = get_register_full(s, s.pending_register)
+    if reg_text.is_empty() && !linewise {
+        return
+    }
+    push_vim_undo(mut s)
+    if linewise {
+        let reg_split = split_lines_lossless(reg_text)
+        let reg_lines = if reg_split.lines.is_empty() {
+            let empty_one: Vec<str> = [""]
+            empty_one
+        } else {
+            reg_split.lines
+        }
+        let insert_at = if after { s.cursor_line + 1u64 } else { s.cursor_line }
+        let rebuilt: Vec<str> = []
+        for i in 0..insert_at {
+            rebuilt.push(s.lines[i].clone())
+        }
+        for _rep in 0..count {
+            for rl in reg_lines {
+                rebuilt.push(rl.clone())
+            }
+        }
+        for i in insert_at..s.lines.len() {
+            rebuilt.push(s.lines[i].clone())
+        }
+        s.lines = move rebuilt
+        s.cursor_line = insert_at
+        s.cursor_col = 0u64
+        s.dirty = true
+    } else {
+        let cps = collect_codepoints(s.lines[s.cursor_line])
+        let insert_col = if after {
+            if cps.is_empty() { 0u64 } else if s.cursor_col + 1u64 <= cps.len() { s.cursor_col + 1u64 } else { cps.len() }
+        } else if s.cursor_col <= cps.len() {
+            s.cursor_col
+        } else {
+            cps.len()
+        }
+        let repeated = std.text.Builder.with_capacity(reg_text.len() * count)
+        for _rep in 0..count {
+            repeated.push_str(reg_text)
+        }
+        let ins_str = repeated.finish()
+        let prefix = codepoints_to_str(cps.view_of(), 0u64, insert_col)
+        let suffix = codepoints_to_str(cps.view_of(), insert_col, cps.len())
+        let full = "${prefix}${ins_str}${suffix}"
+        let split_ins = split_lines_lossless(full)
+        let ins_lines = if split_ins.lines.is_empty() {
+            let single: Vec<str> = [""]
+            single
+        } else {
+            split_ins.lines
+        }
+        let rebuilt: Vec<str> = []
+        for i in 0..s.cursor_line {
+            rebuilt.push(s.lines[i].clone())
+        }
+        for il in ins_lines {
+            rebuilt.push(il.clone())
+        }
+        for i in (s.cursor_line + 1u64)..s.lines.len() {
+            rebuilt.push(s.lines[i].clone())
+        }
+        let inserted_chars = line_char_len(ins_str)
+        s.lines = move rebuilt
+        if ins_lines.len() == 1u64 && inserted_chars > 0u64 {
+            s.cursor_col = insert_col + inserted_chars - 1u64
+        }
+        s.dirty = true
+    }
+    clamp_vim_cursor(mut s)
+}
+
+/// Applies a single motion command (`h`, `j`, `k`, `l`, `0`, `$`, `^`, `w`, `b`, `G`, `gg`).
+/// If `op` is `"d"` or `"y"`, performs operator+motion instead of pure cursor movement.
+priv fn apply_motion_or_op(mut s: VimState, motion_cp: u32, is_gg: bool, count: u64, has_explicit_count: bool) {
+    let op = s.pending_op.clone()
+    let has_op = op == "d" || op == "y"
+    let is_del = op == "d"
+    let start_l = s.cursor_line
+    let start_c = s.cursor_col
+    let n_lines = s.lines.len()
+
+    // Compute motion target
+    if is_gg {
+        let target_l = if has_explicit_count {
+            if count == 0u64 { 0u64 } else if count - 1u64 < n_lines { count - 1u64 } else { n_lines - 1u64 }
+        } else {
+            0u64
+        }
+        if has_op {
+            let lo = if start_l < target_l { start_l } else { target_l }
+            let hi = if start_l > target_l { start_l } else { target_l }
+            apply_linewise_op(mut s, lo, hi, is_del)
+        } else {
+            s.cursor_line = target_l
+            s.cursor_col = 0u64
+        }
+        return
+    }
+
+    if motion_cp == 71u32 {
+        // `G`
+        let target_l = if has_explicit_count {
+            if count == 0u64 { 0u64 } else if count - 1u64 < n_lines { count - 1u64 } else { n_lines - 1u64 }
+        } else {
+            n_lines - 1u64
+        }
+        if has_op {
+            let lo = if start_l < target_l { start_l } else { target_l }
+            let hi = if start_l > target_l { start_l } else { target_l }
+            apply_linewise_op(mut s, lo, hi, is_del)
+        } else {
+            s.cursor_line = target_l
+            s.cursor_col = 0u64
+        }
+        return
+    }
+
+    if motion_cp == 104u32 {
+        // `h`
+        let target_c = if start_c > count { start_c - count } else { 0u64 }
+        if has_op {
+            apply_charwise_op(mut s, start_l, target_c, start_l, start_c, is_del)
+        } else {
+            s.cursor_col = target_c
+        }
+    } else if motion_cp == 108u32 {
+        // `l`
+        let llen = line_char_len(s.lines[start_l])
+        if has_op {
+            let end_c = if start_c + count <= llen { start_c + count } else { llen }
+            apply_charwise_op(mut s, start_l, start_c, start_l, end_c, is_del)
+        } else if llen == 0u64 {
+            s.cursor_col = 0u64
+        } else {
+            let target_c = start_c + count
+            s.cursor_col = if target_c < llen { target_c } else { llen - 1u64 }
+        }
+    } else if motion_cp == 106u32 {
+        // `j`
+        let target_l = if start_l + count < n_lines { start_l + count } else { n_lines - 1u64 }
+        if has_op {
+            apply_linewise_op(mut s, start_l, target_l, is_del)
+        } else {
+            s.cursor_line = target_l
+        }
+    } else if motion_cp == 107u32 {
+        // `k`
+        let target_l = if start_l > count { start_l - count } else { 0u64 }
+        if has_op {
+            apply_linewise_op(mut s, target_l, start_l, is_del)
+        } else {
+            s.cursor_line = target_l
+        }
+    } else if motion_cp == 48u32 {
+        // `0`
+        if has_op {
+            apply_charwise_op(mut s, start_l, 0u64, start_l, start_c, is_del)
+        } else {
+            s.cursor_col = 0u64
+        }
+    } else if motion_cp == 94u32 {
+        // `^`
+        let fnb = first_non_blank_col(s.lines[start_l])
+        if has_op {
+            apply_charwise_op(mut s, start_l, fnb, start_l, start_c, is_del)
+        } else {
+            s.cursor_col = fnb
+        }
+    } else if motion_cp == 36u32 {
+        // `$` (ASCII 36)
+        let llen = line_char_len(s.lines[start_l])
+        if has_op {
+            apply_charwise_op(mut s, start_l, start_c, start_l, llen, is_del)
+        } else {
+            s.cursor_col = if llen > 0u64 { llen - 1u64 } else { 0u64 }
+        }
+    } else if motion_cp == 119u32 {
+        // `w`
+        let cur_l = start_l
+        let cur_c = start_c
+        for _step in 0..count {
+            let next = step_word_forward(s.lines.view_of(), cur_l, cur_c)
+            cur_l = next.0
+            cur_c = next.1
+        }
+        if has_op {
+            // If `w` reached end of last line, include final char when operating
+            let end_c = if cur_l == n_lines - 1u64 && cur_c + 1u64 == line_char_len(s.lines[cur_l]) {
+                let before = step_word_forward(s.lines.view_of(), cur_l, cur_c)
+                if before.0 == cur_l && before.1 == cur_c {
+                    cur_c + 1u64
+                } else {
+                    cur_c
+                }
+            } else {
+                cur_c
+            }
+            apply_charwise_op(mut s, start_l, start_c, cur_l, end_c, is_del)
+        } else {
+            s.cursor_line = cur_l
+            s.cursor_col = cur_c
+        }
+    } else if motion_cp == 98u32 {
+        // `b`
+        let cur_l = start_l
+        let cur_c = start_c
+        for _step in 0..count {
+            let prev = step_word_backward(s.lines.view_of(), cur_l, cur_c)
+            cur_l = prev.0
+            cur_c = prev.1
+        }
+        if has_op {
+            apply_charwise_op(mut s, cur_l, cur_c, start_l, start_c, is_del)
+        } else {
+            s.cursor_line = cur_l
+            s.cursor_col = cur_c
+        }
+    }
+}
+
+/// Processes one key in `.Insert` mode.
+priv fn step_insert_mode(mut s: VimState, key: VimKey) {
+    match key {
+        .Esc => {
+            // Drop no-op undo snapshot if buffer lines did not change during Insert
+            if !s.undo_stack.is_empty() {
+                let top = s.undo_stack.len() - 1u64
+                if s.undo_stack[top].lines == s.lines {
+                    s.undo_stack.truncate(top)
+                }
+            }
+            s.mode = .Normal
+            if s.cursor_col > 0u64 {
+                s.cursor_col = s.cursor_col - 1u64
+            }
+            clamp_vim_cursor(mut s)
+        }
+        .Enter => {
+            let cps = collect_codepoints(s.lines[s.cursor_line])
+            let col = if s.cursor_col > cps.len() { cps.len() } else { s.cursor_col }
+            let left = codepoints_to_str(cps.view_of(), 0u64, col)
+            let right = codepoints_to_str(cps.view_of(), col, cps.len())
+            let rebuilt: Vec<str> = Vec.with_capacity<str>(s.lines.len() + 1u64)
+            for i in 0..s.cursor_line {
+                rebuilt.push(s.lines[i].clone())
+            }
+            rebuilt.push(move left)
+            rebuilt.push(move right)
+            for i in (s.cursor_line + 1u64)..s.lines.len() {
+                rebuilt.push(s.lines[i].clone())
+            }
+            s.lines = move rebuilt
+            s.cursor_line = s.cursor_line + 1u64
+            s.cursor_col = 0u64
+            s.dirty = true
+        }
+        .Backspace => {
+            if s.cursor_col > 0u64 {
+                let cps = collect_codepoints(s.lines[s.cursor_line])
+                let col = if s.cursor_col > cps.len() { cps.len() } else { s.cursor_col }
+                let left = codepoints_to_str(cps.view_of(), 0u64, col - 1u64)
+                let right = codepoints_to_str(cps.view_of(), col, cps.len())
+                s.lines[s.cursor_line] = "${left}${right}"
+                s.cursor_col = col - 1u64
+                s.dirty = true
+            } else if s.cursor_line > 0u64 {
+                let prev_idx = s.cursor_line - 1u64
+                let prev_len = line_char_len(s.lines[prev_idx])
+                let merged = "${s.lines[prev_idx]}${s.lines[s.cursor_line]}"
+                let rebuilt: Vec<str> = Vec.with_capacity<str>(s.lines.len() - 1u64)
+                for i in 0..prev_idx {
+                    rebuilt.push(s.lines[i].clone())
+                }
+                rebuilt.push(move merged)
+                for i in (s.cursor_line + 1u64)..s.lines.len() {
+                    rebuilt.push(s.lines[i].clone())
+                }
+                s.lines = move rebuilt
+                s.cursor_line = prev_idx
+                s.cursor_col = prev_len
+                s.dirty = true
+            }
+        }
+        .Tab => {
+            insert_cp_at_cursor(mut s, 9u32)
+        }
+        .Char(cp) => {
+            insert_cp_at_cursor(mut s, cp)
+        }
+    }
+}
+
+priv fn insert_cp_at_cursor(mut s: VimState, cp: u32) {
+    let cps = collect_codepoints(s.lines[s.cursor_line])
+    let col = if s.cursor_col > cps.len() { cps.len() } else { s.cursor_col }
+    let left = codepoints_to_str(cps.view_of(), 0u64, col)
+    let right = codepoints_to_str(cps.view_of(), col, cps.len())
+    let ch_buf = std.bytes.Bytes.with_capacity(4u64)
+    brulion_vault.push_codepoint(mut ch_buf, cp)
+    let ch_s = ch_buf.to_str() ?? ""
+    s.lines[s.cursor_line] = "${left}${ch_s}${right}"
+    s.cursor_col = col + 1u64
+    s.dirty = true
+}
+
+/// Replaces occurrences of `pat` with `rep` inside `line`, returning `(new_line, match_count)`.
+priv fn substitute_in_line(line: str, pat: str, rep: str, global: bool, ignore_case: bool) -> (str, u64) {
+    if pat.is_empty() {
+        return (line.clone(), 0u64)
+    }
+    let lb: [u8] = line
+    let pb: [u8] = pat
+    let n = lb.len()
+    let m = pb.len()
+    if m > n {
+        return (line.clone(), 0u64)
+    }
+    let out = std.bytes.Bytes.with_capacity(n + rep.len())
+    let count = 0u64
+    let i = 0u64
+    while i < n {
+        let matched = if i + m <= n {
+            if ignore_case {
+                matches_ascii_ci(lb, i, pat)
+            } else {
+                for k in 0..m {
+                    if lb[i + k] != pb[k] {
+                        break false
+                    }
+                } else {
+                    true
+                }
+            }
+        } else {
+            false
+        }
+        if matched {
+            out.push_str(rep)
+            i = i + m
+            count = count + 1u64
+            if !global {
+                if i < n {
+                    out.push_bytes(lb[i..n])
+                }
+                break
+            }
+        } else {
+            out.push_byte(lb[i])
+            i = i + 1u64
+        }
+    }
+    (out.to_str() ?? line.clone(), count)
+}
+
+/// Parses and executes a `:s/pat/rep/[gi]` or `:%s/pat/rep/[gi]` Ex substitution command.
+priv fn execute_ex_substitute(mut s: VimState, expr: str, all_lines: bool) {
+    let b: [u8] = expr
+    if b.len() < 3u64 {
+        s.command_out = "E486: Invalid substitute syntax"
+        return
+    }
+    let delim = b[0u64]
+    let parts: Vec<str> = []
+    let cur = std.bytes.Bytes.with_capacity(b.len())
+    let i = 1u64
+    while i < b.len() {
+        if b[i] == 92u8 && i + 1u64 < b.len() && b[i + 1u64] == delim {
+            cur.push_byte(delim)
+            i = i + 2u64
+        } else if b[i] == delim {
+            parts.push(cur.to_str() ?? "")
+            cur.clear()
+            i = i + 1u64
+        } else {
+            cur.push_byte(b[i])
+            i = i + 1u64
+        }
+    }
+    parts.push(cur.to_str() ?? "")
+
+    if parts.len() < 2u64 || parts[0u64].is_empty() {
+        s.command_out = "E486: Empty substitute pattern"
+        return
+    }
+    let pat = parts[0u64].clone()
+    let rep = parts[1u64].clone()
+    let flags = if parts.len() >= 3u64 { parts[2u64].clone() } else { "" }
+    let global = flags.contains("g")
+    let ignore_case = flags.contains("i")
+
+    let start_l = if all_lines { 0u64 } else { s.cursor_line }
+    let end_l = if all_lines { s.lines.len() } else { s.cursor_line + 1u64 }
+    let total_subs = 0u64
+    let new_lines = s.lines.clone()
+    for li in start_l..end_l {
+        let (updated, cnt) = substitute_in_line(new_lines[li], pat, rep, global, ignore_case)
+        if cnt > 0u64 {
+            new_lines[li] = move updated
+            total_subs = total_subs + cnt
+        }
+    }
+    if total_subs > 0u64 {
+        push_vim_undo(mut s)
+        s.lines = move new_lines
+        s.dirty = true
+        s.command_out = "substituted ${total_subs}"
+    } else {
+        s.command_out = "E486: Pattern not found: ${pat}"
+    }
+    clamp_vim_cursor(mut s)
+}
+
+/// Executes a completed Ex command line (`:w`, `:q`, `:q!`, `:wq`, `:x`, `:s/...`, `:%s/...`, `:N`).
+priv fn execute_ex_command(mut s: VimState) {
+    let cmd = s.command_buf.trim()
+    s.command_buf = ""
+    s.mode = .Normal
+
+    if cmd.is_empty() {
+        return
+    }
+    if cmd == "w" || cmd == "write" {
+        s.dirty = false
+        s.command_out = "written"
+        return
+    }
+    if cmd == "q" || cmd == "quit" {
+        if s.dirty {
+            s.command_out = "E37: No write since last change"
+        } else {
+            s.quit_requested = true
+            s.command_out = "quit"
+        }
+        return
+    }
+    if cmd == "q!" || cmd == "quit!" {
+        s.quit_requested = true
+        s.command_out = "quit!"
+        return
+    }
+    if cmd == "wq" || cmd == "wq!" || cmd == "x" {
+        s.dirty = false
+        s.quit_requested = true
+        s.command_out = "written; quit"
+        return
+    }
+    if cmd.starts_with("%s") && cmd.len() >= 3u64 {
+        let cb: [u8] = cmd
+        execute_ex_substitute(mut s, slice_bytes_to_str(cb, 2u64, cb.len()), true)
+        return
+    }
+    if cmd.starts_with("s") && cmd.len() >= 2u64 {
+        let cb: [u8] = cmd
+        if !is_ascii_alnum(cb[1u64]) {
+            execute_ex_substitute(mut s, slice_bytes_to_str(cb, 1u64, cb.len()), false)
+            return
+        }
+    }
+
+    // Numeric line jump `:<number>`
+    let parsed_line: Option<u64> = try std.num.parse_u64(cmd)
+    if parsed_line is .Some(line_num) {
+        let idx = if line_num == 0u64 {
+            0u64
+        } else if line_num - 1u64 < s.lines.len() {
+            line_num - 1u64
+        } else {
+            s.lines.len() - 1u64
+        }
+        s.cursor_line = idx
+        s.cursor_col = 0u64
+        s.command_out = "line ${idx + 1u64}"
+        clamp_vim_cursor(mut s)
+        return
+    }
+
+    s.command_out = "E492: Not an editor command: ${cmd}"
+}
+
+/// Processes one key in `.Command` (`:`) mode.
+priv fn step_command_mode(mut s: VimState, key: VimKey) {
+    match key {
+        .Esc => {
+            s.command_buf = ""
+            s.mode = .Normal
+        }
+        .Enter => {
+            execute_ex_command(mut s)
+        }
+        .Backspace => {
+            let cps = collect_codepoints(s.command_buf)
+            if cps.is_empty() {
+                s.mode = .Normal
+            } else {
+                s.command_buf = codepoints_to_str(cps.view_of(), 0u64, cps.len() - 1u64)
+            }
+        }
+        .Tab => {
+            s.command_buf = "${s.command_buf} "
+        }
+        .Char(cp) => {
+            let buf = std.bytes.Bytes.with_capacity(4u64)
+            brulion_vault.push_codepoint(mut buf, cp)
+            let ch = buf.to_str() ?? ""
+            s.command_buf = "${s.command_buf}${ch}"
+        }
+    }
+}
+
+/// Processes one key in `.Visual` or `.VisualLine` mode.
+priv fn step_visual_mode(mut s: VimState, key: VimKey) {
+    match key {
+        .Esc => {
+            s.mode = .Normal
+            clear_pending(mut s)
+        }
+        .Enter | .Backspace | .Tab => {}
+        .Char(cp) => {
+            // Pending `g` -> `gg`
+            if s.pending_op == "g" {
+                let cnt = effective_count(s)
+                let has_cnt = s.pending_count > 0u64
+                clear_pending(mut s)
+                if cp == 103u32 {
+                    apply_motion_or_op(mut s, 0u32, true, cnt, has_cnt)
+                }
+                return
+            }
+            // Pending register prefix `"`
+            if s.pending_op == "\"" {
+                if (cp >= 97u32 && cp <= 122u32) || (cp >= 65u32 && cp <= 90u32) || cp == 34u32 || cp == 48u32 {
+                    let rb = std.bytes.Bytes.with_capacity(1u64)
+                    rb.push_byte(cp.to_u8())
+                    s.pending_register = rb.to_str() ?? ""
+                }
+                s.pending_op = ""
+                return
+            }
+            // Count digits
+            if cp >= 49u32 && cp <= 57u32 {
+                let d = (cp - 48u32).to_u64()
+                let next = s.pending_count * 10u64 + d
+                s.pending_count = if next > MAX_VIM_COUNT { MAX_VIM_COUNT } else { next }
+                return
+            }
+            if cp == 48u32 && s.pending_count > 0u64 {
+                let next = s.pending_count * 10u64
+                s.pending_count = if next > MAX_VIM_COUNT { MAX_VIM_COUNT } else { next }
+                return
+            }
+            if cp == 34u32 {
+                s.pending_op = "\""
+                return
+            }
+            if cp == 103u32 {
+                s.pending_op = "g"
+                return
+            }
+            // Mode toggles
+            if cp == 118u32 {
+                // `v`
+                if s.mode is .Visual {
+                    s.mode = .Normal
+                } else {
+                    s.mode = .Visual
+                }
+                clear_pending(mut s)
+                return
+            }
+            if cp == 86u32 {
+                // `V`
+                if s.mode is .VisualLine {
+                    s.mode = .Normal
+                } else {
+                    s.mode = .VisualLine
+                }
+                clear_pending(mut s)
+                return
+            }
+            if cp == 58u32 {
+                // `:`
+                s.mode = .Command
+                s.command_buf = ""
+                clear_pending(mut s)
+                return
+            }
+            // Visual delete (`d` / `x`) or yank (`y`)
+            if cp == 100u32 || cp == 120u32 || cp == 121u32 {
+                let is_del = cp == 100u32 || cp == 120u32
+                let is_linewise = s.mode is .VisualLine
+                let a_l = s.visual_anchor_line
+                let a_c = s.visual_anchor_col
+                let c_l = s.cursor_line
+                let c_c = s.cursor_col
+                if is_linewise {
+                    let lo = if a_l < c_l { a_l } else { c_l }
+                    let hi = if a_l > c_l { a_l } else { c_l }
+                    apply_linewise_op(mut s, lo, hi, is_del)
+                } else {
+                    let (sl, sc, el, ec) = if a_l < c_l || (a_l == c_l && a_c <= c_c) {
+                        (a_l, a_c, c_l, c_c)
+                    } else {
+                        (c_l, c_c, a_l, a_c)
+                    }
+                    let el_len = line_char_len(s.lines[el])
+                    let ec_excl = if ec + 1u64 <= el_len { ec + 1u64 } else { el_len }
+                    apply_charwise_op(mut s, sl, sc, el, ec_excl, is_del)
+                }
+                s.mode = .Normal
+                clear_pending(mut s)
+                return
+            }
+            // Motions in Visual mode
+            if cp == 104u32 || cp == 106u32 || cp == 107u32 || cp == 108u32
+                || cp == 48u32 || cp == 36u32 || cp == 94u32
+                || cp == 119u32 || cp == 98u32 || cp == 71u32
+            {
+                let cnt = effective_count(s)
+                let has_cnt = s.pending_count > 0u64
+                s.pending_count = 0u64
+                s.pending_op = ""
+                apply_motion_or_op(mut s, cp, false, cnt, has_cnt)
+            }
+        }
+    }
+}
+
+/// Processes one key in `.Normal` mode.
+priv fn step_normal_mode(mut s: VimState, key: VimKey) {
+    match key {
+        .Esc => {
+            clear_pending(mut s)
+        }
+        .Enter => {
+            let cnt = effective_count(s)
+            clear_pending(mut s)
+            apply_motion_or_op(mut s, 106u32, false, cnt, false)
+            s.cursor_col = first_non_blank_col(s.lines[s.cursor_line])
+        }
+        .Backspace => {
+            let cnt = effective_count(s)
+            clear_pending(mut s)
+            apply_motion_or_op(mut s, 104u32, false, cnt, false)
+        }
+        .Tab => {}
+        .Char(cp) => {
+            // 1. Completing register selection after `"`
+            if s.pending_op == "\"" {
+                if (cp >= 97u32 && cp <= 122u32) || (cp >= 65u32 && cp <= 90u32) || cp == 34u32 || cp == 48u32 {
+                    let rb = std.bytes.Bytes.with_capacity(1u64)
+                    rb.push_byte(cp.to_u8())
+                    s.pending_register = rb.to_str() ?? ""
+                }
+                s.pending_op = ""
+                return
+            }
+
+            // 2. Completing `gg` / `dgg` / `ygg`
+            if s.pending_op == "g" || s.pending_op == "dg" || s.pending_op == "yg" {
+                let outer_op = if s.pending_op == "dg" {
+                    "d"
+                } else if s.pending_op == "yg" {
+                    "y"
+                } else {
+                    ""
+                }
+                let cnt = effective_count(s)
+                let has_cnt = s.pending_count > 0u64
+                s.pending_op = outer_op
+                if cp == 103u32 {
+                    apply_motion_or_op(mut s, 0u32, true, cnt, has_cnt)
+                }
+                clear_pending(mut s)
+                return
+            }
+
+            // 3. Count prefix digits (`1..9`, or `0` extending an existing count)
+            if cp >= 49u32 && cp <= 57u32 {
+                let d = (cp - 48u32).to_u64()
+                let next = s.pending_count * 10u64 + d
+                s.pending_count = if next > MAX_VIM_COUNT { MAX_VIM_COUNT } else { next }
+                return
+            }
+            if cp == 48u32 && s.pending_count > 0u64 {
+                let next = s.pending_count * 10u64
+                s.pending_count = if next > MAX_VIM_COUNT { MAX_VIM_COUNT } else { next }
+                return
+            }
+
+            // 4. Register prefix `"`
+            if cp == 34u32 {
+                s.pending_op = "\""
+                return
+            }
+
+            // 5. `g` prefix (for `gg`, `dgg`, `ygg`)
+            if cp == 103u32 {
+                if s.pending_op == "d" {
+                    s.pending_op = "dg"
+                } else if s.pending_op == "y" {
+                    s.pending_op = "yg"
+                } else {
+                    s.pending_op = "g"
+                }
+                return
+            }
+
+            // 6. Operator `d` (either starts operator or completes `dd`)
+            if cp == 100u32 {
+                if s.pending_op == "d" {
+                    let cnt = effective_count(s)
+                    let last = s.cursor_line + cnt - 1u64
+                    apply_linewise_op(mut s, s.cursor_line, last, true)
+                    clear_pending(mut s)
+                } else {
+                    s.pending_op = "d"
+                }
+                return
+            }
+
+            // 7. Operator `y` (either starts operator or completes `yy`)
+            if cp == 121u32 {
+                if s.pending_op == "y" {
+                    let cnt = effective_count(s)
+                    let last = s.cursor_line + cnt - 1u64
+                    apply_linewise_op(mut s, s.cursor_line, last, false)
+                    clear_pending(mut s)
+                } else {
+                    s.pending_op = "y"
+                }
+                return
+            }
+
+            // 8. Motions (`h`, `j`, `k`, `l`, `0`, `$`, `^`, `w`, `b`, `G`) — also completes `d`/`y`+motion
+            if cp == 104u32 || cp == 106u32 || cp == 107u32 || cp == 108u32
+                || cp == 48u32 || cp == 36u32 || cp == 94u32
+                || cp == 119u32 || cp == 98u32 || cp == 71u32
+            {
+                let cnt = effective_count(s)
+                let has_cnt = s.pending_count > 0u64
+                apply_motion_or_op(mut s, cp, false, cnt, has_cnt)
+                clear_pending(mut s)
+                return
+            }
+
+            // Non-motion key cancels any dangling `d`/`y` operator
+            if !s.pending_op.is_empty() {
+                clear_pending(mut s)
+                return
+            }
+
+            let cnt = effective_count(s)
+
+            // 9. Mode switches (`i`, `a`, `A`, `I`, `o`, `O`, `v`, `V`, `:`)
+            if cp == 105u32 {
+                // `i`
+                push_vim_undo(mut s)
+                s.mode = .Insert
+                clear_pending(mut s)
+            } else if cp == 97u32 {
+                // `a`
+                push_vim_undo(mut s)
+                let llen = line_char_len(s.lines[s.cursor_line])
+                if s.cursor_col < llen {
+                    s.cursor_col = s.cursor_col + 1u64
+                }
+                s.mode = .Insert
+                clear_pending(mut s)
+            } else if cp == 65u32 {
+                // `A`
+                push_vim_undo(mut s)
+                s.cursor_col = line_char_len(s.lines[s.cursor_line])
+                s.mode = .Insert
+                clear_pending(mut s)
+            } else if cp == 73u32 {
+                // `I`
+                push_vim_undo(mut s)
+                s.cursor_col = first_non_blank_col(s.lines[s.cursor_line])
+                s.mode = .Insert
+                clear_pending(mut s)
+            } else if cp == 111u32 {
+                // `o`: open line below
+                push_vim_undo(mut s)
+                let insert_at = s.cursor_line + 1u64
+                let rebuilt: Vec<str> = Vec.with_capacity<str>(s.lines.len() + 1u64)
+                for i in 0..insert_at {
+                    rebuilt.push(s.lines[i].clone())
+                }
+                rebuilt.push("")
+                for i in insert_at..s.lines.len() {
+                    rebuilt.push(s.lines[i].clone())
+                }
+                s.lines = move rebuilt
+                s.cursor_line = insert_at
+                s.cursor_col = 0u64
+                s.mode = .Insert
+                s.dirty = true
+                clear_pending(mut s)
+            } else if cp == 79u32 {
+                // `O`: open line above
+                push_vim_undo(mut s)
+                let insert_at = s.cursor_line
+                let rebuilt: Vec<str> = Vec.with_capacity<str>(s.lines.len() + 1u64)
+                for i in 0..insert_at {
+                    rebuilt.push(s.lines[i].clone())
+                }
+                rebuilt.push("")
+                for i in insert_at..s.lines.len() {
+                    rebuilt.push(s.lines[i].clone())
+                }
+                s.lines = move rebuilt
+                s.cursor_line = insert_at
+                s.cursor_col = 0u64
+                s.mode = .Insert
+                s.dirty = true
+                clear_pending(mut s)
+            } else if cp == 118u32 {
+                // `v`
+                s.mode = .Visual
+                s.visual_anchor_line = s.cursor_line
+                s.visual_anchor_col = s.cursor_col
+                clear_pending(mut s)
+            } else if cp == 86u32 {
+                // `V`
+                s.mode = .VisualLine
+                s.visual_anchor_line = s.cursor_line
+                s.visual_anchor_col = s.cursor_col
+                clear_pending(mut s)
+            } else if cp == 58u32 {
+                // `:`
+                s.mode = .Command
+                s.command_buf = ""
+                clear_pending(mut s)
+            } else if cp == 120u32 {
+                // `x`: delete `count` chars under cursor
+                let llen = line_char_len(s.lines[s.cursor_line])
+                if llen > 0u64 && s.cursor_col < llen {
+                    let end_c = if s.cursor_col + cnt <= llen { s.cursor_col + cnt } else { llen }
+                    apply_charwise_op(mut s, s.cursor_line, s.cursor_col, s.cursor_line, end_c, true)
+                }
+                clear_pending(mut s)
+            } else if cp == 112u32 {
+                // `p`: put after/below
+                apply_vim_put(mut s, true, cnt)
+                clear_pending(mut s)
+            } else if cp == 80u32 {
+                // `P`: put before/above
+                apply_vim_put(mut s, false, cnt)
+                clear_pending(mut s)
+            } else if cp == 117u32 {
+                // `u`: undo `count` changes from undo stack
+                let undone = 0u64
+                for _step in 0..cnt {
+                    if pop_vim_undo(mut s) {
+                        undone = undone + 1u64
+                    } else {
+                        break
+                    }
+                }
+                if undone == 0u64 {
+                    s.command_out = "Already at oldest change"
+                } else {
+                    s.command_out = ""
+                }
+                clear_pending(mut s)
+            } else {
+                clear_pending(mut s)
+            }
+        }
+    }
+}
+
+/// Feeds a sequence of Vim keystrokes into `s` (`vim.feed`) and returns the updated `VimFeedResult`.
+pub fn VimState.feed(mut s: VimState, keys: str) -> VimFeedResult {
+    let tokens = tokenize_vim_keys(keys)
+    for k in tokens {
+        match s.mode {
+            .Normal => step_normal_mode(mut s, k)
+            .Insert => step_insert_mode(mut s, k)
+            .Visual | .VisualLine => step_visual_mode(mut s, k)
+            .Command => step_command_mode(mut s, k)
+        }
+        clamp_vim_cursor(mut s)
+    }
+    clamp_vim_cursor(mut s)
+    s.snapshot()
+}

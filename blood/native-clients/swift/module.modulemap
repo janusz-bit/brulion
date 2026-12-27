@@ -1,0 +1,4 @@
+module CBrulionFFI {
+    header "brulion_ffi.h"
+    export *
+}

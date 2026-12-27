@@ -1,0 +1,690 @@
+namespace brulion_shell
+
+// =============================================================================
+// DTOs for Bookmarks, Tabs, Workspaces, Settings, Theme(s), Layout, Hotkeys,
+// Snippets, Commands, and Notifications RPCs (30 methods)
+// =============================================================================
+
+@derive(Eq, Show, std.Json)
+pub struct TabsStateDto {
+    pub tabs: Vec<str>
+    pub active_tab: str
+    pub pinned_tabs: Vec<str>
+}
+
+@derive(Eq, Show, std.Json)
+pub struct WorkspaceItemDto {
+    pub name: str
+    pub tabs: Vec<str>
+}
+
+@derive(Eq, Show, std.Json)
+pub struct SettingsSnapshotDto {
+    pub language: str
+    pub theme: str
+    pub accent: str
+    pub dark_mode: bool
+    pub font_size: u64
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ThemeResponseDto {
+    pub theme: str
+    pub accent: str
+    pub dark_mode: bool
+    pub css_vars: Map<str, str>
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ThemeCatalogItemDto {
+    pub id: str
+    pub name: str
+    pub dark_mode: bool
+    pub default_accent: str
+}
+
+@derive(Eq, Show, std.Json)
+pub struct HotkeyItemDto {
+    pub command: str
+    pub binding: str
+}
+
+@derive(Eq, Show, std.Json)
+pub struct SnippetItemDto {
+    pub name: str
+    pub css: str
+    pub enabled: bool
+}
+
+@derive(Eq, Show, std.Json)
+pub struct CommandItemDto {
+    pub id: str
+    pub label: str
+    pub hotkey: str
+}
+
+@derive(Eq, Show, std.Json)
+pub struct CommandRunDto {
+    pub id: str
+    pub executed: bool
+    pub message: str
+}
+
+@derive(Eq, Show, std.Json)
+pub struct NotificationsListDto {
+    pub unread_count: u64
+    pub items: Vec<NotificationItem>
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct NotificationsMarkAllReadDto {
+    pub marked_count: u64
+}
+
+// =============================================================================
+// Internal Session Helpers
+// =============================================================================
+
+/// Builds canonical Nocny 2 / Papier 2 CSS custom properties matching
+/// `DESIGN.md` and `rust/crates/brulion-app-host/src/tokens.rs`.
+priv fn resolve_theme_css_vars(theme: str, accent: str, dark_mode: bool) -> Map<str, str> {
+    let vars = Map.new<str, str>()
+    let t_lo = brulion_vault.fold_case(theme.trim())
+    let a_lo = brulion_vault.fold_case(accent.trim())
+    let is_dark = if t_lo == "papier2" || t_lo == "paper" {
+        false
+    } else if t_lo == "nocny2" || t_lo == "graphite" {
+        true
+    } else {
+        dark_mode
+    }
+    if is_dark {
+        let bg = if t_lo == "graphite" { "#16181d" } else { "#000000" }
+        let bg_rail = if t_lo == "graphite" { "#111317" } else { "#08080a" }
+        let bg_pane = if t_lo == "graphite" { "#1c1f26" } else { "#0e0e11" }
+        let accent_hex = if a_lo == "blue" {
+            "#6ea8fe"
+        } else if a_lo == "emerald" {
+            "#4cd4a9"
+        } else {
+            "#ff7a66"
+        }
+        vars.insert("--brulion-bg", bg)
+        vars.insert("--brulion-bg-rail", bg_rail)
+        vars.insert("--brulion-bg-pane", bg_pane)
+        vars.insert("--brulion-fg", "#f3f4f6")
+        vars.insert("--brulion-accent", accent_hex)
+        vars.insert("--brulion-accent-on", "#1a0703")
+        vars.insert("--brulion-focus-ring", "#9fc3e6")
+    } else {
+        let bg = if t_lo == "paper" { "#f7f5f0" } else { "#fbfcfd" }
+        let bg_rail = if t_lo == "paper" { "#ece8df" } else { "#e9ecf0" }
+        let bg_sunken = if t_lo == "paper" { "#f1ede4" } else { "#f0f2f5" }
+        let accent_hex = if a_lo == "blue" {
+            "#1d5bbf"
+        } else if a_lo == "emerald" {
+            "#147a5c"
+        } else {
+            "#b8461c"
+        }
+        vars.insert("--brulion-bg", bg)
+        vars.insert("--brulion-bg-rail", bg_rail)
+        vars.insert("--brulion-bg-sunken", bg_sunken)
+        vars.insert("--brulion-fg", "#14171f")
+        vars.insert("--brulion-accent", accent_hex)
+        vars.insert("--brulion-accent-on", "#ffffff")
+        vars.insert("--brulion-focus-ring", "#2f6fd0")
+    }
+    vars
+}
+
+priv fn build_theme_response(s: AppShell) -> ThemeResponseDto {
+    ThemeResponseDto {
+        theme: s.theme.clone()
+        accent: s.accent.clone()
+        dark_mode: s.dark_mode
+        css_vars: resolve_theme_css_vars(s.theme, s.accent, s.dark_mode)
+    }
+}
+
+priv fn build_tabs_state(s: AppShell) -> TabsStateDto {
+    let pinned: Vec<str> = []
+    for p in s.pinned_tabs.items_view() {
+        pinned.push(p.clone())
+    }
+    pinned.sort()
+    TabsStateDto {
+        tabs: s.tabs.clone()
+        active_tab: s.active_tab.clone()
+        pinned_tabs: pinned
+    }
+}
+
+priv fn build_settings_snapshot(s: AppShell) -> SettingsSnapshotDto {
+    SettingsSnapshotDto {
+        language: s.language.clone()
+        theme: s.theme.clone()
+        accent: s.accent.clone()
+        dark_mode: s.dark_mode
+        font_size: s.font_size
+    }
+}
+
+priv fn build_hotkeys_list(s: AppShell) -> Vec<HotkeyItemDto> {
+    let out: Vec<HotkeyItemDto> = []
+    for cmd in s.hotkeys.keys_view() {
+        out.push(HotkeyItemDto {
+            command: cmd.clone()
+            binding: s.hotkeys.lookup(cmd) ?? ""
+        })
+    }
+    out.sort_by { (a: HotkeyItemDto, b: HotkeyItemDto) -> Ordering => a.command.cmp(b.command) }
+    out
+}
+
+priv fn build_snippets_list(s: AppShell) -> Vec<SnippetItemDto> {
+    let out: Vec<SnippetItemDto> = []
+    for name in s.snippets.keys_view() {
+        out.push(SnippetItemDto {
+            name: name.clone()
+            css: s.snippets.lookup(name) ?? ""
+            enabled: s.enabled_snippets.contains(name)
+        })
+    }
+    out.sort_by { (a: SnippetItemDto, b: SnippetItemDto) -> Ordering => a.name.cmp(b.name) }
+    out
+}
+
+priv fn build_workspaces_list(s: AppShell) -> Vec<WorkspaceItemDto> {
+    let out: Vec<WorkspaceItemDto> = []
+    for name in s.workspaces.keys_view() {
+        let tabs: Vec<str> = match s.workspaces.lookup(name) {
+            .Some(ts) => ts
+            .None => []
+        }
+        out.push(WorkspaceItemDto { name: name.clone(), tabs })
+    }
+    out.sort_by { (a: WorkspaceItemDto, b: WorkspaceItemDto) -> Ordering => a.name.cmp(b.name) }
+    out
+}
+
+priv fn builtin_themes() -> Vec<ThemeCatalogItemDto> {
+    [
+        ThemeCatalogItemDto { id: "nocny2", name: "Nocny 2", dark_mode: true, default_accent: "coral" }
+        ThemeCatalogItemDto { id: "papier2", name: "Papier 2", dark_mode: false, default_accent: "coral" }
+        ThemeCatalogItemDto { id: "graphite", name: "Graphite", dark_mode: true, default_accent: "blue" }
+        ThemeCatalogItemDto { id: "paper", name: "Paper", dark_mode: false, default_accent: "emerald" }
+    ]
+}
+
+priv fn builtin_commands(s: AppShell) -> Vec<CommandItemDto> {
+    [
+        CommandItemDto { id: "theme.toggle", label: "Toggle dark/light theme", hotkey: s.hotkeys.lookup("theme.toggle") ?? "" }
+        CommandItemDto { id: "layout.reset", label: "Reset workspace layout", hotkey: "" }
+        CommandItemDto { id: "notifications.markAllRead", label: "Mark all notifications read", hotkey: "" }
+        CommandItemDto { id: "journal.today", label: "Open today's journal", hotkey: s.hotkeys.lookup("journal.today") ?? "" }
+    ]
+}
+
+priv fn push_notification(mut s: AppShell, title: str, body: str) -> NotificationItem {
+    let id = s.next_notification_id
+    s.next_notification_id += 1u64
+    let item = NotificationItem { id, title: title.clone(), body: body.clone(), read: false }
+    s.notifications.push(item.clone())
+    let _ = s.events.push(.Notification, std.json.encode(item))
+    item
+}
+
+// =============================================================================
+// Dispatcher for Session & UI State RPCs (30 methods)
+// =============================================================================
+
+priv fn dispatch_session_methods(
+    mut s: AppShell
+    method: str
+    params_json: str
+) -> Option<ShellReply> needs { std.sys.Fs } {
+    // --- Bookmarks (2) ---
+    if method == "bookmarks.list" {
+        return .Some(ok_reply(method, std.json.encode(s.bookmarks)))
+    }
+
+    if method == "bookmarks.save" {
+        let items = match param_str_vec(params_json, "bookmarks", "items") {
+            .Some(vs) => vs
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing 'bookmarks' string array"))
+        }
+        let dedup: Vec<str> = []
+        let seen = Set.new<str>()
+        for it in items {
+            let trimmed = it.trim()
+            if !trimmed.is_empty() && seen.insert(trimmed.clone()) {
+                dedup.push(trimmed)
+            }
+        }
+        s.bookmarks = dedup
+        let encoded = std.json.encode(s.bookmarks)
+        let _ = s.events.push(.SettingsChanged, encoded)
+        return .Some(ok_reply(method, encoded))
+    }
+
+    // --- Tabs (5) ---
+    if method == "tabs.state" {
+        return .Some(ok_reply(method, std.json.encode(build_tabs_state(s))))
+    }
+
+    if method == "tabs.open" {
+        let tab = match param_str(params_json, "tabId", "path") {
+            .Some(t) if !t.trim().is_empty() => t.trim()
+            _ => match param_str(params_json, "pageId", "id") {
+                .Some(t) if !t.trim().is_empty() => t.trim()
+                _ => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing 'tabId' or 'path'"))
+            }
+        }
+        if !vec_has_str(s.tabs, tab) {
+            s.tabs.push(tab.clone())
+        }
+        s.active_tab = tab
+        return .Some(ok_reply(method, std.json.encode(build_tabs_state(s))))
+    }
+
+    if method == "tabs.close" {
+        let tab = match param_str(params_json, "tabId", "id") {
+            .Some(t) if !t.trim().is_empty() => t.trim()
+            _ => match param_str(params_json, "path", "") {
+                .Some(t) if !t.trim().is_empty() => t.trim()
+                _ => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing 'tabId'"))
+            }
+        }
+        if !vec_has_str(s.tabs, tab) {
+            return .Some(err_reply(method, .NativeBlood, "not_found", "Tab '$tab' is not open"))
+        }
+        s.tabs = remove_path_from_vec(s.tabs, tab)
+        let _ = s.pinned_tabs.remove(tab)
+        if s.active_tab == tab {
+            s.active_tab = if s.tabs.is_empty() { "" } else { s.tabs[0u64].clone() }
+        }
+        return .Some(ok_reply(method, std.json.encode(build_tabs_state(s))))
+    }
+
+    if method == "tabs.select" {
+        let tab = match param_str(params_json, "tabId", "id") {
+            .Some(t) if !t.trim().is_empty() => t.trim()
+            _ => match param_str(params_json, "path", "") {
+                .Some(t) if !t.trim().is_empty() => t.trim()
+                _ => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing 'tabId'"))
+            }
+        }
+        if !vec_has_str(s.tabs, tab) {
+            return .Some(err_reply(method, .NativeBlood, "not_found", "Tab '$tab' is not open"))
+        }
+        s.active_tab = tab
+        return .Some(ok_reply(method, std.json.encode(build_tabs_state(s))))
+    }
+
+    if method == "tabs.pin" {
+        let tab = match param_str(params_json, "tabId", "id") {
+            .Some(t) if !t.trim().is_empty() => t.trim()
+            _ => match param_str(params_json, "path", "") {
+                .Some(t) if !t.trim().is_empty() => t.trim()
+                _ => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing 'tabId'"))
+            }
+        }
+        if !vec_has_str(s.tabs, tab) {
+            return .Some(err_reply(method, .NativeBlood, "not_found", "Tab '$tab' is not open"))
+        }
+        let want_pinned = param_bool(params_json, "pinned", "") ?? !s.pinned_tabs.contains(tab)
+        if want_pinned {
+            let _ = s.pinned_tabs.insert(tab)
+        } else {
+            let _ = s.pinned_tabs.remove(tab)
+        }
+        return .Some(ok_reply(method, std.json.encode(build_tabs_state(s))))
+    }
+
+    // --- Workspaces (2) ---
+    if method == "workspaces.list" {
+        return .Some(ok_reply(method, std.json.encode(build_workspaces_list(s))))
+    }
+
+    if method == "workspaces.save" {
+        let name = match param_str(params_json, "name", "id") {
+            .Some(n) if !n.trim().is_empty() => n.trim()
+            _ => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing workspace 'name'"))
+        }
+        let tabs = param_str_vec(params_json, "tabs", "pages") ?? s.tabs.clone()
+        s.workspaces.insert(name, tabs)
+        let encoded = std.json.encode(build_workspaces_list(s))
+        let _ = s.events.push(.SettingsChanged, encoded)
+        return .Some(ok_reply(method, encoded))
+    }
+
+    // --- Settings (2) ---
+    if method == "settings.get" {
+        return .Some(ok_reply(method, std.json.encode(build_settings_snapshot(s))))
+    }
+
+    if method == "settings.set" {
+        let patch = param_field_json(params_json, "patch", "settings") ?? params_json
+        if param_str(patch, "language", "lang") is .Some(lang) {
+            let l_lo = brulion_vault.fold_case(lang.trim())
+            if l_lo != "en" && l_lo != "pl" && l_lo != "de" {
+                return .Some(err_reply(method, .NativeBlood, "invalid_params", "Supported languages are 'en', 'pl', 'de'"))
+            }
+            s.language = l_lo
+        }
+        if param_str(patch, "theme", "") is .Some(th) {
+            if !th.trim().is_empty() {
+                s.theme = th.trim()
+            }
+        }
+        if param_str(patch, "accent", "") is .Some(acc) {
+            if !acc.trim().is_empty() {
+                s.accent = acc.trim()
+            }
+        }
+        if param_bool(patch, "darkMode", "dark_mode") is .Some(dm) {
+            s.dark_mode = dm
+        }
+        if param_u64(patch, "fontSize", "font_size") is .Some(fsz) {
+            if fsz < 10u64 || fsz > 32u64 {
+                return .Some(err_reply(method, .NativeBlood, "invalid_params", "font_size must be within 10..=32"))
+            }
+            s.font_size = fsz
+        }
+        let encoded = std.json.encode(build_settings_snapshot(s))
+        let _ = s.events.push(.SettingsChanged, encoded)
+        return .Some(ok_reply(method, encoded))
+    }
+
+    // --- Theme (3) & Themes (2) ---
+    if method == "theme.getCssVariables" {
+        let req_theme = param_str_or(params_json, ["theme", "surface"], s.theme)
+        let req_accent = param_str_or(params_json, ["accent", ""], s.accent)
+        let req_dark = param_bool_or(params_json, "dark", "darkMode", s.dark_mode)
+        let dto = ThemeResponseDto {
+            theme: req_theme.clone()
+            accent: req_accent.clone()
+            dark_mode: req_dark
+            css_vars: resolve_theme_css_vars(req_theme, req_accent, req_dark)
+        }
+        return .Some(ok_reply(method, std.json.encode(dto)))
+    }
+
+    if method == "theme.setAppearance" {
+        if param_str(params_json, "theme", "surface") is .Some(th) {
+            if !th.trim().is_empty() {
+                s.theme = th.trim()
+            }
+        }
+        if param_str(params_json, "accent", "") is .Some(acc) {
+            if !acc.trim().is_empty() {
+                s.accent = acc.trim()
+            }
+        }
+        if param_bool(params_json, "dark", "darkMode") is .Some(dm) {
+            s.dark_mode = dm
+        } else {
+            let t_lo = brulion_vault.fold_case(s.theme)
+            if t_lo == "papier2" || t_lo == "paper" {
+                s.dark_mode = false
+            } else if t_lo == "nocny2" || t_lo == "graphite" {
+                s.dark_mode = true
+            }
+        }
+        let encoded = std.json.encode(build_theme_response(s))
+        let _ = s.events.push(.ThemeChanged, encoded)
+        return .Some(ok_reply(method, encoded))
+    }
+
+    if method == "theme.resetLook" {
+        s.theme = "nocny2"
+        s.accent = "coral"
+        s.dark_mode = true
+        let encoded = std.json.encode(build_theme_response(s))
+        let _ = s.events.push(.ThemeChanged, encoded)
+        return .Some(ok_reply(method, encoded))
+    }
+
+    if method == "themes.list" {
+        return .Some(ok_reply(method, std.json.encode(builtin_themes())))
+    }
+
+    if method == "themes.apply" {
+        let req_id = match param_str(params_json, "id", "theme") {
+            .Some(v) if !v.trim().is_empty() => brulion_vault.fold_case(v.trim())
+            _ => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing theme 'id'"))
+        }
+        let chosen: Option<ThemeCatalogItemDto> = for item in builtin_themes() {
+            if item.id == req_id {
+                break .Some(item.clone())
+            }
+        } else {
+            .None
+        }
+        let item = match chosen {
+            .Some(it) => it
+            .None => return .Some(err_reply(method, .NativeBlood, "not_found", "Unknown theme '$req_id'"))
+        }
+        s.theme = item.id
+        s.dark_mode = item.dark_mode
+        s.accent = item.default_accent
+        let encoded = std.json.encode(build_theme_response(s))
+        let _ = s.events.push(.ThemeChanged, encoded)
+        return .Some(ok_reply(method, encoded))
+    }
+
+    // --- Layout (3) ---
+    if method == "layout.get" {
+        return .Some(ok_reply(method, std.json.encode(s.layout)))
+    }
+
+    if method == "layout.set" {
+        let patch = param_field_json(params_json, "patch", "layout") ?? params_json
+        let next = UiLayoutState {
+            rail_width: param_u64(patch, "railWidth", "rail_width") ?? s.layout.rail_width
+            rail_expanded: param_bool_or(patch, "railExpanded", "rail_expanded", s.layout.rail_expanded)
+            tree_width: param_u64(patch, "treeWidth", "tree_width") ?? s.layout.tree_width
+            tree_visible: param_bool_or(patch, "treeVisible", "tree_visible", s.layout.tree_visible)
+            inspector_width: param_u64(patch, "inspectorWidth", "inspector_width") ?? s.layout.inspector_width
+            inspector_visible: param_bool_or(patch, "inspectorVisible", "inspector_visible", s.layout.inspector_visible)
+            statusbar_visible: param_bool_or(patch, "statusbarVisible", "statusbar_visible", s.layout.statusbar_visible)
+        }
+        s.layout = next
+        let encoded = std.json.encode(s.layout)
+        let _ = s.events.push(.SettingsChanged, encoded)
+        return .Some(ok_reply(method, encoded))
+    }
+
+    if method == "layout.reset" {
+        s.layout = UiLayoutState {}
+        let encoded = std.json.encode(s.layout)
+        let _ = s.events.push(.SettingsChanged, encoded)
+        return .Some(ok_reply(method, encoded))
+    }
+
+    // --- Hotkeys (3) ---
+    if method == "hotkeys.list" {
+        return .Some(ok_reply(method, std.json.encode(build_hotkeys_list(s))))
+    }
+
+    if method == "hotkeys.set" {
+        let command = match param_str(params_json, "command", "id") {
+            .Some(c) if !c.trim().is_empty() => c.trim()
+            _ => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing 'command'"))
+        }
+        let binding = match param_str(params_json, "binding", "keys") {
+            .Some(b) if !b.trim().is_empty() => b.trim()
+            _ => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing 'binding'"))
+        }
+        s.hotkeys.insert(command, binding)
+        let encoded = std.json.encode(build_hotkeys_list(s))
+        let _ = s.events.push(.SettingsChanged, encoded)
+        return .Some(ok_reply(method, encoded))
+    }
+
+    if method == "hotkeys.resetAll" {
+        s.hotkeys = default_hotkeys()
+        let encoded = std.json.encode(build_hotkeys_list(s))
+        let _ = s.events.push(.SettingsChanged, encoded)
+        return .Some(ok_reply(method, encoded))
+    }
+
+    // --- Snippets (4) ---
+    if method == "snippets.list" {
+        return .Some(ok_reply(method, std.json.encode(build_snippets_list(s))))
+    }
+
+    if method == "snippets.save" {
+        let name = match param_str(params_json, "name", "id") {
+            .Some(n) if !n.trim().is_empty() => n.trim()
+            _ => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing snippet 'name'"))
+        }
+        let css = match param_str(params_json, "css", "content") {
+            .Some(c) => c
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing snippet 'css'"))
+        }
+        let enabled = param_bool_or(params_json, "enabled", "", true)
+        s.snippets.insert(name.clone(), css)
+        if enabled {
+            let _ = s.enabled_snippets.insert(name)
+        } else {
+            let _ = s.enabled_snippets.remove(name)
+        }
+        let encoded = std.json.encode(build_snippets_list(s))
+        let _ = s.events.push(.ThemeChanged, encoded)
+        return .Some(ok_reply(method, encoded))
+    }
+
+    if method == "snippets.toggle" {
+        let name = match param_str(params_json, "name", "id") {
+            .Some(n) if !n.trim().is_empty() => n.trim()
+            _ => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing snippet 'name'"))
+        }
+        if !s.snippets.contains(name) {
+            return .Some(err_reply(method, .NativeBlood, "not_found", "Snippet '$name' not found"))
+        }
+        let want = param_bool(params_json, "enabled", "") ?? !s.enabled_snippets.contains(name)
+        if want {
+            let _ = s.enabled_snippets.insert(name)
+        } else {
+            let _ = s.enabled_snippets.remove(name)
+        }
+        let encoded = std.json.encode(build_snippets_list(s))
+        let _ = s.events.push(.ThemeChanged, encoded)
+        return .Some(ok_reply(method, encoded))
+    }
+
+    if method == "snippets.delete" {
+        let name = match param_str(params_json, "name", "id") {
+            .Some(n) if !n.trim().is_empty() => n.trim()
+            _ => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing snippet 'name'"))
+        }
+        if s.snippets.remove(name).is_none() {
+            return .Some(err_reply(method, .NativeBlood, "not_found", "Snippet '$name' not found"))
+        }
+        let _ = s.enabled_snippets.remove(name)
+        let encoded = std.json.encode(build_snippets_list(s))
+        let _ = s.events.push(.ThemeChanged, encoded)
+        return .Some(ok_reply(method, encoded))
+    }
+
+    // --- Commands (2) ---
+    if method == "commands.list" {
+        let q = brulion_vault.fold_search(param_str_or(params_json, ["query", "q"], "").trim())
+        let all = builtin_commands(s)
+        let out: Vec<CommandItemDto> = []
+        for c in all {
+            if q.is_empty() || brulion_vault.fold_search(c.id).contains(q) || brulion_vault.fold_search(c.label).contains(q) {
+                out.push(c.clone())
+            }
+        }
+        return .Some(ok_reply(method, std.json.encode(out)))
+    }
+
+    if method == "commands.run" {
+        let cmd_id = match param_str(params_json, "id", "command") {
+            .Some(v) if !v.trim().is_empty() => v.trim()
+            _ => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing command 'id'"))
+        }
+        if cmd_id == "theme.toggle" {
+            if s.dark_mode {
+                s.dark_mode = false
+                s.theme = "papier2"
+            } else {
+                s.dark_mode = true
+                s.theme = "nocny2"
+            }
+            let _ = s.events.push(.ThemeChanged, std.json.encode(build_theme_response(s)))
+            let _ = push_notification(mut s, "Theme updated", "Active theme is now ${s.theme}")
+            return .Some(ok_reply(method, std.json.encode(CommandRunDto {
+                id: cmd_id
+                executed: true
+                message: "Switched theme to ${s.theme}"
+            })))
+        }
+        if cmd_id == "layout.reset" {
+            s.layout = UiLayoutState {}
+            let _ = s.events.push(.SettingsChanged, std.json.encode(s.layout))
+            return .Some(ok_reply(method, std.json.encode(CommandRunDto {
+                id: cmd_id
+                executed: true
+                message: "Layout reset to defaults"
+            })))
+        }
+        if cmd_id == "notifications.markAllRead" {
+            for item in mut s.notifications {
+                item.read = true
+            }
+            return .Some(ok_reply(method, std.json.encode(CommandRunDto {
+                id: cmd_id
+                executed: true
+                message: "All notifications marked read"
+            })))
+        }
+        if cmd_id == "journal.today" {
+            let rep = s.call("journal.dayPage", "{}")
+            if !rep.ok {
+                return .Some(rep)
+            }
+            return .Some(ok_reply(method, std.json.encode(CommandRunDto {
+                id: cmd_id
+                executed: true
+                message: "Opened today's journal"
+            })))
+        }
+        return .Some(err_reply(method, .NativeBlood, "not_found", "Unknown command '$cmd_id'"))
+    }
+
+    // --- Notifications (2) ---
+    if method == "notifications.list" {
+        let unread = 0u64
+        for it in s.notifications {
+            if !it.read {
+                unread += 1u64
+            }
+        }
+        return .Some(ok_reply(method, std.json.encode(NotificationsListDto {
+            unread_count: unread
+            items: s.notifications.clone()
+        })))
+    }
+
+    if method == "notifications.markAllRead" {
+        let marked = 0u64
+        for item in mut s.notifications {
+            if !item.read {
+                item.read = true
+                marked += 1u64
+            }
+        }
+        let dto = NotificationsMarkAllReadDto { marked_count: marked }
+        let encoded = std.json.encode(dto)
+        if marked > 0u64 {
+            let _ = s.events.push(.Notification, encoded)
+        }
+        return .Some(ok_reply(method, encoded))
+    }
+
+    .None
+}

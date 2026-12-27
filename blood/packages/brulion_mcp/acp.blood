@@ -1,0 +1,527 @@
+/// Pure-Blood ACP Device Pairing, Default-Deny Capability Grants, and Paginated Chat Relay Codec.
+///
+/// Enforces Brulion's ACP trust boundaries (`docs/THREAT_MODEL.md` Boundary 5, `docs/CLI.md`,
+/// `docs/DECISIONS.md`):
+/// - Single-use, time-bounded pairing tickets (replaying a consumed or expired code always fails).
+/// - Default-deny capability grants: newly paired devices start with zero scopes (`grants: []`).
+/// - Immediate revocation: `revoke_device` transitions state to `.Revoked`, clears all grants, and
+///   refuses future scope grants or authorization checks.
+/// - Paginated chat transcript relay (`GET /acp/v1/chats/page`, `POST /acp/v1/chats/{delete,rename}`)
+///   with `@derive(std.Json)` framing and explicit authorization checks.
+namespace brulion_mcp
+
+/// Maximum messages returned in one paginated chat transcript relay page.
+pub const MAX_CHAT_PAGE_LIMIT: u64 = 100u64
+
+/// Default messages returned per chat transcript page when not specified.
+pub const DEFAULT_CHAT_PAGE_LIMIT: u64 = 50u64
+
+/// Maximum vault-relative chat path length in bytes.
+pub const MAX_CHAT_PATH_BYTES: u64 = 256u64
+
+/// Maximum pairing ticket TTL in seconds (24 hours).
+pub const MAX_PAIRING_TTL_SEC: i64 = 86400i64
+
+/// Granular capability scopes granted to a paired ACP device (default-deny).
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum AcpScope {
+    ReadNotes
+    WriteNotes
+    RunAgents
+    ReadChats
+    ManageSchedules
+}
+
+/// Returns all five `AcpScope` values in canonical order.
+pub fn all_acp_scopes() -> [AcpScope; 5] {
+    [
+        AcpScope.ReadNotes
+        AcpScope.WriteNotes
+        AcpScope.RunAgents
+        AcpScope.ReadChats
+        AcpScope.ManageSchedules
+    ]
+}
+
+/// Lifecycle state of a registered ACP device.
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum AcpDeviceState {
+    Paired
+    Revoked
+}
+
+/// Explicit failure reasons for ACP pairing, grant management, and chat relay validation.
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum AcpError {
+    InvalidCode
+    InvalidDeviceId
+    InvalidTtl
+    DuplicateCode
+    TicketNotFound
+    TicketAlreadyConsumed
+    TicketExpired
+    DeviceNotFound
+    DeviceAlreadyPaired
+    DeviceRevoked
+    InvalidChatPath
+    InvalidLimit
+    InvalidCursor
+    InvalidTitle
+    Unauthorized
+}
+
+/// A paired or revoked remote device registered with the ACP host.
+@derive(Eq, Show, std.Json)
+pub struct AcpDevice {
+    pub device_id: str
+    pub name: str
+    pub state: AcpDeviceState
+    pub grants: Vec<AcpScope>
+}
+
+/// Single-use, time-bounded pairing ticket issued by the ACP host (`acp pair`).
+@derive(Eq, Show, std.Json)
+pub struct PairingTicket {
+    pub code: str
+    pub issued_at_sec: i64
+    pub expires_at_sec: i64
+    pub consumed: bool
+}
+
+/// Pure, sans-I/O ACP pairing and device-grant registry (`caps: []`).
+@derive(Eq, Show, std.Json)
+pub struct AcpRegistry {
+    pub tickets: Vec<PairingTicket>
+    pub devices: Vec<AcpDevice>
+}
+
+/// Creates an empty `AcpRegistry` with no tickets and no paired devices.
+pub fn AcpRegistry.new() -> AcpRegistry {
+    AcpRegistry {
+        tickets: []
+        devices: []
+    }
+}
+
+/// Validates an ACP device identifier (non-empty, `<= 64` ASCII letters, digits, `_`, or `-`).
+pub fn is_valid_device_id(id: str) -> bool {
+    if id.is_empty() || id.len() > 64u64 {
+        return false
+    }
+    let bytes: [u8] = id
+    for i in 0..bytes.len() {
+        let b = bytes[i]
+        let is_alnum = (b >= 48u8 && b <= 57u8)
+            || (b >= 65u8 && b <= 90u8)
+            || (b >= 97u8 && b <= 122u8)
+        let is_sep = b == 95u8 || b == 45u8
+        if !is_alnum && !is_sep {
+            return false
+        }
+    }
+    true
+}
+
+/// Issues a single-use, time-bounded pairing ticket.
+///
+/// Rejects empty/overlong codes, non-positive or excessive TTLs, and duplicate codes (including
+/// already-consumed codes so a ticket can never be resurrected).
+pub fn AcpRegistry.issue_pairing_code(
+    mut reg: AcpRegistry,
+    code: str,
+    now_sec: i64,
+    ttl_sec: i64,
+) -> PairingTicket fails { AcpError } {
+    let trimmed = code.trim()
+    if trimmed.is_empty() || trimmed.len() > 64u64 {
+        fail .InvalidCode
+    }
+    if ttl_sec <= 0i64 || ttl_sec > MAX_PAIRING_TTL_SEC {
+        fail .InvalidTtl
+    }
+    if now_sec > 9000000000000000000i64 - ttl_sec {
+        fail .InvalidTtl
+    }
+    for i in 0..reg.tickets.len() {
+        if reg.tickets[i].code == trimmed {
+            fail .DuplicateCode
+        }
+    }
+    let ticket = PairingTicket {
+        code: trimmed.clone()
+        issued_at_sec: now_sec
+        expires_at_sec: now_sec + ttl_sec
+        consumed: false
+    }
+    reg.tickets.push(ticket.clone())
+    ticket
+}
+
+/// Completes device pairing for `code` at timestamp `now_sec`.
+///
+/// Validates that the ticket exists, is unconsumed, and satisfies `issued_at_sec <= now_sec <= expires_at_sec`.
+/// Atomically consumes the ticket so any subsequent replay ALWAYS fails, and registers the device
+/// in `.Paired` state with empty default-deny grants (`grants: []`).
+pub fn AcpRegistry.complete_pairing(
+    mut reg: AcpRegistry,
+    code: str,
+    device_id: str,
+    name: str,
+    now_sec: i64,
+) -> AcpDevice fails { AcpError } {
+    if !is_valid_device_id(device_id) {
+        fail .InvalidDeviceId
+    }
+    let trimmed_code = code.trim()
+    if trimmed_code.is_empty() {
+        fail .InvalidCode
+    }
+
+    let ticket_idx = find_ticket_index(reg, trimmed_code)
+    let .Some(tidx) = ticket_idx else {
+        fail .TicketNotFound
+    }
+    if reg.tickets[tidx].consumed {
+        fail .TicketAlreadyConsumed
+    }
+    if now_sec < reg.tickets[tidx].issued_at_sec || now_sec > reg.tickets[tidx].expires_at_sec {
+        fail .TicketExpired
+    }
+
+    if find_device_index(reg, device_id) is .Some(didx) {
+        match reg.devices[didx].state {
+            .Paired => fail .DeviceAlreadyPaired
+            .Revoked => fail .DeviceRevoked
+        }
+    }
+
+    // Consume ticket atomically before registering device.
+    reg.tickets[tidx].consumed = true
+
+    let clean_name = sanitize_device_name(name)
+    let final_name = if clean_name.is_empty() {
+        device_id.clone()
+    } else {
+        clean_name
+    }
+    let dev = AcpDevice {
+        device_id: device_id.clone()
+        name: final_name
+        state: .Paired
+        grants: []
+    }
+    reg.devices.push(dev.clone())
+    dev
+}
+
+priv fn sanitize_device_name(raw: str) -> str {
+    let trimmed = raw.trim()
+    let out = std.bytes.Bytes.with_capacity(64u64)
+    for c in trimmed.chars() {
+        if c < 32u32 || c == 127u32 {
+            continue
+        }
+        let cp_len = if c < 0x80u32 {
+            1u64
+        } else if c < 0x800u32 {
+            2u64
+        } else if c < 0x10000u32 {
+            3u64
+        } else {
+            4u64
+        }
+        if out.len() + cp_len > 64u64 {
+            break
+        }
+        brulion_vault.push_codepoint(mut out, c)
+    }
+    out.to_str() ?? ""
+}
+
+/// Explicitly grants `scope` to a currently `.Paired` device (idempotent).
+///
+/// Refuses unknown or `.Revoked` devices so revoked identities can never regain permissions.
+pub fn AcpRegistry.grant_scope(
+    mut reg: AcpRegistry,
+    device_id: str,
+    scope: AcpScope,
+) -> () fails { AcpError } {
+    let .Some(idx) = find_device_index(reg, device_id) else {
+        fail .DeviceNotFound
+    }
+    if !(reg.devices[idx].state is .Paired) {
+        fail .DeviceRevoked
+    }
+    for i in 0..reg.devices[idx].grants.len() {
+        if reg.devices[idx].grants[i] == scope {
+            return ()
+        }
+    } else {
+        reg.devices[idx].grants.push(scope)
+    }
+}
+
+/// Revokes one granted `scope` from a registered device while keeping all other scopes intact.
+pub fn AcpRegistry.revoke_scope(
+    mut reg: AcpRegistry,
+    device_id: str,
+    scope: AcpScope,
+) -> () fails { AcpError } {
+    let .Some(idx) = find_device_index(reg, device_id) else {
+        fail .DeviceNotFound
+    }
+    let kept: Vec<AcpScope> = []
+    for i in 0..reg.devices[idx].grants.len() {
+        let g = reg.devices[idx].grants[i]
+        if g != scope {
+            kept.push(g)
+        }
+    }
+    reg.devices[idx].grants = move kept
+}
+
+/// Immediately revokes `device_id` and clears all of its granted scopes.
+pub fn AcpRegistry.revoke_device(
+    mut reg: AcpRegistry,
+    device_id: str,
+) -> () fails { AcpError } {
+    let .Some(idx) = find_device_index(reg, device_id) else {
+        fail .DeviceNotFound
+    }
+    reg.devices[idx].state = .Revoked
+    reg.devices[idx].grants = []
+}
+
+/// Default-deny authorization check.
+///
+/// Returns `true` ONLY when `device_id` exists in `reg`, its `state` is `.Paired`, AND `scope`
+/// is explicitly present in its `grants`.
+pub fn AcpRegistry.authorize(reg: AcpRegistry, device_id: str, scope: AcpScope) -> bool {
+    let .Some(idx) = find_device_index(reg, device_id) else {
+        return false
+    }
+    if !(reg.devices[idx].state is .Paired) {
+        return false
+    }
+    for i in 0..reg.devices[idx].grants.len() {
+        if reg.devices[idx].grants[i] == scope {
+            return true
+        }
+    }
+    false
+}
+
+/// Looks up a registered device snapshot by `device_id`.
+pub fn AcpRegistry.find_device(reg: AcpRegistry, device_id: str) -> Option<AcpDevice> {
+    let .Some(idx) = find_device_index(reg, device_id) else {
+        return .None
+    }
+    .Some(reg.devices[idx].clone())
+}
+
+/// Number of registered devices (both paired and revoked).
+pub fn AcpRegistry.device_count(reg: AcpRegistry) -> u64 {
+    reg.devices.len()
+}
+
+/// Number of issued pairing tickets tracked in `reg`.
+pub fn AcpRegistry.ticket_count(reg: AcpRegistry) -> u64 {
+    reg.tickets.len()
+}
+
+priv fn find_ticket_index(reg: AcpRegistry, code: str) -> Option<u64> {
+    for i in 0..reg.tickets.len() {
+        if reg.tickets[i].code == code {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+priv fn find_device_index(reg: AcpRegistry, device_id: str) -> Option<u64> {
+    for i in 0..reg.devices.len() {
+        if reg.devices[i].device_id == device_id {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+// =============================================================================
+// Paginated Chat Transcript Relay Codec (`docs/DECISIONS.md`)
+// =============================================================================
+
+/// One message entry carried by a paginated ACP chat transcript relay response.
+@derive(Eq, Show, std.Json)
+pub struct ChatRelayMessage {
+    pub id: str
+    pub role: str
+    pub text: str
+    pub created_at_sec: i64
+}
+
+/// Request envelope for `GET /acp/v1/chats/page` paginated transcript relay.
+@derive(Eq, Show, std.Json)
+pub struct ChatPageRequest {
+    pub device_id: str
+    pub chat_path: str
+    pub cursor: Option<str> = .None
+    pub limit: u64 = DEFAULT_CHAT_PAGE_LIMIT
+}
+
+/// Paginated transcript slice returned by `GET /acp/v1/chats/page`.
+@derive(Eq, Show, std.Json)
+pub struct ChatPageResponse {
+    pub messages: Vec<ChatRelayMessage>
+    pub next_cursor: Option<str> = .None
+    pub has_more: bool
+}
+
+/// Mutation request envelope for `POST /acp/v1/chats/{delete,rename}`.
+@derive(Eq, Show, std.Json)
+pub enum ChatMutateRequest {
+    Delete { device_id: str, chat_path: str }
+    Rename { device_id: str, chat_path: str, new_title: str }
+}
+
+/// Validates a relative chat transcript path confined to `.brulion/chats/*.json` or `AI/*.md`
+/// with no traversal (`..`, `.`), absolute prefix, backslashes, or NUL bytes.
+pub fn is_valid_chat_path(path: str) -> bool {
+    if path.is_empty() || path.len() > MAX_CHAT_PATH_BYTES {
+        return false
+    }
+    let bytes: [u8] = path
+    if bytes[0u64] == 47u8 {
+        return false
+    }
+    for i in 0..bytes.len() {
+        let b = bytes[i]
+        if b == 0u8 || b == 92u8 || b == 10u8 || b == 13u8 {
+            return false
+        }
+    }
+    let lower = brulion_vault.fold_case(path)
+    let allowed_root = lower.starts_with(".brulion/chats/") || lower.starts_with("ai/")
+    let allowed_ext = lower.ends_with(".json") || lower.ends_with(".md")
+    if !allowed_root || !allowed_ext {
+        return false
+    }
+    // Verify every path segment is non-empty and never `.` or `..`.
+    let seg_start = 0u64
+    let i = 0u64
+    while i <= bytes.len() {
+        if i == bytes.len() || bytes[i] == 47u8 {
+            let seg_len = i - seg_start
+            if seg_len == 0u64 {
+                return false
+            }
+            if seg_len == 1u64 && bytes[seg_start] == 46u8 {
+                return false
+            }
+            if seg_len == 2u64 && bytes[seg_start] == 46u8 && bytes[seg_start + 1u64] == 46u8 {
+                return false
+            }
+            seg_start = i + 1u64
+        }
+        i = i + 1u64
+    }
+    true
+}
+
+/// Authorization gate for ACP chat transcript relay operations.
+///
+/// - Read operations (`is_write == false`, `GET /acp/v1/chats/page`) require `.ReadChats`.
+/// - Mutating operations (`is_write == true`, `POST /acp/v1/chats/{delete,rename}`) require BOTH
+///   `.ReadChats` and `.WriteNotes` (strict least-privilege default-deny).
+pub fn authorize_chat_relay(reg: AcpRegistry, device_id: str, is_write: bool) -> bool {
+    if !reg.authorize(device_id, .ReadChats) {
+        return false
+    }
+    if is_write {
+        return reg.authorize(device_id, .WriteNotes)
+    }
+    true
+}
+
+/// Serves one authorized page of a chat transcript from `all_messages`.
+pub fn paginate_chat_messages(
+    reg: AcpRegistry,
+    req: ChatPageRequest,
+    all_messages: Vec<ChatRelayMessage>,
+) -> ChatPageResponse fails { AcpError } {
+    if !authorize_chat_relay(reg, req.device_id, false) {
+        fail .Unauthorized
+    }
+    if !is_valid_chat_path(req.chat_path) {
+        fail .InvalidChatPath
+    }
+    if req.limit == 0u64 || req.limit > MAX_CHAT_PAGE_LIMIT {
+        fail .InvalidLimit
+    }
+    let offset = match req.cursor {
+        .None => 0u64
+        .Some(raw) => {
+            if raw.is_empty() {
+                0u64
+            } else {
+                std.num.parse_u64(raw) catch {
+                    _ => fail .InvalidCursor
+                }
+            }
+        }
+    }
+    let total = all_messages.len()
+    let out: Vec<ChatRelayMessage> = []
+    if offset >= total {
+        return ChatPageResponse {
+            messages: move out
+            next_cursor: .None
+            has_more: false
+        }
+    }
+    let end = if offset + req.limit < total {
+        offset + req.limit
+    } else {
+        total
+    }
+    for i in offset..end {
+        out.push(all_messages[i].clone())
+    }
+    let has_more = end < total
+    let next_cursor: Option<str> = if has_more {
+        .Some("$end")
+    } else {
+        .None
+    }
+    ChatPageResponse {
+        messages: move out
+        next_cursor
+        has_more
+    }
+}
+
+/// Authorizes and validates a `ChatMutateRequest` (`Delete` or `Rename`).
+pub fn validate_chat_mutate(reg: AcpRegistry, req: ChatMutateRequest) -> () fails { AcpError } {
+    match req {
+        .Delete { device_id, chat_path } => {
+            if !authorize_chat_relay(reg, device_id, true) {
+                fail .Unauthorized
+            }
+            if !is_valid_chat_path(chat_path) {
+                fail .InvalidChatPath
+            }
+        }
+        .Rename { device_id, chat_path, new_title } => {
+            if !authorize_chat_relay(reg, device_id, true) {
+                fail .Unauthorized
+            }
+            if !is_valid_chat_path(chat_path) {
+                fail .InvalidChatPath
+            }
+            let t = new_title.trim()
+            if t.is_empty() || t.len() > 200u64 {
+                fail .InvalidTitle
+            }
+        }
+    }
+}

@@ -1,0 +1,1201 @@
+namespace brulion_editor
+
+@derive(Eq, Show)
+priv struct HtmlAttr {
+    name: str
+    value: str
+}
+
+@derive(Copy, Eq, Show)
+priv struct ListCtx {
+    ordered: bool
+    next_index: u64
+}
+
+@derive(Eq, Show)
+priv struct LinkFrame {
+    safe_href: Option<str>
+    buf: str
+}
+
+@derive(Eq, Show)
+priv struct ParsedTag {
+    name: str
+    is_close: bool
+    self_closing: bool
+    attrs: Vec<HtmlAttr>
+    next_pos: u64
+    unsafe_attr_count: u64
+}
+
+/// Decodes standard named and numeric (decimal/hex) HTML entities in a single pass.
+priv fn decode_html_entities(s: str) -> str {
+    let b: [u8] = s
+    let n = b.len()
+    let out = std.bytes.Bytes.with_capacity(n)
+    let i = 0u64
+
+    while i < n {
+        if b[i] == 38u8 {
+            // Find `;` within 12 bytes
+            let semi = 0u64
+            let found = false
+            let limit = if i + 12u64 < n { i + 12u64 } else { n }
+            let j = i + 1u64
+            while j < limit {
+                if b[j] == 59u8 {
+                    semi = j
+                    found = true
+                    break
+                }
+                if b[j] == 38u8 || b[j] == 60u8 || is_ascii_ws(b[j]) {
+                    break
+                }
+                j = j + 1u64
+            }
+            if found && semi > i + 1u64 {
+                let ent = slice_bytes_to_str(b, i + 1u64, semi)
+                if decode_single_entity(ent) is .Some(decoded) {
+                    out.push_str(decoded)
+                    i = semi + 1u64
+                    continue
+                }
+            }
+        }
+        out.push_byte(b[i])
+        i = i + 1u64
+    }
+    out.to_str() ?? ""
+}
+
+priv fn decode_single_entity(ent: str) -> Option<str> {
+    let lo = to_ascii_lower(ent)
+    if lo == "amp" {
+        return .Some("&")
+    } else if lo == "lt" {
+        return .Some("<")
+    } else if lo == "gt" {
+        return .Some(">")
+    } else if lo == "quot" {
+        return .Some("\"")
+    } else if lo == "apos" {
+        return .Some("'")
+    } else if lo == "nbsp" {
+        return .Some(" ")
+    } else if lo == "mdash" {
+        return .Some("—")
+    } else if lo == "ndash" {
+        return .Some("–")
+    } else if lo == "hellip" {
+        return .Some("…")
+    } else if lo == "laquo" {
+        return .Some("«")
+    } else if lo == "raquo" {
+        return .Some("»")
+    } else if lo == "ldquo" {
+        return .Some("“")
+    } else if lo == "rdquo" {
+        return .Some("”")
+    } else if lo == "bdquo" {
+        return .Some("„")
+    } else if lo == "lsquo" {
+        return .Some("‘")
+    } else if lo == "rsquo" {
+        return .Some("’")
+    } else if lo == "copy" {
+        return .Some("©")
+    } else if lo == "euro" {
+        return .Some("€")
+    }
+
+    let eb: [u8] = lo
+    if eb.len() >= 2u64 && eb[0u64] == 35u8 {
+        let cp = 0u64
+        let ok = true
+        if eb.len() >= 3u64 && eb[1u64] == 120u8 {
+            // Hex entity: &#xHHH;
+            for k in 2..eb.len() {
+                let ch = eb[k]
+                let digit = if ch >= 48u8 && ch <= 57u8 {
+                    (ch - 48u8).to_u64()
+                } else if ch >= 97u8 && ch <= 102u8 {
+                    (ch - 97u8 + 10u8).to_u64()
+                } else {
+                    ok = false
+                    0u64
+                }
+                if !ok {
+                    break
+                }
+                cp = cp * 16u64 + digit
+                if cp > 0x10FFFFu64 {
+                    ok = false
+                    break
+                }
+            }
+        } else {
+            // Decimal entity: &#NNN;
+            for k in 1..eb.len() {
+                let ch = eb[k]
+                if !is_ascii_digit(ch) {
+                    ok = false
+                    break
+                }
+                cp = cp * 10u64 + (ch - 48u8).to_u64()
+                if cp > 0x10FFFFu64 {
+                    ok = false
+                    break
+                }
+            }
+        }
+        if ok && cp > 0u64 && cp <= 0x10FFFFu64 && !(cp >= 0xD800u64 && cp <= 0xDFFFu64) {
+            if cp == 0x00A0u64 {
+                return .Some(" ")
+            }
+            let buf = std.bytes.Bytes.with_capacity(4u64)
+            brulion_vault.push_codepoint(mut buf, cp.to_u32())
+            return .Some(buf.to_str() ?? "")
+        }
+    }
+    .None
+}
+
+/// Validates and sanitizes an HTML `href` URL.
+/// Strictly rejects `javascript:`, `vbscript:`, `data:`, `file:`, and control-char smuggling.
+priv fn sanitize_html_url(raw_href: str) -> Option<str> {
+    let decoded = decode_html_entities(raw_href).trim()
+    if decoded.is_empty() {
+        return .None
+    }
+    // Build a control/whitespace-stripped lowercased inspection copy to defeat `java\tscript:` etc.
+    let db: [u8] = decoded
+    let norm_buf = std.bytes.Bytes.with_capacity(db.len())
+    for i in 0..db.len() {
+        let c = db[i]
+        if c > 32u8 && c != 127u8 {
+            norm_buf.push_byte(to_ascii_lower_byte(c))
+        }
+    }
+    let norm = norm_buf.to_str() ?? ""
+    if norm.is_empty() {
+        return .None
+    }
+    // Reject dangerous URI schemes anywhere in normalized URL
+    if norm.starts_with("javascript:")
+        || norm.starts_with("vbscript:")
+        || norm.starts_with("data:")
+        || norm.starts_with("file:")
+        || contains_ascii_ci(norm, "javascript:")
+        || contains_ascii_ci(norm, "vbscript:")
+        || contains_ascii_ci(norm, "data:text/")
+        || contains_ascii_ci(norm, "data:application/")
+    {
+        return .None
+    }
+
+    // Check scheme before first `/`, `?`, or `#`
+    let nb: [u8] = norm
+    let colon_pos = nb.len()
+    for i in 0..nb.len() {
+        let c = nb[i]
+        if c == 58u8 {
+            colon_pos = i
+            break
+        }
+        if c == 47u8 || c == 63u8 || c == 35u8 {
+            break
+        }
+    }
+    if colon_pos < nb.len() {
+        let scheme = slice_bytes_to_str(nb, 0u64, colon_pos)
+        if scheme == "http" || scheme == "https" {
+            if !norm.starts_with("${scheme}://") || norm.len() <= scheme.len() + 3u64 {
+                return .None
+            }
+        } else if scheme == "mailto" {
+            if norm.len() <= 7u64 {
+                return .None
+            }
+        } else {
+            return .None
+        }
+    } else if norm.starts_with("//") {
+        // Reject protocol-relative URLs
+        return .None
+    }
+
+    // Sanitize raw output URL: strip ASCII control characters and escape `)` / spaces
+    let clean = std.bytes.Bytes.with_capacity(db.len())
+    for i in 0..db.len() {
+        let c = db[i]
+        if c < 32u8 || c == 127u8 {
+            continue
+        }
+        if c == 32u8 {
+            clean.push_str("%20")
+        } else if c == 41u8 {
+            clean.push_str("%29")
+        } else {
+            clean.push_byte(c)
+        }
+    }
+    let out = clean.to_str() ?? ""
+    if out.is_empty() {
+        .None
+    } else {
+        .Some(out)
+    }
+}
+
+priv fn is_raw_forbidden_tag(name: str) -> bool {
+    name == "script" || name == "style"
+}
+
+priv fn is_subtree_forbidden_tag(name: str) -> bool {
+    name == "iframe"
+        || name == "object"
+        || name == "embed"
+        || name == "applet"
+        || name == "svg"
+        || name == "head"
+        || name == "noscript"
+        || name == "template"
+        || name == "math"
+}
+
+priv fn is_void_tag(name: str) -> bool {
+    name == "br"
+        || name == "hr"
+        || name == "img"
+        || name == "meta"
+        || name == "link"
+        || name == "input"
+        || name == "base"
+        || name == "area"
+        || name == "col"
+        || name == "param"
+        || name == "source"
+        || name == "wbr"
+}
+
+priv fn is_unsafe_attr_name(name: str) -> bool {
+    name.starts_with("on") || name == "srcdoc" || name == "formaction" || name == "xlink:href"
+}
+
+priv fn get_attr_value(attrs: [HtmlAttr], target_name: str) -> Option<str> {
+    for a in attrs {
+        if a.name == target_name {
+            return .Some(a.value.clone())
+        }
+    }
+    .None
+}
+
+/// Parses an HTML tag starting at `b[pos] == '<'`.
+/// Returns `.None` if `b[pos]` does not start a valid tag name (e.g. `2 < 3`).
+priv fn parse_html_tag(b: [u8], pos: u64) -> Option<ParsedTag> {
+    let n = b.len()
+    if pos + 1u64 >= n || b[pos] != 60u8 {
+        return .None
+    }
+    let i = pos + 1u64
+    let is_close = false
+    if b[i] == 47u8 {
+        is_close = true
+        i = i + 1u64
+    }
+    if i >= n || !is_ascii_alpha(b[i]) {
+        return .None
+    }
+    let name_start = i
+    while i < n && (is_ascii_alnum(b[i]) || b[i] == 45u8 || b[i] == 58u8) {
+        i = i + 1u64
+    }
+    let name = to_ascii_lower(slice_bytes_to_str(b, name_start, i))
+    let attrs: Vec<HtmlAttr> = []
+    let self_closing = false
+    let unsafe_attr_count = 0u64
+
+    while i < n {
+        while i < n && is_ascii_ws(b[i]) {
+            i = i + 1u64
+        }
+        if i >= n {
+            break
+        }
+        if b[i] == 62u8 {
+            i = i + 1u64
+            break
+        }
+        if b[i] == 47u8 {
+            self_closing = true
+            i = i + 1u64
+            continue
+        }
+        // Parse attribute name
+        let an_start = i
+        while i < n && !is_ascii_ws(b[i]) && b[i] != 61u8 && b[i] != 62u8 && b[i] != 47u8 {
+            i = i + 1u64
+        }
+        let attr_name = to_ascii_lower(slice_bytes_to_str(b, an_start, i))
+        while i < n && is_ascii_ws(b[i]) {
+            i = i + 1u64
+        }
+        let attr_val = ""
+        if i < n && b[i] == 61u8 {
+            i = i + 1u64
+            while i < n && is_ascii_ws(b[i]) {
+                i = i + 1u64
+            }
+            if i < n && (b[i] == 34u8 || b[i] == 39u8) {
+                let quote = b[i]
+                i = i + 1u64
+                let v_start = i
+                while i < n && b[i] != quote {
+                    i = i + 1u64
+                }
+                attr_val = slice_bytes_to_str(b, v_start, i)
+                if i < n && b[i] == quote {
+                    i = i + 1u64
+                }
+            } else {
+                let v_start = i
+                while i < n && !is_ascii_ws(b[i]) && b[i] != 62u8 {
+                    i = i + 1u64
+                }
+                attr_val = slice_bytes_to_str(b, v_start, i)
+            }
+        }
+        if !attr_name.is_empty() {
+            if is_unsafe_attr_name(attr_name) {
+                unsafe_attr_count = unsafe_attr_count + 1u64
+            } else {
+                attrs.push(HtmlAttr { name: attr_name, value: attr_val })
+            }
+        }
+    }
+
+    .Some(ParsedTag {
+        name
+        is_close
+        self_closing
+        attrs: move attrs
+        next_pos: i
+        unsafe_attr_count
+    })
+}
+
+/// Skips raw content inside `<script>` or `<style>` until matching `</tag>` or EOF.
+priv fn skip_until_close_raw_tag(b: [u8], start: u64, tag_name: str) -> u64 {
+    let n = b.len()
+    let i = start
+    while i < n {
+        if b[i] == 60u8 && i + 2u64 + tag_name.len() <= n && b[i + 1u64] == 47u8 {
+            if matches_ascii_ci(b, i + 2u64, tag_name) {
+                let after = i + 2u64 + tag_name.len()
+                if after == n || is_ascii_ws(b[after]) || b[after] == 62u8 || b[after] == 47u8 {
+                    let j = after
+                    while j < n && b[j] != 62u8 {
+                        j = j + 1u64
+                    }
+                    return if j < n { j + 1u64 } else { n }
+                }
+            }
+        }
+        i = i + 1u64
+    }
+    n
+}
+
+/// Extracts a code-fence language from a `<code class="language-rust">` attribute when present.
+priv fn extract_code_lang(attrs: [HtmlAttr]) -> str {
+    if get_attr_value(attrs, "class") is .Some(cls) {
+        let parts = cls.split(" ")
+        for p in parts {
+            let lo = to_ascii_lower(p.trim())
+            let lang = if lo.starts_with("language-") {
+                let b: [u8] = lo
+                slice_bytes_to_str(b, 9u64, b.len())
+            } else if lo.starts_with("lang-") {
+                let b: [u8] = lo
+                slice_bytes_to_str(b, 5u64, b.len())
+            } else {
+                ""
+            }
+            if !lang.is_empty() {
+                let lb: [u8] = lang
+                let clean = std.bytes.Bytes.with_capacity(lb.len())
+                for k in 0..lb.len() {
+                    let c = lb[k]
+                    if is_ascii_alnum(c) || c == 45u8 || c == 95u8 || c == 43u8 {
+                        clean.push_byte(c)
+                    }
+                }
+                return clean.to_str() ?? ""
+            }
+        }
+    }
+    ""
+}
+
+/// Formats a buffered HTML table into a clean GFM Markdown table.
+priv fn format_gfm_table(rows: [Vec<str>]) -> str {
+    if rows.is_empty() {
+        return ""
+    }
+    let col_count = 0u64
+    for r in rows {
+        if r.len() > col_count {
+            col_count = r.len()
+        }
+    }
+    if col_count == 0u64 {
+        return ""
+    }
+    let out = std.text.Builder.with_capacity(128u64)
+    for ri in 0..rows.len() {
+        out.push_str("|")
+        for ci in 0..col_count {
+            let cell = if ci < rows[ri].len() {
+                sanitize_table_cell(rows[ri][ci])
+            } else {
+                ""
+            }
+            out.push_str(" ${cell} |")
+        }
+        out.push_byte(10u8)
+        if ri == 0u64 {
+            out.push_str("|")
+            for _ci in 0..col_count {
+                out.push_str(" --- |")
+            }
+            out.push_byte(10u8)
+        }
+    }
+    out.finish()
+}
+
+priv fn sanitize_table_cell(cell: str) -> str {
+    let b: [u8] = cell.trim()
+    let out = std.bytes.Bytes.with_capacity(b.len() + 4u64)
+    let prev_ws = false
+    for i in 0..b.len() {
+        let c = b[i]
+        if c == 10u8 || c == 13u8 || c == 9u8 || c == 32u8 {
+            if !prev_ws {
+                out.push_byte(32u8)
+                prev_ws = true
+            }
+        } else if c == 124u8 {
+            out.push_str("\\|")
+            prev_ws = false
+        } else {
+            out.push_byte(c)
+            prev_ws = false
+        }
+    }
+    (out.to_str() ?? "").trim()
+}
+
+/// Collapses runs of ASCII whitespace outside `<pre>` into single spaces.
+priv fn collapse_inline_ws(text: str) -> str {
+    let b: [u8] = text
+    let out = std.bytes.Bytes.with_capacity(b.len())
+    let prev_ws = false
+    for i in 0..b.len() {
+        let c = b[i]
+        if is_ascii_ws(c) {
+            if !prev_ws {
+                out.push_byte(32u8)
+                prev_ws = true
+            }
+        } else {
+            out.push_byte(c)
+            prev_ws = false
+        }
+    }
+    out.to_str() ?? ""
+}
+
+/// Formats inline code with the shortest backtick delimiter that does not collide with inner ticks.
+priv fn format_inline_code(code: str) -> str {
+    let has_bt = code.contains("`")
+    if !has_bt {
+        "`${code}`"
+    } else {
+        "`` ${code} ``"
+    }
+}
+
+/// Formats a fenced code block choosing a fence longer than any run of backticks inside `body`.
+priv fn format_code_fence(lang: str, body: str) -> str {
+    let clean_body = strip_single_edge_newlines(body)
+    let fence = if clean_body.contains("```") { "~~~~" } else { "```" }
+    "${fence}${lang}\n${clean_body}\n${fence}"
+}
+
+priv fn strip_single_edge_newlines(s: str) -> str {
+    let b: [u8] = s
+    let start = 0u64
+    let end = b.len()
+    if start < end && b[start] == 13u8 {
+        start = start + 1u64
+    }
+    if start < end && b[start] == 10u8 {
+        start = start + 1u64
+    }
+    if end > start && b[end - 1u64] == 10u8 {
+        end = end - 1u64
+    }
+    if end > start && b[end - 1u64] == 13u8 {
+        end = end - 1u64
+    }
+    slice_bytes_to_str(b, start, end)
+}
+
+/// Defense-in-depth post-pass ensuring no forbidden HTML tag (`<script`, `<style`, `<iframe`),
+/// event handler (`on*=`), or `javascript:`/`vbscript:`/`data:text/html` URI can ever survive
+/// into output Markdown even under adversarial split-tag or double-encoded payloads.
+priv fn scrub_xss_residuals(md: str) -> (str, u64) {
+    let current = md.clone()
+    let extra_stripped = 0u64
+
+    // Iteratively strip any residual dangerous tag or URI patterns (bounded 4 passes)
+    for _pass in 0..4u64 {
+        let changed = false
+        let b: [u8] = current
+        let n = b.len()
+        let out = std.bytes.Bytes.with_capacity(n)
+        let i = 0u64
+
+        while i < n {
+            // 1. Forbidden tag openers/closers: <script, </script, <style, </style, <iframe, </iframe
+            if b[i] == 60u8 {
+                let is_danger = matches_ascii_ci(b, i, "<script")
+                    || matches_ascii_ci(b, i, "</script")
+                    || matches_ascii_ci(b, i, "<style")
+                    || matches_ascii_ci(b, i, "</style")
+                    || matches_ascii_ci(b, i, "<iframe")
+                    || matches_ascii_ci(b, i, "</iframe")
+                    || matches_ascii_ci(b, i, "<object")
+                    || matches_ascii_ci(b, i, "<embed")
+                    || matches_ascii_ci(b, i, "<svg")
+                if is_danger {
+                    // Drop through closing `>` (or end of token)
+                    let j = i + 1u64
+                    while j < n && b[j] != 62u8 && b[j] != 10u8 {
+                        j = j + 1u64
+                    }
+                    if j < n && b[j] == 62u8 {
+                        j = j + 1u64
+                    }
+                    i = j
+                    extra_stripped = extra_stripped + 1u64
+                    changed = true
+                    continue
+                }
+            }
+
+            // 2. Dangerous URI schemes: javascript:, vbscript:, data:text/, data:application/
+            if matches_ascii_ci(b, i, "javascript:") {
+                i = i + 11u64
+                extra_stripped = extra_stripped + 1u64
+                changed = true
+                continue
+            }
+            if matches_ascii_ci(b, i, "vbscript:") {
+                i = i + 9u64
+                extra_stripped = extra_stripped + 1u64
+                changed = true
+                continue
+            }
+            if matches_ascii_ci(b, i, "data:text/") {
+                i = i + 10u64
+                extra_stripped = extra_stripped + 1u64
+                changed = true
+                continue
+            }
+            if matches_ascii_ci(b, i, "data:application/") {
+                i = i + 17u64
+                extra_stripped = extra_stripped + 1u64
+                changed = true
+                continue
+            }
+
+            // 3. Inline HTML event handler patterns (`on<alpha>=`)
+            if (b[i] == 111u8 || b[i] == 79u8)
+                && i + 4u64 < n
+                && (b[i + 1u64] == 110u8 || b[i + 1u64] == 78u8)
+                && is_ascii_alpha(b[i + 2u64])
+                && (i == 0u64 || !is_ascii_alnum(b[i - 1u64]))
+            {
+                let j = i + 2u64
+                while j < n && is_ascii_alpha(b[j]) && j - i < 24u64 {
+                    j = j + 1u64
+                }
+                if j < n && b[j] == 61u8 {
+                    i = j + 1u64
+                    extra_stripped = extra_stripped + 1u64
+                    changed = true
+                    continue
+                }
+            }
+
+            out.push_byte(b[i])
+            i = i + 1u64
+        }
+
+        current = out.to_str() ?? ""
+        if !changed {
+            break
+        }
+    }
+
+    (current, extra_stripped)
+}
+
+/// Normalizes final Markdown spacing: trims trailing line spaces, collapses 3+ newlines to 2, trims edges.
+priv fn normalize_rendered_markdown(raw: str) -> str {
+    let split = split_lines_lossless(raw)
+    let out = std.text.Builder.with_capacity(raw.len())
+    let blank_run = 0u64
+    let emitted_any = false
+    let in_fence = false
+
+    for i in 0..split.lines.len() {
+        let line = split.lines[i]
+        let trimmed_end = trim_right_spaces(line)
+        if trimmed_end.starts_with("```") || trimmed_end.starts_with("~~~~") {
+            in_fence = !in_fence
+        }
+        if !in_fence && trimmed_end.trim().is_empty() {
+            if emitted_any {
+                blank_run = blank_run + 1u64
+            }
+            continue
+        }
+        if emitted_any {
+            if blank_run > 0u64 {
+                out.push_str("\n\n")
+            } else {
+                out.push_byte(10u8)
+            }
+        }
+        blank_run = 0u64
+        emitted_any = true
+        if in_fence {
+            out.push_str(line)
+        } else {
+            out.push_str(trimmed_end)
+        }
+    }
+    out.finish().trim()
+}
+
+priv fn trim_right_spaces(s: str) -> str {
+    let b: [u8] = s
+    let end = b.len()
+    while end > 0u64 && (b[end - 1u64] == 32u8 || b[end - 1u64] == 9u8 || b[end - 1u64] == 13u8) {
+        end = end - 1u64
+    }
+    slice_bytes_to_str(b, 0u64, end)
+}
+
+priv struct HtmlConvState {
+    out: std.bytes.Bytes
+    stripped_unsafe: u64
+    had_structure: bool
+    blockquote_depth: u64
+    at_line_start: bool
+    in_pre: bool
+    pre_lang: str
+    pre_buf: std.bytes.Bytes
+    in_inline_code: bool
+    inline_code_buf: std.bytes.Bytes
+    list_stack: Vec<ListCtx>
+    link_stack: Vec<LinkFrame>
+    in_table: bool
+    table_rows: Vec<Vec<str>>
+    cur_row: Vec<str>
+    in_cell: bool
+    cell_buf: std.bytes.Bytes
+    skip_subtree_tag: str
+    skip_subtree_depth: u64
+}
+
+priv fn emit_md_fragment(mut st: HtmlConvState, text: str) {
+    if text.is_empty() {
+        return
+    }
+    if st.in_pre {
+        st.pre_buf.push_str(text)
+        return
+    }
+    if st.in_inline_code {
+        st.inline_code_buf.push_str(text)
+        return
+    }
+    if !st.link_stack.is_empty() {
+        let top = st.link_stack.len() - 1u64
+        let prev = st.link_stack[top].buf.clone()
+        st.link_stack[top].buf = "${prev}${text}"
+        return
+    }
+    if st.in_cell {
+        st.cell_buf.push_str(text)
+        return
+    }
+    let b: [u8] = text
+    for i in 0..b.len() {
+        let c = b[i]
+        if c == 10u8 {
+            st.out.push_byte(10u8)
+            st.at_line_start = true
+        } else {
+            if st.at_line_start && st.blockquote_depth > 0u64 {
+                for _d in 0..st.blockquote_depth {
+                    st.out.push_str("> ")
+                }
+                st.at_line_start = false
+            } else if st.at_line_start && c != 32u8 {
+                st.at_line_start = false
+            }
+            st.out.push_byte(c)
+        }
+    }
+}
+
+priv fn emit_block_break(mut st: HtmlConvState) {
+    if !st.at_line_start {
+        emit_md_fragment(mut st, "\n")
+    }
+    emit_md_fragment(mut st, "\n")
+}
+
+/// Converts untrusted clipboard HTML into clean Brulion Markdown (`editor.pasteHtml`).
+/// Supports headings `h1..h6`, `p`, `br`, `strong`/`b`, `em`/`i`, `del`/`s`, `code`, `pre`,
+/// `a[href]`, nested `ul`/`ol`/`li`, `blockquote`, GFM `table`/`tr`/`th`/`td`, and HTML entities,
+/// while strictly stripping `<script>`, `<style>`, `<iframe>`, `on*=` attributes, and
+/// `javascript:`/`vbscript:`/`data:` URLs.
+pub fn paste_html_to_markdown(html: str) -> PasteHtmlResult {
+    let b: [u8] = html
+    let n = b.len()
+    let st = HtmlConvState {
+        out: std.bytes.Bytes.with_capacity(n + 64u64)
+        stripped_unsafe: 0u64
+        had_structure: false
+        blockquote_depth: 0u64
+        at_line_start: true
+        in_pre: false
+        pre_lang: ""
+        pre_buf: std.bytes.Bytes.with_capacity(64u64)
+        in_inline_code: false
+        inline_code_buf: std.bytes.Bytes.with_capacity(32u64)
+        list_stack: []
+        link_stack: []
+        in_table: false
+        table_rows: []
+        cur_row: []
+        in_cell: false
+        cell_buf: std.bytes.Bytes.with_capacity(32u64)
+        skip_subtree_tag: ""
+        skip_subtree_depth: 0u64
+    }
+
+    let i = 0u64
+    while i < n {
+        // 1. HTML comment `<!-- ... -->` or DOCTYPE `<!...>` or PI `<?...>`
+        if b[i] == 60u8 && i + 3u64 < n && b[i + 1u64] == 33u8 && b[i + 2u64] == 45u8 && b[i + 3u64] == 45u8 {
+            let j = i + 4u64
+            while j + 2u64 < n && !(b[j] == 45u8 && b[j + 1u64] == 45u8 && b[j + 2u64] == 62u8) {
+                j = j + 1u64
+            }
+            i = if j + 2u64 < n { j + 3u64 } else { n }
+            continue
+        }
+        if b[i] == 60u8 && i + 1u64 < n && (b[i + 1u64] == 33u8 || b[i + 1u64] == 63u8) {
+            let j = i + 2u64
+            while j < n && b[j] != 62u8 {
+                j = j + 1u64
+            }
+            i = if j < n { j + 1u64 } else { n }
+            continue
+        }
+
+        // 2. HTML Tag
+        if b[i] == 60u8 {
+            if parse_html_tag(b, i) is .Some(tag) {
+                st.stripped_unsafe = st.stripped_unsafe + tag.unsafe_attr_count
+                i = tag.next_pos
+
+                // If currently skipping a forbidden subtree (e.g. `<iframe>...</iframe>`)
+                if st.skip_subtree_depth > 0u64 {
+                    if tag.name == st.skip_subtree_tag {
+                        if tag.is_close {
+                            st.skip_subtree_depth = st.skip_subtree_depth - 1u64
+                            if st.skip_subtree_depth == 0u64 {
+                                st.skip_subtree_tag = ""
+                            }
+                        } else if !tag.self_closing {
+                            st.skip_subtree_depth = st.skip_subtree_depth + 1u64
+                        }
+                    }
+                    continue
+                }
+
+                // Forbidden raw-text tags: `<script>`, `<style>`
+                if is_raw_forbidden_tag(tag.name) {
+                    st.stripped_unsafe = st.stripped_unsafe + 1u64
+                    if !tag.is_close && !tag.self_closing {
+                        i = skip_until_close_raw_tag(b, i, tag.name)
+                    }
+                    continue
+                }
+
+                // Forbidden subtree tags: `<iframe>`, `<object>`, `<embed>`, `<svg>`, `<head>`, ...
+                if is_subtree_forbidden_tag(tag.name) {
+                    st.stripped_unsafe = st.stripped_unsafe + 1u64
+                    if !tag.is_close && !tag.self_closing && !is_void_tag(tag.name) {
+                        st.skip_subtree_tag = tag.name
+                        st.skip_subtree_depth = 1u64
+                    }
+                    continue
+                }
+
+                // Handle supported HTML elements
+                let name = tag.name
+                if name == "h1" || name == "h2" || name == "h3" || name == "h4" || name == "h5" || name == "h6" {
+                    st.had_structure = true
+                    if !tag.is_close {
+                        emit_block_break(mut st)
+                        let prefix = if name == "h1" {
+                            "# "
+                        } else if name == "h2" {
+                            "## "
+                        } else if name == "h3" {
+                            "### "
+                        } else if name == "h4" {
+                            "#### "
+                        } else if name == "h5" {
+                            "##### "
+                        } else {
+                            "###### "
+                        }
+                        emit_md_fragment(mut st, prefix)
+                    } else {
+                        emit_block_break(mut st)
+                    }
+                } else if name == "p" || name == "div" || name == "section" || name == "article" {
+                    if name == "p" {
+                        st.had_structure = true
+                    }
+                    if !st.in_cell {
+                        emit_block_break(mut st)
+                    } else if tag.is_close {
+                        emit_md_fragment(mut st, " ")
+                    }
+                } else if name == "br" {
+                    st.had_structure = true
+                    if st.in_cell {
+                        emit_md_fragment(mut st, " ")
+                    } else {
+                        emit_md_fragment(mut st, "\n")
+                    }
+                } else if name == "hr" {
+                    st.had_structure = true
+                    emit_block_break(mut st)
+                    emit_md_fragment(mut st, "---")
+                    emit_block_break(mut st)
+                } else if name == "strong" || name == "b" {
+                    st.had_structure = true
+                    emit_md_fragment(mut st, "**")
+                } else if name == "em" || name == "i" {
+                    st.had_structure = true
+                    emit_md_fragment(mut st, "*")
+                } else if name == "del" || name == "s" || name == "strike" {
+                    st.had_structure = true
+                    emit_md_fragment(mut st, "~~")
+                } else if name == "pre" {
+                    st.had_structure = true
+                    if !tag.is_close {
+                        emit_block_break(mut st)
+                        st.in_pre = true
+                        st.pre_lang = extract_code_lang(tag.attrs.view_of())
+                        st.pre_buf.clear()
+                    } else if st.in_pre {
+                        st.in_pre = false
+                        let body = st.pre_buf.to_str() ?? ""
+                        st.pre_buf.clear()
+                        let fenced = format_code_fence(st.pre_lang, body)
+                        st.pre_lang = ""
+                        emit_md_fragment(mut st, fenced)
+                        emit_block_break(mut st)
+                    }
+                } else if name == "code" {
+                    st.had_structure = true
+                    if st.in_pre {
+                        if !tag.is_close && st.pre_lang.is_empty() {
+                            st.pre_lang = extract_code_lang(tag.attrs.view_of())
+                        }
+                    } else if !tag.is_close {
+                        st.in_inline_code = true
+                        st.inline_code_buf.clear()
+                    } else if st.in_inline_code {
+                        st.in_inline_code = false
+                        let code_txt = st.inline_code_buf.to_str() ?? ""
+                        st.inline_code_buf.clear()
+                        if !code_txt.is_empty() {
+                            emit_md_fragment(mut st, format_inline_code(code_txt))
+                        }
+                    }
+                } else if name == "a" {
+                    if !tag.is_close {
+                        let safe_href: Option<str> = match get_attr_value(tag.attrs.view_of(), "href") {
+                            .Some(raw_href) => match sanitize_html_url(raw_href) {
+                                .Some(ok_url) => .Some(ok_url)
+                                .None => {
+                                    st.stripped_unsafe = st.stripped_unsafe + 1u64
+                                    .None
+                                }
+                            }
+                            .None => .None
+                        }
+                        st.link_stack.push(LinkFrame { safe_href, buf: "" })
+                    } else if !st.link_stack.is_empty() {
+                        let top = st.link_stack.len() - 1u64
+                        let frame = st.link_stack[top].clone()
+                        st.link_stack.truncate(top)
+                        let label = frame.buf.trim()
+                        match frame.safe_href {
+                            .Some(url) => {
+                                st.had_structure = true
+                                let shown = if label.is_empty() { url.clone() } else { label }
+                                emit_md_fragment(mut st, "[${shown}](${url})")
+                            }
+                            .None => {
+                                if !label.is_empty() {
+                                    emit_md_fragment(mut st, label)
+                                }
+                            }
+                        }
+                    }
+                } else if name == "img" {
+                    if !tag.is_close {
+                        let alt = match get_attr_value(tag.attrs.view_of(), "alt") {
+                            .Some(a) => decode_html_entities(a).trim()
+                            .None => ""
+                        }
+                        match get_attr_value(tag.attrs.view_of(), "src") {
+                            .Some(raw_src) => match sanitize_html_url(raw_src) {
+                                .Some(ok_src) => {
+                                    if ok_src.starts_with("http://") || ok_src.starts_with("https://") {
+                                        st.had_structure = true
+                                        emit_md_fragment(mut st, "![${alt}](${ok_src})")
+                                    } else {
+                                        st.stripped_unsafe = st.stripped_unsafe + 1u64
+                                    }
+                                }
+                                .None => {
+                                    st.stripped_unsafe = st.stripped_unsafe + 1u64
+                                }
+                            }
+                            .None => {}
+                        }
+                    }
+                } else if name == "ul" {
+                    st.had_structure = true
+                    if !tag.is_close {
+                        if st.list_stack.is_empty() {
+                            emit_block_break(mut st)
+                        }
+                        st.list_stack.push(ListCtx { ordered: false, next_index: 1u64 })
+                    } else if !st.list_stack.is_empty() {
+                        st.list_stack.truncate(st.list_stack.len() - 1u64)
+                        if st.list_stack.is_empty() {
+                            emit_block_break(mut st)
+                        }
+                    }
+                } else if name == "ol" {
+                    st.had_structure = true
+                    if !tag.is_close {
+                        if st.list_stack.is_empty() {
+                            emit_block_break(mut st)
+                        }
+                        st.list_stack.push(ListCtx { ordered: true, next_index: 1u64 })
+                    } else if !st.list_stack.is_empty() {
+                        st.list_stack.truncate(st.list_stack.len() - 1u64)
+                        if st.list_stack.is_empty() {
+                            emit_block_break(mut st)
+                        }
+                    }
+                } else if name == "li" {
+                    st.had_structure = true
+                    if !tag.is_close {
+                        if !st.at_line_start {
+                            emit_md_fragment(mut st, "\n")
+                        }
+                        let depth = if st.list_stack.len() > 0u64 {
+                            st.list_stack.len() - 1u64
+                        } else {
+                            0u64
+                        }
+                        for _ind in 0..depth {
+                            emit_md_fragment(mut st, "  ")
+                        }
+                        if !st.list_stack.is_empty() {
+                            let top = st.list_stack.len() - 1u64
+                            if st.list_stack[top].ordered {
+                                let num = st.list_stack[top].next_index
+                                st.list_stack[top].next_index = num + 1u64
+                                emit_md_fragment(mut st, "${num}. ")
+                            } else {
+                                emit_md_fragment(mut st, "- ")
+                            }
+                        } else {
+                            emit_md_fragment(mut st, "- ")
+                        }
+                    } else if !st.at_line_start {
+                        emit_md_fragment(mut st, "\n")
+                    }
+                } else if name == "blockquote" {
+                    st.had_structure = true
+                    if !tag.is_close {
+                        emit_block_break(mut st)
+                        st.blockquote_depth = st.blockquote_depth + 1u64
+                    } else if st.blockquote_depth > 0u64 {
+                        if !st.at_line_start {
+                            emit_md_fragment(mut st, "\n")
+                        }
+                        st.blockquote_depth = st.blockquote_depth - 1u64
+                        emit_md_fragment(mut st, "\n")
+                    }
+                } else if name == "table" {
+                    st.had_structure = true
+                    if !tag.is_close {
+                        emit_block_break(mut st)
+                        st.in_table = true
+                        st.table_rows = []
+                        st.cur_row = []
+                        st.in_cell = false
+                    } else if st.in_table {
+                        if st.in_cell {
+                            st.cur_row.push(st.cell_buf.to_str() ?? "")
+                            st.cell_buf.clear()
+                            st.in_cell = false
+                        }
+                        if !st.cur_row.is_empty() {
+                            st.table_rows.push(std.mem.take(mut st.cur_row))
+                        }
+                        st.in_table = false
+                        let rendered_tbl = format_gfm_table(st.table_rows.view_of())
+                        st.table_rows = []
+                        emit_md_fragment(mut st, rendered_tbl)
+                        emit_block_break(mut st)
+                    }
+                } else if name == "tr" {
+                    if st.in_table {
+                        if !tag.is_close {
+                            if !st.cur_row.is_empty() {
+                                st.table_rows.push(std.mem.take(mut st.cur_row))
+                            }
+                        } else {
+                            if st.in_cell {
+                                st.cur_row.push(st.cell_buf.to_str() ?? "")
+                                st.cell_buf.clear()
+                                st.in_cell = false
+                            }
+                            if !st.cur_row.is_empty() {
+                                st.table_rows.push(std.mem.take(mut st.cur_row))
+                            }
+                        }
+                    }
+                } else if name == "th" || name == "td" {
+                    if st.in_table {
+                        if !tag.is_close {
+                            if st.in_cell {
+                                st.cur_row.push(st.cell_buf.to_str() ?? "")
+                                st.cell_buf.clear()
+                            }
+                            st.in_cell = true
+                            st.cell_buf.clear()
+                        } else if st.in_cell {
+                            st.cur_row.push(st.cell_buf.to_str() ?? "")
+                            st.cell_buf.clear()
+                            st.in_cell = false
+                        }
+                    }
+                }
+                continue
+            }
+        }
+
+        // 3. Text run until next `<`
+        let txt_start = i
+        if b[i] == 60u8 {
+            // Bare `<` that did not start a valid tag name
+            i = i + 1u64
+        }
+        while i < n && b[i] != 60u8 {
+            i = i + 1u64
+        }
+        if st.skip_subtree_depth == 0u64 {
+            let raw_txt = slice_bytes_to_str(b, txt_start, i)
+            let decoded = decode_html_entities(raw_txt)
+            if st.in_pre {
+                emit_md_fragment(mut st, decoded)
+            } else {
+                let collapsed = collapse_inline_ws(decoded)
+                if !(st.at_line_start && collapsed == " ") {
+                    emit_md_fragment(mut st, collapsed)
+                }
+            }
+        }
+    }
+
+    // Flush any unclosed pre/inline-code/link/table safely
+    if st.in_pre {
+        st.in_pre = false
+        let body = st.pre_buf.to_str() ?? ""
+        st.pre_buf.clear()
+        emit_md_fragment(mut st, format_code_fence(st.pre_lang, body))
+    }
+    if st.in_inline_code {
+        st.in_inline_code = false
+        let code_txt = st.inline_code_buf.to_str() ?? ""
+        st.inline_code_buf.clear()
+        if !code_txt.is_empty() {
+            emit_md_fragment(mut st, format_inline_code(code_txt))
+        }
+    }
+    while !st.link_stack.is_empty() {
+        let top = st.link_stack.len() - 1u64
+        let frame = st.link_stack[top].clone()
+        st.link_stack.truncate(top)
+        let label = frame.buf.trim()
+        if !label.is_empty() {
+            emit_md_fragment(mut st, label)
+        }
+    }
+    if st.in_table {
+        if st.in_cell {
+            st.cur_row.push(st.cell_buf.to_str() ?? "")
+            st.cell_buf.clear()
+            st.in_cell = false
+        }
+        if !st.cur_row.is_empty() {
+            st.table_rows.push(st.cur_row.clone())
+        }
+        st.in_table = false
+        emit_md_fragment(mut st, format_gfm_table(st.table_rows.view_of()))
+    }
+
+    let raw_md = st.out.to_str() ?? ""
+    let (scrubbed, extra_stripped) = scrub_xss_residuals(raw_md)
+    let final_md = normalize_rendered_markdown(scrubbed)
+
+    PasteHtmlResult {
+        markdown: final_md
+        stripped_unsafe: st.stripped_unsafe + extra_stripped
+        had_structure: st.had_structure
+    }
+}

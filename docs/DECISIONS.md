@@ -27,12 +27,52 @@ project, add a line here in the same commit.
 
 ## Paused
 
+* **2026-12-27 — Separate per-OS desktop native GUI shells (`blood/native-shells/{linux-gtk4,apple-swiftui,windows-winui3}`).**
+  Superseded by the 2026-12-27 two-GUI decision below (one unified Desktop GUI in Blood `pkg/ui`
+  for Linux/macOS/Windows + one dedicated Mobile GUI in Kotlin / Jetpack Compose). Those three
+  Wave 5 prototypes and generated clients (`blood/native-clients/`) stay in the repository as
+  reference artifacts, while `blood/native-shells/android-compose/` serves as the JNI seed for the
+  Mobile GUI.
 * **2026-12-03 — Atrament in C++.** "Not needed in my project, and a large expense; maybe later."
   The app draws with Qt again (`AppSettings::atramentPaused()`), the switches are hidden. Its Rust
   port (`atrament-rs`) was later superseded as the target UI by Tauri v2 (2026-12-07). docs/ATRAMENT.md.
 
 ## Chosen
 
+* **2026-12-27 — Two-GUI native rewrite: one unified Desktop GUI (`Blood pkg/ui`) and one
+  dedicated Mobile GUI (`Kotlin / Jetpack Compose` / Compose Multiplatform), started in a fresh
+  thread while Tauri v2 continues shipping.** The user decided to replace the WebView UI across two
+  focused codebases rather than four separate per-OS shells:
+  * **Desktop (Linux/NixOS, macOS, Windows):** **Blood `pkg/ui`** (official pure-Blood GPU UI
+    library over Vulkan/`wgpu`, Metal, and Win32/D3D12 with built-in text/editor, canvas, terminal,
+    accessibility, and headless PNG verification), calling `brulion_shell` and `brulion_ui_state`
+    directly in Blood while delegating audited E2EE (`encryption.*`/`lock.*`) and TLS (`rustls`) to
+    Rust via `blood/ffi-bridge/`.
+  * **Mobile (Android first, extensible to iOS via Compose Multiplatform):** **Kotlin + Jetpack
+    Compose** backed by `libbrulion_blood` via JNI/C11 ABI + audited Rust E2EE/TLS FFI, directly
+    reusing `src-tauri/plugins/brulion-android` native Kotlin services (exact alarms, reminders,
+    home-screen widgets, all-files storage, camera scanner) and building on the verified
+    `blood/native-shells/android-compose/` bridge.
+  * Until both new GUIs achieve feature parity and pass automated E2E QA, **Tauri v2 + React 19
+    (`web/`)** remains the shipped release UI (`v0.56.0+`).
+* **2026-12-27 — Blood migration Waves 1–8 and Tauri v2 (`src-tauri/`) C11 ABI engine integration
+  (PR #1095).** Delivers 36 pure-[Blood](https://github.com/anomalyco/blood) (`v0.0.24`) workspace
+  packages (`33/36` `caps: []`, zero `std.crypto` imports, `0` `blood lint` findings) + isolated
+  audited-E2EE C11 FFI bridge (`blood/ffi-bridge/`) + 6 isolated `wasm32-unknown` plugin packages
+  (`blood/wasm-plugins/`) totaling **`155,989` `.blood` LOC** (`167,636` total LOC incl. native
+  bindings/harnesses), **`312/312` passing Blood tests**, **37 formal `pkg/verify` theorems**, and
+  **178 fail-first mutation gates**, covering **all 229 canonical RPCs** (**217 `NativeBlood` + 12
+  `RustCryptoFfi` + 0 deferred**), auxiliary domain crates (`brulion_{viz,docs,analytics,devtools,
+  publish,tsgen}` with byte-identical `151,439 B` `protocol.generated.ts` parity), standalone
+  `brulion-blood` CLI (`7.69 MiB` `-Oz --lto=thin`, 50 commands, 32 benches), `libbrulion_blood.so`
+  (`3.45 MiB`, `libc.so.6` only), freestanding Browser WASM (`986.4 KiB` gzip-9, `0` imports), all
+  **4 built-in WASM plugins** compiled from pure Blood (`1,707,816 B`, `-1.0%` vs Rust, 0 WASI, 0
+  SIMD128) and executed live inside unmodified Rust `wasmi 2.0.5`, and **11 contract-exact live
+  RPCs** embedded in `src-tauri/` (`src-tauri/src/blood_engine.rs`, opt-in `--features blood-engine`
+  plus Linux `libloading` via `BRULION_BLOOD_LIB`, `Active`/`Shadow`/`Off` modes, App Lock &
+  `.mdenc` TCB guards, `34/34` live desktop E2E tests under `Xvfb`). All 12 audited E2EE/app-lock
+  RPCs (`encryption.*`, `lock.*`) and TLS remain unconditionally pinned to audited Rust. See
+  `docs/TAURI.md` and `docs/BLOOD-MIGRATION-REPORT.md`.
 * **2026-12-26 — Desktop file & folder access follows Variant A (dedicated Files toggle in the left
   Rail + upgraded resizable `PageTree` explorer).** Chosen over a floating flyout overlay (Variant
   B) and pinned folder shortcuts in the Rail (Variant C): desktop keeps a single dedicated **Files**

@@ -1,0 +1,1003 @@
+namespace brulion_plugins_builtin
+
+// =============================================================================
+// Brulion Built-in Flashcards (FSRS-6) Plugin (`id: "fiszki"`)
+// Pure Blood (`caps: []`) over `brulion_plugin_sdk`, `brulion_fsrs`,
+// `brulion_dates`, and `brulion_vault`.
+// =============================================================================
+
+priv const FISZKI_STORE_SCHEDULE: str = "fiszki_schedule"
+priv const FISZKI_STORE_BURIED: str = "fiszki_buried"
+priv const FISZKI_STORE_REVEALED: str = "fiszki_revealed"
+priv const FISZKI_STORE_REVIEWS: str = "fiszki_reviews_today"
+
+priv struct ScannedFiszki {
+    today: brulion_dates.Date
+    cards: Vec<brulion_fsrs.ParsedCard>
+    notes: Vec<brulion_fsrs.NoteReviewCard>
+    buried_ids: Set<str>
+    occlusion_count: u64
+}
+
+// =============================================================================
+// Manifest (Trilingual PL / EN / DE)
+// =============================================================================
+
+/// Builds the canonical ABI v1 manifest for the `fiszki` plugin in the active UI language.
+pub fn fiszki_manifest() -> brulion_plugin_sdk.PluginManifest needs { brulion_plugin_sdk.PluginHost } {
+    let lang = resolve_ui_lang()
+    let review_actions: Vec<str> = [
+        "show_answer"
+        "reveal"
+        "rate_1"
+        "rate_2"
+        "rate_3"
+        "rate_4"
+        "grade"
+        "bury"
+        "reset"
+    ]
+    let note_actions: Vec<str> = ["rate_2", "rate_3", "rate_4", "grade", "bury", "skip"]
+
+    brulion_plugin_sdk.PluginManifest {
+        id: "fiszki"
+        name: tr(lang, "Fiszki", "Flashcards", "Lernkarten")
+        description: tr(
+            lang,
+            "Fiszki z Twoich notatek, powtarzane tuż przed zapomnieniem",
+            "Cards from your notes, repeated just before you would forget them",
+            "Karten aus deinen Notizen, wiederholt kurz bevor du sie vergessen würdest",
+        )
+        permissions: ["write"]
+        commands: [
+            brulion_plugin_sdk.ManifestCommand {
+                name: "review"
+                label: tr(lang, "Fiszki: powtórka", "Flashcards: review", "Lernkarten: Wiederholung")
+                palette: true
+            }
+            brulion_plugin_sdk.ManifestCommand {
+                name: "stats"
+                label: tr(lang, "Fiszki: statystyki", "Flashcards: statistics", "Lernkarten: Statistiken")
+                palette: true
+            }
+            brulion_plugin_sdk.ManifestCommand {
+                name: "count"
+                label: tr(lang, "Fiszki: liczba fiszek", "Flashcards: count", "Lernkarten: Anzahl")
+                palette: false
+            }
+            brulion_plugin_sdk.ManifestCommand {
+                name: "list"
+                label: tr(lang, "Fiszki: lista fiszek", "Flashcards: list", "Lernkarten: Liste")
+                palette: false
+            }
+            brulion_plugin_sdk.ManifestCommand {
+                name: "show"
+                label: tr(lang, "Fiszki: pokaż fiszkę", "Flashcards: show card", "Lernkarten: Karte zeigen")
+                palette: false
+            }
+            brulion_plugin_sdk.ManifestCommand {
+                name: "grade"
+                label: tr(lang, "Fiszki: oceń fiszkę", "Flashcards: grade card", "Lernkarten: Karte bewerten")
+                palette: false
+            }
+            brulion_plugin_sdk.ManifestCommand {
+                name: "notes"
+                label: tr(lang, "Fiszki: notatki do powtórki", "Flashcards: review notes", "Lernkarten: Notizen zum Wiederholen")
+                palette: false
+            }
+            brulion_plugin_sdk.ManifestCommand {
+                name: "review-note"
+                label: tr(lang, "Fiszki: oceń notatkę", "Flashcards: grade note", "Lernkarten: Notiz bewerten")
+                palette: false
+            }
+            brulion_plugin_sdk.ManifestCommand {
+                name: "schedule"
+                label: tr(lang, "Fiszki: symulacja FSRS-6", "Flashcards: FSRS-6 schedule preview", "Lernkarten: FSRS-6 Vorschau")
+                palette: false
+            }
+        ]
+        views: [
+            brulion_plugin_sdk.ManifestView {
+                name: "fiszki"
+                label: tr(lang, "Fiszki", "Flashcards", "Lernkarten")
+                icon: "layers"
+                panel: ""
+                actions: review_actions.clone()
+            }
+            brulion_plugin_sdk.ManifestView {
+                name: "talie"
+                label: tr(lang, "Talie", "Decks", "Stapel")
+                icon: "layers"
+                panel: ""
+                actions: []
+            }
+            brulion_plugin_sdk.ManifestView {
+                name: "notatki"
+                label: tr(lang, "Notatki do powtórki", "Notes to review", "Notizen zum Wiederholen")
+                icon: "file-text"
+                panel: ""
+                actions: note_actions.clone()
+            }
+            brulion_plugin_sdk.ManifestView {
+                name: "review"
+                label: tr(lang, "Powtórka", "Review", "Wiederholung")
+                icon: "layers"
+                panel: ""
+                actions: review_actions
+            }
+            brulion_plugin_sdk.ManifestView {
+                name: "decks"
+                label: tr(lang, "Talie", "Decks", "Stapel")
+                icon: "layers"
+                panel: ""
+                actions: []
+            }
+            brulion_plugin_sdk.ManifestView {
+                name: "notes"
+                label: tr(lang, "Notatki do powtórki", "Notes to review", "Notizen zum Wiederholen")
+                icon: "file-text"
+                panel: ""
+                actions: note_actions
+            }
+            brulion_plugin_sdk.ManifestView {
+                name: "stats"
+                label: tr(lang, "Statystyki", "Statistics", "Statistiken")
+                icon: "chart-column"
+                panel: ""
+                actions: []
+            }
+        ]
+        hooks: []
+        macros: []
+        variables: []
+        settings: []
+    }
+}
+
+// =============================================================================
+// Persisted Schedule / Buried / Session Helpers (`store_get` / `store_set`)
+// =============================================================================
+
+priv fn load_buried_vec_for_date(today_iso: str) -> Vec<str> needs { brulion_plugin_sdk.PluginHost } {
+    let out: Vec<str> = []
+    let raw = brulion_plugin_sdk.store_get(FISZKI_STORE_BURIED) ?? brulion_plugin_sdk.json_null()
+    if raw.is_object() {
+        if raw.get_view("date") is .Some(dv) && dv.as_str() is .Some(ds) && ds == today_iso {
+            if raw.get_view("ids") is .Some(iv) {
+                for id in brulion_plugin_sdk.json_str_vec(iv.clone()) {
+                    if !out.contains(id) {
+                        out.push(id.clone())
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+priv fn load_buried_for_date(today_iso: str) -> Set<str> needs { brulion_plugin_sdk.PluginHost } {
+    let buried = Set.new<str>()
+    for id in load_buried_vec_for_date(today_iso) {
+        let _ = buried.insert(id.clone())
+    }
+    buried
+}
+
+priv fn persist_buried_id(today_iso: str, card_id: str) needs { brulion_plugin_sdk.PluginHost } fails { brulion_plugin_sdk.PluginError } {
+    let ids = load_buried_vec_for_date(today_iso)
+    if !ids.contains(card_id) {
+        ids.push(card_id.clone())
+    }
+    ids.sort()
+    brulion_plugin_sdk.store_set(
+        FISZKI_STORE_BURIED,
+        brulion_plugin_sdk.json_object([
+            ("date", brulion_plugin_sdk.json_str(today_iso))
+            ("ids", brulion_plugin_sdk.json_str_array(ids.view_of()))
+        ]),
+    )?
+}
+
+priv fn load_revealed_card() -> str needs { brulion_plugin_sdk.PluginHost } {
+    let raw = brulion_plugin_sdk.store_get(FISZKI_STORE_REVEALED) ?? brulion_plugin_sdk.json_null()
+    raw.as_str() ?? ""
+}
+
+priv fn persist_revealed_card(card_id: str) needs { brulion_plugin_sdk.PluginHost } fails { brulion_plugin_sdk.PluginError } {
+    brulion_plugin_sdk.store_set(FISZKI_STORE_REVEALED, brulion_plugin_sdk.json_str(card_id))?
+}
+
+priv fn load_reviews_today(today_iso: str) -> u64 needs { brulion_plugin_sdk.PluginHost } {
+    let raw = brulion_plugin_sdk.store_get(FISZKI_STORE_REVIEWS) ?? brulion_plugin_sdk.json_null()
+    if raw.is_object() && raw.get_view("date") is .Some(dv) && dv.as_str() is .Some(ds) && ds == today_iso {
+        if raw.get_view("count") is .Some(cv) {
+            return cv.as_u64() ?? 0u64
+        }
+    }
+    0u64
+}
+
+priv fn bump_reviews_today(today_iso: str) -> u64 needs { brulion_plugin_sdk.PluginHost } fails { brulion_plugin_sdk.PluginError } {
+    let next = load_reviews_today(today_iso) + 1u64
+    brulion_plugin_sdk.store_set(
+        FISZKI_STORE_REVIEWS,
+        brulion_plugin_sdk.json_object([
+            ("date", brulion_plugin_sdk.json_str(today_iso))
+            ("count", brulion_plugin_sdk.json_u64(next))
+        ]),
+    )?
+    next
+}
+
+priv fn persist_card_schedule_store(
+    card_id: str,
+    card: brulion_fsrs.FsrsCard,
+    interval_days: i64,
+) needs { brulion_plugin_sdk.PluginHost } fails { brulion_plugin_sdk.PluginError } {
+    let existing = brulion_plugin_sdk.store_get(FISZKI_STORE_SCHEDULE) ?? brulion_plugin_sdk.json_empty_object()
+    let base = if existing.is_object() { existing } else { brulion_plugin_sdk.json_empty_object() }
+    let due_str = match card.due {
+        .Some(d) => brulion_dates.format_date(d)
+        .None => ""
+    }
+    let last_str = match card.last_review {
+        .Some(d) => brulion_dates.format_date(d)
+        .None => ""
+    }
+    let rec = brulion_plugin_sdk.json_object([
+        ("state", brulion_plugin_sdk.json_i64(brulion_fsrs.state_code(card.state)))
+        ("stability", brulion_plugin_sdk.json_f64(card.stability))
+        ("difficulty", brulion_plugin_sdk.json_f64(card.difficulty))
+        ("reps", brulion_plugin_sdk.json_u64(card.reps))
+        ("lapses", brulion_plugin_sdk.json_u64(card.lapses))
+        ("intervalDays", brulion_plugin_sdk.json_i64(interval_days))
+        ("due", brulion_plugin_sdk.json_str(due_str))
+        ("lastReview", brulion_plugin_sdk.json_str(last_str))
+    ])
+    let updated = brulion_plugin_sdk.json_obj_set(base, card_id, move rec)
+    brulion_plugin_sdk.store_set(FISZKI_STORE_SCHEDULE, updated)?
+}
+
+priv fn apply_stored_schedule_override(
+    move card: brulion_fsrs.ParsedCard,
+    sched_store: std.json.Value,
+) -> brulion_fsrs.ParsedCard {
+    if !sched_store.is_object() {
+        return card
+    }
+    let .Some(rec) = sched_store.get_view(card.id) else {
+        return card
+    }
+    if !rec.is_object() {
+        return card
+    }
+    let st_reps = if rec.get_view("reps") is .Some(v) { v.as_u64() ?? 0u64 } else { 0u64 }
+    if st_reps < card.card.reps {
+        return card
+    }
+    let st_code = if rec.get_view("state") is .Some(v) { v.as_i64() ?? 0i64 } else { 0i64 }
+    let stab = if rec.get_view("stability") is .Some(v) { v.as_f64() ?? card.card.stability } else { card.card.stability }
+    let diff = if rec.get_view("difficulty") is .Some(v) { v.as_f64() ?? card.card.difficulty } else { card.card.difficulty }
+    let lapses = if rec.get_view("lapses") is .Some(v) { v.as_u64() ?? card.card.lapses } else { card.card.lapses }
+    let due_opt: Option<brulion_dates.Date> = if rec.get_view("due") is .Some(dv) {
+        if dv.as_str() is .Some(ds) && !ds.is_empty() {
+            match (try brulion_dates.parse_iso_date(ds)) {
+                .Ok(d) => .Some(d)
+                .Err(_) => card.card.due
+            }
+        } else {
+            card.card.due
+        }
+    } else {
+        card.card.due
+    }
+    let last_opt: Option<brulion_dates.Date> = if rec.get_view("lastReview") is .Some(lv) {
+        if lv.as_str() is .Some(ls) && !ls.is_empty() {
+            match (try brulion_dates.parse_iso_date(ls)) {
+                .Ok(d) => .Some(d)
+                .Err(_) => card.card.last_review
+            }
+        } else {
+            card.card.last_review
+        }
+    } else {
+        card.card.last_review
+    }
+    brulion_fsrs.ParsedCard {
+        card: brulion_fsrs.FsrsCard {
+            state: brulion_fsrs.state_from_code(st_code)
+            stability: stab
+            difficulty: diff
+            reps: st_reps
+            lapses
+            last_review: last_opt
+            due: due_opt
+        }
+        ..card
+    }
+}
+
+// =============================================================================
+// Notebook Scanner (`brulion_fsrs`)
+// =============================================================================
+
+priv fn scan_fiszki_notebook() -> ScannedFiszki needs { brulion_plugin_sdk.PluginHost } fails { brulion_plugin_sdk.PluginError } {
+    let today = host_today_date()?
+    let today_iso = brulion_dates.format_date(today)
+    let buried_ids = load_buried_for_date(today_iso)
+    let sched_store = brulion_plugin_sdk.store_get(FISZKI_STORE_SCHEDULE) ?? brulion_plugin_sdk.json_null()
+
+    let all_pages = brulion_plugin_sdk.pages(.None)?
+    let cards: Vec<brulion_fsrs.ParsedCard> = []
+    let notes: Vec<brulion_fsrs.NoteReviewCard> = []
+    let occlusion_count = 0u64
+
+    for pname in all_pages {
+        if brulion_plugin_sdk.read(pname)? is .Some(body) {
+            let parsed_cards = brulion_fsrs.parse_cards(pname, body)
+            for c in move parsed_cards {
+                cards.push(apply_stored_schedule_override(move c, sched_store))
+            }
+            for line in body.lines() {
+                let low = brulion_vault.fold_search(line)
+                if low.contains("%%occlusion") {
+                    occlusion_count = occlusion_count + 1u64
+                }
+            }
+            let nr = brulion_fsrs.parse_note_review(pname, body, ["review", "powtorka", "wiederholung"])
+            if nr.is_review_note {
+                notes.push(move nr)
+            }
+        }
+    }
+
+    ScannedFiszki { today, cards, notes, buried_ids, occlusion_count }
+}
+
+priv fn active_due_queue(
+    scanned: ScannedFiszki,
+    deck_opt: Option<str>,
+) -> Vec<brulion_fsrs.ParsedCard> {
+    let raw_queue = match deck_opt {
+        .Some(dk) if !dk.trim().is_empty() => brulion_fsrs.due_cards_in_deck(scanned.cards, dk.trim(), scanned.today)
+        _ => brulion_fsrs.due_cards(scanned.cards, scanned.today)
+    }
+    let out: Vec<brulion_fsrs.ParsedCard> = []
+    for c in move raw_queue {
+        if !scanned.buried_ids.contains(c.id) {
+            out.push(move c)
+        }
+    }
+    out
+}
+
+priv fn parse_fiszki_grade(raw: str) -> Option<brulion_fsrs.Grade> {
+    let k = brulion_vault.fold_search(raw.trim())
+    if k == "1" || k == "again" || k == "znowu" || k == "nochmal" {
+        .Some(.Again)
+    } else if k == "2" || k == "hard" || k == "trudne" || k == "schwer" {
+        .Some(.Hard)
+    } else if k == "3" || k == "good" || k == "dobrze" || k == "gut" {
+        .Some(.Good)
+    } else if k == "4" || k == "easy" || k == "latwe" || k == "einfach" {
+        .Some(.Easy)
+    } else {
+        brulion_fsrs.parse_grade(raw)
+    }
+}
+
+priv fn grade_from_action_or_params(
+    action: str,
+    params: std.json.Value,
+) -> Option<brulion_fsrs.Grade> {
+    if action == "rate_1" {
+        return .Some(.Again)
+    }
+    if action == "rate_2" {
+        return .Some(.Hard)
+    }
+    if action == "rate_3" {
+        return .Some(.Good)
+    }
+    if action == "rate_4" {
+        return .Some(.Easy)
+    }
+    if param_i64(params, "grade") is .Some(n) {
+        return brulion_fsrs.grade_from_rating(n)
+    }
+    if param_str(params, "grade") is .Some(s) {
+        return parse_fiszki_grade(s)
+    }
+    .None
+}
+
+// =============================================================================
+// Markdown Write Persistence (`<!--SR:...-->` + YAML Frontmatter + Store)
+// =============================================================================
+
+priv fn write_card_schedule_to_note(
+    target: brulion_fsrs.ParsedCard,
+    updated_card: brulion_fsrs.FsrsCard,
+    interval_days: i64,
+) needs { brulion_plugin_sdk.PluginHost } fails { brulion_plugin_sdk.PluginError } {
+    let safe_page = validate_vault_page_path(target.path)?
+    let .Some(content) = brulion_plugin_sdk.read(safe_page)? else {
+        fail .NotFound { target: safe_page }
+    }
+    let lines = brulion_fsrs.split_content_lines(content)
+    if target.last_line == 0u64 || target.last_line > lines.len() {
+        fail .NotFound { target: "${safe_page}:${target.last_line}" }
+    }
+    let line_idx = target.last_line - 1u64
+    let old_line = lines[line_idx].clone()
+    let segments = brulion_fsrs.parse_sr_comment_segments(old_line)
+    let sib_count = if target.siblings > 0u64 { target.siblings } else { 1u64 }
+    while segments.len() < sib_count {
+        segments.push(brulion_fsrs.SR_NEW_SEGMENT.clone())
+    }
+    let sib_idx = if target.sibling > 0u64 { target.sibling - 1u64 } else { 0u64 }
+    if sib_idx < segments.len() {
+        segments[sib_idx] = brulion_fsrs.format_fsrs_segment(updated_card, interval_days)
+    }
+    let comment = brulion_fsrs.format_sr_comment(segments)
+    lines[line_idx] = brulion_fsrs.apply_sr_comment(old_line, comment)
+    let next_content = std.text.join(lines, "\n")
+    let _ = brulion_plugin_sdk.write(safe_page, next_content)?
+}
+
+priv fn grade_card_impl(
+    scanned: ScannedFiszki,
+    card_id_opt: Option<str>,
+    deck_opt: Option<str>,
+    grade: brulion_fsrs.Grade,
+) -> std.json.Value needs { brulion_plugin_sdk.PluginHost } fails { brulion_plugin_sdk.PluginError } {
+    let target_opt: Option<brulion_fsrs.ParsedCard> = match card_id_opt {
+        .Some(cid) if !cid.trim().is_empty() => {
+            let found: Option<brulion_fsrs.ParsedCard> = .None
+            for c in scanned.cards {
+                if c.id == cid.trim() {
+                    found = .Some(c.clone())
+                    break
+                }
+            }
+            found
+        }
+        _ => {
+            let q = active_due_queue(scanned, deck_opt)
+            if q.is_empty() { .None } else { .Some(q[0u64].clone()) }
+        }
+    }
+
+    let .Some(target) = target_opt else {
+        let missing = match card_id_opt {
+            .Some(s) => s.clone()
+            .None => "due card"
+        }
+        fail .NotFound { target: missing }
+    }
+
+    let params = brulion_fsrs.default_params()
+    let outcome = brulion_fsrs.review_card(target.card, grade, scanned.today, params)
+
+    // Write back to source note FIRST so missing `"write"` permission fails closed before store update!
+    write_card_schedule_to_note(target, outcome.card, outcome.interval_days)?
+    persist_card_schedule_store(target.id, outcome.card, outcome.interval_days)?
+    persist_revealed_card("")?
+    let today_iso = brulion_dates.format_date(scanned.today)
+    let reviews_today = bump_reviews_today(today_iso)?
+
+    let due_iso = match outcome.card.due {
+        .Some(d) => brulion_dates.format_date(d)
+        .None => today_iso
+    }
+    brulion_plugin_sdk.json_object([
+        ("id", brulion_plugin_sdk.json_str(target.id))
+        ("page", brulion_plugin_sdk.json_str(target.path))
+        ("grade", brulion_plugin_sdk.json_i64(brulion_fsrs.grade_rating(grade)))
+        ("state", brulion_plugin_sdk.json_i64(brulion_fsrs.state_code(outcome.card.state)))
+        ("stability", brulion_plugin_sdk.json_f64(outcome.card.stability))
+        ("difficulty", brulion_plugin_sdk.json_f64(outcome.card.difficulty))
+        ("intervalDays", brulion_plugin_sdk.json_i64(outcome.interval_days))
+        ("retrievability", brulion_plugin_sdk.json_f64(outcome.retrievability))
+        ("reps", brulion_plugin_sdk.json_u64(outcome.card.reps))
+        ("lapses", brulion_plugin_sdk.json_u64(outcome.card.lapses))
+        ("due", brulion_plugin_sdk.json_str(due_iso))
+        ("reviewsToday", brulion_plugin_sdk.json_u64(reviews_today))
+    ])
+}
+
+priv fn grade_review_note_impl(
+    scanned: ScannedFiszki,
+    raw_page: str,
+    grade: brulion_fsrs.Grade,
+) -> std.json.Value needs { brulion_plugin_sdk.PluginHost } fails { brulion_plugin_sdk.PluginError } {
+    let safe_page = validate_vault_page_path(raw_page)?
+    let .Some(content) = brulion_plugin_sdk.read(safe_page)? else {
+        fail .NotFound { target: safe_page }
+    }
+    let nr = brulion_fsrs.parse_note_review(safe_page, content, ["review", "powtorka", "wiederholung"])
+    if !nr.is_review_note {
+        fail .InvalidArgument { message: "note is not tagged #review: ${safe_page}" }
+    }
+    let scheduled = brulion_fsrs.schedule_note_review(nr, grade, scanned.today, brulion_fsrs.default_osr_note_params())
+    let .Some(st) = scheduled.state else {
+        fail .Custom { message: "failed to schedule note review" }
+    }
+    let updated_md = brulion_fsrs.update_note_review_frontmatter(content, st)
+    let _ = brulion_plugin_sdk.write(safe_page, updated_md)?
+    brulion_plugin_sdk.json_object([
+        ("page", brulion_plugin_sdk.json_str(safe_page))
+        ("due", brulion_plugin_sdk.json_str(brulion_dates.format_date(st.due)))
+        ("interval", brulion_plugin_sdk.json_f64(st.interval))
+        ("ease", brulion_plugin_sdk.json_f64(st.ease))
+    ])
+}
+
+// =============================================================================
+// Rich `brulion_plugin_sdk.ui` View Trees (`fiszki`, `talie`, `notatki`, `stats`)
+// =============================================================================
+
+priv fn fiszki_tabs(selected: str, lang: PluginLang) -> std.json.Value {
+    brulion_plugin_sdk.tabs(
+        [
+            brulion_plugin_sdk.json_object([
+                ("label", brulion_plugin_sdk.json_str(tr(lang, "Powtórka", "Review", "Wiederholung")))
+                ("view", brulion_plugin_sdk.json_str("fiszki"))
+            ])
+            brulion_plugin_sdk.json_object([
+                ("label", brulion_plugin_sdk.json_str(tr(lang, "Talie", "Decks", "Stapel")))
+                ("view", brulion_plugin_sdk.json_str("talie"))
+            ])
+            brulion_plugin_sdk.json_object([
+                ("label", brulion_plugin_sdk.json_str(tr(lang, "Notatki", "Notes", "Notizen")))
+                ("view", brulion_plugin_sdk.json_str("notatki"))
+            ])
+            brulion_plugin_sdk.json_object([
+                ("label", brulion_plugin_sdk.json_str(tr(lang, "Statystyki", "Statistics", "Statistiken")))
+                ("view", brulion_plugin_sdk.json_str("stats"))
+            ])
+        ],
+        .Some(selected.clone()),
+        .Some(tr(lang, "Widoki fiszek", "Flashcards' views", "Ansichten der Lernkarten")),
+    )
+}
+
+priv fn render_review_view(
+    scanned: ScannedFiszki,
+    deck_opt: Option<str>,
+    lang: PluginLang,
+) -> std.json.Value needs { brulion_plugin_sdk.PluginHost } {
+    let today_iso = brulion_dates.format_date(scanned.today)
+    let queue = active_due_queue(scanned, deck_opt)
+    let reviews_today = load_reviews_today(today_iso)
+    let revealed_id = load_revealed_card()
+    let stats_obj = brulion_fsrs.deck_stats(scanned.cards, scanned.today)
+
+    let children: Vec<std.json.Value> = [
+        fiszki_tabs("fiszki", lang)
+        brulion_plugin_sdk.stats([
+            brulion_plugin_sdk.stat_item(tr(lang, "Do powtórki", "Due", "Fällig"), brulion_plugin_sdk.json_u64(queue.len()), .Some("accent"))
+            brulion_plugin_sdk.stat_item(tr(lang, "Nowe", "New", "Neu"), brulion_plugin_sdk.json_u64(stats_obj.new_count), .None)
+            brulion_plugin_sdk.stat_item(tr(lang, "Dziś ocenione", "Reviewed today", "Heute bewertet"), brulion_plugin_sdk.json_u64(reviews_today), .Some("success"))
+        ])
+    ]
+
+    if queue.is_empty() {
+        children.push(brulion_plugin_sdk.empty(
+            tr(lang, "Na dziś wszystko", "All done for today", "Für heute alles erledigt"),
+            tr(lang, "Wszystkie zaplanowane fiszki zostały powtórzone.", "All due flashcards have been reviewed.", "Alle fälligen Lernkarten wurden wiederholt."),
+            .Some("layers"),
+        ))
+        return brulion_plugin_sdk.page(tr(lang, "Fiszki", "Flashcards", "Lernkarten"), move children)
+    }
+
+    let current = queue[0u64].clone()
+    let is_revealed = revealed_id == current.id
+    let preview = brulion_fsrs.preview_grades(current.card, scanned.today, brulion_fsrs.default_params())
+    let id_args = brulion_plugin_sdk.json_object([("id", brulion_plugin_sdk.json_str(current.id))])
+
+    let card_children: Vec<std.json.Value> = [
+        brulion_plugin_sdk.row([
+            brulion_plugin_sdk.badge(if current.deck.is_empty() { current.path.clone() } else { current.deck.clone() }, .Some("info"))
+            brulion_plugin_sdk.link(current.path, .Some(tr(lang, "Edytuj", "Edit", "Bearbeiten")), .Some(current.line.to_i64()))
+        ])
+        brulion_plugin_sdk.markdown(current.question, .None)
+    ]
+
+    if is_revealed {
+        card_children.push(brulion_plugin_sdk.divider())
+        card_children.push(brulion_plugin_sdk.markdown(current.answer, .None))
+        card_children.push(brulion_plugin_sdk.row([
+            brulion_plugin_sdk.button(
+                "${tr(lang, "Znowu", "Again", "Nochmal")} (${preview.again.interval_days}d)",
+                "rate_1",
+                id_args.clone(),
+                .Some(brulion_plugin_sdk.json_object([("tone", brulion_plugin_sdk.json_str("danger"))])),
+            )
+            brulion_plugin_sdk.button(
+                "${tr(lang, "Trudne", "Hard", "Schwer")} (${preview.hard.interval_days}d)",
+                "rate_2",
+                id_args.clone(),
+                .None,
+            )
+            brulion_plugin_sdk.button(
+                "${tr(lang, "Dobrze", "Good", "Gut")} (${preview.good.interval_days}d)",
+                "rate_3",
+                id_args.clone(),
+                .Some(brulion_plugin_sdk.json_object([("primary", brulion_plugin_sdk.json_bool(true))])),
+            )
+            brulion_plugin_sdk.button(
+                "${tr(lang, "Łatwe", "Easy", "Einfach")} (${preview.easy.interval_days}d)",
+                "rate_4",
+                id_args.clone(),
+                .Some(brulion_plugin_sdk.json_object([("tone", brulion_plugin_sdk.json_str("success"))])),
+            )
+            brulion_plugin_sdk.button(
+                tr(lang, "Odłóż", "Bury", "Zurückstellen"),
+                "bury",
+                id_args,
+                .None,
+            )
+        ]))
+    } else {
+        card_children.push(brulion_plugin_sdk.row([
+            brulion_plugin_sdk.button(
+                tr(lang, "Pokaż odpowiedź", "Show answer", "Antwort zeigen"),
+                "show_answer",
+                id_args.clone(),
+                .Some(brulion_plugin_sdk.json_object([("primary", brulion_plugin_sdk.json_bool(true))])),
+            )
+            brulion_plugin_sdk.button(
+                tr(lang, "Odłóż", "Bury", "Zurückstellen"),
+                "bury",
+                id_args,
+                .None,
+            )
+        ]))
+    }
+
+    children.push(brulion_plugin_sdk.card(move card_children))
+    brulion_plugin_sdk.page(tr(lang, "Fiszki", "Flashcards", "Lernkarten"), move children)
+}
+
+priv fn render_decks_view(scanned: ScannedFiszki, lang: PluginLang) -> std.json.Value {
+    let stats_all = brulion_fsrs.deck_stats(scanned.cards, scanned.today)
+    let deck_names: Vec<str> = []
+    let seen = Set.new<str>()
+    for c in scanned.cards {
+        let dk = if c.deck.is_empty() { c.path.clone() } else { c.deck.clone() }
+        if seen.insert(dk.clone()) {
+            deck_names.push(move dk)
+        }
+    }
+    deck_names.sort()
+
+    let rows: Vec<Vec<std.json.Value>> = []
+    for dk in deck_names {
+        let ds = brulion_fsrs.deck_stats_for_deck(scanned.cards, dk, scanned.today)
+        rows.push([
+            brulion_plugin_sdk.json_str(dk)
+            brulion_plugin_sdk.json_u64(ds.due_count)
+            brulion_plugin_sdk.json_u64(ds.new_count)
+            brulion_plugin_sdk.json_u64(ds.total)
+        ])
+    }
+
+    let children: Vec<std.json.Value> = [
+        fiszki_tabs("talie", lang)
+        brulion_plugin_sdk.stats([
+            brulion_plugin_sdk.stat_item(tr(lang, "Wszystkie", "Total", "Alle"), brulion_plugin_sdk.json_u64(stats_all.total), .None)
+            brulion_plugin_sdk.stat_item(tr(lang, "Do powtórki", "Due", "Fällig"), brulion_plugin_sdk.json_u64(stats_all.due_count), .Some("accent"))
+            brulion_plugin_sdk.stat_item(tr(lang, "Nowe", "New", "Neu"), brulion_plugin_sdk.json_u64(stats_all.new_count), .None)
+            brulion_plugin_sdk.stat_item(tr(lang, "Okluzje", "Occlusions", "Verdeckungen"), brulion_plugin_sdk.json_u64(scanned.occlusion_count), .None)
+        ])
+    ]
+    if rows.is_empty() {
+        children.push(brulion_plugin_sdk.empty(
+            tr(lang, "Nie ma jeszcze fiszek", "No flashcards yet", "Noch keine Lernkarten"),
+            tr(lang, "Oznacz notatkę tagiem #fiszki i napisz „Pytanie::Odpowiedź”.", "Tag a note #flashcards and write “Question::Answer”.", "Versieh eine Notiz mit #lernkarten und schreib „Frage::Antwort“."),
+            .Some("layers"),
+        ))
+    } else {
+        children.push(brulion_plugin_sdk.table(
+            [
+                tr(lang, "Talia", "Deck", "Stapel")
+                tr(lang, "Do powtórki", "Due", "Fällig")
+                tr(lang, "Nowe", "New", "Neu")
+                tr(lang, "Razem", "Total", "Gesamt")
+            ],
+            move rows,
+        ))
+    }
+    brulion_plugin_sdk.page(tr(lang, "Talie", "Decks", "Stapel"), move children)
+}
+
+priv fn render_notes_view(scanned: ScannedFiszki, lang: PluginLang) -> std.json.Value {
+    let today_ep = brulion_dates.date_to_epoch_days(scanned.today)
+    let children: Vec<std.json.Value> = [fiszki_tabs("notatki", lang)]
+    let due_notes: Vec<brulion_fsrs.NoteReviewCard> = []
+    for n in scanned.notes {
+        let is_due = match n.state {
+            .None => true
+            .Some(st) => brulion_dates.date_to_epoch_days(st.due) <= today_ep
+        }
+        if is_due {
+            due_notes.push(n.clone())
+        }
+    }
+
+    children.push(brulion_plugin_sdk.stats([
+        brulion_plugin_sdk.stat_item(tr(lang, "Notatki #review", "#review notes", "#review-Notizen"), brulion_plugin_sdk.json_u64(scanned.notes.len()), .None)
+        brulion_plugin_sdk.stat_item(tr(lang, "Do powtórki", "Due", "Fällig"), brulion_plugin_sdk.json_u64(due_notes.len()), .Some("accent"))
+    ]))
+
+    if due_notes.is_empty() {
+        children.push(brulion_plugin_sdk.empty(
+            tr(lang, "Nie ma notatek do powtórki", "No notes to review", "Keine Notizen zum Wiederholen"),
+            tr(lang, "Oznacz notatkę tagiem #review, aby planować jej powtórki.", "Tag a note #review to schedule whole-note reviews.", "Versieh eine Notiz mit #review für Notizwiederholungen."),
+            .Some("file-text"),
+        ))
+    } else {
+        let cur = due_notes[0u64].clone()
+        let p_args = brulion_plugin_sdk.json_object([("page", brulion_plugin_sdk.json_str(cur.path))])
+        children.push(brulion_plugin_sdk.card([
+            brulion_plugin_sdk.heading(cur.path)
+            brulion_plugin_sdk.link(cur.path, .Some(tr(lang, "Otwórz notatkę", "Open the note", "Notiz öffnen")), .None)
+            brulion_plugin_sdk.row([
+                brulion_plugin_sdk.button(tr(lang, "Trudne", "Hard", "Schwer"), "rate_2", p_args.clone(), .None)
+                brulion_plugin_sdk.button(tr(lang, "Dobrze", "Good", "Gut"), "rate_3", p_args.clone(), .Some(brulion_plugin_sdk.json_object([("primary", brulion_plugin_sdk.json_bool(true))])))
+                brulion_plugin_sdk.button(tr(lang, "Łatwe", "Easy", "Einfach"), "rate_4", p_args, .None)
+            ])
+        ]))
+    }
+
+    brulion_plugin_sdk.page(tr(lang, "Notatki do powtórki", "Notes to review", "Notizen zum Wiederholen"), move children)
+}
+
+priv fn render_stats_view(scanned: ScannedFiszki, lang: PluginLang) -> std.json.Value needs { brulion_plugin_sdk.PluginHost } {
+    let ds = brulion_fsrs.deck_stats(scanned.cards, scanned.today)
+    let today_iso = brulion_dates.format_date(scanned.today)
+    let reviews_today = load_reviews_today(today_iso)
+    let ret_pct = format_decimal_1(ds.avg_retrievability * 100.0f64)
+
+    brulion_plugin_sdk.page(
+        tr(lang, "Statystyki", "Statistics", "Statistiken"),
+        [
+            fiszki_tabs("stats", lang)
+            brulion_plugin_sdk.stats([
+                brulion_plugin_sdk.stat_item(tr(lang, "Wszystkie", "Total", "Alle"), brulion_plugin_sdk.json_u64(ds.total), .None)
+                brulion_plugin_sdk.stat_item(tr(lang, "Do powtórki", "Due", "Fällig"), brulion_plugin_sdk.json_u64(ds.due_count), .Some("accent"))
+                brulion_plugin_sdk.stat_item(tr(lang, "Dziś ocenione", "Reviewed today", "Heute bewertet"), brulion_plugin_sdk.json_u64(reviews_today), .Some("success"))
+                brulion_plugin_sdk.stat_item(tr(lang, "Śr. stabilność", "Avg stability", "Ø Stabilität"), brulion_plugin_sdk.json_str("${format_decimal_2(ds.avg_stability)}d"), .None)
+                brulion_plugin_sdk.stat_item(tr(lang, "Śr. trudność", "Avg difficulty", "Ø Schwierigkeit"), brulion_plugin_sdk.json_str(format_decimal_2(ds.avg_difficulty)), .None)
+                brulion_plugin_sdk.stat_item(tr(lang, "Śr. zapamiętanie", "Avg retrievability", "Ø Behaltensquote"), brulion_plugin_sdk.json_str("${ret_pct}%"), .Some("success"))
+            ])
+            brulion_plugin_sdk.progress_bar(
+                ds.avg_retrievability * 100.0f64,
+                100.0f64,
+                .Some(tr(lang, "Retencja FSRS-6: ${ret_pct}%", "FSRS-6 retention: ${ret_pct}%", "FSRS-6 Behaltensquote: ${ret_pct}%")),
+                .Some("success"),
+            )
+        ],
+    )
+}
+
+// =============================================================================
+// Call Dispatcher (`fiszki_call`)
+// =============================================================================
+
+/// Executes a typed `CallRequest` for the `fiszki` built-in plugin.
+pub fn fiszki_call(
+    req: brulion_plugin_sdk.CallRequest,
+) -> std.json.Value needs { brulion_plugin_sdk.PluginHost } fails { brulion_plugin_sdk.PluginError } {
+    let lang = resolve_ui_lang()
+    let scanned = scan_fiszki_notebook()?
+
+    // Views
+    if req.kind == "view" {
+        if req.name == "fiszki" || req.name == "review" {
+            return render_review_view(scanned, param_str(req.params, "deck"), lang)
+        }
+        if req.name == "talie" || req.name == "decks" {
+            return render_decks_view(scanned, lang)
+        }
+        if req.name == "notatki" || req.name == "notes" {
+            return render_notes_view(scanned, lang)
+        }
+        if req.name == "stats" {
+            return render_stats_view(scanned, lang)
+        }
+        fail .UnknownCall { kind: req.kind.clone(), name: req.name.clone(), action: req.action.clone() }
+    }
+
+    // Actions on review views (`fiszki`, `review`)
+    if req.kind == "action" && (req.name == "fiszki" || req.name == "review") {
+        if req.action == "show_answer" || req.action == "reveal" {
+            let queue = active_due_queue(scanned, param_str(req.params, "deck"))
+            let cid = match param_str(req.params, "id") {
+                .Some(id) if !id.trim().is_empty() => id.trim()
+                _ => if !queue.is_empty() { queue[0u64].id.clone() } else { "" }
+            }
+            persist_revealed_card(cid)?
+            return brulion_plugin_sdk.json_object([
+                ("revealed", brulion_plugin_sdk.json_bool(!cid.is_empty()))
+                ("id", brulion_plugin_sdk.json_str(cid))
+            ])
+        }
+        if req.action == "bury" {
+            let queue = active_due_queue(scanned, param_str(req.params, "deck"))
+            let cid = match param_str(req.params, "id") {
+                .Some(id) if !id.trim().is_empty() => id.trim()
+                _ => if !queue.is_empty() { queue[0u64].id.clone() } else { "" }
+            }
+            if cid.is_empty() {
+                fail .NotFound { target: "due card to bury" }
+            }
+            let today_iso = brulion_dates.format_date(scanned.today)
+            persist_buried_id(today_iso, cid)?
+            persist_revealed_card("")?
+            return brulion_plugin_sdk.json_object([
+                ("buried", brulion_plugin_sdk.json_bool(true))
+                ("id", brulion_plugin_sdk.json_str(cid))
+                ("date", brulion_plugin_sdk.json_str(today_iso))
+            ])
+        }
+        if req.action == "reset" {
+            let cid = param_req_str(req.params, "id")?
+            let target_opt: Option<brulion_fsrs.ParsedCard> = .None
+            for c in scanned.cards {
+                if c.id == cid {
+                    target_opt = .Some(c.clone())
+                    break
+                }
+            }
+            let .Some(target) = target_opt else {
+                fail .NotFound { target: cid }
+            }
+            let fresh = brulion_fsrs.new_card()
+            write_card_schedule_to_note(target, fresh, 0i64)?
+            persist_card_schedule_store(target.id, fresh, 0i64)?
+            return brulion_plugin_sdk.json_object([
+                ("reset", brulion_plugin_sdk.json_bool(true))
+                ("id", brulion_plugin_sdk.json_str(target.id))
+            ])
+        }
+        if grade_from_action_or_params(req.action, req.params) is .Some(g) {
+            return grade_card_impl(scanned, param_str(req.params, "id"), param_str(req.params, "deck"), g)?
+        }
+        fail .UnknownCall { kind: req.kind.clone(), name: req.name.clone(), action: req.action.clone() }
+    }
+
+    // Actions on note-review views (`notatki`, `notes`)
+    if req.kind == "action" && (req.name == "notatki" || req.name == "notes") {
+        if req.action == "bury" || req.action == "skip" {
+            let page = param_req_str(req.params, "page")?
+            let safe_page = validate_vault_page_path(page)?
+            let today_iso = brulion_dates.format_date(scanned.today)
+            persist_buried_id(today_iso, "note:${safe_page}")?
+            return brulion_plugin_sdk.json_object([
+                ("skipped", brulion_plugin_sdk.json_bool(true))
+                ("page", brulion_plugin_sdk.json_str(safe_page))
+            ])
+        }
+        if grade_from_action_or_params(req.action, req.params) is .Some(g) {
+            let page = param_req_str(req.params, "page")?
+            return grade_review_note_impl(scanned, page, g)?
+        }
+        fail .UnknownCall { kind: req.kind.clone(), name: req.name.clone(), action: req.action.clone() }
+    }
+
+    // Commands
+    if req.kind == "command" {
+        if req.name == "review" {
+            return render_review_view(scanned, param_str(req.params, "deck"), lang)
+        }
+        if req.name == "count" {
+            let ds = brulion_fsrs.deck_stats(scanned.cards, scanned.today)
+            let q = active_due_queue(scanned, param_str(req.params, "deck"))
+            return brulion_plugin_sdk.json_object([
+                ("total", brulion_plugin_sdk.json_u64(ds.total))
+                ("due", brulion_plugin_sdk.json_u64(q.len()))
+                ("new", brulion_plugin_sdk.json_u64(ds.new_count))
+                ("learning", brulion_plugin_sdk.json_u64(ds.learning_count))
+                ("review", brulion_plugin_sdk.json_u64(ds.review_count))
+                ("occlusions", brulion_plugin_sdk.json_u64(scanned.occlusion_count))
+            ])
+        }
+        if req.name == "list" {
+            let queue = active_due_queue(scanned, param_str(req.params, "deck"))
+            let items: Vec<std.json.Value> = []
+            for c in queue {
+                items.push(brulion_plugin_sdk.json_object([
+                    ("id", brulion_plugin_sdk.json_str(c.id))
+                    ("page", brulion_plugin_sdk.json_str(c.path))
+                    ("deck", brulion_plugin_sdk.json_str(c.deck))
+                    ("question", brulion_plugin_sdk.json_str(c.question))
+                    ("answer", brulion_plugin_sdk.json_str(c.answer))
+                    ("state", brulion_plugin_sdk.json_i64(brulion_fsrs.state_code(c.card.state)))
+                    ("reps", brulion_plugin_sdk.json_u64(c.card.reps))
+                ]))
+            }
+            return brulion_plugin_sdk.json_array(move items)
+        }
+        if req.name == "show" {
+            let cid = param_req_str(req.params, "id")?
+            for c in scanned.cards {
+                if c.id == cid {
+                    return brulion_plugin_sdk.json_object([
+                        ("id", brulion_plugin_sdk.json_str(c.id))
+                        ("page", brulion_plugin_sdk.json_str(c.path))
+                        ("deck", brulion_plugin_sdk.json_str(c.deck))
+                        ("question", brulion_plugin_sdk.json_str(c.question))
+                        ("answer", brulion_plugin_sdk.json_str(c.answer))
+                        ("stability", brulion_plugin_sdk.json_f64(c.card.stability))
+                        ("difficulty", brulion_plugin_sdk.json_f64(c.card.difficulty))
+                        ("reps", brulion_plugin_sdk.json_u64(c.card.reps))
+                    ])
+                }
+            }
+            fail .NotFound { target: cid }
+        }
+        if req.name == "grade" {
+            let .Some(g) = grade_from_action_or_params("grade", req.params) else {
+                fail .InvalidArgument {
+                    message: tr(
+                        lang,
+                        "Ocena to 1–4 albo again, hard, good, easy",
+                        "A grade is 1–4 or again, hard, good, easy",
+                        "Eine Bewertung ist 1–4 oder again, hard, good, easy",
+                    )
+                }
+            }
+            return grade_card_impl(scanned, param_str(req.params, "id"), param_str(req.params, "deck"), g)?
+        }
+        if req.name == "notes" {
+            let items: Vec<std.json.Value> = []
+            for n in scanned.notes {
+                let due_s = match n.state {
+                    .Some(st) => brulion_dates.format_date(st.due)
+                    .None => ""
+                }
+                items.push(brulion_plugin_sdk.json_object([
+                    ("page", brulion_plugin_sdk.json_str(n.path))
+                    ("due", brulion_plugin_sdk.json_str(due_s))
+                ]))
+            }
+            return brulion_plugin_sdk.json_array(move items)
+        }
+        if req.name == "review-note" {
+            let page = param_req_str(req.params, "page")?
+            let .Some(g) = grade_from_action_or_params("grade", req.params) else {
+                fail .InvalidArgument { message: "note grade must be 2..=4 (hard/good/easy)" }
+            }
+            return grade_review_note_impl(scanned, page, g)?
+        }
+        if req.name == "stats" {
+            let ds = brulion_fsrs.deck_stats(scanned.cards, scanned.today)
+            let today_iso = brulion_dates.format_date(scanned.today)
+            return brulion_plugin_sdk.json_object([
+                ("total", brulion_plugin_sdk.json_u64(ds.total))
+                ("new", brulion_plugin_sdk.json_u64(ds.new_count))
+                ("learning", brulion_plugin_sdk.json_u64(ds.learning_count))
+                ("due", brulion_plugin_sdk.json_u64(ds.due_count))
+                ("review", brulion_plugin_sdk.json_u64(ds.review_count))
+                ("avgStability", brulion_plugin_sdk.json_f64(ds.avg_stability))
+                ("avgDifficulty", brulion_plugin_sdk.json_f64(ds.avg_difficulty))
+                ("avgRetrievability", brulion_plugin_sdk.json_f64(ds.avg_retrievability))
+                ("reviewedToday", brulion_plugin_sdk.json_u64(load_reviews_today(today_iso)))
+            ])
+        }
+        if req.name == "schedule" {
+            let fresh = brulion_fsrs.new_card()
+            let preview = brulion_fsrs.preview_grades(fresh, scanned.today, brulion_fsrs.default_params())
+            return brulion_plugin_sdk.json_object([
+                ("againDays", brulion_plugin_sdk.json_i64(preview.again.interval_days))
+                ("hardDays", brulion_plugin_sdk.json_i64(preview.hard.interval_days))
+                ("goodDays", brulion_plugin_sdk.json_i64(preview.good.interval_days))
+                ("easyDays", brulion_plugin_sdk.json_i64(preview.easy.interval_days))
+            ])
+        }
+    }
+
+    fail .UnknownCall { kind: req.kind.clone(), name: req.name.clone(), action: req.action.clone() }
+}

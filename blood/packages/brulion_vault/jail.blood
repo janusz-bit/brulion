@@ -1,0 +1,535 @@
+namespace brulion_vault
+
+/// Path-jail validation failure for vault-relative note and folder paths.
+/// Enforces docs/SYNTAX.md §1 and docs/THREAT_MODEL.md vault confinement.
+@derive(Copy, Eq, Ord, Hash, Show)
+pub enum JailError {
+    Empty
+    NullByte
+    AbsolutePath
+    Traversal
+    HiddenSegment
+    IgnoredFolder
+    ReservedName
+    TooLong
+}
+
+/// ASCII + Polish case-folding so case-insensitive page/folder uniqueness holds across
+/// Linux, macOS, Windows, and Android storage (docs/SYNTAX.md §1).
+pub fn fold_case(s: str) -> str from {} {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    for c in s.chars() {
+        if c >= 65u32 && c <= 90u32 {
+            out.push_byte((c + 32u32).to_u8())
+        } else if c == 0x0104u32 {
+            // Ą -> ą
+            out.push_str("ą")
+        } else if c == 0x0106u32 {
+            // Ć -> ć
+            out.push_str("ć")
+        } else if c == 0x0118u32 {
+            // Ę -> ę
+            out.push_str("ę")
+        } else if c == 0x0141u32 {
+            // Ł -> ł
+            out.push_str("ł")
+        } else if c == 0x0143u32 {
+            // Ń -> ń
+            out.push_str("ń")
+        } else if c == 0x00D3u32 {
+            // Ó -> ó
+            out.push_str("ó")
+        } else if c == 0x015Au32 {
+            // Ś -> ś
+            out.push_str("ś")
+        } else if c == 0x0179u32 {
+            // Ź -> ź
+            out.push_str("ź")
+        } else if c == 0x017Bu32 {
+            // Ż -> ż
+            out.push_str("ż")
+        } else if c == 0x00C4u32 {
+            // Ä -> ä
+            out.push_str("ä")
+        } else if c == 0x00D6u32 {
+            // Ö -> ö
+            out.push_str("ö")
+        } else if c == 0x00DCu32 {
+            // Ü -> ü
+            out.push_str("ü")
+        } else {
+            push_codepoint(mut out, c)
+        }
+    }
+    out.to_str() ?? s.clone()
+}
+
+/// Case- and diacritic-folding for Brulion full-text search parity (`"zolw"` matches `"żółw"`).
+pub fn fold_search(s: str) -> str from {} {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    for c in s.chars() {
+        if c >= 65u32 && c <= 90u32 {
+            out.push_byte((c + 32u32).to_u8())
+        } else if c == 0x0104u32 || c == 0x0105u32 || c == 0x00C4u32 || c == 0x00E4u32 {
+            // Ą/ą/Ä/ä -> a
+            out.push_byte(97u8)
+        } else if c == 0x0106u32 || c == 0x0107u32 {
+            // Ć/ć -> c
+            out.push_byte(99u8)
+        } else if c == 0x0118u32 || c == 0x0119u32 {
+            // Ę/ę -> e
+            out.push_byte(101u8)
+        } else if c == 0x0141u32 || c == 0x0142u32 {
+            // Ł/ł -> l
+            out.push_byte(108u8)
+        } else if c == 0x0143u32 || c == 0x0144u32 {
+            // Ń/ń -> n
+            out.push_byte(110u8)
+        } else if c == 0x00D3u32 || c == 0x00F3u32 || c == 0x00D6u32 || c == 0x00F6u32 {
+            // Ó/ó/Ö/ö -> o
+            out.push_byte(111u8)
+        } else if c == 0x015Au32 || c == 0x015Bu32 {
+            // Ś/ś -> s
+            out.push_byte(115u8)
+        } else if c == 0x00DFu32 {
+            // ß -> ss
+            out.push_str("ss")
+        } else if c == 0x00DCu32 || c == 0x00FCu32 {
+            // Ü/ü -> u
+            out.push_byte(117u8)
+        } else if c == 0x0179u32 || c == 0x017Au32 || c == 0x017Bu32 || c == 0x017Cu32 {
+            // Ź/ź/Ż/ż -> z
+            out.push_byte(122u8)
+        } else {
+            push_codepoint(mut out, c)
+        }
+    }
+    out.to_str() ?? s.clone()
+}
+
+/// Encodes a valid Unicode scalar value into UTF-8 bytes.
+pub fn push_codepoint(mut out: std.bytes.Bytes, cp: u32) {
+    if cp < 0x80u32 {
+        out.push_byte(cp.to_u8())
+    } else if cp < 0x800u32 {
+        out.push_byte((0xC0u32 | (cp >> 6u32)).to_u8())
+        out.push_byte((0x80u32 | (cp & 0x3Fu32)).to_u8())
+    } else if cp < 0x10000u32 {
+        out.push_byte((0xE0u32 | (cp >> 12u32)).to_u8())
+        out.push_byte((0x80u32 | ((cp >> 6u32) & 0x3Fu32)).to_u8())
+        out.push_byte((0x80u32 | (cp & 0x3Fu32)).to_u8())
+    } else {
+        out.push_byte((0xF0u32 | (cp >> 18u32)).to_u8())
+        out.push_byte((0x80u32 | ((cp >> 12u32) & 0x3Fu32)).to_u8())
+        out.push_byte((0x80u32 | ((cp >> 6u32) & 0x3Fu32)).to_u8())
+        out.push_byte((0x80u32 | (cp & 0x3Fu32)).to_u8())
+    }
+}
+
+/// Returns `true` for folder names that Brulion ignores during indexing and refuses as user targets.
+pub fn is_ignored_folder(segment: str) -> bool {
+    let lo = fold_case(segment)
+    lo == ".brulion"
+        || lo == ".brulion-backups"
+        || lo == ".trash"
+        || lo == ".git"
+        || lo == ".obsidian"
+        || lo == "logseq"
+        || lo == ".stfolder"
+        || lo == ".stversions"
+        || lo == "node_modules"
+}
+
+/// Returns `true` for Syncthing/LibreOffice temp files and sync-conflict copies.
+pub fn is_temp_or_conflict_name(name: str) -> bool {
+    let lo = fold_case(name)
+    lo.starts_with("~syncthing~")
+        || lo.starts_with(".syncthing.")
+        || lo.starts_with(".~lock.")
+        || lo.ends_with(".part")
+        || lo.ends_with(".tmp")
+        || lo.contains(".sync-conflict-")
+}
+
+/// Returns `true` for Windows device names (CON, PRN, AUX, NUL, COM1..9, LPT1..9),
+/// matching both bare names and names with an extension (`con.md`).
+pub fn is_windows_reserved(segment: str) -> bool {
+    let lo = fold_case(segment)
+    let stem = try {
+        let idx = lo.find(".")?
+        lo[0..idx].clone()
+    } catch {
+        NotFound { .. } => lo
+    }
+    stem == "con"
+        || stem == "prn"
+        || stem == "aux"
+        || stem == "nul"
+        || stem == "com1"
+        || stem == "com2"
+        || stem == "com3"
+        || stem == "com4"
+        || stem == "com5"
+        || stem == "com6"
+        || stem == "com7"
+        || stem == "com8"
+        || stem == "com9"
+        || stem == "lpt1"
+        || stem == "lpt2"
+        || stem == "lpt3"
+        || stem == "lpt4"
+        || stem == "lpt5"
+        || stem == "lpt6"
+        || stem == "lpt7"
+        || stem == "lpt8"
+        || stem == "lpt9"
+}
+
+/// Sanitizes a single page or folder title per docs/SYNTAX.md §1:
+/// replaces illegal filename characters with spaces, collapses whitespace, trims leading/trailing
+/// dots and spaces, and truncates on a whole UTF-8 character boundary to at most 180 chars and
+/// 200 UTF-8 bytes.
+pub fn sanitize_title(raw: str) -> str
+    ensures { r => r.len() <= 200u64 }
+{
+    let cleaned = std.bytes.Bytes.with_capacity(raw.len())
+    let prev_space = true
+    let char_count = 0u64
+    for c in raw.chars() {
+        let illegal = c == 0u32
+            || c < 32u32
+            || c == 47u32   // /
+            || c == 92u32   // \
+            || c == 58u32   // :
+            || c == 42u32   // *
+            || c == 63u32   // ?
+            || c == 34u32   // "
+            || c == 60u32   // <
+            || c == 62u32   // >
+            || c == 124u32  // |
+        let is_ws = illegal || c == 32u32
+        if is_ws {
+            if !prev_space && char_count < 180u64 && cleaned.len() + 1u64 <= 200u64 {
+                cleaned.push_byte(32u8)
+                char_count = char_count + 1u64
+                prev_space = true
+            }
+        } else {
+            let need = utf8_len(c)
+            if char_count < 180u64 && cleaned.len() + need <= 200u64 {
+                push_codepoint(mut cleaned, c)
+                char_count = char_count + 1u64
+                prev_space = false
+            }
+        }
+    }
+    let s = cleaned.to_str() ?? ""
+    trim_dots_and_spaces(s)
+}
+
+fn utf8_len(cp: u32) -> u64 {
+    if cp < 0x80u32 {
+        1u64
+    } else if cp < 0x800u32 {
+        2u64
+    } else if cp < 0x10000u32 {
+        3u64
+    } else {
+        4u64
+    }
+}
+
+fn trim_dots_and_spaces(s: str) -> str {
+    let b: [u8] = s
+    let start = 0u64
+    let end = b.len()
+    while start < end && (b[start] == 32u8 || b[start] == 46u8) {
+        start = start + 1u64
+    }
+    while end > start && (b[end - 1u64] == 32u8 || b[end - 1u64] == 46u8) {
+        end = end - 1u64
+    }
+    if start == 0u64 && end == b.len() {
+        s.clone()
+    } else if start >= end {
+        ""
+    } else {
+        let out = std.bytes.Bytes.with_capacity(end - start)
+        out.push_bytes(b[start..end])
+        out.to_str() ?? ""
+    }
+}
+
+fn has_windows_drive_prefix(s: str) -> bool {
+    let b: [u8] = s
+    if b.len() < 2u64 {
+        return false
+    }
+    let c0 = b[0u64]
+    let is_alpha = (c0 >= 65u8 && c0 <= 90u8) || (c0 >= 97u8 && c0 <= 122u8)
+    is_alpha && b[1u64] == 58u8
+}
+
+fn strip_trailing_slashes(s: str) -> str {
+    let b: [u8] = s
+    let end = b.len()
+    while end > 1u64 && b[end - 1u64] == 47u8 {
+        end = end - 1u64
+    }
+    if end == b.len() {
+        s.clone()
+    } else {
+        let out = std.bytes.Bytes.with_capacity(end)
+        out.push_bytes(b[0..end])
+        out.to_str() ?? s.clone()
+    }
+}
+
+/// Provably total, allocation-free check that a normalized relative path has no leading `/`,
+/// no backslash, no NUL byte, and no `..` traversal segment.
+pub fn is_safe_rel_bytes(s: str) -> bool {
+    let b: [u8] = s
+    if b.len() == 0u64 {
+        return false
+    }
+    if b[0u64] == 47u8 {
+        return false
+    }
+    for i in 0..b.len() {
+        let ch = b[i]
+        if ch == 0u8 || ch == 92u8 {
+            return false
+        }
+        if ch == 46u8 && i + 1u64 < b.len() && b[i + 1u64] == 46u8 {
+            let at_start = i == 0u64 || b[i - 1u64] == 47u8
+            let at_end = i + 2u64 == b.len() || b[i + 2u64] == 47u8
+            if at_start && at_end {
+                return false
+            }
+        }
+    }
+    true
+}
+
+/// Validates and normalizes a vault-relative path, rejecting every escape or forbidden target.
+///
+/// Postconditions proven total by Blood's contract checker:
+/// - non-empty,
+/// - never absolute (no leading `/`),
+/// - never contains NUL, backslash, or `..` traversal segments.
+pub fn normalize_vault_rel(raw: str) -> str fails { JailError }
+    ensures { r => is_safe_rel_bytes(r) }
+{
+    let b: [u8] = raw
+    if b.len() == 0u64 {
+        fail .Empty
+    }
+    for i in 0..b.len() {
+        if b[i] == 0u8 {
+            fail .NullByte
+        }
+        if b[i] == 92u8 {
+            fail .Traversal
+        }
+    }
+    if b[0u64] == 47u8 || has_windows_drive_prefix(raw) {
+        fail .AbsolutePath
+    }
+
+    let parts = raw.split("/")
+    let out = std.bytes.Bytes.with_capacity(raw.len())
+    let count = 0u64
+    for part in parts {
+        if part.is_empty() {
+            fail .Empty
+        }
+        if part == "." || part == ".." {
+            fail .Traversal
+        }
+        if part.starts_with(".") {
+            fail .HiddenSegment
+        }
+        if is_ignored_folder(part) {
+            fail .IgnoredFolder
+        }
+        if is_windows_reserved(part) {
+            fail .ReservedName
+        }
+        if part.len() > 255u64 {
+            fail .TooLong
+        }
+        if count > 0u64 {
+            out.push_byte(47u8)
+        }
+        out.push_str(part)
+        count = count + 1u64
+    }
+    if count == 0u64 {
+        fail .Empty
+    }
+    let res = out.to_str() ?? ""
+    if res.is_empty() {
+        fail .Empty
+    }
+    res
+}
+
+fn contains_nul(s: str) -> bool {
+    let b: [u8] = s
+    for i in 0..b.len() {
+        if b[i] == 0u8 {
+            return true
+        }
+    }
+    false
+}
+
+/// Provably total, allocation-free predicate asserting that `resolved` is strictly confined
+/// inside `root` (matching clean root prefix + `/` + non-empty suffix, with zero NUL, backslash,
+/// or `.` / `..` segments).
+pub fn is_confined_to(root: str, resolved: str) -> bool {
+    let rb: [u8] = root
+    let pb: [u8] = resolved
+    if rb.len() == 0u64 || pb.len() == 0u64 {
+        return false
+    }
+    for i in 0..rb.len() {
+        if rb[i] == 0u8 {
+            return false
+        }
+    }
+    for i in 0..pb.len() {
+        let ch = pb[i]
+        if ch == 0u8 || ch == 92u8 {
+            return false
+        }
+        if ch == 46u8 {
+            let at_start = i == 0u64 || pb[i - 1u64] == 47u8
+            let single_dot = at_start && (i + 1u64 == pb.len() || pb[i + 1u64] == 47u8)
+            let double_dot = at_start && i + 1u64 < pb.len() && pb[i + 1u64] == 46u8
+                && (i + 2u64 == pb.len() || pb[i + 2u64] == 47u8)
+            if single_dot || double_dot {
+                return false
+            }
+        }
+    }
+    // Find last non-slash byte in `root` (index >= 0) without mutating any for-loop bound.
+    let last_non_slash = 0u64
+    let saw_non_slash = false
+    for i in 0..rb.len() {
+        if rb[i] != 47u8 {
+            last_non_slash = i
+            saw_non_slash = true
+        }
+    }
+    if !saw_non_slash {
+        // Root is "/" (or "///"): resolved must be "/<non-empty>".
+        return pb[0u64] == 47u8 && pb.len() > 1u64
+    }
+    let rlen = last_non_slash + 1u64
+    if pb.len() <= rlen {
+        return false
+    }
+    if pb.len() - rlen < 2u64 {
+        return false
+    }
+    for i in 0..rb.len() {
+        if i < rlen && pb[i] != rb[i] {
+            return false
+        }
+    }
+    pb[rlen] == 47u8
+}
+
+/// Resolves a vault-relative path inside `root` with a provably total confinement postcondition.
+pub fn resolve_in_vault(root: str, rel: str) -> str fails { JailError }
+    ensures { q => is_confined_to(root, q) }
+{
+    if root.is_empty() || contains_nul(root) {
+        fail .Empty
+    }
+    let clean_rel = normalize_vault_rel(rel)?
+    let clean_root = strip_trailing_slashes(root)
+    let out = std.bytes.Bytes.with_capacity(clean_root.len() + 1u64 + clean_rel.len())
+    out.push_str(clean_root)
+    if clean_root != "/" {
+        out.push_byte(47u8)
+    }
+    out.push_str(clean_rel)
+    out.to_str() ?? ""
+}
+
+/// Normalizes a note path and appends `.md` when no `.md` suffix is present.
+pub fn note_rel_path(raw: str) -> str fails { JailError }
+    ensures { r => r.ends_with(".md") }
+{
+    let clean = normalize_vault_rel(raw)?
+    let lo = fold_case(clean)
+    if lo.ends_with(".md") {
+        clean
+    } else {
+        if clean.len() + 3u64 > 4096u64 {
+            fail .TooLong
+        }
+        let out = std.bytes.Bytes.with_capacity(clean.len() + 3u64)
+        out.push_str(clean)
+        out.push_str(".md")
+        out.to_str() ?? ""
+    }
+}
+
+/// Extracts the display page title (base name without `.md`) from a normalized vault path.
+pub fn page_title_from_rel(rel: str) -> str {
+    let base = last_segment(rel)
+    let lo = fold_case(base)
+    if lo.ends_with(".md") && base.len() >= 3u64 {
+        let b: [u8] = base
+        let out = std.bytes.Bytes.with_capacity(base.len() - 3u64)
+        out.push_bytes(b[0..(base.len() - 3u64)])
+        out.to_str() ?? base
+    } else {
+        base
+    }
+}
+
+/// Extracts the parent folder of a vault-relative path, or `""` for root-level notes.
+pub fn parent_folder(rel: str) -> str {
+    let b: [u8] = rel
+    let pos = b.len()
+    let found = false
+    while pos > 0u64 {
+        pos = pos - 1u64
+        if b[pos] == 47u8 {
+            found = true
+            break
+        }
+    }
+    if !found || pos == 0u64 {
+        ""
+    } else {
+        let out = std.bytes.Bytes.with_capacity(pos)
+        out.push_bytes(b[0..pos])
+        out.to_str() ?? ""
+    }
+}
+
+fn last_segment(rel: str) -> str {
+    let b: [u8] = rel
+    let pos = b.len()
+    let found = false
+    while pos > 0u64 {
+        pos = pos - 1u64
+        if b[pos] == 47u8 {
+            found = true
+            break
+        }
+    }
+    if !found {
+        rel.clone()
+    } else {
+        let start = pos + 1u64
+        let out = std.bytes.Bytes.with_capacity(b.len() - start)
+        out.push_bytes(b[start..b.len()])
+        out.to_str() ?? rel.clone()
+    }
+}

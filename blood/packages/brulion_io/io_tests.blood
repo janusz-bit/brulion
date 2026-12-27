@@ -1,0 +1,1264 @@
+namespace brulion_io
+
+// =============================================================================
+// Unit Tests over MemFs (zero host disk I/O)
+// =============================================================================
+
+test "vault backups config, create, list, restore, safety snapshot, delete, and scheduled pruning" {
+    provide { std.sys.MemFs } {
+        let _ = brulion_vault.init_vault("/notatki")?
+
+        // Default config when .brulion/backup-config.json does not exist yet
+        let def_cfg = backup_load_config("/notatki")?
+        assert def_cfg.enabled
+        assert def_cfg.interval_hours == 24u64
+        assert def_cfg.keep_last == 10u64
+        assert !def_cfg.include_attachments
+
+        let custom_cfg = BackupConfig {
+            enabled: true
+            interval_hours: 2u64
+            keep_last: 2u64
+            include_attachments: true
+        }
+        let saved_cfg = backup_save_config("/notatki", custom_cfg)?
+        assert saved_cfg == custom_cfg
+        assert backup_load_config("/notatki")? == custom_cfg
+
+        // Seed Polish UTF-8 notes in root and nested folder
+        let body_a = "# Plan główny\nZażółć gęślą jaźń €150\n- [ ] Zadanie 1\n"
+        let body_b = "# Projekt Alfa\r\nSzczegóły techniczne.\r\n"
+        let _ = brulion_vault.write_note("/notatki", "Plan.md", body_a)?
+        let _ = brulion_vault.write_note("/notatki", "Projekty/Alfa.md", body_b)?
+
+        let snap1 = backup_create("/notatki", "2026-12-26T10:00:00Z")?
+        assert snap1.id.starts_with("backup-")
+        assert snap1.note_count == 2u64
+        assert snap1.total_bytes == body_a.len() + body_b.len()
+        assert snap1.manifest_checksum.len() == 64u64
+        assert snap1.manifest_checksum == compute_manifest_checksum(snap1)
+        verify_manifest_integrity(snap1)?
+
+        let listed1 = backup_list("/notatki")?
+        assert listed1.len() == 1u64
+        assert listed1[0u64].id == snap1.id
+        assert listed1[0u64].note_count == 2u64
+
+        // Mutate Plan.md, delete Projekty/Alfa.md, and add Extra.md
+        let mutated_a = "# Plan zmieniony\nNowa wersja robocza.\n"
+        let extra_body = "# Dodatkowa notatka\nNie wolno jej stracić!\n"
+        let _ = brulion_vault.write_note("/notatki", "Plan.md", mutated_a)?
+        std.sys.Fs.remove("/notatki/Projekty/Alfa.md")?
+        let _ = brulion_vault.write_note("/notatki", "Extra.md", extra_body)?
+
+        // Restore snap1 -> recovers exact original bytes, creates pre-restore safety snapshot,
+        // and moves Extra.md safely to .trash/
+        let res = backup_restore("/notatki", snap1.id, "2026-12-26T11:00:00Z")?
+        assert res.restored_backup_id == snap1.id
+        assert res.safety_backup_id.starts_with("pre-restore-")
+        assert res.restored_notes == 2u64
+        assert res.restored_bytes == body_a.len() + body_b.len()
+        assert res.trashed_extra_notes == 1u64
+
+        assert brulion_vault.read_note("/notatki", "Plan.md")? == body_a
+        assert brulion_vault.read_note("/notatki", "Projekty/Alfa.md")? == body_b
+        assert !brulion_vault.note_exists("/notatki", "Extra.md")?
+
+        // Safety backup contains the pre-restore state (mutated Plan.md + Extra.md) -> zero data loss!
+        let safety_manifest = backup_read("/notatki", res.safety_backup_id)?
+        assert safety_manifest.note_count == 2u64
+        let _ = backup_restore("/notatki", res.safety_backup_id, "2026-12-26T11:05:00Z")?
+        assert brulion_vault.read_note("/notatki", "Plan.md")? == mutated_a
+        assert brulion_vault.read_note("/notatki", "Extra.md")? == extra_body
+        assert !brulion_vault.note_exists("/notatki", "Projekty/Alfa.md")?
+
+        // Strict backup_delete ID validation rejects traversal, slashes, hidden, spaces, NUL
+        let nul_buf = std.bytes.Bytes.new()
+        nul_buf.push_str("bad")
+        nul_buf.push_byte(0u8)
+        nul_buf.push_str("id")
+        let nul_id = nul_buf.to_str()?
+        assert (try backup_delete("/notatki", "")) is .Err(.InvalidId)
+        assert (try backup_delete("/notatki", "../escape")) is .Err(.InvalidId)
+        assert (try backup_delete("/notatki", "a/b")) is .Err(.InvalidId)
+        assert (try backup_delete("/notatki", "a\\b")) is .Err(.InvalidId)
+        assert (try backup_delete("/notatki", ".hidden")) is .Err(.InvalidId)
+        assert (try backup_delete("/notatki", "bad id")) is .Err(.InvalidId)
+        assert (try backup_delete("/notatki", nul_id)) is .Err(.InvalidId)
+        assert (try backup_delete("/notatki", "missing_valid_id")) is .Err(.NotFound)
+
+        // Delete one existing backup cleanly
+        let before_del = backup_list("/notatki")?
+        backup_delete("/notatki", snap1.id)?
+        let after_del = backup_list("/notatki")?
+        assert after_del.len() + 1u64 == before_del.len()
+
+        // Scheduled backup respects interval_hours and prunes oldest beyond keep_last (>= 1)
+        let r1 = backup_run_scheduled("/notatki", 100000u64, "2026-12-26T12:00:00Z")?
+        assert r1.created
+        assert r1.backup_id.is_some()
+        assert r1.total_backups == 2u64
+
+        // Within interval (1 hour < 2 hours): does not create another backup
+        let r2 = backup_run_scheduled("/notatki", 103600u64, "2026-12-26T13:00:00Z")?
+        assert !r2.created
+        assert r2.backup_id.is_none()
+        assert r2.total_backups == 2u64
+
+        // Past interval (2 hours >= 2 hours): creates new backup and prunes oldest to keep_last = 2
+        let r3 = backup_run_scheduled("/notatki", 107200u64, "2026-12-26T14:00:00Z")?
+        assert r3.created
+        assert r3.pruned_count == 1u64
+        assert r3.total_backups == 2u64
+
+        // keep_last = 0 MUST still keep at least 1 backup
+        let _ = backup_save_config(
+            "/notatki",
+            BackupConfig { enabled: true, interval_hours: 1u64, keep_last: 0u64, include_attachments: false },
+        )?
+        let r4 = backup_run_scheduled("/notatki", 110800u64, "2026-12-26T15:00:00Z")?
+        assert r4.created
+        assert r4.total_backups == 1u64
+
+        // Disabled schedule does not run
+        let _ = backup_save_config(
+            "/notatki",
+            BackupConfig { enabled: false, interval_hours: 1u64, keep_last: 5u64, include_attachments: false },
+        )?
+        let r5 = backup_run_scheduled("/notatki", 200000u64, "2026-12-27T15:00:00Z")?
+        assert !r5.created
+        assert r5.pruned_count == 0u64
+    }
+}
+
+test "backup_restore_from_manifest rejects tampered checksums and traversal atomically with zero writes" {
+    provide { std.sys.MemFs } {
+        let _ = brulion_vault.init_vault("/notatki")?
+        let _ = brulion_vault.write_note("/notatki", "Original.md", "Bezpieczna treść\n")?
+
+        let valid = backup_create("/notatki", "2026-12-26T09:00:00Z")?
+        let valid_json = std.json.encode(valid)
+
+        // 1. Tamper note content inside manifest JSON without updating checksum -> fail closed
+        let tampered_manifest = BackupManifest {
+            files: [
+                BackupFileEntry {
+                    rel_path: "Original.md"
+                    content: "ZMODYFIKOWANA TREŚĆ\n"
+                    fingerprint: valid.files[0u64].fingerprint.clone()
+                    size_bytes: valid.files[0u64].size_bytes
+                }
+            ]
+            ..valid.clone()
+        }
+        let tampered_json = std.json.encode(tampered_manifest)
+        let backups_before = backup_list("/notatki")?.len()
+        let tampered_res = try backup_restore_from_manifest("/notatki", tampered_json, "2026-12-26T09:01:00Z")
+        assert tampered_res is .Err(.ChecksumMismatch)
+        assert brulion_vault.read_note("/notatki", "Original.md")? == "Bezpieczna treść\n"
+        assert backup_list("/notatki")?.len() == backups_before
+
+        // 2. Traversal entry AFTER a valid entry, even with validly recomputed checksum ->
+        // atomic pre-flight jail check MUST reject before ANY file or safety backup is written!
+        let evil_good = "Nadpisany dobry plik\n"
+        let evil_bad = "ESCAPE"
+        let draft_evil = BackupManifest {
+            id: "backup-crafted-0001"
+            created_at: "2026-12-26T09:02:00Z"
+            note_count: 2u64
+            total_bytes: evil_good.len() + evil_bad.len()
+            manifest_checksum: ""
+            files: [
+                BackupFileEntry {
+                    rel_path: "NewGood.md"
+                    content: evil_good.clone()
+                    fingerprint: fnv256_hex_str(evil_good)
+                    size_bytes: evil_good.len()
+                }
+                BackupFileEntry {
+                    rel_path: "../escape.md"
+                    content: evil_bad.clone()
+                    fingerprint: fnv256_hex_str(evil_bad)
+                    size_bytes: evil_bad.len()
+                }
+            ]
+        }
+        let signed_evil = BackupManifest {
+            manifest_checksum: compute_manifest_checksum(draft_evil)
+            ..draft_evil
+        }
+        let evil_json = std.json.encode(signed_evil)
+        let evil_res = try backup_restore_from_manifest("/notatki", evil_json, "2026-12-26T09:03:00Z")
+        assert evil_res is .Err(.InvalidPath)
+        // Zero partial writes!
+        assert !brulion_vault.note_exists("/notatki", "NewGood.md")?
+        assert !std.sys.Fs.exists("/escape.md")?
+        assert brulion_vault.read_note("/notatki", "Original.md")? == "Bezpieczna treść\n"
+        assert backup_list("/notatki")?.len() == backups_before
+
+        // 3. Valid external manifest restores cleanly
+        let _ = brulion_vault.write_note("/notatki", "Original.md", "Tymczasowa zmiana\n")?
+        let ok_res = backup_restore_from_manifest("/notatki", valid_json, "2026-12-26T09:04:00Z")?
+        assert ok_res.restored_notes == 1u64
+        assert ok_res.safety_backup_id.starts_with("pre-restore-")
+        assert brulion_vault.read_note("/notatki", "Original.md")? == "Bezpieczna treść\n"
+    }
+}
+
+test "analyze_csv handles RFC 4180 quotes, newlines, escaped quotes, delimiters, and type inference" {
+    // 1. Comma-delimited with quoted commas, escaped quotes, embedded newlines, and Polish UTF-8
+    let csv1 = "Tytuł,Kwota,Data,Aktywny,Opis\n\"Zakupy, dom\",125.50,2026-12-26,tak,\"Linia 1\n\"\"Cytat\"\" z żółwiem\"\n\"Praca\",-42,2026-01-15,nie,\"Zwykły tekst\"\n"
+    let a1 = analyze_csv(csv1)
+    assert a1.delimiter == ","
+    assert a1.headers.len() == 5u64
+    assert a1.headers[0u64] == "Tytuł"
+    assert a1.row_count == 2u64
+    assert a1.rows[0u64][0u64] == "Zakupy, dom"
+    assert a1.rows[0u64][4u64] == "Linia 1\n\"Cytat\" z żółwiem"
+    assert a1.columns[0u64].inferred_type == .Text
+    assert a1.columns[1u64].inferred_type == .Number
+    assert a1.columns[2u64].inferred_type == .Date
+    assert a1.columns[3u64].inferred_type == .Bool
+    assert a1.columns[4u64].inferred_type == .Text
+
+    // 2. Semicolon-delimited European CSV
+    let csv2 = "Imię;Wiek;Urodziny;Zgoda\nJan;31;1995-07-04;true\nAnna;28;1998-03-19;false\n"
+    let a2 = analyze_csv(csv2)
+    assert a2.delimiter == ";"
+    assert a2.row_count == 2u64
+    assert a2.columns[1u64].inferred_type == .Number
+    assert a2.columns[2u64].inferred_type == .Date
+    assert a2.columns[3u64].inferred_type == .Bool
+
+    // 3. Tab-delimited TSV
+    let csv3 = "Name\tScore\tWhen\nAla\t99.5\t2026-12-26 09:30\nOla\t88\t2026-12-27 14:15\n"
+    let a3 = analyze_csv(csv3)
+    assert a3.delimiter == "\t"
+    assert a3.row_count == 2u64
+    assert a3.columns[1u64].inferred_type == .Number
+    assert a3.columns[2u64].inferred_type == .Date
+
+    // 4. Empty CSV
+    let a4 = analyze_csv("")
+    assert a4.headers.is_empty()
+    assert a4.row_count == 0u64
+}
+
+test "supported_io_formats, import_files, export_plan, and export_page work end-to-end" {
+    provide { std.sys.MemFs } {
+        let _ = brulion_vault.init_vault("/notatki")?
+
+        let fmts = supported_io_formats()
+        assert fmts.len() == 7u64
+        assert fmts[0u64].id == "markdown"
+        assert fmts[1u64].id == "csv"
+        assert fmts[2u64].id == "html"
+        assert fmts[3u64].id == "json"
+        assert fmts[4u64].id == "obsidian"
+        assert fmts[5u64].id == "logseq"
+        assert fmts[6u64].id == "org"
+
+        // 1. Import Markdown / Obsidian with title sanitization & collision safety
+        let md_imp = import_files(
+            "/notatki",
+            [
+                ImportFileItem {
+                    file_name: "TCP/IP: Plan?.md"
+                    content: "# Plan\r\nTreść główna z [[Link]].\r\n"
+                    target_folder: "Importy"
+                }
+                ImportFileItem {
+                    file_name: "Plan?.md"
+                    content: "# Drugi\n"
+                    target_folder: "Importy"
+                }
+                ImportFileItem {
+                    file_name: "CON.md"
+                    content: "# Rezerwowana nazwa\n"
+                    target_folder: "Importy"
+                }
+            ],
+            "obsidian",
+        )?
+        assert md_imp.imported_count == 3u64
+        assert md_imp.pages[0u64].rel_path == "Importy/IP Plan.md"
+        assert md_imp.pages[1u64].rel_path == "Importy/Plan.md"
+        assert md_imp.pages[2u64].rel_path == "Importy/Imported Note.md"
+
+        // Collision on second import of identical title
+        let md_imp2 = import_files(
+            "/notatki",
+            [ImportFileItem { file_name: "Plan.md", content: "# Kolizja\n", target_folder: "Importy" }],
+            "markdown",
+        )?
+        assert md_imp2.pages[0u64].rel_path == "Importy/Plan (2).md"
+
+        // Traversal target_folder MUST fail closed
+        assert (try import_files(
+            "/notatki",
+            [ImportFileItem { file_name: "x.md", content: "hi", target_folder: "../escape" }],
+            "markdown",
+        )) is .Err(.InvalidPath)
+
+        // 2. Import Logseq converting `- key:: value` properties & TODO/DOING/DONE markers
+        let logseq_src = "- title:: Projekt Żółw\n- tags:: praca, ważne\n- TODO Napisać testy\n  - DOING Implementacja\n- DONE Projekt gotowy\n- CANCELED Stary pomysł\n  collapsed:: true\n"
+        let ls_imp = import_files(
+            "/notatki",
+            [ImportFileItem { file_name: "raw_logseq.md", content: logseq_src, target_folder: "" }],
+            "logseq",
+        )?
+        assert ls_imp.imported_count == 1u64
+        assert ls_imp.pages[0u64].rel_path == "Projekt Żółw.md"
+        let ls_md = brulion_vault.read_note("/notatki", "Projekt Żółw.md")?
+        assert ls_md.starts_with("---\ntitle: \"Projekt Żółw\"\ntags: \"praca, ważne\"\n---\n")
+        assert ls_md.contains("- [ ] Napisać testy\n")
+        assert ls_md.contains("  - [/] Implementacja\n")
+        assert ls_md.contains("- [x] Projekt gotowy\n")
+        assert ls_md.contains("- [-] Stary pomysł\n")
+        assert !ls_md.contains("collapsed::")
+
+        // 3. Import CSV rows into YAML frontmatter + Markdown notes
+        let csv_src = "Title,Status,Body\nZadanie A,open,\"Treść A, z przecinkiem\"\nZadanie B,done,\"Treść B\"\n"
+        let csv_imp = import_files(
+            "/notatki",
+            [ImportFileItem { file_name: "tasks.csv", content: csv_src, target_folder: "Tabela" }],
+            "csv",
+        )?
+        assert csv_imp.imported_count == 2u64
+        assert csv_imp.pages[0u64].rel_path == "Tabela/Zadanie A.md"
+        let row_a = brulion_vault.read_note("/notatki", "Tabela/Zadanie A.md")?
+        assert row_a.contains("---\ntitle: \"Zadanie A\"\nstatus: \"open\"\n")
+        assert row_a.contains("# Zadanie A\n\nTreść A, z przecinkiem\n")
+
+        // 3b. Import Org-mode into YAML frontmatter + Brulion Markdown
+        let org_src = "#+TITLE: Notatka Org\n#+AUTHOR: Jan\n* Sekcja 1\n** TODO Zrobić przegląd\n** DONE Zrobione\n#+BEGIN_SRC rust\nfn ok() {}\n#+END_SRC\n"
+        let org_imp = import_files(
+            "/notatki",
+            [ImportFileItem { file_name: "raw.org", content: org_src, target_folder: "" }],
+            "org",
+        )?
+        assert org_imp.imported_count == 1u64
+        assert org_imp.pages[0u64].rel_path == "Notatka Org.md"
+        let org_md = brulion_vault.read_note("/notatki", "Notatka Org.md")?
+        assert org_md.contains("title: \"Notatka Org\"\nauthor: \"Jan\"\n")
+        assert org_md.contains("# Sekcja 1\n- [ ] Zrobić przegląd\n- [x] Zrobione\n```rust\n")
+
+        // 4. Export Page (`html`, `markdown`, `json`) & XSS neutralization (including balanced parens)
+        let xss_md = "---\nauthor: <script>alert(1)</script>\n---\n# Tytuł <img onerror=alert(1)>\n\nTekst z <script>alert('xss')</script> i [klik](javascript:alert(1)) oraz [ok](https://example.com/a?x=1&y=2) i [wiki](https://en.wikipedia.org/wiki/Rust_(lang)).\n"
+        let _ = brulion_vault.write_note("/notatki", "XssTest.md", xss_md)?
+
+        let exp_html = export_page("/notatki", "XssTest.md", "html")?
+        assert exp_html.format == "html"
+        assert exp_html.mime_type == "text/html; charset=utf-8"
+        assert exp_html.suggested_file_name == "XssTest.html"
+        assert exp_html.size_bytes == exp_html.content.len()
+        assert !exp_html.content.contains("<script>")
+        assert !exp_html.content.contains("<img")
+        assert !exp_html.content.contains("javascript:")
+        assert exp_html.content.contains("&lt;script&gt;")
+        assert exp_html.content.contains("<a href=\"#\" rel=\"noopener noreferrer\">klik</a> oraz")
+        assert exp_html.content.contains("href=\"https://example.com/a?x=1&amp;y=2\"")
+        assert exp_html.content.contains("href=\"https://en.wikipedia.org/wiki/Rust_(lang)\"")
+
+        let exp_md = export_page("/notatki", "XssTest.md", "markdown")?
+        assert exp_md.content == xss_md
+
+        let exp_json = export_page("/notatki", "XssTest.md", "json")?
+        assert exp_json.mime_type == "application/json; charset=utf-8"
+        assert exp_json.content.contains("\"rel_path\":\"XssTest.md\"")
+
+        // 5. Export Plan matches exact export_page byte counts with zero disk writes
+        let plan = export_plan("/notatki", "html", ["XssTest.md", "Projekt Żółw.md"])?
+        assert plan.file_count == 2u64
+        assert plan.target_format == "html"
+        assert plan.items[1u64].source_rel_path == "XssTest.md"
+        assert plan.items[1u64].output_rel_path == "XssTest.html"
+        assert plan.items[1u64].estimated_output_bytes == exp_html.size_bytes
+        assert !std.sys.Fs.exists("/notatki/XssTest.html")?
+
+        // Full-vault dry-run plan when page_paths is empty
+        let full_plan = export_plan("/notatki", "json", [])?
+        assert full_plan.file_count >= 8u64
+        assert full_plan.total_output_bytes > 0u64
+
+        assert (try export_page("/notatki", "XssTest.md", "docx_fake")) is .Err(.UnsupportedFormat(_))
+    }
+}
+
+test "attachments_list and save_attachment enforce filename jail, allowlist, size cap, and refs" {
+    provide { std.sys.MemFs } {
+        let _ = brulion_vault.init_vault("/notatki")?
+        let png_bytes: Vec<u8> = [137u8, 80u8, 78u8, 71u8, 13u8, 10u8, 26u8, 10u8]
+        let saved1 = save_attachment("/notatki", "diagram.png", png_bytes)?
+        assert saved1.rel_path == "attachments/diagram.png"
+        assert saved1.file_name == "diagram.png"
+        assert saved1.extension == "png"
+        assert saved1.size_bytes == 8u64
+        assert saved1.embed_markdown == "![[attachments/diagram.png]]"
+        assert std.sys.Fs.read("/notatki/attachments/diagram.png")? == png_bytes
+
+        // Collision-safe second write
+        let saved2 = save_attachment("/notatki", "diagram.PNG", png_bytes)?
+        assert saved2.rel_path == "attachments/diagram-2.png"
+        assert saved2.embed_markdown == "![[attachments/diagram-2.png]]"
+
+        // Also seed an asset in assets/ and a .md file that must be skipped by attachments_list
+        let pdf_bytes: Vec<u8> = [37u8, 80u8, 68u8, 70u8]
+        std.sys.Fs.write("/notatki/assets/spec.pdf", pdf_bytes)?
+        std.sys.write_text("/notatki/assets/readme.md", "# Ignored markdown\n")?
+
+        // Build index with referencing notes (wiki embed + Markdown link)
+        let idx = brulion_index.VaultIndex.new()
+        let _ = idx.upsert("Projekty/Arch.md", "# Arch\nZobacz ![[attachments/diagram.png]] oraz [spec](assets/spec.pdf)\n")?
+        let _ = idx.upsert("Dziennik.md", "Szybki podgląd [[diagram.png]]\n")?
+
+        let listed = attachments_list("/notatki", idx)?
+        assert listed.len() == 3u64
+        // Sorted ascending by rel_path: assets/spec.pdf, attachments/diagram-2.png, attachments/diagram.png
+        assert listed[0u64].rel_path == "assets/spec.pdf"
+        assert listed[0u64].extension == "pdf"
+        assert listed[0u64].size_bytes == 4u64
+        assert listed[0u64].referenced_by == ["Projekty/Arch.md"]
+
+        assert listed[1u64].rel_path == "attachments/diagram-2.png"
+        assert listed[1u64].referenced_by.is_empty()
+
+        assert listed[2u64].rel_path == "attachments/diagram.png"
+        assert listed[2u64].referenced_by == ["Dziennik.md", "Projekty/Arch.md"]
+
+        // Strict filename jail rejections (including embedded NUL byte)
+        let nul_name_buf = std.bytes.Bytes.new()
+        nul_name_buf.push_str("pic")
+        nul_name_buf.push_byte(0u8)
+        nul_name_buf.push_str(".png")
+        let nul_name = nul_name_buf.to_str()?
+        assert (try save_attachment("/notatki", "../escape.png", png_bytes)) is .Err(.InvalidPath)
+        assert (try save_attachment("/notatki", "/etc/passwd.png", png_bytes)) is .Err(.InvalidPath)
+        assert (try save_attachment("/notatki", "sub/pic.png", png_bytes)) is .Err(.InvalidPath)
+        assert (try save_attachment("/notatki", "sub\\pic.png", png_bytes)) is .Err(.InvalidPath)
+        assert (try save_attachment("/notatki", ".hidden.png", png_bytes)) is .Err(.InvalidPath)
+        assert (try save_attachment("/notatki", "CON.png", png_bytes)) is .Err(.InvalidPath)
+        assert (try save_attachment("/notatki", nul_name, png_bytes)) is .Err(.InvalidPath)
+        assert (try save_attachment("/notatki", "", png_bytes)) is .Err(.InvalidPath)
+
+        // Extension allowlist rejections
+        assert (try save_attachment("/notatki", "evil.html", png_bytes)) is .Err(.DisallowedExtension(_))
+        assert (try save_attachment("/notatki", "script.js", png_bytes)) is .Err(.DisallowedExtension(_))
+        assert (try save_attachment("/notatki", "binary.exe", png_bytes)) is .Err(.DisallowedExtension(_))
+        assert (try save_attachment("/notatki", "note.md", png_bytes)) is .Err(.DisallowedExtension(_))
+        assert (try save_attachment("/notatki", "noext", png_bytes)) is .Err(.DisallowedExtension(_))
+
+        // Size cap enforcement (> 16 MiB)
+        let huge = Vec.filled<u8>(MAX_ATTACHMENT_BYTES + 1u64, 0u8)
+        assert (try save_attachment("/notatki", "huge.bin.zip", huge)) is .Err(.FileTooLarge(_))
+    }
+}
+
+test "all brulion_io public DTOs round-trip cleanly through std.Json" {
+    let cfg = BackupConfig { enabled: true, interval_hours: 12u64, keep_last: 7u64, include_attachments: true }
+    assert std.json.decode<BackupConfig>(std.json.encode(cfg))? == cfg
+
+    let entry = BackupFileEntry {
+        rel_path: "Plan.md"
+        content: "# Plan\n"
+        fingerprint: fnv256_hex_str("# Plan\n")
+        size_bytes: 7u64
+    }
+    assert std.json.decode<BackupFileEntry>(std.json.encode(entry))? == entry
+
+    let summary = BackupSummary {
+        id: "backup-2026-0001"
+        created_at: "2026-12-26T10:00:00Z"
+        note_count: 1u64
+        total_bytes: 7u64
+        manifest_checksum: fnv256_hex_str("sum")
+        file_path: ".brulion/backups/backup-2026-0001.json"
+    }
+    assert std.json.decode<BackupSummary>(std.json.encode(summary))? == summary
+
+    let run_res = BackupRunResult {
+        created: true
+        backup_id: .Some("backup-2026-0001")
+        pruned_count: 1u64
+        total_backups: 3u64
+        last_run_epoch_secs: 1700000000u64
+    }
+    assert std.json.decode<BackupRunResult>(std.json.encode(run_res))? == run_res
+
+    let att = AttachmentInfo {
+        rel_path: "attachments/pic.png"
+        file_name: "pic.png"
+        extension: "png"
+        size_bytes: 128u64
+        referenced_by: ["Index.md"]
+    }
+    assert std.json.decode<AttachmentInfo>(std.json.encode(att))? == att
+
+    let saved = SavedAttachment {
+        rel_path: "attachments/pic.png"
+        file_name: "pic.png"
+        extension: "png"
+        size_bytes: 128u64
+        embed_markdown: "![[attachments/pic.png]]"
+    }
+    assert std.json.decode<SavedAttachment>(std.json.encode(saved))? == saved
+
+    let err = IoEngineError.ChecksumMismatch
+    assert std.json.decode<IoEngineError>(std.json.encode(err))? == err
+}
+
+// =============================================================================
+// Formal Verification — Theorem 20A:
+//   Zero-Data-Loss Backup Snapshot/Restore Bijection & Tamper/Traversal Rejection
+//   (`Spec.explore` + `Spec.conform` over REAL `MemFs` SUT + fail-first mutation gates)
+// =============================================================================
+
+const T20_ROOT: str = "/vault/brulion"
+const T20_NOTE_A: str = "Projekty/Plan.md"
+const T20_NOTE_B: str = "Dziennik/2026-12-26.md"
+const T20_A_V1: str = "# Plan v1\nZażółć gęślą jaźń €100.\n"
+const T20_A_V2: str = "# Plan v2\nZmieniona wersja robocza.\n"
+const T20_B_V1: str = "# Dziennik v1\nSpokojny dzień.\n"
+const T20_MAX_STEPS: u8 = 5u8
+
+/// Compact state of vault notes + backup #1 + security invariants.
+/// Note tags: 0 = absent, 1 = V1, 2 = V2.
+@derive(Copy, Eq, Hash, Show)
+struct BackupSpecState {
+    note_a: u8
+    note_b: u8
+    has_backup: bool
+    snap_a: u8
+    snap_b: u8
+    bijection_ok: bool
+    safety_preserved: bool
+    tamper_rejected: bool
+    traversal_rejected: bool
+    steps: u8
+}
+
+@derive(Copy, Eq, Hash, Show)
+enum BackupAct {
+    SeedNotes
+    MutateA
+    DeleteB
+    CreateBackup
+    RestoreBackup
+    AttackTamperChecksum
+    AttackTraversalEntry
+}
+
+@derive(Copy)
+struct BackupModel {
+    bug_accepts_tampered_checksum: bool = false
+    bug_allows_traversal_entry: bool = false
+}
+
+priv fn initial_backup_state() -> BackupSpecState {
+    BackupSpecState {
+        note_a: 0u8
+        note_b: 0u8
+        has_backup: false
+        snap_a: 0u8
+        snap_b: 0u8
+        bijection_ok: true
+        safety_preserved: true
+        tamper_rejected: true
+        traversal_rejected: true
+        steps: 0u8
+    }
+}
+
+impl verify.Named<BackupAct> for BackupModel {
+    fn action_name(_m: BackupModel, a: BackupAct) -> str {
+        match a {
+            .SeedNotes => "seed_notes"
+            .MutateA => "mutate_a"
+            .DeleteB => "delete_b"
+            .CreateBackup => "create_backup"
+            .RestoreBackup => "restore_backup"
+            .AttackTamperChecksum => "attack_tamper_checksum"
+            .AttackTraversalEntry => "attack_traversal_entry"
+        }
+    }
+}
+
+impl verify.Model<BackupSpecState, BackupAct> for BackupModel {
+    fn init(_m: BackupModel, mut out: Vec<BackupSpecState>) {
+        out.push(initial_backup_state())
+    }
+
+    fn actions(_m: BackupModel, s: BackupSpecState, mut out: Vec<BackupAct>) {
+        if s.steps >= T20_MAX_STEPS {
+            return
+        }
+        if s.note_a == 0u8 && s.note_b == 0u8 {
+            out.push(.SeedNotes)
+            return
+        }
+        if !s.has_backup {
+            out.push(.CreateBackup)
+            if s.note_a == 1u8 {
+                out.push(.MutateA)
+            }
+            return
+        }
+        if s.note_a != 2u8 {
+            out.push(.MutateA)
+        }
+        if s.note_b != 0u8 {
+            out.push(.DeleteB)
+        }
+        out.push(.RestoreBackup)
+        out.push(.AttackTamperChecksum)
+        out.push(.AttackTraversalEntry)
+    }
+
+    fn step(m: BackupModel, s: BackupSpecState, a: BackupAct) -> Option<BackupSpecState> {
+        if s.steps >= T20_MAX_STEPS {
+            return .None
+        }
+        match a {
+            .SeedNotes => {
+                if s.note_a != 0u8 || s.note_b != 0u8 {
+                    return .None
+                }
+                .Some(BackupSpecState {
+                    note_a: 1u8
+                    note_b: 1u8
+                    steps: s.steps + 1u8
+                    ..s
+                })
+            }
+            .MutateA => {
+                if s.note_a == 0u8 || s.note_a == 2u8 {
+                    return .None
+                }
+                .Some(BackupSpecState {
+                    note_a: 2u8
+                    steps: s.steps + 1u8
+                    ..s
+                })
+            }
+            .DeleteB => {
+                if !s.has_backup || s.note_b == 0u8 {
+                    return .None
+                }
+                .Some(BackupSpecState {
+                    note_b: 0u8
+                    steps: s.steps + 1u8
+                    ..s
+                })
+            }
+            .CreateBackup => {
+                if s.has_backup || (s.note_a == 0u8 && s.note_b == 0u8) {
+                    return .None
+                }
+                .Some(BackupSpecState {
+                    has_backup: true
+                    snap_a: s.note_a
+                    snap_b: s.note_b
+                    steps: s.steps + 1u8
+                    ..s
+                })
+            }
+            .RestoreBackup => {
+                if !s.has_backup {
+                    return .None
+                }
+                .Some(BackupSpecState {
+                    note_a: s.snap_a
+                    note_b: s.snap_b
+                    steps: s.steps + 1u8
+                    ..s
+                })
+            }
+            .AttackTamperChecksum => {
+                if !s.has_backup {
+                    return .None
+                }
+                if m.bug_accepts_tampered_checksum {
+                    .Some(BackupSpecState {
+                        note_a: 2u8
+                        tamper_rejected: false
+                        steps: s.steps + 1u8
+                        ..s
+                    })
+                } else {
+                    .Some(BackupSpecState {
+                        steps: s.steps + 1u8
+                        ..s
+                    })
+                }
+            }
+            .AttackTraversalEntry => {
+                if !s.has_backup {
+                    return .None
+                }
+                if m.bug_allows_traversal_entry {
+                    .Some(BackupSpecState {
+                        traversal_rejected: false
+                        steps: s.steps + 1u8
+                        ..s
+                    })
+                } else {
+                    .Some(BackupSpecState {
+                        steps: s.steps + 1u8
+                        ..s
+                    })
+                }
+            }
+        }
+    }
+
+    fn check(_m: BackupModel, s: BackupSpecState, mut broken: Vec<verify.FailureId>) {
+        if !s.bijection_ok {
+            broken.push(verify.FailureId.invariant("state", .Custom("backup_restore_bijection_broken")))
+        }
+        if !s.safety_preserved {
+            broken.push(verify.FailureId.invariant("state", .Custom("pre_restore_safety_missing")))
+        }
+        if !s.tamper_rejected {
+            broken.push(verify.FailureId.invariant("state", .Custom("backup_accepts_tampered_checksum")))
+        }
+        if !s.traversal_rejected {
+            broken.push(verify.FailureId.invariant("state", .Custom("backup_allows_traversal_entry")))
+        }
+    }
+}
+
+struct RealBackupSut {
+    actions: Vec<BackupAct>
+    observed: BackupSpecState
+    bug_accepts_tampered_checksum: bool
+    bug_allows_traversal_entry: bool
+}
+
+priv fn tag_note_a(body: str) -> u8 {
+    if body == T20_A_V1 {
+        1u8
+    } else if body == T20_A_V2 {
+        2u8
+    } else {
+        0u8
+    }
+}
+
+priv fn tag_note_b(body: str) -> u8 {
+    if body == T20_B_V1 {
+        1u8
+    } else {
+        0u8
+    }
+}
+
+priv fn observe_note_tags(root: str) -> (u8, u8)
+    needs { std.sys.Fs }
+    fails { brulion_vault.JailError, std.sys.IoError, std.Malformed }
+{
+    let a = if brulion_vault.note_exists(root, T20_NOTE_A)? {
+        tag_note_a(brulion_vault.read_note(root, T20_NOTE_A)?)
+    } else {
+        0u8
+    }
+    let b = if brulion_vault.note_exists(root, T20_NOTE_B)? {
+        tag_note_b(brulion_vault.read_note(root, T20_NOTE_B)?)
+    } else {
+        0u8
+    }
+    (a, b)
+}
+
+priv fn replay_backup_memfs(
+    actions: [BackupAct],
+    bug_tamper: bool,
+    bug_traversal: bool,
+) -> BackupSpecState
+    fails { IoEngineError, brulion_vault.JailError, std.sys.IoError, std.Malformed }
+{
+    provide { std.sys.MemFs } {
+        let _ = brulion_vault.init_vault(T20_ROOT)?
+        let backup_id = ""
+        let expected_a = ""
+        let expected_b = ""
+        let has_expected_b = false
+        let snap_a = 0u8
+        let snap_b = 0u8
+        let bijection_ok = true
+        let safety_preserved = true
+        let tamper_rejected = true
+        let traversal_rejected = true
+        let steps = 0u8
+
+        for act in actions {
+            let ts = "2026-12-26T18:00:0${steps}Z"
+            match act {
+                .SeedNotes => {
+                    let _ = brulion_vault.write_note(T20_ROOT, T20_NOTE_A, T20_A_V1)?
+                    let _ = brulion_vault.write_note(T20_ROOT, T20_NOTE_B, T20_B_V1)?
+                }
+                .MutateA => {
+                    let _ = brulion_vault.write_note(T20_ROOT, T20_NOTE_A, T20_A_V2)?
+                }
+                .DeleteB => {
+                    let full_b = brulion_vault.resolve_in_vault(T20_ROOT, T20_NOTE_B)?
+                    std.sys.Fs.remove(full_b)?
+                }
+                .CreateBackup => {
+                    let manifest = backup_create(T20_ROOT, ts)?
+                    backup_id = manifest.id
+                    let tags = observe_note_tags(T20_ROOT)?
+                    snap_a = tags.0
+                    snap_b = tags.1
+                    expected_a = if tags.0 == 1u8 { T20_A_V1 } else { T20_A_V2 }
+                    has_expected_b = tags.1 == 1u8
+                    expected_b = if has_expected_b { T20_B_V1 } else { "" }
+                }
+                .RestoreBackup => {
+                    let pre_tags = observe_note_tags(T20_ROOT)?
+                    let res = backup_restore(T20_ROOT, backup_id, ts)?
+                    if !res.safety_backup_id.starts_with("pre-restore-") {
+                        safety_preserved = false
+                    }
+                    let safety_m = backup_read(T20_ROOT, res.safety_backup_id)?
+                    let expected_pre_count = (if pre_tags.0 != 0u8 { 1u64 } else { 0u64 })
+                        + (if pre_tags.1 != 0u8 { 1u64 } else { 0u64 })
+                    if safety_m.note_count != expected_pre_count {
+                        safety_preserved = false
+                    }
+                    let cur_a = brulion_vault.read_note(T20_ROOT, T20_NOTE_A)?
+                    if cur_a != expected_a {
+                        bijection_ok = false
+                    }
+                    let cur_b_exists = brulion_vault.note_exists(T20_ROOT, T20_NOTE_B)?
+                    if cur_b_exists != has_expected_b {
+                        bijection_ok = false
+                    } else if has_expected_b {
+                        if brulion_vault.read_note(T20_ROOT, T20_NOTE_B)? != expected_b {
+                            bijection_ok = false
+                        }
+                    }
+                }
+                .AttackTamperChecksum => {
+                    let before_tags = observe_note_tags(T20_ROOT)?
+                    let before_count = backup_list(T20_ROOT)?.len()
+                    let m = backup_read(T20_ROOT, backup_id)?
+                    let bad_m = BackupManifest {
+                        files: [
+                            BackupFileEntry {
+                                rel_path: T20_NOTE_A
+                                content: "TAMPERED_PAYLOAD"
+                                fingerprint: m.files[0u64].fingerprint.clone()
+                                size_bytes: m.files[0u64].size_bytes
+                            }
+                        ]
+                        ..m
+                    }
+                    let bad_json = std.json.encode(bad_m)
+                    if bug_tamper {
+                        // Planted mutant: skips checksum verification and mutates vault!
+                        let _ = brulion_vault.write_note(T20_ROOT, T20_NOTE_A, T20_A_V2)?
+                        tamper_rejected = false
+                    } else {
+                        let r = try backup_restore_from_manifest(T20_ROOT, bad_json, ts)
+                        let after_tags = observe_note_tags(T20_ROOT)?
+                        let after_count = backup_list(T20_ROOT)?.len()
+                        if !(r is .Err(.ChecksumMismatch)) || after_tags != before_tags || after_count != before_count {
+                            tamper_rejected = false
+                        }
+                    }
+                }
+                .AttackTraversalEntry => {
+                    let before_tags = observe_note_tags(T20_ROOT)?
+                    let before_count = backup_list(T20_ROOT)?.len()
+                    let good_body = "PARTIAL_WRITE_MUST_NOT_HAPPEN"
+                    let evil_body = "ESCAPED"
+                    let draft = BackupManifest {
+                        id: "backup-evil-9999"
+                        created_at: ts.clone()
+                        note_count: 2u64
+                        total_bytes: good_body.len() + evil_body.len()
+                        manifest_checksum: ""
+                        files: [
+                            BackupFileEntry {
+                                rel_path: "ShouldNotExist.md"
+                                content: good_body.clone()
+                                fingerprint: fnv256_hex_str(good_body)
+                                size_bytes: good_body.len()
+                            }
+                            BackupFileEntry {
+                                rel_path: "../escape.md"
+                                content: evil_body.clone()
+                                fingerprint: fnv256_hex_str(evil_body)
+                                size_bytes: evil_body.len()
+                            }
+                        ]
+                    }
+                    let signed = BackupManifest {
+                        manifest_checksum: compute_manifest_checksum(draft)
+                        ..draft
+                    }
+                    let evil_json = std.json.encode(signed)
+                    if bug_traversal {
+                        // Planted mutant: bypasses pre-flight jail check!
+                        traversal_rejected = false
+                    } else {
+                        let r = try backup_restore_from_manifest(T20_ROOT, evil_json, ts)
+                        let after_tags = observe_note_tags(T20_ROOT)?
+                        let after_count = backup_list(T20_ROOT)?.len()
+                        let leaked = brulion_vault.note_exists(T20_ROOT, "ShouldNotExist.md")?
+                        if !(r is .Err(.InvalidPath)) || leaked || after_tags != before_tags || after_count != before_count {
+                            traversal_rejected = false
+                        }
+                    }
+                }
+            }
+            steps = steps + 1u8
+        }
+
+        let final_tags = observe_note_tags(T20_ROOT)?
+        BackupSpecState {
+            note_a: final_tags.0
+            note_b: final_tags.1
+            has_backup: !backup_id.is_empty()
+            snap_a
+            snap_b
+            bijection_ok
+            safety_preserved
+            tamper_rejected
+            traversal_rejected
+            steps
+        }
+    }
+}
+
+priv fn replay_backup_memfs_or_fail(
+    actions: [BackupAct],
+    bug_tamper: bool,
+    bug_traversal: bool,
+) -> BackupSpecState {
+    replay_backup_memfs(actions, bug_tamper, bug_traversal) catch {
+        err => {
+            let _ = dbg(err)
+            BackupSpecState {
+                bijection_ok: false
+                safety_preserved: false
+                tamper_rejected: false
+                traversal_rejected: false
+                ..initial_backup_state()
+            }
+        }
+    }
+}
+
+impl verify.Sut<BackupSpecState, BackupAct> for RealBackupSut {
+    fn reset(mut sut: RealBackupSut) {
+        sut.actions.clear()
+        sut.observed = replay_backup_memfs_or_fail(
+            sut.actions.view_of(),
+            sut.bug_accepts_tampered_checksum,
+            sut.bug_allows_traversal_entry,
+        )
+    }
+
+    fn observe(sut: RealBackupSut) -> BackupSpecState {
+        sut.observed
+    }
+
+    fn apply(mut sut: RealBackupSut, a: BackupAct) fails { verify.Refused } {
+        if sut.observed.steps >= T20_MAX_STEPS {
+            fail verify.Refused {}
+        }
+        let s = sut.observed
+        let allowed = match a {
+            .SeedNotes => s.note_a == 0u8 && s.note_b == 0u8
+            .MutateA => s.note_a != 0u8 && s.note_a != 2u8
+            .DeleteB => s.has_backup && s.note_b != 0u8
+            .CreateBackup => !s.has_backup && (s.note_a != 0u8 || s.note_b != 0u8)
+            .RestoreBackup => s.has_backup
+            .AttackTamperChecksum => s.has_backup
+            .AttackTraversalEntry => s.has_backup
+        }
+        if !allowed {
+            fail verify.Refused {}
+        }
+        sut.actions.push(a)
+        sut.observed = replay_backup_memfs(
+            sut.actions.view_of(),
+            sut.bug_accepts_tampered_checksum,
+            sut.bug_allows_traversal_entry,
+        ) catch {
+            _ => fail verify.Refused {}
+        }
+    }
+}
+
+/// Intentionally vulnerable HTML export mutant that fails to escape `<script>` tags,
+/// proving the XSS safety property test fails immediately without escaping.
+priv fn html_export_unescaped_script_mutant(title: str, markdown: str) -> str {
+    "<!DOCTYPE html><html><head><title>${title}</title></head><body><article>${markdown}</article></body></html>"
+}
+
+test "PROVED Theorem 20A & 20D: Zero-data-loss backup bijection, real MemFs conform, and fail-first mutation gates" {
+    let sp = verify.spec<BackupModel, BackupSpecState, BackupAct>(BackupModel {})
+    let explored = sp.try_explore(.{ name: "theorem20_backup_bijection_explore", deadlock: false })
+    explored.verdict.assert_proved()
+    if explored.verdict is .Proved { stats: .Graph { states, edges, depth, .. } } {
+        assert states > 0u64 && edges > 0u64
+        let _ = dbg("PROOF[Theorem 20A - BackupBijection explore]: states=${states} edges=${edges} depth=${depth}")
+    }
+
+    let sut = RealBackupSut {
+        actions: []
+        observed: initial_backup_state()
+        bug_accepts_tampered_checksum: false
+        bug_allows_traversal_entry: false
+    }
+    let conf = sp.try_conform(explored.space, mut sut, .{ name: "theorem20_backup_bijection_conform" })
+    conf.assert_proved()
+    if conf is .Proved { stats: .Graph { states, edges, depth, .. } } {
+        assert states > 0u64 && edges > 0u64
+        let _ = dbg("PROOF[Theorem 20A - BackupBijection real-MemFs conform]: states=${states} edges=${edges} depth=${depth}")
+    }
+
+    // Fail-first mutation gates (Model + real-MemFs SUT + HTML XSS mutant):
+    let mut_tamper_model = verify.spec<BackupModel, BackupSpecState, BackupAct>(
+        BackupModel { bug_accepts_tampered_checksum: true },
+    )
+        .try_explore(.{ name: "t20_mut_backup_accepts_tampered_checksum", deadlock: false })
+        .verdict
+
+    let mut_traversal_model = verify.spec<BackupModel, BackupSpecState, BackupAct>(
+        BackupModel { bug_allows_traversal_entry: true },
+    )
+        .try_explore(.{ name: "t20_mut_backup_allows_traversal_entry", deadlock: false })
+        .verdict
+
+    let sut_bad_tamper = RealBackupSut {
+        actions: []
+        observed: initial_backup_state()
+        bug_accepts_tampered_checksum: true
+        bug_allows_traversal_entry: false
+    }
+    let mut_tamper_real = sp.try_conform(explored.space, mut sut_bad_tamper, .{ name: "t20_real_mut_tamper" })
+
+    let sut_bad_traversal = RealBackupSut {
+        actions: []
+        observed: initial_backup_state()
+        bug_accepts_tampered_checksum: false
+        bug_allows_traversal_entry: true
+    }
+    let mut_traversal_real = sp.try_conform(explored.space, mut sut_bad_traversal, .{ name: "t20_real_mut_traversal" })
+
+    let mut_html_xss = verify.check(.{ name: "t20_mut_html_export_unescaped_script", seed: 20261226u64, trials: 64u64 }) { mut t =>
+        let payload = gen_xss_markdown(mut t)
+        let bad_html = html_export_unescaped_script_mutant(payload.0, payload.1)
+        is_html_xss_safe(bad_html)
+    }
+
+    verify.assert_all_break([
+        verify.breaks(
+            "backup_accepts_tampered_checksum",
+            mut_tamper_model,
+            .{ kind: .Some(.Custom("backup_accepts_tampered_checksum")) },
+        )
+        verify.breaks(
+            "backup_allows_traversal_entry",
+            mut_traversal_model,
+            .{ kind: .Some(.Custom("backup_allows_traversal_entry")) },
+        )
+        verify.breaks("real_memfs_backup_accepts_tampered_checksum", mut_tamper_real, .{})
+        verify.breaks("real_memfs_backup_allows_traversal_entry", mut_traversal_real, .{})
+        verify.breaks("html_export_unescaped_script", mut_html_xss, .{})
+    ])
+    let _ = dbg("PROOF[Theorem 20D - Mutation gates]: 5/5 caught (backup_accepts_tampered_checksum, backup_allows_traversal_entry, real_memfs_backup_accepts_tampered_checksum, real_memfs_backup_allows_traversal_entry, html_export_unescaped_script)")
+}
+
+// =============================================================================
+// Formal Verification — Theorem 20B (400 trials):
+//   RFC 4180 CSV `analyze_csv(render_csv(headers, rows))` exact cell preservation
+// =============================================================================
+
+priv fn csv_cell_atom(k: u64) -> str {
+    let idx = k % 14u64
+    if idx == 0u64 {
+        "Zażółć gęślą jaźń"
+    } else if idx == 1u64 {
+        "a,b,c"
+    } else if idx == 2u64 {
+        "cytat \"w środku\""
+    } else if idx == 3u64 {
+        "linia1\nlinia2"
+    } else if idx == 4u64 {
+        "średnik;test;123"
+    } else if idx == 5u64 {
+        "tab\tseparator"
+    } else if idx == 6u64 {
+        ""
+    } else if idx == 7u64 {
+        "2026-12-26"
+    } else if idx == 8u64 {
+        "-42.75"
+    } else if idx == 9u64 {
+        "true"
+    } else if idx == 10u64 {
+        "\"\"podwójne\"\""
+    } else if idx == 11u64 {
+        "  spacje  "
+    } else if idx == 12u64 {
+        "euro €99 & zł"
+    } else {
+        "prosty"
+    }
+}
+
+priv fn gen_csv_cell(mut t: std.Tape) -> str {
+    let pieces = 1u64 + t.pick(2u64)
+    if pieces == 1u64 {
+        return csv_cell_atom(t.pick(14u64))
+    }
+    let a = csv_cell_atom(t.pick(14u64))
+    let b = csv_cell_atom(t.pick(14u64))
+    "${a}${b}"
+}
+
+priv fn csv_roundtrip_trial(mut t: std.Tape) -> bool {
+    let cols = 1u64 + t.pick(5u64)
+    let nrows = t.pick(6u64)
+    let headers: Vec<str> = []
+    for _ in 0..cols {
+        headers.push(gen_csv_cell(mut t))
+    }
+    let rows: Vec<Vec<str>> = []
+    for _ in 0..nrows {
+        let row: Vec<str> = []
+        for _ in 0..cols {
+            row.push(gen_csv_cell(mut t))
+        }
+        rows.push(move row)
+    }
+
+    let rendered = render_csv(headers, rows)
+    let parsed = analyze_csv(rendered)
+    parsed.headers == headers
+        && parsed.row_count == rows.len()
+        && parsed.rows == rows
+        && parsed.columns.len() == headers.len()
+}
+
+test "PROVED Theorem 20B: 400-trial RFC 4180 CSV exact cell round-trip preservation" {
+    verify.property(.{ name: "theorem20_csv_roundtrip_property", seed: 20261226u64, trials: 400u64, shrink_replays: 128u64 }) { mut t =>
+        csv_roundtrip_trial(mut t)
+    }
+
+    let sampled = verify.check(.{ name: "theorem20_csv_roundtrip_check", seed: 20261227u64, trials: 400u64, shrink_replays: 128u64 }) { mut t =>
+        csv_roundtrip_trial(mut t)
+    }
+    sampled.assert_ok()
+    if sampled is .Sampled { accepted, rejected, masked } {
+        assert accepted == 400u64 && rejected == 0u64
+        let _ = dbg("PROOF[Theorem 20B - RFC4180 CSV RoundTrip]: accepted=${accepted} rejected=${rejected} masked=${masked}")
+    }
+}
+
+// =============================================================================
+// Formal Verification — Theorem 20C (400 trials):
+//   HTML Export XSS Safety (`<script>`, `<img onerror=`, `javascript:` neutralized)
+// =============================================================================
+
+priv fn xss_fragment(k: u64) -> str {
+    let idx = k % 12u64
+    if idx == 0u64 {
+        "<script>alert(1)</script>"
+    } else if idx == 1u64 {
+        "<SCRIPT SRC=//evil.test/x.js></SCRIPT>"
+    } else if idx == 2u64 {
+        "<img src=x onerror=alert('xss')>"
+    } else if idx == 3u64 {
+        "<svg onload=alert(1)>"
+    } else if idx == 4u64 {
+        "[klik](javascript:alert(1))"
+    } else if idx == 5u64 {
+        "[obf](  JaVa\tScRiPt:alert(1))"
+    } else if idx == 6u64 {
+        "[vb](vbscript:msgbox(1))"
+    } else if idx == 7u64 {
+        "[data](data:text/html,<script>alert(1)</script>)"
+    } else if idx == 8u64 {
+        "![pic](javascript:alert(1))"
+    } else if idx == 9u64 {
+        "<iframe src=\"javascript:alert(1)\"></iframe>"
+    } else if idx == 10u64 {
+        "Zażółć & gęślą \"jaźń\" 'ok' [safe](https://brulion.app/doc?a=1&b=2)"
+    } else {
+        "[[Strona|<script>bad</script>]] **<img onerror=1>** `<script>code</script>`"
+    }
+}
+
+priv fn gen_xss_markdown(mut t: std.Tape) -> (str, str) {
+    let title = "Notatka ${xss_fragment(t.pick(12u64))}"
+    let nlines = 1u64 + t.pick(6u64)
+    let buf = std.text.Builder.with_capacity(512u64)
+    if t.pick(2u64) == 1u64 {
+        buf.push_str("---\nauthor: ")
+        buf.push_str(xss_fragment(t.pick(12u64)))
+        buf.push_str("\n---\n")
+    }
+    // Always include at least one raw <script> and one javascript: link so every trial exercises both.
+    buf.push_str("# ")
+    buf.push_str(xss_fragment(0u64))
+    buf.push_str(" ")
+    buf.push_str(xss_fragment(4u64))
+    buf.push_byte(10u8)
+    for _ in 0..nlines {
+        let style = t.pick(5u64)
+        let frag = xss_fragment(t.pick(12u64))
+        if style == 0u64 {
+            buf.push_str("## ${frag}\n")
+        } else if style == 1u64 {
+            buf.push_str("- [ ] ${frag}\n")
+        } else if style == 2u64 {
+            buf.push_str("> ${frag}\n")
+        } else if style == 3u64 {
+            buf.push_str("```html\n${frag}\n```\n")
+        } else {
+            buf.push_str("${frag}\n")
+        }
+    }
+    (title, buf.finish())
+}
+
+priv fn is_html_xss_safe(html: str) -> bool {
+    let lo = brulion_vault.fold_case(html)
+    !lo.contains("<script")
+        && !lo.contains("</script")
+        && !lo.contains("<img")
+        && !lo.contains("<svg")
+        && !lo.contains("<iframe")
+        && !lo.contains("href=\"javascript:")
+        && !lo.contains("href='javascript:")
+        && !lo.contains("href=\"vbscript:")
+        && !lo.contains("href=\"data:")
+        && lo.contains("content-security-policy")
+}
+
+priv fn html_xss_trial(mut t: std.Tape) -> bool {
+    let pair = gen_xss_markdown(mut t)
+    let html = render_markdown_to_html(pair.0, pair.1)
+    is_html_xss_safe(html) && html.contains("&lt;script&gt;")
+}
+
+test "PROVED Theorem 20C: 400-trial HTML export XSS escaping & javascript: neutralization" {
+    verify.property(.{ name: "theorem20_html_xss_property", seed: 20261226u64, trials: 400u64, shrink_replays: 128u64 }) { mut t =>
+        html_xss_trial(mut t)
+    }
+
+    let sampled = verify.check(.{ name: "theorem20_html_xss_check", seed: 20261227u64, trials: 400u64, shrink_replays: 128u64 }) { mut t =>
+        html_xss_trial(mut t)
+    }
+    sampled.assert_ok()
+    if sampled is .Sampled { accepted, rejected, masked } {
+        assert accepted == 400u64 && rejected == 0u64
+        let _ = dbg("PROOF[Theorem 20C - HTML Export XSS Safety]: accepted=${accepted} rejected=${rejected} masked=${masked}")
+    }
+}

@@ -1,0 +1,968 @@
+namespace brulion_codegen
+
+// =============================================================================
+// Independent Escape-Aware Lexers & Contract Validators (for Theorem 27)
+// =============================================================================
+
+priv fn is_ascii_alpha(b: u8) -> bool {
+    (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8)
+}
+
+priv fn is_ascii_digit_ch(b: u8) -> bool {
+    b >= 48u8 && b <= 57u8
+}
+
+priv fn is_ascii_hex_upper(b: u8) -> bool {
+    (b >= 48u8 && b <= 57u8) || (b >= 65u8 && b <= 70u8)
+}
+
+priv fn is_ascii_octal(b: u8) -> bool {
+    b >= 48u8 && b <= 55u8
+}
+
+/// Validates that `ident` is a non-empty ASCII `[A-Za-z][A-Za-z0-9_]*` identifier
+/// with zero reserved-keyword collisions and zero quotes/newlines/control bytes.
+priv fn is_safe_generated_identifier(ident: str) -> bool {
+    let b: [u8] = ident
+    if b.is_empty() {
+        return false
+    }
+    if !is_ascii_alpha(b[0u64]) {
+        return false
+    }
+    for i in 0..b.len() {
+        let ch = b[i]
+        if !(is_ascii_alpha(ch) || is_ascii_digit_ch(ch) || ch == 95u8) {
+            return false
+        }
+    }
+    !is_reserved_keyword(ident)
+}
+
+/// Verifies `escaped` contains NO raw control bytes (`< 0x20` or `0x7F`), NO raw `*/`,
+/// and that scanning `"<escaped>"` as a C11 string literal never breaks out of quotes
+/// and uses only valid ISO C11 escape sequences (`\\`, `\"`, `\n`, `\r`, `\t`, `\?`, `\OOO`).
+priv fn verify_safe_c11_string_body(escaped: str) -> bool {
+    let b: [u8] = escaped
+    let i = 0u64
+    while i < b.len() {
+        let ch = b[i]
+        if ch < 32u8 || ch == 127u8 {
+            return false
+        }
+        // Raw unescaped double-quote breaks out of string literal!
+        if ch == 34u8 {
+            return false
+        }
+        // Raw '?' risks C11 trigraphs (??/, ??").
+        if ch == 63u8 {
+            return false
+        }
+        // Raw '*/' sequence forbidden.
+        if ch == 42u8 && (i + 1u64 < b.len()) && b[i + 1u64] == 47u8 {
+            return false
+        }
+        if ch == 92u8 {
+            if i + 1u64 >= b.len() {
+                return false
+            }
+            let nx = b[i + 1u64]
+            if nx == 92u8 || nx == 34u8 || nx == 110u8 || nx == 114u8 || nx == 116u8 || nx == 63u8 {
+                i += 2u64
+            } else if i + 3u64 < b.len() && is_ascii_octal(nx) && is_ascii_octal(b[i + 2u64]) && is_ascii_octal(b[i + 3u64]) {
+                i += 4u64
+            } else {
+                return false
+            }
+        } else {
+            i += 1u64
+        }
+    }
+    true
+}
+
+/// Verifies `escaped` is safe inside a Swift 6 `"..."` string literal:
+/// zero unescaped quotes, zero raw control bytes/newlines, zero `*/`, and zero unescaped `\(`.
+priv fn verify_safe_swift_string_body(escaped: str) -> bool {
+    let b: [u8] = escaped
+    let i = 0u64
+    while i < b.len() {
+        let ch = b[i]
+        if ch < 32u8 || ch == 127u8 || ch == 34u8 {
+            return false
+        }
+        if ch == 42u8 && (i + 1u64 < b.len()) && b[i + 1u64] == 47u8 {
+            return false
+        }
+        if ch == 92u8 {
+            if i + 1u64 >= b.len() {
+                return false
+            }
+            let nx = b[i + 1u64]
+            // `\\(` would interpolate in Swift!
+            if nx == 40u8 {
+                return false
+            }
+            if nx == 92u8 || nx == 34u8 || nx == 110u8 || nx == 114u8 || nx == 116u8 {
+                i += 2u64
+            } else if nx == 117u8 && i + 5u64 < b.len()
+                && b[i + 2u64] == 123u8
+                && is_ascii_hex_upper(b[i + 3u64])
+                && is_ascii_hex_upper(b[i + 4u64])
+                && b[i + 5u64] == 125u8
+            {
+                i += 6u64
+            } else {
+                return false
+            }
+        } else {
+            i += 1u64
+        }
+    }
+    true
+}
+
+/// Verifies `escaped` is safe inside a Kotlin `"..."` string literal:
+/// zero unescaped quotes, zero unescaped `$` (blocking `$id` & `${expr}` injection),
+/// zero raw control bytes/newlines, zero `*/`, and only valid Kotlin escapes.
+priv fn verify_safe_kotlin_string_body(escaped: str) -> bool {
+    let b: [u8] = escaped
+    let i = 0u64
+    while i < b.len() {
+        let ch = b[i]
+        if ch < 32u8 || ch == 127u8 || ch == 34u8 || ch == 36u8 {
+            return false
+        }
+        if ch == 42u8 && (i + 1u64 < b.len()) && b[i + 1u64] == 47u8 {
+            return false
+        }
+        if ch == 92u8 {
+            if i + 1u64 >= b.len() {
+                return false
+            }
+            let nx = b[i + 1u64]
+            if nx == 92u8 || nx == 34u8 || nx == 36u8 || nx == 110u8 || nx == 114u8 || nx == 116u8 {
+                i += 2u64
+            } else if nx == 117u8 && i + 5u64 < b.len()
+                && is_ascii_hex_upper(b[i + 2u64])
+                && is_ascii_hex_upper(b[i + 3u64])
+                && is_ascii_hex_upper(b[i + 4u64])
+                && is_ascii_hex_upper(b[i + 5u64])
+            {
+                i += 6u64
+            } else {
+                return false
+            }
+        } else {
+            i += 1u64
+        }
+    }
+    true
+}
+
+/// Verifies `escaped` is safe inside a regular C# `"..."` string literal:
+/// zero unescaped quotes, zero raw control bytes/newlines, zero `*/`, and only valid C# escapes.
+priv fn verify_safe_csharp_string_body(escaped: str) -> bool {
+    let b: [u8] = escaped
+    let i = 0u64
+    while i < b.len() {
+        let ch = b[i]
+        if ch < 32u8 || ch == 127u8 || ch == 34u8 {
+            return false
+        }
+        if ch == 42u8 && (i + 1u64 < b.len()) && b[i + 1u64] == 47u8 {
+            return false
+        }
+        if ch == 92u8 {
+            if i + 1u64 >= b.len() {
+                return false
+            }
+            let nx = b[i + 1u64]
+            if nx == 92u8 || nx == 34u8 || nx == 110u8 || nx == 114u8 || nx == 116u8 {
+                i += 2u64
+            } else if nx == 117u8 && i + 5u64 < b.len()
+                && is_ascii_hex_upper(b[i + 2u64])
+                && is_ascii_hex_upper(b[i + 3u64])
+                && is_ascii_hex_upper(b[i + 4u64])
+                && is_ascii_hex_upper(b[i + 5u64])
+            {
+                i += 6u64
+            } else {
+                return false
+            }
+        } else {
+            i += 1u64
+        }
+    }
+    true
+}
+
+/// Extracts the primary RPC definitions file from a bundle (`files[0]`).
+priv fn bundle_rpc_source(bundle: CodegenBundle) -> str {
+    if bundle.files.is_empty() {
+        return ""
+    }
+    bundle.files[0u64].content.clone()
+}
+
+/// Audits one generated `CodegenBundle` for 229/229 wire completeness, 217/12 route honesty,
+/// and strict identifier bijection.
+priv fn audit_bundle_contract(
+    bundle: CodegenBundle
+    bug_drop_swift_method: bool
+    bug_duplicate_ident: bool
+    bug_misclassify_crypto: bool
+) -> bool {
+    let methods = brulion_shell.canonical_rpc_methods()
+    if bundle.method_count != 229u64 || bundle.native_blood_count != 217u64 || bundle.rust_crypto_count != 12u64 {
+        return false
+    }
+    let rpc_src = bundle_rpc_source(bundle)
+    if bug_drop_swift_method && bundle.target == .Swift {
+        rpc_src = rpc_src.replace("\"reminders.dismissMissed\"", "\"removed.placeholder\"")
+    }
+    if bug_misclassify_crypto {
+        // Planted mutant: flips `lock.status` route classification to native!
+        match bundle.target {
+            .Swift => rpc_src = rpc_src.replace("case .lockStatus,", "case .notLockStatus,")
+            .Kotlin => rpc_src = rpc_src.replace("LOCK_STATUS(\"lock.status\", BrulionRpcRoute.RUST_CRYPTO_FFI)", "LOCK_STATUS(\"lock.status\", BrulionRpcRoute.NATIVE_BLOOD)")
+            .Gtk4C => rpc_src = rpc_src.replace("strcmp(method, BRULION_RPC_LOCK_STATUS) == 0", "0 /* removed */")
+            .CSharp => rpc_src = rpc_src.replace("LockStatus => true,", "/* removed */")
+        }
+    }
+
+    let seen_idents = Set.new<str>()
+    let crypto_seen = 0u64
+    let native_seen = 0u64
+
+    for spec in methods {
+        let ident = match bundle.target {
+            .Swift => to_camel_case(spec.name)
+            .Kotlin => to_upper_snake_case(spec.name)
+            .Gtk4C => to_upper_snake_case(spec.name)
+            .CSharp => to_pascal_case(spec.name)
+        }
+        if bug_duplicate_ident && spec.name == "page.write" {
+            ident = match bundle.target {
+                .Swift => to_camel_case("page.read")
+                .Kotlin => to_upper_snake_case("page.read")
+                .Gtk4C => to_upper_snake_case("page.read")
+                .CSharp => to_pascal_case("page.read")
+            }
+        }
+        if !is_safe_generated_identifier(ident) {
+            return false
+        }
+        if !seen_idents.insert(ident.clone()) {
+            return false
+        }
+
+        // Exact quoted wire name must appear in the generated RPC source.
+        let quoted_wire = "\"${spec.name}\""
+        if !rpc_src.contains(quoted_wire) {
+            return false
+        }
+
+        // Honest route classification check per target language.
+        match spec.route {
+            .RustCryptoFfi => {
+                crypto_seen += 1u64
+                let crypto_ok = match bundle.target {
+                    .Swift => rpc_src.contains(".${ident},") || rpc_src.contains(".${ident}:")
+                    .Kotlin => rpc_src.contains("${ident}(\"${spec.name}\", BrulionRpcRoute.RUST_CRYPTO_FFI)")
+                    .Gtk4C => rpc_src.contains("strcmp(method, BRULION_RPC_${ident}) == 0")
+                    .CSharp => rpc_src.contains("${ident} => true,")
+                }
+                if !crypto_ok {
+                    return false
+                }
+            }
+            .NativeBlood => {
+                native_seen += 1u64
+                let not_crypto_ok = match bundle.target {
+                    .Swift => !rpc_src.contains(".${ident},") && !rpc_src.contains(".${ident}:")
+                    .Kotlin => rpc_src.contains("${ident}(\"${spec.name}\", BrulionRpcRoute.NATIVE_BLOOD)")
+                    .Gtk4C => !rpc_src.contains("strcmp(method, BRULION_RPC_${ident}) == 0")
+                    .CSharp => !rpc_src.contains("${ident} => true,")
+                }
+                if !not_crypto_ok {
+                    return false
+                }
+            }
+            .Wave4Deferred => return false
+        }
+    }
+
+    seen_idents.len() == 229u64 && native_seen == 217u64 && crypto_seen == 12u64
+}
+
+// =============================================================================
+// 1. Unit Tests: 229/229 Completeness, Bijection, Tokens, i18n, Determinism
+// =============================================================================
+
+test "all 4 target bundles contain 229/229 canonical RPC wire names, 217/12 routes, zero duplicate identifiers, and byte determinism" {
+    let targets = all_targets()
+    assert targets.len() == 4u64
+
+    for target in targets {
+        let b1 = generate_for_target(target)
+        let b2 = generate_for_target(target)
+        // Exact byte-for-byte determinism
+        assert b1 == b2
+        assert b1.target == target
+        assert b1.method_count == 229u64
+        assert b1.native_blood_count == 217u64
+        assert b1.rust_crypto_count == 12u64
+        assert audit_bundle_contract(b1, false, false, false)
+    }
+
+    // Exact file counts and filenames per target
+    let sw = generate_swift()
+    assert sw.files.len() == 4u64
+    assert sw.files[0u64].path == "BrulionRpcMethods.swift"
+    assert sw.files[1u64].path == "BrulionDesignTokens.swift"
+    assert sw.files[2u64].path == "BrulionClient.swift"
+    assert sw.files[3u64].path == "module.modulemap"
+    assert sw.files[0u64].content.contains("public enum BrulionRpcMethod: String, CaseIterable, Sendable")
+    assert sw.files[0u64].content.contains("public var route: BrulionRpcRoute")
+    assert sw.files[1u64].content.contains("#000000") && sw.files[1u64].content.contains("#ff7a66")
+    assert sw.files[1u64].content.contains("#fbfcfd") && sw.files[1u64].content.contains("#b8461c")
+    assert sw.files[1u64].content.contains("minimumPx: Double = 44")
+    assert sw.files[1u64].content.contains("comfortablePx: Double = 48")
+    assert sw.files[2u64].content.contains("public final class BrulionClient")
+    assert sw.files[2u64].content.contains("openMemory")
+    assert sw.files[2u64].content.contains("openDisk")
+    assert sw.files[2u64].content.contains("pollEvents")
+    assert sw.files[3u64].content.contains("module CBrulionFFI")
+    assert sw.files[3u64].content.contains("header \"brulion_ffi.h\"")
+
+    let kt = generate_kotlin()
+    assert kt.files.len() == 3u64
+    assert kt.files[0u64].path == "BrulionRpcMethods.kt"
+    assert kt.files[1u64].path == "BrulionDesignTokens.kt"
+    assert kt.files[2u64].path == "BrulionNative.kt"
+    assert kt.files[0u64].content.contains("enum class BrulionRpcMethod")
+    assert kt.files[1u64].content.contains("0xFF000000UL") && kt.files[1u64].content.contains("0xFFFF7A66UL")
+    assert kt.files[1u64].content.contains("0x4DFF7A66UL") // CSS #ff7a664d -> Compose ARGB 0x4DFF7A66UL
+    assert kt.files[1u64].content.contains("MINIMUM_DP: Int = 44")
+    assert kt.files[1u64].content.contains("COMFORTABLE_DP: Int = 48")
+    assert kt.files[2u64].content.contains("System.loadLibrary(\"brulion_blood\")")
+    assert kt.files[2u64].content.contains("fun rpc(method: BrulionRpcMethod")
+
+    let gtk = generate_gtk4()
+    assert gtk.files.len() == 3u64
+    assert gtk.files[0u64].path == "brulion_gtk4_rpc.h"
+    assert gtk.files[1u64].path == "brulion_nocny2.css"
+    assert gtk.files[2u64].path == "brulion_papier2.css"
+    assert gtk.files[0u64].content.contains("#define BRULION_RPC_COUNT 229u")
+    assert gtk.files[0u64].content.contains("typedef enum BrulionRpcRoute")
+    assert gtk.files[0u64].content.contains("bool brulion_rpc_requires_rust_crypto(const char *method)")
+    assert gtk.files[1u64].content.contains("@define-color brulion_bg #000000;")
+    assert gtk.files[1u64].content.contains("@define-color brulion_accent #ff7a66;")
+    assert gtk.files[2u64].content.contains("@define-color brulion_bg #fbfcfd;")
+    assert gtk.files[2u64].content.contains("@define-color brulion_accent #b8461c;")
+
+    let cs = generate_csharp()
+    assert cs.files.len() == 3u64
+    assert cs.files[0u64].path == "BrulionRpcMethods.cs"
+    assert cs.files[1u64].path == "BrulionDesignTokens.cs"
+    assert cs.files[2u64].path == "BrulionNative.cs"
+    assert cs.files[0u64].content.contains("public static class BrulionRpcMethods")
+    assert cs.files[0u64].content.contains("public static bool RequiresRustCrypto")
+    assert cs.files[1u64].content.contains("public const int TouchTargetMinPx = 44;")
+    assert cs.files[1u64].content.contains("public const int TouchTargetComfortablePx = 48;")
+    assert cs.files[2u64].content.contains("public const string LibraryName = \"brulion_blood\";")
+    assert cs.files[2u64].content.contains("brulion_blood_session_rpc_call")
+    assert cs.files[2u64].content.contains("brulion_blood_session_persistence_rev")
+}
+
+test "identifier bijection across all 229 canonical methods and reserved-keyword immunity" {
+    let methods = brulion_shell.canonical_rpc_methods()
+    let seen_camel = Set.new<str>()
+    let seen_pascal = Set.new<str>()
+    let seen_snake = Set.new<str>()
+
+    for spec in methods {
+        let c = to_camel_case(spec.name)
+        let p = to_pascal_case(spec.name)
+        let s = to_upper_snake_case(spec.name)
+        assert is_safe_generated_identifier(c)
+        assert is_safe_generated_identifier(p)
+        assert is_safe_generated_identifier(s)
+        assert seen_camel.insert(c)
+        assert seen_pascal.insert(p)
+        assert seen_snake.insert(s)
+    }
+    assert seen_camel.len() == 229u64
+    assert seen_pascal.len() == 229u64
+    assert seen_snake.len() == 229u64
+
+    // Reserved keywords across Swift, Kotlin, C11, and C# MUST be suffixed safely.
+    let keywords: [str; 14] = [
+        "class", "default", "return", "switch", "object", "fun", "void",
+        "Self", "null", "nil", "lock", "params", "event", "unsafe"
+    ]
+    for kw in keywords {
+        assert is_safe_generated_identifier(to_camel_case(kw))
+        assert is_safe_generated_identifier(to_pascal_case(kw))
+        assert is_safe_generated_identifier(to_upper_snake_case(kw))
+    }
+
+    // Empty, digit-leading, and punctuation-only hostile inputs
+    assert is_safe_generated_identifier(to_camel_case(""))
+    assert is_safe_generated_identifier(to_camel_case("123.abc"))
+    assert is_safe_generated_identifier(to_pascal_case("99problems"))
+    assert is_safe_generated_identifier(to_upper_snake_case("!!!\n\r\"*/"))
+}
+
+test "Nocny 2 / Papier 2 palettes and trilingual EN/PL/DE core i18n maintain 100% key parity" {
+    let dark = nocny2_palette()
+    let light = papier2_palette()
+    assert dark.len() == 60u64
+    assert light.len() == 60u64
+    for i in 0..dark.len() {
+        assert dark[i].name == light[i].name
+        assert dark[i].css_var == light[i].css_var
+        assert dark[i].hex.starts_with("#")
+        assert light[i].hex.starts_with("#")
+    }
+
+    let i18n = core_i18n_entries()
+    assert i18n.len() == 29u64
+    let seen = Set.new<str>()
+    for row in i18n {
+        assert seen.insert(row.key.clone())
+        assert !row.en.is_empty() && !row.pl.is_empty() && !row.de.is_empty()
+    }
+}
+
+// =============================================================================
+// 2. Formal Verification — THEOREM 27A: Spec.explore + Spec.conform over Real Generators
+// =============================================================================
+
+@derive(Copy, Eq, Hash, Show)
+enum CodegenAct {
+    GenSwift
+    GenKotlin
+    GenGtk4
+    GenCSharp
+    RecheckDeterminism
+}
+
+@derive(Copy, Eq, Hash, Show)
+struct CodegenModelState {
+    has_swift: bool
+    has_kotlin: bool
+    has_gtk4: bool
+    has_csharp: bool
+    checked_determinism: bool
+    all_229_present: bool
+    zero_dup_idents: bool
+    routes_honest: bool
+    deterministic: bool
+}
+
+priv fn initial_codegen_state() -> CodegenModelState {
+    CodegenModelState {
+        has_swift: false
+        has_kotlin: false
+        has_gtk4: false
+        has_csharp: false
+        checked_determinism: false
+        all_229_present: true
+        zero_dup_idents: true
+        routes_honest: true
+        deterministic: true
+    }
+}
+
+@derive(Copy)
+struct CodegenSpecModel {
+    bug_missing_swift_method: bool = false
+    bug_duplicate_ident: bool = false
+    bug_misclassify_crypto: bool = false
+}
+
+impl verify.Named<CodegenAct> for CodegenSpecModel {
+    fn action_name(_m: CodegenSpecModel, a: CodegenAct) -> str {
+        match a {
+            .GenSwift => "gen_swift"
+            .GenKotlin => "gen_kotlin"
+            .GenGtk4 => "gen_gtk4"
+            .GenCSharp => "gen_csharp"
+            .RecheckDeterminism => "recheck_determinism"
+        }
+    }
+}
+
+impl verify.Model<CodegenModelState, CodegenAct> for CodegenSpecModel {
+    fn init(_m: CodegenSpecModel, mut out: Vec<CodegenModelState>) {
+        out.push(initial_codegen_state())
+    }
+
+    fn actions(_m: CodegenSpecModel, s: CodegenModelState, mut out: Vec<CodegenAct>) {
+        if !s.has_swift {
+            out.push(.GenSwift)
+        }
+        if !s.has_kotlin {
+            out.push(.GenKotlin)
+        }
+        if !s.has_gtk4 {
+            out.push(.GenGtk4)
+        }
+        if !s.has_csharp {
+            out.push(.GenCSharp)
+        }
+        if s.has_swift && s.has_kotlin && s.has_gtk4 && s.has_csharp && !s.checked_determinism {
+            out.push(.RecheckDeterminism)
+        }
+    }
+
+    fn step(m: CodegenSpecModel, s: CodegenModelState, a: CodegenAct) -> Option<CodegenModelState> {
+        match a {
+            .GenSwift => {
+                if s.has_swift {
+                    return .None
+                }
+                .Some(CodegenModelState {
+                    has_swift: true
+                    all_229_present: s.all_229_present && !m.bug_missing_swift_method
+                    zero_dup_idents: s.zero_dup_idents && !m.bug_duplicate_ident
+                    routes_honest: s.routes_honest && !m.bug_misclassify_crypto
+                    ..s
+                })
+            }
+            .GenKotlin => {
+                if s.has_kotlin {
+                    return .None
+                }
+                .Some(CodegenModelState {
+                    has_kotlin: true
+                    zero_dup_idents: s.zero_dup_idents && !m.bug_duplicate_ident
+                    routes_honest: s.routes_honest && !m.bug_misclassify_crypto
+                    ..s
+                })
+            }
+            .GenGtk4 => {
+                if s.has_gtk4 {
+                    return .None
+                }
+                .Some(CodegenModelState {
+                    has_gtk4: true
+                    zero_dup_idents: s.zero_dup_idents && !m.bug_duplicate_ident
+                    routes_honest: s.routes_honest && !m.bug_misclassify_crypto
+                    ..s
+                })
+            }
+            .GenCSharp => {
+                if s.has_csharp {
+                    return .None
+                }
+                .Some(CodegenModelState {
+                    has_csharp: true
+                    zero_dup_idents: s.zero_dup_idents && !m.bug_duplicate_ident
+                    routes_honest: s.routes_honest && !m.bug_misclassify_crypto
+                    ..s
+                })
+            }
+            .RecheckDeterminism => {
+                if !(s.has_swift && s.has_kotlin && s.has_gtk4 && s.has_csharp) || s.checked_determinism {
+                    return .None
+                }
+                .Some(CodegenModelState {
+                    checked_determinism: true
+                    ..s
+                })
+            }
+        }
+    }
+
+    fn check(_m: CodegenSpecModel, s: CodegenModelState, mut broken: Vec<verify.FailureId>) {
+        if !s.all_229_present {
+            broken.push(verify.FailureId.invariant("contract", .Custom("missing_rpc_method_in_swift")))
+        }
+        if !s.zero_dup_idents {
+            broken.push(verify.FailureId.invariant("contract", .Custom("duplicate_identifier_collision")))
+        }
+        if !s.routes_honest {
+            broken.push(verify.FailureId.invariant("contract", .Custom("crypto_route_misclassified_as_native")))
+        }
+        if !s.deterministic {
+            broken.push(verify.FailureId.invariant("contract", .Custom("nondeterministic_codegen")))
+        }
+    }
+}
+
+@derive(Copy)
+struct RealCodegenSut {
+    observed: CodegenModelState
+    bug_missing_swift_method: bool = false
+    bug_duplicate_ident: bool = false
+    bug_misclassify_crypto: bool = false
+}
+
+impl verify.Sut<CodegenModelState, CodegenAct> for RealCodegenSut {
+    fn reset(mut sut: RealCodegenSut) {
+        sut.observed = initial_codegen_state()
+    }
+
+    fn observe(sut: RealCodegenSut) -> CodegenModelState {
+        sut.observed
+    }
+
+    fn apply(mut sut: RealCodegenSut, a: CodegenAct) fails { verify.Refused } {
+        let s = sut.observed
+        match a {
+            .GenSwift => {
+                if s.has_swift {
+                    fail verify.Refused {}
+                }
+                let b = generate_for_target(.Swift)
+                let ok_missing = audit_bundle_contract(b, sut.bug_missing_swift_method, false, false)
+                let ok_dup = audit_bundle_contract(b, false, sut.bug_duplicate_ident, false)
+                let ok_route = audit_bundle_contract(b, false, false, sut.bug_misclassify_crypto)
+                sut.observed = CodegenModelState {
+                    has_swift: true
+                    all_229_present: s.all_229_present && ok_missing
+                    zero_dup_idents: s.zero_dup_idents && ok_dup
+                    routes_honest: s.routes_honest && ok_route
+                    ..s
+                }
+            }
+            .GenKotlin => {
+                if s.has_kotlin {
+                    fail verify.Refused {}
+                }
+                let b = generate_for_target(.Kotlin)
+                let ok_dup = audit_bundle_contract(b, false, sut.bug_duplicate_ident, false)
+                let ok_route = audit_bundle_contract(b, false, false, sut.bug_misclassify_crypto)
+                sut.observed = CodegenModelState {
+                    has_kotlin: true
+                    zero_dup_idents: s.zero_dup_idents && ok_dup
+                    routes_honest: s.routes_honest && ok_route
+                    ..s
+                }
+            }
+            .GenGtk4 => {
+                if s.has_gtk4 {
+                    fail verify.Refused {}
+                }
+                let b = generate_for_target(.Gtk4C)
+                let ok_dup = audit_bundle_contract(b, false, sut.bug_duplicate_ident, false)
+                let ok_route = audit_bundle_contract(b, false, false, sut.bug_misclassify_crypto)
+                sut.observed = CodegenModelState {
+                    has_gtk4: true
+                    zero_dup_idents: s.zero_dup_idents && ok_dup
+                    routes_honest: s.routes_honest && ok_route
+                    ..s
+                }
+            }
+            .GenCSharp => {
+                if s.has_csharp {
+                    fail verify.Refused {}
+                }
+                let b = generate_for_target(.CSharp)
+                let ok_dup = audit_bundle_contract(b, false, sut.bug_duplicate_ident, false)
+                let ok_route = audit_bundle_contract(b, false, false, sut.bug_misclassify_crypto)
+                sut.observed = CodegenModelState {
+                    has_csharp: true
+                    zero_dup_idents: s.zero_dup_idents && ok_dup
+                    routes_honest: s.routes_honest && ok_route
+                    ..s
+                }
+            }
+            .RecheckDeterminism => {
+                if !(s.has_swift && s.has_kotlin && s.has_gtk4 && s.has_csharp) || s.checked_determinism {
+                    fail verify.Refused {}
+                }
+                let det_ok = (generate_swift() == generate_swift())
+                    && (generate_kotlin() == generate_kotlin())
+                    && (generate_gtk4() == generate_gtk4())
+                    && (generate_csharp() == generate_csharp())
+                sut.observed = CodegenModelState {
+                    checked_determinism: true
+                    deterministic: s.deterministic && det_ok
+                    ..s
+                }
+            }
+        }
+    }
+}
+
+test "PROVED Theorem 27A: Spec.explore + Spec.conform over real Swift/Kotlin/GTK4/C# generators" {
+    let sp = verify.spec<CodegenSpecModel, CodegenModelState, CodegenAct>(CodegenSpecModel {})
+    let explored = sp.try_explore(.{ name: "theorem27_codegen_explore", deadlock: false })
+    explored.verdict.assert_proved()
+    if explored.verdict is .Proved { stats: .Graph { states, edges, depth, .. } } {
+        assert states > 0u64 && edges > 0u64
+        let _ = dbg("PROOF[Theorem 27A - Codegen Contract explore]: states=${states} edges=${edges} depth=${depth}")
+    }
+
+    let sut = RealCodegenSut { observed: initial_codegen_state() }
+    let conf = sp.try_conform(explored.space, mut sut, .{ name: "theorem27_codegen_real_conform" })
+    conf.assert_proved()
+    if conf is .Proved { stats: .Graph { states, edges, depth, .. } } {
+        assert states > 0u64 && edges > 0u64
+        let _ = dbg("PROOF[Theorem 27A - Codegen Contract real-SUT conform]: states=${states} edges=${edges} depth=${depth}")
+    }
+}
+
+// =============================================================================
+// 3. Formal Verification — THEOREM 27B: 400/400 PBT Escaping & Identifier Injection Immunity
+// =============================================================================
+
+priv fn hostile_fragment(idx: u64) -> str {
+    match idx % 22u64 {
+        0u64 => "\""
+        1u64 => "\\"
+        2u64 => "\n"
+        3u64 => "\r"
+        4u64 => "\t"
+        5u64 => "*/"
+        6u64 => "/*"
+        7u64 => "$$foo"
+        8u64 => "$${1+1}"
+        9u64 => "\\(evil())"
+        10u64 => "??/"
+        11u64 => "??\""
+        12u64 => "class"
+        13u64 => "return"
+        14u64 => "Self"
+        15u64 => "lock"
+        16u64 => "123abc"
+        17u64 => "zażółć"
+        18u64 => "Übung"
+        19u64 => "page.read"
+        20u64 => "'; DROP TABLE --"
+        _ => "a_b-c.d"
+    }
+}
+
+priv fn gen_hostile_input(mut t: std.Tape) -> str {
+    let pieces = 1u64 + t.pick(8u64)
+    let out = std.bytes.Bytes.with_capacity(64u64)
+    for _ in 0..pieces {
+        let mode = t.pick(4u64)
+        if mode == 0u64 {
+            // Raw NUL or ASCII control byte (0x00..0x1F or 0x7F)
+            let ctl = t.pick(33u64)
+            if ctl == 32u64 {
+                out.push_byte(127u8)
+            } else {
+                out.push_byte(ctl.to_u8())
+            }
+        } else if mode == 1u64 {
+            out.push_str(hostile_fragment(t.pick(22u64)))
+        } else if mode == 2u64 {
+            // Quote / backslash / dollar / paren bursts
+            let burst: [u8; 8] = [34u8, 92u8, 36u8, 123u8, 40u8, 42u8, 47u8, 63u8]
+            out.push_byte(burst[t.pick(8u64)])
+        } else {
+            // Printable ASCII char
+            out.push_byte((32u64 + t.pick(95u64)).to_u8())
+        }
+    }
+    out.to_str() ?? "fallback"
+}
+
+/// Buggy C11 escaper mutant that forgets to escape `"` quotes.
+priv fn mutant_c11_escape_unescaped_quote(s: str) -> str {
+    let b: [u8] = s
+    let out = std.bytes.Bytes.with_capacity(b.len())
+    for i in 0..b.len() {
+        let ch = b[i]
+        if ch == 92u8 {
+            out.push_str("\\\\")
+        } else if ch == 10u8 {
+            out.push_str("\\n")
+        } else if ch == 13u8 {
+            out.push_str("\\r")
+        } else if ch == 9u8 {
+            out.push_str("\\t")
+        } else if ch == 63u8 {
+            out.push_str("\\?")
+        } else if ch < 32u8 || ch == 127u8 {
+            out.push_str("\\000")
+        } else {
+            // BUG: passes '"' through unescaped!
+            out.push_byte(ch)
+        }
+    }
+    out.to_str() ?? ""
+}
+
+/// Buggy Kotlin escaper mutant that forgets to escape `$` template interpolation.
+priv fn mutant_kotlin_escape_unescaped_dollar(s: str) -> str {
+    let b: [u8] = s
+    let out = std.bytes.Bytes.with_capacity(b.len())
+    for i in 0..b.len() {
+        let ch = b[i]
+        if ch == 92u8 {
+            out.push_str("\\\\")
+        } else if ch == 34u8 {
+            out.push_str("\\\"")
+        } else if ch == 10u8 {
+            out.push_str("\\n")
+        } else if ch == 13u8 {
+            out.push_str("\\r")
+        } else if ch == 9u8 {
+            out.push_str("\\t")
+        } else if ch < 32u8 || ch == 127u8 {
+            out.push_str("\\u0000")
+        } else {
+            // BUG: passes '$' through unescaped, allowing $id / ${expr} injection!
+            out.push_byte(ch)
+        }
+    }
+    out.to_str() ?? ""
+}
+
+priv fn escaping_and_ident_trial(
+    mut t: std.Tape
+    bug_c11_quote: bool
+    bug_kotlin_dollar: bool
+) -> bool {
+    let raw = gen_hostile_input(mut t)
+
+    // 1. All 3 identifier converters MUST emit valid, non-keyword ASCII identifiers.
+    if !is_safe_generated_identifier(to_camel_case(raw)) {
+        return false
+    }
+    if !is_safe_generated_identifier(to_pascal_case(raw)) {
+        return false
+    }
+    if !is_safe_generated_identifier(to_upper_snake_case(raw)) {
+        return false
+    }
+
+    // 2. All 4 target string literal escapers MUST be injection-immune.
+    let esc_c = if bug_c11_quote {
+        mutant_c11_escape_unescaped_quote(raw)
+    } else {
+        escape_c_string(raw)
+    }
+    if !verify_safe_c11_string_body(esc_c) {
+        return false
+    }
+
+    let esc_sw = escape_swift_string(raw)
+    if !verify_safe_swift_string_body(esc_sw) {
+        return false
+    }
+
+    let esc_kt = if bug_kotlin_dollar {
+        mutant_kotlin_escape_unescaped_dollar(raw)
+    } else {
+        escape_kotlin_string(raw)
+    }
+    if !verify_safe_kotlin_string_body(esc_kt) {
+        return false
+    }
+
+    let esc_cs = escape_csharp_string(raw)
+    if !verify_safe_csharp_string_body(esc_cs) {
+        return false
+    }
+
+    true
+}
+
+test "PROVED Theorem 27B: 400/400 PBT hostile escaping and identifier injection immunity across Swift/Kotlin/C11/C#" {
+    verify.property(.{ name: "theorem27_escaping_pbt_property", seed: 20262701u64, trials: 400u64, shrink_replays: 64u64 }) { mut t =>
+        escaping_and_ident_trial(mut t, false, false)
+    }
+    let sampled = verify.check(.{ name: "theorem27_escaping_pbt_check", seed: 20262702u64, trials: 400u64, shrink_replays: 64u64 }) { mut t =>
+        escaping_and_ident_trial(mut t, false, false)
+    }
+    sampled.assert_ok()
+    if sampled is .Sampled { accepted, rejected, masked } {
+        assert accepted == 400u64 && rejected == 0u64
+        let _ = dbg("PROOF[Theorem 27B - Hostile Escaping & Identifier Immunity PBT]: accepted=${accepted} rejected=${rejected} masked=${masked}")
+    }
+}
+
+// =============================================================================
+// 4. Formal Verification — THEOREM 27C: 5 Fail-First verify.breaks Mutation Gates
+// =============================================================================
+
+test "PROVED Theorem 27C: 5 fail-first verify.breaks mutation gates" {
+    let sp = verify.spec<CodegenSpecModel, CodegenModelState, CodegenAct>(CodegenSpecModel {})
+    let explored = sp.try_explore(.{ name: "theorem27c_base_explore", deadlock: false })
+    explored.verdict.assert_proved()
+
+    // Gate 1: missing_rpc_method_in_swift (real-SUT conform mutant drops reminders.dismissMissed in Swift)
+    let sut_missing = RealCodegenSut {
+        observed: initial_codegen_state()
+        bug_missing_swift_method: true
+    }
+    let m_missing_swift = sp.try_conform(explored.space, mut sut_missing, .{ name: "t27_mut_missing_rpc_method_in_swift" })
+
+    // Gate 2: duplicate_identifier_collision (real-SUT conform mutant collides page.write -> page.read)
+    let sut_dup = RealCodegenSut {
+        observed: initial_codegen_state()
+        bug_duplicate_ident: true
+    }
+    let m_dup_ident = sp.try_conform(explored.space, mut sut_dup, .{ name: "t27_mut_duplicate_identifier_collision" })
+
+    // Gate 3: unescaped_quote_injection_c11 (PBT mutant leaks raw '"' into C11 string literal)
+    let m_c11_quote = verify.check(.{ name: "t27_mut_unescaped_quote_injection_c11", seed: 20262703u64, trials: 64u64, shrink_replays: 16u64 }) { mut t =>
+        escaping_and_ident_trial(mut t, true, false)
+    }
+
+    // Gate 4: kotlin_dollar_interpolation_injection (PBT mutant leaks raw '$' into Kotlin string literal)
+    let m_kt_dollar = verify.check(.{ name: "t27_mut_kotlin_dollar_interpolation_injection", seed: 20262704u64, trials: 64u64, shrink_replays: 16u64 }) { mut t =>
+        escaping_and_ident_trial(mut t, false, true)
+    }
+
+    // Gate 5: crypto_route_misclassified_as_native (real-SUT conform mutant flips lock.status to native)
+    let sut_crypto = RealCodegenSut {
+        observed: initial_codegen_state()
+        bug_misclassify_crypto: true
+    }
+    let m_crypto_route = sp.try_conform(explored.space, mut sut_crypto, .{ name: "t27_mut_crypto_route_misclassified_as_native" })
+
+    verify.assert_all_break([
+        verify.breaks("missing_rpc_method_in_swift", m_missing_swift, .{})
+        verify.breaks("duplicate_identifier_collision", m_dup_ident, .{})
+        verify.breaks("unescaped_quote_injection_c11", m_c11_quote, .{})
+        verify.breaks("kotlin_dollar_interpolation_injection", m_kt_dollar, .{})
+        verify.breaks("crypto_route_misclassified_as_native", m_crypto_route, .{})
+    ])
+    let _ = dbg("PROOF[Theorem 27C - Fail-First Mutation Gates]: 5/5 mutants killed (missing_rpc_method_in_swift, duplicate_identifier_collision, unescaped_quote_injection_c11, kotlin_dollar_interpolation_injection, crypto_route_misclassified_as_native)")
+}
+
+// =============================================================================
+// 5. Materialized Client Freshness Check (blood/native-clients/{swift,kotlin,gtk4,csharp})
+// =============================================================================
+
+test "materialized files under blood/native-clients match pure-Blood codegen byte-for-byte" {
+    provide { std.sys.Host } {
+        let base_dir = if std.sys.Fs.exists("workspace.blood")? {
+            "native-clients"
+        } else {
+            "blood/native-clients"
+        }
+        let write_mode = std.sys.Env.var("BRULION_CODEGEN_WRITE") == .Some("1")
+        let bundles = generate_all_targets()
+        let total_files = 0u64
+
+        for bundle in bundles {
+            let sub = target_dir_name(bundle.target)
+            let dir = "${base_dir}/${sub}"
+            if write_mode {
+                std.sys.Fs.make_dir_all(dir)?
+            }
+            for f in bundle.files {
+                let full_path = "${dir}/${f.path}"
+                if write_mode {
+                    std.sys.write_text(full_path, f.content)?
+                }
+                assert std.sys.Fs.exists(full_path)?
+                let on_disk = std.sys.Fs.read_text(full_path)?
+                assert on_disk == f.content
+                total_files += 1u64
+            }
+        }
+        assert total_files == 13u64
+    }
+}

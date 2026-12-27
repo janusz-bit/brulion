@@ -1,0 +1,113 @@
+namespace brulion_vault
+
+/// Shared vault configuration stored in `.brulion/config.json` (docs/SYNTAX.md §1).
+@derive(Eq, Show, std.Json)
+pub struct VaultConfig {
+    pub version: u64 = 1u64
+    pub journals_folder: str = "journals"
+    pub journal_file_format: str = "yyyy-MM-dd"
+    pub new_pages_folder: str = ""
+    pub attachments_folder: str = "assets"
+    pub templates_folder: str = "templates"
+    pub default_reminder_time: str = "09:00"
+    pub week_starts_on: u64 = 1u64
+}
+
+pub fn default_config() -> VaultConfig {
+    VaultConfig {}
+}
+
+/// Initializes a new Brulion notebook directory structure and writes `.brulion/config.json`.
+pub fn init_vault(root: str) -> VaultConfig needs { std.sys.Fs } fails { JailError, std.sys.IoError } {
+    if root.is_empty() || contains_nul(root) {
+        fail .Empty
+    }
+    let clean_root = strip_trailing_slashes(root)
+    std.sys.Fs.make_dir_all(clean_root)?
+    std.sys.Fs.make_dir_all("$clean_root/journals")?
+    std.sys.Fs.make_dir_all("$clean_root/assets")?
+    std.sys.Fs.make_dir_all("$clean_root/templates")?
+    std.sys.Fs.make_dir_all("$clean_root/.brulion")?
+    let cfg = default_config()
+    let cfg_path = "$clean_root/.brulion/config.json"
+    if !std.sys.Fs.exists(cfg_path)? {
+        let json = std.json.encode(cfg)
+        std.sys.write_text(cfg_path, "$json\n")?
+    }
+    cfg
+}
+
+/// Reads `.brulion/config.json` if present, falling back cleanly to defaults.
+pub fn load_config(root: str) -> VaultConfig needs { std.sys.Fs } {
+    let clean_root = strip_trailing_slashes(root)
+    let cfg_path = "$clean_root/.brulion/config.json"
+    try {
+        let raw = std.sys.Fs.read_text(cfg_path)?
+        std.json.decode<VaultConfig>(raw)?
+    } catch {
+        std.sys.IoError { .. } | std.Malformed { .. } | std.json.Bad { .. } => default_config()
+    }
+}
+
+/// Reads a Markdown note through the path jail.
+pub fn read_note(root: str, rel: str) -> str needs { std.sys.Fs } fails { JailError, std.sys.IoError, std.Malformed } {
+    let path = resolve_in_vault(root, note_rel_path(rel)?)?
+    std.sys.Fs.read_text(path)?
+}
+
+/// Writes a Markdown note through the path jail, creating parent directories as needed.
+pub fn write_note(root: str, rel: str, content: str) -> str needs { std.sys.Fs } fails { JailError, std.sys.IoError } {
+    let clean_rel = note_rel_path(rel)?
+    let full = resolve_in_vault(root, clean_rel)?
+    let parent = parent_folder(clean_rel)
+    if !parent.is_empty() {
+        let parent_full = resolve_in_vault(root, parent)?
+        std.sys.Fs.make_dir_all(parent_full)?
+    }
+    std.sys.write_text(full, content)?
+    clean_rel
+}
+
+/// Checks whether a note exists through the path jail.
+pub fn note_exists(root: str, rel: str) -> bool needs { std.sys.Fs } fails { JailError, std.sys.IoError } {
+    let path = resolve_in_vault(root, note_rel_path(rel)?)?
+    std.sys.Fs.exists(path)?
+}
+
+/// Lists all indexable `.md` files in the vault (vault-relative, sorted), skipping ignored folders
+/// and temporary/conflict files per docs/SYNTAX.md §1.
+pub fn list_markdown_files(root: str) -> Vec<str> needs { std.sys.Fs } fails { JailError, std.sys.IoError } {
+    if root.is_empty() || contains_nul(root) {
+        fail .Empty
+    }
+    let clean_root = strip_trailing_slashes(root)
+    let out: Vec<str> = []
+    collect_md_recursive(clean_root, "", mut out)?
+    out.sort()
+    out
+}
+
+fn collect_md_recursive(root: str, prefix: str, mut out: Vec<str>) -> () needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir_path = if prefix.is_empty() {
+        root.clone()
+    } else {
+        "$root/$prefix"
+    }
+    let entries = std.sys.Fs.list(dir_path)?
+    for entry in entries {
+        let name = entry.name
+        if name.is_empty() || name.starts_with(".") || is_ignored_folder(name) || is_temp_or_conflict_name(name) {
+            continue
+        }
+        let rel = if prefix.is_empty() {
+            name.clone()
+        } else {
+            "$prefix/$name"
+        }
+        if entry.kind is .Dir {
+            collect_md_recursive(root, rel, mut out)?
+        } else if fold_case(name).ends_with(".md") {
+            out.push(move rel)
+        }
+    }
+}

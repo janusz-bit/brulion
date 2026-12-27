@@ -1,0 +1,322 @@
+namespace brulion_tools
+
+/// Single open task summarized for home-screen widgets (`widgets.snapshot`).
+@derive(Eq, Show, std.Json)
+pub struct WidgetTaskItem {
+    pub path: str
+    pub line_idx: u64
+    pub text: str
+    pub due_date: str
+    pub priority: brulion_markdown.Priority
+    pub overdue: bool
+    pub due_today: bool
+}
+
+/// Complete home-screen widget state snapshot (`widgets.snapshot`).
+@derive(Eq, Show, std.Json)
+pub struct WidgetSnapshot {
+    pub generated_at: str
+    pub today_date: str
+    pub open_tasks: Vec<WidgetTaskItem>
+    pub due_today_count: u64
+    pub overdue_count: u64
+    pub habit_done: u64
+    pub habit_total: u64
+    pub pinned_pages: Vec<str>
+}
+
+/// Queued quick-add item sent by a home-screen widget (`widgets.applyInbox`).
+@derive(Eq, Show, std.Json)
+pub struct WidgetInboxItem {
+    pub id: str
+    pub text: str
+    pub created_at: str
+}
+
+/// Idempotent apply outcome returned by `apply_widget_inbox` (`widgets.applyInbox`).
+@derive(Eq, Show, std.Json)
+pub struct WidgetInboxApplyResult {
+    pub applied_count: u64
+    pub skipped_duplicate_count: u64
+    pub journal_path: str
+}
+
+/// On-disk JSON ledger tracking applied widget inbox item IDs at `.brulion/widget-inbox-applied.json`.
+@derive(Eq, Show, std.Json)
+priv struct AppliedInboxLedger {
+    pub applied_ids: Vec<str>
+}
+
+priv fn priority_rank(p: brulion_markdown.Priority) -> u64 {
+    match p {
+        .Highest => 0u64
+        .High => 1u64
+        .Medium => 2u64
+        .Low => 3u64
+        .Lowest => 4u64
+        .None => 5u64
+    }
+}
+
+priv fn task_urgency_bucket(item: WidgetTaskItem) -> u64 {
+    if item.overdue {
+        0u64
+    } else if item.due_today {
+        1u64
+    } else if !item.due_date.is_empty() {
+        2u64
+    } else {
+        3u64
+    }
+}
+
+/// Builds a deterministic home-screen widget snapshot from an indexed vault (`widgets.snapshot`).
+pub fn build_widget_snapshot(
+    idx: brulion_index.VaultIndex,
+    now: brulion_dates.DateTime,
+    pinned: Vec<str>,
+) -> WidgetSnapshot {
+    let today = now.date
+    let today_epoch = brulion_dates.date_to_epoch_days(today)
+    let today_date = brulion_dates.format_date(today)
+    let generated_at = brulion_dates.format_datetime(now)
+
+    let raw_tasks = idx.all_tasks(false)
+    let open_tasks: Vec<WidgetTaskItem> = []
+    let due_today_count = 0u64
+    let overdue_count = 0u64
+
+    for t in move raw_tasks {
+        let overdue = false
+        let due_today = false
+        let due_date = ""
+        if t.due is .Some(dt) {
+            let due_epoch = brulion_dates.date_to_epoch_days(dt.date)
+            overdue = due_epoch < today_epoch
+            due_today = due_epoch == today_epoch
+            due_date = brulion_dates.format_datetime(dt)
+        }
+        if overdue {
+            overdue_count = overdue_count + 1u64
+        }
+        if due_today {
+            due_today_count = due_today_count + 1u64
+        }
+        open_tasks.push(WidgetTaskItem {
+            path: t.path
+            line_idx: t.line_idx
+            text: t.text
+            due_date
+            priority: t.priority
+            overdue
+            due_today
+        })
+    }
+
+    open_tasks.sort_by { (a: WidgetTaskItem, b: WidgetTaskItem) -> Ordering =>
+        let ba = task_urgency_bucket(a)
+        let bb = task_urgency_bucket(b)
+        if ba < bb {
+            .Less
+        } else if ba > bb {
+            .Greater
+        } else if a.due_date != b.due_date {
+            a.due_date.cmp(b.due_date)
+        } else {
+            let pa = priority_rank(a.priority)
+            let pb = priority_rank(b.priority)
+            if pa < pb {
+                .Less
+            } else if pa > pb {
+                .Greater
+            } else if a.path != b.path {
+                a.path.cmp(b.path)
+            } else {
+                a.line_idx.cmp(b.line_idx)
+            }
+        }
+    }
+
+    let habits = idx.habit_summaries(today)
+    let habit_total = habits.len()
+    let habit_done = 0u64
+    for h in habits {
+        if h.current_streak > 0u64 {
+            habit_done = habit_done + 1u64
+        }
+    }
+
+    // Strictly validate and deduplicate pinned page paths through the vault jail
+    let pinned_pages: Vec<str> = []
+    let seen_pinned = Set.new<str>()
+    for raw_p in pinned {
+        if (try brulion_vault.note_rel_path(raw_p)) is .Ok(clean_p) {
+            let key = brulion_vault.fold_case(clean_p)
+            if seen_pinned.insert(move key) {
+                pinned_pages.push(move clean_p)
+            }
+        }
+    }
+
+    WidgetSnapshot {
+        generated_at
+        today_date
+        open_tasks: move open_tasks
+        due_today_count
+        overdue_count
+        habit_done
+        habit_total
+        pinned_pages: move pinned_pages
+    }
+}
+
+priv fn validate_inbox_id(raw: str) -> str fails { ToolsError } {
+    let trimmed = raw.trim()
+    if trimmed.is_empty() {
+        fail .InvalidInput("Widget inbox item id must not be empty")
+    }
+    if trimmed.len() > 160u64 {
+        fail .PayloadTooLarge
+    }
+    if has_any_control_byte(trimmed) {
+        fail .InvalidInput("Widget inbox item id must not contain control characters")
+    }
+    trimmed
+}
+
+priv fn sanitize_inbox_text(raw: str) -> str fails { ToolsError } {
+    if has_forbidden_control_byte(raw) {
+        fail .InvalidInput("Widget inbox text contains forbidden control characters")
+    }
+    let out = std.bytes.Bytes.with_capacity(raw.len())
+    let b: [u8] = raw
+    for i in 0..b.len() {
+        let ch = b[i]
+        if ch == 10u8 || ch == 13u8 || ch == 9u8 {
+            out.push_byte(32u8)
+        } else {
+            out.push_byte(ch)
+        }
+    }
+    let single = (out.to_str() ?? "").trim()
+    if single.is_empty() {
+        fail .InvalidInput("Widget inbox item text must not be empty")
+    }
+    single
+}
+
+priv fn load_applied_inbox_ids(clean_root: str) -> Vec<str> needs { std.sys.Fs } fails { ToolsError } {
+    let ledger_path = join_confined(clean_root, ".brulion/widget-inbox-applied.json")?
+    let exists = std.sys.Fs.exists(ledger_path) catch {
+        err => fail map_io_err(err)
+    }
+    if !exists {
+        return []
+    }
+    let raw = std.sys.Fs.read_text(ledger_path) catch {
+        std.sys.IoError { kind, path } => fail map_io_err(std.sys.IoError { kind, path })
+        std.Malformed { .. } => fail .MalformedData("Malformed UTF-8 in .brulion/widget-inbox-applied.json")
+    }
+    let ledger = std.json.decode<AppliedInboxLedger>(raw) catch {
+        _ => fail .MalformedData("Malformed .brulion/widget-inbox-applied.json")
+    }
+    ledger.applied_ids
+}
+
+priv fn save_applied_inbox_ids(clean_root: str, ids: Vec<str>) -> () needs { std.sys.Fs } fails { ToolsError } {
+    let meta_dir = join_confined(clean_root, ".brulion")?
+    std.sys.Fs.make_dir_all(meta_dir) catch {
+        err => fail map_io_err(err)
+    }
+    let ledger_path = join_confined(clean_root, ".brulion/widget-inbox-applied.json")?
+    let sorted = ids.clone()
+    sorted.sort()
+    let encoded = std.json.encode(AppliedInboxLedger { applied_ids: move sorted })
+    std.sys.write_text(ledger_path, "${encoded}\n") catch {
+        err => fail map_io_err(err)
+    }
+}
+
+/// Applies queued widget inbox items into today's journal using `brulion_dates.capture_task_line`.
+///
+/// Tracks every applied item ID in `.brulion/widget-inbox-applied.json` so re-applying any batch
+/// (or duplicate IDs within the same batch) is 100% idempotent with zero duplicate journal tasks.
+pub fn apply_widget_inbox(
+    root: str,
+    items: Vec<WidgetInboxItem>,
+    now: brulion_dates.DateTime,
+) -> WidgetInboxApplyResult needs { std.sys.Fs } fails { ToolsError } {
+    let clean_root = validate_vault_root(root)?
+    let cfg = brulion_vault.load_config(clean_root)
+    let journals_dir = brulion_vault.normalize_vault_rel(cfg.journals_folder) catch {
+        _ => fail .InvalidPath
+    }
+    let today_str = brulion_dates.format_date(now.date)
+    let journal_path = brulion_vault.note_rel_path("${journals_dir}/${today_str}.md") catch {
+        _ => fail .InvalidPath
+    }
+
+    let existing_ids = load_applied_inbox_ids(clean_root)?
+    let seen = Set.new<str>()
+    let updated_ids: Vec<str> = []
+    for id in existing_ids {
+        if seen.insert(id.clone()) {
+            updated_ids.push(id.clone())
+        }
+    }
+
+    let new_lines: Vec<str> = []
+    let applied_count = 0u64
+    let skipped_duplicate_count = 0u64
+
+    for item in items {
+        let clean_id = validate_inbox_id(item.id)?
+        if !seen.insert(clean_id.clone()) {
+            skipped_duplicate_count = skipped_duplicate_count + 1u64
+            continue
+        }
+        let clean_text = sanitize_inbox_text(item.text)?
+        let captured = brulion_dates.capture_task_line(clean_text, now)
+        new_lines.push(captured.formatted_task)
+        updated_ids.push(move clean_id)
+        applied_count = applied_count + 1u64
+    }
+
+    if applied_count > 0u64 {
+        let exists = brulion_vault.note_exists(clean_root, journal_path) catch {
+            std.sys.IoError { kind, path } => fail map_io_err(std.sys.IoError { kind, path })
+            _ => fail .InvalidPath
+        }
+        let existing_body = if exists {
+            brulion_vault.read_note(clean_root, journal_path) catch {
+                std.sys.IoError { kind, path } => fail map_io_err(std.sys.IoError { kind, path })
+                std.Malformed { .. } => fail .MalformedData("Malformed UTF-8 in journal note")
+                _ => fail .InvalidPath
+            }
+        } else {
+            "# ${today_str}\n\n"
+        }
+
+        let buf = std.text.Builder.with_capacity(existing_body.len() + new_lines.len() * 64u64 + 32u64)
+        buf.push_str(existing_body)
+        if !existing_body.is_empty() && !existing_body.ends_with("\n") {
+            buf.push_byte(10u8)
+        }
+        for line in new_lines {
+            buf.push_str(line)
+            buf.push_byte(10u8)
+        }
+
+        let _ = brulion_vault.write_note(clean_root, journal_path, buf.finish()) catch {
+            std.sys.IoError { kind, path } => fail map_io_err(std.sys.IoError { kind, path })
+            _ => fail .InvalidPath
+        }
+        save_applied_inbox_ids(clean_root, updated_ids)?
+    }
+
+    WidgetInboxApplyResult {
+        applied_count
+        skipped_duplicate_count
+        journal_path
+    }
+}

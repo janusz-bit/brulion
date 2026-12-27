@@ -1,0 +1,524 @@
+namespace brulion_tsgen
+
+// =============================================================================
+// Independent TypeScript Parsers (No Shared State With Emitter)
+// =============================================================================
+
+priv fn is_hex_digit_ascii(b: u8) -> bool {
+    (b >= 48u8 && b <= 57u8)
+        || (b >= 65u8 && b <= 70u8)
+        || (b >= 97u8 && b <= 102u8)
+}
+
+priv fn is_ts_type_ident_char(b: u8) -> bool {
+    (b >= 65u8 && b <= 90u8)
+        || (b >= 97u8 && b <= 122u8)
+        || (b >= 48u8 && b <= 57u8)
+        || b == 95u8
+        || b == 36u8
+}
+
+priv fn hex_val(b: u8) -> u32 {
+    if b >= 48u8 && b <= 57u8 {
+        (b - 48u8).to_u32()
+    } else if b >= 65u8 && b <= 70u8 {
+        (b - 55u8).to_u32()
+    } else {
+        (b - 87u8).to_u32()
+    }
+}
+
+/// Unescapes a quoted TypeScript string literal starting at `quote_idx` (`'` or `"`),
+/// returning `.Some((unescaped, end_idx_exclusive))`.
+priv fn parse_quoted_ts_string(line: str, quote_idx: u64) -> Option<(str, u64)> {
+    let b: [u8] = line
+    if quote_idx >= b.len() {
+        return .None
+    }
+    let quote = b[quote_idx]
+    if quote != 39u8 && quote != 34u8 {
+        return .None
+    }
+    let out = std.bytes.Bytes.with_capacity(32u64)
+    let i = quote_idx + 1u64
+    while i < b.len() {
+        let ch = b[i]
+        if ch == quote {
+            let decoded = out.to_str() ?? ""
+            return .Some((move decoded, i + 1u64))
+        }
+        if ch == 92u8 {
+            if i + 1u64 >= b.len() {
+                return .None
+            }
+            let nx = b[i + 1u64]
+            if nx == 92u8 || nx == 39u8 || nx == 34u8 {
+                out.push_byte(nx)
+                i += 2u64
+            } else if nx == 110u8 {
+                out.push_byte(10u8)
+                i += 2u64
+            } else if nx == 114u8 {
+                out.push_byte(13u8)
+                i += 2u64
+            } else if nx == 116u8 {
+                out.push_byte(9u8)
+                i += 2u64
+            } else if nx == 117u8 && i + 5u64 < b.len()
+                && is_hex_digit_ascii(b[i + 2u64])
+                && is_hex_digit_ascii(b[i + 3u64])
+                && is_hex_digit_ascii(b[i + 4u64])
+                && is_hex_digit_ascii(b[i + 5u64])
+            {
+                let cp = (hex_val(b[i + 2u64]) << 12u32)
+                    | (hex_val(b[i + 3u64]) << 8u32)
+                    | (hex_val(b[i + 4u64]) << 4u32)
+                    | hex_val(b[i + 5u64])
+                if cp < 128u32 {
+                    out.push_byte(cp.to_u8())
+                } else if cp < 2048u32 {
+                    out.push_byte((192u32 | (cp >> 6u32)).to_u8())
+                    out.push_byte((128u32 | (cp & 63u32)).to_u8())
+                } else {
+                    out.push_byte((224u32 | (cp >> 12u32)).to_u8())
+                    out.push_byte((128u32 | ((cp >> 6u32) & 63u32)).to_u8())
+                    out.push_byte((128u32 | (cp & 63u32)).to_u8())
+                }
+                i += 6u64
+            } else {
+                out.push_byte(nx)
+                i += 2u64
+            }
+        } else {
+            out.push_byte(ch)
+            i += 1u64
+        }
+    }
+    .None
+}
+
+/// Parses every method name listed inside `export const RPC_METHOD_NAMES = [ ... ] as const`
+/// from `ts_source` (preserving exact order and any duplicate entries for auditing).
+pub fn parse_ts_rpc_method_names(ts_source: str) -> Vec<str> {
+    let lines = ts_source.lines()
+    let in_array = false
+    let methods = Vec.new<str>()
+
+    for line in lines {
+        let trimmed = line.trim()
+        if !in_array {
+            if trimmed.starts_with("export const RPC_METHOD_NAMES = [") {
+                in_array = true
+            }
+            continue
+        }
+        if trimmed.starts_with("]") {
+            break
+        }
+        if trimmed.is_empty() || trimmed.starts_with("//") || trimmed.starts_with("/*") || trimmed.starts_with("*") {
+            continue
+        }
+        if parse_quoted_ts_string(trimmed, 0u64) is .Some(pair) {
+            methods.push(pair.0)
+        }
+    }
+    methods
+}
+
+/// Parses every method key listed inside `export interface RpcMethods { ... }` from `ts_source`
+/// (preserving exact order and any duplicate entries for auditing).
+pub fn parse_ts_rpc_methods_interface(ts_source: str) -> Vec<str> {
+    let lines = ts_source.lines()
+    let in_iface = false
+    let methods = Vec.new<str>()
+
+    for line in lines {
+        let trimmed = line.trim()
+        if !in_iface {
+            if trimmed.starts_with("export interface RpcMethods {") {
+                in_iface = true
+            }
+            continue
+        }
+        if trimmed == "}" {
+            break
+        }
+        if trimmed.is_empty() || trimmed.starts_with("//") || trimmed.starts_with("/*") || trimmed.starts_with("*") {
+            continue
+        }
+        if trimmed.starts_with("'") || trimmed.starts_with("\"") {
+            if parse_quoted_ts_string(trimmed, 0u64) is .Some(pair) {
+                methods.push(pair.0)
+            }
+        } else if (try trimmed.find(":")) is .Ok(colon_idx) {
+            let key = trimmed[0u64..colon_idx].trim()
+            if !key.is_empty() {
+                methods.push(move key)
+            }
+        }
+    }
+    methods
+}
+
+/// Extracts every top-level exported `interface` and `type` identifier from `ts_source`
+/// (preserving duplicates so the parity auditor catches duplicate declarations).
+pub fn parse_ts_exported_type_names(ts_source: str) -> Vec<str> {
+    let lines = ts_source.lines()
+    let names = Vec.new<str>()
+
+    for line in lines {
+        let rest_opt: Option<str> = if line.starts_with("export interface ") {
+            .Some(line[17u64..line.len()].clone())
+        } else if line.starts_with("export type ") {
+            .Some(line[12u64..line.len()].clone())
+        } else {
+            .None
+        }
+
+        if rest_opt is .Some(rest) {
+            let b: [u8] = rest
+            let end = 0u64
+            while end < b.len() && is_ts_type_ident_char(b[end]) {
+                end += 1u64
+            }
+            if end > 0u64 {
+                names.push(rest[0u64..end].clone())
+            }
+        }
+    }
+    names
+}
+
+// =============================================================================
+// Independent TypeScript Lexical Safety Validators (For Theorem 35B PBT)
+// =============================================================================
+
+/// Independently lexes `lit` and proves it is a single, unbroken, injection-safe
+/// single-quoted TypeScript string literal (`'...'`):
+/// - properly delimited by `'` .. `'`
+/// - zero raw control bytes (`< 0x20` or `0x7F`, including `\n`, `\r`, `\0`)
+/// - zero raw JavaScript line separators U+2028 / U+2029
+/// - zero unescaped `'`
+/// - only valid escape sequences (`\\`, `\'`, `\n`, `\r`, `\t`, `\uXXXX`)
+pub fn verify_safe_ts_string_literal(lit: str) -> bool {
+    let b: [u8] = lit
+    if b.len() < 2u64 || b[0u64] != 39u8 || b[b.len() - 1u64] != 39u8 {
+        return false
+    }
+    let i = 1u64
+    let end = b.len() - 1u64
+    while i < end {
+        let ch = b[i]
+        if ch < 32u8 || ch == 127u8 || ch == 39u8 {
+            return false
+        }
+        // Reject raw U+2028 / U+2029 line terminators inside JS/TS string literals.
+        if ch == 226u8 && i + 2u64 < end && b[i + 1u64] == 128u8 && (b[i + 2u64] == 168u8 || b[i + 2u64] == 169u8) {
+            return false
+        }
+        if ch == 92u8 {
+            if i + 1u64 >= end {
+                return false
+            }
+            let nx = b[i + 1u64]
+            if nx == 92u8 || nx == 39u8 || nx == 110u8 || nx == 114u8 || nx == 116u8 {
+                i += 2u64
+            } else if nx == 117u8 && i + 5u64 < end
+                && is_hex_digit_ascii(b[i + 2u64])
+                && is_hex_digit_ascii(b[i + 3u64])
+                && is_hex_digit_ascii(b[i + 4u64])
+                && is_hex_digit_ascii(b[i + 5u64])
+            {
+                i += 6u64
+            } else {
+                return false
+            }
+        } else {
+            i += 1u64
+        }
+    }
+    true
+}
+
+/// Independently verifies that `comment` is either empty or a properly enclosed JSDoc block
+/// `/** ... */` with ZERO embedded `*/` breakouts, ZERO raw C0/DEL control bytes (other than
+/// `\n`, `\r`, `\t`), and ZERO raw U+2028 / U+2029 line separators.
+pub fn verify_safe_jsdoc_block(comment: str) -> bool {
+    if comment.is_empty() {
+        return true
+    }
+    let trimmed = comment.trim()
+    if !trimmed.starts_with("/**") || !trimmed.ends_with("*/") || trimmed.len() < 5u64 {
+        return false
+    }
+    let inner = trimmed[3u64..trimmed.len() - 2u64]
+    let b: [u8] = inner
+    let i = 0u64
+    while i < b.len() {
+        let ch = b[i]
+        // Premature comment terminator `*/` inside body breaks out into arbitrary TS code!
+        if ch == 42u8 && i + 1u64 < b.len() && b[i + 1u64] == 47u8 {
+            return false
+        }
+        if (ch < 32u8 && ch != 10u8 && ch != 13u8 && ch != 9u8) || ch == 127u8 {
+            return false
+        }
+        if ch == 226u8 && i + 2u64 < b.len() && b[i + 1u64] == 128u8 && (b[i + 2u64] == 168u8 || b[i + 2u64] == 169u8) {
+            return false
+        }
+        i += 1u64
+    }
+    true
+}
+
+// =============================================================================
+// Bijection & Parity Auditor
+// =============================================================================
+
+priv fn is_strictly_sorted(items: Vec<str>) -> bool {
+    let i = 1u64
+    while i < items.len() {
+        if !(items[i - 1u64] < items[i]) {
+            return false
+        }
+        i += 1u64
+    }
+    true
+}
+
+priv fn find_duplicates(items: Vec<str>) -> Vec<str> {
+    let seen = Set.new<str>()
+    let dup_set = Set.new<str>()
+    for item in items {
+        if !seen.insert(item.clone()) {
+            let _ = dup_set.insert(item.clone())
+        }
+    }
+    let out = Vec.with_capacity<str>(dup_set.len())
+    for d in dup_set.items_view() {
+        out.push(d.clone())
+    }
+    out.sort()
+    out
+}
+
+priv fn add_finding(mut findings: Vec<ParityFinding>, code: str, message: str, item: str) {
+    findings.push(ParityFinding {
+        code: code.clone()
+        message: message.clone()
+        item: item.clone()
+    })
+}
+
+priv fn compare_method_set(
+    label: str
+    observed: Vec<str>
+    canonical_set: Set<str>
+    mut missing_set: Set<str>
+    mut extra_set: Set<str>
+    mut dup_set: Set<str>
+    mut findings: Vec<ParityFinding>
+) {
+    let dups = find_duplicates(observed)
+    for d in dups {
+        let _ = dup_set.insert(d.clone())
+        add_finding(mut findings, "duplicate_method", "Duplicate method '${d}' in ${label}", d)
+    }
+
+    let obs_set = Set.new<str>()
+    for m in observed {
+        let _ = obs_set.insert(m.clone())
+        if !canonical_set.contains(m) {
+            let _ = extra_set.insert(m.clone())
+            add_finding(mut findings, "extra_method", "Unexpected non-canonical method '${m}' in ${label}", m)
+        }
+    }
+
+    for canon in canonical_set.items_view() {
+        if !obs_set.contains(canon) {
+            let _ = missing_set.insert(canon.clone())
+            add_finding(mut findings, "missing_method", "Missing canonical method '${canon}' in ${label}", canon)
+        }
+    }
+}
+
+/// Audits 1:1 bijection between `brulion_shell.canonical_rpc_methods()`, `contract.methods`,
+/// and the emitted TypeScript (`RpcMethods`, `RPC_METHOD_NAMES`, exported type names, and `ShellEvent`).
+pub fn audit_emitted_parity(emitted_ts: str, contract: RpcContractIr) -> ParityReport {
+    audit_parity_internal(emitted_ts, contract, .None)
+}
+
+/// Audits 1:1 bijection across all four contract sources:
+/// 1. `brulion_shell.canonical_rpc_methods()` (229 canonical specs)
+/// 2. `contracts/rpc-contract.v1.json` (`contract`)
+/// 3. `brulion_tsgen` emitted TypeScript (`emitted_ts`)
+/// 4. Shipped `web/src/rpc/protocol.generated.ts` (`shipped_ts`)
+pub fn audit_full_parity(emitted_ts: str, contract: RpcContractIr, shipped_ts: str) -> ParityReport {
+    audit_parity_internal(emitted_ts, contract, .Some(shipped_ts.clone()))
+}
+
+priv fn audit_parity_internal(
+    emitted_ts: str
+    contract: RpcContractIr
+    shipped_opt: Option<str>
+) -> ParityReport {
+    let canonical_specs = brulion_shell.canonical_rpc_methods()
+    let canonical_set = Set.new<str>()
+    for spec in canonical_specs {
+        let _ = canonical_set.insert(spec.name.clone())
+    }
+
+    let findings = Vec.new<ParityFinding>()
+    let missing_set = Set.new<str>()
+    let extra_set = Set.new<str>()
+    let dup_method_set = Set.new<str>()
+
+    if canonical_specs.len() != EXPECTED_METHOD_COUNT {
+        add_finding(
+            mut findings
+            "canonical_count_mismatch"
+            "Expected ${EXPECTED_METHOD_COUNT} canonical RPC methods, found ${canonical_specs.len()}"
+            "brulion_shell"
+        )
+    }
+
+    // 1. Check contract.methods vs canonical_set
+    let contract_names = Vec.with_capacity<str>(contract.methods.len())
+    for m in contract.methods {
+        contract_names.push(m.name.clone())
+    }
+    compare_method_set(
+        "contract.methods"
+        contract_names
+        canonical_set
+        mut missing_set
+        mut extra_set
+        mut dup_method_set
+        mut findings
+    )
+
+    // 2. Check emitted `export interface RpcMethods` vs canonical_set
+    let emitted_rpc_methods = parse_ts_rpc_methods_interface(emitted_ts)
+    compare_method_set(
+        "emitted.RpcMethods"
+        emitted_rpc_methods
+        canonical_set
+        mut missing_set
+        mut extra_set
+        mut dup_method_set
+        mut findings
+    )
+    if !is_strictly_sorted(emitted_rpc_methods) {
+        add_finding(mut findings, "unsorted_rpc_methods", "emitted RpcMethods keys are not strictly sorted", "RpcMethods")
+    }
+
+    // 3. Check emitted `export const RPC_METHOD_NAMES` vs canonical_set and RpcMethods
+    let emitted_method_names = parse_ts_rpc_method_names(emitted_ts)
+    compare_method_set(
+        "emitted.RPC_METHOD_NAMES"
+        emitted_method_names
+        canonical_set
+        mut missing_set
+        mut extra_set
+        mut dup_method_set
+        mut findings
+    )
+    if !is_strictly_sorted(emitted_method_names) {
+        add_finding(mut findings, "unsorted_method_names", "emitted RPC_METHOD_NAMES entries are not strictly sorted", "RPC_METHOD_NAMES")
+    }
+    if emitted_method_names != emitted_rpc_methods {
+        add_finding(mut findings, "rpc_table_mismatch", "emitted RPC_METHOD_NAMES does not match RpcMethods keys 1:1", "RPC_METHOD_NAMES")
+    }
+
+    // 4. Check emitted TypeScript exported type names for duplicates and required symbols
+    let emitted_types = parse_ts_exported_type_names(emitted_ts)
+    let dup_types = find_duplicates(emitted_types)
+    for dt in dup_types {
+        add_finding(mut findings, "duplicate_type_name", "Duplicate exported TypeScript type '${dt}'", dt)
+    }
+    if !emitted_types.contains("RpcMethods") {
+        add_finding(mut findings, "missing_rpc_methods_type", "Emitted TypeScript is missing 'export interface RpcMethods'", "RpcMethods")
+    }
+    if !emitted_types.contains("ShellEvent") {
+        add_finding(mut findings, "missing_shell_event_type", "Emitted TypeScript is missing 'ShellEvent'", "ShellEvent")
+    }
+
+    // 5. Validate $ref graph integrity
+    let ref_violations = validate_contract_refs(contract, DEFAULT_MAX_REF_DEPTH)
+    for v in ref_violations {
+        add_finding(mut findings, "ref_violation", v, "contract")
+    }
+
+    // 6. Optionally audit shipped `web/src/rpc/protocol.generated.ts`
+    let shipped_count = 0u64
+    if shipped_opt is .Some(shipped_ts) {
+        let shipped_method_names = parse_ts_rpc_method_names(shipped_ts)
+        let shipped_rpc_methods = parse_ts_rpc_methods_interface(shipped_ts)
+        shipped_count = shipped_method_names.len()
+
+        compare_method_set(
+            "shipped.RPC_METHOD_NAMES"
+            shipped_method_names
+            canonical_set
+            mut missing_set
+            mut extra_set
+            mut dup_method_set
+            mut findings
+        )
+        compare_method_set(
+            "shipped.RpcMethods"
+            shipped_rpc_methods
+            canonical_set
+            mut missing_set
+            mut extra_set
+            mut dup_method_set
+            mut findings
+        )
+        if shipped_method_names != emitted_method_names {
+            add_finding(
+                mut findings
+                "shipped_emitted_method_drift"
+                "Shipped protocol.generated.ts RPC_METHOD_NAMES differs from brulion_tsgen emitted list"
+                "RPC_METHOD_NAMES"
+            )
+        }
+        let shipped_types = parse_ts_exported_type_names(shipped_ts)
+        let shipped_dup_types = find_duplicates(shipped_types)
+        for sdt in shipped_dup_types {
+            add_finding(mut findings, "shipped_duplicate_type", "Duplicate type '${sdt}' in shipped protocol.generated.ts", sdt)
+        }
+    }
+
+    let missing_methods = Vec.with_capacity<str>(missing_set.len())
+    for m in missing_set.items_view() {
+        missing_methods.push(m.clone())
+    }
+    missing_methods.sort()
+
+    let extra_methods = Vec.with_capacity<str>(extra_set.len())
+    for m in extra_set.items_view() {
+        extra_methods.push(m.clone())
+    }
+    extra_methods.sort()
+
+    let duplicate_methods = Vec.with_capacity<str>(dup_method_set.len())
+    for m in dup_method_set.items_view() {
+        duplicate_methods.push(m.clone())
+    }
+    duplicate_methods.sort()
+
+    ParityReport {
+        passed: findings.is_empty()
+        canonical_count: canonical_specs.len()
+        contract_count: contract.methods.len()
+        emitted_rpc_methods_count: emitted_rpc_methods.len()
+        emitted_method_names_count: emitted_method_names.len()
+        shipped_method_names_count: shipped_count
+        emitted_type_count: emitted_types.len()
+        missing_methods: move missing_methods
+        extra_methods: move extra_methods
+        duplicate_methods: move duplicate_methods
+        duplicate_types: move dup_types
+        findings: move findings
+    }
+}

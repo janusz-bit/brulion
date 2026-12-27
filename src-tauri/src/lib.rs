@@ -22,6 +22,7 @@ pub mod ai;
 mod asked_once;
 pub mod automation;
 pub mod backend;
+pub mod blood_engine;
 pub mod clipper;
 pub mod cloud_import;
 pub mod code_mode;
@@ -499,6 +500,7 @@ pub fn run() {
                 gym_photo_cache::gym_photo_cache_resolve,
                 gym_photo_cache::gym_photo_cache_status,
                 gym_photo_cache::gym_photo_cache_clear,
+                blood_engine::blood_engine_status,
             ],
         )))
         .setup(move |app| {

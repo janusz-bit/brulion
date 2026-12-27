@@ -1,0 +1,1066 @@
+namespace brulion_templates
+
+/// Maximum number of visible buttons allowed in the mobile bottom bar (docs/NOTEBOOK-SETTINGS.md).
+pub const MAX_BOTTOM_BUTTONS: u64 = 5u64
+
+/// Typed error returned by notebook settings validation and persistence operations.
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum SettingsError {
+    InvalidLanguage
+    InvalidTheme
+    InvalidDensity
+    InvalidFontScale
+    InvalidFolder
+    InvalidDateFormat
+    InvalidBookmark
+    InvalidSnippet
+    InvalidJson
+    InvalidRoot
+    IoError
+}
+
+/// Reusable text snippet definition stored in notebook settings.
+@derive(Eq, Hash, Show, std.Json)
+pub struct SnippetDef {
+    pub name: str
+    pub trigger: str
+    pub content: str
+}
+
+/// One UI layout place (`#rail(...)`, `#panel(...)`, `#bottom(...)`, `#tabs(...)`, `#more(...)`)
+/// per `docs/NOTEBOOK-SETTINGS.md` and `brulion-uilayout`.
+@derive(Eq, Hash, Show, std.Json)
+pub struct LayoutPlace {
+    pub name: str
+    pub items: Vec<str>
+}
+
+/// Parsed UI layout configuration with non-fatal diagnostic warnings.
+@derive(Eq, Show, std.Json)
+pub struct UiLayoutConfig {
+    pub places: Vec<LayoutPlace> = []
+    pub warnings: Vec<str> = []
+}
+
+/// Typed notebook settings persisted in `.brulion/config.json` and/or `Notebook settings.md`
+/// (`docs/NOTEBOOK-SETTINGS.md`, `docs/SYNTAX.md` §1).
+@derive(Eq, Show, std.Json)
+pub struct NotebookSettings {
+    pub language: str = "en"
+    pub theme: str = "Nocny 2"
+    pub density: str = "comfortable"
+    pub font_scale: f64 = 1.0
+    pub journals_folder: str = "journals"
+    pub pages_folder: str = ""
+    pub templates_folder: str = "templates"
+    pub attachments_folder: str = "assets"
+    pub journal_date_format: str = "YYYY-MM-DD"
+    pub show_line_numbers: bool = false
+    pub spellcheck_enabled: bool = true
+    pub bookmarks: Vec<str> = []
+    pub snippets: Vec<SnippetDef> = []
+    pub layout: UiLayoutConfig = UiLayoutConfig { places: [], warnings: [] }
+}
+
+/// Returns an empty default UI layout configuration (meaning the app's built-in layout applies).
+pub fn default_ui_layout() -> UiLayoutConfig {
+    UiLayoutConfig { places: [], warnings: [] }
+}
+
+/// Returns canonical default [[NotebookSettings]].
+pub fn default_notebook_settings() -> NotebookSettings {
+    NotebookSettings {}
+}
+
+/// Validates every field of `s`, enforcing supported locales (`en`/`pl`/`de`),
+/// Nocny 2 / Papier 2 themes, density (`compact`/`comfortable`), finite `font_scale` in `0.75..=2.0`,
+/// vault-confined folder and bookmark paths via `brulion_vault`, safe journal date format,
+/// and well-formed snippet definitions.
+pub fn validate_settings(s: NotebookSettings) -> () fails { SettingsError } {
+    if s.language != "en" && s.language != "pl" && s.language != "de" {
+        fail .InvalidLanguage
+    }
+    if s.theme != "Nocny 2" && s.theme != "Papier 2" {
+        fail .InvalidTheme
+    }
+    if s.density != "compact" && s.density != "comfortable" {
+        fail .InvalidDensity
+    }
+    // Note: !(x >= 0.75 && x <= 2.0) also rejects NaN and +/-Infinity.
+    if !(s.font_scale >= 0.75 && s.font_scale <= 2.0) {
+        fail .InvalidFontScale
+    }
+    validate_required_folder(s.journals_folder)?
+    validate_optional_folder(s.pages_folder)?
+    validate_required_folder(s.templates_folder)?
+    validate_required_folder(s.attachments_folder)?
+    if !is_safe_journal_date_format(s.journal_date_format) {
+        fail .InvalidDateFormat
+    }
+    for bm in s.bookmarks {
+        let checked = try brulion_vault.normalize_vault_rel(bm)
+        if checked.is_err() {
+            fail .InvalidBookmark
+        }
+    }
+    for sn in s.snippets {
+        if sn.name.trim().is_empty()
+            || sn.trigger.trim().is_empty()
+            || contains_control_or_newline(sn.name)
+            || contains_control_or_newline(sn.trigger)
+        {
+            fail .InvalidSnippet
+        }
+    }
+}
+
+/// Parses Brulion's Typst-style UI layout language (`docs/NOTEBOOK-SETTINGS.md` "The layout language"):
+/// `#rail(journals, tasks, |, calendar)`, `#panel(favorites, recent, -pages)`,
+/// `#bottom(journals, tasks, search, calendar, allPages)`, `#tabs(-bar)`, `#more(-trash)`.
+/// Invalid lines, unknown places/items, duplicates, and >5 bottom buttons are skipped with warnings.
+pub fn parse_ui_layout(text: str) -> UiLayoutConfig {
+    let places: Vec<LayoutPlace> = []
+    let warnings: Vec<str> = []
+    let lines = split_lf_lines(text)
+
+    for idx in 0..lines.len() {
+        let line_no = idx + 1u64
+        let line = strip_cr(lines[idx]).trim()
+        if line.is_empty() || line.starts_with("//") {
+            continue
+        }
+        let call = parse_layout_call(line)
+        match call {
+            .None => {
+                warnings.push("line $line_no: no call")
+            }
+            .Some((place_name, raw_args)) => {
+                let vocab = vocabulary_for_place(place_name)
+                if vocab.is_empty() {
+                    warnings.push("line $line_no: no place \"$place_name\"")
+                    continue
+                }
+                let duplicate_place = for existing in places {
+                    if existing.name == place_name {
+                        break true
+                    }
+                } else {
+                    false
+                }
+                if duplicate_place {
+                    warnings.push("line $line_no: a second $place_name")
+                    continue
+                }
+                let items: Vec<str> = []
+                let raw_parts = raw_args.split(",")
+                for raw_item in raw_parts {
+                    let item = raw_item.trim()
+                    let problem = layout_item_problem(place_name, vocab, items, item)
+                    match problem {
+                        .None => items.push(item.clone())
+                        .Some(why) => warnings.push("line $line_no: $why")
+                    }
+                }
+                places.push(LayoutPlace { name: place_name, items })
+            }
+        }
+    }
+
+    UiLayoutConfig { places, warnings }
+}
+
+/// Renders a [[UiLayoutConfig]] back into canonical Typst-style layout calls (`#place(a, b)\n`).
+pub fn render_ui_layout(layout: UiLayoutConfig) -> str {
+    let out = std.bytes.Bytes.new()
+    for place in layout.places {
+        out.push_byte(35u8)
+        out.push_str(place.name)
+        out.push_byte(40u8)
+        out.push_str(std.text.join(place.items, ", "))
+        out.push_str(")\n")
+    }
+    out.to_str() ?? ""
+}
+
+/// Extracts the body of the first ```` ```brulion-layout ```` or `~~~brulion-layout` block
+/// from a Markdown note (empty string when absent or unclosed).
+pub fn extract_layout_block(note_md: str) -> str {
+    let lines = split_lf_lines(note_md)
+    let n = lines.len()
+    let i = 0u64
+    while i < n {
+        let clean = strip_cr(lines[i])
+        let fence_opt = match_named_fence_open(clean, "brulion-layout")
+        if fence_opt is .Some((fence_ch, fence_len)) {
+            let body = std.bytes.Bytes.new()
+            let j = i + 1u64
+            while j < n {
+                let next = strip_cr(lines[j])
+                if is_matching_fence_close(next, fence_ch, fence_len) {
+                    return body.to_str() ?? ""
+                }
+                body.push_str(next)
+                body.push_byte(10u8)
+                j = j + 1u64
+            }
+            return ""
+        }
+        i = i + 1u64
+    }
+    ""
+}
+
+/// Returns the visible items of `place_name` in order (excluding `|` separators and `-hidden` entries),
+/// or `fallback` when `layout` does not mention `place_name`.
+pub fn layout_shown_items(layout: UiLayoutConfig, place_name: str, fallback: Vec<str>) -> Vec<str> {
+    for place in layout.places {
+        if place.name == place_name {
+            let out: Vec<str> = []
+            for item in place.items {
+                if item != "|" && !item.starts_with("-") {
+                    out.push(item.clone())
+                }
+            }
+            return out
+        }
+    }
+    fallback.clone()
+}
+
+/// Renders [[NotebookSettings]] as a human-readable, bidirectional Markdown settings note
+/// (`docs/NOTEBOOK-SETTINGS.md`) with YAML frontmatter (`brulion: settings`),
+/// `## Bookmarks`, `## Snippets` (`brulion-snippet` blocks), and `## Layout` (`brulion-layout` block).
+pub fn render_settings_note(s: NotebookSettings) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("---\n")
+    out.push_str("brulion: settings\n")
+    out.push_str("language: ")
+    out.push_str(encode_yaml_scalar(s.language))
+    out.push_byte(10u8)
+    out.push_str("theme: ")
+    out.push_str(encode_yaml_scalar(s.theme))
+    out.push_byte(10u8)
+    out.push_str("density: ")
+    out.push_str(encode_yaml_scalar(s.density))
+    out.push_byte(10u8)
+    out.push_str("font_scale: ")
+    out.push_str(std.json.encode(s.font_scale))
+    out.push_byte(10u8)
+    out.push_str("journals_folder: ")
+    out.push_str(encode_yaml_scalar(s.journals_folder))
+    out.push_byte(10u8)
+    out.push_str("pages_folder: ")
+    out.push_str(encode_yaml_scalar(s.pages_folder))
+    out.push_byte(10u8)
+    out.push_str("templates_folder: ")
+    out.push_str(encode_yaml_scalar(s.templates_folder))
+    out.push_byte(10u8)
+    out.push_str("attachments_folder: ")
+    out.push_str(encode_yaml_scalar(s.attachments_folder))
+    out.push_byte(10u8)
+    out.push_str("journal_date_format: ")
+    out.push_str(encode_yaml_scalar(s.journal_date_format))
+    out.push_byte(10u8)
+    out.push_str("show_line_numbers: ")
+    out.push_str(if s.show_line_numbers { "true" } else { "false" })
+    out.push_byte(10u8)
+    out.push_str("spellcheck_enabled: ")
+    out.push_str(if s.spellcheck_enabled { "true" } else { "false" })
+    out.push_byte(10u8)
+    out.push_str("---\n")
+    out.push_str("# Notebook settings\n")
+
+    if !s.bookmarks.is_empty() {
+        out.push_str("\n## Bookmarks\n\n")
+        for bm in s.bookmarks {
+            out.push_str("- [[")
+            out.push_str(bm)
+            out.push_str("]]\n")
+        }
+    }
+
+    if !s.snippets.is_empty() {
+        out.push_str("\n## Snippets\n")
+        for sn in s.snippets {
+            let fence = safe_backtick_fence(sn.content)
+            out.push_byte(10u8)
+            out.push_str(fence)
+            out.push_str("brulion-snippet\n")
+            out.push_str("name: ")
+            out.push_str(encode_yaml_scalar(sn.name))
+            out.push_byte(10u8)
+            out.push_str("trigger: ")
+            out.push_str(encode_yaml_scalar(sn.trigger))
+            out.push_byte(10u8)
+            out.push_str("---\n")
+            if !sn.content.is_empty() {
+                out.push_str(sn.content)
+                out.push_byte(10u8)
+            }
+            out.push_str(fence)
+            out.push_byte(10u8)
+        }
+    }
+
+    if !s.layout.places.is_empty() {
+        out.push_str("\n## Layout\n\n")
+        out.push_str("```brulion-layout\n")
+        out.push_str(render_ui_layout(s.layout))
+        out.push_str("```\n")
+    }
+
+    out.to_str() ?? ""
+}
+
+/// Parses a Markdown settings note (`Notebook settings.md` / `Ustawienia notatnika.md`) into
+/// [[NotebookSettings]], starting from defaults and overlaying recognized frontmatter keys
+/// (both `snake_case` and `camelCase` aliases), `## Bookmarks`, `brulion-snippet` blocks,
+/// and the first `brulion-layout` block. Unknown keys are safely ignored.
+pub fn parse_settings_note(md: str) -> NotebookSettings {
+    let s = default_notebook_settings()
+    let lines = split_lf_lines(md)
+    let n = lines.len()
+    let body_start = 0u64
+
+    // 1. Optional YAML frontmatter at top of note
+    if n >= 2u64 && strip_cr(lines[0u64]).trim() == "---" {
+        let close = for j in 1..n {
+            if strip_cr(lines[j]).trim() == "---" {
+                break j
+            }
+        } else {
+            0u64
+        }
+        if close > 0u64 {
+            for j in 1..close {
+                let line = strip_cr(lines[j]).trim()
+                if line.is_empty() || line.starts_with("#") {
+                    continue
+                }
+                if split_kv_line(line) is .Some((raw_key, raw_val)) {
+                    let key = ascii_lower(raw_key)
+                    let val = decode_yaml_scalar(raw_val)
+                    apply_settings_frontmatter_kv(mut s, key, move val, raw_val)
+                }
+            }
+            body_start = close + 1u64
+        }
+    }
+
+    // 2. Body: bookmarks section, brulion-snippet fences, and first brulion-layout fence
+    let in_bookmarks = false
+    let saw_layout = false
+    let i = body_start
+    while i < n {
+        let clean = strip_cr(lines[i])
+        let trimmed = clean.trim()
+
+        if parse_any_fence_open(clean) is .Some((fence_ch, fence_len, fence_lang)) {
+            let block_lines: Vec<str> = []
+            let j = i + 1u64
+            let closed = false
+            while j < n {
+                let next_raw = lines[j]
+                let next_clean = strip_cr(next_raw)
+                if is_matching_fence_close(next_clean, fence_ch, fence_len) {
+                    closed = true
+                    break
+                }
+                block_lines.push(next_raw.clone())
+                j = j + 1u64
+            }
+            if closed {
+                let lang_lo = ascii_lower(fence_lang)
+                if lang_lo == "brulion-layout" && !saw_layout {
+                    saw_layout = true
+                    let layout_src = join_lines_lf(block_lines)
+                    s.layout = parse_ui_layout(layout_src)
+                } else if lang_lo == "brulion-snippet" {
+                    if parse_snippet_block(block_lines) is .Some(sn) {
+                        s.snippets.push(move sn)
+                    }
+                }
+                i = j + 1u64
+                continue
+            } else {
+                break
+            }
+        }
+
+        if trimmed.starts_with("#") {
+            let heading = ascii_lower(strip_heading_hashes(trimmed))
+            in_bookmarks = heading == "bookmarks"
+                || heading == "zakładki"
+                || heading == "zakladki"
+                || heading == "lesezeichen"
+            i = i + 1u64
+            continue
+        }
+
+        if in_bookmarks {
+            if parse_bookmark_bullet(trimmed) is .Some(bm) {
+                s.bookmarks.push(move bm)
+            }
+        }
+        i = i + 1u64
+    }
+
+    s
+}
+
+/// Loads and validates [[NotebookSettings]] from `<root>/.brulion/config.json`.
+/// Returns [[default_notebook_settings]] when `.brulion/config.json` does not exist yet;
+/// fails explicitly on malformed JSON, I/O failure, or invalid/escaping setting values.
+pub fn load_notebook_settings(root: str) -> NotebookSettings needs { std.sys.Fs } fails { SettingsError } {
+    let clean_root = check_settings_root(root)?
+    let cfg_path = "$clean_root/.brulion/config.json"
+    let exists = std.sys.Fs.exists(cfg_path) catch {
+        std.sys.IoError { .. } => fail .IoError
+    }
+    if !exists {
+        return default_notebook_settings()
+    }
+    let raw = std.sys.Fs.read_text(cfg_path) catch {
+        std.sys.IoError { .. } => fail .IoError
+        std.Malformed { .. } => fail .InvalidJson
+    }
+    let decoded = std.json.decode<NotebookSettings>(raw) catch {
+        std.json.Bad { .. } => fail .InvalidJson
+    }
+    validate_settings(decoded)?
+    decoded
+}
+
+/// Validates and saves [[NotebookSettings]] to `<root>/.brulion/config.json`.
+pub fn save_notebook_settings(root: str, s: NotebookSettings) -> () needs { std.sys.Fs } fails { SettingsError } {
+    let clean_root = check_settings_root(root)?
+    validate_settings(s)?
+    let meta_dir = "$clean_root/.brulion"
+    std.sys.Fs.make_dir_all(meta_dir) catch {
+        std.sys.IoError { .. } => fail .IoError
+    }
+    let cfg_path = "$meta_dir/config.json"
+    let json = std.json.encode(s)
+    std.sys.write_text(cfg_path, "$json\n") catch {
+        std.sys.IoError { .. } => fail .IoError
+    }
+}
+
+// =============================================================================
+// Internal helpers (settings, YAML scalars, layout parser)
+// =============================================================================
+
+priv fn check_settings_root(root: str) -> str fails { SettingsError } {
+    let b: [u8] = root
+    if b.len() == 0u64 {
+        fail .InvalidRoot
+    }
+    for i in 0..b.len() {
+        if b[i] == 0u8 {
+            fail .InvalidRoot
+        }
+    }
+    strip_root_slashes(root)
+}
+
+priv fn validate_required_folder(folder: str) -> () fails { SettingsError } {
+    if folder.is_empty() {
+        fail .InvalidFolder
+    }
+    let res = try brulion_vault.normalize_vault_rel(folder)
+    if res.is_err() {
+        fail .InvalidFolder
+    }
+}
+
+priv fn validate_optional_folder(folder: str) -> () fails { SettingsError } {
+    if folder.is_empty() {
+        return
+    }
+    let res = try brulion_vault.normalize_vault_rel(folder)
+    if res.is_err() {
+        fail .InvalidFolder
+    }
+}
+
+priv fn is_safe_journal_date_format(fmt: str) -> bool {
+    let b: [u8] = fmt
+    if b.len() == 0u64 || b.len() > 64u64 {
+        return false
+    }
+    if b[0u64] == 46u8 || b[0u64] == 47u8 || b[0u64] == 92u8 {
+        return false
+    }
+    let has_date_token = false
+    for i in 0..b.len() {
+        let ch = b[i]
+        if ch == 46u8 && i + 1u64 < b.len() && b[i + 1u64] == 46u8 {
+            return false
+        }
+        let is_alpha = (ch >= 65u8 && ch <= 90u8) || (ch >= 97u8 && ch <= 122u8)
+        let is_digit = ch >= 48u8 && ch <= 57u8
+        let is_sep = ch == 45u8 || ch == 95u8 || ch == 46u8 || ch == 32u8
+        if !is_alpha && !is_digit && !is_sep {
+            return false
+        }
+        if ch == 89u8 || ch == 121u8 || ch == 77u8 || ch == 68u8 || ch == 100u8 {
+            has_date_token = true
+        }
+    }
+    has_date_token
+}
+
+priv fn contains_control_or_newline(s: str) -> bool {
+    let b: [u8] = s
+    for i in 0..b.len() {
+        if b[i] < 32u8 {
+            return true
+        }
+    }
+    false
+}
+
+priv fn apply_settings_frontmatter_kv(mut s: NotebookSettings, key: str, move val: str, raw_val: str) {
+    if key == "language" || key == "lang" {
+        if val == "en" || val == "pl" || val == "de" {
+            s.language = val
+        }
+    } else if key == "theme" {
+        if val == "Nocny 2" || val == "Papier 2" {
+            s.theme = val
+        }
+    } else if key == "density" {
+        if val == "compact" || val == "comfortable" {
+            s.density = val
+        }
+    } else if key == "font_scale" || key == "fontscale" {
+        let parsed: Option<f64> = try std.num.parse_f64(val)
+        if parsed is .Some(v) && v >= 0.75 && v <= 2.0 {
+            s.font_scale = v
+        }
+    } else if key == "journals_folder" || key == "journalsfolder" {
+        let checked = try brulion_vault.normalize_vault_rel(val)
+        if checked is .Ok(norm) {
+            s.journals_folder = norm
+        }
+    } else if key == "pages_folder" || key == "pagesfolder" || key == "newpagesfolder" || key == "new_pages_folder" {
+        if val.is_empty() {
+            s.pages_folder = ""
+        } else {
+            let checked = try brulion_vault.normalize_vault_rel(val)
+            if checked is .Ok(norm) {
+                s.pages_folder = norm
+            }
+        }
+    } else if key == "templates_folder" || key == "templatesfolder" {
+        let checked = try brulion_vault.normalize_vault_rel(val)
+        if checked is .Ok(norm) {
+            s.templates_folder = norm
+        }
+    } else if key == "attachments_folder" || key == "attachmentsfolder" {
+        let checked = try brulion_vault.normalize_vault_rel(val)
+        if checked is .Ok(norm) {
+            s.attachments_folder = norm
+        }
+    } else if key == "journal_date_format" || key == "journaldateformat" || key == "journalfileformat" || key == "journal_file_format" {
+        if is_safe_journal_date_format(val) {
+            s.journal_date_format = val
+        }
+    } else if key == "show_line_numbers" || key == "showlinenumbers" {
+        if parse_yaml_bool(val) is .Some(bv) {
+            s.show_line_numbers = bv
+        }
+    } else if key == "spellcheck_enabled" || key == "spellcheckenabled" {
+        if parse_yaml_bool(val) is .Some(bv) {
+            s.spellcheck_enabled = bv
+        }
+    } else if key == "bookmarks" {
+        let items = parse_inline_yaml_list(raw_val)
+        for item in items {
+            if !item.is_empty() {
+                s.bookmarks.push(item.clone())
+            }
+        }
+    }
+}
+
+priv fn parse_yaml_bool(val: str) -> Option<bool> {
+    let lo = ascii_lower(val.trim())
+    if lo == "true" || lo == "yes" || lo == "tak" {
+        .Some(true)
+    } else if lo == "false" || lo == "no" || lo == "nie" {
+        .Some(false)
+    } else {
+        .None
+    }
+}
+
+priv fn parse_inline_yaml_list(raw: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let t = raw.trim()
+    let b: [u8] = t
+    if b.len() < 2u64 || b[0u64] != 91u8 || b[b.len() - 1u64] != 93u8 {
+        return out
+    }
+    let inner = slice_bytes_str(b, 1u64, b.len() - 1u64).trim()
+    if inner.is_empty() {
+        return out
+    }
+    for part in inner.split(",") {
+        let v = decode_yaml_scalar(part)
+        if !v.is_empty() {
+            out.push(move v)
+        }
+    }
+    out
+}
+
+priv fn parse_bookmark_bullet(trimmed: str) -> Option<str> {
+    let b: [u8] = trimmed
+    if b.len() < 3u64 {
+        return .None
+    }
+    if (b[0u64] != 45u8 && b[0u64] != 42u8) || b[1u64] != 32u8 {
+        return .None
+    }
+    let rest = slice_bytes_str(b, 2u64, b.len()).trim()
+    if rest.is_empty() {
+        return .None
+    }
+    let rb: [u8] = rest
+    if rb.len() >= 4u64
+        && rb[0u64] == 91u8
+        && rb[1u64] == 91u8
+        && rb[rb.len() - 2u64] == 93u8
+        && rb[rb.len() - 1u64] == 93u8
+    {
+        let inner = slice_bytes_str(rb, 2u64, rb.len() - 2u64).trim()
+        if inner.is_empty() { .None } else { .Some(move inner) }
+    } else {
+        .Some(move rest)
+    }
+}
+
+priv fn parse_snippet_block(lines: Vec<str>) -> Option<SnippetDef> {
+    let n = lines.len()
+    let sep_idx = for i in 0..n {
+        if strip_cr(lines[i]).trim() == "---" {
+            break i
+        }
+    } else {
+        n
+    }
+    if sep_idx >= n {
+        return .None
+    }
+    let name = ""
+    let trigger = ""
+    for i in 0..sep_idx {
+        let clean = strip_cr(lines[i]).trim()
+        if clean.is_empty() {
+            continue
+        }
+        if split_kv_line(clean) is .Some((raw_k, raw_v)) {
+            let k = ascii_lower(raw_k)
+            let v = decode_yaml_scalar(raw_v)
+            if k == "name" {
+                name = v
+            } else if k == "trigger" {
+                trigger = v
+            }
+        }
+    }
+    if name.is_empty() || trigger.is_empty() {
+        return .None
+    }
+    let body_lines: Vec<str> = []
+    for i in (sep_idx + 1u64)..n {
+        body_lines.push(lines[i].clone())
+    }
+    let content = join_lines_lf(body_lines)
+    .Some(SnippetDef { name, trigger, content })
+}
+
+priv fn safe_backtick_fence(content: str) -> str {
+    let max_run = 2u64
+    let b: [u8] = content
+    let i = 0u64
+    while i < b.len() {
+        if b[i] == 96u8 {
+            let run = 0u64
+            while i + run < b.len() && b[i + run] == 96u8 {
+                run = run + 1u64
+            }
+            if run > max_run {
+                max_run = run
+            }
+            i = i + run
+        } else {
+            i = i + 1u64
+        }
+    }
+    let out = std.bytes.Bytes.with_capacity(max_run + 1u64)
+    for _ in 0..(max_run + 1u64) {
+        out.push_byte(96u8)
+    }
+    out.to_str() ?? "```"
+}
+
+priv fn vocabulary_for_place(name: str) -> Vec<str> {
+    if name == "rail" {
+        [
+            "journals"
+            "calendar"
+            "tasks"
+            "habits"
+            "gym"
+            "flashcards"
+            "allPages"
+            "tags"
+            "graph"
+            "search"
+        ]
+    } else if name == "panel" {
+        ["pages", "favorites", "recent"]
+    } else if name == "tabs" {
+        ["bar"]
+    } else if name == "more" {
+        [
+            "favorite"
+            "rename"
+            "move"
+            "history"
+            "find"
+            "replace"
+            "newTab"
+            "newWindow"
+            "splitView"
+            "sidePanel"
+            "otherApp"
+            "reveal"
+            "qrCode"
+            "pictureText"
+            "addProperty"
+            "ignoreTasks"
+            "noteMode"
+            "noteOptions"
+            "notifications"
+            "importNotes"
+            "trash"
+        ]
+    } else if name == "bottom" {
+        [
+            "journals"
+            "calendar"
+            "search"
+            "tasks"
+            "habits"
+            "gym"
+            "flashcards"
+            "allPages"
+            "tags"
+            "graph"
+        ]
+    } else {
+        []
+    }
+}
+
+priv fn layout_item_problem(
+    place_name: str
+    vocab: Vec<str>
+    items: Vec<str>
+    item: str
+) -> Option<str> {
+    if item.is_empty() {
+        return .Some("an empty item")
+    }
+    if item == "|" {
+        return .None
+    }
+    let base_name = if item.starts_with("-") {
+        let ib: [u8] = item
+        slice_bytes_str(ib, 1u64, ib.len())
+    } else {
+        item.clone()
+    }
+    let in_vocab = for k in vocab {
+        if k == base_name {
+            break true
+        }
+    } else {
+        false
+    }
+    if !in_vocab {
+        return .Some("\"$base_name\" is no item of $place_name")
+    }
+    let hidden = "-$base_name"
+    let already_present = for existing in items {
+        if existing == base_name || existing == hidden {
+            break true
+        }
+    } else {
+        false
+    }
+    if already_present {
+        return .Some("\"$base_name\" is in $place_name twice")
+    }
+    if place_name == "bottom" && !item.starts_with("-") {
+        let visible_count = 0u64
+        for existing in items {
+            if existing != "|" && !existing.starts_with("-") {
+                visible_count = visible_count + 1u64
+            }
+        }
+        if visible_count >= MAX_BOTTOM_BUTTONS {
+            return .Some("more than $MAX_BOTTOM_BUTTONS bottom buttons: \"$item\" left out")
+        }
+    }
+    .None
+}
+
+/// Parses `#<name>(<args>)` where `<name>` matches `[A-Za-z][A-Za-z0-9]*`.
+priv fn parse_layout_call(line: str) -> Option<(str, str)> {
+    let b: [u8] = line
+    let n = b.len()
+    if n < 4u64 || b[0u64] != 35u8 || b[n - 1u64] != 41u8 {
+        return .None
+    }
+    let c1 = b[1u64]
+    if !((c1 >= 65u8 && c1 <= 90u8) || (c1 >= 97u8 && c1 <= 122u8)) {
+        return .None
+    }
+    let i = 2u64
+    while i < n && ((b[i] >= 65u8 && b[i] <= 90u8) || (b[i] >= 97u8 && b[i] <= 122u8) || (b[i] >= 48u8 && b[i] <= 57u8)) {
+        i = i + 1u64
+    }
+    if i >= n - 1u64 || b[i] != 40u8 {
+        return .None
+    }
+    let name = slice_bytes_str(b, 1u64, i)
+    let args = slice_bytes_str(b, i + 1u64, n - 1u64)
+    .Some((move name, move args))
+}
+
+priv fn parse_any_fence_open(line: str) -> Option<(u8, u64, str)> {
+    let b: [u8] = line
+    let n = b.len()
+    let i = 0u64
+    while i < n && (b[i] == 32u8 || b[i] == 9u8) {
+        i = i + 1u64
+    }
+    if i >= n || (b[i] != 96u8 && b[i] != 126u8) {
+        return .None
+    }
+    let fch = b[i]
+    let start = i
+    while i < n && b[i] == fch {
+        i = i + 1u64
+    }
+    let flen = i - start
+    if flen < 3u64 {
+        return .None
+    }
+    let info = slice_bytes_str(b, i, n).trim()
+    .Some((fch, flen, move info))
+}
+
+priv fn match_named_fence_open(line: str, expected_lang: str) -> Option<(u8, u64)> {
+    if parse_any_fence_open(line) is .Some((fch, flen, info)) {
+        if ascii_lower(info) == expected_lang {
+            return .Some((fch, flen))
+        }
+    }
+    .None
+}
+
+priv fn is_matching_fence_close(line: str, fence_ch: u8, fence_len: u64) -> bool {
+    let trimmed = line.trim()
+    let b: [u8] = trimmed
+    if b.len() != fence_len {
+        return false
+    }
+    for i in 0..b.len() {
+        if b[i] != fence_ch {
+            return false
+        }
+    }
+    true
+}
+
+priv fn strip_heading_hashes(trimmed: str) -> str {
+    let b: [u8] = trimmed
+    let i = 0u64
+    while i < b.len() && b[i] == 35u8 {
+        i = i + 1u64
+    }
+    slice_bytes_str(b, i, b.len()).trim()
+}
+
+priv fn split_kv_line(line: str) -> Option<(str, str)> {
+    let b: [u8] = line
+    let colon = for i in 0..b.len() {
+        if b[i] == 58u8 {
+            break i
+        }
+    } else {
+        b.len()
+    }
+    if colon == 0u64 || colon >= b.len() {
+        return .None
+    }
+    let key = slice_bytes_str(b, 0u64, colon).trim()
+    let val = slice_bytes_str(b, colon + 1u64, b.len()).trim()
+    if key.is_empty() {
+        .None
+    } else {
+        .Some((move key, move val))
+    }
+}
+
+priv fn encode_yaml_scalar(value: str) -> str {
+    if is_plain_yaml_scalar(value) {
+        return value.clone()
+    }
+    let b: [u8] = value
+    let out = std.bytes.Bytes.with_capacity(b.len() + 4u64)
+    out.push_byte(34u8)
+    for i in 0..b.len() {
+        let ch = b[i]
+        if ch == 92u8 {
+            out.push_str(r"\\")
+        } else if ch == 34u8 {
+            out.push_str(r#"\""#)
+        } else if ch == 10u8 {
+            out.push_str(r"\n")
+        } else if ch == 13u8 {
+            out.push_str(r"\r")
+        } else if ch == 9u8 {
+            out.push_str(r"\t")
+        } else {
+            out.push_byte(ch)
+        }
+    }
+    out.push_byte(34u8)
+    out.to_str() ?? "\"\""
+}
+
+priv fn is_plain_yaml_scalar(value: str) -> bool {
+    let b: [u8] = value
+    let n = b.len()
+    if n == 0u64 {
+        return false
+    }
+    if b[0u64] == 32u8 || b[0u64] == 9u8 || b[n - 1u64] == 32u8 || b[n - 1u64] == 9u8 {
+        return false
+    }
+    let first = b[0u64]
+    if first == 34u8 || first == 39u8 || first == 91u8 || first == 93u8
+        || first == 123u8 || first == 125u8 || first == 38u8 || first == 42u8
+        || first == 33u8 || first == 124u8 || first == 62u8 || first == 37u8
+        || first == 64u8 || first == 96u8 || first == 35u8 || first == 44u8
+        || first == 63u8 || first == 45u8
+    {
+        return false
+    }
+    for i in 0..n {
+        let ch = b[i]
+        if ch == 10u8 || ch == 13u8 || ch == 9u8 || ch == 34u8 || ch == 92u8 {
+            return false
+        }
+        if ch == 58u8 && i + 1u64 < n && b[i + 1u64] == 32u8 {
+            return false
+        }
+        if ch == 32u8 && i + 1u64 < n && b[i + 1u64] == 35u8 {
+            return false
+        }
+    }
+    true
+}
+
+priv fn decode_yaml_scalar(raw: str) -> str {
+    let t = raw.trim()
+    let b: [u8] = t
+    let n = b.len()
+    if n >= 2u64 && b[0u64] == 34u8 && b[n - 1u64] == 34u8 {
+        let out = std.bytes.Bytes.with_capacity(n)
+        let i = 1u64
+        while i + 1u64 < n {
+            if b[i] == 92u8 && i + 2u64 < n {
+                let esc = b[i + 1u64]
+                if esc == 110u8 {
+                    out.push_byte(10u8)
+                } else if esc == 114u8 {
+                    out.push_byte(13u8)
+                } else if esc == 116u8 {
+                    out.push_byte(9u8)
+                } else if esc == 34u8 {
+                    out.push_byte(34u8)
+                } else if esc == 92u8 {
+                    out.push_byte(92u8)
+                } else {
+                    out.push_byte(esc)
+                }
+                i = i + 2u64
+            } else {
+                out.push_byte(b[i])
+                i = i + 1u64
+            }
+        }
+        return out.to_str() ?? ""
+    }
+    if n >= 2u64 && b[0u64] == 39u8 && b[n - 1u64] == 39u8 {
+        let out = std.bytes.Bytes.with_capacity(n)
+        let i = 1u64
+        while i + 1u64 < n {
+            if b[i] == 39u8 && i + 2u64 < n && b[i + 1u64] == 39u8 {
+                out.push_byte(39u8)
+                i = i + 2u64
+            } else {
+                out.push_byte(b[i])
+                i = i + 1u64
+            }
+        }
+        return out.to_str() ?? ""
+    }
+    t
+}
+
+priv fn split_lf_lines(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let b: [u8] = text
+    let n = b.len()
+    let start = 0u64
+    let i = 0u64
+    while i < n {
+        if b[i] == 10u8 {
+            out.push(slice_bytes_str(b, start, i))
+            start = i + 1u64
+        }
+        i = i + 1u64
+    }
+    if start < n {
+        out.push(slice_bytes_str(b, start, n))
+    }
+    out
+}
+
+priv fn join_lines_lf(lines: Vec<str>) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 0..lines.len() {
+        if i > 0u64 {
+            out.push_byte(10u8)
+        }
+        out.push_str(lines[i])
+    }
+    out.to_str() ?? ""
+}
+
+priv fn strip_cr(line: str) -> str {
+    let b: [u8] = line
+    if b.len() > 0u64 && b[b.len() - 1u64] == 13u8 {
+        slice_bytes_str(b, 0u64, b.len() - 1u64)
+    } else {
+        line.clone()
+    }
+}

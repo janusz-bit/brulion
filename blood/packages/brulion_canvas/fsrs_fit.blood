@@ -1,0 +1,612 @@
+namespace brulion_canvas
+
+// =============================================================================
+// FSRS-6 Numerical Parameter Optimizer (`flashcards.fitFsrs`)
+// & Image Occlusion Flashcards (`flashcards.saveOcclusion`)
+// Reference: rust/crates/brulion-fsrsfit/src/lib.rs & docs/SYNTAX.md §15
+// =============================================================================
+
+/// Exact 21 FSRS-6 parameter domain bounds matching `rust/crates/brulion-fsrsfit/src/lib.rs::BOUNDS`.
+pub fn fsrs_weight_bounds() -> Vec<WeightBound> {
+    [
+        WeightBound { min: 0.001, max: 100.0 }  // w0: initial stability (Again)
+        WeightBound { min: 0.001, max: 100.0 }  // w1: initial stability (Hard)
+        WeightBound { min: 0.001, max: 100.0 }  // w2: initial stability (Good)
+        WeightBound { min: 0.001, max: 100.0 }  // w3: initial stability (Easy)
+        WeightBound { min: 1.0,   max: 10.0 }   // w4: initial difficulty base
+        WeightBound { min: 0.001, max: 4.0 }    // w5: initial difficulty grade slope
+        WeightBound { min: 0.001, max: 4.0 }    // w6: difficulty delta rate
+        WeightBound { min: 0.001, max: 0.75 }   // w7: difficulty mean reversion
+        WeightBound { min: 0.0,   max: 4.5 }    // w8: recall stability factor exp(w8)
+        WeightBound { min: 0.0,   max: 0.8 }    // w9: recall stability S^-w9
+        WeightBound { min: 0.001, max: 3.5 }    // w10: recall retrievability factor
+        WeightBound { min: 0.001, max: 5.0 }    // w11: lapse stability multiplier
+        WeightBound { min: 0.001, max: 0.25 }   // w12: lapse difficulty exponent
+        WeightBound { min: 0.001, max: 0.9 }    // w13: lapse stability exponent
+        WeightBound { min: 0.0,   max: 4.0 }    // w14: lapse retrievability factor
+        WeightBound { min: 0.0,   max: 1.0 }    // w15: hard penalty
+        WeightBound { min: 1.0,   max: 6.0 }    // w16: easy bonus
+        WeightBound { min: 0.0,   max: 2.0 }    // w17: short-term stability scale
+        WeightBound { min: 0.0,   max: 2.0 }    // w18: short-term grade offset
+        WeightBound { min: 0.01,  max: 0.8 }    // w19: short-term stability exponent
+        WeightBound { min: 0.1,   max: 0.8 }    // w20: power-law forgetting decay
+    ]
+}
+
+/// Projects any weight vector onto the exact 21-parameter FSRS-6 feasible box.
+/// Non-finite or missing entries fall back to `brulion_fsrs.FSRS6_DEFAULT_WEIGHTS`.
+pub fn clip_weights(w: Vec<f64>) -> Vec<f64> {
+    let bounds = fsrs_weight_bounds()
+    let out: Vec<f64> = Vec.with_capacity(FSRS_PARAM_COUNT)
+    for i in 0..FSRS_PARAM_COUNT {
+        let b = bounds[i]
+        let val = if i < w.len() && w[i].is_finite() {
+            std.f64.clamp(w[i], b.min, b.max)
+        } else {
+            std.f64.clamp(brulion_fsrs.FSRS6_DEFAULT_WEIGHTS[i], b.min, b.max)
+        }
+        out.push(val)
+    }
+    out
+}
+
+/// Checks whether `weights` has exactly 21 finite entries strictly inside `fsrs_weight_bounds()`.
+pub fn weights_within_bounds(weights: Vec<f64>) -> bool {
+    if weights.len() != FSRS_PARAM_COUNT {
+        return false
+    }
+    let bounds = fsrs_weight_bounds()
+    for i in 0..FSRS_PARAM_COUNT {
+        let wi = weights[i]
+        let b = bounds[i]
+        if !wi.is_finite() || wi < b.min || wi > b.max {
+            return false
+        }
+    }
+    true
+}
+
+priv fn weights_vec_to_array(w: Vec<f64>) -> [f64; 21] {
+    let clipped = clip_weights(w)
+    brulion_fsrs.weights_to_array(clipped)
+}
+
+/// Computes scale-normalized L2 regularization penalty toward `brulion_fsrs.FSRS6_DEFAULT_WEIGHTS`.
+priv fn l2_prior_penalty(w: [f64; 21], l2_lambda: f64) -> f64 {
+    if !l2_lambda.is_finite() || l2_lambda <= 0.0 {
+        return 0.0
+    }
+    let sum_sq = 0.0
+    for i in 0..FSRS_PARAM_COUNT {
+        let w0 = brulion_fsrs.FSRS6_DEFAULT_WEIGHTS[i]
+        let denom = std.f64.abs(w0) + 0.1
+        let diff = (w[i] - w0) / denom
+        sum_sq = sum_sq + diff * diff
+    }
+    l2_lambda * sum_sq
+}
+
+/// Core FSRS-6 replay evaluating mean binary cross-entropy log loss + L2 prior over `traces`.
+priv fn eval_fsrs_loss_arr(traces: [CardReviewTrace], w: [f64; 21], l2_lambda: f64) -> (f64, u64) {
+    let w20 = w[20u64]
+    let sum_loss = 0.0
+    let scored = 0u64
+
+    for t_idx in 0..traces.len() {
+        let reviews = traces[t_idx].reviews.view_of()
+        if reviews.len() < 2u64 {
+            continue
+        }
+        let first = reviews[0u64]
+        let s = brulion_fsrs.initial_stability(first.grade, w)
+        let d = brulion_fsrs.initial_difficulty(first.grade, w)
+
+        for r_idx in 1..reviews.len() {
+            let obs = reviews[r_idx]
+            let dt = if obs.elapsed_days.is_finite() && obs.elapsed_days > 0.0 {
+                obs.elapsed_days
+            } else {
+                0.0
+            }
+            if dt >= 1.0 {
+                let r_raw = brulion_fsrs.retrievability(dt, s, w20)
+                let r = std.f64.clamp(r_raw, 1e-6, 1.0 - 1e-6)
+                let loss_i = if obs.grade is .Again {
+                    -std.f64.ln(1.0 - r)
+                } else {
+                    -std.f64.ln(r)
+                }
+                sum_loss = sum_loss + loss_i
+                scored = scored + 1u64
+                let next_s = brulion_fsrs.next_stability(d, s, r_raw, obs.grade, w)
+                let next_d = brulion_fsrs.next_difficulty(d, obs.grade, w)
+                s = next_s
+                d = next_d
+            } else {
+                let next_s = brulion_fsrs.short_term_stability(s, obs.grade, w)
+                let next_d = brulion_fsrs.next_difficulty(d, obs.grade, w)
+                s = next_s
+                d = next_d
+            }
+        }
+    }
+
+    let mean_bce = if scored == 0u64 {
+        0.0
+    } else {
+        sum_loss / scored.to_f64()
+    }
+    let pen = l2_prior_penalty(w, l2_lambda)
+    (mean_bce + pen, scored)
+}
+
+/// Computes exact FSRS-6 retrievability binary cross-entropy log loss + optional L2 prior
+/// toward `brulion_fsrs.FSRS6_DEFAULT_WEIGHTS`.
+pub fn compute_fsrs_log_loss(
+    traces: Vec<CardReviewTrace>
+    weights: Vec<f64>
+    l2_lambda: f64
+) -> f64 {
+    let w = weights_vec_to_array(weights)
+    let (loss, _) = eval_fsrs_loss_arr(traces.view_of(), w, l2_lambda)
+    loss
+}
+
+/// Computes 10-bin calibration RMSE (`RMSE(bins)`) in `[0.0, 1.0]` over scored reviews.
+pub fn compute_fsrs_rmse_bins(traces: Vec<CardReviewTrace>, weights: Vec<f64>) -> f64 {
+    let w = weights_vec_to_array(weights)
+    eval_rmse_bins_arr(traces.view_of(), w)
+}
+
+priv fn eval_rmse_bins_arr(traces: [CardReviewTrace], w: [f64; 21]) -> f64 {
+    let w20 = w[20u64]
+    let counts: Vec<u64> = Vec.filled(10u64, 0u64)
+    let sum_r: Vec<f64> = Vec.filled(10u64, 0.0)
+    let sum_y: Vec<f64> = Vec.filled(10u64, 0.0)
+    let total = 0u64
+
+    for t_idx in 0..traces.len() {
+        let reviews = traces[t_idx].reviews.view_of()
+        if reviews.len() < 2u64 {
+            continue
+        }
+        let first = reviews[0u64]
+        let s = brulion_fsrs.initial_stability(first.grade, w)
+        let d = brulion_fsrs.initial_difficulty(first.grade, w)
+
+        for r_idx in 1..reviews.len() {
+            let obs = reviews[r_idx]
+            let dt = if obs.elapsed_days.is_finite() && obs.elapsed_days > 0.0 {
+                obs.elapsed_days
+            } else {
+                0.0
+            }
+            if dt >= 1.0 {
+                let r_raw = brulion_fsrs.retrievability(dt, s, w20)
+                let r = std.f64.clamp(r_raw, 0.0, 1.0)
+                let y = if obs.grade is .Again { 0.0 } else { 1.0 }
+                let raw_bin = std.f64.floor(r * 10.0).to_i64()
+                let bin = std.num.clamp(raw_bin, 0i64, 9i64).to_u64()
+                counts[bin] = counts[bin] + 1u64
+                sum_r[bin] = sum_r[bin] + r
+                sum_y[bin] = sum_y[bin] + y
+                total = total + 1u64
+                let next_s = brulion_fsrs.next_stability(d, s, r_raw, obs.grade, w)
+                let next_d = brulion_fsrs.next_difficulty(d, obs.grade, w)
+                s = next_s
+                d = next_d
+            } else {
+                let next_s = brulion_fsrs.short_term_stability(s, obs.grade, w)
+                let next_d = brulion_fsrs.next_difficulty(d, obs.grade, w)
+                s = next_s
+                d = next_d
+            }
+        }
+    }
+
+    if total == 0u64 {
+        return 0.0
+    }
+    let total_f = total.to_f64()
+    let weighted_sq = 0.0
+    for b in 0..10u64 {
+        let c = counts[b]
+        if c > 0u64 {
+            let cf = c.to_f64()
+            let diff = (sum_r[b] - sum_y[b]) / cf
+            weighted_sq = weighted_sq + (cf / total_f) * diff * diff
+        }
+    }
+    std.f64.sqrt(std.f64.max(weighted_sq, 0.0))
+}
+
+priv fn validate_traces_and_count(traces: [CardReviewTrace]) -> u64 fails { CanvasError } {
+    let scored = 0u64
+    let total_reviews = 0u64
+    for t_idx in 0..traces.len() {
+        let reviews = traces[t_idx].reviews.view_of()
+        for r_idx in 0..reviews.len() {
+            let obs = reviews[r_idx]
+            if !obs.elapsed_days.is_finite() || obs.elapsed_days < 0.0 {
+                fail .NonFiniteCoord("review observation elapsed_days must be finite and >= 0")
+            }
+            total_reviews = total_reviews + 1u64
+            if total_reviews > MAX_FSRS_FIT_SAMPLES * 4u64 {
+                fail .LimitExceeded("review trace exceeds maximum review count")
+            }
+            if r_idx > 0u64 && obs.elapsed_days >= 1.0 {
+                scored = scored + 1u64
+                if scored > MAX_FSRS_FIT_SAMPLES {
+                    fail .LimitExceeded("scored review count exceeds limit")
+                }
+            }
+        }
+    }
+    if scored == 0u64 {
+        fail .InsufficientSamples("at least one long-term review (elapsed_days >= 1.0 after initial review) is required")
+    }
+    scored
+}
+
+priv fn arr_from_vec_clipped(w: Vec<f64>) -> [f64; 21] {
+    let c = clip_weights(w)
+    brulion_fsrs.weights_to_array(c)
+}
+
+priv fn vec_from_arr(w: [f64; 21]) -> Vec<f64> {
+    let out: Vec<f64> = Vec.with_capacity(FSRS_PARAM_COUNT)
+    for i in 0..FSRS_PARAM_COUNT {
+        out.push(w[i])
+    }
+    out
+}
+
+/// Fits the 21 FSRS-6 parameters to observed card review traces via projected coordinate descent
+/// with curvature-aware backtracking line search over `brulion_fsrs` power-forgetting dynamics.
+///
+/// Guarantees:
+/// - `result.final_loss <= result.initial_loss`,
+/// - all 21 fitted weights lie strictly inside `fsrs_weight_bounds()`,
+/// - zero ambient authority, deterministic across runs.
+pub fn fit_fsrs_weights(traces: Vec<CardReviewTrace>, max_iters: u64) -> FsrsFitResult
+    fails { CanvasError }
+{
+    let trace_view = traces.view_of()
+    let sample_count = validate_traces_and_count(trace_view)?
+    let bounds = fsrs_weight_bounds()
+
+    let w_vec = clip_weights(brulion_fsrs.default_weights_vec())
+    let w_arr = arr_from_vec_clipped(w_vec)
+
+    // Weak L2 prior toward default FSRS-6 weights (0.0 at start, >= 0 everywhere).
+    // Because prior(w0) == 0 and prior(w) >= 0, decreasing the regularized objective
+    // guarantees pure binary cross-entropy loss ALSO strictly decreases (or stays equal).
+    let l2_lambda = 0.0005 / sample_count.to_f64()
+
+    let (initial_loss, _) = eval_fsrs_loss_arr(trace_view, w_arr, 0.0)
+    if !initial_loss.is_finite() {
+        fail .NonFiniteCoord("initial FSRS log loss is not finite")
+    }
+
+    if max_iters == 0u64 {
+        let rmse0 = eval_rmse_bins_arr(trace_view, w_arr)
+        return FsrsFitResult {
+            weights: vec_from_arr(w_arr)
+            initial_loss
+            final_loss: initial_loss
+            rmse_bins: rmse0
+            iterations: 0u64
+            sample_count
+            converged: false
+        }
+    }
+
+    let capped_iters = std.num.min(max_iters, 500u64)
+    let cur_obj = initial_loss
+    let iterations = 0u64
+
+    let converged = for _iter in 0..capped_iters {
+        let iter_start_obj = cur_obj
+        let any_improved = false
+
+        for k in 0..FSRS_PARAM_COUNT {
+            let b = bounds[k]
+            let wk = w_vec[k]
+            let span = b.max - b.min
+            let h = if k < 4u64 {
+                std.f64.max(wk * 1e-4, 1e-5)
+            } else {
+                std.f64.max(span * 1e-4, 1e-5)
+            }
+            let can_plus = wk + h <= b.max
+            let can_minus = wk - h >= b.min
+
+            let f_plus = cur_obj
+            if can_plus {
+                w_vec[k] = wk + h
+                let (fp, _) = eval_fsrs_loss_arr(trace_view, arr_from_vec_clipped(w_vec), l2_lambda)
+                f_plus = fp
+            }
+            let f_minus = cur_obj
+            if can_minus {
+                w_vec[k] = wk - h
+                let (fm, _) = eval_fsrs_loss_arr(trace_view, arr_from_vec_clipped(w_vec), l2_lambda)
+                f_minus = fm
+            }
+            w_vec[k] = wk
+
+            let grad = if can_plus && can_minus {
+                (f_plus - f_minus) / (2.0 * h)
+            } else if can_plus {
+                (f_plus - cur_obj) / h
+            } else if can_minus {
+                (cur_obj - f_minus) / h
+            } else {
+                0.0
+            }
+
+            if !grad.is_finite() || std.f64.abs(grad) < 1e-12 {
+                continue
+            }
+
+            let dir = if grad > 0.0 { -1.0 } else { 1.0 }
+            let max_step = if k < 4u64 {
+                std.f64.min(std.f64.max(wk * 0.5, 0.5), span * 0.25)
+            } else {
+                span * 0.25
+            }
+
+            // Curvature-aware initial step when central stencil is available and convex.
+            let alpha = max_step * 0.5
+            if can_plus && can_minus && f_plus.is_finite() && f_minus.is_finite() {
+                let curv = (f_plus - 2.0 * cur_obj + f_minus) / (h * h)
+                if curv.is_finite() && curv > 1e-6 {
+                    let newton = std.f64.abs(grad) / curv
+                    if newton.is_finite() && newton > 0.0 {
+                        alpha = std.f64.min(newton, max_step)
+                    }
+                }
+            }
+
+            // Projected backtracking line search guaranteeing monotonic objective decrease.
+            let accepted = for _bt in 0..10u64 {
+                let cand = std.f64.clamp(wk + dir * alpha, b.min, b.max)
+                if cand != wk {
+                    w_vec[k] = cand
+                    let (cand_obj, _) = eval_fsrs_loss_arr(trace_view, arr_from_vec_clipped(w_vec), l2_lambda)
+                    if cand_obj.is_finite() && cand_obj < cur_obj - 1e-12 {
+                        cur_obj = cand_obj
+                        any_improved = true
+                        // Try one aggressive step-doubling extension when descent is strong.
+                        let ext = std.f64.clamp(wk + dir * (alpha * 2.0), b.min, b.max)
+                        if ext != cand {
+                            w_vec[k] = ext
+                            let (ext_obj, _) = eval_fsrs_loss_arr(trace_view, arr_from_vec_clipped(w_vec), l2_lambda)
+                            if ext_obj.is_finite() && ext_obj < cur_obj - 1e-12 {
+                                cur_obj = ext_obj
+                            } else {
+                                w_vec[k] = cand
+                            }
+                        }
+                        break true
+                    }
+                }
+                alpha = alpha * 0.5
+                if alpha < 1e-9 {
+                    break false
+                }
+            } else {
+                false
+            }
+            if !accepted {
+                w_vec[k] = wk
+            }
+        }
+
+        iterations = iterations + 1u64
+        if !any_improved || (iter_start_obj - cur_obj) < 1e-7 {
+            break true
+        }
+    } else {
+        false
+    }
+
+    let final_clipped = clip_weights(w_vec)
+    let final_arr = brulion_fsrs.weights_to_array(final_clipped)
+    let (final_pure_loss, _) = eval_fsrs_loss_arr(trace_view, final_arr, 0.0)
+
+    // Safety guard: guarantee `final_loss <= initial_loss` unconditionally.
+    if !final_pure_loss.is_finite() || final_pure_loss > initial_loss {
+        let fallback_w = clip_weights(brulion_fsrs.default_weights_vec())
+        let fallback_arr = brulion_fsrs.weights_to_array(fallback_w)
+        let rmse_fb = eval_rmse_bins_arr(trace_view, fallback_arr)
+        return FsrsFitResult {
+            weights: fallback_w
+            initial_loss
+            final_loss: initial_loss
+            rmse_bins: rmse_fb
+            iterations
+            sample_count
+            converged
+        }
+    }
+
+    let rmse_bins = eval_rmse_bins_arr(trace_view, final_arr)
+    FsrsFitResult {
+        weights: final_clipped
+        initial_loss
+        final_loss: final_pure_loss
+        rmse_bins
+        iterations
+        sample_count
+        converged
+    }
+}
+
+// =============================================================================
+// Image Occlusion Flashcards (`flashcards.saveOcclusion`)
+// =============================================================================
+
+/// Validates an `OcclusionCardSpec`:
+/// - `page_path` passes `brulion_vault.note_rel_path` path jail,
+/// - `image_path` passes `brulion_vault.normalize_vault_rel` path jail,
+/// - non-empty bounded `masks` with unique non-empty IDs,
+/// - every mask strictly confined in normalized `[0.0, 1.0]` coordinates with
+///   `x + width <= 1.0001` and `y + height <= 1.0001`.
+pub fn validate_occlusion(spec: OcclusionCardSpec) -> () fails { CanvasError } {
+    let _ = brulion_vault.note_rel_path(spec.page_path) catch {
+        _ => fail .InvalidPath("occlusion page_path violates vault jail: ${spec.page_path}")
+    }
+    let _ = brulion_vault.normalize_vault_rel(spec.image_path) catch {
+        _ => fail .InvalidPath("occlusion image_path violates vault jail: ${spec.image_path}")
+    }
+    if contains_control_chars(spec.title) {
+        fail .InvalidOcclusion("occlusion title must not contain control characters or newlines")
+    }
+    if spec.masks.is_empty() {
+        fail .InvalidOcclusion("occlusion card requires at least one mask")
+    }
+    if spec.masks.len() > MAX_OCCLUSION_MASKS {
+        fail .LimitExceeded("occlusion mask count exceeds limit (1000)")
+    }
+
+    let seen_ids = Set.new<str>()
+    for i in 0..spec.masks.len() {
+        let m = spec.masks[i]
+        if m.id.is_empty() || contains_control_chars(m.id) {
+            fail .InvalidOcclusion("occlusion mask id must be non-empty without control chars")
+        }
+        if !seen_ids.insert(m.id.clone()) {
+            fail .InvalidOcclusion("duplicate occlusion mask id: ${m.id}")
+        }
+        if contains_control_chars(m.label) {
+            fail .InvalidOcclusion("occlusion mask ${m.id} label contains control characters")
+        }
+        if !m.x.is_finite() || !m.y.is_finite() || !m.width.is_finite() || !m.height.is_finite() {
+            fail .NonFiniteCoord("occlusion mask ${m.id} has non-finite coordinates")
+        }
+        if m.x < 0.0 || m.x > 1.0 || m.y < 0.0 || m.y > 1.0 {
+            fail .InvalidOcclusion("occlusion mask ${m.id} origin (x, y) must be in [0.0, 1.0]")
+        }
+        if m.width <= 0.0 || m.width > 1.0 || m.height <= 0.0 || m.height > 1.0 {
+            fail .InvalidOcclusion("occlusion mask ${m.id} width/height must be in (0.0, 1.0]")
+        }
+        if m.x + m.width > 1.0001 || m.y + m.height > 1.0001 {
+            fail .InvalidOcclusion("occlusion mask ${m.id} extends beyond [0.0, 1.0] bounds")
+        }
+    }
+}
+
+/// Escapes backticks inside serialized JSON as `\u0060` (valid RFC 8259 JSON)
+/// so untrusted labels can never break out of a Markdown triple-backtick fence.
+priv fn escape_backticks_for_fence(json_text: str) -> str {
+    json_text.replace("`", "\\u0060")
+}
+
+/// Sanitizes a label for inline `%%occlusion ...%%` metadata comments (no `%%` or `;;`).
+priv fn sanitize_occlusion_comment_label(label: str) -> str {
+    label.replace("%%", "").replace(";;", ";").trim()
+}
+
+/// Renders a validated `OcclusionCardSpec` into a clean Markdown flashcard note containing
+/// the embedded image, Brulion `%%occlusion ...%%` lines, and a `brulion-occlusion` fenced block.
+pub fn render_occlusion_note(spec: OcclusionCardSpec) -> str fails { CanvasError } {
+    validate_occlusion(spec)?
+    let clean_page = brulion_vault.note_rel_path(spec.page_path) catch {
+        _ => fail .InvalidPath("invalid occlusion page_path")
+    }
+    let clean_image = brulion_vault.normalize_vault_rel(spec.image_path) catch {
+        _ => fail .InvalidPath("invalid occlusion image_path")
+    }
+    let heading = if spec.title.trim().is_empty() {
+        brulion_vault.page_title_from_rel(clean_page)
+    } else {
+        spec.title.trim()
+    }
+
+    let normalized_spec = OcclusionCardSpec {
+        page_path: clean_page
+        image_path: clean_image.clone()
+        title: heading.clone()
+        masks: spec.masks.clone()
+    }
+    let spec_json = escape_backticks_for_fence(std.json.encode(normalized_spec))
+
+    let out = std.text.Builder.with_capacity(256u64 + spec_json.len())
+    out.push_str("# $heading\n\n#flashcards\n\n![[$clean_image]]\n")
+    for i in 0..spec.masks.len() {
+        let m = spec.masks[i]
+        let group = i + 1u64
+        let px = encode_finite_f64(m.x * 100.0)
+        let py = encode_finite_f64(m.y * 100.0)
+        let pw = encode_finite_f64(m.width * 100.0)
+        let ph = encode_finite_f64(m.height * 100.0)
+        let lbl = sanitize_occlusion_comment_label(m.label)
+        if lbl.is_empty() {
+            out.push_str("%%occlusion $group $px $py $pw $ph%%\n")
+        } else {
+            out.push_str("%%occlusion $group $px $py $pw $ph;;$lbl%%\n")
+        }
+    }
+    out.push_str("\n```brulion-occlusion\n")
+    out.push_str(spec_json)
+    out.push_str("\n```\n")
+    out.finish()
+}
+
+/// Parses and validates a `brulion-occlusion` fenced JSON spec block from a Markdown note.
+pub fn parse_occlusion_note(md: str) -> OcclusionCardSpec fails { CanvasError } {
+    let lines = md.lines()
+    let in_block = false
+    let buf = std.text.Builder.with_capacity(256u64)
+
+    let found = for i in 0..lines.len() {
+        let line = lines[i].trim()
+        if !in_block {
+            if line == "```brulion-occlusion" {
+                in_block = true
+            }
+        } else {
+            if line == "```" {
+                break true
+            }
+            if !buf.is_empty() {
+                buf.push_byte(10u8)
+            }
+            buf.push_str(lines[i])
+        }
+    } else {
+        false
+    }
+
+    if !found {
+        fail .InvalidOcclusion("missing brulion-occlusion fenced spec block")
+    }
+    let raw_json = buf.finish()
+    let spec = std.json.decode<OcclusionCardSpec>(raw_json) catch {
+        _ => fail .MalformedJson("malformed JSON in brulion-occlusion block")
+    }
+    validate_occlusion(spec)?
+    spec
+}
+
+/// Validates and saves an image occlusion flashcard note inside a jailed vault, returning its
+/// normalized vault-relative `.md` path.
+pub fn save_occlusion_card(root: str, spec: OcclusionCardSpec) -> str
+    needs { std.sys.Fs }
+    fails { CanvasError }
+{
+    let clean_root = validate_vault_root(root)?
+    let md = render_occlusion_note(spec)?
+    brulion_vault.write_note(clean_root, spec.page_path, md) catch {
+        brulion_vault.JailError.Empty => fail .InvalidPath("empty occlusion note path")
+        brulion_vault.JailError.NullByte => fail .InvalidPath("NUL byte in occlusion note path")
+        brulion_vault.JailError.AbsolutePath => fail .InvalidPath("absolute occlusion note path")
+        brulion_vault.JailError.Traversal => fail .InvalidPath("traversal in occlusion note path")
+        brulion_vault.JailError.HiddenSegment => fail .InvalidPath("hidden segment in occlusion note path")
+        brulion_vault.JailError.IgnoredFolder => fail .InvalidPath("ignored folder in occlusion note path")
+        brulion_vault.JailError.ReservedName => fail .InvalidPath("reserved name in occlusion note path")
+        brulion_vault.JailError.TooLong => fail .InvalidPath("occlusion note path too long")
+        e => fail .IoError(std.text.show(e))
+    }
+}

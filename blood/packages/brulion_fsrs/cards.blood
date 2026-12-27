@@ -1,0 +1,2847 @@
+namespace brulion_fsrs
+
+// =============================================================================
+// Markdown Flashcard Parser, Scheduling Comment Codec, Note-Level `#review`,
+// Due Priority Queue, and Deck Statistics (docs/SYNTAX.md §15).
+// Exact parity with `plugins/fiszki/src/{parser.rs,storage.rs,i18n.rs}`.
+// Zero ambient authority (`caps: []`).
+// =============================================================================
+
+pub const SR_NEW_SEGMENT: str = "2000-01-01,1,250"
+
+/// Syntactic format of a parsed Markdown flashcard.
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum CardKind {
+    Basic
+    Reversed
+    Multiline
+    Multireversed
+    Cloze
+}
+
+/// Configuration for parsing Markdown flashcards from deck notes (docs/SYNTAX.md §15).
+@derive(Eq, Show, std.Json)
+pub struct CardParseConfig {
+    pub deck_tags: Vec<str>
+    pub review_tags: Vec<str>
+    pub single_line_sep: str
+    pub single_line_rev_sep: str
+    pub multiline_sep: str
+    pub multiline_rev_sep: str
+    pub multiline_end_marker: str
+    pub cloze_highlights: bool
+    pub cloze_bold: bool
+    pub cloze_curly: bool
+    pub params: FsrsParams
+}
+
+/// A parsed flashcard with its source location, deck hierarchy, and FSRS-6 state.
+@derive(Eq, Show, std.Json)
+pub struct ParsedCard {
+    pub id: str
+    pub kind: CardKind
+    pub sibling: u64
+    pub siblings: u64
+    pub question: str
+    pub answer: str
+    pub deck: str
+    pub decks: Vec<str>
+    pub path: str
+    pub context: str
+    pub line: u64
+    pub last_line: u64
+    pub card: FsrsCard
+}
+
+/// Aggregated statistics for a deck or collection of flashcards on a given date.
+@derive(Copy, Eq, Show, std.Json)
+pub struct DeckStats {
+    pub total: u64
+    pub new_count: u64
+    pub learning_count: u64
+    pub due_count: u64
+    pub review_count: u64
+    pub avg_stability: f64
+    pub avg_difficulty: f64
+    pub avg_retrievability: f64
+}
+
+/// Whole-note `#review` scheduling state stored in YAML frontmatter (`sr-due`, `sr-interval`, `sr-ease`).
+@derive(Copy, Eq, Show, std.Json)
+pub struct NoteReviewState {
+    pub due: brulion_dates.Date
+    pub interval: f64
+    pub ease: f64
+}
+
+/// Parsed whole-note `#review` descriptor for a Markdown note.
+@derive(Eq, Show, std.Json)
+pub struct NoteReviewCard {
+    pub path: str
+    pub is_review_note: bool
+    pub state: Option<NoteReviewState>
+}
+
+/// Returns default flashcard parsing settings matching `docs/SYNTAX.md §15` (EN/PL/DE deck tags).
+pub fn default_parse_config() -> CardParseConfig {
+    CardParseConfig {
+        deck_tags: ["flashcards", "fiszki", "lernkarten"]
+        review_tags: ["review"]
+        single_line_sep: "::"
+        single_line_rev_sep: ":::"
+        multiline_sep: "?"
+        multiline_rev_sep: "??"
+        multiline_end_marker: ""
+        cloze_highlights: true
+        cloze_bold: false
+        cloze_curly: false
+        params: default_params()
+    }
+}
+
+// =============================================================================
+// Internal byte/ASCII helpers
+// =============================================================================
+
+priv fn is_ascii_ws(c: u8) -> bool {
+    c == 32u8 || c == 9u8 || c == 10u8 || c == 11u8 || c == 12u8 || c == 13u8
+}
+
+priv fn is_ascii_digit(c: u8) -> bool {
+    c >= 48u8 && c <= 57u8
+}
+
+priv fn is_ascii_alpha(c: u8) -> bool {
+    (c >= 65u8 && c <= 90u8) || (c >= 97u8 && c <= 122u8)
+}
+
+priv fn is_ascii_alnum(c: u8) -> bool {
+    is_ascii_alpha(c) || is_ascii_digit(c)
+}
+
+priv fn is_ascii_punct(c: u8) -> bool {
+    (c >= 33u8 && c <= 47u8)
+        || (c >= 58u8 && c <= 64u8)
+        || (c >= 91u8 && c <= 96u8)
+        || (c >= 123u8 && c <= 126u8)
+}
+
+priv fn slice_str(b: [u8], start: u64, end: u64) -> str {
+    if start >= end || start >= b.len() {
+        return ""
+    }
+    let hi = if end > b.len() { b.len() } else { end }
+    let out = std.bytes.Bytes.with_capacity(hi - start)
+    out.push_bytes(b[start..hi])
+    out.to_str() ?? ""
+}
+
+priv fn trim_end_str(s: str) -> str {
+    let b: [u8] = s
+    let end = b.len()
+    while end > 0u64 && is_ascii_ws(b[end - 1u64]) {
+        end = end - 1u64
+    }
+    slice_str(b, 0u64, end)
+}
+
+priv fn trim_str(s: str) -> str {
+    let b: [u8] = s
+    let start = 0u64
+    let end = b.len()
+    while start < end && is_ascii_ws(b[start]) {
+        start = start + 1u64
+    }
+    while end > start && is_ascii_ws(b[end - 1u64]) {
+        end = end - 1u64
+    }
+    slice_str(b, start, end)
+}
+
+priv fn find_bytes_from(hay: [u8], needle: [u8], from: u64) -> Option<u64> {
+    if needle.len() == 0u64 || from + needle.len() > hay.len() {
+        return .None
+    }
+    let first = needle[0u64]
+    let limit = hay.len() - needle.len()
+    let i = from
+    while i <= limit {
+        if hay[i] == first {
+            let eq = for j in 1..needle.len() {
+                if hay[i + j] != needle[j] {
+                    break false
+                }
+            } else {
+                true
+            }
+            if eq {
+                return .Some(i)
+            }
+        }
+        i = i + 1u64
+    }
+    .None
+}
+
+priv fn find_str_from(hay: str, needle: str, from: u64) -> Option<u64> {
+    let hb: [u8] = hay
+    let nb: [u8] = needle
+    find_bytes_from(hb, nb, from)
+}
+
+priv fn split_by_byte(s: str, sep: u8) -> Vec<str> {
+    let b: [u8] = s
+    let out: Vec<str> = []
+    let start = 0u64
+    for i in 0..b.len() {
+        if b[i] == sep {
+            out.push(slice_str(b, start, i))
+            start = i + 1u64
+        }
+    }
+    out.push(slice_str(b, start, b.len()))
+    out
+}
+
+priv fn join_lines(lines: Vec<str>, sep: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 0..lines.len() {
+        if i > 0u64 {
+            out.push_str(sep)
+        }
+        out.push_str(lines[i])
+    }
+    out.to_str() ?? ""
+}
+
+/// Splits note content identically to `plugins/fiszki/src/parser.rs::split_content_lines`:
+/// supports CRLF, LF, and CR, strips leading UTF-8 BOM, and drops the empty tail after a final EOL.
+pub fn split_content_lines(content: str) -> Vec<str> {
+    let b: [u8] = content
+    let lines: Vec<str> = []
+    let start = 0u64
+    let i = 0u64
+    let ended_with_eol = false
+
+    while i < b.len() {
+        if b[i] == 10u8 {
+            lines.push(slice_str(b, start, i))
+            i = i + 1u64
+            start = i
+            ended_with_eol = true
+        } else if b[i] == 13u8 {
+            lines.push(slice_str(b, start, i))
+            if i + 1u64 < b.len() && b[i + 1u64] == 10u8 {
+                i = i + 2u64
+            } else {
+                i = i + 1u64
+            }
+            start = i
+            ended_with_eol = true
+        } else {
+            i = i + 1u64
+        }
+    }
+    if start < b.len() || !ended_with_eol {
+        lines.push(slice_str(b, start, b.len()))
+    }
+    if lines.len() > 0u64 {
+        let fb: [u8] = lines[0u64]
+        if fb.len() >= 3u64 && fb[0u64] == 0xEFu8 && fb[1u64] == 0xBBu8 && fb[2u64] == 0xBFu8 {
+            lines[0u64] = slice_str(fb, 3u64, fb.len())
+        }
+    }
+    lines
+}
+
+// =============================================================================
+// Number formatting & scheduling comment codec (`<!--SR:...-->`)
+// =============================================================================
+
+/// Formats a floating point value to at most 4 decimals without trailing zeros
+/// (matching `plugins/fiszki/src/i18n.rs::format_fsrs_number`).
+pub fn format_fsrs_number(x: f64) -> str {
+    if !x.is_finite() {
+        return "0"
+    }
+    let neg = x < 0.0
+    let mag = if neg { 0.0 - x } else { x }
+    let scaled = js_round(mag * 10000.0)
+    if scaled == 0i64 {
+        return "0"
+    }
+    let whole = scaled / 10000i64
+    let frac = scaled % 10000i64
+    let sign = if neg { "-" } else { "" }
+    if frac == 0i64 {
+        return "${sign}${whole}"
+    }
+    let d0 = frac / 1000i64
+    let d1 = (frac / 100i64) % 10i64
+    let d2 = (frac / 10i64) % 10i64
+    let d3 = frac % 10i64
+    let out = std.bytes.Bytes.new()
+    out.push_str(sign)
+    out.push_str("${whole}.")
+    out.push_byte((48i64 + d0).to_u8())
+    if d3 != 0i64 {
+        out.push_byte((48i64 + d1).to_u8())
+        out.push_byte((48i64 + d2).to_u8())
+        out.push_byte((48i64 + d3).to_u8())
+    } else if d2 != 0i64 {
+        out.push_byte((48i64 + d1).to_u8())
+        out.push_byte((48i64 + d2).to_u8())
+    } else if d1 != 0i64 {
+        out.push_byte((48i64 + d1).to_u8())
+    }
+    out.to_str() ?? "0"
+}
+
+/// Formats a number to at most 1 decimal place for whole-note frontmatter (`sr-interval`, `sr-ease`).
+pub fn format_note_number(x: f64) -> str {
+    if !x.is_finite() {
+        return "0"
+    }
+    let tenths = js_round(x * 10.0)
+    if tenths == 0i64 {
+        return "0"
+    }
+    let neg = tenths < 0i64
+    let abs_t = if neg { 0i64 - tenths } else { tenths }
+    let sign = if neg { "-" } else { "" }
+    if abs_t % 10i64 == 0i64 {
+        "${sign}${abs_t / 10i64}"
+    } else {
+        "${sign}${abs_t / 10i64}.${abs_t % 10i64}"
+    }
+}
+
+priv fn parse_date_prefix(raw: str) -> Option<brulion_dates.Date> {
+    let t = trim_str(raw)
+    if t.is_empty() || t == "-" || t == "nil" {
+        return .None
+    }
+    let b: [u8] = t
+    if b.len() < 10u64 {
+        return .None
+    }
+    let prefix = slice_str(b, 0u64, 10u64)
+    match (try brulion_dates.parse_iso_date(prefix)) {
+        .Ok(d) => .Some(d)
+        .Err(_) => .None
+    }
+}
+
+priv fn parse_f64_opt(raw: str) -> Option<f64> {
+    let t = trim_str(raw)
+    if t.is_empty() {
+        return .None
+    }
+    match (try std.num.parse_f64(t)) {
+        .Ok(v) => if v.is_finite() { .Some(v) } else { .None }
+        .Err(_) => .None
+    }
+}
+
+priv fn parse_f64_or_zero(parts: Vec<str>, idx: u64) -> f64 {
+    if idx >= parts.len() {
+        return 0.0
+    }
+    parse_f64_opt(parts[idx]) ?? 0.0
+}
+
+/// Serializes an `FsrsCard` into the Obsidian SR / Brulion FSRS segment format:
+/// `fsrs,<due>T00:00:00.000Z,<ivl>,<S>,<D>,<state>,<reps>,<lapses>,0,<last>`.
+/// Unreviewed `New` cards serialize as the placeholder `2000-01-01,1,250`.
+pub fn format_fsrs_segment(card: FsrsCard, interval_days: i64) -> str {
+    if card.state is .New {
+        return SR_NEW_SEGMENT
+    }
+    let due_date = match card.due {
+        .Some(d) => d
+        .None => match card.last_review {
+            .Some(l) => l
+            .None => return SR_NEW_SEGMENT
+        }
+    }
+    let due_iso = "${brulion_dates.format_date(due_date)}T00:00:00.000Z"
+    let last_iso = match card.last_review {
+        .Some(l) => "${brulion_dates.format_date(l)}T00:00:00.000Z"
+        .None => "-"
+    }
+    let ivl = if card.state is .Review {
+        if interval_days < 1i64 { 1i64 } else { interval_days }
+    } else {
+        0i64
+    }
+    let s_str = format_fsrs_number(clamp_s(card.stability))
+    let d_str = format_fsrs_number(clamp_d(card.difficulty))
+    let st = state_code(card.state)
+    "fsrs,${due_iso},${ivl},${s_str},${d_str},${st},${card.reps},${card.lapses},0,${last_iso}"
+}
+
+/// Serializes an SM-2 scheduling segment (`YYYY-MM-DD,I,E`).
+pub fn format_sm2_segment(due: brulion_dates.Date, interval_days: i64, ease_x100: i64) -> str {
+    let ivl = if interval_days < 0i64 { 0i64 } else { interval_days }
+    let ease = if ease_x100 < 130i64 { 130i64 } else { ease_x100 }
+    "${brulion_dates.format_date(due)},${ivl},${ease}"
+}
+
+/// Wraps one or more scheduling segments into `<!--SR:!seg1!seg2-->`.
+/// Returns `""` when all segments are empty or `SR_NEW_SEGMENT` placeholders.
+pub fn format_sr_comment(segments: Vec<str>) -> str {
+    let any_active = for seg in segments {
+        let t = trim_str(seg)
+        if !t.is_empty() && t != SR_NEW_SEGMENT {
+            break true
+        }
+    } else {
+        false
+    }
+    if !any_active {
+        return ""
+    }
+    let out = std.bytes.Bytes.new()
+    out.push_str("<!--SR:")
+    for seg in segments {
+        let t = trim_str(seg)
+        out.push_byte(33u8)
+        if t.is_empty() {
+            out.push_str(SR_NEW_SEGMENT)
+        } else {
+            out.push_str(t)
+        }
+    }
+    out.push_str("-->")
+    out.to_str() ?? ""
+}
+
+/// Parses a single `<!--SR:...-->` segment — either `fsrs,...` or legacy SM-2 `YYYY-MM-DD,I,E` —
+/// into an `FsrsCard`. Returns `.None` for the `2000-01-01,1,250` new-card placeholder or invalid text.
+pub fn parse_sr_segment(segment: str, params: FsrsParams) -> Option<FsrsCard> {
+    let t = trim_str(segment)
+    if t.is_empty() {
+        return .None
+    }
+    if t.starts_with("fsrs,") {
+        let tb: [u8] = t
+        let rest = slice_str(tb, 5u64, tb.len())
+        let fields = split_by_byte(rest, 44u8)
+        if fields.len() == 0u64 {
+            return .None
+        }
+        let due = parse_date_prefix(fields[0u64])?
+        let state_num = std.f64.floor(parse_f64_or_zero(fields, 4u64)).to_i64()
+        let state = state_from_code(state_num)
+        if state is .New {
+            return .Some(new_card())
+        }
+        let ivl_raw = std.f64.floor(parse_f64_or_zero(fields, 1u64)).to_i64()
+        let ivl = if ivl_raw < 0i64 { 0i64 } else { ivl_raw }
+        let s_raw = parse_f64_or_zero(fields, 2u64)
+        let d_raw = parse_f64_or_zero(fields, 3u64)
+        let reps_raw = std.f64.floor(parse_f64_or_zero(fields, 5u64)).to_i64()
+        let lapses_raw = std.f64.floor(parse_f64_or_zero(fields, 6u64)).to_i64()
+        let last: Option<brulion_dates.Date> = if fields.len() > 8u64 {
+            parse_date_prefix(fields[8u64])
+        } else {
+            .None
+        }
+        let s = if s_raw <= 0.0 {
+            let fallback = if ivl < 1i64 { 1i64 } else { ivl }
+            fallback.to_f64()
+        } else {
+            s_raw
+        }
+        let d = if d_raw <= 0.0 { 5.0 } else { d_raw }
+        let reps = if reps_raw < 0i64 { 0u64 } else { reps_raw.to_u64() }
+        let lapses = if lapses_raw < 0i64 { 0u64 } else { lapses_raw.to_u64() }
+        return .Some(FsrsCard {
+            state
+            stability: clamp_s(s)
+            difficulty: clamp_d(d)
+            reps
+            lapses
+            last_review: last
+            due: .Some(due)
+        })
+    }
+
+    // Legacy / default Obsidian Spaced Repetition SM-2 segment: `YYYY-MM-DD,I,E`
+    let parts = split_by_byte(t, 44u8)
+    if parts.len() == 0u64 {
+        return .None
+    }
+    let due_text = trim_str(parts[0u64])
+    if due_text == "2000-01-01" {
+        return .None
+    }
+    let due = parse_date_prefix(due_text)?
+    let ivl_f = if parts.len() > 1u64 {
+        parse_f64_opt(parts[1u64]) ?? 0.0
+    } else {
+        0.0
+    }
+    let ivl = if ivl_f < 0.0 { 0i64 } else { std.f64.floor(ivl_f).to_i64() }
+    let ease_raw = if parts.len() > 2u64 {
+        (parse_f64_opt(parts[2u64]) ?? 250.0) / 100.0
+    } else {
+        2.5
+    }
+    let ease = if !ease_raw.is_finite() || ease_raw <= 0.0 { 2.5 } else { ease_raw }
+    let mem = memory_from_sm2(ease, ivl.to_f64(), weights_to_array(params.weights))
+    let last_review = brulion_dates.add_days(due, 0i64 - ivl)
+    let reps_i = std.num.max(round_even(std.f64.log2((ivl + 1i64).to_f64())), 1i64)
+    .Some(FsrsCard {
+        state: .Review
+        stability: mem.stability
+        difficulty: mem.difficulty
+        reps: reps_i.to_u64()
+        lapses: 0u64
+        last_review: .Some(last_review)
+        due: .Some(due)
+    })
+}
+
+priv fn sr_comment_span(line: str) -> Option<(u64, u64)> {
+    let start = find_str_from(line, "<!--SR:", 0u64)?
+    let stop = find_str_from(line, "-->", start + 7u64)?
+    .Some((start, stop + 3u64))
+}
+
+/// Extracts all raw `!`-delimited scheduling segments inside the first `<!--SR:...-->` on `line`.
+pub fn parse_sr_comment_segments(line: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let .Some((start, end)) = sr_comment_span(line) else {
+        return out
+    }
+    let b: [u8] = line
+    let inner = slice_str(b, start + 7u64, end - 3u64)
+    let parts = split_by_byte(inner, 33u8)
+    for part in parts {
+        let t = trim_str(part)
+        if !t.is_empty() {
+            out.push(t)
+        }
+    }
+    out
+}
+
+/// Parses every scheduling segment inside `<!--SR:...-->` on `line` into `FsrsCard` values.
+pub fn parse_sr_comment(line: str, params: FsrsParams) -> Vec<FsrsCard> {
+    let segs = parse_sr_comment_segments(line)
+    let out: Vec<FsrsCard> = []
+    for seg in segs {
+        match parse_sr_segment(seg, params) {
+            .Some(c) => out.push(c)
+            .None => out.push(new_card())
+        }
+    }
+    out
+}
+
+/// Removes the first `<!--SR:...-->` scheduling comment (and one preceding space) from `line`.
+pub fn strip_sr_comment(line: str) -> str {
+    let .Some((start, end)) = sr_comment_span(line) else {
+        return line.clone()
+    }
+    let b: [u8] = line
+    let before_end = if start > 0u64 && b[start - 1u64] == 32u8 {
+        start - 1u64
+    } else {
+        start
+    }
+    let before = slice_str(b, 0u64, before_end)
+    let after = slice_str(b, end, b.len())
+    "${before}${after}"
+}
+
+priv fn split_trailing_block_id(line: str) -> Option<(str, str)> {
+    let b: [u8] = line
+    let end_non_ws = b.len()
+    while end_non_ws > 0u64 && is_ascii_ws(b[end_non_ws - 1u64]) {
+        end_non_ws = end_non_ws - 1u64
+    }
+    let id_start = end_non_ws
+    while id_start > 0u64 {
+        let c = b[id_start - 1u64]
+        if is_ascii_alnum(c) || c == 45u8 {
+            id_start = id_start - 1u64
+        } else {
+            break
+        }
+    }
+    if id_start == end_non_ws || id_start == 0u64 || b[id_start - 1u64] != 94u8 {
+        return .None
+    }
+    let caret = id_start - 1u64
+    if caret == 0u64 || !is_ascii_ws(b[caret - 1u64]) {
+        return .None
+    }
+    let ws_start = caret
+    while ws_start > 0u64 && is_ascii_ws(b[ws_start - 1u64]) {
+        ws_start = ws_start - 1u64
+    }
+    .Some((slice_str(b, 0u64, ws_start), slice_str(b, ws_start, b.len())))
+}
+
+/// Inserts or replaces the `<!--SR:...-->` comment on `line`, preserving any trailing `^block-id`.
+pub fn apply_sr_comment(line: str, comment: str) -> str {
+    if comment.is_empty() {
+        return strip_sr_comment(line)
+    }
+    match sr_comment_span(line) {
+        .Some((start, end)) => {
+            let b: [u8] = line
+            let before = slice_str(b, 0u64, start)
+            let after = slice_str(b, end, b.len())
+            "${before}${comment}${after}"
+        }
+        .None => match split_trailing_block_id(line) {
+            .Some((body, id)) => "${body} ${comment}${id}"
+            .None => {
+                let trimmed = trim_end_str(line)
+                "${trimmed} ${comment}"
+            }
+        }
+    }
+}
+
+// =============================================================================
+// Markdown masking, tag extraction, and card structure helpers
+// =============================================================================
+
+/// Returns `true` for a Brulion/Logseq property line `key:: value` (not a flashcard).
+pub fn is_property_line(line: str) -> bool {
+    let b: [u8] = line
+    let start = 0u64
+    while start < b.len() && is_ascii_ws(b[start]) {
+        start = start + 1u64
+    }
+    let .Some(colon_abs) = find_bytes_from(b, [58u8, 58u8], start) else {
+        return false
+    }
+    if colon_abs == start {
+        return false
+    }
+    let key_len = colon_abs - start
+    for i in start..colon_abs {
+        if is_ascii_ws(b[i]) || b[i] == 58u8 {
+            return false
+        }
+    }
+    let after_idx = colon_abs + 2u64
+    if after_idx < b.len() && !is_ascii_ws(b[after_idx]) {
+        return false
+    }
+    if key_len == 1u64 && (b[start] == 45u8 || b[start] == 42u8 || b[start] == 43u8) {
+        return false
+    }
+    if key_len >= 2u64 && (b[colon_abs - 1u64] == 46u8 || b[colon_abs - 1u64] == 41u8) {
+        let all_digits = for i in start..(colon_abs - 1u64) {
+            if !is_ascii_digit(b[i]) {
+                break false
+            }
+        } else {
+            true
+        }
+        if all_digits {
+            return false
+        }
+    }
+    true
+}
+
+priv fn in_inline_code(line: str, at: u64) -> bool {
+    let b: [u8] = line
+    let limit = if at > b.len() { b.len() } else { at }
+    let before = 0u64
+    for i in 0..limit {
+        if b[i] == 96u8 {
+            before = before + 1u64
+        }
+    }
+    let after = 0u64
+    for i in limit..b.len() {
+        if b[i] == 96u8 {
+            after = after + 1u64
+        }
+    }
+    (before % 2u64 == 1u64) && (after % 2u64 == 1u64)
+}
+
+priv fn anki_prefix_len_at(b: [u8], pos: u64) -> Option<u64> {
+    let i = pos
+    if i < b.len() && (b[i] == 99u8 || b[i] == 67u8) {
+        i = i + 1u64
+    }
+    let digits_start = i
+    while i < b.len() && is_ascii_digit(b[i]) {
+        i = i + 1u64
+    }
+    if i == digits_start || i + 2u64 > b.len() {
+        return .None
+    }
+    if b[i] != 58u8 || b[i + 1u64] != 58u8 {
+        return .None
+    }
+    .Some((i + 2u64) - pos)
+}
+
+priv fn copy_bytes_vec(b: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for i in 0..b.len() {
+        out.push(b[i])
+    }
+    out
+}
+
+priv fn blank_anki_clozes_bytes(line: str) -> Vec<u8> {
+    let b: [u8] = line
+    let out = copy_bytes_vec(b)
+    let i = 0u64
+    while i + 4u64 <= b.len() {
+        let .Some(pos) = find_bytes_from(b, [123u8, 123u8], i) else {
+            break
+        }
+        match anki_prefix_len_at(b, pos + 2u64) {
+            .Some(pref) => match find_bytes_from(b, [125u8, 125u8], pos + 2u64 + pref) {
+                .Some(close) => {
+                    for k in pos..(close + 2u64) {
+                        out[k] = 32u8
+                    }
+                    i = close + 2u64
+                }
+                .None => {
+                    i = pos + 1u64
+                }
+            }
+            .None => {
+                i = pos + 1u64
+            }
+        }
+    }
+    out
+}
+
+priv fn blank_non_card_spans_bytes(b: [u8]) -> Vec<u8> {
+    let out = copy_bytes_vec(b)
+    let n = out.len()
+
+    // 1. Blank inline code spans (`...`, ``...``, etc.)
+    let i = 0u64
+    while i < n {
+        if out[i] != 96u8 {
+            i = i + 1u64
+            continue
+        }
+        let run_end = i
+        while run_end < n && out[run_end] == 96u8 {
+            run_end = run_end + 1u64
+        }
+        let max_len = run_end - i
+        let closed_end = for step in 0..max_len {
+            let k = max_len - step
+            let needle: Vec<u8> = []
+            for _ in 0..k {
+                needle.push(96u8)
+            }
+            match find_bytes_from(out.view_of(), needle.view_of(), i + k) {
+                .Some(close) => break close + k
+                .None => {}
+            }
+        } else {
+            0u64
+        }
+        if closed_end > 0u64 {
+            for s in i..closed_end {
+                out[s] = 32u8
+            }
+            i = closed_end
+        } else {
+            i = i + 1u64
+        }
+    }
+
+    // 2. Blank HTML comments `<!-- ... -->`
+    let ci = 0u64
+    while ci < n {
+        let .Some(start) = find_bytes_from(out.view_of(), [60u8, 33u8, 45u8, 45u8], ci) else {
+            break
+        }
+        let .Some(stop) = find_bytes_from(out.view_of(), [45u8, 45u8, 62u8], start + 4u64) else {
+            break
+        }
+        for s in start..(stop + 3u64) {
+            out[s] = 32u8
+        }
+        ci = stop + 3u64
+    }
+
+    // 3. Blank Obsidian comments `%% ... %%`
+    let oi = 0u64
+    while oi < n {
+        let .Some(start) = find_bytes_from(out.view_of(), [37u8, 37u8], oi) else {
+            break
+        }
+        let .Some(stop) = find_bytes_from(out.view_of(), [37u8, 37u8], start + 2u64) else {
+            break
+        }
+        for s in start..(stop + 2u64) {
+            out[s] = 32u8
+        }
+        oi = stop + 2u64
+    }
+
+    // 4. Blank math spans `$$...$$` and `$...$` (SYNTAX §11)
+    let idx = 0u64
+    let no_display_close = false
+    while idx < n {
+        if out[idx] == 92u8 {
+            if idx + 1u64 < n && is_ascii_punct(out[idx + 1u64]) {
+                idx = idx + 2u64
+            } else {
+                idx = idx + 1u64
+            }
+            continue
+        }
+        if out[idx] != 36u8 {
+            idx = idx + 1u64
+            continue
+        }
+        if idx + 1u64 < n && out[idx + 1u64] == 36u8 {
+            let open = idx + 2u64
+            let j = open
+            let found_end: Option<u64> = .None
+            while !no_display_close && j + 1u64 < n {
+                if out[j] == 92u8 && is_ascii_punct(out[j + 1u64]) {
+                    j = j + 2u64
+                    continue
+                }
+                if out[j] == 36u8 && out[j + 1u64] == 36u8 {
+                    found_end = .Some(j)
+                    break
+                }
+                j = j + 1u64
+            }
+            match found_end {
+                .Some(end_pos) => {
+                    let has_content = for k in open..end_pos {
+                        if !is_ascii_ws(out[k]) {
+                            break true
+                        }
+                    } else {
+                        false
+                    }
+                    if has_content {
+                        for k in idx..(end_pos + 2u64) {
+                            out[k] = 32u8
+                        }
+                    }
+                    idx = end_pos + 2u64
+                }
+                .None => {
+                    no_display_close = true
+                    idx = open
+                }
+            }
+            continue
+        }
+
+        let open = idx + 1u64
+        let prev_alnum = idx > 0u64 && is_ascii_alnum(out[idx - 1u64])
+        let next_space = open >= n || is_ascii_ws(out[open])
+        if prev_alnum || next_space {
+            idx = open
+            continue
+        }
+        let j = open
+        let inline_end: Option<u64> = .None
+        while j < n {
+            if out[j] == 92u8 && j + 1u64 < n && is_ascii_punct(out[j + 1u64]) {
+                j = j + 2u64
+                continue
+            }
+            if out[j] == 36u8 {
+                if is_ascii_ws(out[j - 1u64]) {
+                    break
+                }
+                let next_alnum = j + 1u64 < n && is_ascii_alnum(out[j + 1u64])
+                if !next_alnum {
+                    inline_end = .Some(j)
+                    break
+                }
+            }
+            j = j + 1u64
+        }
+        match inline_end {
+            .Some(end_pos) => {
+                for k in idx..(end_pos + 1u64) {
+                    out[k] = 32u8
+                }
+                idx = end_pos + 1u64
+            }
+            .None => {
+                idx = j
+            }
+        }
+    }
+
+    out
+}
+
+priv fn fence_marker(line: str) -> Option<str> {
+    let b: [u8] = line
+    if b.len() < 3u64 {
+        return .None
+    }
+    let ch = b[0u64]
+    if ch != 96u8 && ch != 126u8 {
+        return .None
+    }
+    let n = 0u64
+    while n < b.len() && b[n] == ch {
+        n = n + 1u64
+    }
+    if n >= 3u64 {
+        .Some(slice_str(b, 0u64, n))
+    } else {
+        .None
+    }
+}
+
+priv fn is_display_math_open(trimmed: str) -> bool {
+    if !trimmed.starts_with("$$") {
+        return false
+    }
+    let b: [u8] = trimmed
+    let rest = slice_str(b, 2u64, b.len())
+    !rest.contains("$$")
+}
+
+priv fn parse_atx_heading(line: str) -> Option<(u64, str)> {
+    let b: [u8] = line
+    let i = 0u64
+    while i < b.len() && is_ascii_ws(b[i]) {
+        i = i + 1u64
+    }
+    let start = i
+    while i < b.len() && b[i] == 35u8 {
+        i = i + 1u64
+    }
+    let hashes = i - start
+    if hashes < 1u64 || hashes > 6u64 {
+        return .None
+    }
+    if i < b.len() && b[i] != 32u8 && b[i] != 9u8 {
+        return .None
+    }
+    let text = trim_str(slice_str(b, i, b.len()))
+    .Some((hashes, text))
+}
+
+priv fn is_tag_break(c: u8) -> bool {
+    is_ascii_ws(c)
+        || c == 35u8
+        || c == 91u8
+        || c == 93u8
+        || c == 40u8
+        || c == 41u8
+        || c == 44u8
+        || c == 59u8
+        || c == 33u8
+        || c == 63u8
+        || c == 34u8
+        || c == 39u8
+}
+
+priv fn trim_tag_trailing_punct(s: str) -> str {
+    let b: [u8] = s
+    let end = b.len()
+    while end > 0u64 && (b[end - 1u64] == 46u8 || b[end - 1u64] == 58u8 || b[end - 1u64] == 47u8) {
+        end = end - 1u64
+    }
+    slice_str(b, 0u64, end)
+}
+
+priv fn is_all_ascii_digits(s: str) -> bool {
+    let b: [u8] = s
+    if b.len() == 0u64 {
+        return false
+    }
+    for i in 0..b.len() {
+        if !is_ascii_digit(b[i]) {
+            return false
+        }
+    }
+    true
+}
+
+/// Extracts lowercased `#tags` on `line`, ignoring inline code, comments, math, and numeric `#123`.
+pub fn tags_of_line(line: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let b: [u8] = line
+    let masked = blank_non_card_spans_bytes(b)
+    let i = 0u64
+    while i < masked.len() {
+        if masked[i] == 35u8 {
+            let prev_ok = i == 0u64
+                || is_ascii_ws(masked[i - 1u64])
+                || masked[i - 1u64] == 40u8
+                || masked[i - 1u64] == 91u8
+                || masked[i - 1u64] == 44u8
+                || masked[i - 1u64] == 59u8
+            if prev_ok {
+                let end = i + 1u64
+                while end < masked.len() && !is_tag_break(masked[end]) {
+                    end = end + 1u64
+                }
+                if end > i + 1u64 && !in_inline_code(line, i) {
+                    let raw = trim_tag_trailing_punct(slice_str(b, i + 1u64, end))
+                    let lo = brulion_vault.fold_case(raw)
+                    if !lo.is_empty() && !is_all_ascii_digits(lo) {
+                        out.push(lo)
+                    }
+                }
+                i = end
+                continue
+            }
+        }
+        i = i + 1u64
+    }
+    out
+}
+
+/// Returns `true` when `tag` matches any tag in `prefixes` (exact or hierarchical `prefix/...`).
+pub fn tag_matches_any(prefixes: Vec<str>, tag: str) -> bool {
+    let stripped = if tag.starts_with("#") {
+        let tb: [u8] = tag
+        slice_str(tb, 1u64, tb.len())
+    } else {
+        tag.clone()
+    }
+    let t = brulion_vault.fold_case(trim_str(stripped))
+    if t.is_empty() {
+        return false
+    }
+    let tb: [u8] = t
+    for raw_p in prefixes {
+        let p = brulion_vault.fold_case(trim_str(raw_p))
+        if p.is_empty() {
+            continue
+        }
+        if t == p {
+            return true
+        }
+        if t.len() > p.len() && t.starts_with(p) && tb[p.len()] == 47u8 {
+            return true
+        }
+    }
+    false
+}
+
+priv fn push_unique_str(mut out: Vec<str>, item: str) {
+    let exists = for existing in out {
+        if existing == item {
+            break true
+        }
+    } else {
+        false
+    }
+    if !exists {
+        out.push(item.clone())
+    }
+}
+
+// =============================================================================
+// Frontmatter parsing (shared by deck-tag detection and `#review` notes)
+// =============================================================================
+
+priv fn matches_dash_line(line: str, marker: str) -> bool {
+    if !line.starts_with(marker) {
+        return false
+    }
+    let b: [u8] = line
+    for i in marker.len()..b.len() {
+        if !is_ascii_ws(b[i]) {
+            return false
+        }
+    }
+    true
+}
+
+/// Returns 0-based inclusive `(start, end)` indices of YAML frontmatter (`---` to `---` or `...`).
+priv fn frontmatter_bounds(lines: Vec<str>) -> Option<(u64, u64)> {
+    if lines.len() < 2u64 || !matches_dash_line(lines[0u64], "---") {
+        return .None
+    }
+    for i in 1..lines.len() {
+        if matches_dash_line(lines[i], "---") || matches_dash_line(lines[i], "...") {
+            return .Some((0u64, i))
+        }
+    }
+    .None
+}
+
+priv fn clean_yaml_tag(raw: str) -> str {
+    let t = trim_str(raw)
+    let tb: [u8] = t
+    let unquoted = if tb.len() >= 2u64
+        && ((tb[0u64] == 34u8 && tb[tb.len() - 1u64] == 34u8)
+            || (tb[0u64] == 39u8 && tb[tb.len() - 1u64] == 39u8))
+    {
+        slice_str(tb, 1u64, tb.len() - 1u64)
+    } else {
+        t
+    }
+    let u = trim_str(unquoted)
+    let stripped = if u.starts_with("#") {
+        let ub: [u8] = u
+        slice_str(ub, 1u64, ub.len())
+    } else {
+        u
+    }
+    brulion_vault.fold_case(trim_str(stripped))
+}
+
+priv fn frontmatter_tags(lines: Vec<str>, fm_end: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    let in_tags_list = false
+    for i in 1..fm_end {
+        let line = lines[i]
+        let t = trim_str(line)
+        let lb: [u8] = line
+        if in_tags_list {
+            if t.starts_with("- ") {
+                let tb: [u8] = t
+                let tag = clean_yaml_tag(slice_str(tb, 2u64, tb.len()))
+                if !tag.is_empty() {
+                    push_unique_str(mut out, tag)
+                }
+                continue
+            } else if t.is_empty() || (lb.len() > 0u64 && is_ascii_ws(lb[0u64])) {
+                continue
+            } else {
+                in_tags_list = false
+            }
+        }
+        let lo = brulion_vault.fold_case(t)
+        if lo.starts_with("tags:") || lo.starts_with("tag:") {
+            let colon_pos = find_str_from(t, ":", 0u64) ?? 0u64
+            let tb: [u8] = t
+            let val = trim_str(slice_str(tb, colon_pos + 1u64, tb.len()))
+            if val.is_empty() {
+                in_tags_list = true
+                continue
+            }
+            let vb: [u8] = val
+            let inner = if vb.len() >= 2u64 && vb[0u64] == 91u8 && vb[vb.len() - 1u64] == 93u8 {
+                slice_str(vb, 1u64, vb.len() - 1u64)
+            } else {
+                val
+            }
+            let comma_parts = split_by_byte(inner, 44u8)
+            for cp in comma_parts {
+                let space_parts = split_by_byte(trim_str(cp), 32u8)
+                for sp in space_parts {
+                    let tag = clean_yaml_tag(sp)
+                    if !tag.is_empty() {
+                        push_unique_str(mut out, tag)
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+priv fn property_tags_of_line(line: str) -> Vec<str> {
+    let out: Vec<str> = []
+    if !is_property_line(line) {
+        return out
+    }
+    let t = trim_str(line)
+    let lo = brulion_vault.fold_case(t)
+    if !lo.starts_with("tags::") && !lo.starts_with("tag::") {
+        return out
+    }
+    let sep = find_str_from(t, "::", 0u64) ?? 0u64
+    let tb: [u8] = t
+    let val = trim_str(slice_str(tb, sep + 2u64, tb.len()))
+    let comma_parts = split_by_byte(val, 44u8)
+    for cp in comma_parts {
+        let space_parts = split_by_byte(trim_str(cp), 32u8)
+        for sp in space_parts {
+            let tag = clean_yaml_tag(sp)
+            if !tag.is_empty() {
+                push_unique_str(mut out, tag)
+            }
+        }
+    }
+    out
+}
+
+// =============================================================================
+// Cloze deletions & side cleaning
+// =============================================================================
+
+@derive(Eq, Show)
+struct ClozeDeletion {
+    from: u64
+    to: u64
+    answer: str
+    number: u64
+    hint: Option<str>
+}
+
+priv fn parse_u64_digits(s: str) -> u64 {
+    let b: [u8] = s
+    let acc = 0u64
+    for i in 0..b.len() {
+        if !is_ascii_digit(b[i]) {
+            return 0u64
+        }
+        acc = acc * 10u64 + (b[i] - 48u8).to_u64()
+    }
+    acc
+}
+
+priv fn parse_deletion_inside(inner: str, is_anki: bool) -> (str, u64, Option<str>) {
+    let sep = if is_anki { "::" } else { ";;" }
+    let ib: [u8] = inner
+    let (number, rest) = if is_anki {
+        match anki_prefix_len_at(ib, 0u64) {
+            .Some(pref) => {
+                if pref < ib.len() {
+                    let digits_start = if ib[0u64] == 99u8 || ib[0u64] == 67u8 { 1u64 } else { 0u64 }
+                    let n = parse_u64_digits(slice_str(ib, digits_start, pref - 2u64))
+                    (n, slice_str(ib, pref, ib.len()))
+                } else {
+                    (0u64, inner.clone())
+                }
+            }
+            .None => (0u64, inner.clone())
+        }
+    } else {
+        let i = 0u64
+        while i < ib.len() && is_ascii_digit(ib[i]) {
+            i = i + 1u64
+        }
+        if i > 0u64 && i + 2u64 < ib.len() && ib[i] == 59u8 && ib[i + 1u64] == 59u8 {
+            let n = parse_u64_digits(slice_str(ib, 0u64, i))
+            (n, slice_str(ib, i + 2u64, ib.len()))
+        } else {
+            (0u64, inner.clone())
+        }
+    }
+
+    match find_str_from(rest, sep, 0u64) {
+        .Some(h) => {
+            let rb: [u8] = rest
+            (slice_str(rb, 0u64, h), number, .Some(slice_str(rb, h + sep.len(), rb.len())))
+        }
+        .None => (rest, number, .None)
+    }
+}
+
+priv fn collect_delimited_clozes(
+    line: str
+    scan: [u8]
+    open: str
+    close: str
+    mut out: Vec<ClozeDeletion>
+) {
+    let ob: [u8] = open
+    let cb: [u8] = close
+    let lb: [u8] = line
+    let at = 0u64
+    while at < scan.len() {
+        let .Some(a) = find_bytes_from(scan, ob, at) else {
+            break
+        }
+        let .Some(z) = find_bytes_from(scan, cb, a + ob.len() + 1u64) else {
+            break
+        }
+        let inner = slice_str(lb, a + ob.len(), z)
+        let (answer, number, hint) = parse_deletion_inside(inner, false)
+        if !trim_str(answer).is_empty() {
+            out.push(ClozeDeletion {
+                from: a
+                to: z + cb.len()
+                answer
+                number
+                hint
+            })
+        }
+        at = z + cb.len()
+    }
+}
+
+priv fn deletions_of_line(config: CardParseConfig, line: str) -> Vec<ClozeDeletion> {
+    let out: Vec<ClozeDeletion> = []
+    let lb: [u8] = line
+    let scan_vec = blank_non_card_spans_bytes(lb)
+    let scan = scan_vec.view_of()
+
+    if config.cloze_highlights {
+        collect_delimited_clozes(line, scan, "==", "==", mut out)
+    }
+    if config.cloze_bold {
+        collect_delimited_clozes(line, scan, "**", "**", mut out)
+    }
+
+    // Anki `{{c1::answer::hint}}` / `{{1::answer}}` and optional curly `{{answer}}`
+    let at = 0u64
+    while at < scan.len() {
+        let .Some(a) = find_bytes_from(scan, [123u8, 123u8], at) else {
+            break
+        }
+        let .Some(z) = find_bytes_from(scan, [125u8, 125u8], a + 2u64) else {
+            break
+        }
+        let inner = slice_str(lb, a + 2u64, z)
+        let ib: [u8] = inner
+        match anki_prefix_len_at(ib, 0u64) {
+            .Some(pref) => {
+                if pref < ib.len() {
+                    let (answer, number, hint) = parse_deletion_inside(inner, true)
+                    if !trim_str(answer).is_empty() {
+                        out.push(ClozeDeletion {
+                            from: a
+                            to: z + 2u64
+                            answer
+                            number
+                            hint
+                        })
+                    }
+                }
+            }
+            .None => {
+                let is_logseq_cloze = inner.starts_with("cloze")
+                    && ib.len() > 5u64
+                    && (is_ascii_ws(ib[5u64]) || ib[5u64] == 58u8)
+                if config.cloze_curly && !is_logseq_cloze {
+                    let (answer, number, hint) = parse_deletion_inside(inner, false)
+                    if !trim_str(answer).is_empty() {
+                        out.push(ClozeDeletion {
+                            from: a
+                            to: z + 2u64
+                            answer
+                            number
+                            hint
+                        })
+                    }
+                }
+            }
+        }
+        at = z + 2u64
+    }
+
+    // Sort by start offset and drop overlapping spans (earlier span wins)
+    out.sort_by_key(|d| d.from)
+    let kept: Vec<ClozeDeletion> = []
+    let stop = 0u64
+    for d in out {
+        if d.from >= stop {
+            stop = d.to
+            kept.push(d.clone())
+        }
+    }
+    kept
+}
+
+priv fn render_cloze_side(
+    config: CardParseConfig
+    texts: Vec<str>
+    target_num: u64
+    by_number: bool
+    answer_side: bool
+) -> Vec<str> {
+    let out: Vec<str> = []
+    let ordinal = 0u64
+    for t in texts {
+        let ds = deletions_of_line(config, t)
+        if ds.len() == 0u64 {
+            out.push(t.clone())
+            continue
+        }
+        let tb: [u8] = t
+        let built = std.bytes.Bytes.with_capacity(tb.len() + 16u64)
+        let at = 0u64
+        for d in ds {
+            ordinal = ordinal + 1u64
+            built.push_bytes(tb[at..d.from])
+            let selected = if by_number { d.number == target_num } else { ordinal == target_num }
+            if selected {
+                if answer_side {
+                    built.push_str("==")
+                    built.push_str(trim_str(d.answer))
+                    built.push_str("==")
+                } else {
+                    match d.hint {
+                        .Some(h) => {
+                            let ht = trim_str(h)
+                            if !ht.is_empty() {
+                                built.push_str("**[${ht}]**")
+                            } else {
+                                built.push_str("**[…]**")
+                            }
+                        }
+                        .None => built.push_str("**[…]**")
+                    }
+                }
+            } else {
+                built.push_str(d.answer)
+            }
+            at = d.to
+        }
+        built.push_bytes(tb[at..tb.len()])
+        out.push(built.to_str() ?? t.clone())
+    }
+    out
+}
+
+priv fn is_list_marker_line(line: str) -> bool {
+    let b: [u8] = line
+    if b.len() >= 2u64
+        && (b[0u64] == 45u8 || b[0u64] == 42u8 || b[0u64] == 43u8)
+        && is_ascii_ws(b[1u64])
+    {
+        return true
+    }
+    let i = 0u64
+    while i < b.len() && is_ascii_digit(b[i]) {
+        i = i + 1u64
+    }
+    i > 0u64
+        && i + 1u64 < b.len()
+        && (b[i] == 46u8 || b[i] == 41u8)
+        && is_ascii_ws(b[i + 1u64])
+}
+
+priv fn strip_leading_list_marker(line: str) -> str {
+    let b: [u8] = line
+    if b.len() >= 2u64
+        && (b[0u64] == 45u8 || b[0u64] == 42u8 || b[0u64] == 43u8)
+        && is_ascii_ws(b[1u64])
+    {
+        let i = 1u64
+        while i < b.len() && is_ascii_ws(b[i]) {
+            i = i + 1u64
+        }
+        if i + 3u64 < b.len() && b[i] == 91u8 && b[i + 2u64] == 93u8 && is_ascii_ws(b[i + 3u64]) {
+            let j = i + 3u64
+            while j < b.len() && is_ascii_ws(b[j]) {
+                j = j + 1u64
+            }
+            return slice_str(b, j, b.len())
+        }
+        return slice_str(b, i, b.len())
+    }
+    let i = 0u64
+    while i < b.len() && is_ascii_digit(b[i]) {
+        i = i + 1u64
+    }
+    if i > 0u64
+        && i + 1u64 < b.len()
+        && (b[i] == 46u8 || b[i] == 41u8)
+        && is_ascii_ws(b[i + 1u64])
+    {
+        let j = i + 1u64
+        while j < b.len() && is_ascii_ws(b[j]) {
+            j = j + 1u64
+        }
+        return slice_str(b, j, b.len())
+    }
+    line.clone()
+}
+
+priv fn strip_deck_tags_from_line(config: CardParseConfig, line: str) -> str {
+    let b: [u8] = line
+    let out: Vec<u8> = []
+    let i = 0u64
+    while i < b.len() {
+        if b[i] == 35u8 {
+            let end = i + 1u64
+            while end < b.len() && !is_tag_break(b[end]) {
+                end = end + 1u64
+            }
+            if end > i + 1u64 {
+                let tag = brulion_vault.fold_case(slice_str(b, i + 1u64, end))
+                if tag_matches_any(config.deck_tags, tag) || tag == "card" {
+                    if out.len() > 0u64 && is_ascii_ws(out[out.len() - 1u64]) {
+                        out.truncate(out.len() - 1u64)
+                    }
+                    i = end
+                    continue
+                }
+            }
+            for k in i..end {
+                out.push(b[k])
+            }
+            i = end
+            continue
+        }
+        out.push(b[i])
+        i = i + 1u64
+    }
+    let buf = std.bytes.Bytes.with_capacity(out.len())
+    buf.push_bytes(out.view_of())
+    buf.to_str() ?? line.clone()
+}
+
+priv fn dedent_lines(texts: Vec<str>) -> Vec<str> {
+    let min_ind: Option<u64> = .None
+    for t in texts {
+        if !trim_str(t).is_empty() {
+            let b: [u8] = t
+            let w = 0u64
+            while w < b.len() && (b[w] == 32u8 || b[w] == 9u8) {
+                w = w + 1u64
+            }
+            min_ind = match min_ind {
+                .Some(cur) => .Some(if w < cur { w } else { cur })
+                .None => .Some(w)
+            }
+        }
+    }
+    let ind = min_ind ?? 0u64
+    let item_count = 0u64
+    for t in texts {
+        let b: [u8] = t
+        let sliced = if ind < b.len() { slice_str(b, ind, b.len()) } else { "" }
+        if is_list_marker_line(sliced) {
+            item_count = item_count + 1u64
+        }
+    }
+    let out: Vec<str> = []
+    for i in 0..texts.len() {
+        let b: [u8] = texts[i]
+        let line = if ind < b.len() { slice_str(b, ind, b.len()) } else { "" }
+        let cleaned = if i == 0u64 && item_count <= 1u64 {
+            strip_leading_list_marker(line)
+        } else {
+            line
+        }
+        out.push(cleaned)
+    }
+    out
+}
+
+priv fn clean_side_lines(config: CardParseConfig, texts: Vec<str>) -> str {
+    let dedented = dedent_lines(texts)
+    let out: Vec<str> = []
+    for t in dedented {
+        if is_property_line(t) {
+            continue
+        }
+        let line = strip_sr_comment(t)
+        let without_id = match split_trailing_block_id(line) {
+            .Some((body, _)) => body
+            .None => line
+        }
+        let without_tags = strip_deck_tags_from_line(config, without_id)
+        out.push(trim_end_str(without_tags))
+    }
+    let end = out.len()
+    while end > 0u64 && trim_str(out[end - 1u64]).is_empty() {
+        end = end - 1u64
+    }
+    let start = for i in 0..end {
+        if !trim_str(out[i]).is_empty() {
+            break i
+        }
+    } else {
+        end
+    }
+    let trimmed: Vec<str> = []
+    for i in start..end {
+        trimmed.push(out[i].clone())
+    }
+    join_lines(trimmed, "\n")
+}
+
+// =============================================================================
+// Inline separator matching & heading breadcrumb context
+// =============================================================================
+
+@derive(Eq, Show)
+struct InlineMatch {
+    kind: CardKind
+    sep: str
+    at: u64
+}
+
+priv fn find_inline_sep(config: CardParseConfig, line: str) -> Option<InlineMatch> {
+    if line.starts_with("<!--SR:") {
+        return .None
+    }
+    let scan_vec = blank_anki_clozes_bytes(line)
+    let scan_buf = std.bytes.Bytes.with_capacity(scan_vec.len())
+    scan_buf.push_bytes(scan_vec.view_of())
+    let scan_str = scan_buf.to_str() ?? line.clone()
+    let masked = blank_non_card_spans_bytes(scan_vec.view_of())
+
+    // Check longer separator first (`:::` before `::`) per docs/SYNTAX.md §15
+    let first_sep = if config.single_line_rev_sep.len() > config.single_line_sep.len() {
+        config.single_line_rev_sep.clone()
+    } else {
+        config.single_line_sep.clone()
+    }
+    let first_kind = if config.single_line_rev_sep.len() > config.single_line_sep.len() {
+        CardKind.Reversed
+    } else {
+        CardKind.Basic
+    }
+    let second_sep = if config.single_line_rev_sep.len() > config.single_line_sep.len() {
+        config.single_line_sep.clone()
+    } else {
+        config.single_line_rev_sep.clone()
+    }
+    let second_kind = if config.single_line_rev_sep.len() > config.single_line_sep.len() {
+        CardKind.Basic
+    } else {
+        CardKind.Reversed
+    }
+
+    if !first_sep.is_empty() {
+        let fb: [u8] = first_sep
+        match find_bytes_from(scan_vec.view_of(), fb, 0u64) {
+            .Some(at) => {
+                if !in_inline_code(scan_str, at)
+                    && at + fb.len() <= masked.len()
+                    && bytes_eq_at(masked.view_of(), at, fb)
+                {
+                    return .Some(InlineMatch { kind: first_kind, sep: first_sep, at })
+                }
+            }
+            .None => {}
+        }
+    }
+
+    if !second_sep.is_empty() {
+        let sb: [u8] = second_sep
+        match find_bytes_from(scan_vec.view_of(), sb, 0u64) {
+            .Some(at) => {
+                if !in_inline_code(scan_str, at)
+                    && at + sb.len() <= masked.len()
+                    && bytes_eq_at(masked.view_of(), at, sb)
+                {
+                    return .Some(InlineMatch { kind: second_kind, sep: second_sep, at })
+                }
+            }
+            .None => {}
+        }
+    }
+
+    .None
+}
+
+priv fn bytes_eq_at(hay: [u8], at: u64, needle: [u8]) -> bool {
+    if at + needle.len() > hay.len() {
+        return false
+    }
+    for i in 0..needle.len() {
+        if hay[at + i] != needle[i] {
+            return false
+        }
+    }
+    true
+}
+
+@derive(Eq, Show)
+struct HeadingEntry {
+    level: u64
+    text: str
+    line: u64
+}
+
+priv fn page_name_from_path(path: str) -> str {
+    let b: [u8] = path
+    let slash = for i in 0..b.len() {
+        let idx = b.len() - 1u64 - i
+        if b[idx] == 47u8 {
+            break idx + 1u64
+        }
+    } else {
+        0u64
+    }
+    let name = slice_str(b, slash, b.len())
+    if name.ends_with(".md") && name.len() > 3u64 {
+        let nb: [u8] = name
+        slice_str(nb, 0u64, nb.len() - 3u64)
+    } else {
+        name
+    }
+}
+
+priv fn heading_context(page: str, headings: Vec<HeadingEntry>, line_1based: u64) -> str {
+    let stack: Vec<HeadingEntry> = []
+    for h in headings {
+        if h.line >= line_1based {
+            break
+        }
+        while stack.len() > 0u64 && stack[stack.len() - 1u64].level >= h.level {
+            stack.truncate(stack.len() - 1u64)
+        }
+        stack.push(h.clone())
+    }
+    let parts: Vec<str> = [page.clone()]
+    let page_fold = brulion_vault.fold_search(page)
+    for k in 0..stack.len() {
+        if !(k == 0u64 && brulion_vault.fold_search(stack[k].text) == page_fold) {
+            parts.push(stack[k].text.clone())
+        }
+    }
+    join_lines(parts, " › ")
+}
+
+priv fn extract_leading_deck_tag(config: CardParseConfig, raw: str) -> Option<(str, str)> {
+    let t = trim_str(raw)
+    if !t.starts_with("#") {
+        return .None
+    }
+    let tb: [u8] = t
+    let end = 1u64
+    while end < tb.len() && !is_ascii_ws(tb[end]) && tb[end] != 35u8 {
+        end = end + 1u64
+    }
+    if end <= 1u64 {
+        return .None
+    }
+    let lead = brulion_vault.fold_case(slice_str(tb, 1u64, end))
+    if !tag_matches_any(config.deck_tags, lead) {
+        return .None
+    }
+    let rest = trim_str(slice_str(tb, end, tb.len()))
+    .Some((lead, rest))
+}
+
+priv fn make_card_id(path: str, body_clean: str, sibling: u64) -> str {
+    let h0 = fnv1a32(path)
+    let h1 = fnv1a32_update(h0, "\n")
+    let h2 = fnv1a32_update(h1, body_clean)
+    let h3 = fnv1a32_update(h2, "\n")
+    let h4 = fnv1a32_update(h3, "${sibling}")
+    hex_u32(h4)
+}
+
+@derive(Eq, Show)
+struct FoundBlock {
+    kind: CardKind
+    first: u64
+    last: u64
+    decks: Vec<str>
+}
+
+// =============================================================================
+// Full deck-note flashcard parser (`parse_cards_in_note` / `parse_cards`)
+// =============================================================================
+
+/// Parses all flashcards from a single Markdown note using `config`.
+/// Notes without any flashcard deck tag (`#flashcards`, `#fiszki`, `#lernkarten`, or sub-tags)
+/// return an empty list so ordinary `key:: value` notes are never mistaken for flashcards.
+pub fn parse_cards_in_note(path: str, content: str, config: CardParseConfig) -> Vec<ParsedCard> {
+    let lines = split_content_lines(content)
+    let n = lines.len()
+    let empty_cards: Vec<ParsedCard> = []
+    if n == 0u64 {
+        return empty_cards
+    }
+
+    let fm_deck_tags: Vec<str> = []
+    let body_start = match frontmatter_bounds(lines) {
+        .Some((_, fm_end)) => {
+            let ftags = frontmatter_tags(lines, fm_end)
+            for t in ftags {
+                if tag_matches_any(config.deck_tags, t) {
+                    push_unique_str(mut fm_deck_tags, t)
+                }
+            }
+            fm_end + 1u64
+        }
+        .None => 0u64
+    }
+
+    // Pass 1: collect headings and check whether this note carries any deck tag.
+    let headings: Vec<HeadingEntry> = []
+    let note_deck_tags: Vec<str> = []
+    for t in fm_deck_tags {
+        push_unique_str(mut note_deck_tags, t)
+    }
+
+    let scan_i = body_start
+    while scan_i < n {
+        let line = lines[scan_i]
+        let t = trim_str(line)
+        match fence_marker(line) {
+            .Some(f) => {
+                scan_i = scan_i + 1u64
+                while scan_i < n && !lines[scan_i].starts_with(f) {
+                    scan_i = scan_i + 1u64
+                }
+                scan_i = scan_i + 1u64
+                continue
+            }
+            .None => {}
+        }
+        if is_display_math_open(t) {
+            scan_i = scan_i + 1u64
+            while scan_i < n && !lines[scan_i].contains("$$") {
+                scan_i = scan_i + 1u64
+            }
+            scan_i = scan_i + 1u64
+            continue
+        }
+        if line.starts_with("<!--") && !line.starts_with("<!--SR:") {
+            while scan_i < n && !lines[scan_i].contains("-->") {
+                scan_i = scan_i + 1u64
+            }
+            scan_i = scan_i + 1u64
+            continue
+        }
+        match parse_atx_heading(line) {
+            .Some((lvl, htxt)) => {
+                headings.push(HeadingEntry { level: lvl, text: htxt, line: scan_i + 1u64 })
+            }
+            .None => {}
+        }
+        let ptags = property_tags_of_line(line)
+        for pt in ptags {
+            if tag_matches_any(config.deck_tags, pt) {
+                push_unique_str(mut note_deck_tags, pt)
+            }
+        }
+        let ltags = tags_of_line(line)
+        for lt in ltags {
+            if tag_matches_any(config.deck_tags, lt) {
+                push_unique_str(mut note_deck_tags, lt)
+            }
+        }
+        scan_i = scan_i + 1u64
+    }
+
+    if note_deck_tags.len() == 0u64 {
+        return empty_cards
+    }
+
+    let default_decks: Vec<str> = if fm_deck_tags.len() > 0u64 {
+        fm_deck_tags
+    } else {
+        [note_deck_tags[0u64].clone()]
+    }
+
+    // Pass 2: locate card blocks, respecting code fences, math blocks, HTML comments, headings, properties.
+    let found: Vec<FoundBlock> = []
+    let active_decks = default_decks.clone()
+    let cur_kind: Option<CardKind> = .None
+    let first = body_start
+    let count = 0u64
+    let marker = trim_str(config.multiline_end_marker)
+
+    let i = body_start
+    while i < n {
+        let line = lines[i]
+        let t = trim_str(line)
+
+        if is_property_line(line) || (!marker.is_empty() && t == marker) {
+            if cur_kind is .Some(k) && count > 0u64 {
+                let last = i - 1u64
+                while last > first && trim_str(lines[last]).is_empty() {
+                    last = last - 1u64
+                }
+                found.push(FoundBlock { kind: k, first, last, decks: active_decks.clone() })
+            }
+            cur_kind = .None
+            count = 0u64
+            let ptags = property_tags_of_line(line)
+            let p_deck_tags: Vec<str> = []
+            for pt in ptags {
+                if tag_matches_any(config.deck_tags, pt) {
+                    push_unique_str(mut p_deck_tags, pt)
+                }
+            }
+            if p_deck_tags.len() > 0u64 {
+                active_decks = p_deck_tags
+            }
+            i = i + 1u64
+            first = i
+            continue
+        }
+
+        if t.is_empty() {
+            if cur_kind is .Some(_) && !marker.is_empty() {
+                count = count + 1u64
+            } else {
+                if cur_kind is .Some(k) && count > 0u64 {
+                    let last = i - 1u64
+                    while last > first && trim_str(lines[last]).is_empty() {
+                        last = last - 1u64
+                    }
+                    found.push(FoundBlock { kind: k, first, last, decks: active_decks.clone() })
+                }
+                cur_kind = .None
+                count = 0u64
+                first = i + 1u64
+            }
+            i = i + 1u64
+            continue
+        }
+
+        if line.starts_with("<!--") && !line.starts_with("<!--SR:") {
+            if cur_kind is .Some(k) && count > 0u64 {
+                let last = i - 1u64
+                while last > first && trim_str(lines[last]).is_empty() {
+                    last = last - 1u64
+                }
+                found.push(FoundBlock { kind: k, first, last, decks: active_decks.clone() })
+            }
+            cur_kind = .None
+            count = 0u64
+            while i < n && !lines[i].contains("-->") {
+                i = i + 1u64
+            }
+            i = i + 1u64
+            first = i
+            continue
+        }
+
+        if cur_kind is .None && parse_atx_heading(line) is .Some(_) {
+            cur_kind = .None
+            count = 0u64
+            i = i + 1u64
+            first = i
+            continue
+        }
+
+        if count == 0u64 {
+            first = i
+        }
+        count = count + 1u64
+
+        match find_inline_sep(config, line) {
+            .Some(im) => {
+                let last = if i + 1u64 < n && lines[i + 1u64].starts_with("<!--SR:") {
+                    i + 1u64
+                } else {
+                    i
+                }
+                found.push(FoundBlock {
+                    kind: im.kind
+                    first: i
+                    last
+                    decks: active_decks.clone()
+                })
+                cur_kind = .None
+                count = 0u64
+                i = last + 1u64
+                first = i
+                continue
+            }
+            .None => {}
+        }
+
+        match fence_marker(line) {
+            .Some(f) => {
+                while i + 1u64 < n && !lines[i + 1u64].starts_with(f) {
+                    i = i + 1u64
+                    count = count + 1u64
+                }
+                if i + 1u64 < n {
+                    i = i + 1u64
+                    count = count + 1u64
+                }
+                i = i + 1u64
+                continue
+            }
+            .None => {}
+        }
+
+        if !config.multiline_sep.is_empty() && t == config.multiline_sep {
+            if count > 1u64 {
+                cur_kind = .Some(.Multiline)
+            }
+        } else if !config.multiline_rev_sep.is_empty() && t == config.multiline_rev_sep {
+            if count > 1u64 {
+                cur_kind = .Some(.Multireversed)
+            }
+        } else if is_display_math_open(t) {
+            while i + 1u64 < n && !lines[i + 1u64].contains("$$") {
+                i = i + 1u64
+                count = count + 1u64
+            }
+            if i + 1u64 < n {
+                i = i + 1u64
+                count = count + 1u64
+            }
+        } else if cur_kind is .None && deletions_of_line(config, line).len() > 0u64 {
+            cur_kind = .Some(.Cloze)
+        } else if cur_kind is .None {
+            // Standalone deck-tag line updates active section decks for following cards.
+            let ltags = tags_of_line(line)
+            let dtags: Vec<str> = []
+            for lt in ltags {
+                if tag_matches_any(config.deck_tags, lt) {
+                    push_unique_str(mut dtags, lt)
+                }
+            }
+            if dtags.len() > 0u64 {
+                let remaining = trim_str(strip_deck_tags_from_line(config, line))
+                if remaining.is_empty() {
+                    active_decks = dtags
+                    count = 0u64
+                    first = i + 1u64
+                }
+            }
+        }
+
+        i = i + 1u64
+    }
+
+    if cur_kind is .Some(k) && count > 0u64 {
+        let last = n - 1u64
+        while last > first && trim_str(lines[last]).is_empty() {
+            last = last - 1u64
+        }
+        found.push(FoundBlock { kind: k, first, last, decks: active_decks.clone() })
+    }
+
+    // Pass 3: materialize ParsedCard records from each FoundBlock.
+    let page = page_name_from_path(path)
+    let out: Vec<ParsedCard> = []
+
+    for fb in found {
+        materialize_block(config, path, page, headings, lines, fb, mut out)
+    }
+
+    out
+}
+
+priv fn materialize_block(
+    config: CardParseConfig
+    path: str
+    page: str
+    headings: Vec<HeadingEntry>
+    lines: Vec<str>
+    fb: FoundBlock
+    mut out: Vec<ParsedCard>
+) {
+    // Locate scheduling comment line (last line or searching backwards inside block)
+    let state_idx = fb.last
+    let state_own = false
+    let segments: Vec<str> = []
+
+    if fb.last > fb.first && lines[fb.last].starts_with("<!--SR:") {
+        state_own = true
+        segments = parse_sr_comment_segments(lines[fb.last])
+    } else {
+        let rev = fb.last
+        loop {
+            match sr_comment_span(lines[rev]) {
+                .Some((cs, ce)) => {
+                    state_idx = rev
+                    let lb: [u8] = lines[rev]
+                    state_own = trim_str(slice_str(lb, 0u64, cs)).is_empty()
+                        && trim_str(slice_str(lb, ce, lb.len())).is_empty()
+                    segments = parse_sr_comment_segments(lines[rev])
+                    break
+                }
+                .None => {}
+            }
+            if rev == fb.first {
+                break
+            }
+            rev = rev - 1u64
+        }
+    }
+
+    let decks = fb.decks.clone()
+    let ctx = heading_context(page, headings, fb.first + 1u64)
+
+    // Single-line basic / reversed cards
+    if fb.kind is .Basic | .Reversed {
+        if state_own && state_idx == fb.first {
+            return
+        }
+        let line = lines[fb.first]
+        let .Some(im) = find_inline_sep(config, line) else {
+            return
+        }
+        let lb: [u8] = line
+        let q_raw = slice_str(lb, 0u64, im.at)
+        let q_after_tag = match extract_leading_deck_tag(config, q_raw) {
+            .Some((lead_deck, rest)) => {
+                decks = [lead_deck]
+                rest
+            }
+            .None => q_raw
+        }
+        let a_raw = slice_str(lb, im.at + im.sep.len(), lb.len())
+        let q_clean = clean_side_lines(config, [q_after_tag])
+        let a_clean = clean_side_lines(config, [a_raw])
+        let body_clean = strip_sr_comment(line)
+        let deck_name = if decks.len() > 0u64 { decks[0u64].clone() } else { "" }
+
+        if fb.kind is .Basic {
+            if trim_str(q_clean).is_empty() {
+                return
+            }
+            let card_state = if segments.len() > 0u64 {
+                parse_sr_segment(segments[0u64], config.params) ?? new_card()
+            } else {
+                new_card()
+            }
+            out.push(ParsedCard {
+                id: make_card_id(path, body_clean, 1u64)
+                kind: .Basic
+                sibling: 1u64
+                siblings: 1u64
+                question: q_clean
+                answer: a_clean
+                deck: deck_name
+                decks
+                path: path.clone()
+                context: ctx
+                line: fb.first + 1u64
+                last_line: fb.last + 1u64
+                card: card_state
+            })
+            return
+        }
+
+        // Reversed: emit 2 cards (front->back and back->front)
+        let pairs: Vec<(str, str)> = [(q_clean.clone(), a_clean.clone()), (a_clean, q_clean)]
+        for idx in 0..pairs.len() {
+            let (q, a) = pairs[idx]
+            if trim_str(q).is_empty() {
+                continue
+            }
+            let card_state = if idx < segments.len() {
+                parse_sr_segment(segments[idx], config.params) ?? new_card()
+            } else {
+                new_card()
+            }
+            let k = idx + 1u64
+            out.push(ParsedCard {
+                id: make_card_id(path, body_clean, k)
+                kind: .Reversed
+                sibling: k
+                siblings: 2u64
+                question: q.clone()
+                answer: a.clone()
+                deck: deck_name.clone()
+                decks: decks.clone()
+                path: path.clone()
+                context: ctx.clone()
+                line: fb.first + 1u64
+                last_line: fb.last + 1u64
+                card: card_state
+            })
+        }
+        return
+    }
+
+    // Multi-line / Cloze body lines (excluding standalone comment line)
+    let body: Vec<str> = []
+    for idx in fb.first..(fb.last + 1u64) {
+        if !(state_own && idx == state_idx) {
+            body.push(lines[idx].clone())
+        }
+    }
+    if body.len() == 0u64 {
+        return
+    }
+
+    // Leading deck tag on first line of multiline/cloze block overrides deck
+    match extract_leading_deck_tag(config, body[0u64]) {
+        .Some((lead_deck, rest)) => {
+            decks = [lead_deck]
+            body[0u64] = rest
+        }
+        .None => {}
+    }
+
+    let sides: Vec<(str, str)> = []
+    if fb.kind is .Multiline | .Multireversed {
+        let mark = if fb.kind is .Multireversed {
+            config.multiline_rev_sep
+        } else {
+            config.multiline_sep
+        }
+        let split_at = for idx in 0..body.len() {
+            if trim_str(body[idx]) == mark {
+                break idx
+            }
+        } else {
+            body.len() - 1u64
+        }
+        let q_lines: Vec<str> = []
+        for idx in 0..split_at {
+            q_lines.push(body[idx].clone())
+        }
+        let a_lines: Vec<str> = []
+        for idx in (split_at + 1u64)..body.len() {
+            a_lines.push(body[idx].clone())
+        }
+        let q = clean_side_lines(config, q_lines)
+        let a = clean_side_lines(config, a_lines)
+        sides.push((q.clone(), a.clone()))
+        if fb.kind is .Multireversed {
+            sides.push((a, q))
+        }
+    } else {
+        // Cloze card
+        let all_ds: Vec<ClozeDeletion> = []
+        let numbered = false
+        let max_num = 0u64
+        for t in body {
+            let ds = deletions_of_line(config, t)
+            for d in ds {
+                if d.number > 0u64 {
+                    numbered = true
+                    if d.number > max_num {
+                        max_num = d.number
+                    }
+                }
+                all_ds.push(d.clone())
+            }
+        }
+        if numbered {
+            let top = if max_num > 100u64 { 100u64 } else { max_num }
+            for k in 1..(top + 1u64) {
+                let q = clean_side_lines(config, render_cloze_side(config, body, k, true, false))
+                let a = clean_side_lines(config, render_cloze_side(config, body, k, true, true))
+                sides.push((q, a))
+            }
+        } else {
+            let count = if all_ds.len() > 100u64 { 100u64 } else { all_ds.len() }
+            for k in 1..(count + 1u64) {
+                let q = clean_side_lines(config, render_cloze_side(config, body, k, false, false))
+                let a = clean_side_lines(config, render_cloze_side(config, body, k, false, true))
+                sides.push((q, a))
+            }
+        }
+    }
+
+    let joined = join_lines(body, "\n")
+    let body_clean = strip_sr_comment(joined)
+    let deck_name = if decks.len() > 0u64 { decks[0u64].clone() } else { "" }
+    let total_siblings = sides.len()
+
+    for idx in 0..sides.len() {
+        let (q, a) = sides[idx]
+        if trim_str(q).is_empty() || (fb.kind is .Cloze && q == a) {
+            continue
+        }
+        let card_state = if idx < segments.len() {
+            parse_sr_segment(segments[idx], config.params) ?? new_card()
+        } else {
+            new_card()
+        }
+        let k = idx + 1u64
+        out.push(ParsedCard {
+            id: make_card_id(path, body_clean, k)
+            kind: fb.kind
+            sibling: k
+            siblings: total_siblings
+            question: q.clone()
+            answer: a.clone()
+            deck: deck_name.clone()
+            decks: decks.clone()
+            path: path.clone()
+            context: ctx.clone()
+            line: fb.first + 1u64
+            last_line: fb.last + 1u64
+            card: card_state
+        })
+    }
+}
+
+/// Convenience wrapper parsing flashcards from a note using default settings.
+pub fn parse_cards(path: str, content: str) -> Vec<ParsedCard> {
+    parse_cards_in_note(path, content, default_parse_config())
+}
+
+// =============================================================================
+// Whole-note `#review` frontmatter parsing & scheduling (docs/SYNTAX.md §15)
+// =============================================================================
+
+@derive(Eq, Show)
+struct YamlKeyParts {
+    head: str
+    quote: str
+    value: str
+    tail: str
+}
+
+priv fn parse_yaml_key_parts(line: str, key: str) -> Option<YamlKeyParts> {
+    if !line.starts_with(key) {
+        return .None
+    }
+    let b: [u8] = line
+    let i = key.len()
+    while i < b.len() && (b[i] == 32u8 || b[i] == 9u8) {
+        i = i + 1u64
+    }
+    if i >= b.len() || b[i] != 58u8 {
+        return .None
+    }
+    let after_colon = i + 1u64
+    let lead_end = after_colon
+    while lead_end < b.len() && (b[lead_end] == 32u8 || b[lead_end] == 9u8) {
+        lead_end = lead_end + 1u64
+    }
+    let head = slice_str(b, 0u64, lead_end)
+    let body = slice_str(b, lead_end, b.len())
+    let bb: [u8] = body
+
+    if bb.len() >= 2u64 && (bb[0u64] == 34u8 || bb[0u64] == 39u8) {
+        let qbyte = bb[0u64]
+        let close = for k in 1..bb.len() {
+            if bb[k] == qbyte {
+                break k
+            }
+        } else {
+            0u64
+        }
+        if close > 0u64 {
+            return .Some(YamlKeyParts {
+                head
+                quote: slice_str(bb, 0u64, 1u64)
+                value: slice_str(bb, 1u64, close)
+                tail: slice_str(bb, close + 1u64, bb.len())
+            })
+        }
+    }
+
+    let comment_split: Option<u64> = .None
+    let k = 0u64
+    while k < bb.len() {
+        if is_ascii_ws(bb[k]) {
+            let ws_start = k
+            while k < bb.len() && is_ascii_ws(bb[k]) {
+                k = k + 1u64
+            }
+            if k < bb.len() && bb[k] == 35u8 {
+                comment_split = .Some(ws_start)
+                break
+            }
+        } else {
+            k = k + 1u64
+        }
+    }
+
+    match comment_split {
+        .Some(pos) => .Some(YamlKeyParts {
+            head
+            quote: ""
+            value: slice_str(bb, 0u64, pos)
+            tail: slice_str(bb, pos, bb.len())
+        })
+        .None => {
+            let end = trim_end_str(body).len()
+            .Some(YamlKeyParts {
+                head
+                quote: ""
+                value: slice_str(bb, 0u64, end)
+                tail: slice_str(bb, end, bb.len())
+            })
+        }
+    }
+}
+
+priv fn month_abbr(m: str) -> Option<u8> {
+    let lo = brulion_vault.fold_case(m)
+    if lo == "jan" { return .Some(1u8) }
+    if lo == "feb" { return .Some(2u8) }
+    if lo == "mar" { return .Some(3u8) }
+    if lo == "apr" { return .Some(4u8) }
+    if lo == "may" { return .Some(5u8) }
+    if lo == "jun" { return .Some(6u8) }
+    if lo == "jul" { return .Some(7u8) }
+    if lo == "aug" { return .Some(8u8) }
+    if lo == "sep" { return .Some(9u8) }
+    if lo == "oct" { return .Some(10u8) }
+    if lo == "nov" { return .Some(11u8) }
+    if lo == "dec" { return .Some(12u8) }
+    .None
+}
+
+/// Parses whole-note `sr-due` formats: `YYYY-MM-DD`, `DD-MM-YYYY`, or `Mon Nov 23 2026`.
+pub fn parse_note_due_date(text: str) -> Option<brulion_dates.Date> {
+    match parse_date_prefix(text) {
+        .Some(d) => return .Some(d)
+        .None => {}
+    }
+    let t = trim_str(text)
+    let b: [u8] = t
+
+    // DD-MM-YYYY
+    let i = 0u64
+    while i < b.len() && i < 2u64 && is_ascii_digit(b[i]) {
+        i = i + 1u64
+    }
+    if i >= 1u64 && i < b.len() && b[i] == 45u8 {
+        let d = parse_u64_digits(slice_str(b, 0u64, i))
+        let m_start = i + 1u64
+        let j = m_start
+        while j < b.len() && j - m_start < 2u64 && is_ascii_digit(b[j]) {
+            j = j + 1u64
+        }
+        if j > m_start && j < b.len() && b[j] == 45u8 && j + 5u64 <= b.len() {
+            let m = parse_u64_digits(slice_str(b, m_start, j))
+            let y_str = slice_str(b, j + 1u64, j + 5u64)
+            if is_all_ascii_digits(y_str) {
+                let y = parse_u64_digits(y_str).to_i64()
+                return match (try brulion_dates.make_date(y, m.to_u8(), d.to_u8())) {
+                    .Ok(dt) => .Some(dt)
+                    .Err(_) => .None
+                }
+            }
+        }
+    }
+
+    // `Mon Nov 23 2026`
+    let p = 0u64
+    while p < b.len() && is_ascii_alpha(b[p]) {
+        p = p + 1u64
+    }
+    if p >= 1u64 && p + 5u64 < b.len() && b[p] == 32u8 {
+        let mon_start = p + 1u64
+        if b[mon_start + 3u64] == 32u8 {
+            let mon = month_abbr(slice_str(b, mon_start, mon_start + 3u64))?
+            let d_start = mon_start + 4u64
+            let d_end = d_start
+            while d_end < b.len() && d_end - d_start < 2u64 && is_ascii_digit(b[d_end]) {
+                d_end = d_end + 1u64
+            }
+            if d_end > d_start && d_end + 5u64 <= b.len() && b[d_end] == 32u8 {
+                let d = parse_u64_digits(slice_str(b, d_start, d_end))
+                let y_str = slice_str(b, d_end + 1u64, d_end + 5u64)
+                if is_all_ascii_digits(y_str) {
+                    let y = parse_u64_digits(y_str).to_i64()
+                    return match (try brulion_dates.make_date(y, mon, d.to_u8())) {
+                        .Ok(dt) => .Some(dt)
+                        .Err(_) => .None
+                    }
+                }
+            }
+        }
+    }
+
+    .None
+}
+
+/// JavaScript `parseFloat`-style prefix float parser (`"14d"` -> `Some(14.0)`).
+pub fn parse_prefix_f64(text: str) -> Option<f64> {
+    let b: [u8] = text
+    let i = 0u64
+    while i < b.len() && is_ascii_ws(b[i]) {
+        i = i + 1u64
+    }
+    let start = i
+    if i < b.len() && (b[i] == 43u8 || b[i] == 45u8) {
+        i = i + 1u64
+    }
+    let before_start = i
+    while i < b.len() && is_ascii_digit(b[i]) {
+        i = i + 1u64
+    }
+    let has_before = i > before_start
+    let has_after = false
+    if i < b.len() && b[i] == 46u8 {
+        i = i + 1u64
+        let after_start = i
+        while i < b.len() && is_ascii_digit(b[i]) {
+            i = i + 1u64
+        }
+        has_after = i > after_start
+    }
+    if !has_before && !has_after {
+        return .None
+    }
+    parse_f64_opt(slice_str(b, start, i))
+}
+
+/// Parses note-level `#review` status and frontmatter scheduling state (`sr-due`, `sr-interval`, `sr-ease`).
+pub fn parse_note_review(path: str, content: str, review_tags: Vec<str>) -> NoteReviewCard {
+    let lines = split_content_lines(content)
+    let is_review = false
+    let state: Option<NoteReviewState> = .None
+    let body_start = 0u64
+
+    match frontmatter_bounds(lines) {
+        .Some((_, fm_end)) => {
+            body_start = fm_end + 1u64
+            let ftags = frontmatter_tags(lines, fm_end)
+            for t in ftags {
+                if tag_matches_any(review_tags, t) {
+                    is_review = true
+                }
+            }
+            let due_val: Option<str> = .None
+            let ivl_val: Option<str> = .None
+            let ease_val: Option<str> = .None
+            for i in 1..fm_end {
+                let line = lines[i]
+                if due_val is .None {
+                    match parse_yaml_key_parts(line, "sr-due") {
+                        .Some(p) => due_val = .Some(p.value)
+                        .None => {}
+                    }
+                }
+                if ivl_val is .None {
+                    match parse_yaml_key_parts(line, "sr-interval") {
+                        .Some(p) => ivl_val = .Some(p.value)
+                        .None => {}
+                    }
+                }
+                if ease_val is .None {
+                    match parse_yaml_key_parts(line, "sr-ease") {
+                        .Some(p) => ease_val = .Some(p.value)
+                        .None => {}
+                    }
+                }
+            }
+            match (due_val, ivl_val, ease_val) {
+                (.Some(ds), .Some(is_s), .Some(es)) => {
+                    match (parse_note_due_date(ds), parse_prefix_f64(is_s), parse_prefix_f64(es)) {
+                        (.Some(due), .Some(ivl), .Some(ease)) => {
+                            if ivl != 0.0 && ease != 0.0 {
+                                state = .Some(NoteReviewState { due, interval: ivl, ease })
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                _ => {}
+            }
+        }
+        .None => {}
+    }
+
+    if !is_review {
+        let i = body_start
+        while i < lines.len() {
+            let line = lines[i]
+            match fence_marker(line) {
+                .Some(f) => {
+                    i = i + 1u64
+                    while i < lines.len() && !lines[i].starts_with(f) {
+                        i = i + 1u64
+                    }
+                    i = i + 1u64
+                    continue
+                }
+                .None => {}
+            }
+            let ptags = property_tags_of_line(line)
+            for pt in ptags {
+                if tag_matches_any(review_tags, pt) {
+                    is_review = true
+                }
+            }
+            let ltags = tags_of_line(line)
+            for lt in ltags {
+                if tag_matches_any(review_tags, lt) {
+                    is_review = true
+                }
+            }
+            if is_review {
+                break
+            }
+            i = i + 1u64
+        }
+    }
+
+    NoteReviewCard { path: path.clone(), is_review_note: is_review, state }
+}
+
+/// Applies a whole-note review grade to a `#review` note using Obsidian SR scheduling.
+pub fn schedule_note_review(
+    note: NoteReviewCard
+    grade: Grade
+    today: brulion_dates.Date
+    params: OsrNoteParams
+) -> NoteReviewCard {
+    let (ivl0, ease0, late): (f64, f64, i64) = match note.state {
+        .Some(st) => {
+            let diff = brulion_dates.date_to_epoch_days(today)
+                - brulion_dates.date_to_epoch_days(st.due)
+            let late_days = if diff < 0i64 { 0i64 } else { diff }
+            (st.interval, st.ease, late_days)
+        }
+        .None => (1.0f64, params.base_ease, 0i64)
+    }
+    let out = osr_schedule_note(grade, ivl0, ease0, late, today, params)
+    NoteReviewCard {
+        path: note.path.clone()
+        is_review_note: note.is_review_note
+        state: .Some(NoteReviewState {
+            due: out.due
+            interval: out.interval
+            ease: out.ease
+        })
+    }
+}
+
+/// Updates or inserts `sr-due`, `sr-interval`, `sr-ease` in a note's YAML frontmatter in place,
+/// preserving existing line spacing, quotes, and inline `# comments` (docs/SYNTAX.md §15).
+pub fn update_note_review_frontmatter(content: str, state: NoteReviewState) -> str {
+    let due_str = brulion_dates.format_date(state.due)
+    let ivl_str = format_note_number(state.interval)
+    let ease_str = format_note_number(state.ease)
+    let trailing_nl = content.ends_with("\n")
+    let lines = split_content_lines(content)
+
+    match frontmatter_bounds(lines) {
+        .Some((_, fm_end)) => {
+            let has_due = false
+            let has_ivl = false
+            let has_ease = false
+            let last_sr_idx = fm_end
+            for i in 1..fm_end {
+                match parse_yaml_key_parts(lines[i], "sr-due") {
+                    .Some(p) => {
+                        lines[i] = "${p.head}${p.quote}${due_str}${p.quote}${p.tail}"
+                        has_due = true
+                        last_sr_idx = i + 1u64
+                    }
+                    .None => {}
+                }
+                match parse_yaml_key_parts(lines[i], "sr-interval") {
+                    .Some(p) => {
+                        lines[i] = "${p.head}${p.quote}${ivl_str}${p.quote}${p.tail}"
+                        has_ivl = true
+                        last_sr_idx = i + 1u64
+                    }
+                    .None => {}
+                }
+                match parse_yaml_key_parts(lines[i], "sr-ease") {
+                    .Some(p) => {
+                        lines[i] = "${p.head}${p.quote}${ease_str}${p.quote}${p.tail}"
+                        has_ease = true
+                        last_sr_idx = i + 1u64
+                    }
+                    .None => {}
+                }
+            }
+            let out: Vec<str> = []
+            for i in 0..lines.len() {
+                if i == last_sr_idx {
+                    if !has_due {
+                        out.push("sr-due: ${due_str}")
+                    }
+                    if !has_ivl {
+                        out.push("sr-interval: ${ivl_str}")
+                    }
+                    if !has_ease {
+                        out.push("sr-ease: ${ease_str}")
+                    }
+                }
+                out.push(lines[i].clone())
+            }
+            let joined = join_lines(out, "\n")
+            if trailing_nl { "${joined}\n" } else { joined }
+        }
+        .None => {
+            let prefix = "---\nsr-due: ${due_str}\nsr-interval: ${ivl_str}\nsr-ease: ${ease_str}\n---\n"
+            "${prefix}${content}"
+        }
+    }
+}
+
+// =============================================================================
+// Due priority queue & deck statistics
+// =============================================================================
+
+/// Returns `true` if `card` belongs to `deck` (empty / `"all"` matches all; hierarchical sub-decks match).
+pub fn card_in_deck(card: ParsedCard, deck: str) -> bool {
+    let d = brulion_vault.fold_case(trim_str(deck))
+    if d.is_empty() || d == "all" {
+        return true
+    }
+    let clean_d = if d.starts_with("#") {
+        let db: [u8] = d
+        slice_str(db, 1u64, db.len())
+    } else {
+        d
+    }
+    for cd in card.decks {
+        let lo = brulion_vault.fold_case(cd)
+        if lo == clean_d {
+            return true
+        }
+        let lb: [u8] = lo
+        if lo.len() > clean_d.len() && lo.starts_with(clean_d) && lb[clean_d.len()] == 47u8 {
+            return true
+        }
+    }
+    false
+}
+
+priv fn card_due_epoch(c: FsrsCard, today_epoch: i64) -> i64 {
+    match c.due {
+        .Some(d) => brulion_dates.date_to_epoch_days(d)
+        .None => today_epoch
+    }
+}
+
+priv fn card_queue_tier(c: FsrsCard, today_epoch: i64) -> Option<u8> {
+    match c.state {
+        .Learning | .Relearning => {
+            if card_due_epoch(c, today_epoch) <= today_epoch {
+                .Some(0u8)
+            } else {
+                .None
+            }
+        }
+        .Review => {
+            if card_due_epoch(c, today_epoch) <= today_epoch {
+                .Some(1u8)
+            } else {
+                .None
+            }
+        }
+        .New => .Some(2u8)
+    }
+}
+
+/// Returns the prioritized review queue for `today` (docs/SYNTAX.md §15):
+/// 1. Due `Learning` / `Relearning` cards (earliest due first),
+/// 2. Due `Review` cards (most overdue first),
+/// 3. `New` cards (in note path / line / sibling order).
+/// Cards scheduled strictly after `today` are excluded.
+pub fn due_cards(cards: Vec<ParsedCard>, today: brulion_dates.Date) -> Vec<ParsedCard> {
+    let today_epoch = brulion_dates.date_to_epoch_days(today)
+    let queue: Vec<ParsedCard> = []
+    for c in cards {
+        if card_queue_tier(c.card, today_epoch) is .Some(_) {
+            queue.push(c.clone())
+        }
+    }
+    queue.sort_by(|a, b| {
+        let ta = card_queue_tier(a.card, today_epoch) ?? 3u8
+        let tb = card_queue_tier(b.card, today_epoch) ?? 3u8
+        if ta != tb {
+            return if ta < tb { std.Ordering.Less } else { std.Ordering.Greater }
+        }
+        if ta < 2u8 {
+            let da = card_due_epoch(a.card, today_epoch)
+            let db = card_due_epoch(b.card, today_epoch)
+            if da != db {
+                return if da < db { std.Ordering.Less } else { std.Ordering.Greater }
+            }
+        }
+        if a.path != b.path {
+            return if a.path < b.path { std.Ordering.Less } else { std.Ordering.Greater }
+        }
+        if a.line != b.line {
+            return if a.line < b.line { std.Ordering.Less } else { std.Ordering.Greater }
+        }
+        if a.sibling != b.sibling {
+            return if a.sibling < b.sibling { std.Ordering.Less } else { std.Ordering.Greater }
+        }
+        std.Ordering.Equal
+    })
+    queue
+}
+
+/// Prioritized review queue filtered to a single deck (including sub-decks).
+pub fn due_cards_in_deck(
+    cards: Vec<ParsedCard>
+    deck: str
+    today: brulion_dates.Date
+) -> Vec<ParsedCard> {
+    let filtered: Vec<ParsedCard> = []
+    for c in cards {
+        if card_in_deck(c, deck) {
+            filtered.push(c.clone())
+        }
+    }
+    due_cards(filtered, today)
+}
+
+/// Computes deck statistics on `today`: counts (`total`, `new_count`, `learning_count`,
+/// `due_count`, `review_count`) and mean `stability`, `difficulty`, and `retrievability`
+/// across all reviewed cards.
+pub fn deck_stats(cards: Vec<ParsedCard>, today: brulion_dates.Date) -> DeckStats {
+    let today_epoch = brulion_dates.date_to_epoch_days(today)
+    let total = cards.len()
+    let new_count = 0u64
+    let learning_count = 0u64
+    let due_count = 0u64
+    let review_count = 0u64
+    let reviewed_n = 0u64
+    let sum_s = 0.0
+    let sum_d = 0.0
+    let sum_r = 0.0
+    let w20 = FSRS6_DEFAULT_WEIGHTS[20u64]
+
+    for pc in cards {
+        let c = pc.card
+        match c.state {
+            .New => {
+                new_count = new_count + 1u64
+            }
+            .Learning | .Relearning => {
+                learning_count = learning_count + 1u64
+                if card_due_epoch(c, today_epoch) <= today_epoch {
+                    due_count = due_count + 1u64
+                }
+            }
+            .Review => {
+                review_count = review_count + 1u64
+                if card_due_epoch(c, today_epoch) <= today_epoch {
+                    due_count = due_count + 1u64
+                }
+            }
+        }
+        if !(c.state is .New) && c.stability > 0.0 {
+            let elapsed = match c.last_review {
+                .Some(prev) => {
+                    let diff = today_epoch - brulion_dates.date_to_epoch_days(prev)
+                    if diff < 0i64 { 0.0 } else { diff.to_f64() }
+                }
+                .None => 0.0
+            }
+            sum_s = sum_s + c.stability
+            sum_d = sum_d + clamp_d(c.difficulty)
+            sum_r = sum_r + retrievability(elapsed, c.stability, w20)
+            reviewed_n = reviewed_n + 1u64
+        }
+    }
+
+    let (avg_s, avg_d, avg_r): (f64, f64, f64) = if reviewed_n > 0u64 {
+        let denom = reviewed_n.to_f64()
+        (sum_s / denom, sum_d / denom, sum_r / denom)
+    } else {
+        (0.0f64, 0.0f64, 0.0f64)
+    }
+
+    DeckStats {
+        total
+        new_count
+        learning_count
+        due_count
+        review_count
+        avg_stability: avg_s
+        avg_difficulty: avg_d
+        avg_retrievability: avg_r
+    }
+}
+
+/// Computes deck statistics filtered to a single deck (including sub-decks).
+pub fn deck_stats_for_deck(
+    cards: Vec<ParsedCard>
+    deck: str
+    today: brulion_dates.Date
+) -> DeckStats {
+    let filtered: Vec<ParsedCard> = []
+    for c in cards {
+        if card_in_deck(c, deck) {
+            filtered.push(c.clone())
+        }
+    }
+    deck_stats(filtered, today)
+}

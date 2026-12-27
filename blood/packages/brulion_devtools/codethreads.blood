@@ -1,0 +1,537 @@
+namespace brulion_devtools
+
+// =============================================================================
+// Pure-Blood Code Mode Thread & Checkpoint State Machine (`caps: []`)
+// Port of `rust/crates/brulion-codethreads` + Code Mode thread/checkpoint lifecycle:
+//   - Create, append user/assistant/tool turns, record git checkpoint SHA
+//   - Revert to checkpoint (exact turn + checkpoint truncation & SHA restoration)
+//   - Fork thread at head or any turn (strict parent immutability)
+//   - Rename, settle, unsettle, snooze, wake, reactivate, sidebar section placement
+//   - Strict device-local `.brulion/chats/<thread-id>.json` storage path validation
+// =============================================================================
+
+pub const MAX_THREAD_CHECKPOINTS: u64 = 30u64
+pub const MAX_THREAD_ID_LEN: u64 = 120u64
+pub const MAX_THREAD_TITLE_LEN: u64 = 200u64
+pub const THREAD_CHATS_PREFIX: str = ".brulion/chats/"
+
+// =============================================================================
+// 1. Strict Device-Local Storage Path & Identifier Validation
+// =============================================================================
+
+/// Validates a single-segment thread or project identifier (`[A-Za-z0-9_-]`,
+/// 1..=120 chars, no leading `-` or `.`, zero path separators or control bytes).
+pub fn validate_thread_id(id: str) -> str fails { DevToolsError } {
+    if id.is_empty() || id.len() > MAX_THREAD_ID_LEN {
+        fail .InvalidThreadId
+    }
+    if id.starts_with("-") || id.starts_with(".") {
+        fail .InvalidThreadId
+    }
+    for cp in id.chars() {
+        let ok = (cp >= 48u32 && cp <= 57u32)
+            || (cp >= 65u32 && cp <= 90u32)
+            || (cp >= 97u32 && cp <= 122u32)
+            || cp == 95u32 // '_'
+            || cp == 45u32 // '-'
+        if !ok {
+            fail .InvalidThreadId
+        }
+    }
+    id.clone()
+}
+
+/// Validates a thread title (trimmed non-empty, <= 200 bytes, zero NUL or C0/DEL control chars).
+pub fn validate_thread_title(raw: str) -> str fails { DevToolsError } {
+    let trimmed = raw.trim()
+    if trimmed.is_empty() || trimmed.len() > MAX_THREAD_TITLE_LEN {
+        fail .InvalidTitle
+    }
+    for cp in trimmed.chars() {
+        if cp == 0u32 || cp < 0x20u32 || cp == 0x7Fu32 {
+            fail .InvalidTitle
+        }
+    }
+    trimmed
+}
+
+/// Computes the canonical device-local storage path `.brulion/chats/<id>.json`.
+pub fn thread_storage_path(thread_id: str) -> str fails { DevToolsError } {
+    let clean = validate_thread_id(thread_id)?
+    "${THREAD_CHATS_PREFIX}${clean}.json"
+}
+
+/// Strictly validates that `path` is a confined device-local thread file path
+/// matching `.brulion/chats/<valid-thread-id>.json` (no traversal, no nesting,
+/// no absolute paths, no backslashes, no NUL/controls, `.json` suffix required).
+pub fn validate_thread_storage_path(path: str) -> str fails { DevToolsError } {
+    if path.is_empty() || path.starts_with("/") || path.contains("\\") || path.contains("..") {
+        fail .InvalidStoragePath
+    }
+    for cp in path.chars() {
+        if cp == 0u32 || cp < 0x20u32 || cp == 0x7Fu32 {
+            fail .InvalidStoragePath
+        }
+    }
+    if !path.starts_with(THREAD_CHATS_PREFIX) || !path.ends_with(".json") {
+        fail .InvalidStoragePath
+    }
+    let after_prefix = path[THREAD_CHATS_PREFIX.len()..path.len()]
+    if after_prefix.contains("/") {
+        fail .InvalidStoragePath
+    }
+    if after_prefix.len() <= 5u64 {
+        fail .InvalidStoragePath
+    }
+    let stem = after_prefix[0u64..(after_prefix.len() - 5u64)].clone()
+    let clean_id = validate_thread_id(stem) catch {
+        _ => fail .InvalidStoragePath
+    }
+    "${THREAD_CHATS_PREFIX}${clean_id}.json"
+}
+
+// =============================================================================
+// 2. CodeThread State Machine Operations
+// =============================================================================
+
+/// Creates a new Code Mode thread bound to its device-local `.brulion/chats/<id>.json` path.
+pub fn CodeThread.create(input: CreateThreadInput) -> CodeThread fails { DevToolsError } {
+    let clean_id = validate_thread_id(input.id)?
+    let clean_proj = validate_thread_id(input.project_id) catch {
+        _ => fail .InvalidArg
+    }
+    let clean_title = validate_thread_title(input.title)?
+    let storage_path = thread_storage_path(clean_id)?
+    CodeThread {
+        id: clean_id
+        storage_path
+        project_id: clean_proj
+        title: clean_title
+        created_at: input.now_iso.clone()
+        updated_at: input.now_iso.clone()
+        forked_from: .None
+        forked_at_turn: .None
+        pinned: false
+        archived: false
+        needs_user: false
+        settled_at: .None
+        snoozed_until: .None
+        never_auto_settle: false
+        active_checkpoint_sha: .None
+        turns: []
+        checkpoints: []
+    }
+}
+
+/// Appends a User, Assistant, or Tool turn to `t`, reactivating any settled/snoozed state.
+/// Returns the 1-based sequential turn number.
+pub fn CodeThread.append_turn(
+    mut t: CodeThread
+    role: ThreadRole
+    content: str
+    tool_name: Option<str>
+    now_iso: str
+) -> u64 fails { DevToolsError } {
+    let clean_tool: Option<str> = match role {
+        .Tool => match tool_name {
+            .Some(tn) => {
+                let tr = tn.trim()
+                if tr.is_empty() {
+                    fail .InvalidArg
+                }
+                for cp in tr.chars() {
+                    if cp < 0x20u32 || cp == 0x7Fu32 {
+                        fail .ControlCharRejected
+                    }
+                }
+                .Some(tr)
+            }
+            .None => fail .InvalidArg
+        }
+        .User | .Assistant => .None
+    }
+
+    let seq = t.turns.len() + 1u64
+    t.turns.push(ThreadTurn {
+        seq
+        role
+        content: content.clone()
+        tool_name: clean_tool
+        created_at: now_iso.clone()
+    })
+    // T3 Code / brulion-codethreads rule: any new message reactivates the thread.
+    t.settled_at = .None
+    t.snoozed_until = .None
+    t.updated_at = now_iso.clone()
+    seq
+}
+
+/// Records a git working-tree checkpoint SHA at the current turn boundary.
+/// Enforces unique checkpoint IDs, valid hex OIDs, and the 30-checkpoint ring cap.
+pub fn CodeThread.record_checkpoint(
+    mut t: CodeThread
+    input: CheckpointInput
+) -> ThreadCheckpoint fails { DevToolsError } {
+    if !is_valid_checkpoint_id(input.checkpoint_id) {
+        fail .InvalidCheckpointId
+    }
+    if !is_hex_oid(input.sha) {
+        fail .InvalidRevision
+    }
+    for existing in t.checkpoints {
+        if existing.id == input.checkpoint_id {
+            fail .DuplicateCheckpoint
+        }
+    }
+    let cp = ThreadCheckpoint {
+        id: input.checkpoint_id.clone()
+        sha: input.sha.clone()
+        turn_count: t.turns.len()
+        label: input.label.trim()
+        created_at: input.now_iso.clone()
+    }
+    if t.checkpoints.len() >= MAX_THREAD_CHECKPOINTS {
+        let trimmed: Vec<ThreadCheckpoint> = Vec.with_capacity(MAX_THREAD_CHECKPOINTS)
+        for i in 1u64..t.checkpoints.len() {
+            trimmed.push(t.checkpoints[i].clone())
+        }
+        t.checkpoints = move trimmed
+    }
+    t.checkpoints.push(cp.clone())
+    t.active_checkpoint_sha = .Some(input.sha.clone())
+    t.updated_at = input.now_iso.clone()
+    cp
+}
+
+/// Reverts `t` back to the recorded checkpoint `checkpoint_id`:
+/// truncates all turns appended after `cp.turn_count`, drops later checkpoints,
+/// restores `active_checkpoint_sha = .Some(cp.sha)`, and reactivates the thread.
+pub fn CodeThread.revert_to_checkpoint(
+    mut t: CodeThread
+    checkpoint_id: str
+    now_iso: str
+) -> ThreadCheckpoint fails { DevToolsError } {
+    let found_idx = t.checkpoints.len()
+    for i in 0u64..t.checkpoints.len() {
+        if t.checkpoints[i].id == checkpoint_id {
+            found_idx = i
+            break
+        }
+    }
+    if found_idx >= t.checkpoints.len() {
+        fail .CheckpointNotFound
+    }
+    let target = t.checkpoints[found_idx].clone()
+    let keep_turns = if target.turn_count <= t.turns.len() { target.turn_count } else { t.turns.len() }
+
+    let next_turns: Vec<ThreadTurn> = Vec.with_capacity(keep_turns)
+    for i in 0u64..keep_turns {
+        next_turns.push(t.turns[i].clone())
+    }
+    t.turns = move next_turns
+
+    let next_cps: Vec<ThreadCheckpoint> = Vec.with_capacity(found_idx + 1u64)
+    for i in 0u64..(found_idx + 1u64) {
+        next_cps.push(t.checkpoints[i].clone())
+    }
+    t.checkpoints = move next_cps
+
+    t.active_checkpoint_sha = .Some(target.sha.clone())
+    t.settled_at = .None
+    t.snoozed_until = .None
+    t.updated_at = now_iso.clone()
+    target
+}
+
+/// Forks `parent` into a brand-new independent thread with `new_id` at `at_turn`
+/// (default: current `parent.turns.len()`). `parent` is strictly never modified.
+pub fn CodeThread.fork(
+    parent: CodeThread
+    new_id: str
+    new_title: Option<str>
+    at_turn: Option<u64>
+    now_iso: str
+) -> CodeThread fails { DevToolsError } {
+    let clean_id = validate_thread_id(new_id)?
+    if clean_id == parent.id {
+        fail .InvalidThreadId
+    }
+    let cut = at_turn ?? parent.turns.len()
+    if cut > parent.turns.len() {
+        fail .InvalidArg
+    }
+    let title = match new_title {
+        .Some(raw) => validate_thread_title(raw)?
+        .None => {
+            let candidate = "${parent.title} (fork)"
+            if candidate.len() <= MAX_THREAD_TITLE_LEN {
+                candidate
+            } else {
+                parent.title.clone()
+            }
+        }
+    }
+    let storage_path = thread_storage_path(clean_id)?
+
+    let forked_turns: Vec<ThreadTurn> = Vec.with_capacity(cut)
+    for i in 0u64..cut {
+        forked_turns.push(parent.turns[i].clone())
+    }
+
+    let forked_cps: Vec<ThreadCheckpoint> = []
+    let latest_sha: Option<str> = .None
+    for cp in parent.checkpoints {
+        if cp.turn_count <= cut {
+            latest_sha = .Some(cp.sha.clone())
+            forked_cps.push(cp.clone())
+        }
+    }
+
+    CodeThread {
+        id: clean_id
+        storage_path
+        project_id: parent.project_id.clone()
+        title
+        created_at: now_iso.clone()
+        updated_at: now_iso.clone()
+        forked_from: .Some(parent.id.clone())
+        forked_at_turn: .Some(cut)
+        pinned: false
+        archived: false
+        needs_user: false
+        settled_at: .None
+        snoozed_until: .None
+        never_auto_settle: parent.never_auto_settle
+        active_checkpoint_sha: latest_sha
+        turns: forked_turns
+        checkpoints: forked_cps
+    }
+}
+
+/// Renames `t` after validating the new title.
+pub fn CodeThread.rename(mut t: CodeThread, new_title: str, now_iso: str) fails { DevToolsError } {
+    let clean = validate_thread_title(new_title)?
+    t.title = move clean
+    t.updated_at = now_iso.clone()
+}
+
+// =============================================================================
+// 3. Sidebar Lifecycle & Time Presets (port of `rust/crates/brulion-codethreads`)
+// =============================================================================
+
+/// Marks the thread settled at `at_iso` and clears any active snooze.
+pub fn CodeThread.settle(mut t: CodeThread, at_iso: str) {
+    t.settled_at = .Some(at_iso.clone())
+    t.snoozed_until = .None
+}
+
+/// Clears settled status.
+pub fn CodeThread.unsettle(mut t: CodeThread) {
+    t.settled_at = .None
+}
+
+/// Snoozes the thread until `until_iso` and clears any settled status.
+pub fn CodeThread.snooze(mut t: CodeThread, until_iso: str) {
+    t.snoozed_until = .Some(until_iso.clone())
+    t.settled_at = .None
+}
+
+/// Clears any snooze timestamp.
+pub fn CodeThread.wake(mut t: CodeThread) {
+    t.snoozed_until = .None
+}
+
+/// Computes the thread's sidebar section at `now_iso` (exact `brulion-codethreads::section_of` rules).
+pub fn CodeThread.section_at(t: CodeThread, now_iso: str) -> ThreadSection {
+    let pinned_or_active = if t.pinned { ThreadSection.Pinned } else { ThreadSection.Active }
+    if t.archived {
+        return .Archived
+    }
+    if t.needs_user {
+        return pinned_or_active
+    }
+    if t.snoozed_until is .Some(until) {
+        if until > now_iso {
+            return .Snoozed
+        }
+    }
+    if t.settled_at.is_some() {
+        return .Settled
+    }
+    pinned_or_active
+}
+
+/// Canonical lowercase sidebar section name.
+pub fn thread_section_name(sec: ThreadSection) -> str {
+    match sec {
+        .Pinned => "pinned"
+        .Active => "active"
+        .Snoozed => "snoozed"
+        .Settled => "settled"
+        .Archived => "archived"
+    }
+}
+
+priv fn pad2_u8(v: u8) -> str {
+    if v < 10u8 { "0${v}" } else { "${v}" }
+}
+
+priv fn pad4_year(y: i64) -> str {
+    let abs_y = if y < 0i64 { -y } else { y }
+    let s = if abs_y < 10i64 {
+        "000${abs_y}"
+    } else if abs_y < 100i64 {
+        "00${abs_y}"
+    } else if abs_y < 1000i64 {
+        "0${abs_y}"
+    } else {
+        "${abs_y}"
+    }
+    if y < 0i64 { "-${s}" } else { s }
+}
+
+/// Formats a `brulion_dates.DateTime` as `"yyyy-MM-dd HH:mm"` matching `brulion-codethreads::format_time`.
+pub fn format_thread_time(dt: brulion_dates.DateTime) -> str {
+    let tm = dt.time ?? brulion_dates.Time { hour: 0u8, minute: 0u8 }
+    "${pad4_year(dt.date.year)}-${pad2_u8(dt.date.month)}-${pad2_u8(dt.date.day)} ${pad2_u8(tm.hour)}:${pad2_u8(tm.minute)}"
+}
+
+/// Parses `"yyyy-MM-dd HH:mm"`, `"yyyy-MM-ddTHH:mm"`, or `"yyyy-MM-dd"` into a `brulion_dates.DateTime`.
+pub fn parse_thread_time(raw: str) -> Option<brulion_dates.DateTime> {
+    let s = raw.trim()
+    if s.len() < 10u64 {
+        return .None
+    }
+    if s.byte(4u64) != 45u8 || s.byte(7u64) != 45u8 {
+        return .None
+    }
+    let .Some(yr_u) = parse_nonneg_u64(s[0u64..4u64]) else { return .None }
+    let .Some(mo_u) = parse_nonneg_u64(s[5u64..7u64]) else { return .None }
+    let .Some(dy_u) = parse_nonneg_u64(s[8u64..10u64]) else { return .None }
+    if mo_u > 255u64 || dy_u > 255u64 {
+        return .None
+    }
+    let year = yr_u.to_i64()
+    let month = mo_u.to_u8()
+    let day = dy_u.to_u8()
+    if !brulion_dates.is_valid_date(year, month, day) {
+        return .None
+    }
+    let date = brulion_dates.Date { year, month, day }
+    if s.len() == 10u64 {
+        return .Some(brulion_dates.DateTime {
+            date
+            time: .Some(brulion_dates.Time { hour: 0u8, minute: 0u8 })
+        })
+    }
+    let sep = s.byte(10u64)
+    if (sep != 32u8 && sep != 84u8) || s.len() < 16u64 || s.byte(13u64) != 58u8 {
+        return .None
+    }
+    let .Some(hr_u) = parse_nonneg_u64(s[11u64..13u64]) else { return .None }
+    let .Some(mn_u) = parse_nonneg_u64(s[14u64..16u64]) else { return .None }
+    if hr_u > 23u64 || mn_u > 59u64 {
+        return .None
+    }
+    .Some(brulion_dates.DateTime {
+        date
+        time: .Some(brulion_dates.Time { hour: hr_u.to_u8(), minute: mn_u.to_u8() })
+    })
+}
+
+priv fn add_hours_dt(dt: brulion_dates.DateTime, hours: u64) -> brulion_dates.DateTime {
+    let tm = dt.time ?? brulion_dates.Time { hour: 0u8, minute: 0u8 }
+    let total_hours = tm.hour.to_u64() + hours
+    let extra_days = (total_hours / 24u64).to_i64()
+    let new_hour = (total_hours % 24u64).to_u8()
+    let new_date = brulion_dates.add_days(dt.date, extra_days)
+    brulion_dates.DateTime {
+        date: new_date
+        time: .Some(brulion_dates.Time { hour: new_hour, minute: tm.minute })
+    }
+}
+
+/// Computes fixed snooze presets (`"1h"`, `"3h"`, `"evening"`, `"tomorrow"`, `"monday"`).
+pub fn compute_snooze_preset(preset: str, now: brulion_dates.DateTime) -> Option<brulion_dates.DateTime> {
+    let p = preset.trim()
+    let tm = now.time ?? brulion_dates.Time { hour: 0u8, minute: 0u8 }
+    if p == "1h" {
+        .Some(add_hours_dt(now, 1u64))
+    } else if p == "3h" {
+        .Some(add_hours_dt(now, 3u64))
+    } else if p == "evening" {
+        let target_date = if tm.hour < 18u8 { now.date } else { brulion_dates.add_days(now.date, 1i64) }
+        .Some(brulion_dates.DateTime {
+            date: target_date
+            time: .Some(brulion_dates.Time { hour: 18u8, minute: 0u8 })
+        })
+    } else if p == "tomorrow" {
+        .Some(brulion_dates.DateTime {
+            date: brulion_dates.add_days(now.date, 1i64)
+            time: .Some(brulion_dates.Time { hour: 9u8, minute: 0u8 })
+        })
+    } else if p == "monday" {
+        // 1970-01-01 was Thursday (ISO weekday 4).
+        let ep = brulion_dates.date_to_epoch_days(now.date)
+        let wd0 = ((ep + 3i64) % 7i64 + 7i64) % 7i64 // 0=Mon .. 6=Sun
+        let days_ahead = 7i64 - wd0
+        .Some(brulion_dates.DateTime {
+            date: brulion_dates.add_days(now.date, days_ahead)
+            time: .Some(brulion_dates.Time { hour: 9u8, minute: 0u8 })
+        })
+    } else {
+        .None
+    }
+}
+
+/// Verifies all structural, storage-path, turn-sequence, and checkpoint invariants on `t`.
+pub fn CodeThread.check_invariants(t: CodeThread) -> bool {
+    let expected_path = match try thread_storage_path(t.id) {
+        .Ok(p) => p
+        .Err(_) => return false
+    }
+    if t.storage_path != expected_path {
+        return false
+    }
+    if (try validate_thread_storage_path(t.storage_path)).is_err() {
+        return false
+    }
+    if (try validate_thread_title(t.title)).is_err() {
+        return false
+    }
+    for i in 0u64..t.turns.len() {
+        if t.turns[i].seq != i + 1u64 {
+            return false
+        }
+    }
+    let seen_ids: Set<str> = Set.new()
+    let prev_tc = 0u64
+    for i in 0u64..t.checkpoints.len() {
+        let cp = t.checkpoints[i]
+        if !is_valid_checkpoint_id(cp.id) || !is_hex_oid(cp.sha) {
+            return false
+        }
+        if cp.turn_count > t.turns.len() {
+            return false
+        }
+        if i > 0u64 && cp.turn_count < prev_tc {
+            return false
+        }
+        if seen_ids.contains(cp.id) {
+            return false
+        }
+        let _ = seen_ids.insert(cp.id.clone())
+        prev_tc = cp.turn_count
+    }
+    if t.checkpoints.is_empty() {
+        if t.active_checkpoint_sha.is_some() {
+            return false
+        }
+    } else {
+        let last_sha = t.checkpoints[t.checkpoints.len() - 1u64].sha.clone()
+        if t.active_checkpoint_sha != .Some(move last_sha) {
+            return false
+        }
+    }
+    true
+}

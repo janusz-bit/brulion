@@ -1,0 +1,10 @@
+Package {
+    name: "brulion_plugin_sdk"
+    version: "0.55.0"
+    caps: []
+    test_caps: [.Clock, .Env, .Fs, .Scheduler, .Stdio]
+    deps: []
+    test_deps: [
+        Dep { name: "verify", source: .Blood }
+    ]
+}

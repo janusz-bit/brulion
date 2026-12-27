@@ -1,0 +1,800 @@
+namespace brulion_cli
+
+/// Deterministic sample note used across Wave 1 + Wave 2 benchmarks and `blood profile`.
+pub fn sample_note_markdown() -> str {
+    """
+---
+title: Plan tygodniowy
+tags: [praca, dom]
+status: aktywny
+rating: 5
+---
+# Plan tygodniowy
+status:: aktywny
+
+> [!tip]+ Przypomnienie tygodnia
+> Pamiętaj o przeglądzie [[Sklep/Ogrodniczy|ogrodniczego]] =={yellow}ważne==!
+
+| Produkt | Ilość | Cena |
+| :--- | :---: | ---: |
+| Kosiarka | 1 | 899 |
+| Grabie | 2 | 45 |
+
+- [ ] Kupić nasiona w [[Sklep/Ogrodniczy|ogrodniczym]] 📅 2026-10-15 ⏰ 2026-10-15 09:00 ⏫ #ogród ^task-nasiona
+- [x] Przegląd projektu [[Projekty/Dom]] ✅ 2026-10-14 #praca
+- [ ] Bieganie #habit
+  habit:: codziennie
+
+Wzór: $$E = mc^2$$ oraz inline `= 100 + 23%`[^1].
+[^1]: Notatka testowa.
+
+```calc
+cena = 12.50
+ilość = 4
+cena * ilość
+rabat = 15%
+ans - rabat
+5 km to mi
+sum
+```
+"""
+}
+
+/// Runs a deterministic mixed core-engine workload (`iterations` passes) suitable for
+/// `blood profile --alloc --heap-live --prove` and headless speed comparisons.
+pub fn run_deterministic_workload(iterations: u64) -> u64 {
+    let sample = sample_note_markdown()
+    let calc_src = "netto = 100 zł\nnetto + 23%\n5 km to mi to km\nsum"
+    let now = brulion_dates.DateTime {
+        date: brulion_dates.Date { year: 2026i64, month: 10u8, day: 14u8 }
+        time: .Some(brulion_dates.Time { hour: 10u8, minute: 30u8 })
+    }
+    let fsrs_params = brulion_fsrs.default_params()
+    let gym_md = "# 2026-10-14\n\ntrening:: Przysiad 4×5 102,5 kg\ngym:: Bench Press: 3x8 @ 80kg\nwaga:: 78,4 kg\n"
+
+    let checksum = 0u64
+    for i in 0..iterations {
+        let parsed = brulion_markdown.parse_note(sample)
+        checksum = checksum.wrapping_add(
+            parsed.tasks.len() + parsed.links.len() + parsed.tags.len() + parsed.tables.len() + parsed.callouts.len()
+        )
+
+        let calc_rows = brulion_calc.eval_block(calc_src)
+        checksum = checksum.wrapping_add(calc_rows.len())
+
+        let cap = brulion_dates.capture_task_line("Zadzwonić jutro o 9", now)
+        checksum = checksum.wrapping_add(cap.formatted_task.len())
+
+        let jail_len = match (try brulion_vault.resolve_in_vault("/vault", "Projekty/Zażółć.md")) {
+            .Ok(p) => p.len()
+            .Err(_) => 0u64
+        }
+        checksum = checksum.wrapping_add(jail_len)
+
+        let card = brulion_fsrs.new_card()
+        let rev = brulion_fsrs.review_card(card, brulion_fsrs.Grade.Good, now.date, fsrs_params)
+        checksum = checksum.wrapping_add(rev.interval_days.to_u64())
+
+        if (i % 50u64) == 0u64 {
+            let idx = brulion_index.VaultIndex.new()
+            let u1 = match (try idx.upsert("Projekty/Dom.md", sample)) {
+                .Ok(p) => p.len()
+                .Err(_) => 0u64
+            }
+            let u2 = match (try idx.upsert("Sklep/Ogrodniczy.md", "# Sklep\nPowiązane z [[Dom]]\n")) {
+                .Ok(p) => p.len()
+                .Err(_) => 0u64
+            }
+            let hits = idx.search("ogród")
+            let sessions = brulion_gym.parse_workouts_markdown(gym_md, now.date, brulion_gym.WeightUnit.Kg)
+            let vol = brulion_gym.weekly_muscle_volume(sessions)
+            checksum = checksum.wrapping_add(u1 + u2 + hits.len() + vol.len())
+        }
+    }
+    checksum
+}
+
+pub fn bench_markdown_parse(mut b: std.perf.Bencher) -> u64 {
+    let sample = sample_note_markdown()
+    let acc = 0u64
+    while b.step() {
+        let p = brulion_markdown.parse_note(sample)
+        acc = acc.wrapping_add(p.tasks.len() + p.links.len() + p.blocks.len() + p.tables.len() + p.callouts.len())
+    }
+    acc
+}
+
+pub fn bench_calc_block(mut b: std.perf.Bencher) -> u64 {
+    let block = """
+cena = 12.50
+ilość = 4
+cena * ilość
+rabat = 15%
+ans - rabat
+5 km to mi
+20% of 150
+sum
+"""
+    let acc = 0u64
+    while b.step() {
+        let rows = brulion_calc.eval_block(block)
+        acc = acc.wrapping_add(rows.len())
+    }
+    acc
+}
+
+pub fn bench_natural_dates(mut b: std.perf.Bencher) -> u64 {
+    let now = brulion_dates.DateTime {
+        date: brulion_dates.Date { year: 2026i64, month: 10u8, day: 14u8 }
+        time: .Some(brulion_dates.Time { hour: 10u8, minute: 30u8 })
+    }
+    let acc = 0u64
+    while b.step() {
+        let c1 = brulion_dates.capture_task_line("Zadzwonić jutro o 9", now)
+        let c2 = brulion_dates.capture_task_line("Meeting tomorrow at 6pm", now)
+        let c3 = brulion_dates.capture_task_line("Termin morgen um halb 8", now)
+        acc = acc.wrapping_add(c1.formatted_task.len() + c2.formatted_task.len() + c3.formatted_task.len())
+    }
+    acc
+}
+
+pub fn bench_vault_jail(mut b: std.perf.Bencher) -> u64 {
+    let acc = 0u64
+    while b.step() {
+        let ok_n = match (try brulion_vault.resolve_in_vault("/vault", "Projekty/Zażółć gęślą.md")) {
+            .Ok(p) => p.len()
+            .Err(_) => 0u64
+        }
+        let bad_n = match (try brulion_vault.resolve_in_vault("/vault", "a/../../etc/passwd")) {
+            .Ok(p) => p.len()
+            .Err(_) => 1u64
+        }
+        acc = acc.wrapping_add(ok_n + bad_n)
+    }
+    acc
+}
+
+pub fn bench_index_search_and_rename(mut b: std.perf.Bencher) -> u64 {
+    let sample = sample_note_markdown()
+    let acc = 0u64
+    while b.step() {
+        let idx = brulion_index.VaultIndex.new()
+        let u1 = match (try idx.upsert("Projekty/Dom.md", sample)) {
+            .Ok(p) => p.len()
+            .Err(_) => 0u64
+        }
+        let u2 = match (try idx.upsert("Sklep/Ogrodniczy.md", "# Sklep\nPowiązane z [[Dom]]\n")) {
+            .Ok(p) => p.len()
+            .Err(_) => 0u64
+        }
+        let hits = idx.search("ogród")
+        let touched = match (try idx.rename_and_rewrite("Sklep/Ogrodniczy.md", "Sklep/Centrum.md")) {
+            .Ok(n) => n
+            .Err(_) => 0u64
+        }
+        acc = acc.wrapping_add(u1 + u2 + hits.len() + touched)
+    }
+    acc
+}
+
+pub fn bench_query_eval(mut b: std.perf.Bencher) -> u64 {
+    let idx = brulion_index.VaultIndex.new()
+    let sample = sample_note_markdown()
+    let _ = match (try idx.upsert("Projekty/Dom.md", sample)) {
+        .Ok(p) => p.len()
+        .Err(_) => 0u64
+    }
+    let _ = match (try idx.upsert("Sklep/Ogrodniczy.md", "# Sklep\n- [ ] Kupić żółwia #ogród 📅 2026-10-16 ⏫\n")) {
+        .Ok(p) => p.len()
+        .Err(_) => 0u64
+    }
+    let today = brulion_dates.Date { year: 2026i64, month: 10u8, day: 14u8 }
+    let q = "not done\ntag includes #ogród\npriority is above low\nsort by due asc"
+    let acc = 0u64
+    while b.step() {
+        let n = match (try brulion_query.run_query(idx, q, today)) {
+            .Ok(r) => r.rows.len()
+            .Err(_) => 0u64
+        }
+        acc = acc.wrapping_add(n)
+    }
+    acc
+}
+
+pub fn bench_base_eval(mut b: std.perf.Bencher) -> u64 {
+    let idx = brulion_index.VaultIndex.new()
+    let _ = match (try idx.upsert("Ksiazki/Wiedzmin.md", "---\ntitle: Wiedźmin\ntags: [ksiazki]\nocena: 5\ncena: 49\nstrony: 332\n---\n# Wiedźmin\n")) {
+        .Ok(p) => p.len()
+        .Err(_) => 0u64
+    }
+    let _ = match (try idx.upsert("Ksiazki/Lalka.md", "---\ntitle: Lalka\ntags: [ksiazki]\nocena: 4\ncena: 35\nstrony: 680\n---\n# Lalka\n")) {
+        .Ok(p) => p.len()
+        .Err(_) => 0u64
+    }
+    let spec = """
+filters:
+  and:
+    - file.inFolder("Ksiazki")
+    - file.hasTag("ksiazki")
+formulas:
+  brutto: "cena * 1.05"
+views:
+  - type: table
+    name: Lista
+    order:
+      - file.name
+      - ocena
+      - formula.brutto
+    summaries:
+      cena: Sum
+      ocena: Average
+"""
+    let acc = 0u64
+    while b.step() {
+        let n = match (try brulion_base.run_base(idx, spec, "Lista")) {
+            .Ok(r) => r.rows.len() + r.summaries.len()
+            .Err(_) => 0u64
+        }
+        acc = acc.wrapping_add(n)
+    }
+    acc
+}
+
+pub fn bench_fsrs6_review(mut b: std.perf.Bencher) -> u64 {
+    let params = brulion_fsrs.default_params()
+    let today = brulion_dates.Date { year: 2026i64, month: 10u8, day: 14u8 }
+    let acc = 0u64
+    while b.step() {
+        let c0 = brulion_fsrs.new_card()
+        let o1 = brulion_fsrs.review_card(c0, brulion_fsrs.Grade.Good, today, params)
+        let d2 = brulion_dates.add_days(today, o1.interval_days)
+        let prev = brulion_fsrs.preview_grades(o1.card, d2, params)
+        acc = acc.wrapping_add((prev.again.interval_days + prev.hard.interval_days + prev.good.interval_days + prev.easy.interval_days).to_u64())
+    }
+    acc
+}
+
+pub fn bench_gym_volume(mut b: std.perf.Bencher) -> u64 {
+    let md = "# 2026-10-14\n\ntrening:: Przysiad 4×5 102,5 kg\ngym:: Bench Press: 3x8 @ 80kg\ntrening:: Martwy ciąg 3×5 140 kg\nwaga:: 78,4 kg\n"
+    let d = brulion_dates.Date { year: 2026i64, month: 10u8, day: 14u8 }
+    let acc = 0u64
+    while b.step() {
+        let sessions = brulion_gym.parse_workouts_markdown(md, d, brulion_gym.WeightUnit.Kg)
+        let vol = brulion_gym.weekly_muscle_volume(sessions)
+        let prs = brulion_gym.compute_personal_records(sessions)
+        acc = acc.wrapping_add(vol.len() + prs.len())
+    }
+    acc
+}
+
+pub fn bench_unified_diff(mut b: std.perf.Bencher) -> u64 {
+    let old_doc = brulion_history.DiffInput {
+        label: "a/Plan.md"
+        text: "# Plan\n- [ ] Kupić mleko\n- [ ] Napisać raport\n- [x] Bieg 5 km\nKoniec.\n"
+    }
+    let new_doc = brulion_history.DiffInput {
+        label: "b/Plan.md"
+        text: "# Plan\n- [x] Kupić mleko\n- [ ] Napisać raport Fali 3\n- [x] Bieg 10 km\nDodatek.\nKoniec.\n"
+    }
+    let acc = 0u64
+    while b.step() {
+        let diff = brulion_history.compute_unified_diff(old_doc, new_doc)
+        acc = acc.wrapping_add(diff.len())
+    }
+    acc
+}
+
+pub fn bench_template_expand(mut b: std.perf.Bencher) -> u64 {
+    let now = brulion_dates.DateTime {
+        date: brulion_dates.Date { year: 2026i64, month: 10u8, day: 14u8 }
+        time: .Some(brulion_dates.Time { hour: 10u8, minute: 30u8 })
+    }
+    let tpl = "# {{title}} ({{weekday}}, {{date}})\nTydzień: {{week}}\nWczoraj: {{yesterday}}, Jutro: {{tomorrow}}\n{{cursor}}Notatki:\n"
+    let ctx = brulion_templates.make_template_context("Spotkanie {{date}}", now, "pl")
+    let acc = 0u64
+    while b.step() {
+        let out = brulion_templates.expand_template(tpl, ctx)
+        acc = acc.wrapping_add(out.content.len() + out.expanded_vars.len())
+    }
+    acc
+}
+
+pub fn bench_ipc_frame_and_revert(mut b: std.perf.Bencher) -> u64 {
+    let req_set = match (try brulion_ipc.encode_ndjson_request(1i64, "tok-secret-42", "app.setTheme", "{\"theme\":\"Papier 2\"}")) {
+        .Ok(s) => s
+        .Err(_) => ""
+    }
+    let req_rev = match (try brulion_ipc.encode_ndjson_request(2i64, "tok-secret-42", "app.revert", "{}")) {
+        .Ok(s) => s
+        .Err(_) => ""
+    }
+    let acc = 0u64
+    while b.step() {
+        let sess = brulion_ipc.IpcAppSession.new("tok-secret-42")
+        let r1 = sess.handle_frame(req_set)
+        let r2 = sess.handle_frame(req_rev)
+        acc = acc.wrapping_add(r1.len() + r2.len())
+    }
+    acc
+}
+
+pub fn bench_shell_registry_lookup(mut b: std.perf.Bencher) -> u64 {
+    let acc = 0u64
+    while b.step() {
+        let r1 = brulion_shell.classify_rpc_method("page.read")
+        let r2 = brulion_shell.classify_rpc_method("encryption.encryptNote")
+        let r3 = brulion_shell.classify_rpc_method("history.restore")
+        let r4 = brulion_shell.classify_rpc_method("sync.runNow")
+        let n = (if r1.is_some() { 1u64 } else { 0u64 })
+            + (if r2.is_some() { 1u64 } else { 0u64 })
+            + (if r3.is_some() { 1u64 } else { 0u64 })
+            + (if r4.is_some() { 1u64 } else { 0u64 })
+        acc = acc.wrapping_add(n)
+    }
+    acc
+}
+
+pub fn bench_acp_authorize(mut b: std.perf.Bencher) -> u64 {
+    let reg = brulion_mcp.AcpRegistry.new()
+    let _ = match (try reg.issue_pairing_code("PAIR-99", 100i64, 300i64)) {
+        .Ok(_) => 1u64
+        .Err(_) => 0u64
+    }
+    let _ = match (try reg.complete_pairing("PAIR-99", "phone-1", "Pixel", 120i64)) {
+        .Ok(_) => 1u64
+        .Err(_) => 0u64
+    }
+    let _ = match (try reg.grant_scope("phone-1", brulion_mcp.AcpScope.ReadNotes)) {
+        .Ok(_) => 1u64
+        .Err(_) => 0u64
+    }
+    let acc = 0u64
+    while b.step() {
+        let ok = reg.authorize("phone-1", brulion_mcp.AcpScope.ReadNotes)
+        let denied = reg.authorize("phone-1", brulion_mcp.AcpScope.WriteNotes)
+        acc = acc.wrapping_add((if ok { 1u64 } else { 0u64 }) + (if denied { 0u64 } else { 1u64 }))
+    }
+    acc
+}
+
+pub fn bench_vim_modal_edit(mut b: std.perf.Bencher) -> u64 {
+    let initial = "# Plan\nPierwsza linia\nDruga linia\nTrzecia linia\n"
+    let acc = 0u64
+    while b.step() {
+        let st = brulion_editor.VimState.new(initial)
+        let r1 = st.feed("jddpku")
+        let r2 = st.feed("G0")
+        acc = acc.wrapping_add(r1.lines.len() + r2.cursor_line)
+    }
+    acc
+}
+
+pub fn bench_html_paste_sanitize(mut b: std.perf.Bencher) -> u64 {
+    let html = "<h1>Notatka</h1><p>Zażółć <strong>gęślą</strong> <a href=\"javascript:alert(1)\">bad</a> <a href=\"https://example.com\">ok</a></p><script>alert('xss')</script><ul><li>A</li><li>B</li></ul>"
+    let acc = 0u64
+    while b.step() {
+        let res = brulion_editor.paste_html_to_markdown(html)
+        acc = acc.wrapping_add(res.markdown.len() + res.stripped_unsafe)
+    }
+    acc
+}
+
+pub fn bench_fsrs6_fit_weights(mut b: std.perf.Bencher) -> u64 {
+    let traces: Vec<brulion_canvas.CardReviewTrace> = [
+        brulion_canvas.CardReviewTrace {
+            reviews: [
+                brulion_canvas.ReviewObs { elapsed_days: 0.0, grade: .Good }
+                brulion_canvas.ReviewObs { elapsed_days: 3.0, grade: .Good }
+                brulion_canvas.ReviewObs { elapsed_days: 10.0, grade: .Hard }
+                brulion_canvas.ReviewObs { elapsed_days: 22.0, grade: .Good }
+            ]
+        }
+        brulion_canvas.CardReviewTrace {
+            reviews: [
+                brulion_canvas.ReviewObs { elapsed_days: 0.0, grade: .Hard }
+                brulion_canvas.ReviewObs { elapsed_days: 1.0, grade: .Again }
+                brulion_canvas.ReviewObs { elapsed_days: 1.0, grade: .Good }
+                brulion_canvas.ReviewObs { elapsed_days: 5.0, grade: .Easy }
+            ]
+        }
+    ]
+    let acc = 0u64
+    while b.step() {
+        let n = match (try brulion_canvas.fit_fsrs_weights(traces, 4u64)) {
+            .Ok(r) => r.weights.len() + r.iterations
+            .Err(_) => 0u64
+        }
+        acc = acc.wrapping_add(n)
+    }
+    acc
+}
+
+pub fn bench_qr_encode(mut b: std.perf.Bencher) -> u64 {
+    let acc = 0u64
+    while b.step() {
+        let n = match (try brulion_tools.qr_encode("brulion://open?page=Projekty/Plan.md")) {
+            .Ok(m) => m.modules.len()
+            .Err(_) => 0u64
+        }
+        acc = acc.wrapping_add(n)
+    }
+    acc
+}
+
+pub fn bench_spell_suggest(mut b: std.perf.Bencher) -> u64 {
+    let cfg = brulion_tools.default_spell_config()
+    let custom: Vec<str> = ["Brulion", "Syncthing", "Nextcloud"]
+    let acc = 0u64
+    while b.step() {
+        let s1 = brulion_tools.spell_suggest("notatkaa", cfg, custom, 5u64)
+        let s2 = brulion_tools.spell_suggest("Brulon", cfg, custom, 5u64)
+        acc = acc.wrapping_add(s1.len() + s2.len())
+    }
+    acc
+}
+
+pub fn bench_sync_three_way_plan(mut b: std.perf.Bencher) -> u64 {
+    let base: Vec<brulion_sync.FileDigest> = [
+        brulion_sync.FileDigest { rel_path: "A.md", hash: "h1", size_bytes: 10u64 }
+        brulion_sync.FileDigest { rel_path: "B.md", hash: "h2", size_bytes: 20u64 }
+        brulion_sync.FileDigest { rel_path: "C.md", hash: "h3", size_bytes: 30u64 }
+    ]
+    let local: Vec<brulion_sync.FileDigest> = [
+        brulion_sync.FileDigest { rel_path: "A.md", hash: "h1-local", size_bytes: 12u64 }
+        brulion_sync.FileDigest { rel_path: "B.md", hash: "h2-local", size_bytes: 22u64 }
+        brulion_sync.FileDigest { rel_path: "C.md", hash: "h3", size_bytes: 30u64 }
+        brulion_sync.FileDigest { rel_path: ".brulion/chats/t1.json", hash: "secret", size_bytes: 50u64 }
+    ]
+    let remote: Vec<brulion_sync.FileDigest> = [
+        brulion_sync.FileDigest { rel_path: "A.md", hash: "h1", size_bytes: 10u64 }
+        brulion_sync.FileDigest { rel_path: "B.md", hash: "h2-remote", size_bytes: 25u64 }
+        brulion_sync.FileDigest { rel_path: "D.md", hash: "h4", size_bytes: 40u64 }
+    ]
+    let items: Vec<brulion_sync.IcalItem> = [
+        brulion_sync.IcalItem {
+            kind: .Event
+            uid: "ev-1@brulion"
+            summary: "Spotkanie, zespół; Q4"
+            dtstart: "20261226T090000Z"
+            dtend: "20261226T100000Z"
+            completed: false
+            description: "Linia 1\nLinia 2"
+        }
+    ]
+    let acc = 0u64
+    while b.step() {
+        let plan = brulion_sync.plan_three_way_sync(base, local, remote)
+        let ics = brulion_sync.render_icalendar(items)
+        let parsed_n = match (try brulion_sync.parse_icalendar(ics)) {
+            .Ok(v) => v.len()
+            .Err(_) => 0u64
+        }
+        acc = acc.wrapping_add(plan.actions.len() + plan.conflict_count + plan.excluded_count + parsed_n)
+    }
+    acc
+}
+
+pub fn bench_wcag_contrast_matrix(mut b: std.perf.Bencher) -> u64 {
+    let acc = 0u64
+    while b.step() {
+        let r1 = brulion_ui_state.wcag_contrast_ratio("#ededf0", "#000000")
+        let r2 = brulion_ui_state.wcag_contrast_ratio("#ff7a66", "#000000")
+        let r3 = brulion_ui_state.wcag_contrast_ratio("#1f2430", "#fbfcfd")
+        let r4 = brulion_ui_state.wcag_contrast_ratio("#b8461c", "#f0f2f5")
+        let ok = if r1 >= 4.5 && r2 >= 4.5 && r3 >= 4.5 && r4 >= 4.5 { 4u64 } else { 0u64 }
+        acc = acc.wrapping_add(ok)
+    }
+    acc
+}
+
+pub fn bench_ui_store_dispatch(mut b: std.perf.Bencher) -> u64 {
+    let acc = 0u64
+    while b.step() {
+        let st = brulion_ui_state.UiStoreState.new("/vault")
+        let r1 = brulion_ui_state.dispatch_ui_action_json(mut st, "{\"type\":\"navigate\",\"destination\":\"tasks\"}")
+        let r2 = brulion_ui_state.dispatch_ui_action_json(mut st, "{\"type\":\"markDirty\",\"path\":\"Plan.md\"}")
+        let r3 = brulion_ui_state.dispatch_ui_action_json(mut st, "{\"type\":\"requestQuit\"}")
+        let r4 = brulion_ui_state.dispatch_ui_action_json(mut st, "{\"type\":\"relockAll\"}")
+        acc = acc.wrapping_add(r1.len() + r2.len() + r3.len() + r4.len())
+    }
+    acc
+}
+
+pub fn bench_codegen_all_4_targets(mut b: std.perf.Bencher) -> u64 {
+    let acc = 0u64
+    while b.step() {
+        let bundles = brulion_codegen.generate_all_targets()
+        let n = 0u64
+        for bundle in bundles {
+            n += bundle.files.len()
+        }
+        acc = acc.wrapping_add(n)
+    }
+    acc
+}
+
+pub fn bench_tui_sanitize_and_render(mut b: std.perf.Bencher) -> u64 {
+    let theme = brulion_tui.TuiTheme.nocny2()
+    let raw = "Plan \x1b]52;c;cHdu\x07\x1b[31mZażółć gęślą jaźń\x1b[0m #praca"
+    let base_style = brulion_tui.CellStyle.plain(theme.ink, theme.ground)
+    let baseline = brulion_tui.CellGrid.new(120u64, 40u64, base_style)
+    let acc = 0u64
+    while b.step() {
+        let safe = brulion_tui.sanitize_terminal_text(raw)
+        let g = brulion_tui.CellGrid.new(120u64, 40u64, base_style)
+        g.draw_text_safe(2u64, 1u64, 80u64, safe, base_style)
+        g.draw_text_safe(2u64, 2u64, 40u64, "Updated row", base_style)
+        let diff = brulion_tui.render_diff_ansi(baseline, g)
+        acc = acc.wrapping_add(safe.len() + diff.len())
+    }
+    acc
+}
+
+pub fn bench_shell_layout_solver(mut b: std.perf.Bencher) -> u64 {
+    let toggles = brulion_ui_shells.LayoutToggles {
+        rail_expanded: false
+        tree_open: true
+        inspector_open: true
+    }
+    let acc = 0u64
+    while b.step() {
+        let g1 = brulion_ui_shells.solve_shell_layout(390u64, 844u64, toggles)
+        let g2 = brulion_ui_shells.solve_shell_layout(768u64, 1024u64, toggles)
+        let g3 = brulion_ui_shells.solve_shell_layout(1440u64, 900u64, toggles)
+        acc = acc.wrapping_add(g1.content.w + g2.content.w + g3.content.w)
+    }
+    acc
+}
+
+pub fn bench_i18n_polish_plural(mut b: std.perf.Bencher) -> u64 {
+    let params: Vec<(str, str)> = [("name", "Projekt"), ("count", "23")]
+    let acc = 0u64
+    while b.step() {
+        let c1 = brulion_ui_state.plural_category(.Pl, 1u64)
+        let c2 = brulion_ui_state.plural_category(.Pl, 12u64)
+        let c3 = brulion_ui_state.plural_category(.Pl, 23u64)
+        let s = brulion_ui_state.format_template("Notatnik {name}: {count} zadań", params)
+        let bonus = if c1 == .One && c2 == .Many && c3 == .Few { 3u64 } else { 0u64 }
+        acc = acc.wrapping_add(s.len() + bonus)
+    }
+    acc
+}
+
+pub fn bench_viz_flowchart_svg(mut b: std.perf.Bencher) -> u64 {
+    let cyc_src = "flowchart TD\n  A[Pobierz <script>dane</script>] --> B{Poprawne?}\n  B -->|Nie| A\n  B -->|Ponów| B\n  B -->|Tak| C[(Zapisz)]\n  C -.-> A\n"
+    let acc = 0u64
+    while b.step() {
+        let lay_n = match (try brulion_viz.parse_flowchart(cyc_src)) {
+            .Ok(g) => {
+                let lay = brulion_viz.layout_flowchart(g)
+                lay.nodes.len() + lay.edges.len() + lay.reversed_edge_count
+            }
+            .Err(_) => 0u64
+        }
+        let svg_n = match (try brulion_viz.render_diagram_svg(cyc_src, .Nocny2)) {
+            .Ok(svg) => svg.len() + (if brulion_viz.svg_is_xss_safe(svg) { 1u64 } else { 0u64 })
+            .Err(_) => 0u64
+        }
+        acc = acc.wrapping_add(lay_n + svg_n)
+    }
+    acc
+}
+
+pub fn bench_docs_offsets_and_semantic(mut b: std.perf.Bencher) -> u64 {
+    let sample_text = "Zażółć 🙂 gęślą Straße 👩‍💻 jaźń\nDruga linia 🚀 projekt"
+    let sem = brulion_docs.SemanticIndex.new()
+    sem.upsert("Projekty/Ogrod.md", "Ogród", "# Ogród\nSadzenie nasion i pielęgnacja żółwia błotnego.\n")
+    sem.upsert("Notatki/Rust.md", "Rust", "# Rust\nKompilator pamięciowo bezpieczny bez odśmiecacza.\n")
+    sem.upsert("Reise/Berlin.md", "Berlin", "# Straße\nBahnhof und Kaffee am Morgen in Berlin.\n")
+    let acc = 0u64
+    while b.step() {
+        let om = brulion_docs.OffsetMap.new(sample_text)
+        let u8_pos = om.utf8(9u64)
+        let u16_pos = om.utf16(u8_pos)
+        let ch_pos = om.char_from_utf8(u8_pos)
+        let hits = sem.search("zolwia ogrod nasion", 5u64, .Bm25)
+        acc = acc.wrapping_add(u8_pos + u16_pos + ch_pos + hits.len())
+    }
+    acc
+}
+
+pub fn bench_analytics_schedule_and_quota(mut b: std.perf.Bencher) -> u64 {
+    let date = brulion_dates.Date { year: 2026i64, month: 10u8, day: 14u8 }
+    let cfg = brulion_analytics.WorkHoursConfig.default_config()
+    let events: Vec<brulion_analytics.FixedEvent> = [
+        brulion_analytics.FixedEvent { id: "ev-1", title: "Standup", start_min: 570u64, end_min: 600u64 }
+        brulion_analytics.FixedEvent { id: "ev-2", title: "Sync", start_min: 780u64, end_min: 825u64 }
+    ]
+    let tasks: Vec<brulion_analytics.TaskToSchedule> = [
+        brulion_analytics.TaskToSchedule {
+            id: "t-1"
+            title: "Code review"
+            priority: .Highest
+            duration_min: 45u64
+            deadline_min: .Some(720u64)
+            preferred_start_min: .None
+        }
+        brulion_analytics.TaskToSchedule {
+            id: "t-2"
+            title: "Write Wave 6 CLI"
+            priority: .High
+            duration_min: 90u64
+            deadline_min: .Some(960u64)
+            preferred_start_min: .Some(600u64)
+        }
+        brulion_analytics.TaskToSchedule {
+            id: "t-3"
+            title: "Update docs"
+            priority: .Medium
+            duration_min: 30u64
+            deadline_min: .None
+            preferred_start_min: .None
+        }
+    ]
+    let now_ms = brulion_dates.date_to_epoch_days(date) * 86_400_000i64 + 37_800_000i64
+    let ledger = brulion_analytics.UsageLedger.new()
+    let prior_tokens = brulion_analytics.TokenCounts {
+        input: 20_000u64
+        output: 4_000u64
+        cache_write_5m: 0u64
+        cache_write_1h: 0u64
+        cache_read: 50_000u64
+        reasoning: 0u64
+        requests: 1u64
+    }
+    let _ = ledger.record(brulion_analytics.UsageEvent {
+        id: "prior-1"
+        timestamp_ms: now_ms - 600_000i64
+        date
+        provider: .Claude
+        model: "claude-sonnet-4-5"
+        project: "brulion"
+        flags: 0u8
+        tokens: prior_tokens
+        logged_cost_micros: 0u64
+    })
+    let prop_tokens = brulion_analytics.TokenCounts {
+        input: 12_000u64
+        output: 3_500u64
+        cache_write_5m: 0u64
+        cache_write_1h: 0u64
+        cache_read: 40_000u64
+        reasoning: 0u64
+        requests: 1u64
+    }
+    let proposed = brulion_analytics.UsageEvent {
+        id: "prop-1"
+        timestamp_ms: now_ms
+        date
+        provider: .Claude
+        model: "claude-sonnet-4-5"
+        project: "brulion"
+        flags: 0u8
+        tokens: prop_tokens
+        logged_cost_micros: 0u64
+    }
+    let rules: Vec<brulion_analytics.QuotaRule> = [
+        brulion_analytics.QuotaRule {
+            id: "daily-claude"
+            provider: .Claude
+            kind: .Daily
+            model_filter: ""
+            window_minutes: 0u64
+            max_tokens: 0u64
+            max_requests: 0u64
+            max_cost_micros: 5_000_000u64
+            warn_bps: 8000u64
+            hard_block: true
+        }
+    ]
+    let acc = 0u64
+    while b.step() {
+        let sched_n = match (try brulion_analytics.plan_day_schedule(date, events.view_of(), tasks.view_of(), cfg)) {
+            .Ok(s) => s.blocks.len() + s.scheduled_task_minutes + (if brulion_analytics.has_scheduled_overlaps(s) { 0u64 } else { 1u64 })
+            .Err(_) => 0u64
+        }
+        let dec = brulion_analytics.evaluate_quota(ledger, rules.view_of(), proposed, now_ms, .None)
+        let cost = match brulion_analytics.price_of("claude-sonnet-4-5") {
+            .Some(p) => brulion_analytics.cost_micros_of(prop_tokens, p, 0u8)
+            .None => 0u64
+        }
+        acc = acc.wrapping_add(sched_n + dec.highest_utilization_bps + cost)
+    }
+    acc
+}
+
+pub fn bench_devtools_vt100_and_gitignore(mut b: std.perf.Bencher) -> u64 {
+    let ansi_stream = "\x1b[1;32mZażółć gęślą\x1b[0m\x1b]52;c;cHduZWQ=\x07\r\n\x1b[38;2;255;122;102mBrulion\x1b[0m"
+    let gi_src = "target/\n*.log\n!important.log\nbuild/**\n.brulion/chats/\n"
+    let status_v2 = """
+# branch.oid 0123456789abcdef0123456789abcdef01234567
+# branch.head main
+# branch.upstream origin/main
+# branch.ab +2 -0
+1 M. N... 100644 100644 100644 aaaaaaa bbbbbbb src/main.blood
+2 R. N... 100644 100644 100644 aaaaaaa bbbbbbb R100 src/new.blood	src/old.blood
+? notes/żółw.md
+! target/debug.out
+"""
+    let acc = 0u64
+    while b.step() {
+        let term = brulion_devtools.Terminal.new(80u64, 10u64, 16u64)
+        term.feed(ansi_stream)
+        let snap = term.snapshot()
+        let gi = brulion_devtools.parse_gitignore(gi_src)
+        let ig1 = if gi.is_ignored("target/debug/app", false) { 1u64 } else { 0u64 }
+        let ig2 = if gi.is_ignored("important.log", false) { 0u64 } else { 1u64 }
+        let st = brulion_devtools.parse_git_status(status_v2)
+        acc = acc.wrapping_add(snap.plain_text.len() + snap.osc52_blocked_count + ig1 + ig2 + st.entries.len())
+    }
+    acc
+}
+
+pub fn bench_publish_bundle_and_semver(mut b: std.perf.Bencher) -> u64 {
+    let notes: Vec<brulion_publish.PublishNoteInput> = [
+        brulion_publish.PublishNoteInput {
+            rel_path: "Projekty/Plan.md"
+            content: "# Plan\n\nZobacz [[Notatki/Dom]] <script>alert(1)</script> %%🔐sekret🔐%%\n"
+            updated_at: "2026-12-27"
+        }
+        brulion_publish.PublishNoteInput {
+            rel_path: "Notatki/Dom.md"
+            content: "# Dom\n\nPowrót do [[Plan]].\n"
+            updated_at: "2026-12-26"
+        }
+        brulion_publish.PublishNoteInput {
+            rel_path: "Tajne/Hasla.md"
+            content: "---\npublish: false\n---\n\nPRIVATE_TOKEN\n"
+            updated_at: "2026-12-26"
+        }
+    ]
+    let opts = brulion_publish.PublishOptions {
+        site_title: "Brulion Bench"
+        base_url: "https://notes.brulion.app"
+        theme: .Nocny2
+        ..brulion_publish.PublishOptions {}
+    }
+    let nm_json = "{\"action\":\"clip\",\"title\":\"Plan główny\",\"url\":\"https://example.com\"}"
+    let acc = 0u64
+    while b.step() {
+        let pub_n = match (try brulion_publish.build_static_site(notes, opts)) {
+            .Ok(bundle) => bundle.files.len() + bundle.fragments_removed + bundle.left_out.len()
+            .Err(_) => 0u64
+        }
+        let nm_n = match (try brulion_publish.encode_native_message(nm_json)) {
+            .Ok(frame) => match (try brulion_publish.decode_native_message(frame.view_of())) {
+                .Ok(decoded) => decoded.len()
+                .Err(_) => 0u64
+            }
+            .Err(_) => 0u64
+        }
+        let sv_n = match (try brulion_publish.parse_semver("0.55.0")) {
+            .Ok(v_new) => match (try brulion_publish.parse_semver("0.55.0-beta.2")) {
+                .Ok(v_old) => if brulion_publish.compare_semver(v_new, v_old) == .Greater { 1u64 } else { 0u64 }
+                .Err(_) => 0u64
+            }
+            .Err(_) => 0u64
+        }
+        acc = acc.wrapping_add(pub_n + nm_n + sv_n)
+    }
+    acc
+}
+
+pub fn bench_tsgen_canonical_229(mut b: std.perf.Bencher) -> u64 {
+    let opts = brulion_tsgen.EmitOptions.standard()
+    let acc = 0u64
+    while b.step() {
+        let ir = brulion_tsgen.build_canonical_shell_contract_ir()
+        let ts_n = match (try brulion_tsgen.generate_ts_bundle(ir, opts)) {
+            .Ok(bundle) => {
+                let rep = brulion_tsgen.audit_emitted_parity(bundle.typescript, ir)
+                bundle.typescript.len() + rep.emitted_method_names_count + (if rep.passed { 1u64 } else { 0u64 })
+            }
+            .Err(_) => 0u64
+        }
+        acc = acc.wrapping_add(ts_n)
+    }
+    acc
+}
+
+

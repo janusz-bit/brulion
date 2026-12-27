@@ -1,0 +1,5 @@
+module CBrulionFFI [system] {
+    header "brulion_blood_ffi.h"
+    link "brulion_blood"
+    export *
+}

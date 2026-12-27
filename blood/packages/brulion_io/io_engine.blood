@@ -1,0 +1,1231 @@
+namespace brulion_io
+
+/// Structured JSON export payload produced by `export_page(..., "json")`.
+@derive(Eq, Show, std.Json)
+priv struct JsonExportDocument {
+    pub rel_path: str
+    pub title: str
+    pub raw_markdown: str
+    pub tags: Vec<str>
+    pub aliases: Vec<str>
+    pub frontmatter: Vec<brulion_markdown.Property>
+    pub properties: Vec<brulion_markdown.Property>
+    pub headings: Vec<brulion_markdown.HeadingItem>
+    pub links: Vec<brulion_markdown.WikiLink>
+    pub tasks: Vec<brulion_markdown.TaskItem>
+}
+
+/// Returns all 7 Brulion import/export format descriptors (`io.formats`).
+pub fn supported_io_formats() -> Vec<IoFormatInfo> {
+    [
+        IoFormatInfo {
+            id: "markdown"
+            name: "Markdown"
+            extensions: [".md", ".markdown"]
+            can_import: true
+            can_export: true
+        }
+        IoFormatInfo {
+            id: "csv"
+            name: "CSV"
+            extensions: [".csv", ".tsv"]
+            can_import: true
+            can_export: false
+        }
+        IoFormatInfo {
+            id: "html"
+            name: "HTML"
+            extensions: [".html", ".htm"]
+            can_import: false
+            can_export: true
+        }
+        IoFormatInfo {
+            id: "json"
+            name: "JSON"
+            extensions: [".json"]
+            can_import: false
+            can_export: true
+        }
+        IoFormatInfo {
+            id: "obsidian"
+            name: "Obsidian"
+            extensions: [".md"]
+            can_import: true
+            can_export: false
+        }
+        IoFormatInfo {
+            id: "logseq"
+            name: "Logseq"
+            extensions: [".md"]
+            can_import: true
+            can_export: false
+        }
+        IoFormatInfo {
+            id: "org"
+            name: "Org-mode"
+            extensions: [".org"]
+            can_import: true
+            can_export: false
+        }
+    ]
+}
+
+// =============================================================================
+// HTML Escaping, URL Sanitization, and XSS-Safe Markdown -> HTML Renderer
+// =============================================================================
+
+/// Escapes all 5 HTML special characters (`&`, `<`, `>`, `"`, `'`) in untrusted text.
+pub fn html_escape(raw: str) -> str {
+    let b: [u8] = raw
+    let out = std.bytes.Bytes.with_capacity(b.len() + 16u64)
+    for i in 0..b.len() {
+        push_html_escaped_byte(mut out, b[i])
+    }
+    out.to_str() ?? ""
+}
+
+priv fn push_html_escaped_byte(mut out: std.bytes.Bytes, ch: u8) {
+    if ch == 38u8 {
+        out.push_str("&amp;")
+    } else if ch == 60u8 {
+        out.push_str("&lt;")
+    } else if ch == 62u8 {
+        out.push_str("&gt;")
+    } else if ch == 34u8 {
+        out.push_str("&quot;")
+    } else if ch == 39u8 {
+        out.push_str("&#39;")
+    } else {
+        out.push_byte(ch)
+    }
+}
+
+/// Sanitizes an untrusted link URL, permitting ONLY `https://`, `http://`, `mailto:`,
+/// fragment anchors (`#...`), and clean scheme-free relative paths.
+/// Strips/neutralizes `javascript:`, `vbscript:`, `data:`, control-char obfuscation,
+/// and entity-encoded schemes to `"#"`.
+pub fn sanitize_href(raw_url: str) -> str {
+    let trimmed = raw_url.trim()
+    if trimmed.is_empty() {
+        return "#"
+    }
+    // Strip ASCII control chars and whitespace for scheme inspection to defeat `java\tscript:`.
+    let b: [u8] = trimmed
+    let compact = std.bytes.Bytes.with_capacity(b.len())
+    let cleaned = std.bytes.Bytes.with_capacity(b.len())
+    for i in 0..b.len() {
+        let ch = b[i]
+        if ch <= 32u8 || ch == 127u8 {
+            if ch == 32u8 {
+                cleaned.push_str("%20")
+            }
+            continue
+        }
+        compact.push_byte(ch)
+        cleaned.push_byte(ch)
+    }
+    let compact_str = compact.to_str() ?? ""
+    if compact_str.is_empty() {
+        return "#"
+    }
+    let lo = brulion_vault.fold_case(compact_str)
+    let clean_url = cleaned.to_str() ?? "#"
+
+    if lo.starts_with("https://") || lo.starts_with("http://") || lo.starts_with("mailto:") {
+        return clean_url
+    }
+    if lo.starts_with("#") {
+        return clean_url
+    }
+    if lo.starts_with("//") {
+        // Disallow protocol-relative URLs.
+        return "#"
+    }
+    if lo.starts_with("/") || lo.starts_with("./") || lo.starts_with("../") {
+        return clean_url
+    }
+
+    // Scheme-free relative path: reject any `:` or `&` (entity obfuscation) before first `/`, `?`, `#`.
+    let lb: [u8] = lo
+    for i in 0..lb.len() {
+        let ch = lb[i]
+        if ch == 47u8 || ch == 63u8 || ch == 35u8 {
+            break
+        }
+        if ch == 58u8 || ch == 38u8 {
+            return "#"
+        }
+    }
+    clean_url
+}
+
+priv fn sanitize_code_lang(raw: str) -> str {
+    let b: [u8] = raw.trim()
+    let out = std.bytes.Bytes.with_capacity(32u64)
+    let count = 0u64
+    for i in 0..b.len() {
+        if count >= 32u64 {
+            break
+        }
+        let ch = b[i]
+        let ok = (ch >= 48u8 && ch <= 57u8)
+            || (ch >= 65u8 && ch <= 90u8)
+            || (ch >= 97u8 && ch <= 122u8)
+            || ch == 45u8
+            || ch == 95u8
+        if ok {
+            out.push_byte(ch)
+            count = count + 1u64
+        } else {
+            break
+        }
+    }
+    out.to_str() ?? ""
+}
+
+/// Renders a Brulion Markdown note into a self-contained, XSS-safe HTML5 document.
+/// Every untrusted text span is HTML-escaped (`&`, `<`, `>`, `"`, `'`) and every link URL
+/// is sanitized through `sanitize_href` so `<script>`, `<img onerror=...>`, and `javascript:`
+/// can never execute.
+pub fn render_markdown_to_html(title: str, markdown: str) -> str {
+    let out = std.text.Builder.with_capacity(markdown.len() + 512u64)
+    out.push_str("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n")
+    out.push_str("<meta charset=\"utf-8\">\n")
+    out.push_str("<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline';\">\n")
+    out.push_str("<title>")
+    out.push_str(html_escape(title))
+    out.push_str("</title>\n</head>\n<body>\n<article>\n")
+
+    let lines = split_lines_lf(markdown)
+    let idx = 0u64
+
+    // Optional YAML frontmatter block (`--- ... ---`)
+    if lines.len() >= 3u64 && lines[0u64].trim() == "---" {
+        let fm_end = find_frontmatter_end(lines.view_of())
+        if fm_end > 0u64 {
+            out.push_str("<dl class=\"frontmatter\">\n")
+            for k in 1..fm_end {
+                let fl = lines[k]
+                if (try fl.find(":")) is .Ok(colon) {
+                    let key_s = slice_bytes_str(fl, 0u64, colon).trim()
+                    let val_s = slice_bytes_str(fl, colon + 1u64, fl.len()).trim()
+                    if !key_s.is_empty() {
+                        out.push_str("<dt>")
+                        out.push_str(html_escape(key_s))
+                        out.push_str("</dt><dd>")
+                        out.push_str(html_escape(val_s))
+                        out.push_str("</dd>\n")
+                    }
+                }
+            }
+            out.push_str("</dl>\n")
+            idx = fm_end + 1u64
+        }
+    }
+
+    let in_list = false
+    while idx < lines.len() {
+        let line = lines[idx]
+        let trimmed = line.trim()
+
+        if trimmed.is_empty() {
+            if in_list {
+                out.push_str("</ul>\n")
+                in_list = false
+            }
+            idx = idx + 1u64
+            continue
+        }
+
+        // Fenced code block (``` or ~~~)
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            if in_list {
+                out.push_str("</ul>\n")
+                in_list = false
+            }
+            let fence_char = if trimmed.starts_with("```") { "```" } else { "~~~" }
+            let info = slice_bytes_str(trimmed, 3u64, trimmed.len())
+            let lang = sanitize_code_lang(info)
+            if lang.is_empty() {
+                out.push_str("<pre><code>")
+            } else {
+                out.push_str("<pre><code class=\"language-${lang}\">")
+            }
+            idx = idx + 1u64
+            let first_code = true
+            while idx < lines.len() && !lines[idx].trim().starts_with(fence_char) {
+                if !first_code {
+                    out.push_byte(10u8)
+                }
+                out.push_str(html_escape(lines[idx]))
+                first_code = false
+                idx = idx + 1u64
+            }
+            if idx < lines.len() {
+                idx = idx + 1u64
+            }
+            out.push_str("</code></pre>\n")
+            continue
+        }
+
+        // Horizontal rule
+        if trimmed == "---" || trimmed == "***" || trimmed == "___" {
+            if in_list {
+                out.push_str("</ul>\n")
+                in_list = false
+            }
+            out.push_str("<hr>\n")
+            idx = idx + 1u64
+            continue
+        }
+
+        // ATX heading
+        let heading = parse_atx_heading(trimmed)
+        if heading.0 > 0u8 {
+            if in_list {
+                out.push_str("</ul>\n")
+                in_list = false
+            }
+            let lvl = heading.0
+            out.push_str("<h${lvl}>")
+            out.push_str(render_inline_html(heading.1))
+            out.push_str("</h${lvl}>\n")
+            idx = idx + 1u64
+            continue
+        }
+
+        // Blockquote
+        if trimmed.starts_with(">") {
+            if in_list {
+                out.push_str("</ul>\n")
+                in_list = false
+            }
+            let body = slice_bytes_str(trimmed, 1u64, trimmed.len()).trim()
+            out.push_str("<blockquote><p>")
+            out.push_str(render_inline_html(body))
+            out.push_str("</p></blockquote>\n")
+            idx = idx + 1u64
+            continue
+        }
+
+        // Bullet / task list item
+        if trimmed.starts_with("- ") || trimmed.starts_with("* ") {
+            if !in_list {
+                out.push_str("<ul>\n")
+                in_list = true
+            }
+            let rest = slice_bytes_str(trimmed, 2u64, trimmed.len())
+            if rest.starts_with("[ ] ") {
+                let text = slice_bytes_str(rest, 4u64, rest.len())
+                out.push_str("<li class=\"task\"><input type=\"checkbox\" disabled> ")
+                out.push_str(render_inline_html(text))
+                out.push_str("</li>\n")
+            } else if rest.starts_with("[x] ") || rest.starts_with("[X] ") {
+                let text = slice_bytes_str(rest, 4u64, rest.len())
+                out.push_str("<li class=\"task done\"><input type=\"checkbox\" disabled checked> ")
+                out.push_str(render_inline_html(text))
+                out.push_str("</li>\n")
+            } else {
+                out.push_str("<li>")
+                out.push_str(render_inline_html(rest))
+                out.push_str("</li>\n")
+            }
+            idx = idx + 1u64
+            continue
+        }
+
+        // Ordinary paragraph line
+        if in_list {
+            out.push_str("</ul>\n")
+            in_list = false
+        }
+        out.push_str("<p>")
+        out.push_str(render_inline_html(trimmed))
+        out.push_str("</p>\n")
+        idx = idx + 1u64
+    }
+
+    if in_list {
+        out.push_str("</ul>\n")
+    }
+    out.push_str("</article>\n</body>\n</html>\n")
+    out.finish()
+}
+
+priv fn find_frontmatter_end(lines: [str]) -> u64 {
+    for i in 1..lines.len() {
+        if lines[i].trim() == "---" {
+            return i
+        }
+    }
+    0u64
+}
+
+priv fn parse_atx_heading(trimmed: str) -> (u8, str) {
+    let b: [u8] = trimmed
+    let hashes = 0u64
+    while hashes < b.len() && hashes < 6u64 && b[hashes] == 35u8 {
+        hashes = hashes + 1u64
+    }
+    if hashes > 0u64 && hashes < b.len() && b[hashes] == 32u8 {
+        (hashes.to_u8(), slice_bytes_str(trimmed, hashes + 1u64, b.len()).trim())
+    } else {
+        (0u8, "")
+    }
+}
+
+/// Renders inline Markdown constructs (`code`, `[label](url)`, `![alt](url)`, `[[wiki]]`,
+/// `**bold**`, `*italic*`) while HTML-escaping every untrusted character and sanitizing all URLs.
+priv fn render_inline_html(line: str) -> str {
+    let b: [u8] = line
+    let out = std.bytes.Bytes.with_capacity(b.len() + 32u64)
+    let i = 0u64
+    while i < b.len() {
+        let ch = b[i]
+
+        // Inline code: `...`
+        if ch == 96u8 {
+            let close = find_byte_from(b, 96u8, i + 1u64)
+            if close > i {
+                let code_str = slice_bytes_str(line, i + 1u64, close)
+                out.push_str("<code>")
+                out.push_str(html_escape(code_str))
+                out.push_str("</code>")
+                i = close + 1u64
+                continue
+            }
+        }
+
+        // Wiki-embed `![[...]]` or Markdown image `![alt](url)`
+        if ch == 33u8 && i + 1u64 < b.len() && b[i + 1u64] == 91u8 {
+            if i + 2u64 < b.len() && b[i + 2u64] == 91u8 {
+                let close = find_double_bracket(b, i + 3u64)
+                if close > i {
+                    let inner = slice_bytes_str(line, i + 3u64, close)
+                    out.push_str("<span class=\"embed\">")
+                    out.push_str(html_escape(wiki_display_text(inner)))
+                    out.push_str("</span>")
+                    i = close + 2u64
+                    continue
+                }
+            }
+            let img_parsed = try_parse_md_link(line, b, i + 1u64)
+            if img_parsed.0 > i + 1u64 {
+                let safe_url = sanitize_href(img_parsed.2)
+                if safe_url == "#" {
+                    out.push_str("<span class=\"blocked-media\">")
+                    out.push_str(html_escape(img_parsed.1))
+                    out.push_str("</span>")
+                } else {
+                    out.push_str("<a class=\"media-link\" href=\"")
+                    out.push_str(html_escape(safe_url))
+                    out.push_str("\" rel=\"noopener noreferrer\">")
+                    out.push_str(html_escape(img_parsed.1))
+                    out.push_str("</a>")
+                }
+                i = img_parsed.0
+                continue
+            }
+        }
+
+        // Wiki-link `[[...]]` or Markdown link `[label](url)`
+        if ch == 91u8 {
+            if i + 1u64 < b.len() && b[i + 1u64] == 91u8 {
+                let close = find_double_bracket(b, i + 2u64)
+                if close > i {
+                    let inner = slice_bytes_str(line, i + 2u64, close)
+                    out.push_str("<span class=\"wikilink\">")
+                    out.push_str(html_escape(wiki_display_text(inner)))
+                    out.push_str("</span>")
+                    i = close + 2u64
+                    continue
+                }
+            }
+            let lnk_parsed = try_parse_md_link(line, b, i)
+            if lnk_parsed.0 > i {
+                let safe_url = sanitize_href(lnk_parsed.2)
+                out.push_str("<a href=\"")
+                out.push_str(html_escape(safe_url))
+                out.push_str("\" rel=\"noopener noreferrer\">")
+                out.push_str(html_escape(lnk_parsed.1))
+                out.push_str("</a>")
+                i = lnk_parsed.0
+                continue
+            }
+        }
+
+        // Bold `**...**`
+        if ch == 42u8 && i + 1u64 < b.len() && b[i + 1u64] == 42u8 {
+            let close = find_double_star(b, i + 2u64)
+            if close > i + 2u64 {
+                let inner = slice_bytes_str(line, i + 2u64, close)
+                out.push_str("<strong>")
+                out.push_str(html_escape(inner))
+                out.push_str("</strong>")
+                i = close + 2u64
+                continue
+            }
+        }
+
+        // Italic `*...*`
+        if ch == 42u8 {
+            let close = find_byte_from(b, 42u8, i + 1u64)
+            if close > i + 1u64 {
+                let inner = slice_bytes_str(line, i + 1u64, close)
+                out.push_str("<em>")
+                out.push_str(html_escape(inner))
+                out.push_str("</em>")
+                i = close + 1u64
+                continue
+            }
+        }
+
+        push_html_escaped_byte(mut out, ch)
+        i = i + 1u64
+    }
+    out.to_str() ?? ""
+}
+
+priv fn find_byte_from(b: [u8], needle: u8, start: u64) -> u64 {
+    for k in start..b.len() {
+        if b[k] == needle {
+            return k
+        }
+    }
+    0u64
+}
+
+priv fn find_double_bracket(b: [u8], start: u64) -> u64 {
+    let k = start
+    while k + 1u64 < b.len() {
+        if b[k] == 93u8 && b[k + 1u64] == 93u8 {
+            return k
+        }
+        k = k + 1u64
+    }
+    0u64
+}
+
+priv fn find_double_star(b: [u8], start: u64) -> u64 {
+    let k = start
+    while k + 1u64 < b.len() {
+        if b[k] == 42u8 && b[k + 1u64] == 42u8 {
+            return k
+        }
+        k = k + 1u64
+    }
+    0u64
+}
+
+priv fn wiki_display_text(inner: str) -> str {
+    match (try inner.find("|")) {
+        .Ok(pos) => slice_bytes_str(inner, pos + 1u64, inner.len())
+        .Err(_) => inner.clone()
+    }
+}
+
+/// Attempts to parse `[label](url)` starting at `open_bracket` (`'['`), supporting balanced
+/// parentheses inside the URL (e.g. `javascript:alert(1)` or Wikipedia links).
+/// Returns `(next_index, label, url)` on success, or `(open_bracket, "", "")` on mismatch.
+priv fn try_parse_md_link(line: str, b: [u8], open_bracket: u64) -> (u64, str, str) {
+    let close_bracket = find_byte_from(b, 93u8, open_bracket + 1u64)
+    if close_bracket <= open_bracket || close_bracket + 2u64 >= b.len() {
+        return (open_bracket, "", "")
+    }
+    if b[close_bracket + 1u64] != 40u8 {
+        return (open_bracket, "", "")
+    }
+    let depth = 1u64
+    let pos = close_bracket + 2u64
+    let close_paren = 0u64
+    while pos < b.len() {
+        if b[pos] == 40u8 {
+            depth = depth + 1u64
+        } else if b[pos] == 41u8 {
+            depth = depth - 1u64
+            if depth == 0u64 {
+                close_paren = pos
+                break
+            }
+        }
+        pos = pos + 1u64
+    }
+    if close_paren <= close_bracket + 1u64 {
+        return (open_bracket, "", "")
+    }
+    let label = slice_bytes_str(line, open_bracket + 1u64, close_bracket)
+    let url = slice_bytes_str(line, close_bracket + 2u64, close_paren)
+    (close_paren + 1u64, label, url)
+}
+
+// =============================================================================
+// Export Engine (`io.exportPlan`, `io.exportPage`)
+// =============================================================================
+
+/// Dry-run export planner computing the exact file list and output byte counts (`io.exportPlan`).
+/// Performs zero writes to disk.
+pub fn export_plan(
+    root: str,
+    target_format: str,
+    page_paths: Vec<str>,
+) -> ExportPlan
+    needs { std.sys.Fs }
+    fails { IoEngineError }
+{
+    let clean_root = validate_vault_root(root)?
+    let norm_fmt = normalize_export_format(target_format)?
+
+    let targets: Vec<str> = if page_paths.is_empty() {
+        brulion_vault.list_markdown_files(clean_root) catch {
+            std.sys.IoError { kind, path } => fail map_io_err(std.sys.IoError { kind, path })
+            _ => fail .InvalidPath
+        }
+    } else {
+        let checked: Vec<str> = []
+        for p in page_paths {
+            let norm = brulion_vault.note_rel_path(p) catch {
+                _ => fail .InvalidPath
+            }
+            checked.push(move norm)
+        }
+        checked.sort()
+        checked
+    }
+
+    let items: Vec<ExportPlanItem> = []
+    let total_src = 0u64
+    let total_out = 0u64
+    for rel in targets {
+        let raw_md = brulion_vault.read_note(clean_root, rel) catch {
+            std.sys.IoError { kind, path } => fail map_io_err(std.sys.IoError { kind, path })
+            std.Malformed { .. } => fail .MalformedData("invalid UTF-8 in note ${rel}")
+            _ => fail .InvalidPath
+        }
+        let exported = render_exported_page(rel, raw_md, norm_fmt)?
+        let out_rel = replace_md_ext(rel, export_ext_for_format(norm_fmt))
+        let src_bytes = raw_md.len()
+        total_src = total_src + src_bytes
+        total_out = total_out + exported.size_bytes
+        items.push(ExportPlanItem {
+            source_rel_path: rel.clone()
+            output_rel_path: out_rel
+            source_bytes: src_bytes
+            estimated_output_bytes: exported.size_bytes
+        })
+    }
+
+    ExportPlan {
+        target_format: norm_fmt
+        file_count: items.len()
+        total_source_bytes: total_src
+        total_output_bytes: total_out
+        items
+    }
+}
+
+/// Renders a single vault page into `html`, `markdown`, or `json` (`io.exportPage`).
+pub fn export_page(
+    root: str,
+    rel_path: str,
+    format: str,
+) -> ExportedPage
+    needs { std.sys.Fs }
+    fails { IoEngineError }
+{
+    let clean_root = validate_vault_root(root)?
+    let clean_rel = brulion_vault.note_rel_path(rel_path) catch {
+        _ => fail .InvalidPath
+    }
+    let norm_fmt = normalize_export_format(format)?
+    let raw_md = brulion_vault.read_note(clean_root, clean_rel) catch {
+        std.sys.IoError { kind, path } => fail map_io_err(std.sys.IoError { kind, path })
+        std.Malformed { .. } => fail .MalformedData("invalid UTF-8 in note ${clean_rel}")
+        _ => fail .InvalidPath
+    }
+    render_exported_page(clean_rel, raw_md, norm_fmt)?
+}
+
+priv fn normalize_export_format(raw: str) -> str fails { IoEngineError } {
+    let lo = brulion_vault.fold_case(raw.trim())
+    if lo == "html" {
+        "html"
+    } else if lo == "markdown" || lo == "md" {
+        "markdown"
+    } else if lo == "json" {
+        "json"
+    } else {
+        fail .UnsupportedFormat(raw.clone())
+    }
+}
+
+priv fn export_ext_for_format(norm_fmt: str) -> str {
+    if norm_fmt == "html" {
+        ".html"
+    } else if norm_fmt == "json" {
+        ".json"
+    } else {
+        ".md"
+    }
+}
+
+priv fn replace_md_ext(rel: str, new_ext: str) -> str {
+    let lo = brulion_vault.fold_case(rel)
+    if lo.ends_with(".md") && rel.len() >= 3u64 {
+        let stem = slice_bytes_str(rel, 0u64, rel.len() - 3u64)
+        "${stem}${new_ext}"
+    } else {
+        "${rel}${new_ext}"
+    }
+}
+
+priv fn render_exported_page(clean_rel: str, raw_md: str, norm_fmt: str) -> ExportedPage fails { IoEngineError } {
+    let title = brulion_vault.page_title_from_rel(clean_rel)
+    if norm_fmt == "html" {
+        let html = render_markdown_to_html(title, raw_md)
+        ExportedPage {
+            rel_path: clean_rel.clone()
+            title: title.clone()
+            format: "html"
+            mime_type: "text/html; charset=utf-8"
+            suggested_file_name: "${title}.html"
+            size_bytes: html.len()
+            content: html
+        }
+    } else if norm_fmt == "markdown" {
+        ExportedPage {
+            rel_path: clean_rel.clone()
+            title: title.clone()
+            format: "markdown"
+            mime_type: "text/markdown; charset=utf-8"
+            suggested_file_name: "${title}.md"
+            size_bytes: raw_md.len()
+            content: raw_md.clone()
+        }
+    } else if norm_fmt == "json" {
+        let parsed = brulion_markdown.parse_note(raw_md)
+        let doc = JsonExportDocument {
+            rel_path: clean_rel.clone()
+            title: title.clone()
+            raw_markdown: raw_md.clone()
+            tags: parsed.tags
+            aliases: parsed.aliases
+            frontmatter: parsed.frontmatter
+            properties: parsed.properties
+            headings: parsed.headings
+            links: parsed.links
+            tasks: parsed.tasks
+        }
+        let json = std.json.encode(doc)
+        let body = "${json}\n"
+        ExportedPage {
+            rel_path: clean_rel.clone()
+            title: title.clone()
+            format: "json"
+            mime_type: "application/json; charset=utf-8"
+            suggested_file_name: "${title}.json"
+            size_bytes: body.len()
+            content: body
+        }
+    } else {
+        fail .UnsupportedFormat(norm_fmt.clone())
+    }
+}
+
+// =============================================================================
+// Import Engine (`io.importFiles`)
+// =============================================================================
+
+/// Imports Markdown, Obsidian, Logseq, CSV, or Org-mode items into jailed `.md` notes
+/// with sanitized titles and collision-safe naming (`io.importFiles`).
+pub fn import_files(
+    root: str,
+    items: Vec<ImportFileItem>,
+    format: str,
+) -> ImportResult
+    needs { std.sys.Fs }
+    fails { IoEngineError }
+{
+    let clean_root = validate_vault_root(root)?
+    let norm_fmt = normalize_import_format(format)?
+
+    let pages: Vec<ImportedPageInfo> = []
+    let warnings: Vec<str> = []
+    let skipped = 0u64
+    let total_bytes = 0u64
+
+    for item in items {
+        let folder = validate_optional_folder(item.target_folder)?
+        if norm_fmt == "csv" {
+            let csv_stats = import_csv_item(clean_root, item, folder, mut pages, mut warnings)?
+            skipped = skipped + csv_stats.0
+            total_bytes = total_bytes + csv_stats.1
+        } else {
+            let base_title = safe_title_from_file_name(item.file_name, "Imported Note")
+            let converted = if norm_fmt == "logseq" {
+                convert_logseq_to_markdown(item.content, base_title)
+            } else if norm_fmt == "org" {
+                convert_org_to_markdown(item.content, base_title)
+            } else {
+                (base_title, normalize_newlines_lf(item.content))
+            }
+            let clean_title = sanitize_note_title(converted.0, "Imported Note")
+            let rel = allocate_unique_note_path(clean_root, folder, clean_title)?
+            let body = converted.1
+            let written_rel = brulion_vault.write_note(clean_root, rel, body) catch {
+                std.sys.IoError { kind, path } => fail map_io_err(std.sys.IoError { kind, path })
+                _ => fail .InvalidPath
+            }
+            let sz = body.len()
+            total_bytes = total_bytes + sz
+            pages.push(ImportedPageInfo {
+                source_name: item.file_name.clone()
+                rel_path: written_rel
+                bytes_written: sz
+            })
+        }
+    }
+
+    ImportResult {
+        format: norm_fmt
+        imported_count: pages.len()
+        skipped_count: skipped
+        total_bytes
+        pages
+        warnings
+    }
+}
+
+priv fn normalize_import_format(raw: str) -> str fails { IoEngineError } {
+    let lo = brulion_vault.fold_case(raw.trim())
+    if lo == "markdown" || lo == "md" {
+        "markdown"
+    } else if lo == "obsidian" {
+        "obsidian"
+    } else if lo == "logseq" {
+        "logseq"
+    } else if lo == "csv" {
+        "csv"
+    } else if lo == "org" {
+        "org"
+    } else {
+        fail .UnsupportedFormat(raw.clone())
+    }
+}
+
+priv fn validate_optional_folder(raw: str) -> str fails { IoEngineError } {
+    let t = raw.trim()
+    if t.is_empty() {
+        return ""
+    }
+    brulion_vault.normalize_vault_rel(t) catch {
+        _ => fail .InvalidPath
+    }
+}
+
+priv fn safe_title_from_file_name(file_name: str, fallback: str) -> str {
+    let base = path_basename(file_name)
+    let split = split_name_ext(base)
+    sanitize_note_title(split.0, fallback)
+}
+
+priv fn sanitize_note_title(raw: str, fallback: str) -> str {
+    let s = brulion_vault.sanitize_title(raw)
+    if s.is_empty()
+        || s.starts_with(".")
+        || brulion_vault.is_windows_reserved(s)
+        || brulion_vault.is_ignored_folder(s)
+    {
+        fallback.clone()
+    } else {
+        s
+    }
+}
+
+priv fn allocate_unique_note_path(clean_root: str, folder: str, title: str) -> str
+    needs { std.sys.Fs }
+    fails { IoEngineError }
+{
+    let n = 1u64
+    loop {
+        let name = if n == 1u64 {
+            "${title}.md"
+        } else {
+            "${title} (${n}).md"
+        }
+        let candidate = if folder.is_empty() {
+            name
+        } else {
+            "${folder}/${name}"
+        }
+        let norm = brulion_vault.note_rel_path(candidate) catch {
+            _ => fail .InvalidPath
+        }
+        let exists = brulion_vault.note_exists(clean_root, norm) catch {
+            std.sys.IoError { kind, path } => fail map_io_err(std.sys.IoError { kind, path })
+            _ => fail .InvalidPath
+        }
+        if !exists {
+            return norm
+        }
+        n = n + 1u64
+        if n > 10000u64 {
+            fail .IoError("import filename collision limit exceeded")
+        }
+    }
+}
+
+priv fn import_csv_item(
+    clean_root: str,
+    item: ImportFileItem,
+    folder: str,
+    mut pages: Vec<ImportedPageInfo>,
+    mut warnings: Vec<str>,
+) -> (u64, u64)
+    needs { std.sys.Fs }
+    fails { IoEngineError }
+{
+    let analysis = analyze_csv(item.content)
+    if analysis.headers.is_empty() || analysis.rows.is_empty() {
+        warnings.push("CSV file has no data rows: ${item.file_name}")
+        return (1u64, 0u64)
+    }
+
+    let title_col = pick_csv_title_col(analysis.headers.view_of())
+    let body_col = pick_csv_body_col(analysis.headers.view_of())
+    let base_stem = safe_title_from_file_name(item.file_name, "Row")
+    let bytes_sum = 0u64
+
+    for r_idx in 0..analysis.rows.len() {
+        let row = analysis.rows[r_idx]
+        let raw_title = if title_col < row.len() && !row[title_col].trim().is_empty() {
+            row[title_col].trim()
+        } else {
+            "${base_stem} ${r_idx + 1u64}"
+        }
+        let note_title = sanitize_note_title(raw_title, "${base_stem} ${r_idx + 1u64}")
+        let md = render_csv_row_as_markdown(note_title, analysis.headers.view_of(), row.view_of(), body_col)
+        let rel = allocate_unique_note_path(clean_root, folder, note_title)?
+        let written_rel = brulion_vault.write_note(clean_root, rel, md) catch {
+            std.sys.IoError { kind, path } => fail map_io_err(std.sys.IoError { kind, path })
+            _ => fail .InvalidPath
+        }
+        let sz = md.len()
+        bytes_sum = bytes_sum + sz
+        pages.push(ImportedPageInfo {
+            source_name: item.file_name.clone()
+            rel_path: written_rel
+            bytes_written: sz
+        })
+    }
+    (0u64, bytes_sum)
+}
+
+priv fn pick_csv_title_col(headers: [str]) -> u64 {
+    for i in 0..headers.len() {
+        let lo = brulion_vault.fold_case(headers[i].trim())
+        if lo == "title"
+            || lo == "name"
+            || lo == "tytuł"
+            || lo == "tytul"
+            || lo == "nazwa"
+            || lo == "subject"
+        {
+            return i
+        }
+    }
+    0u64
+}
+
+priv fn pick_csv_body_col(headers: [str]) -> Option<u64> {
+    for i in 0..headers.len() {
+        let lo = brulion_vault.fold_case(headers[i].trim())
+        if lo == "body"
+            || lo == "content"
+            || lo == "notes"
+            || lo == "note"
+            || lo == "treść"
+            || lo == "tresc"
+            || lo == "opis"
+            || lo == "description"
+        {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+priv fn render_csv_row_as_markdown(
+    title: str,
+    headers: [str],
+    row: [str],
+    body_col: Option<u64>,
+) -> str {
+    let out = std.text.Builder.with_capacity(256u64)
+    out.push_str("---\n")
+    for i in 0..headers.len() {
+        let val = if i < row.len() { row[i] } else { "" }
+        let key = sanitize_yaml_key(headers[i], i)
+        out.push_str("${key}: ")
+        out.push_str(format_yaml_scalar(val))
+        out.push_byte(10u8)
+    }
+    out.push_str("---\n\n# ${title}\n\n")
+    if body_col is .Some(bi) && bi < row.len() && !row[bi].trim().is_empty() {
+        out.push_str(row[bi])
+        out.push_byte(10u8)
+    } else {
+        for i in 0..headers.len() {
+            let val = if i < row.len() { row[i].trim() } else { "" }
+            if !val.is_empty() {
+                let h = headers[i].trim()
+                let label = if h.is_empty() { "column_${i + 1u64}" } else { h }
+                out.push_str("- **${label}**: ${val}\n")
+            }
+        }
+    }
+    out.finish()
+}
+
+priv fn sanitize_yaml_key(raw: str, col_idx: u64) -> str {
+    let s = sanitize_ascii_slug(raw, 48u64)
+    if s == "snap" && raw.trim().is_empty() {
+        "col_${col_idx + 1u64}"
+    } else {
+        s
+    }
+}
+
+priv fn format_yaml_scalar(raw: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(raw.len() + 4u64)
+    out.push_byte(34u8)
+    let b: [u8] = raw
+    for i in 0..b.len() {
+        let ch = b[i]
+        if ch == 34u8 {
+            out.push_str("\\\"")
+        } else if ch == 92u8 {
+            out.push_str("\\\\")
+        } else if ch == 10u8 {
+            out.push_str("\\n")
+        } else if ch == 13u8 {
+            out.push_str("\\r")
+        } else {
+            out.push_byte(ch)
+        }
+    }
+    out.push_byte(34u8)
+    out.to_str() ?? "\"\""
+}
+
+/// Converts a Logseq note (page-level `key:: value` / `- key:: value` properties and
+/// `TODO`/`DOING`/`DONE`/`CANCELED` outline markers) into YAML frontmatter + Brulion Markdown.
+priv fn convert_logseq_to_markdown(raw: str, fallback_title: str) -> (str, str) {
+    let lines = split_lines_lf(raw)
+    let props: Vec<(str, str)> = []
+    let body_lines: Vec<str> = []
+    let found_title = fallback_title.clone()
+    let in_header = true
+
+    for line in lines {
+        let trimmed = line.trim()
+        if in_header {
+            if trimmed.is_empty() {
+                continue
+            }
+            let prop_src = if trimmed.starts_with("- ") {
+                slice_bytes_str(trimmed, 2u64, trimmed.len()).trim()
+            } else {
+                trimmed.clone()
+            }
+            let parsed_prop = parse_double_colon_prop(prop_src)
+            if !parsed_prop.0.is_empty() {
+                let k_lo = brulion_vault.fold_case(parsed_prop.0)
+                if k_lo == "title" && !parsed_prop.1.is_empty() {
+                    found_title = parsed_prop.1.clone()
+                }
+                if k_lo != "collapsed" {
+                    props.push(parsed_prop)
+                }
+                continue
+            }
+            in_header = false
+        }
+
+        if brulion_vault.fold_case(trimmed).starts_with("collapsed::") {
+            continue
+        }
+        body_lines.push(convert_logseq_line(line))
+    }
+
+    let out = std.text.Builder.with_capacity(raw.len() + 128u64)
+    if !props.is_empty() {
+        out.push_str("---\n")
+        for p in props {
+            out.push_str("${p.0}: ")
+            out.push_str(format_yaml_scalar(p.1))
+            out.push_byte(10u8)
+        }
+        out.push_str("---\n\n")
+    }
+    for i in 0..body_lines.len() {
+        out.push_str(body_lines[i])
+        out.push_byte(10u8)
+    }
+    (found_title, out.finish())
+}
+
+priv fn parse_double_colon_prop(s: str) -> (str, str) {
+    let idx = match (try s.find("::")) {
+        .Ok(p) => p
+        .Err(_) => return ("", "")
+    }
+    if idx == 0u64 {
+        return ("", "")
+    }
+    let key = slice_bytes_str(s, 0u64, idx).trim()
+    if key.is_empty() || key.contains(" ") {
+        return ("", "")
+    }
+    let val = slice_bytes_str(s, idx + 2u64, s.len()).trim()
+    (key, val)
+}
+
+priv fn convert_logseq_line(line: str) -> str {
+    let b: [u8] = line
+    let indent_len = 0u64
+    while indent_len < b.len() && (b[indent_len] == 32u8 || b[indent_len] == 9u8) {
+        indent_len = indent_len + 1u64
+    }
+    let indent = slice_bytes_str(line, 0u64, indent_len)
+    let rest = slice_bytes_str(line, indent_len, b.len())
+    if !rest.starts_with("- ") {
+        return line.clone()
+    }
+    let after_dash = slice_bytes_str(rest, 2u64, rest.len())
+    if after_dash.starts_with("TODO ") {
+        "${indent}- [ ] ${slice_bytes_str(after_dash, 5u64, after_dash.len())}"
+    } else if after_dash.starts_with("LATER ") {
+        "${indent}- [ ] ${slice_bytes_str(after_dash, 6u64, after_dash.len())}"
+    } else if after_dash.starts_with("DOING ") {
+        "${indent}- [/] ${slice_bytes_str(after_dash, 6u64, after_dash.len())}"
+    } else if after_dash.starts_with("NOW ") {
+        "${indent}- [/] ${slice_bytes_str(after_dash, 4u64, after_dash.len())}"
+    } else if after_dash.starts_with("DONE ") {
+        "${indent}- [x] ${slice_bytes_str(after_dash, 5u64, after_dash.len())}"
+    } else if after_dash.starts_with("CANCELED ") {
+        "${indent}- [-] ${slice_bytes_str(after_dash, 9u64, after_dash.len())}"
+    } else if after_dash.starts_with("CANCELLED ") {
+        "${indent}- [-] ${slice_bytes_str(after_dash, 10u64, after_dash.len())}"
+    } else {
+        line.clone()
+    }
+}
+
+/// Converts an Org-mode document into YAML frontmatter + Brulion Markdown.
+priv fn convert_org_to_markdown(raw: str, fallback_title: str) -> (str, str) {
+    let lines = split_lines_lf(raw)
+    let props: Vec<(str, str)> = []
+    let body_lines: Vec<str> = []
+    let found_title = fallback_title.clone()
+
+    for line in lines {
+        let trimmed = line.trim()
+        let lo = brulion_vault.fold_case(trimmed)
+        if lo.starts_with("#+title:") {
+            let v = slice_bytes_str(trimmed, 8u64, trimmed.len()).trim()
+            if !v.is_empty() {
+                found_title = v.clone()
+                props.push(("title", v))
+            }
+        } else if lo.starts_with("#+author:") {
+            props.push(("author", slice_bytes_str(trimmed, 9u64, trimmed.len()).trim()))
+        } else if lo.starts_with("#+date:") {
+            props.push(("date", slice_bytes_str(trimmed, 7u64, trimmed.len()).trim()))
+        } else if lo.starts_with("#+filetags:") {
+            props.push(("tags", slice_bytes_str(trimmed, 11u64, trimmed.len()).trim()))
+        } else if lo.starts_with("#+begin_src") {
+            let lang = slice_bytes_str(trimmed, 11u64, trimmed.len()).trim()
+            body_lines.push("```${lang}")
+        } else if lo.starts_with("#+end_src") {
+            body_lines.push("```")
+        } else {
+            body_lines.push(convert_org_heading_line(line))
+        }
+    }
+
+    let out = std.text.Builder.with_capacity(raw.len() + 128u64)
+    if !props.is_empty() {
+        out.push_str("---\n")
+        for p in props {
+            out.push_str("${p.0}: ")
+            out.push_str(format_yaml_scalar(p.1))
+            out.push_byte(10u8)
+        }
+        out.push_str("---\n\n")
+    }
+    for bl in body_lines {
+        out.push_str(bl)
+        out.push_byte(10u8)
+    }
+    (found_title, out.finish())
+}
+
+priv fn convert_org_heading_line(line: str) -> str {
+    let b: [u8] = line
+    let stars = 0u64
+    while stars < b.len() && stars < 6u64 && b[stars] == 42u8 {
+        stars = stars + 1u64
+    }
+    if stars > 0u64 && stars < b.len() && b[stars] == 32u8 {
+        let rest = slice_bytes_str(line, stars + 1u64, b.len())
+        if rest.starts_with("TODO ") {
+            return "- [ ] ${slice_bytes_str(rest, 5u64, rest.len())}"
+        }
+        if rest.starts_with("DONE ") {
+            return "- [x] ${slice_bytes_str(rest, 5u64, rest.len())}"
+        }
+        let hashes = std.text.Builder.with_capacity(stars + 2u64 + rest.len())
+        for _ in 0..stars {
+            hashes.push_byte(35u8)
+        }
+        hashes.push_byte(32u8)
+        hashes.push_str(rest)
+        hashes.finish()
+    } else {
+        line.clone()
+    }
+}
+
+priv fn normalize_newlines_lf(s: str) -> str {
+    let b: [u8] = s
+    let out = std.bytes.Bytes.with_capacity(b.len())
+    let i = 0u64
+    while i < b.len() {
+        if b[i] == 13u8 && i + 1u64 < b.len() && b[i + 1u64] == 10u8 {
+            out.push_byte(10u8)
+            i = i + 2u64
+        } else {
+            out.push_byte(b[i])
+            i = i + 1u64
+        }
+    }
+    out.to_str() ?? s.clone()
+}
+
+priv fn split_lines_lf(s: str) -> Vec<str> {
+    let norm = normalize_newlines_lf(s)
+    let out: Vec<str> = []
+    if norm.is_empty() {
+        return out
+    }
+    let parts = norm.split("\n")
+    let limit = if norm.ends_with("\n") && parts.len() > 0u64 {
+        parts.len() - 1u64
+    } else {
+        parts.len()
+    }
+    for i in 0..limit {
+        out.push(parts[i].clone())
+    }
+    out
+}

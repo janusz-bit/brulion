@@ -1,0 +1,14 @@
+Package {
+    name: "brulion_index"
+    version: "0.55.0"
+    caps: []
+    test_caps: [.Clock, .Env, .Scheduler, .Stdio]
+    deps: [
+        Dep { name: "brulion_vault", source: .Path { path: "../brulion_vault" } }
+        Dep { name: "brulion_dates", source: .Path { path: "../brulion_dates" } }
+        Dep { name: "brulion_markdown", source: .Path { path: "../brulion_markdown" } }
+    ]
+    test_deps: [
+        Dep { name: "verify", source: .Blood }
+    ]
+}

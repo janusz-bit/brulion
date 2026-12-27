@@ -1,0 +1,90 @@
+namespace brulion_cabi
+
+// =============================================================================
+// Native C11 ABI Exports (`libbrulion_blood.so` / `libbrulion_blood.a`)
+// Pure safe Blood — zero unsafe or crypto dependencies; thin delegators to plain `pub fn`s.
+// =============================================================================
+
+/// Returns the fixed C11 ABI version (`1u32`, matching `BRULION_FFI_ABI_VERSION`).
+@export("brulion_blood_abi_version")
+pub fn c_brulion_blood_abi_version() -> u32 {
+    abi_version()
+}
+
+/// Writes the UTF-8 Brulion SemVer string (`"0.55.0"`) into `out` with two-phase `needed` sizing.
+@export("brulion_blood_version")
+pub fn c_brulion_blood_version(mut out: [u8], mut needed: u64) -> u32 {
+    write_version(mut out, mut needed)
+}
+
+/// Writes the deterministic Nocny 2 / Papier 2 design-tokens JSON document into `out` with
+/// two-phase `needed` sizing.
+@export("brulion_blood_design_tokens_json")
+pub fn c_brulion_blood_design_tokens_json(mut out: [u8], mut needed: u64) -> u32 {
+    write_design_tokens_json(mut out, mut needed)
+}
+
+/// Creates a new isolated in-memory session (`std.sys.MemoryVolume`) for `platform` (`0..=5`)
+/// and writes its opaque `std.hot` handle to `out_handle`.
+@export("brulion_blood_session_new_memory")
+pub fn c_brulion_blood_session_new_memory(platform: u32, mut out_handle: u64) -> u32 {
+    provide { std.sys.Clock.Live } {
+        session_new_memory(platform, mut out_handle)
+    }
+}
+
+/// Creates a new filesystem-backed session using host `SystemFs` for `platform` (`0..=5`)
+/// and writes its opaque `std.hot` handle to `out_handle`.
+@export("brulion_blood_session_new_disk")
+pub fn c_brulion_blood_session_new_disk(
+    config_dir: [u8]
+    data_dir: [u8]
+    platform: u32
+    mut out_handle: u64
+) -> u32 {
+    provide { std.sys.Clock.Live } {
+        session_new_disk(config_dir, data_dir, platform, mut out_handle)
+    }
+}
+
+/// Retires a session handle, releasing any owned `MemoryVolume`. Safe on zero/bogus/freed handles
+/// (returns `STATUS_INVALID_ARGUMENT`).
+@export("brulion_blood_session_free")
+pub fn c_brulion_blood_session_free(handle: u64) -> u32 {
+    session_free(handle)
+}
+
+/// Dispatches one JSON-RPC method against `handle` using two-phase buffer sizing.
+/// In-memory sessions automatically swap their isolated `MemoryVolume` over `MemFs`;
+/// disk-backed sessions execute over `SystemFs`.
+@export("brulion_blood_session_rpc_call")
+pub fn c_brulion_blood_session_rpc_call(
+    handle: u64
+    method: [u8]
+    params_json: [u8]
+    mut out: [u8]
+    mut needed: u64
+) -> u32 {
+    provide { std.sys.SystemFs } {
+        session_rpc_call(handle, method, params_json, mut out, mut needed)
+    }
+}
+
+/// Drains queued `HostEvent` items as a JSON array (`[...]`) using lossless two-phase sizing.
+@export("brulion_blood_session_poll_events")
+pub fn c_brulion_blood_session_poll_events(
+    handle: u64
+    mut out: [u8]
+    mut needed: u64
+) -> u32 {
+    session_poll_events(handle, mut out, mut needed)
+}
+
+/// Writes the session's monotonic persistence revision counter into `out_rev`.
+@export("brulion_blood_session_persistence_rev")
+pub fn c_brulion_blood_session_persistence_rev(
+    handle: u64
+    mut out_rev: u64
+) -> u32 {
+    session_persistence_rev(handle, mut out_rev)
+}

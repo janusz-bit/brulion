@@ -1,0 +1,25 @@
+Package {
+    name: "brulion_plugin_fiszki"
+    version: "0.55.0"
+    caps: []
+    ffi: Ffi {
+        symbols: [
+            "brulion_abi_version"
+            "brulion_alloc"
+            "brulion_dealloc"
+            "brulion_manifest"
+            "brulion_call"
+        ]
+        common: Link {
+            ld_flags: [
+                "--allow-undefined"
+                "--export-memory"
+            ]
+        }
+    }
+    deps: [
+        Dep { name: "brulion_wasm_plugin_abi", source: .Path { path: "../abi" }, allow_ffi: true }
+        Dep { name: "brulion_plugin_sdk", source: .Path { path: "../../packages/brulion_plugin_sdk" } }
+        Dep { name: "brulion_plugins_builtin", source: .Path { path: "../../packages/brulion_plugins_builtin" } }
+    ]
+}

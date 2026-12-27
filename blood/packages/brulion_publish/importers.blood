@@ -1,0 +1,1049 @@
+namespace brulion_publish
+
+// =============================================================================
+// Notion / Roam / Logseq / Obsidian Normalizers (brulion-cloudimport / brulion-io)
+// =============================================================================
+
+/// Strips a trailing Notion 32-hex-digit ID (plus optional `_all`) from one path segment:
+/// `"Plan 0123456789abcdef0123456789abcdef.md"` -> `("Plan.md", true)`.
+pub fn strip_notion_id_from_segment(segment: str) -> (str, bool) {
+    let ext = ""
+    let stem = segment.clone()
+    let b: [u8] = segment
+    let dot_pos = 0u64
+    let has_dot = false
+    let i = b.len()
+    while i > 0u64 {
+        i = i - 1u64
+        if b[i] == 46u8 && i > 0u64 {
+            dot_pos = i
+            has_dot = true
+            break
+        }
+    }
+    if has_dot && (b.len() - dot_pos) <= 10u64 {
+        stem = slice_bytes_str(segment, 0u64, dot_pos)
+        ext = slice_bytes_str(segment, dot_pos, b.len())
+    }
+
+    let check_stem = if ends_with_ascii_ci(stem, "_all") && stem.len() > 4u64 {
+        slice_bytes_str(stem, 0u64, stem.len() - 4u64)
+    } else {
+        stem.clone()
+    }
+
+    // Need at least 1 char + space + 32 hex digits = 34 bytes.
+    if check_stem.len() < 34u64 {
+        return (segment.clone(), false)
+    }
+    let hex_start = check_stem.len() - 32u64
+    let cb: [u8] = check_stem
+    if cb[hex_start - 1u64] != 32u8 {
+        return (segment.clone(), false)
+    }
+    for k in hex_start..cb.len() {
+        if !is_ascii_hex_byte(cb[k]) {
+            return (segment.clone(), false)
+        }
+    }
+    let prefix = slice_bytes_str(check_stem, 0u64, hex_start - 1u64).trim()
+    if prefix.is_empty() {
+        return (segment.clone(), false)
+    }
+    ("${prefix}${ext}", true)
+}
+
+priv fn percent_decode_simple(raw: str) -> str {
+    let b: [u8] = raw
+    let n = b.len()
+    let out = std.bytes.Bytes.with_capacity(n)
+    let i = 0u64
+    while i < n {
+        if b[i] == 37u8 && i + 2u64 < n {
+            if hex_nibble(b[i + 1u64]) is .Some(hi) {
+                if hex_nibble(b[i + 2u64]) is .Some(lo) {
+                    out.push_byte((hi << 4u8) | lo)
+                    i = i + 3u64
+                    continue
+                }
+            }
+        }
+        out.push_byte(b[i])
+        i = i + 1u64
+    }
+    out.to_str() ?? raw.clone()
+}
+
+priv fn rewrite_notion_md_links(line: str) -> (str, u64) {
+    let out = std.text.Builder.with_capacity(line.len() + 16u64)
+    let b: [u8] = line
+    let n = b.len()
+    let i = 0u64
+    let converted = 0u64
+
+    while i < n {
+        if b[i] == 91u8 && (i == 0u64 || b[i - 1u64] != 33u8) {
+            if (try line.find_from("]", i + 1u64)) is .Ok(close_br) {
+                if close_br + 1u64 < n && b[close_br + 1u64] == 40u8 {
+                    if (try line.find_from(")", close_br + 2u64)) is .Ok(close_par) {
+                        let label = slice_bytes_str(line, i + 1u64, close_br)
+                        let dest = slice_bytes_str(line, close_br + 2u64, close_par).trim()
+                        let lo_dest = to_ascii_lower(dest)
+                        if !lo_dest.starts_with("http://")
+                            && !lo_dest.starts_with("https://")
+                            && !lo_dest.starts_with("mailto:")
+                            && ends_with_ascii_ci(dest, ".md")
+                        {
+                            let decoded = percent_decode_simple(dest)
+                            let parts = decoded.split("/")
+                            let last = if parts.is_empty() { decoded } else { parts[parts.len() - 1u64].clone() }
+                            let stripped = strip_notion_id_from_segment(last).0
+                            let target = if ends_with_ascii_ci(stripped, ".md") {
+                                slice_bytes_str(stripped, 0u64, stripped.len() - 3u64)
+                            } else {
+                                stripped
+                            }
+                            if eq_ascii_ci(label.trim(), target.trim()) || label.trim().is_empty() {
+                                out.push_str("[[${target}]]")
+                            } else {
+                                out.push_str("[[${target}|${label}]]")
+                            }
+                            converted = converted + 1u64
+                            i = close_par + 1u64
+                            continue
+                        }
+                    }
+                }
+            }
+        }
+        let dec = std.text.decode_char(line, i)
+        let step = if dec.len > 0u64 { dec.len } else { 1u64 }
+        out.push_str(slice_bytes_str(line, i, i + step))
+        i = i + step
+    }
+    (out.finish(), converted)
+}
+
+priv fn normalize_roam_line(line: str) -> (str, u64, u64) {
+    let tasks = 0u64
+    let links = 0u64
+    let work = line.clone()
+    if work.contains("{{[[TODO]]}}") {
+        work = work.replace("{{[[TODO]]}}", "[ ]")
+        tasks = tasks + 1u64
+    }
+    if work.contains("{{[[DONE]]}}") {
+        work = work.replace("{{[[DONE]]}}", "[x]")
+        tasks = tasks + 1u64
+    }
+    // Convert Roam `^^highlight^^` -> Brulion `==highlight==`
+    if work.contains("^^") {
+        work = work.replace("^^", "==")
+    }
+    // Normalize Roam block references `((uid_with_underscore))` -> `((uid-with-underscore))`
+    if work.contains("((") && work.contains("))") {
+        let out = std.text.Builder.with_capacity(work.len())
+        let pos = 0u64
+        while pos < work.len() {
+            if (try work.find_from("((", pos)) is .Ok(open_at) {
+                if (try work.find_from("))", open_at + 2u64)) is .Ok(close_at) {
+                    out.push_str(slice_bytes_str(work, pos, open_at))
+                    let uid = slice_bytes_str(work, open_at + 2u64, close_at).replace("_", "-")
+                    out.push_str("((${uid}))")
+                    links = links + 1u64
+                    pos = close_at + 2u64
+                    continue
+                }
+            }
+            out.push_str(slice_bytes_str(work, pos, work.len()))
+            pos = work.len()
+        }
+        work = out.finish()
+    }
+    (work, links, tasks)
+}
+
+priv fn normalize_logseq_task_line(line: str) -> (str, u64) {
+    let b: [u8] = line
+    let indent_end = 0u64
+    while indent_end < b.len() && (b[indent_end] == 32u8 || b[indent_end] == 9u8) {
+        indent_end = indent_end + 1u64
+    }
+    let indent = slice_bytes_str(line, 0u64, indent_end)
+    let rest = slice_bytes_str(line, indent_end, line.len())
+    let has_bullet = rest.starts_with("- ")
+    let body = if has_bullet { slice_bytes_str(rest, 2u64, rest.len()) } else { rest }
+
+    if body.starts_with("TODO ") {
+        return ("${indent}- [ ] ${slice_bytes_str(body, 5u64, body.len())}", 1u64)
+    }
+    if body.starts_with("DOING ") {
+        return ("${indent}- [ ] ${slice_bytes_str(body, 6u64, body.len())}", 1u64)
+    }
+    if body.starts_with("LATER ") {
+        return ("${indent}- [ ] ${slice_bytes_str(body, 6u64, body.len())}", 1u64)
+    }
+    if body.starts_with("NOW ") {
+        return ("${indent}- [ ] ${slice_bytes_str(body, 4u64, body.len())}", 1u64)
+    }
+    if body.starts_with("DONE ") {
+        return ("${indent}- [x] ${slice_bytes_str(body, 5u64, body.len())}", 1u64)
+    }
+    (line.clone(), 0u64)
+}
+
+/// Normalizes an imported Markdown note from Notion, Roam, Logseq, or Obsidian into
+/// canonical Brulion Markdown with a vault-jailed relative path (`brulion_vault.normalize_vault_rel`).
+pub fn normalize_imported_note(
+    source: ImportSourceKind,
+    raw_rel_path: str,
+    raw_content: str,
+) -> ImportedNote fails { ImportError } {
+    let stripped_ids = 0u64
+    let converted_links = 0u64
+    let converted_tasks = 0u64
+    let warnings: Vec<str> = []
+
+    // 1. Normalize target path according to dialect, then jail strictly inside the vault.
+    let candidate_path = raw_rel_path.trim().replace("\\", "/")
+    match source {
+        .Notion => {
+            let segs = candidate_path.split("/")
+            let clean_segs: Vec<str> = []
+            for s in segs {
+                if !s.is_empty() {
+                    let res = strip_notion_id_from_segment(s)
+                    clean_segs.push(res.0)
+                    if res.1 {
+                        stripped_ids = stripped_ids + 1u64
+                    }
+                }
+            }
+            candidate_path = std.text.join(clean_segs, "/")
+        }
+        .Logseq => {
+            if candidate_path.contains("___") {
+                candidate_path = candidate_path.replace("___", "/")
+            }
+        }
+        .Roam => {}
+        .Obsidian => {}
+    }
+    if !ends_with_ascii_ci(candidate_path, ".md") {
+        candidate_path = "${candidate_path}.md"
+    }
+    let safe_rel = brulion_vault.normalize_vault_rel(candidate_path) catch {
+        _ => fail .InvalidPath("Imported path escapes vault or contains invalid segments")
+    }
+    let title = brulion_vault.page_title_from_rel(safe_rel)
+
+    // 2. Transform content lines according to source dialect.
+    let lines = split_lines_lf(raw_content)
+    let out_lines: Vec<str> = []
+
+    match source {
+        .Notion => {
+            for line in lines {
+                let res = rewrite_notion_md_links(line)
+                out_lines.push(res.0)
+                converted_links = converted_links + res.1
+            }
+        }
+        .Roam => {
+            for line in lines {
+                let res = normalize_roam_line(line)
+                out_lines.push(res.0)
+                converted_links = converted_links + res.1
+                converted_tasks = converted_tasks + res.2
+            }
+        }
+        .Logseq => {
+            // Lift leading Logseq `key:: value` page properties into YAML frontmatter,
+            // strip `:LOGBOOK: ... :END:` drawers, and normalize TODO/DONE markers.
+            let fm_props: Vec<(str, str)> = []
+            let idx = 0u64
+            while idx < lines.len() {
+                let t = lines[idx].trim()
+                if t.is_empty() {
+                    idx = idx + 1u64
+                    continue
+                }
+                if !t.starts_with("-") && !t.starts_with("#") {
+                    if (try t.find("::")) is .Ok(cc) {
+                        let k = slice_bytes_str(t, 0u64, cc).trim()
+                        let v = slice_bytes_str(t, cc + 2u64, t.len()).trim()
+                        if !k.is_empty() {
+                            fm_props.push((k, v))
+                            idx = idx + 1u64
+                            continue
+                        }
+                    }
+                }
+                break
+            }
+            if !fm_props.is_empty() {
+                out_lines.push("---")
+                for p in fm_props {
+                    out_lines.push("${p.0}: ${format_yaml_scalar(p.1)}")
+                }
+                out_lines.push("---")
+                out_lines.push("")
+            }
+            let in_logbook = false
+            while idx < lines.len() {
+                let trimmed = lines[idx].trim()
+                if eq_ascii_ci(trimmed, ":logbook:") {
+                    in_logbook = true
+                    idx = idx + 1u64
+                    continue
+                }
+                if in_logbook {
+                    if eq_ascii_ci(trimmed, ":end:") {
+                        in_logbook = false
+                    }
+                    idx = idx + 1u64
+                    continue
+                }
+                let res = normalize_logseq_task_line(lines[idx])
+                out_lines.push(res.0)
+                converted_tasks = converted_tasks + res.1
+                idx = idx + 1u64
+            }
+        }
+        .Obsidian => {
+            for line in lines {
+                out_lines.push(line.clone())
+            }
+        }
+    }
+
+    ImportedNote {
+        rel_path: safe_rel
+        title
+        markdown: std.text.join(out_lines, "\n")
+        stripped_ids
+        converted_links
+        converted_tasks
+        warnings
+    }
+}
+
+// =============================================================================
+// Microsoft To Do JSON -> Brulion Markdown Tasks Converter (brulion-mstodo)
+// =============================================================================
+
+/// Validates a Microsoft Graph To Do endpoint URL (`https://graph.microsoft.com/...`,
+/// strictly HTTPS, no embedded credentials, default port 443).
+pub fn validate_mstodo_graph_url(raw_url: str) -> str fails { ImportError } {
+    let cleaned = sanitize_clip_url(raw_url) catch {
+        _ => fail .InvalidPath("Invalid Microsoft Graph URL")
+    }
+    if cleaned.scheme != "https" || cleaned.host != "graph.microsoft.com" {
+        fail .InvalidPath("Microsoft To Do requests may only contact https://graph.microsoft.com")
+    }
+    cleaned.url
+}
+
+priv fn extract_iso_date_prefix(raw: str) -> Option<str> {
+    let t = raw.trim()
+    if t.len() < 10u64 {
+        return .None
+    }
+    let date_part = slice_bytes_str(t, 0u64, 10u64)
+    let b: [u8] = date_part
+    if b[4u64] != 45u8 || b[7u64] != 45u8 {
+        return .None
+    }
+    let .Some(year) = parse_ascii_u64(slice_bytes_str(date_part, 0u64, 4u64)) else {
+        return .None
+    }
+    let .Some(month) = parse_ascii_u64(slice_bytes_str(date_part, 5u64, 7u64)) else {
+        return .None
+    }
+    let .Some(day) = parse_ascii_u64(slice_bytes_str(date_part, 8u64, 10u64)) else {
+        return .None
+    }
+    // Graph uses year 0001 as a sentinel for "no date".
+    if year < 1900u64 || month < 1u64 || month > 12u64 || day < 1u64 || day > 31u64 {
+        return .None
+    }
+    .Some(date_part)
+}
+
+priv fn json_field_str(obj: std.json.Value, key: str) -> str {
+    match obj.get_view(key) {
+        .Some(v) => v.as_str() ?? ""
+        .None => ""
+    }
+}
+
+priv fn json_field_bool(obj: std.json.Value, key: str) -> bool {
+    match obj.get_view(key) {
+        .Some(v) => v.as_bool() ?? false
+        .None => false
+    }
+}
+
+priv fn json_extract_graph_date(task_obj: std.json.Value, key: str) -> Option<str> {
+    match task_obj.get_view(key) {
+        .Some(dt_val) => {
+            if dt_val.is_object() {
+                match dt_val.get_view("dateTime") {
+                    .Some(s) => extract_iso_date_prefix(s.as_str() ?? "")
+                    .None => .None
+                }
+            } else {
+                extract_iso_date_prefix(dt_val.as_str() ?? "")
+            }
+        }
+        .None => .None
+    }
+}
+
+priv fn convert_single_mstodo_list(
+    list_name_raw: str,
+    tasks_val: std.json.Value,
+    mut warnings: Vec<str>,
+) -> (ImportedNote, u64) fails { ImportError } {
+    let list_name = clean_clip_line(list_name_raw, 120u64)
+    if list_name.is_empty() {
+        list_name = "Tasks"
+    }
+    let safe_title = brulion_vault.sanitize_title(list_name)
+    let rel = brulion_vault.normalize_vault_rel("ToDo/${safe_title}.md") catch {
+        _ => fail .InvalidPath("Could not construct safe vault path for Microsoft To Do list")
+    }
+
+    let md = std.text.Builder.with_capacity(512u64)
+    md.push_str("---\nsource: microsoft-todo\nlist: ")
+    md.push_str(format_yaml_scalar(list_name))
+    md.push_str("\n---\n\n# ")
+    md.push_str(list_name)
+    md.push_str("\n\n")
+
+    let task_count = 0u64
+    if tasks_val is .List { items } {
+        for i in 0..items.len() {
+            let task = items[i]
+            if !task.is_object() {
+                continue
+            }
+            let title = clean_clip_line(json_field_str(task, "title"), CLIP_MAX_TITLE_CHARS)
+            if title.is_empty() {
+                title = "(Untitled task)"
+            }
+            let status = to_ascii_lower(json_field_str(task, "status"))
+            let is_done = status == "completed"
+            let importance = to_ascii_lower(json_field_str(task, "importance"))
+
+            md.push_str(if is_done { "- [x] " } else { "- [ ] " })
+            md.push_str(title)
+            if importance == "high" {
+                md.push_str(" ⏫")
+            } else if importance == "low" {
+                md.push_str(" 🔽")
+            }
+            if json_extract_graph_date(task, "dueDateTime") is .Some(due_d) {
+                md.push_str(" 📅 ${due_d}")
+            }
+            if is_done {
+                if json_extract_graph_date(task, "completedDateTime") is .Some(done_d) {
+                    md.push_str(" ✅ ${done_d}")
+                }
+            }
+            md.push_byte(10u8)
+            task_count = task_count + 1u64
+
+            // Nested checklistItems
+            if task.get_view("checklistItems") is .Some(cl_val) {
+                if cl_val is .List { items: cl_items } {
+                    for k in 0..cl_items.len() {
+                        let sub = cl_items[k]
+                        if sub.is_object() {
+                            let sub_name = clean_clip_line(json_field_str(sub, "displayName"), CLIP_MAX_TITLE_CHARS)
+                            if !sub_name.is_empty() {
+                                let checked = json_field_bool(sub, "isChecked")
+                                md.push_str(if checked { "  - [x] " } else { "  - [ ] " })
+                                md.push_str(sub_name)
+                                md.push_byte(10u8)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Optional task body (plain text or sanitized HTML via brulion_editor)
+            if task.get_view("body") is .Some(body_val) {
+                if body_val.is_object() {
+                    let body_content = json_field_str(body_val, "content")
+                    let body_type = to_ascii_lower(json_field_str(body_val, "contentType"))
+                    let clean_body = if body_type == "html" {
+                        extract_clipped_markdown(body_content).markdown.trim()
+                    } else {
+                        strip_clip_controls(body_content).trim()
+                    }
+                    if !clean_body.is_empty() {
+                        for bline in split_lines_lf(clean_body) {
+                            let bt = bline.trim()
+                            if !bt.is_empty() {
+                                md.push_str("  - ${bt}\n")
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Optional linkedResources (only sanitized http(s) URLs)
+            if task.get_view("linkedResources") is .Some(lr_val) {
+                if lr_val is .List { items: lr_items } {
+                    for k in 0..lr_items.len() {
+                        let lr = lr_items[k]
+                        if lr.is_object() {
+                            let raw_u = json_field_str(lr, "webUrl")
+                            let disp = clean_clip_line(json_field_str(lr, "displayName"), 200u64)
+                            match (try sanitize_clip_url(raw_u)) {
+                                .Ok(su) => {
+                                    let label = if disp.is_empty() { su.domain } else { disp }
+                                    md.push_str("  - [${label}](${su.url})\n")
+                                }
+                                .Err(_) => {
+                                    if !raw_u.trim().is_empty() {
+                                        warnings.push("Dropped unsafe linkedResource URL in task '${title}'")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let note = ImportedNote {
+        rel_path: rel
+        title: list_name
+        markdown: md.finish()
+        stripped_ids: 0u64
+        converted_links: 0u64
+        converted_tasks: task_count
+        warnings: []
+    }
+    (note, task_count)
+}
+
+/// Converts Microsoft To Do JSON (Brulion `mstodo-export` bundle, Graph `/me/todo/lists?$expand=tasks`,
+/// or Graph single-list `/tasks` response) into Brulion Markdown task pages.
+pub fn convert_mstodo_json(
+    json_text: str,
+    default_list_name: str,
+) -> MsTodoImportResult fails { ImportError } {
+    let root = std.json.Value.parse(json_text) catch {
+        _ => fail .MalformedJson("Invalid JSON in Microsoft To Do import")
+    }
+    if !root.is_object() {
+        fail .MalformedJson("Microsoft To Do JSON root must be an object")
+    }
+
+    let notes: Vec<ImportedNote> = []
+    let warnings: Vec<str> = []
+    let total_tasks = 0u64
+
+    // Shape 1: Brulion mstodo-export bundle (`{"brulion":"mstodo-export","lists":[...]}`)
+    if root.get_view("lists") is .Some(lists_val) {
+        if lists_val is .List { items } {
+            for i in 0..items.len() {
+                let list_obj = items[i]
+                if !list_obj.is_object() {
+                    continue
+                }
+                let name = json_field_str(list_obj, "displayName")
+                let res = match list_obj.get_view("tasks") {
+                    .Some(tv) => convert_single_mstodo_list(name, tv, mut warnings)?
+                    .None => convert_single_mstodo_list(name, std.json.Value.Null, mut warnings)?
+                }
+                notes.push(res.0)
+                total_tasks = total_tasks + res.1
+            }
+            return MsTodoImportResult {
+                total_lists: notes.len()
+                total_tasks
+                notes
+                warnings
+            }
+        }
+    }
+
+    // Shape 2 & 3: Graph `{"value": [...]}` (either lists with embedded `tasks`, or bare tasks).
+    if root.get_view("value") is .Some(val_arr) {
+        if val_arr is .List { items } {
+            if items.len() == 0u64 {
+                return MsTodoImportResult {
+                    notes: []
+                    total_lists: 0u64
+                    total_tasks: 0u64
+                    warnings
+                }
+            }
+            let first = items[0u64]
+            let is_list_array = first.is_object()
+                && first.get_view("displayName").is_some()
+                && (first.get_view("tasks").is_some() || first.get_view("wellknownListName").is_some())
+
+            if is_list_array {
+                for i in 0..items.len() {
+                    let list_obj = items[i]
+                    if !list_obj.is_object() {
+                        continue
+                    }
+                    let name = json_field_str(list_obj, "displayName")
+                    let res = match list_obj.get_view("tasks") {
+                        .Some(tv) => convert_single_mstodo_list(name, tv, mut warnings)?
+                        .None => convert_single_mstodo_list(name, std.json.Value.Null, mut warnings)?
+                    }
+                    notes.push(res.0)
+                    total_tasks = total_tasks + res.1
+                }
+            } else {
+                let res = convert_single_mstodo_list(default_list_name, val_arr, mut warnings)?
+                notes.push(res.0)
+                total_tasks = total_tasks + res.1
+            }
+            return MsTodoImportResult {
+                total_lists: notes.len()
+                total_tasks
+                notes
+                warnings
+            }
+        }
+    }
+
+    fail .UnsupportedFormat("Unrecognized Microsoft To Do JSON structure (expected 'lists' or 'value')")
+}
+
+// =============================================================================
+// SecretDrop Envelope Metadata Parser & Honest TCB Boundary (brulion-secretdrop)
+// =============================================================================
+
+priv fn is_forbidden_plaintext_key(key: str) -> bool {
+    let k = to_ascii_lower(key.trim())
+    k == "plaintext"
+        || k == "secret"
+        || k == "secret_value"
+        || k == "raw_secret"
+        || k == "key"
+        || k == "raw_key"
+        || k == "private_key"
+        || k == "password"
+        || k == "passphrase"
+        || k == "token"
+}
+
+priv fn is_valid_envelope_id(id: str) -> bool {
+    let b: [u8] = id
+    if b.is_empty() || b.len() > 128u64 || b[0u64] == 46u8 {
+        return false
+    }
+    for i in 0..b.len() {
+        let ch = b[i]
+        let ok = (ch >= 48u8 && ch <= 57u8)
+            || (ch >= 65u8 && ch <= 90u8)
+            || (ch >= 97u8 && ch <= 122u8)
+            || ch == 45u8
+            || ch == 95u8
+        if !ok {
+            return false
+        }
+    }
+    true
+}
+
+/// Parses and validates SecretDrop envelope metadata JSON (`brulion-secretdrop`).
+///
+/// Honest TCB boundary:
+/// - Explicitly REFUSES any envelope carrying plaintext secrets/keys (`plaintext`, `secret`,
+///   `key`, `private_key`, `password`, `token`, ...) or unencrypted cipher (`none`/`plaintext`).
+/// - Clamps `lifetime_ms` strictly to `0..=900_000` (15 minutes).
+/// - Always marks `requires_host_decrypt: true` so audited Rust handles decryption and zeroization.
+pub fn parse_secretdrop_envelope(json_text: str) -> SecretDropEnvelopeMeta fails { ImportError } {
+    let root = std.json.Value.parse(json_text) catch {
+        _ => fail .MalformedJson("Invalid SecretDrop envelope JSON")
+    }
+    let .Object { keys, values } = root else {
+        fail .InvalidEnvelope("SecretDrop envelope must be a JSON object")
+    }
+
+    // Scan every member to enforce zero plaintext key/secret material in pure-Blood layer.
+    for i in 0..keys.len() {
+        if is_forbidden_plaintext_key(keys[i]) {
+            let val_non_empty = match values[i] {
+                .Null => false
+                .Str { value } => !value.trim().is_empty()
+                _ => true
+            }
+            if val_non_empty {
+                fail .PlaintextSecretRefused(
+                    "Refused SecretDrop envelope containing plaintext key/secret field '${keys[i]}'",
+                )
+            }
+        }
+    }
+
+    let schema_version = match root.get_view("schema_version") {
+        .Some(v) => match v.as_u64() {
+            .Some(n) => n
+            .None => fail .InvalidEnvelope("schema_version must be an unsigned integer")
+        }
+        .None => fail .InvalidEnvelope("Missing schema_version")
+    }
+    if schema_version == 0u64 {
+        fail .InvalidEnvelope("schema_version must be >= 1")
+    }
+
+    let envelope_id = json_field_str(root, "envelope_id").trim()
+    if !is_valid_envelope_id(envelope_id) {
+        fail .InvalidEnvelope("Invalid envelope_id (must be [A-Za-z0-9_-], non-empty, <= 128 bytes)")
+    }
+
+    let owner = json_field_str(root, "owner").trim()
+    if owner.is_empty() || owner.contains("..") || owner.contains("\0") {
+        fail .InvalidEnvelope("Invalid SecretDrop owner identifier")
+    }
+
+    let cipher = to_ascii_lower(json_field_str(root, "cipher").trim())
+    if cipher.is_empty() || cipher == "none" || cipher == "plain" || cipher == "plaintext" || cipher == "raw" {
+        fail .PlaintextSecretRefused("Unencrypted or empty cipher refused in SecretDrop envelope")
+    }
+    if cipher != "aes-256-gcm" && cipher != "xchacha20-poly1305" && cipher != "chacha20-poly1305" {
+        fail .InvalidEnvelope("Unsupported AEAD cipher '${cipher}'")
+    }
+
+    let kdf = to_ascii_lower(json_field_str(root, "kdf").trim())
+    if kdf != "argon2id" && kdf != "pbkdf2-hmac-sha256" && kdf != "hkdf-sha256" {
+        fail .InvalidEnvelope("Unsupported KDF '${kdf}'")
+    }
+
+    let raw_lifetime = match root.get_view("lifetime_ms") {
+        .Some(v) => v.as_u64() ?? SECRETDROP_MAX_LIFETIME_MS
+        .None => SECRETDROP_MAX_LIFETIME_MS
+    }
+    let lifetime_ms = std.num.min(raw_lifetime, SECRETDROP_MAX_LIFETIME_MS)
+
+    let created_at_ms = match root.get_view("created_at_ms") {
+        .Some(v) => v.as_u64() ?? 0u64
+        .None => 0u64
+    }
+    let encrypted_payload_bytes = match root.get_view("encrypted_payload_bytes") {
+        .Some(v) => match v.as_u64() {
+            .Some(n) => n
+            .None => fail .InvalidEnvelope("encrypted_payload_bytes must be an integer")
+        }
+        .None => fail .InvalidEnvelope("Missing encrypted_payload_bytes")
+    }
+    if encrypted_payload_bytes == 0u64 {
+        fail .InvalidEnvelope("encrypted_payload_bytes must be > 0")
+    }
+
+    let expires_at_ms = if created_at_ms > std.u64.MAX - lifetime_ms {
+        std.u64.MAX
+    } else {
+        created_at_ms + lifetime_ms
+    }
+
+    SecretDropEnvelopeMeta {
+        schema_version
+        envelope_id
+        owner
+        cipher
+        kdf
+        lifetime_ms
+        created_at_ms
+        expires_at_ms
+        encrypted_payload_bytes
+        requires_host_decrypt: true
+    }
+}
+
+/// Explicit TCB boundary for SecretDrop decryption: always delegates decryption and
+/// owner-only (`0600`) secret-file writing to the audited Rust host (`brulion-secretdrop`).
+pub fn request_secretdrop_decrypt(meta: SecretDropEnvelopeMeta) -> str fails { ImportError } {
+    fail .HostCryptoRequired(
+        "SecretDrop envelope '${meta.envelope_id}' (${meta.cipher}) must be decrypted in audited Rust host TCB",
+    )
+}
+
+// =============================================================================
+// SemVer 2.0.0 Release-Update Comparator (brulion-appupdate)
+// =============================================================================
+
+priv fn parse_semver_core_num(part: str) -> Option<u64> {
+    if part.is_empty() || part.len() > 18u64 {
+        return .None
+    }
+    if part.len() > 1u64 && part.starts_with("0") {
+        return .None
+    }
+    parse_ascii_u64(part)
+}
+
+priv fn is_all_ascii_digits(s: str) -> bool {
+    let b: [u8] = s
+    if b.is_empty() {
+        return false
+    }
+    for i in 0..b.len() {
+        if !is_ascii_digit_byte(b[i]) {
+            return false
+        }
+    }
+    true
+}
+
+priv fn is_valid_semver_ident(s: str) -> bool {
+    let b: [u8] = s
+    if b.is_empty() {
+        return false
+    }
+    for i in 0..b.len() {
+        let ch = b[i]
+        let ok = (ch >= 48u8 && ch <= 57u8)
+            || (ch >= 65u8 && ch <= 90u8)
+            || (ch >= 97u8 && ch <= 122u8)
+            || ch == 45u8
+        if !ok {
+            return false
+        }
+    }
+    true
+}
+
+/// Parses a SemVer 2.0.0 version string `major.minor.patch[-prerelease][+build]`
+/// (accepts an optional leading `'v'`).
+pub fn parse_semver(raw: str) -> SemVer fails { ImportError } {
+    let t = raw.trim()
+    if t.is_empty() {
+        fail .InvalidSemVer("Empty version string")
+    }
+    let work = if t.starts_with("v") {
+        slice_bytes_str(t, 1u64, t.len())
+    } else {
+        t
+    }
+
+    // Split optional `+build` metadata first.
+    let build = ""
+    let before_build = work.clone()
+    if (try work.find("+")) is .Ok(plus_at) {
+        before_build = slice_bytes_str(work, 0u64, plus_at)
+        build = slice_bytes_str(work, plus_at + 1u64, work.len())
+        if build.is_empty() {
+            fail .InvalidSemVer("Empty build metadata after '+'")
+        }
+        for seg in build.split(".") {
+            if !is_valid_semver_ident(seg) {
+                fail .InvalidSemVer("Invalid build metadata identifier")
+            }
+        }
+    }
+
+    // Split optional `-prerelease`.
+    let pre_str = ""
+    let core_str = before_build.clone()
+    if (try before_build.find("-")) is .Ok(dash_at) {
+        core_str = slice_bytes_str(before_build, 0u64, dash_at)
+        pre_str = slice_bytes_str(before_build, dash_at + 1u64, before_build.len())
+        if pre_str.is_empty() {
+            fail .InvalidSemVer("Empty prerelease after '-'")
+        }
+    }
+
+    let core_parts = core_str.split(".")
+    if core_parts.len() != 3u64 {
+        fail .InvalidSemVer("Expected major.minor.patch")
+    }
+    let .Some(major) = parse_semver_core_num(core_parts[0u64]) else {
+        fail .InvalidSemVer("Invalid major version")
+    }
+    let .Some(minor) = parse_semver_core_num(core_parts[1u64]) else {
+        fail .InvalidSemVer("Invalid minor version")
+    }
+    let .Some(patch) = parse_semver_core_num(core_parts[2u64]) else {
+        fail .InvalidSemVer("Invalid patch version")
+    }
+
+    let prerelease: Vec<str> = []
+    if !pre_str.is_empty() {
+        for seg in pre_str.split(".") {
+            if !is_valid_semver_ident(seg) {
+                fail .InvalidSemVer("Invalid prerelease identifier")
+            }
+            if is_all_ascii_digits(seg) && seg.len() > 1u64 && seg.starts_with("0") {
+                fail .InvalidSemVer("Numeric prerelease identifier must not have leading zero")
+            }
+            prerelease.push(seg.clone())
+        }
+    }
+
+    SemVer {
+        major
+        minor
+        patch
+        prerelease
+        build
+    }
+}
+
+/// Formats a `SemVer` back to canonical `major.minor.patch[-pre][+build]`.
+pub fn format_semver(v: SemVer) -> str {
+    let base = "${v.major}.${v.minor}.${v.patch}"
+    let with_pre = if v.prerelease.is_empty() {
+        base
+    } else {
+        "${base}-${std.text.join(v.prerelease, ".")}"
+    }
+    if v.build.is_empty() {
+        with_pre
+    } else {
+        "${with_pre}+${v.build}"
+    }
+}
+
+priv fn cmp_u64(a: u64, b: u64) -> std.Ordering {
+    if a < b {
+        std.Ordering.Less
+    } else if a > b {
+        std.Ordering.Greater
+    } else {
+        std.Ordering.Equal
+    }
+}
+
+priv fn cmp_ascii_bytes(a: str, b: str) -> std.Ordering {
+    let ba: [u8] = a
+    let bb: [u8] = b
+    let n = std.num.min(ba.len(), bb.len())
+    for i in 0..n {
+        if ba[i] < bb[i] {
+            return std.Ordering.Less
+        }
+        if ba[i] > bb[i] {
+            return std.Ordering.Greater
+        }
+    }
+    cmp_u64(ba.len(), bb.len())
+}
+
+/// Exact arbitrary-length unsigned decimal integer comparison (no leading zeros).
+priv fn cmp_decimal_numeric_str(a: str, b: str) -> std.Ordering {
+    if a.len() != b.len() {
+        return cmp_u64(a.len(), b.len())
+    }
+    cmp_ascii_bytes(a, b)
+}
+
+/// Compares two `SemVer` values according to SemVer 2.0.0 §11 strict weak ordering:
+/// - `major`, `minor`, `patch` compared numerically;
+/// - release (no prerelease) > prerelease;
+/// - prerelease identifiers compared left-to-right: numeric < non-numeric,
+///   two numeric compared numerically, two non-numeric compared in ASCII sort order,
+///   longer prerelease > shorter when prefix matches;
+/// - build metadata (`+...`) is ignored.
+pub fn compare_semver(a: SemVer, b: SemVer) -> std.Ordering {
+    let c_maj = cmp_u64(a.major, b.major)
+    if c_maj != .Equal {
+        return c_maj
+    }
+    let c_min = cmp_u64(a.minor, b.minor)
+    if c_min != .Equal {
+        return c_min
+    }
+    let c_pat = cmp_u64(a.patch, b.patch)
+    if c_pat != .Equal {
+        return c_pat
+    }
+
+    let a_pre = a.prerelease
+    let b_pre = b.prerelease
+    if a_pre.is_empty() && b_pre.is_empty() {
+        return .Equal
+    }
+    if a_pre.is_empty() {
+        return .Greater
+    }
+    if b_pre.is_empty() {
+        return .Less
+    }
+
+    let shared = std.num.min(a_pre.len(), b_pre.len())
+    for i in 0..shared {
+        let sa = a_pre[i]
+        let sb = b_pre[i]
+        let na = is_all_ascii_digits(sa)
+        let nb = is_all_ascii_digits(sb)
+        let c = if na && nb {
+            cmp_decimal_numeric_str(sa, sb)
+        } else if na && !nb {
+            std.Ordering.Less
+        } else if !na && nb {
+            std.Ordering.Greater
+        } else {
+            cmp_ascii_bytes(sa, sb)
+        }
+        if c != .Equal {
+            return c
+        }
+    }
+    cmp_u64(a_pre.len(), b_pre.len())
+}
+
+/// Returns `true` iff `candidate` and `current` both parse as valid SemVer and `candidate > current`.
+pub fn is_newer_semver(candidate: str, current: str) -> bool {
+    let .Ok(cand) = (try parse_semver(candidate)) else {
+        return false
+    }
+    let .Ok(curr) = (try parse_semver(current)) else {
+        return false
+    }
+    compare_semver(cand, curr) == .Greater
+}
+
+/// Builds the canonical Brulion GitHub release page URL directly from the parsed `SemVer`
+/// (never trusts arbitrary URLs from untrusted JSON responses).
+pub fn release_page_url(v: SemVer) -> str {
+    "https://github.com/janusz-bit/brulion/releases/tag/v${format_semver(v)}"
+}
+
+/// Parses a GitHub `/releases/latest` JSON payload, refusing drafts (and prereleases
+/// unless `allow_prerelease` is `true`), and compares it against `current_version`.
+pub fn parse_github_release_update(
+    json_body: str,
+    current_version: str,
+    allow_prerelease: bool,
+) -> ReleaseUpdateInfo fails { ImportError } {
+    let curr = parse_semver(current_version)?
+    let root = std.json.Value.parse(json_body) catch {
+        _ => fail .MalformedJson("Invalid GitHub release JSON")
+    }
+    if !root.is_object() {
+        fail .MalformedJson("GitHub release JSON must be an object")
+    }
+    if json_field_bool(root, "draft") {
+        fail .InvalidSemVer("Draft GitHub release ignored")
+    }
+    let gh_pre = json_field_bool(root, "prerelease")
+    if gh_pre && !allow_prerelease {
+        fail .InvalidSemVer("Prerelease GitHub release ignored")
+    }
+    let tag = json_field_str(root, "tag_name")
+    let latest = parse_semver(tag)?
+    if !latest.prerelease.is_empty() && !allow_prerelease {
+        fail .InvalidSemVer("SemVer prerelease tag ignored when allow_prerelease is false")
+    }
+    let canonical = format_semver(latest)
+    let is_newer = compare_semver(latest, curr) == .Greater
+    ReleaseUpdateInfo {
+        latest_canonical: canonical
+        release_url: release_page_url(latest)
+        is_newer
+        latest
+    }
+}

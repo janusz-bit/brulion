@@ -1,0 +1,532 @@
+namespace brulion_plugin_sdk
+
+// =============================================================================
+// Pure-Blood WebAssembly Binary Section-2 Import-Module Relinker (`caps: []`)
+//
+// Validates WebAssembly binary modules (`\0asm\x01\x00\x00\x00`), parses all
+// standard sections with exact ULEB128 bounds checking, and enforces the
+// Brulion WASM Plugin ABI v1 fail-closed sandbox invariant:
+//   - Rewrites `env.host_call`        -> `brulion.host_call`        (Func only)
+//   - Rewrites `env.host_read_result` -> `brulion.host_read_result` (Func only)
+//   - Passes through already-canonical `brulion.{host_call,host_read_result}` (Func only)
+//   - Rejects EVERY other import (WASI, arbitrary `env.*`, other `brulion.*`,
+//     and all Table/Memory/Global imports) with `WasmRelinkError.DisallowedImport`
+//   - Re-encodes Section 2's exact ULEB128 byte length and copies every other
+//     section byte-for-byte unchanged.
+// =============================================================================
+
+pub const WASM_MAGIC_0: u8 = 0x00u8
+pub const WASM_MAGIC_1: u8 = 0x61u8
+pub const WASM_MAGIC_2: u8 = 0x73u8
+pub const WASM_MAGIC_3: u8 = 0x6Du8
+pub const WASM_VERSION_1: u32 = 1u32
+
+pub const WASM_SECTION_CUSTOM: u8 = 0u8
+pub const WASM_SECTION_TYPE: u8 = 1u8
+pub const WASM_SECTION_IMPORT: u8 = 2u8
+pub const WASM_SECTION_FUNCTION: u8 = 3u8
+pub const WASM_SECTION_TABLE: u8 = 4u8
+pub const WASM_SECTION_MEMORY: u8 = 5u8
+pub const WASM_SECTION_GLOBAL: u8 = 6u8
+pub const WASM_SECTION_EXPORT: u8 = 7u8
+pub const WASM_SECTION_START: u8 = 8u8
+pub const WASM_SECTION_ELEMENT: u8 = 9u8
+pub const WASM_SECTION_CODE: u8 = 10u8
+pub const WASM_SECTION_DATA: u8 = 11u8
+pub const WASM_SECTION_DATACOUNT: u8 = 12u8
+
+pub const WASM_IMPORT_KIND_FUNC: u8 = 0x00u8
+pub const WASM_IMPORT_KIND_TABLE: u8 = 0x01u8
+pub const WASM_IMPORT_KIND_MEMORY: u8 = 0x02u8
+pub const WASM_IMPORT_KIND_GLOBAL: u8 = 0x03u8
+
+@derive(Eq, Show)
+pub enum WasmRelinkError {
+    TruncatedHeader { actual: u64 }
+    BadMagic
+    UnsupportedVersion { version: u32 }
+    UnexpectedEof { offset: u64 }
+    Leb128Overflow { offset: u64 }
+    UnknownSectionId { id: u8, offset: u64 }
+    DuplicateImportSection { offset: u64 }
+    SectionOutOfBounds { id: u8, declared_size: u64, remaining: u64 }
+    TrailingSectionBytes { id: u8, trailing: u64 }
+    InvalidUtf8 { offset: u64 }
+    InvalidImportDesc { kind: u8, offset: u64 }
+    DisallowedImport { module: str, name: str }
+}
+
+/// Decoded WebAssembly import descriptor (WebAssembly Core Spec §5.5.5).
+@derive(Copy, Eq, Show)
+pub enum WasmImportDesc {
+    Func { type_idx: u32 }
+    Table { elem_type: u8, min: u32, max: Option<u32> }
+    Memory { min: u32, max: Option<u32>, shared: bool }
+    Global { val_type: u8, mutable: bool }
+}
+
+/// One parsed entry from WebAssembly Section 2 (Import section).
+@derive(Eq, Show)
+pub struct WasmImportEntry {
+    pub module: str
+    pub name: str
+    pub desc: WasmImportDesc
+}
+
+/// One parsed WebAssembly section (`id` + raw payload bytes).
+@derive(Eq, Show)
+pub struct WasmSection {
+    pub id: u8
+    pub payload: Vec<u8>
+}
+
+// ---- Unsigned LEB128 (u32) Codec --------------------------------------------
+
+/// Appends the canonical minimal unsigned LEB128 encoding of `val` (`u32`, 1..=5 bytes) to `out`.
+pub fn encode_uleb128_u32(val: u32, mut out: std.bytes.Bytes) {
+    let v = val
+    while true {
+        let byte = (v & 0x7Fu32).to_u8()
+        v = v >> 7u32
+        if v != 0u32 {
+            out.push_byte(byte | 0x80u8)
+        } else {
+            out.push_byte(byte)
+            break
+        }
+    }
+}
+
+/// Decodes an unsigned 32-bit LEB128 integer from `bytes[pos..limit]`, advancing `pos`.
+/// Rejects truncated streams (`UnexpectedEof`) and >32-bit encodings (`Leb128Overflow`).
+pub fn decode_uleb128_u32(
+    bytes: [u8],
+    mut pos: u64,
+    limit: u64,
+) -> u32 fails { WasmRelinkError } {
+    loop (shift: u64 = 0u64, acc: u64 = 0u64) {
+        if pos >= limit {
+            fail .UnexpectedEof { offset: pos }
+        }
+        let cur_off = pos
+        let byte = bytes[pos]
+        pos = pos + 1u64
+        if shift == 28u64 {
+            // 5th byte of a u32 LEB128 may only occupy bits 0..=3 (no continuation, no bits >= 32).
+            if (byte & 0xF0u8) != 0u8 {
+                fail .Leb128Overflow { offset: cur_off }
+            }
+            break (acc | ((byte & 0x0Fu8).to_u64() << 28u64)).to_u32()
+        }
+        let next_acc = acc | ((byte & 0x7Fu8).to_u64() << shift)
+        if (byte & 0x80u8) == 0u8 {
+            break next_acc.to_u32()
+        }
+        continue(shift + 7u64, next_acc)
+    }
+}
+
+// ---- Header & Section Parsing Helpers ---------------------------------------
+
+/// Validates the 8-byte WebAssembly binary header (`\0asm\x01\x00\x00\x00`).
+pub fn validate_wasm_header(wasm: [u8]) fails { WasmRelinkError } {
+    if wasm.len() < 8u64 {
+        fail .TruncatedHeader { actual: wasm.len() }
+    }
+    if wasm[0u64] != WASM_MAGIC_0
+        || wasm[1u64] != WASM_MAGIC_1
+        || wasm[2u64] != WASM_MAGIC_2
+        || wasm[3u64] != WASM_MAGIC_3
+    {
+        fail .BadMagic
+    }
+    let version = wasm[4u64].to_u32()
+        | (wasm[5u64].to_u32() << 8u32)
+        | (wasm[6u64].to_u32() << 16u32)
+        | (wasm[7u64].to_u32() << 24u32)
+    if version != WASM_VERSION_1 {
+        fail .UnsupportedVersion { version }
+    }
+}
+
+priv fn read_wasm_name(
+    wasm: [u8],
+    mut pos: u64,
+    limit: u64,
+) -> str fails { WasmRelinkError } {
+    let byte_len = decode_uleb128_u32(wasm, mut pos, limit)?.to_u64()
+    if byte_len > limit - pos {
+        fail .UnexpectedEof { offset: pos }
+    }
+    let start = pos
+    let end = pos + byte_len
+    pos = end
+    std.text.from_utf8_slice(wasm[start..end]) catch {
+        Malformed { .. } => fail .InvalidUtf8 { offset: start }
+    }
+}
+
+priv fn is_valid_wasm_valtype(b: u8) -> bool {
+    b == 0x7Fu8 // i32
+        || b == 0x7Eu8 // i64
+        || b == 0x7Du8 // f32
+        || b == 0x7Cu8 // f64
+        || b == 0x7Bu8 // v128
+        || b == 0x70u8 // funcref
+        || b == 0x6Fu8 // externref
+}
+
+priv fn read_import_desc(
+    wasm: [u8],
+    mut pos: u64,
+    limit: u64,
+) -> WasmImportDesc fails { WasmRelinkError } {
+    if pos >= limit {
+        fail .UnexpectedEof { offset: pos }
+    }
+    let desc_off = pos
+    let kind = wasm[pos]
+    pos = pos + 1u64
+
+    if kind == WASM_IMPORT_KIND_FUNC {
+        let type_idx = decode_uleb128_u32(wasm, mut pos, limit)?
+        return .Func { type_idx }
+    }
+    if kind == WASM_IMPORT_KIND_TABLE {
+        if pos >= limit {
+            fail .UnexpectedEof { offset: pos }
+        }
+        let elem_type = wasm[pos]
+        pos = pos + 1u64
+        if elem_type != 0x70u8 && elem_type != 0x6Fu8 {
+            fail .InvalidImportDesc { kind, offset: desc_off }
+        }
+        if pos >= limit {
+            fail .UnexpectedEof { offset: pos }
+        }
+        let flags = wasm[pos]
+        pos = pos + 1u64
+        if flags == 0x00u8 {
+            let min = decode_uleb128_u32(wasm, mut pos, limit)?
+            return .Table { elem_type, min, max: .None }
+        }
+        if flags == 0x01u8 {
+            let min = decode_uleb128_u32(wasm, mut pos, limit)?
+            let max = decode_uleb128_u32(wasm, mut pos, limit)?
+            return .Table { elem_type, min, max: .Some(max) }
+        }
+        fail .InvalidImportDesc { kind, offset: desc_off }
+    }
+    if kind == WASM_IMPORT_KIND_MEMORY {
+        if pos >= limit {
+            fail .UnexpectedEof { offset: pos }
+        }
+        let flags = wasm[pos]
+        pos = pos + 1u64
+        if flags == 0x00u8 {
+            let min = decode_uleb128_u32(wasm, mut pos, limit)?
+            return .Memory { min, max: .None, shared: false }
+        }
+        if flags == 0x01u8 {
+            let min = decode_uleb128_u32(wasm, mut pos, limit)?
+            let max = decode_uleb128_u32(wasm, mut pos, limit)?
+            return .Memory { min, max: .Some(max), shared: false }
+        }
+        if flags == 0x03u8 {
+            let min = decode_uleb128_u32(wasm, mut pos, limit)?
+            let max = decode_uleb128_u32(wasm, mut pos, limit)?
+            return .Memory { min, max: .Some(max), shared: true }
+        }
+        fail .InvalidImportDesc { kind, offset: desc_off }
+    }
+    if kind == WASM_IMPORT_KIND_GLOBAL {
+        if limit - pos < 2u64 {
+            fail .UnexpectedEof { offset: pos }
+        }
+        let val_type = wasm[pos]
+        let mut_flag = wasm[pos + 1u64]
+        pos = pos + 2u64
+        if !is_valid_wasm_valtype(val_type) || mut_flag > 1u8 {
+            fail .InvalidImportDesc { kind, offset: desc_off }
+        }
+        return .Global { val_type, mutable: mut_flag == 1u8 }
+    }
+
+    fail .InvalidImportDesc { kind, offset: desc_off }
+}
+
+priv fn parse_import_section_payload(
+    wasm: [u8],
+    start: u64,
+    end: u64,
+) -> Vec<WasmImportEntry> fails { WasmRelinkError } {
+    let pos = start
+    let count = decode_uleb128_u32(wasm, mut pos, end)?.to_u64()
+    // Each import entry requires at least 3 bytes (mod_len, name_len, desc kind); guard DoS counts.
+    if count > (end - pos) / 3u64 {
+        fail .UnexpectedEof { offset: pos }
+    }
+    let out: Vec<WasmImportEntry> = []
+    for _ in 0..count {
+        let mod_name = read_wasm_name(wasm, mut pos, end)?
+        let field_name = read_wasm_name(wasm, mut pos, end)?
+        let desc = read_import_desc(wasm, mut pos, end)?
+        out.push(WasmImportEntry {
+            module: move mod_name
+            name: move field_name
+            desc
+        })
+    }
+    if pos != end {
+        fail .TrailingSectionBytes { id: WASM_SECTION_IMPORT, trailing: end - pos }
+    }
+    out
+}
+
+priv fn encode_import_desc(desc: WasmImportDesc, mut out: std.bytes.Bytes) {
+    match desc {
+        .Func { type_idx } => {
+            out.push_byte(WASM_IMPORT_KIND_FUNC)
+            encode_uleb128_u32(type_idx, mut out)
+        }
+        .Table { elem_type, min, max } => {
+            out.push_byte(WASM_IMPORT_KIND_TABLE)
+            out.push_byte(elem_type)
+            match max {
+                .None => {
+                    out.push_byte(0x00u8)
+                    encode_uleb128_u32(min, mut out)
+                }
+                .Some(mx) => {
+                    out.push_byte(0x01u8)
+                    encode_uleb128_u32(min, mut out)
+                    encode_uleb128_u32(mx, mut out)
+                }
+            }
+        }
+        .Memory { min, max, shared } => {
+            out.push_byte(WASM_IMPORT_KIND_MEMORY)
+            match max {
+                .None => {
+                    out.push_byte(0x00u8)
+                    encode_uleb128_u32(min, mut out)
+                }
+                .Some(mx) => {
+                    out.push_byte(if shared { 0x03u8 } else { 0x01u8 })
+                    encode_uleb128_u32(min, mut out)
+                    encode_uleb128_u32(mx, mut out)
+                }
+            }
+        }
+        .Global { val_type, mutable } => {
+            out.push_byte(WASM_IMPORT_KIND_GLOBAL)
+            out.push_byte(val_type)
+            out.push_byte(if mutable { 0x01u8 } else { 0x00u8 })
+        }
+    }
+}
+
+/// Encodes a slice of `WasmImportEntry` values into the raw payload bytes of Section 2.
+pub fn encode_import_section_payload(imports: [WasmImportEntry]) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    encode_uleb128_u32(imports.len().to_u32(), mut out)
+    for imp in imports {
+        encode_uleb128_u32(imp.module.len().to_u32(), mut out)
+        out.push_str(imp.module)
+        encode_uleb128_u32(imp.name.len().to_u32(), mut out)
+        out.push_str(imp.name)
+        encode_import_desc(imp.desc, mut out)
+    }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+/// Encodes a sequence of `WasmSection` records into a complete valid WebAssembly v1 binary module.
+pub fn encode_wasm_module(sections: [WasmSection]) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    out.push_byte(WASM_MAGIC_0)
+    out.push_byte(WASM_MAGIC_1)
+    out.push_byte(WASM_MAGIC_2)
+    out.push_byte(WASM_MAGIC_3)
+    out.push_u32_le(WASM_VERSION_1)
+    for sec in sections {
+        out.push_byte(sec.id)
+        encode_uleb128_u32(sec.payload.len().to_u32(), mut out)
+        out.push_bytes(sec.payload.view_of())
+    }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+// ---- Sandbox Policy & Public Inspection / Relinking Entry Points ------------
+
+/// Returns `true` iff `entry` satisfies Brulion's fail-closed ABI v1 import policy:
+/// strictly a `Func` import from `"env"` or `"brulion"` named `"host_call"` or `"host_read_result"`.
+pub fn is_allowed_brulion_import(entry: WasmImportEntry) -> bool {
+    let is_func = entry.desc is .Func { .. }
+    let ok_mod = entry.module == "env" || entry.module == HOST_MODULE
+    let ok_name = entry.name == HOST_CALL_FN || entry.name == HOST_READ_RESULT_FN
+    is_func && ok_mod && ok_name
+}
+
+/// Validates and rewrites a single `WasmImportEntry`, failing closed on any disallowed import.
+pub fn relink_import_entry(entry: WasmImportEntry) -> WasmImportEntry fails { WasmRelinkError } {
+    if !is_allowed_brulion_import(entry) {
+        fail .DisallowedImport {
+            module: entry.module.clone()
+            name: entry.name.clone()
+        }
+    }
+    WasmImportEntry {
+        module: HOST_MODULE.clone()
+        name: entry.name.clone()
+        desc: entry.desc
+    }
+}
+
+/// Validates `wasm` (header, all section bounds, duplicate Section 2) and returns every section.
+pub fn inspect_wasm_sections(wasm: [u8]) -> Vec<WasmSection> fails { WasmRelinkError } {
+    validate_wasm_header(wasm)?
+    let total = wasm.len()
+    let pos = 8u64
+    let saw_import = false
+    let out: Vec<WasmSection> = []
+
+    while pos < total {
+        let sec_off = pos
+        let sec_id = wasm[pos]
+        pos = pos + 1u64
+        if sec_id > WASM_SECTION_DATACOUNT {
+            fail .UnknownSectionId { id: sec_id, offset: sec_off }
+        }
+        if sec_id == WASM_SECTION_IMPORT {
+            if saw_import {
+                fail .DuplicateImportSection { offset: sec_off }
+            }
+            saw_import = true
+        }
+        let sec_size = decode_uleb128_u32(wasm, mut pos, total)?.to_u64()
+        let remaining = total - pos
+        if sec_size > remaining {
+            fail .SectionOutOfBounds {
+                id: sec_id
+                declared_size: sec_size
+                remaining
+            }
+        }
+        let payload_start = pos
+        let payload_end = pos + sec_size
+        if sec_id == WASM_SECTION_IMPORT {
+            let _ = parse_import_section_payload(wasm, payload_start, payload_end)?
+        }
+        let payload = std.bytes.Bytes.with_capacity(sec_size)
+        payload.push_bytes(wasm[payload_start..payload_end])
+        out.push(WasmSection {
+            id: sec_id
+            payload: std.bytes.Bytes.into_vec(move payload)
+        })
+        pos = payload_end
+    }
+    out
+}
+
+/// Validates `wasm` and returns all decoded entries from Section 2 (Import section).
+/// Does not filter disallowed imports so callers can audit untrusted `.wasm` binaries.
+pub fn inspect_wasm_imports(wasm: [u8]) -> Vec<WasmImportEntry> fails { WasmRelinkError } {
+    validate_wasm_header(wasm)?
+    let total = wasm.len()
+    let pos = 8u64
+    let saw_import = false
+    let imports: Vec<WasmImportEntry> = []
+
+    while pos < total {
+        let sec_off = pos
+        let sec_id = wasm[pos]
+        pos = pos + 1u64
+        if sec_id > WASM_SECTION_DATACOUNT {
+            fail .UnknownSectionId { id: sec_id, offset: sec_off }
+        }
+        if sec_id == WASM_SECTION_IMPORT {
+            if saw_import {
+                fail .DuplicateImportSection { offset: sec_off }
+            }
+            saw_import = true
+        }
+        let sec_size = decode_uleb128_u32(wasm, mut pos, total)?.to_u64()
+        let remaining = total - pos
+        if sec_size > remaining {
+            fail .SectionOutOfBounds {
+                id: sec_id
+                declared_size: sec_size
+                remaining
+            }
+        }
+        let payload_start = pos
+        let payload_end = pos + sec_size
+        if sec_id == WASM_SECTION_IMPORT {
+            imports = parse_import_section_payload(wasm, payload_start, payload_end)?
+        }
+        pos = payload_end
+    }
+    imports
+}
+
+/// Pure-Blood WebAssembly Section-2 import-module relinker for Brulion WASM ABI v1 plugins.
+///
+/// - Validates the 8-byte `\0asm\x01\x00\x00\x00` header and every section's bounds.
+/// - Rewrites `env.host_call` and `env.host_read_result` (Func imports only) to module `"brulion"`.
+/// - Passes already-`"brulion"` `host_call` and `host_read_result` Func imports through unchanged.
+/// - Fails closed (`WasmRelinkError.DisallowedImport`) on ANY other import (WASI, arbitrary `env.*`,
+///   other `brulion.*`, or any Table/Memory/Global import).
+/// - Re-encodes Section 2's exact ULEB128 byte length and copies every other section byte-for-byte.
+pub fn relink_brulion_wasm_imports(wasm: [u8]) -> Vec<u8> fails { WasmRelinkError } {
+    validate_wasm_header(wasm)?
+    let total = wasm.len()
+    let out = std.bytes.Bytes.with_capacity(total + 32u64)
+    out.push_bytes(wasm[0..8])
+
+    let pos = 8u64
+    let saw_import = false
+
+    while pos < total {
+        let sec_start = pos
+        let sec_id = wasm[pos]
+        pos = pos + 1u64
+        if sec_id > WASM_SECTION_DATACOUNT {
+            fail .UnknownSectionId { id: sec_id, offset: sec_start }
+        }
+        if sec_id == WASM_SECTION_IMPORT {
+            if saw_import {
+                fail .DuplicateImportSection { offset: sec_start }
+            }
+            saw_import = true
+        }
+        let sec_size = decode_uleb128_u32(wasm, mut pos, total)?.to_u64()
+        let remaining = total - pos
+        if sec_size > remaining {
+            fail .SectionOutOfBounds {
+                id: sec_id
+                declared_size: sec_size
+                remaining
+            }
+        }
+        let payload_start = pos
+        let payload_end = pos + sec_size
+
+        if sec_id == WASM_SECTION_IMPORT {
+            let parsed = parse_import_section_payload(wasm, payload_start, payload_end)?
+            let rewritten: Vec<WasmImportEntry> = []
+            for entry in move parsed {
+                rewritten.push(relink_import_entry(entry)?)
+            }
+            let new_payload = encode_import_section_payload(rewritten.view_of())
+            out.push_byte(WASM_SECTION_IMPORT)
+            encode_uleb128_u32(new_payload.len().to_u32(), mut out)
+            out.push_bytes(new_payload.view_of())
+        } else {
+            // Copy every non-Import section (header + LEB128 size + payload) byte-for-byte!
+            out.push_bytes(wasm[sec_start..payload_end])
+        }
+        pos = payload_end
+    }
+
+    std.bytes.Bytes.into_vec(move out)
+}

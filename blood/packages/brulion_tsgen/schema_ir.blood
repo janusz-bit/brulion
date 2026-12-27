@@ -1,0 +1,842 @@
+namespace brulion_tsgen
+
+// =============================================================================
+// $ref Helpers & Literal Normalization
+// =============================================================================
+
+/// Extracts the definition name from a JSON Schema `$ref` pointer (for example
+/// `"#/$defs/PageDetail"` -> `"PageDetail"`), matching `reference.rsplit('/').next()`.
+pub fn ref_name(reference: str) -> str {
+    let b: [u8] = reference
+    let idx = b.len()
+    while idx > 0u64 {
+        idx -= 1u64
+        if b[idx] == 47u8 {
+            return reference[idx + 1u64..b.len()].clone()
+        }
+    }
+    reference.clone()
+}
+
+/// Converts a dynamic `std.json.Value` into a normalized `JsonLiteral`.
+pub fn parse_json_literal(val: std.json.Value) -> JsonLiteral {
+    match val {
+        .Null => .Null
+        .Bool { value } => .Bool { value }
+        .Number { value } => {
+            let is_zero = match val.as_f64() {
+                .Some(f) => f == 0.0
+                .None => false
+            }
+            .Number { raw: value.text.clone(), is_zero }
+        }
+        .Str { value } => .Str { value: value.clone() }
+        .List { items } => .RawJson {
+            raw: val.encode()
+            is_empty_collection: items.len() == 0u64
+        }
+        .Object { keys, .. } => .RawJson {
+            raw: val.encode()
+            is_empty_collection: keys.len() == 0u64
+        }
+    }
+}
+
+priv fn parse_schema_type_str(t: str, path: str) -> SchemaType fails { TsgenError } {
+    if t == "string" {
+        return .String
+    }
+    if t == "integer" {
+        return .Integer
+    }
+    if t == "number" {
+        return .Number
+    }
+    if t == "boolean" {
+        return .Boolean
+    }
+    if t == "null" {
+        return .Null
+    }
+    if t == "array" {
+        return .Array
+    }
+    if t == "object" {
+        return .Object
+    }
+    fail TsgenError.new(.UnsupportedSchemaType, "Unsupported JSON Schema type: ${t}", path)
+}
+
+// =============================================================================
+// JSON Schema Draft 2020-12 Parser
+// =============================================================================
+
+/// Parses a single JSON Schema value (boolean or object) into a normalized `SchemaNode`.
+pub fn parse_schema_value(val: std.json.Value, path: str, depth: u64) -> SchemaNode fails { TsgenError } {
+    if depth > MAX_SCHEMA_NESTING_DEPTH {
+        fail TsgenError.new(.RefCycle, "JSON Schema nesting depth exceeded ${MAX_SCHEMA_NESTING_DEPTH}", path)
+    }
+
+    match val {
+        .Bool { value } => return .Bool { value }
+        .Object { .. } => {}
+        _ => fail TsgenError.new(.InvalidSchema, "Not a JSON Schema object or boolean", path)
+    }
+
+    let obj = SchemaObject.empty()
+
+    if val.get_view("title") is .Some(tv) {
+        if tv.as_str() is .Some(s) {
+            obj.title = .Some(move s)
+        }
+    }
+    if val.get_view("description") is .Some(dv) {
+        if dv.as_str() is .Some(s) {
+            obj.description = .Some(move s)
+        }
+    }
+    if val.get_view("format") is .Some(fv) {
+        if fv.as_str() is .Some(s) {
+            obj.format = .Some(move s)
+        }
+    }
+    if val.get_view("$$ref") is .Some(rv) {
+        let .Some(s) = rv.as_str() else {
+            fail TsgenError.new(.InvalidSchema, "'$$ref' must be a string", "${path}.$$ref")
+        }
+        obj.ref_target = .Some(move s)
+    }
+    if val.get_view("const") is .Some(cv) {
+        obj.const_value = .Some(parse_json_literal(cv))
+    }
+    if val.get_view("default") is .Some(defv) {
+        obj.default_value = .Some(parse_json_literal(defv))
+    }
+
+    // `{"not": {}}` or `{"not": true}` represents an uninhabited schema (`never`).
+    if val.get_view("not") is .Some(nv) {
+        match nv {
+            .Bool { value } => {
+                if value {
+                    obj.not_empty_or_true = true
+                }
+            }
+            .Object { keys, .. } => {
+                if keys.len() == 0u64 {
+                    obj.not_empty_or_true = true
+                }
+            }
+            _ => {}
+        }
+    }
+
+    if val.get_view("enum") is .Some(ev) {
+        match ev {
+            .List { items } => {
+                let lits = Vec.with_capacity<JsonLiteral>(items.len())
+                for i in 0..items.len() {
+                    lits.push(parse_json_literal(items.get(i)))
+                }
+                obj.enum_values = .Some(move lits)
+            }
+            _ => fail TsgenError.new(.InvalidSchema, "'enum' must be an array", "${path}.enum")
+        }
+    }
+
+    if val.get_view("oneOf") is .Some(ov) {
+        match ov {
+            .List { items } => {
+                let variants = Vec.with_capacity<SchemaNode>(items.len())
+                for i in 0..items.len() {
+                    variants.push(parse_schema_value(items.get(i), "${path}.oneOf[${i}]", depth + 1u64)?)
+                }
+                obj.one_of = .Some(move variants)
+            }
+            _ => fail TsgenError.new(.InvalidSchema, "'oneOf' must be an array", "${path}.oneOf")
+        }
+    }
+
+    if val.get_view("anyOf") is .Some(av) {
+        match av {
+            .List { items } => {
+                let variants = Vec.with_capacity<SchemaNode>(items.len())
+                for i in 0..items.len() {
+                    variants.push(parse_schema_value(items.get(i), "${path}.anyOf[${i}]", depth + 1u64)?)
+                }
+                obj.any_of = .Some(move variants)
+            }
+            _ => fail TsgenError.new(.InvalidSchema, "'anyOf' must be an array", "${path}.anyOf")
+        }
+    }
+
+    if val.get_view("allOf") is .Some(alv) {
+        match alv {
+            .List { items } => {
+                for i in 0..items.len() {
+                    obj.all_of.push(parse_schema_value(items.get(i), "${path}.allOf[${i}]", depth + 1u64)?)
+                }
+            }
+            _ => fail TsgenError.new(.InvalidSchema, "'allOf' must be an array", "${path}.allOf")
+        }
+    }
+
+    if val.get_view("type") is .Some(tv) {
+        match tv {
+            .Str { value } => {
+                let st = parse_schema_type_str(value, "${path}.type")?
+                obj.types.push(st)
+                if st == .Object {
+                    obj.type_is_single_object = true
+                }
+            }
+            .List { items } => {
+                for i in 0..items.len() {
+                    let item = items.get(i)
+                    let .Some(s) = item.as_str() else {
+                        fail TsgenError.new(.InvalidSchema, "'type' array element must be a string", "${path}.type[${i}]")
+                    }
+                    obj.types.push(parse_schema_type_str(s, "${path}.type[${i}]")?)
+                }
+            }
+            _ => fail TsgenError.new(.InvalidSchema, "'type' must be a string or array of strings", "${path}.type")
+        }
+    }
+
+    if val.get_view("properties") is .Some(pv) {
+        obj.has_properties_key = true
+        match pv {
+            .Object { keys, values } => {
+                let n = std.num.min<u64>(keys.len(), values.len())
+                let prop_map = Map.new<str, SchemaNode>()
+                for i in 0..n {
+                    let k = keys.get(i).clone()
+                    let sub = parse_schema_value(values.get(i), "${path}.properties.${k}", depth + 1u64)?
+                    prop_map.insert(move k, move sub)
+                }
+                let props = Vec.with_capacity<SchemaProperty>(prop_map.len())
+                for k in prop_map.keys_view() {
+                    if prop_map.get_view(k) is .Some(node) {
+                        props.push(SchemaProperty { key: k.clone(), schema: node.to_owned() })
+                    }
+                }
+                props.sort_by { (a: SchemaProperty, b: SchemaProperty) -> Ordering => a.key.cmp(b.key) }
+                obj.properties = move props
+            }
+            _ => fail TsgenError.new(.InvalidSchema, "'properties' must be an object", "${path}.properties")
+        }
+    }
+
+    if val.get_view("required") is .Some(rqv) {
+        match rqv {
+            .List { items } => {
+                let req_set = Set.new<str>()
+                for i in 0..items.len() {
+                    if items.get(i).as_str() is .Some(name) {
+                        let _ = req_set.insert(move name)
+                    }
+                }
+                let req_list = Vec.with_capacity<str>(req_set.len())
+                for r in req_set.items_view() {
+                    req_list.push(r.clone())
+                }
+                req_list.sort()
+                obj.required = move req_list
+            }
+            _ => fail TsgenError.new(.InvalidSchema, "'required' must be an array", "${path}.required")
+        }
+    }
+
+    if val.get_view("additionalProperties") is .Some(apv) {
+        match apv {
+            .Bool { value } if !value => {
+                obj.additional_mode = .False
+            }
+            _ => {
+                obj.additional_mode = .Schema
+                obj.additional_schema.push(
+                    parse_schema_value(apv, "${path}.additionalProperties", depth + 1u64)?
+                )
+            }
+        }
+    }
+
+    if val.get_view("items") is .Some(iv) {
+        obj.items.push(parse_schema_value(iv, "${path}.items", depth + 1u64)?)
+    }
+
+    if val.get_view("prefixItems") is .Some(piv) {
+        match piv {
+            .List { items } => {
+                let prefix = Vec.with_capacity<SchemaNode>(items.len())
+                for i in 0..items.len() {
+                    prefix.push(parse_schema_value(items.get(i), "${path}.prefixItems[${i}]", depth + 1u64)?)
+                }
+                obj.prefix_items = .Some(move prefix)
+            }
+            _ => fail TsgenError.new(.InvalidSchema, "'prefixItems' must be an array", "${path}.prefixItems")
+        }
+    }
+
+    .Object { obj: move obj }
+}
+
+/// Parses raw JSON text representing a single JSON Schema into a `SchemaNode`.
+pub fn parse_schema_json(raw_json: str) -> SchemaNode fails { TsgenError } {
+    let val = try {
+        std.json.Value.parse(raw_json)?
+    } catch {
+        std.json.Bad { .. } => fail TsgenError.new(.InvalidJson, "Malformed JSON Schema document", "$$")
+    }
+    parse_schema_value(val, "$$", 0u64)?
+}
+
+priv fn parse_definitions_object(val: std.json.Value, path: str) -> Vec<SchemaDef> fails { TsgenError } {
+    match val {
+        .Object { keys, values } => {
+            let n = std.num.min<u64>(keys.len(), values.len())
+            let seen = Set.new<str>()
+            let defs = Vec.with_capacity<SchemaDef>(n)
+            for i in 0..n {
+                let name = keys.get(i).clone()
+                if !seen.insert(name.clone()) {
+                    fail TsgenError.new(.DuplicateTypeName, "Duplicate definition '${name}'", "${path}.${name}")
+                }
+                let schema = parse_schema_value(values.get(i), "${path}.${name}", 0u64)?
+                defs.push(SchemaDef { name: move name, schema: move schema })
+            }
+            defs.sort_by { (a: SchemaDef, b: SchemaDef) -> Ordering => a.name.cmp(b.name) }
+            defs
+        }
+        _ => fail TsgenError.new(.InvalidContract, "Expected definitions object at ${path}", path)
+    }
+}
+
+priv fn parse_methods_object(val: std.json.Value, path: str) -> Vec<RpcMethodEntry> fails { TsgenError } {
+    match val {
+        .Object { keys, values } => {
+            let n = std.num.min<u64>(keys.len(), values.len())
+            let seen = Set.new<str>()
+            let methods = Vec.with_capacity<RpcMethodEntry>(n)
+            for i in 0..n {
+                let name = keys.get(i).clone()
+                if !seen.insert(name.clone()) {
+                    fail TsgenError.new(.DuplicateMethod, "Duplicate RPC method '${name}'", "${path}.${name}")
+                }
+                let entry_val = values.get(i)
+                let .Some(params_val) = entry_val.get_view("params") else {
+                    fail TsgenError.new(.InvalidContract, "Missing 'params' schema for method '${name}'", "${path}.${name}.params")
+                }
+                let .Some(result_val) = entry_val.get_view("result") else {
+                    fail TsgenError.new(.InvalidContract, "Missing 'result' schema for method '${name}'", "${path}.${name}.result")
+                }
+                let params = parse_schema_value(params_val, "${path}.${name}.params", 0u64)?
+                let result = parse_schema_value(result_val, "${path}.${name}.result", 0u64)?
+                methods.push(RpcMethodEntry {
+                    name: move name
+                    params: move params
+                    result: move result
+                })
+            }
+            methods.sort_by { (a: RpcMethodEntry, b: RpcMethodEntry) -> Ordering => a.name.cmp(b.name) }
+            methods
+        }
+        _ => fail TsgenError.new(.InvalidContract, "Expected methods object at ${path}", path)
+    }
+}
+
+/// Parses a complete `contracts/rpc-contract.v1.json` document into a normalized `RpcContractIr`.
+pub fn parse_rpc_contract_json(raw_json: str) -> RpcContractIr fails { TsgenError } {
+    let root = try {
+        std.json.Value.parse(raw_json)?
+    } catch {
+        std.json.Bad { .. } => fail TsgenError.new(.InvalidJson, "Malformed rpc-contract JSON", "$$")
+    }
+    if !root.is_object() {
+        fail TsgenError.new(.InvalidContract, "Contract root must be a JSON object", "$$")
+    }
+
+    let abi_version = match root.get_view("abiVersion") {
+        .Some(v) => {
+            let .Some(n) = v.as_u64() else {
+                fail TsgenError.new(.InvalidContract, "'abiVersion' must be a non-negative integer", "$$.abiVersion")
+            }
+            n
+        }
+        .None => EXPECTED_ABI_VERSION
+    }
+
+    let contract_version = match root.get_view("contractVersion") {
+        .Some(v) => {
+            let .Some(n) = v.as_u64() else {
+                fail TsgenError.new(.InvalidContract, "'contractVersion' must be a non-negative integer", "$$.contractVersion")
+            }
+            n
+        }
+        .None => EXPECTED_CONTRACT_VERSION
+    }
+
+    let schema_draft = match root.get_view("schemaDraft") {
+        .Some(v) => v.as_str() ?? "https://json-schema.org/draft/2020-12/schema"
+        .None => "https://json-schema.org/draft/2020-12/schema"
+    }
+
+    let .Some(in_val) = root.get_view("inputDefinitions") else {
+        fail TsgenError.new(.InvalidContract, "Missing 'inputDefinitions'", "$$.inputDefinitions")
+    }
+    let .Some(out_val) = root.get_view("outputDefinitions") else {
+        fail TsgenError.new(.InvalidContract, "Missing 'outputDefinitions'", "$$.outputDefinitions")
+    }
+    let .Some(methods_val) = root.get_view("methods") else {
+        fail TsgenError.new(.InvalidContract, "Missing 'methods'", "$$.methods")
+    }
+    let .Some(event_val) = root.get_view("shellEvent") else {
+        fail TsgenError.new(.InvalidContract, "Missing 'shellEvent'", "$$.shellEvent")
+    }
+
+    let input_defs = parse_definitions_object(in_val, "$$.inputDefinitions")?
+    let output_defs = parse_definitions_object(out_val, "$$.outputDefinitions")?
+    let methods = parse_methods_object(methods_val, "$$.methods")?
+    let shell_event = parse_schema_value(event_val, "$$.shellEvent", 0u64)?
+
+    let declared_method_count = match root.get_view("methodCount") {
+        .Some(v) => {
+            let .Some(n) = v.as_u64() else {
+                fail TsgenError.new(.InvalidContract, "'methodCount' must be a non-negative integer", "$$.methodCount")
+            }
+            n
+        }
+        .None => methods.len()
+    }
+
+    RpcContractIr {
+        abi_version
+        contract_version
+        schema_draft: move schema_draft
+        declared_method_count
+        input_defs: move input_defs
+        output_defs: move output_defs
+        methods: move methods
+        shell_event: move shell_event
+    }
+}
+
+// =============================================================================
+// $ref Graph Traversal & Cycle Guard
+// =============================================================================
+
+/// Collects every direct `$ref` definition name referenced anywhere inside `schema`.
+pub fn collect_direct_refs(schema: SchemaNode, mut out: Set<str>) {
+    match schema {
+        .Bool { .. } => {}
+        .Object { obj } => {
+            if obj.ref_target is .Some(r) {
+                let _ = out.insert(ref_name(r))
+            }
+            if obj.one_of is .Some(variants) {
+                for v in variants {
+                    collect_direct_refs(v, mut out)
+                }
+            }
+            if obj.any_of is .Some(variants) {
+                for v in variants {
+                    collect_direct_refs(v, mut out)
+                }
+            }
+            for a in obj.all_of {
+                collect_direct_refs(a, mut out)
+            }
+            for p in obj.properties {
+                collect_direct_refs(p.schema, mut out)
+            }
+            for ap in obj.additional_schema {
+                collect_direct_refs(ap, mut out)
+            }
+            for it in obj.items {
+                collect_direct_refs(it, mut out)
+            }
+            if obj.prefix_items is .Some(prefix) {
+                for pi in prefix {
+                    collect_direct_refs(pi, mut out)
+                }
+            }
+        }
+    }
+}
+
+/// Converts a sorted `Vec<SchemaDef>` into an O(1) lookup map.
+pub fn defs_to_map(defs: Vec<SchemaDef>) -> Map<str, SchemaNode> {
+    let m = Map.new<str, SchemaNode>()
+    for d in defs {
+        m.insert(d.name.clone(), d.schema.clone())
+    }
+    m
+}
+
+/// Returns `.Some(target_def_name)` when `schema` is a pure `$ref` alias without structural
+/// object/array/union/enum/const fields (a cycle of pure aliases is uninhabited/invalid in TS).
+pub fn pure_ref_alias_target(schema: SchemaNode) -> Option<str> {
+    match schema {
+        .Bool { .. } => .None
+        .Object { obj } => {
+            let .Some(r) = obj.ref_target else {
+                return .None
+            }
+            let pure = obj.const_value.is_none()
+                && obj.enum_values.is_none()
+                && !obj.not_empty_or_true
+                && obj.one_of.is_none()
+                && obj.any_of.is_none()
+                && obj.all_of.is_empty()
+                && obj.properties.is_empty()
+                && obj.items.is_empty()
+                && obj.prefix_items.is_none()
+                && obj.additional_schema.is_empty()
+            if pure {
+                .Some(ref_name(r))
+            } else {
+                .None
+            }
+        }
+    }
+}
+
+/// Resolves a `$ref` alias chain with explicit `visited` set and `max_depth` cycle guard.
+/// Always terminates in at most `min(defs.len() + 1, max_depth + 1)` iterations.
+pub fn resolve_ref_chain(
+    defs: Map<str, SchemaNode>
+    start_ref: str
+    max_depth: u64
+) -> RefResolution fails { TsgenError } {
+    let cur = ref_name(start_ref)
+    let visited = Set.new<str>()
+    let chain = Vec.new<str>()
+    let hops = 0u64
+
+    while true {
+        if !defs.contains(cur) {
+            fail TsgenError.new(.DanglingRef, "No definition named '${cur}'", cur)
+        }
+        if !visited.insert(cur.clone()) {
+            chain.push(cur.clone())
+            return RefResolution {
+                target_name: move cur
+                chain: move chain
+                hops
+                cycle_detected: true
+                depth_exceeded: false
+            }
+        }
+        chain.push(cur.clone())
+        let next_opt: Option<str> = match defs.get_view(cur) {
+            .Some(node) => pure_ref_alias_target(node)
+            .None => .None
+        }
+        match next_opt {
+            .Some(next_name) => {
+                if hops >= max_depth {
+                    return RefResolution {
+                        target_name: move cur
+                        chain: move chain
+                        hops
+                        cycle_detected: false
+                        depth_exceeded: true
+                    }
+                }
+                cur = move next_name
+                hops += 1u64
+            }
+            .None => {
+                return RefResolution {
+                    target_name: move cur
+                    chain: move chain
+                    hops
+                    cycle_detected: false
+                    depth_exceeded: false
+                }
+            }
+        }
+    }
+
+    RefResolution {
+        target_name: ""
+        chain: []
+        hops: 0u64
+        cycle_detected: false
+        depth_exceeded: true
+    }
+}
+
+/// Strict `$ref` alias resolver that fails with `.RefCycle` if a cycle or depth overflow occurs.
+pub fn resolve_ref_strict(
+    defs: Map<str, SchemaNode>
+    start_ref: str
+    max_depth: u64
+) -> RefResolution fails { TsgenError } {
+    let res = resolve_ref_chain(defs, start_ref, max_depth)?
+    if res.cycle_detected {
+        fail TsgenError.new(.RefCycle, "Cyclic $$ref alias detected at '${res.target_name}'", res.target_name)
+    }
+    if res.depth_exceeded {
+        fail TsgenError.new(.RefCycle, "$$ref resolution exceeded max depth ${max_depth}", res.target_name)
+    }
+    res
+}
+
+/// Collects every definition transitively reachable from `start_name` using cycle-guarded BFS.
+/// Terminates cleanly on self-recursive and mutually recursive definitions (for example
+/// `BookmarkItemDto` and `NavigateTarget`) as well as cyclic `$ref` chains.
+pub fn collect_reachable_defs(
+    defs: Map<str, SchemaNode>
+    start_name: str
+    max_depth: u64
+) -> Vec<str> fails { TsgenError } {
+    let root = ref_name(start_name)
+    if !defs.contains(root) {
+        fail TsgenError.new(.DanglingRef, "No definition named '${root}'", root)
+    }
+    let visited = Set.new<str>()
+    let queue_names = Vec.new<str>()
+    let queue_depths = Vec.new<u64>()
+    let _ = visited.insert(root.clone())
+    queue_names.push(move root)
+    queue_depths.push(0u64)
+
+    let head = 0u64
+    while head < queue_names.len() {
+        let cur_name = queue_names[head].clone()
+        let cur_depth = queue_depths[head]
+        head += 1u64
+
+        if cur_depth >= max_depth {
+            continue
+        }
+        let direct = Set.new<str>()
+        if defs.get_view(cur_name) is .Some(node) {
+            collect_direct_refs(node, mut direct)
+        }
+        let next_sorted = Vec.with_capacity<str>(direct.len())
+        for r in direct.items_view() {
+            next_sorted.push(r.clone())
+        }
+        next_sorted.sort()
+        for next_name in move next_sorted {
+            if !defs.contains(next_name) {
+                fail TsgenError.new(.DanglingRef, "Dangling $$ref '${next_name}' from '${cur_name}'", cur_name)
+            }
+            if visited.insert(next_name.clone()) {
+                queue_names.push(move next_name)
+                queue_depths.push(cur_depth + 1u64)
+            }
+        }
+    }
+
+    let out = Vec.with_capacity<str>(visited.len())
+    for v in visited.items_view() {
+        out.push(v.clone())
+    }
+    out.sort()
+    out
+}
+
+/// Audits all `$ref` edges across `contract`, returning any dangling references or pure alias cycles.
+pub fn validate_contract_refs(contract: RpcContractIr, max_depth: u64) -> Vec<str> {
+    let violations = Vec.new<str>()
+    let in_map = defs_to_map(contract.input_defs)
+    let out_map = defs_to_map(contract.output_defs)
+
+    for def in contract.input_defs {
+        let direct = Set.new<str>()
+        collect_direct_refs(def.schema, mut direct)
+        for r in direct.items_view() {
+            if !in_map.contains(r) {
+                violations.push("inputDefinitions.${def.name}: dangling $$ref '${r}'")
+            }
+        }
+        if pure_ref_alias_target(def.schema).is_some() {
+            match (try resolve_ref_strict(in_map, def.name, max_depth)) {
+                .Ok(_) => {}
+                .Err(e) => violations.push("inputDefinitions.${def.name}: ${e.message}")
+            }
+        }
+    }
+
+    for def in contract.output_defs {
+        let direct = Set.new<str>()
+        collect_direct_refs(def.schema, mut direct)
+        for r in direct.items_view() {
+            if !out_map.contains(r) {
+                violations.push("outputDefinitions.${def.name}: dangling $$ref '${r}'")
+            }
+        }
+        if pure_ref_alias_target(def.schema).is_some() {
+            match (try resolve_ref_strict(out_map, def.name, max_depth)) {
+                .Ok(_) => {}
+                .Err(e) => violations.push("outputDefinitions.${def.name}: ${e.message}")
+            }
+        }
+    }
+
+    for m in contract.methods {
+        let p_refs = Set.new<str>()
+        collect_direct_refs(m.params, mut p_refs)
+        for r in p_refs.items_view() {
+            if !in_map.contains(r) {
+                violations.push("methods.${m.name}.params: dangling $$ref '${r}'")
+            }
+        }
+        let r_refs = Set.new<str>()
+        collect_direct_refs(m.result, mut r_refs)
+        for r in r_refs.items_view() {
+            if !out_map.contains(r) {
+                violations.push("methods.${m.name}.result: dangling $$ref '${r}'")
+            }
+        }
+    }
+
+    let ev_refs = Set.new<str>()
+    collect_direct_refs(contract.shell_event, mut ev_refs)
+    for r in ev_refs.items_view() {
+        if !out_map.contains(r) {
+            violations.push("shellEvent: dangling $$ref '${r}'")
+        }
+    }
+
+    violations.sort()
+    violations
+}
+
+// =============================================================================
+// Canonical 229-Method Pure-Blood Shell Contract IR Builder (Zero External I/O)
+// =============================================================================
+
+priv fn schema_ref(name: str) -> SchemaNode {
+    let obj = SchemaObject.empty()
+    obj.ref_target = .Some("#/$$defs/${name}")
+    .Object { obj: move obj }
+}
+
+priv fn schema_string() -> SchemaNode {
+    let obj = SchemaObject.empty()
+    obj.types.push(.String)
+    .Object { obj: move obj }
+}
+
+priv fn schema_bool() -> SchemaNode {
+    let obj = SchemaObject.empty()
+    obj.types.push(.Boolean)
+    .Object { obj: move obj }
+}
+
+priv fn schema_const_str(value: str) -> SchemaNode {
+    let obj = SchemaObject.empty()
+    obj.const_value = .Some(.Str { value: value.clone() })
+    .Object { obj: move obj }
+}
+
+priv fn schema_tagged_event(tag_value: str) -> SchemaNode {
+    let obj = SchemaObject.empty()
+    obj.types.push(.Object)
+    obj.type_is_single_object = true
+    obj.has_properties_key = true
+    obj.properties = [
+        SchemaProperty { key: "payloadJson", schema: schema_string() }
+        SchemaProperty { key: "type", schema: schema_const_str(tag_value) }
+    ]
+    obj.required = ["payloadJson", "type"]
+    .Object { obj: move obj }
+}
+
+/// Synthesizes a complete, deterministic 229-method `RpcContractIr` directly from
+/// `brulion_shell.canonical_rpc_methods()` so pure in-memory generation and formal proofs
+/// operate without touching the filesystem.
+pub fn build_canonical_shell_contract_ir() -> RpcContractIr {
+    let specs = brulion_shell.canonical_rpc_methods()
+    let input_defs = Vec.new<SchemaDef>()
+    let output_defs = Vec.new<SchemaDef>()
+    let methods = Vec.with_capacity<RpcMethodEntry>(specs.len())
+
+    // `NoParams` shared empty-object schema
+    let no_params_obj = SchemaObject.empty()
+    no_params_obj.description = .Some("The params of a method that takes none: any JSON object (or `null`) is accepted and ignored.")
+    no_params_obj.types.push(.Object)
+    no_params_obj.type_is_single_object = true
+    input_defs.push(SchemaDef { name: "NoParams", schema: .Object { obj: move no_params_obj } })
+
+    // `RpcRouteKind` output enum synchronized with `brulion_shell.RpcRoute`
+    let route_obj = SchemaObject.empty()
+    route_obj.types.push(.String)
+    route_obj.enum_values = .Some([
+        .Str { value: "nativeBlood" }
+        .Str { value: "rustCryptoFfi" }
+        .Str { value: "wave4Deferred" }
+    ])
+    output_defs.push(SchemaDef { name: "RpcRouteKind", schema: .Object { obj: move route_obj } })
+
+    // `ShellEvent` discriminated union synchronized with `brulion_shell.HostEventKind`
+    let ev_obj = SchemaObject.empty()
+    ev_obj.description = .Some("Events pushed from Brulion shell to connected UI clients.")
+    ev_obj.one_of = .Some([
+        schema_tagged_event("vaultOpened")
+        schema_tagged_event("vaultClosed")
+        schema_tagged_event("pageCreated")
+        schema_tagged_event("pageUpdated")
+        schema_tagged_event("pageDeleted")
+        schema_tagged_event("pageRenamed")
+        schema_tagged_event("tabsChanged")
+        schema_tagged_event("settingsChanged")
+        schema_tagged_event("themeChanged")
+        schema_tagged_event("reminderFired")
+        schema_tagged_event("toast")
+    ])
+    output_defs.push(SchemaDef { name: "ShellEvent", schema: .Object { obj: move ev_obj } })
+
+    // Per-method deterministic typed Params & Result DTO definitions for all 229 canonical RPCs.
+    for spec in specs {
+        let base = brulion_codegen.to_pascal_case(spec.name)
+        let params_name = "${base}Params"
+        let result_name = "${base}Result"
+
+        let p_obj = SchemaObject.empty()
+        p_obj.description = .Some("Parameters for `${spec.name}` (${spec.category}).")
+        p_obj.types.push(.Object)
+        p_obj.type_is_single_object = true
+        p_obj.has_properties_key = true
+        p_obj.properties = [
+            SchemaProperty { key: "payloadJson", schema: schema_string() }
+        ]
+        input_defs.push(SchemaDef { name: params_name.clone(), schema: .Object { obj: move p_obj } })
+
+        let r_obj = SchemaObject.empty()
+        r_obj.description = .Some("Result envelope for `${spec.name}` (${spec.category}).")
+        r_obj.types.push(.Object)
+        r_obj.type_is_single_object = true
+        r_obj.has_properties_key = true
+        r_obj.properties = [
+            SchemaProperty { key: "ok", schema: schema_bool() }
+            SchemaProperty { key: "route", schema: schema_ref("RpcRouteKind") }
+        ]
+        r_obj.required = ["ok", "route"]
+        output_defs.push(SchemaDef { name: result_name.clone(), schema: .Object { obj: move r_obj } })
+
+        methods.push(RpcMethodEntry {
+            name: spec.name.clone()
+            params: schema_ref(params_name)
+            result: schema_ref(result_name)
+        })
+    }
+
+    input_defs.sort_by { (a: SchemaDef, b: SchemaDef) -> Ordering => a.name.cmp(b.name) }
+    output_defs.sort_by { (a: SchemaDef, b: SchemaDef) -> Ordering => a.name.cmp(b.name) }
+    methods.sort_by { (a: RpcMethodEntry, b: RpcMethodEntry) -> Ordering => a.name.cmp(b.name) }
+
+    RpcContractIr {
+        abi_version: EXPECTED_ABI_VERSION
+        contract_version: EXPECTED_CONTRACT_VERSION
+        schema_draft: "https://json-schema.org/draft/2020-12/schema"
+        declared_method_count: methods.len()
+        input_defs: move input_defs
+        output_defs: move output_defs
+        methods: move methods
+        shell_event: schema_ref("ShellEvent")
+    }
+}

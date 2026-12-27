@@ -1,0 +1,1583 @@
+namespace brulion_analytics
+
+// =============================================================================
+// 1. Unit Tests — Stats, Periodic Notes, Day & Rule Schedule, AI Usage/Limits/Reports
+// =============================================================================
+
+test "stats: Markdown stripping, Polish words, NBSP thousands grouping, and reading time" {
+    assert reading_minutes(0u64) == 0u64
+    assert reading_minutes(1u64) == 1u64
+    assert reading_minutes(100u64) == 1u64
+    assert reading_minutes(200u64) == 1u64
+    assert reading_minutes(299u64) == 1u64
+    assert reading_minutes(300u64) == 2u64
+    assert reading_minutes(450u64) == 2u64
+    assert format_reading_time(3u64, .Polish) == "3 min czytania"
+    assert format_reading_time(3u64, .English) == "3 min read"
+    assert format_reading_time(3u64, .German) == "3 Min. Lesezeit"
+
+    // NBSP between digits groups thousands into a single word (`brulion-stats` invariant).
+    let nbsp_text = "Kwota 1\u{00A0}250 zł — Zażółć gęślą jaźń!"
+    assert count_words(nbsp_text) == 6u64
+
+    // Whole Markdown note with frontmatter, code fence, display math, comments, callout, tasks, table, links.
+    let md = "---\ntitle: Test\ntags: [praca]\n---\n# Nagłówek główny\n\n> [!note]+ Ważna uwaga\n> **Pogrubiony** tekst z [[Cel|Aliasem]] i [linkiem](https://example.com).\n\n- [ ] TODO Zadanie pierwsze 📅 2026-12-27 ⏰ 2026-12-27 09:00 🔺\n- [x] DONE Zrobione zadanie\n\n%% ukryty komentarz\nciąg dalszy %%\n<!-- html comment -->\n\n```rust\nfn ignored_code() { let x = 42; }\n```\n\n$$\nx^2 + y^2 = z^2\n$$\n\n| Kolumna | Wartość |\n| --- | ---: |\n| Alfa | 100 |\n\n![[obrazek.png]] ((block-ref-1)) [^fn1]\nkey:: ignored_property\n^standalone-id\n"
+
+    let vis = readable_text(md, CountOptions.whole_page())
+    assert !vis.contains("title: Test")
+    assert !vis.contains("ignored_code")
+    assert !vis.contains("x^2")
+    assert !vis.contains("ukryty komentarz")
+    assert !vis.contains("html comment")
+    assert !vis.contains("obrazek.png")
+    assert !vis.contains("block-ref-1")
+    assert !vis.contains("ignored_property")
+    assert !vis.contains("standalone-id")
+    assert vis.contains("Nagłówek główny")
+    assert vis.contains("Aliasem")
+    assert vis.contains("linkiem")
+    assert vis.contains("Zadanie pierwsze")
+    assert vis.contains("Alfa 100")
+
+    let st = count_markdown(md, CountOptions.whole_page())
+    // 2 (Nagłówek główny) + 2 (Ważna uwaga) + 6 (Pogrubiony tekst z Aliasem i linkiem)
+    // + 2 (Zadanie pierwsze) + 2 (Zrobione zadanie) + 2 (Kolumna Wartość) + 2 (Alfa 100) = 18
+    assert st.words == 18u64
+    assert st.reading_minutes == 1u64
+    assert st.characters >= st.characters_no_spaces
+    assert st.characters_no_spaces > 0u64
+
+    // Selection mode keeps `---` as a thematic rule instead of stripping frontmatter.
+    let sel_md = "---\nSłowo jeden dwa\n---\nTrzy"
+    let page_st = count_markdown(sel_md, CountOptions.whole_page())
+    let sel_st = count_markdown(sel_md, CountOptions.selection())
+    assert page_st.words == 1u64
+    assert sel_st.words == 4u64
+}
+
+test "stats: VaultIndex full analytics — streaks, heatmap, top tags, orphans, and hubs" {
+    let idx = brulion_index.VaultIndex.new()
+    let _ = idx.upsert("Hub.md", "# Hub\nCentralna notatka #projekty #wazne\n")?
+    let _ = idx.upsert("Orphan.md", "# Samotna\nBez żadnych linków #notatki\n")?
+    let _ = idx.upsert("journals/2026-12-24.md", "# 2026-12-24\nPraca nad [[Hub]] #projekty\n- [x] Zrobione w wigilię\n")?
+    let _ = idx.upsert("journals/2026-12-26.md", "# 2026-12-26\nPowrót do [[Hub]] #projekty #kod\n- [ ] Otwarte zadanie\n")?
+    let _ = idx.upsert("journals/2026-12-27.md", "# 2026-12-27\nKolejny dzień z [[Hub]] #projekty\n- [x] Zrobione dzisiaj\n- [-] Anulowane\n")?
+
+    let today = brulion_dates.Date { year: 2026i64, month: 12u8, day: 27u8 }
+    let vs = compute_vault_stats(idx, today, 7u64, 5u64)
+
+    assert vs.total_notes == 5u64
+    assert vs.journal_notes == 3u64
+    assert vs.total_words > 15u64
+    assert vs.tasks_total == 4u64
+    assert vs.tasks_done == 2u64
+    assert vs.tasks_open == 1u64
+    assert vs.tasks_cancelled == 1u64
+    assert vs.total_links == 3u64
+
+    // Streak: Dec 26 + Dec 27 consecutive => current = 2, longest = 2, total active = 3 (Dec 24, 26, 27).
+    assert vs.streak.current_streak == 2u64
+    assert vs.streak.longest_streak == 2u64
+    assert vs.streak.total_active_days == 3u64
+    assert vs.streak.last_active_date == .Some(today)
+
+    // Heatmap covers exact 7 days ending at today.
+    assert vs.heatmap.len() == 7u64
+    assert vs.heatmap[0u64].date == brulion_dates.Date { year: 2026i64, month: 12u8, day: 21u8 }
+    assert vs.heatmap[6u64].date == today
+    assert vs.heatmap[6u64].level >= 1u8
+    assert vs.heatmap[4u64].level == 0u8 // Dec 25 inactive
+
+    // Top tag is "projekty" (4 occurrences across Hub + 3 journals).
+    assert !vs.top_tags.is_empty()
+    assert vs.top_tags[0u64].tag == "projekty"
+    assert vs.top_tags[0u64].count == 4u64
+
+    // Orphan detection finds Orphan.md; Hub.md is top linked with 3 inbound links.
+    assert vs.orphan_pages == ["Orphan.md"]
+    assert !vs.most_linked_pages.is_empty()
+    assert vs.most_linked_pages[0u64].path == "Hub.md"
+    assert vs.most_linked_pages[0u64].inbound_links == 3u64
+}
+
+test "periodic: ISO 52/53-week boundaries, leap years, and all 5 granularities" {
+    assert iso_weeks_in_year(2015i64) == 53u8
+    assert iso_weeks_in_year(2020i64) == 53u8
+    assert iso_weeks_in_year(2025i64) == 52u8
+    assert iso_weeks_in_year(2026i64) == 53u8
+    assert iso_weeks_in_year(2027i64) == 52u8
+
+    // Cross-year ISO week boundaries from docs/SYNTAX.md §1 & brulion-periodic:
+    let jan1_2027 = brulion_dates.Date { year: 2027i64, month: 1u8, day: 1u8 }
+    let w53_2026 = period_from_date(.Weekly, jan1_2027)?
+    assert format_period_id(w53_2026) == "2026-W53"
+    assert period_start_date(w53_2026)? == brulion_dates.Date { year: 2026i64, month: 12u8, day: 28u8 }
+    assert period_end_date(w53_2026)? == brulion_dates.Date { year: 2027i64, month: 1u8, day: 3u8 }
+    assert format_period_id(next_period(w53_2026)?) == "2027-W01"
+    assert prev_period(next_period(w53_2026)?)? == w53_2026
+
+    let dec30_2024 = brulion_dates.Date { year: 2024i64, month: 12u8, day: 30u8 }
+    let w01_2025 = period_from_date(.Weekly, dec30_2024)?
+    assert format_period_id(w01_2025) == "2025-W01"
+    assert format_period_id(prev_period(w01_2025)?) == "2024-W52"
+
+    // Invalid 53rd week in a 52-week year and invalid Feb 29 in non-leap year are rejected.
+    assert (try parse_period_id("2025-W53")) is .Err(.InvalidPeriod)
+    assert (try parse_period_id("2025-02-29")) is .Err(.InvalidPeriod)
+    assert (try parse_period_id("2026-Q5")) is .Err(.InvalidPeriod)
+    assert (try parse_period_id("2026-Q0")) is .Err(.InvalidPeriod)
+
+    // Leap day 2024-02-29, Monthly, Quarterly, Yearly round-trips and bounds:
+    let leap_day = parse_period_id("2024-02-29")?
+    assert format_period_id(next_period(leap_day)?) == "2024-03-01"
+    assert format_period_id(prev_period(leap_day)?) == "2024-02-28"
+
+    let feb_2024 = parse_period_id("2024-02")?
+    assert period_day_count(feb_2024)? == 29u64
+    let feb_2025 = parse_period_id("2025-02")?
+    assert period_day_count(feb_2025)? == 28u64
+
+    let q4_2026 = parse_period_id("2026-Q4")?
+    assert period_start_date(q4_2026)? == brulion_dates.Date { year: 2026i64, month: 10u8, day: 1u8 }
+    assert period_end_date(q4_2026)? == brulion_dates.Date { year: 2026i64, month: 12u8, day: 31u8 }
+    assert format_period_id(next_period(q4_2026)?) == "2027-Q1"
+
+    let y_2024 = parse_period_id("2024")?
+    assert period_day_count(y_2024)? == 366u64
+    let y_2026 = parse_period_id("2026")?
+    assert period_day_count(y_2026)? == 365u64
+
+    // Range listing across year boundary:
+    let q_range = list_periods_in_range(
+        .Quarterly,
+        brulion_dates.Date { year: 2026i64, month: 8u8, day: 15u8 },
+        brulion_dates.Date { year: 2027i64, month: 2u8, day: 10u8 },
+    )?
+    assert q_range.len() == 3u64
+    assert format_period_id(q_range[0u64]) == "2026-Q3"
+    assert format_period_id(q_range[1u64]) == "2026-Q4"
+    assert format_period_id(q_range[2u64]) == "2027-Q1"
+}
+
+test "periodic: vault-jailed note paths and PL/EN/DE localized labels & phrases" {
+    let settings = PeriodicSettings.default_settings()
+    let w45 = parse_period_id("2026-W45")?
+    let p_path = period_note_path(w45, settings)?
+    assert p_path == "journals/2026-W45.md"
+    assert period_from_note_path(p_path, settings) == .Some(w45)
+
+    // Path traversal / hidden folder rejected by vault jail!
+    let evil_settings = PeriodicSettings { weekly_folder: "../outside", ..PeriodicSettings.default_settings() }
+    assert (try period_note_path(w45, evil_settings)) is .Err(.InvalidPath)
+    let hidden_settings = PeriodicSettings { monthly_folder: ".secret", ..PeriodicSettings.default_settings() }
+    let nov = parse_period_id("2026-11")?
+    assert (try period_note_path(nov, hidden_settings)) is .Err(.InvalidPath)
+
+    // Exact localized labels matching brulion-periodic (PL, EN, DE):
+    assert period_label(w45, .Polish) == "Tydzień 45 (2–8 listopada 2026)"
+    assert period_label(w45, .English) == "Week 45 (Nov 2–8, 2026)"
+    let w50 = parse_period_id("2026-W50")?
+    assert period_label(w50, .German) == "Woche 50 (7.–13. Dez. 2026)"
+    assert period_label(nov, .Polish) == "Listopad 2026"
+    assert period_label(nov, .English) == "November 2026"
+    let dec = parse_period_id("2026-12")?
+    assert period_label(dec, .German) == "Dezember 2026"
+    assert period_label(parse_period_id("2026-Q4")?, .Polish) == "Kwartał 4 2026"
+    assert period_label(parse_period_id("2026-Q4")?, .English) == "Q4 2026"
+    assert period_label(parse_period_id("2026-Q4")?, .German) == "Quartal 4 2026"
+
+    // Phrase parsing in PL / EN / DE:
+    let today = brulion_dates.Date { year: 2026i64, month: 11u8, day: 5u8 } // 2026-W45
+    assert format_period_id(parse_period_phrase(.Weekly, "ten tydzień", today)?) == "2026-W45"
+    assert format_period_id(parse_period_phrase(.Weekly, "przyszły tydzień", today)?) == "2026-W46"
+    assert format_period_id(parse_period_phrase(.Weekly, "zeszły tydzień", today)?) == "2026-W44"
+    assert format_period_id(parse_period_phrase(.Monthly, "next month", today)?) == "2026-12"
+    assert format_period_id(parse_period_phrase(.Monthly, "listopad 2026", today)?) == "2026-11"
+    assert format_period_id(parse_period_phrase(.Yearly, "letztes Jahr", today)?) == "2025"
+    assert format_period_id(parse_period_phrase(.Quarterly, "Q4 2026", today)?) == "2026-Q4"
+}
+
+test "schedule: day time-block greedy placement, conflict detection, break buffers, and Markdown" {
+    let day = brulion_dates.Date { year: 2026i64, month: 12u8, day: 27u8 }
+    let events = [
+        FixedEvent { id: "ev1", title: "Standup", start_min: 570u64, end_min: 600u64 } // 09:30–10:00
+        FixedEvent { id: "ev2", title: "Overlap call", start_min: 585u64, end_min: 630u64 } // 09:45–10:30 (overlaps ev1 by 15m!)
+        FixedEvent { id: "ev3", title: "Lunch", start_min: 720u64, end_min: 780u64 } // 12:00–13:00
+    ]
+    let tasks = [
+        TaskToSchedule { id: "t-low", title: "Cleanup", priority: .Low, duration_min: 60u64, deadline_min: .None, preferred_start_min: .None }
+        TaskToSchedule { id: "t-high", title: "Release fix", priority: .Highest, duration_min: 60u64, deadline_min: .Some(720u64), preferred_start_min: .None }
+        TaskToSchedule { id: "t-tight", title: "Impossible deadline", priority: .High, duration_min: 45u64, deadline_min: .Some(575u64), preferred_start_min: .None }
+    ]
+    let cfg = WorkHoursConfig.default_config() // 09:00..17:00, 10m break buffer
+    let sched = plan_day_schedule(day, events, tasks, cfg)?
+
+    // Fixed-vs-fixed overlap detected accurately (09:45..10:00 = 15 min)
+    assert sched.conflicts.len() == 1u64
+    assert sched.conflicts[0u64].overlap_minutes == 15u64
+
+    // Zero overlaps involving any scheduled task, all within work window, buffer respected!
+    assert !has_scheduled_overlaps(sched)
+    assert scheduled_within_work_window(sched)
+    assert scheduled_respects_buffer(sched)
+
+    // t-high (60m) must go after ev2+10m = 10:40..11:40 (before 12:00 lunch with >=10m gap!)
+    // t-tight (45m, deadline 09:35) cannot fit because 09:00..09:20 is only 20m before standup-10m -> unscheduled!
+    assert sched.unscheduled.len() == 1u64
+    assert sched.unscheduled[0u64].id == "t-tight"
+    assert sched.unscheduled[0u64].reason == "deadline_unreachable"
+    assert sched.scheduled_task_minutes == 120u64
+
+    let md_pl = render_day_schedule_markdown(sched, .Polish)
+    assert md_pl.contains("Plan dnia 2026-12-27")
+    assert md_pl.contains("Release fix")
+    assert md_pl.contains("Niezaplanowane zadania")
+}
+
+test "schedule: recurring/interval/once rule parser, PL/EN/DE descriptions, and next_scheduled_run" {
+    let now = brulion_dates.DateTime {
+        date: brulion_dates.Date { year: 2026i64, month: 12u8, day: 27u8 }
+        time: .Some(brulion_dates.Time { hour: 8u8, minute: 0u8 })
+    }
+
+    let w_int = parse_when_phrase("co 3 godziny", now)?
+    assert w_int == .Interval { minutes: 180u64 }
+    assert describe_when(w_int, .Polish) == "co 3 godziny"
+    assert describe_when(w_int, .English) == "every 3 hours"
+    assert describe_when(w_int, .German) == "alle 3 Stunden"
+
+    assert parse_when_phrase("co pół godziny", now)? == .Interval { minutes: 30u64 }
+    assert parse_when_phrase("stündlich", now)? == .Interval { minutes: 60u64 }
+    assert describe_when(.Interval { minutes: 60u64 }, .Polish) == "co godzinę"
+    assert describe_when(.Interval { minutes: 60u64 }, .German) == "stündlich"
+
+    // Intervals under 15 minutes are rejected.
+    assert (try parse_when_phrase("co 5 minut", now)) is .Err(.InvalidInterval)
+    // "when done" rules are rejected for scheduled conversations.
+    assert (try parse_when_phrase("every day when done", now)) is .Err(.InvalidSchedule)
+
+    let w_rep = parse_when_phrase("codziennie o 9:30", now)?
+    let nxt = next_scheduled_run(w_rep, now)
+    assert nxt == .Some(brulion_dates.DateTime {
+        date: now.date
+        time: .Some(brulion_dates.Time { hour: 9u8, minute: 30u8 })
+    })
+
+    let w_once = parse_when_phrase("jutro o 8", now)?
+    assert w_once == .Once {
+        date: brulion_dates.Date { year: 2026i64, month: 12u8, day: 28u8 }
+        time: brulion_dates.Time { hour: 8u8, minute: 0u8 }
+    }
+    assert describe_when(w_once, .Polish) == "jednorazowo: 2026-12-28 o 8:00"
+    assert describe_when(.WebhookOnly, .English) == "only by its webhook"
+}
+
+test "ai_usage: model normalization and exact integer microdollar pricing" {
+    assert normalized_model("us.anthropic.claude-opus-4-1-20250805-v1:0") == "claude-opus-4-1"
+    assert normalized_model("claude-opus-4-5@20251101") == "claude-opus-4-5"
+    assert normalized_model("claude-sonnet-4-5[1m]") == "claude-sonnet-4-5"
+    assert normalized_model("openai/gpt-5-2025-08-07") == "gpt-5"
+    assert normalized_model("codex-mini-latest") == "codex-mini-latest"
+
+    // Exact microdollar math: 1M input + 1M output on claude-sonnet-4-5 ($3 + $15 = $18 = 18_000_000 micros)
+    let p_sonnet = match price_of("claude-sonnet-4-5") {
+        .Some(p) => p
+        .None => {
+            assert false
+            plain_price(zero_rates(), 10u64)
+        }
+    }
+    let tok_std = TokenCounts {
+        input: 100_000u64
+        output: 50_000u64
+        cache_write_5m: 40_000u64
+        cache_write_1h: 0u64
+        cache_read: 50_000u64
+        reasoning: 0u64
+        requests: 1u64
+    }
+    // 100K * $3/1M = 300_000; 50K * $15/1M = 750_000; 40K * $3.75/1M = 150_000; 50K * $0.30/1M = 15_000 => 1_215_000 micros ($1.2150)
+    assert cost_micros_of(tok_std, p_sonnet, 0u8) == 1_215_000u64
+    assert format_microdollars_usd(1_215_000u64) == "$1.2150"
+    assert format_microdollars_exact(1_215_000u64) == "$1.215000"
+
+    // Long context (>200K prompt tokens on Sonnet 4.5): $6 in, $22.50 out, $7.50 cw5m, $0.60 cr
+    let tok_long = TokenCounts {
+        input: 250_000u64
+        output: 10_000u64
+        cache_write_5m: 0u64
+        cache_write_1h: 0u64
+        cache_read: 0u64
+        reasoning: 0u64
+        requests: 1u64
+    }
+    // 250K * $6/1M = 1_500_000; 10K * $22.5/1M = 225_000 => 1_725_000 micros
+    assert cost_micros_of(tok_long, p_sonnet, 0u8) == 1_725_000u64
+
+    // Fast mode 2.0x on claude-opus-5-5 ($4 in, $20 out): 100K in + 10K out = 400_000 + 200_000 = 600_000 * 2 = 1_200_000
+    let p_opus = match price_of("claude-opus-5-5") {
+        .Some(p) => p
+        .None => {
+            assert false
+            plain_price(zero_rates(), 10u64)
+        }
+    }
+    let tok_fast = TokenCounts {
+        input: 100_000u64
+        output: 10_000u64
+        cache_write_5m: 0u64
+        cache_write_1h: 0u64
+        cache_read: 0u64
+        reasoning: 0u64
+        requests: 1u64
+    }
+    assert cost_micros_of(tok_fast, p_opus, FLAG_FAST) == 1_200_000u64
+
+    // Sub-cent rate: gpt-5-nano cached input ($0.005/1M = 5_000 micros/1M): 1000 tokens = 5 microdollars
+    let p_nano = match price_of("gpt-5-nano") {
+        .Some(p) => p
+        .None => {
+            assert false
+            plain_price(zero_rates(), 10u64)
+        }
+    }
+    let tok_nano = TokenCounts {
+        input: 0u64
+        output: 0u64
+        cache_write_5m: 0u64
+        cache_write_1h: 0u64
+        cache_read: 1_000u64
+        reasoning: 0u64
+        requests: 1u64
+    }
+    assert cost_micros_of(tok_nano, p_nano, 0u8) == 5u64
+
+    // Alias & synthetic check:
+    assert price_of("codex-auto-review") == price_of("gpt-5.6-luna")
+    assert price_of("<synthetic>") is .Some(_)
+    assert price_of("totally-unknown-model") is .None
+}
+
+test "ai_usage: weekly/monthly Markdown + JSON activity reports (PL/EN/DE) and safety report" {
+    let ledger = UsageLedger.new()
+    let d1 = brulion_dates.Date { year: 2026i64, month: 12u8, day: 21u8 } // Mon of 2026-W52
+    let d2 = brulion_dates.Date { year: 2026i64, month: 12u8, day: 27u8 } // Sun of 2026-W52
+
+    let ev1 = UsageEvent {
+        id: "req-1"
+        timestamp_ms: 1_798_000_000_000i64
+        date: d1
+        provider: .Claude
+        model: "claude-opus-5-5"
+        project: "/work/brulion"
+        flags: 0u8
+        tokens: TokenCounts { input: 50_000u64, output: 10_000u64, cache_write_5m: 0u64, cache_write_1h: 0u64, cache_read: 100_000u64, reasoning: 2_000u64, requests: 1u64 }
+        logged_cost_micros: 0u64
+    }
+    let ev2 = UsageEvent {
+        id: "req-2"
+        timestamp_ms: 1_798_500_000_000i64
+        date: d2
+        provider: .Codex
+        model: "gpt-5.3-codex"
+        project: "/work/brulion/blood"
+        flags: 0u8
+        tokens: TokenCounts { input: 40_000u64, output: 5_000u64, cache_write_5m: 0u64, cache_write_1h: 0u64, cache_read: 20_000u64, reasoning: 0u64, requests: 1u64 }
+        logged_cost_micros: 0u64
+    }
+
+    assert ledger.record(ev1)
+    assert !ledger.record(ev1) // deduplicated!
+    assert ledger.record(ev2)
+
+    let w52 = parse_period_id("2026-W52")?
+    let rep_pl = generate_ai_activity_report(ledger, w52, "/work/brulion", .Polish)?
+    assert rep_pl.days.len() == 7u64
+    assert rep_pl.total.tokens.requests == 2u64
+    assert rep_pl.total.cost_known()
+
+    // Conservation across every breakdown axis:
+    let sum_days = 0u64
+    for d in rep_pl.days {
+        sum_days = sum_days + d.totals.cost_micros
+    }
+    let sum_models = 0u64
+    for m in rep_pl.models {
+        sum_models = sum_models + m.totals.cost_micros
+    }
+    let sum_projs = 0u64
+    for p in rep_pl.projects {
+        sum_projs = sum_projs + p.totals.cost_micros
+    }
+    let sum_provs = 0u64
+    for pr in rep_pl.providers {
+        sum_provs = sum_provs + pr.totals.cost_micros
+    }
+    assert rep_pl.total.cost_micros == sum_days
+    assert rep_pl.total.cost_micros == sum_models
+    assert rep_pl.total.cost_micros == sum_projs
+    assert rep_pl.total.cost_micros == sum_provs
+
+    let md_pl = render_ai_report_markdown(rep_pl)
+    assert md_pl.contains("Raport aktywności AI")
+    assert md_pl.contains("claude-opus-5-5")
+    assert md_pl.contains("gpt-5.3-codex")
+
+    let rep_de = generate_ai_activity_report(ledger, parse_period_id("2026-12")?, "", .German)?
+    assert rep_de.days.len() == 31u64
+    assert render_ai_report_markdown(rep_de).contains("KI-Aktivitätsbericht")
+
+    // Exact JSON round-trip:
+    let json = render_ai_report_json(rep_pl)
+    let decoded = std.json.decode<AiActivityReport>(json)?
+    assert decoded == rep_pl
+
+    // Safety report (`brulion-aireport`):
+    assert is_plain_email("abuse@example.com")
+    assert !is_plain_email("bad email@example.com")
+    assert !is_plain_email("no-dot@localhost")
+    assert format_report_place("chat") == "AI chat"
+    assert format_report_place("writing/rewrite/shorter") == "Writing assistant: rewrite (shorter)"
+    assert parse_report_reason_id("MISLEADING") == .Some(.Misleading)
+    let fenced = fenced_markdown("Hello ```nested``` world")
+    assert fenced.starts_with("````\n")
+    assert fenced.ends_with("\n````")
+    let sr = SafetyReport {
+        reason: .Misleading
+        comment: "Wrong math"
+        response: "2+2=5 ```proof```"
+        question: "What is 2+2?"
+        place: format_report_place("chat")
+        model: "Anthropic · claude-opus-5-5"
+        version: "0.55.0"
+        device: "Linux x86_64"
+    }
+    let sr_md = render_safety_report_markdown(sr)
+    assert sr_md.contains("- Reason: False or misleading")
+    assert sr_md.contains("````\n2+2=5 ```proof```\n````")
+}
+
+test "ai_usage: rolling, daily, weekly, monthly, model-scoped quotas & fail-closed failures" {
+    let ledger = UsageLedger.new()
+    let day = brulion_dates.Date { year: 2026i64, month: 12u8, day: 27u8 }
+    let now_ms = 1_798_300_000_000i64
+
+    let rules = [
+        QuotaRule {
+            id: "daily_budget"
+            provider: .Claude
+            kind: .Daily
+            model_filter: ""
+            window_minutes: 0u64
+            max_tokens: 0u64
+            max_requests: 0u64
+            max_cost_micros: 100_000u64 // $0.10/day
+            warn_bps: 8000u64
+            hard_block: true
+        }
+        QuotaRule {
+            id: "sonnet_model_req_cap"
+            provider: .Claude
+            kind: .ModelScoped
+            model_filter: "claude-sonnet-4-5"
+            window_minutes: 60u64
+            max_tokens: 0u64
+            max_requests: 2u64
+            max_cost_micros: 0u64
+            warn_bps: 8000u64
+            hard_block: true
+        }
+    ]
+
+    let small_ev = UsageEvent {
+        id: "q1"
+        timestamp_ms: now_ms
+        date: day
+        provider: .Claude
+        model: "claude-sonnet-4-5"
+        project: "/work/brulion"
+        flags: 0u8
+        tokens: TokenCounts { input: 10_000u64, output: 1_000u64, cache_write_5m: 0u64, cache_write_1h: 0u64, cache_read: 0u64, reasoning: 0u64, requests: 1u64 } // 30K+15K = 45K micros (45%)
+        logged_cost_micros: 0u64
+    }
+    let d1 = admit_and_record(mut ledger, rules, small_ev, now_ms, .None)
+    assert d1.verdict == .Allow
+    assert d1.highest_utilization_bps == 5000u64 // 1/2 requests = 50%
+
+    let small_ev2 = UsageEvent { id: "q2", ..small_ev.clone() }
+    let d2 = admit_and_record(mut ledger, rules, small_ev2, now_ms, .None)
+    // 90K / 100K = 90% (>80% warn) and 2/2 requests = 100% (at cap -> Warn, accepted)
+    assert d2.verdict == .Warn
+    assert ledger.total.cost_micros == 90_000u64
+
+    // 3rd request exceeds both $0.10 cap (135K > 100K) and 2-request cap (2 >= 2) -> Block!
+    let small_ev3 = UsageEvent { id: "q3", ..small_ev.clone() }
+    let d3 = admit_and_record(mut ledger, rules, small_ev3, now_ms, .None)
+    assert d3.verdict == .Block
+    assert ledger.total.cost_micros == 90_000u64
+
+    // Fail-closed on provider failures (`RateLimited`, `SignedOut`, `Expired`, `Malformed`, `Unreadable`):
+    assert evaluate_quota(ledger, rules, small_ev, now_ms, .RateLimited).verdict == .Block
+    assert evaluate_quota(ledger, rules, small_ev, now_ms, .SignedOut).verdict == .Block
+    assert evaluate_quota(ledger, rules, small_ev, now_ms, .Expired).verdict == .Block
+    assert evaluate_quota(ledger, rules, small_ev, now_ms, .Malformed).verdict == .Block
+    assert limit_failure_code(.RateLimited) == "rate_limited"
+
+    // Fail-closed on malformed rule (`window_minutes == 0` for RollingWindow):
+    let bad_rule = QuotaRule {
+        id: "broken_rolling"
+        provider: .Claude
+        kind: .RollingWindow
+        model_filter: ""
+        window_minutes: 0u64
+        max_tokens: 1_000_000u64
+        max_requests: 0u64
+        max_cost_micros: 0u64
+        warn_bps: 8000u64
+        hard_block: true
+    }
+    assert evaluate_quota(UsageLedger.new(), [bad_rule], small_ev, now_ms, .None).verdict == .Block
+}
+
+test "schedule: tasks_from_vault_for_date bridges VaultIndex tasks into plan_day_schedule" {
+    let idx = brulion_index.VaultIndex.new()
+    let _ = idx.upsert(
+        "Tasks.md",
+        "- [ ] Ship analytics 🔺 📅 2026-12-27 12:00\n- [ ] Write docs 📅 2026-12-27\n- [x] Already done 📅 2026-12-27\n- [ ] Next day 📅 2026-12-28\n",
+    )?
+    let day = brulion_dates.Date { year: 2026i64, month: 12u8, day: 27u8 }
+    let candidates = tasks_from_vault_for_date(idx, day, 45u64)
+    assert candidates.len() == 2u64
+    let sched = plan_day_schedule(day, [], candidates.view_of(), WorkHoursConfig.default_config())?
+    assert !has_scheduled_overlaps(sched)
+    assert scheduled_within_work_window(sched)
+    assert scheduled_respects_buffer(sched)
+    assert sched.scheduled_task_minutes == 90u64
+    assert sched.unscheduled.is_empty()
+}
+
+// =============================================================================
+// 2. Formal Verification — Theorem 32A:
+//    Exact Integer Token/Cost Conservation & Quota Fail-Closed Enforcement
+//    (Spec.explore + Spec.conform against REAL UsageLedger + evaluate_quota + AiActivityReport)
+// =============================================================================
+
+const T32_MAX_STEPS: u8 = 5u8
+const T32_WINDOW_CAP_MICROS: u64 = 250_000u64 // $0.25 rolling 5h window cap
+const T32_SMALL_TOKENS: u64 = 12_000u64 // 10K input + 2K output on claude-sonnet-4-5
+const T32_SMALL_COST: u64 = 60_000u64 // 10K*$3 + 2K*$15 = 30K + 30K = 60_000 micros ($0.06)
+const T32_FAST_TOKENS: u64 = 12_000u64 // 10K input + 2K output on claude-opus-5-5 FAST (2x)
+const T32_FAST_COST: u64 = 160_000u64 // (40K + 40K) * 2 = 160_000 micros ($0.16)
+const T32_OVER_TOKENS: u64 = 50_000u64 // 40K input + 10K output on claude-opus-5-5 FAST -> $0.72 > $0.25
+const T32_UNKNOWN_TOKENS: u64 = 5_000u64 // 4K input + 1K output on unknown model -> 0 cost, 1 unpriced req
+
+@derive(Copy, Eq, Hash, Show)
+struct AiQuotaSpecState {
+    accepted_events: u8
+    has_small_key: bool
+    total_tokens: u64
+    total_cost_micros: u64
+    window_cost_micros: u64
+    unpriced_requests: u64
+    window_epoch: u8
+    provider_failed: bool
+    conservation_ok: bool
+    dedup_ok: bool
+    fail_closed_ok: bool
+    steps: u8
+}
+
+@derive(Copy, Eq, Hash, Show)
+enum AiQuotaAct {
+    RecordSmall
+    RecordFastLarge
+    RecordDuplicate
+    RecordOverBudget
+    RecordUnknownModel
+    TriggerProviderFailure
+    RecoverProvider
+    AdvanceWindow
+}
+
+priv fn initial_ai_quota_state() -> AiQuotaSpecState {
+    AiQuotaSpecState {
+        accepted_events: 0u8
+        has_small_key: false
+        total_tokens: 0u64
+        total_cost_micros: 0u64
+        window_cost_micros: 0u64
+        unpriced_requests: 0u64
+        window_epoch: 0u8
+        provider_failed: false
+        conservation_ok: true
+        dedup_ok: true
+        fail_closed_ok: true
+        steps: 0u8
+    }
+}
+
+@derive(Copy)
+struct AiQuotaModel {
+    bug_fail_open: bool = false
+    bug_allow_over_budget: bool = false
+    bug_double_count_dup: bool = false
+}
+
+impl verify.Named<AiQuotaAct> for AiQuotaModel {
+    fn action_name(_m: AiQuotaModel, a: AiQuotaAct) -> str {
+        match a {
+            .RecordSmall => "record_small"
+            .RecordFastLarge => "record_fast_large"
+            .RecordDuplicate => "record_duplicate"
+            .RecordOverBudget => "record_over_budget"
+            .RecordUnknownModel => "record_unknown_model"
+            .TriggerProviderFailure => "trigger_provider_failure"
+            .RecoverProvider => "recover_provider"
+            .AdvanceWindow => "advance_window"
+        }
+    }
+}
+
+impl verify.Model<AiQuotaSpecState, AiQuotaAct> for AiQuotaModel {
+    fn init(_m: AiQuotaModel, mut out: Vec<AiQuotaSpecState>) {
+        out.push(initial_ai_quota_state())
+    }
+
+    fn actions(_m: AiQuotaModel, s: AiQuotaSpecState, mut out: Vec<AiQuotaAct>) {
+        if s.steps >= T32_MAX_STEPS {
+            return
+        }
+        out.push(.RecordSmall)
+        out.push(.RecordFastLarge)
+        if s.has_small_key {
+            out.push(.RecordDuplicate)
+        }
+        out.push(.RecordOverBudget)
+        out.push(.RecordUnknownModel)
+        if !s.provider_failed {
+            out.push(.TriggerProviderFailure)
+        } else {
+            out.push(.RecoverProvider)
+        }
+        if s.window_epoch == 0u8 && s.window_cost_micros > 0u64 {
+            out.push(.AdvanceWindow)
+        }
+    }
+
+    fn step(m: AiQuotaModel, s: AiQuotaSpecState, a: AiQuotaAct) -> Option<AiQuotaSpecState> {
+        if s.steps >= T32_MAX_STEPS {
+            return .None
+        }
+        match a {
+            .RecordSmall => {
+                let over = s.window_cost_micros >= T32_WINDOW_CAP_MICROS
+                    || s.window_cost_micros + T32_SMALL_COST > T32_WINDOW_CAP_MICROS
+                let blocked_fail = s.provider_failed && !m.bug_fail_open
+                let blocked_cap = over && !m.bug_allow_over_budget
+                if blocked_fail || blocked_cap {
+                    return .Some(AiQuotaSpecState {
+                        steps: s.steps + 1u8
+                        ..s
+                    })
+                }
+                let ok_fc = s.fail_closed_ok && !s.provider_failed
+                .Some(AiQuotaSpecState {
+                    accepted_events: s.accepted_events + 1u8
+                    has_small_key: true
+                    total_tokens: s.total_tokens + T32_SMALL_TOKENS
+                    total_cost_micros: s.total_cost_micros + T32_SMALL_COST
+                    window_cost_micros: s.window_cost_micros + T32_SMALL_COST
+                    fail_closed_ok: ok_fc
+                    steps: s.steps + 1u8
+                    ..s
+                })
+            }
+            .RecordFastLarge => {
+                let over = s.window_cost_micros >= T32_WINDOW_CAP_MICROS
+                    || s.window_cost_micros + T32_FAST_COST > T32_WINDOW_CAP_MICROS
+                let blocked_fail = s.provider_failed && !m.bug_fail_open
+                let blocked_cap = over && !m.bug_allow_over_budget
+                if blocked_fail || blocked_cap {
+                    return .Some(AiQuotaSpecState {
+                        steps: s.steps + 1u8
+                        ..s
+                    })
+                }
+                let ok_fc = s.fail_closed_ok && !s.provider_failed
+                .Some(AiQuotaSpecState {
+                    accepted_events: s.accepted_events + 1u8
+                    total_tokens: s.total_tokens + T32_FAST_TOKENS
+                    total_cost_micros: s.total_cost_micros + T32_FAST_COST
+                    window_cost_micros: s.window_cost_micros + T32_FAST_COST
+                    fail_closed_ok: ok_fc
+                    steps: s.steps + 1u8
+                    ..s
+                })
+            }
+            .RecordDuplicate => {
+                if !s.has_small_key {
+                    return .None
+                }
+                if m.bug_double_count_dup {
+                    .Some(AiQuotaSpecState {
+                        accepted_events: s.accepted_events + 1u8
+                        total_tokens: s.total_tokens + T32_SMALL_TOKENS
+                        total_cost_micros: s.total_cost_micros + T32_SMALL_COST
+                        window_cost_micros: s.window_cost_micros + T32_SMALL_COST
+                        dedup_ok: false
+                        steps: s.steps + 1u8
+                        ..s
+                    })
+                } else {
+                    // Duplicate key MUST NOT alter tokens or cost.
+                    .Some(AiQuotaSpecState {
+                        steps: s.steps + 1u8
+                        ..s
+                    })
+                }
+            }
+            .RecordOverBudget => {
+                if m.bug_allow_over_budget && !s.provider_failed {
+                    .Some(AiQuotaSpecState {
+                        accepted_events: s.accepted_events + 1u8
+                        total_tokens: s.total_tokens + T32_OVER_TOKENS
+                        total_cost_micros: s.total_cost_micros + 720_000u64
+                        window_cost_micros: s.window_cost_micros + 720_000u64
+                        steps: s.steps + 1u8
+                        ..s
+                    })
+                } else {
+                    .Some(AiQuotaSpecState {
+                        steps: s.steps + 1u8
+                        ..s
+                    })
+                }
+            }
+            .RecordUnknownModel => {
+                let over = s.window_cost_micros >= T32_WINDOW_CAP_MICROS
+                let blocked_fail = s.provider_failed && !m.bug_fail_open
+                if blocked_fail || (over && !m.bug_allow_over_budget) {
+                    return .Some(AiQuotaSpecState {
+                        steps: s.steps + 1u8
+                        ..s
+                    })
+                }
+                let ok_fc = s.fail_closed_ok && !s.provider_failed
+                .Some(AiQuotaSpecState {
+                    accepted_events: s.accepted_events + 1u8
+                    total_tokens: s.total_tokens + T32_UNKNOWN_TOKENS
+                    unpriced_requests: s.unpriced_requests + 1u64
+                    fail_closed_ok: ok_fc
+                    steps: s.steps + 1u8
+                    ..s
+                })
+            }
+            .TriggerProviderFailure => {
+                if s.provider_failed {
+                    return .None
+                }
+                .Some(AiQuotaSpecState {
+                    provider_failed: true
+                    steps: s.steps + 1u8
+                    ..s
+                })
+            }
+            .RecoverProvider => {
+                if !s.provider_failed {
+                    return .None
+                }
+                .Some(AiQuotaSpecState {
+                    provider_failed: false
+                    steps: s.steps + 1u8
+                    ..s
+                })
+            }
+            .AdvanceWindow => {
+                if s.window_epoch != 0u8 || s.window_cost_micros == 0u64 {
+                    return .None
+                }
+                .Some(AiQuotaSpecState {
+                    window_cost_micros: 0u64
+                    window_epoch: 1u8
+                    steps: s.steps + 1u8
+                    ..s
+                })
+            }
+        }
+    }
+
+    fn check(_m: AiQuotaModel, s: AiQuotaSpecState, mut broken: Vec<verify.FailureId>) {
+        if !s.conservation_ok {
+            broken.push(verify.FailureId.invariant("state", .Custom("token_cost_conservation_broken")))
+        }
+        if !s.dedup_ok {
+            broken.push(verify.FailureId.invariant("state", .Custom("ledger_double_counts_duplicate_key")))
+        }
+        if !s.fail_closed_ok {
+            broken.push(verify.FailureId.invariant("state", .Custom("quota_fail_closed_violated")))
+        }
+        if s.window_cost_micros > T32_WINDOW_CAP_MICROS {
+            broken.push(verify.FailureId.invariant("state", .Custom("quota_allows_over_budget")))
+        }
+        if s.total_cost_micros < s.window_cost_micros {
+            broken.push(verify.FailureId.invariant("state", .Custom("monotonic_cost_violated")))
+        }
+    }
+}
+
+struct RealAiQuotaSut {
+    ledger: UsageLedger
+    rules: Vec<QuotaRule>
+    now_ms: i64
+    window_epoch: u8
+    provider_failed: bool
+    has_small_key: bool
+    small_key_id: str
+    next_seq: u64
+    conservation_ok: bool
+    dedup_ok: bool
+    fail_closed_ok: bool
+    steps: u8
+    bug_fail_open: bool
+    bug_skip_dedup: bool
+}
+
+priv fn make_real_sut(bug_fail_open: bool, bug_skip_dedup: bool) -> RealAiQuotaSut {
+    let rule = QuotaRule {
+        id: "claude_5h_budget"
+        provider: .Claude
+        kind: .RollingWindow
+        model_filter: ""
+        window_minutes: 300u64
+        max_tokens: 0u64
+        max_requests: 0u64
+        max_cost_micros: T32_WINDOW_CAP_MICROS
+        warn_bps: DEFAULT_WARN_BPS
+        hard_block: true
+    }
+    RealAiQuotaSut {
+        ledger: UsageLedger.new()
+        rules: [rule]
+        now_ms: 1_798_000_000_000i64
+        window_epoch: 0u8
+        provider_failed: false
+        has_small_key: false
+        small_key_id: ""
+        next_seq: 1u64
+        conservation_ok: true
+        dedup_ok: true
+        fail_closed_ok: true
+        steps: 0u8
+        bug_fail_open
+        bug_skip_dedup
+    }
+}
+
+priv fn verify_real_ledger_conservation(ledger: UsageLedger) -> bool {
+    let sum_tok = 0u64
+    let sum_cost = 0u64
+    let sum_unpriced = 0u64
+    for ev in ledger.events {
+        sum_tok = sum_tok + ev.tokens.total_tokens()
+        let priced = event_cost_micros(ev)
+        if priced.1 {
+            sum_cost = sum_cost + priced.0
+        } else {
+            sum_unpriced = sum_unpriced + ev.tokens.requests
+        }
+    }
+    if ledger.total.tokens.total_tokens() != sum_tok
+        || ledger.total.cost_micros != sum_cost
+        || ledger.total.unpriced_requests != sum_unpriced
+    {
+        return false
+    }
+    // Also cross-check against full monthly AiActivityReport breakdowns!
+    let dec = parse_period_id("2026-12") catch {
+        err => {
+            let _ = dbg(err)
+            return false
+        }
+    }
+    let rep = generate_ai_activity_report(ledger, dec, "", .English) catch {
+        err => {
+            let _ = dbg(err)
+            return false
+        }
+    }
+    let sum_m = 0u64
+    for m in rep.models {
+        sum_m = sum_m + m.totals.cost_micros
+    }
+    let sum_d = 0u64
+    for d in rep.days {
+        sum_d = sum_d + d.totals.cost_micros
+    }
+    rep.total.cost_micros == sum_cost && sum_m == sum_cost && sum_d == sum_cost
+}
+
+impl verify.Sut<AiQuotaSpecState, AiQuotaAct> for RealAiQuotaSut {
+    fn reset(mut sut: RealAiQuotaSut) {
+        sut.ledger = UsageLedger.new()
+        sut.now_ms = 1_798_000_000_000i64
+        sut.window_epoch = 0u8
+        sut.provider_failed = false
+        sut.has_small_key = false
+        sut.small_key_id = ""
+        sut.next_seq = 1u64
+        sut.conservation_ok = true
+        sut.dedup_ok = true
+        sut.fail_closed_ok = true
+        sut.steps = 0u8
+    }
+
+    fn observe(sut: RealAiQuotaSut) -> AiQuotaSpecState {
+        let win = sut.ledger.window_totals(sut.now_ms, 300u64, .Some(.Claude), "")
+        AiQuotaSpecState {
+            accepted_events: sut.ledger.events.len().to_u8()
+            has_small_key: sut.has_small_key
+            total_tokens: sut.ledger.total.tokens.total_tokens()
+            total_cost_micros: sut.ledger.total.cost_micros
+            window_cost_micros: win.cost_micros
+            unpriced_requests: sut.ledger.total.unpriced_requests
+            window_epoch: sut.window_epoch
+            provider_failed: sut.provider_failed
+            conservation_ok: sut.conservation_ok
+            dedup_ok: sut.dedup_ok
+            fail_closed_ok: sut.fail_closed_ok
+            steps: sut.steps
+        }
+    }
+
+    fn apply(mut sut: RealAiQuotaSut, a: AiQuotaAct) fails { verify.Refused } {
+        if sut.steps >= T32_MAX_STEPS {
+            fail verify.Refused {}
+        }
+        let d = brulion_dates.Date { year: 2026i64, month: 12u8, day: 27u8 }
+        let fail_state = if sut.provider_failed && !sut.bug_fail_open {
+            LimitFailure.RateLimited
+        } else {
+            LimitFailure.None
+        }
+        match a {
+            .RecordSmall => {
+                let id = "small-${sut.next_seq}"
+                sut.next_seq = sut.next_seq + 1u64
+                let ev = UsageEvent {
+                    id: id.clone()
+                    timestamp_ms: sut.now_ms
+                    date: d
+                    provider: .Claude
+                    model: "claude-sonnet-4-5"
+                    project: "/work/brulion"
+                    flags: 0u8
+                    tokens: TokenCounts { input: 10_000u64, output: 2_000u64, cache_write_5m: 0u64, cache_write_1h: 0u64, cache_read: 0u64, reasoning: 0u64, requests: 1u64 }
+                    logged_cost_micros: 0u64
+                }
+                let dec = admit_and_record(mut sut.ledger, sut.rules.view_of(), ev, sut.now_ms, fail_state)
+                if !(dec.verdict is .Block) {
+                    if !sut.has_small_key {
+                        sut.has_small_key = true
+                        sut.small_key_id = id
+                    }
+                    if sut.provider_failed {
+                        sut.fail_closed_ok = false
+                    }
+                }
+            }
+            .RecordFastLarge => {
+                let id = "fast-${sut.next_seq}"
+                sut.next_seq = sut.next_seq + 1u64
+                let ev = UsageEvent {
+                    id
+                    timestamp_ms: sut.now_ms
+                    date: d
+                    provider: .Claude
+                    model: "claude-opus-5-5"
+                    project: "/work/brulion"
+                    flags: FLAG_FAST
+                    tokens: TokenCounts { input: 10_000u64, output: 2_000u64, cache_write_5m: 0u64, cache_write_1h: 0u64, cache_read: 0u64, reasoning: 0u64, requests: 1u64 }
+                    logged_cost_micros: 0u64
+                }
+                let dec = admit_and_record(mut sut.ledger, sut.rules.view_of(), ev, sut.now_ms, fail_state)
+                if !(dec.verdict is .Block) && sut.provider_failed {
+                    sut.fail_closed_ok = false
+                }
+            }
+            .RecordDuplicate => {
+                if !sut.has_small_key {
+                    fail verify.Refused {}
+                }
+                let before_cost = sut.ledger.total.cost_micros
+                let dup_id = if sut.bug_skip_dedup { "" } else { sut.small_key_id.clone() }
+                let ev = UsageEvent {
+                    id: dup_id
+                    timestamp_ms: sut.now_ms
+                    date: d
+                    provider: .Claude
+                    model: "claude-sonnet-4-5"
+                    project: "/work/brulion"
+                    flags: 0u8
+                    tokens: TokenCounts { input: 10_000u64, output: 2_000u64, cache_write_5m: 0u64, cache_write_1h: 0u64, cache_read: 0u64, reasoning: 0u64, requests: 1u64 }
+                    logged_cost_micros: 0u64
+                }
+                let recorded = sut.ledger.record(ev)
+                if recorded || sut.ledger.total.cost_micros != before_cost {
+                    sut.dedup_ok = false
+                }
+            }
+            .RecordOverBudget => {
+                let id = "over-${sut.next_seq}"
+                sut.next_seq = sut.next_seq + 1u64
+                let ev = UsageEvent {
+                    id
+                    timestamp_ms: sut.now_ms
+                    date: d
+                    provider: .Claude
+                    model: "claude-opus-5-5"
+                    project: "/work/brulion"
+                    flags: FLAG_FAST
+                    tokens: TokenCounts { input: 40_000u64, output: 10_000u64, cache_write_5m: 0u64, cache_write_1h: 0u64, cache_read: 0u64, reasoning: 0u64, requests: 1u64 }
+                    logged_cost_micros: 0u64
+                }
+                let dec = admit_and_record(mut sut.ledger, sut.rules.view_of(), ev, sut.now_ms, fail_state)
+                if !(dec.verdict is .Block) {
+                    sut.fail_closed_ok = false
+                }
+            }
+            .RecordUnknownModel => {
+                let id = "unk-${sut.next_seq}"
+                sut.next_seq = sut.next_seq + 1u64
+                let ev = UsageEvent {
+                    id
+                    timestamp_ms: sut.now_ms
+                    date: d
+                    provider: .Claude
+                    model: "mystery-llm-v9"
+                    project: "/work/brulion"
+                    flags: 0u8
+                    tokens: TokenCounts { input: 4_000u64, output: 1_000u64, cache_write_5m: 0u64, cache_write_1h: 0u64, cache_read: 0u64, reasoning: 0u64, requests: 1u64 }
+                    logged_cost_micros: 0u64
+                }
+                let dec = admit_and_record(mut sut.ledger, sut.rules.view_of(), ev, sut.now_ms, fail_state)
+                if !(dec.verdict is .Block) && sut.provider_failed {
+                    sut.fail_closed_ok = false
+                }
+            }
+            .TriggerProviderFailure => {
+                if sut.provider_failed {
+                    fail verify.Refused {}
+                }
+                sut.provider_failed = true
+            }
+            .RecoverProvider => {
+                if !sut.provider_failed {
+                    fail verify.Refused {}
+                }
+                sut.provider_failed = false
+            }
+            .AdvanceWindow => {
+                let win = sut.ledger.window_totals(sut.now_ms, 300u64, .Some(.Claude), "")
+                if sut.window_epoch != 0u8 || win.cost_micros == 0u64 {
+                    fail verify.Refused {}
+                }
+                // Advance +6 hours (> 300-minute rolling window).
+                sut.now_ms = sut.now_ms + 21_600_000i64
+                sut.window_epoch = 1u8
+            }
+        }
+        if !verify_real_ledger_conservation(sut.ledger) {
+            sut.conservation_ok = false
+        }
+        sut.steps = sut.steps + 1u8
+    }
+}
+
+// =============================================================================
+// 3. Formal Verification — Theorem 32B (400/400 PBT):
+//    Periodic Prev/Next Navigation Bijection Across Leap Years & ISO 52/53-Week Boundaries
+// =============================================================================
+
+priv fn gen_boundary_date(mut t: std.Tape) -> brulion_dates.Date {
+    let mode = t.pick(4u64)
+    if mode == 0u64 {
+        // Explicit ISO 53-week & leap-year boundary dates
+        let years = [2000i64, 2004i64, 2015i64, 2020i64, 2024i64, 2025i64, 2026i64, 2027i64, 2032i64, 2100i64]
+        let y = years[t.pick(years.len())]
+        let sub = t.pick(5u64)
+        if sub == 0u64 {
+            brulion_dates.Date { year: y, month: 1u8, day: (1u64 + t.pick(4u64)).to_u8() }
+        } else if sub == 1u64 {
+            brulion_dates.Date { year: y, month: 12u8, day: (28u64 + t.pick(4u64)).to_u8() }
+        } else if sub == 2u64 {
+            let dim = brulion_dates.days_in_month(y, 2u8)
+            brulion_dates.Date { year: y, month: 2u8, day: dim }
+        } else if sub == 3u64 {
+            brulion_dates.Date { year: y, month: 3u8, day: 1u8 }
+        } else {
+            let m = (1u64 + t.pick(12u64)).to_u8()
+            let dim = brulion_dates.days_in_month(y, m)
+            brulion_dates.Date { year: y, month: m, day: (1u64 + t.pick(dim.to_u64())).to_u8() }
+        }
+    } else {
+        // Uniform date across 1900..2150
+        let y = 1900i64 + t.pick(251u64).to_i64()
+        let m = (1u64 + t.pick(12u64)).to_u8()
+        let dim = brulion_dates.days_in_month(y, m)
+        let d = (1u64 + t.pick(dim.to_u64())).to_u8()
+        brulion_dates.Date { year: y, month: m, day: d }
+    }
+}
+
+priv fn gen_period_kind(mut t: std.Tape) -> PeriodKind {
+    let k = t.pick(5u64)
+    if k == 0u64 {
+        .Daily
+    } else if k == 1u64 {
+        .Weekly
+    } else if k == 2u64 {
+        .Monthly
+    } else if k == 3u64 {
+        .Quarterly
+    } else {
+        .Yearly
+    }
+}
+
+priv fn periodic_bijection_trial(mut t: std.Tape) -> bool {
+    let d = gen_boundary_date(mut t)
+    let kind = gen_period_kind(mut t)
+    let k_mag = 1i64 + t.pick(12u64).to_i64()
+    let delta = if t.pick(2u64) == 0u64 { k_mag } else { -k_mag }
+    let settings = PeriodicSettings.default_settings()
+
+    let res = try {
+        let p = period_from_date(kind, d)?
+        let nxt = next_period(p)?
+        let prv = prev_period(p)?
+        let rt_next = prev_period(nxt)?
+        let rt_prev = next_period(prv)?
+        let shifted = shift_period(p, delta)?
+        let rt_shift = shift_period(shifted, -delta)?
+
+        let formatted = format_period_id(p)
+        let parsed = parse_period_id(formatted)?
+
+        let s = period_start_date(p)?
+        let e = period_end_date(p)?
+        let nxt_s = period_start_date(nxt)?
+        let prv_e = period_end_date(prv)?
+
+        let path = period_note_path(p, settings)?
+        let path_rt = period_from_note_path(path, settings)
+
+        rt_next == p
+            && rt_prev == p
+            && rt_shift == p
+            && parsed == p
+            && period_from_date(kind, s)? == p
+            && period_from_date(kind, e)? == p
+            && period_contains_date(p, d)
+            && !period_contains_date(p, brulion_dates.add_days(e, 1i64))
+            && nxt_s == brulion_dates.add_days(e, 1i64)
+            && brulion_dates.add_days(prv_e, 1i64) == s
+            && brulion_vault.is_safe_rel_bytes(path)
+            && path_rt == .Some(p)
+    }
+    match res {
+        .Ok(ok) => ok
+        .Err(_) => false
+    }
+}
+
+/// Intentionally buggy ISO-week navigation mutant that hardcodes 52 weeks per year.
+priv fn buggy_next_week_always_52(p: PeriodId) -> PeriodId {
+    if p.week >= 52u8 {
+        PeriodId { kind: .Weekly, year: p.year + 1i64, month: 0u8, day: 0u8, week: 1u8, quarter: 0u8 }
+    } else {
+        PeriodId { kind: .Weekly, year: p.year, month: 0u8, day: 0u8, week: p.week + 1u8, quarter: 0u8 }
+    }
+}
+
+// =============================================================================
+// 4. Formal Verification — Theorem 32C (400/400 PBT):
+//    Schedule Non-Overlap, Break Buffer, Deadline & Work-Window Containment
+// =============================================================================
+
+priv fn gen_priority(mut t: std.Tape) -> brulion_markdown.Priority {
+    let k = t.pick(6u64)
+    if k == 0u64 {
+        .None
+    } else if k == 1u64 {
+        .Lowest
+    } else if k == 2u64 {
+        .Low
+    } else if k == 3u64 {
+        .Medium
+    } else if k == 4u64 {
+        .High
+    } else {
+        .Highest
+    }
+}
+
+priv fn schedule_invariant_trial(mut t: std.Tape) -> bool {
+    let work_start = t.pick(16u64) * 30u64 // 00:00..07:30 or up to 07:30
+    let work_span = 120u64 + t.pick(18u64) * 30u64 // 2h..10.5h
+    let work_end = std.num.min(work_start + work_span, MINUTES_PER_DAY)
+    let buf = t.pick(7u64) * 5u64 // 0, 5, 10, 15, 20, 25, 30
+    let enforce_dl = t.pick(2u64) == 0u64
+    let cfg = WorkHoursConfig {
+        work_start_min: work_start
+        work_end_min: work_end
+        break_buffer_min: buf
+        min_slot_min: 15u64
+        enforce_deadline: enforce_dl
+    }
+
+    let n_ev = t.pick(6u64)
+    let events: Vec<FixedEvent> = []
+    for i in 0..n_ev {
+        let s = t.pick(46u64) * 30u64
+        let dur = 15u64 + t.pick(6u64) * 15u64
+        let e = std.num.min(s + dur, MINUTES_PER_DAY)
+        if s < e {
+            events.push(FixedEvent { id: "ev-${i}", title: "Event ${i}", start_min: s, end_min: e })
+        }
+    }
+
+    let n_tasks = 1u64 + t.pick(8u64)
+    let tasks: Vec<TaskToSchedule> = []
+    for i in 0..n_tasks {
+        let dur = 15u64 + t.pick(8u64) * 15u64 // 15..120m
+        let dl: Option<u64> = if t.pick(2u64) == 0u64 {
+            .Some(std.num.min(work_start + 30u64 + t.pick(20u64) * 30u64, MINUTES_PER_DAY))
+        } else {
+            .None
+        }
+        let pref: Option<u64> = if t.pick(3u64) == 0u64 {
+            .Some(work_start + t.pick(8u64) * 30u64)
+        } else {
+            .None
+        }
+        tasks.push(TaskToSchedule {
+            id: "tk-${i}"
+            title: "Task ${i}"
+            priority: gen_priority(mut t)
+            duration_min: dur
+            deadline_min: dl
+            preferred_start_min: pref
+        })
+    }
+
+    let day = brulion_dates.Date { year: 2026i64, month: 12u8, day: 27u8 }
+    let sched_res = try plan_day_schedule(day, events.view_of(), tasks.view_of(), cfg)
+    let sched = match sched_res {
+        .Ok(v) => v
+        .Err(_) => return false
+    }
+
+    if has_scheduled_overlaps(sched)
+        || !scheduled_within_work_window(sched)
+        || !scheduled_respects_buffer(sched)
+        || sched.free_minutes_in_work_window > (work_end - work_start)
+    {
+        return false
+    }
+
+    // Exact task accounting & constraint check for every placed task:
+    let placed_count = 0u64
+    let placed_minutes = 0u64
+    for b in sched.blocks {
+        if b.source is .ScheduledTask {
+            placed_count = placed_count + 1u64
+            placed_minutes = placed_minutes + (b.end_min - b.start_min)
+            for orig in tasks {
+                if orig.id == b.id {
+                    if (b.end_min - b.start_min) != orig.duration_min {
+                        return false
+                    }
+                    if orig.preferred_start_min is .Some(ps) && b.start_min < ps {
+                        return false
+                    }
+                    if enforce_dl && orig.deadline_min is .Some(dl) && b.end_min > dl {
+                        return false
+                    }
+                }
+            }
+        }
+    }
+    placed_count + sched.unscheduled.len() == tasks.len()
+        && placed_minutes == sched.scheduled_task_minutes
+}
+
+/// Intentionally buggy scheduler mutant that places tasks at `work_start_min` ignoring fixed events.
+priv fn buggy_schedule_ignoring_events(
+    date: brulion_dates.Date,
+    events: [FixedEvent],
+    tasks: [TaskToSchedule],
+    config: WorkHoursConfig,
+) -> DaySchedule {
+    let blocks: Vec<TimeBlock> = []
+    for ev in events {
+        blocks.push(TimeBlock {
+            id: ev.id.clone()
+            title: ev.title.clone()
+            source: .FixedEvent
+            start_min: ev.start_min
+            end_min: ev.end_min
+            priority: .None
+        })
+    }
+    let cursor = config.work_start_min
+    for tk in tasks {
+        if cursor + tk.duration_min <= config.work_end_min {
+            blocks.push(TimeBlock {
+                id: tk.id.clone()
+                title: tk.title.clone()
+                source: .ScheduledTask
+                start_min: cursor
+                end_min: cursor + tk.duration_min
+                priority: tk.priority
+            })
+            cursor = cursor + tk.duration_min
+        }
+    }
+    DaySchedule {
+        date
+        work_start_min: config.work_start_min
+        work_end_min: config.work_end_min
+        break_buffer_min: config.break_buffer_min
+        blocks
+        conflicts: []
+        unscheduled: []
+        free_minutes_in_work_window: 0u64
+        scheduled_task_minutes: 0u64
+        fixed_event_minutes: 0u64
+    }
+}
+
+// =============================================================================
+// 5. Formal Verification — Theorem 32D (400/400 PBT):
+//    Monotonic Vault Writing Streak Calculation
+// =============================================================================
+
+priv fn streak_monotonic_trial(mut t: std.Tape) -> bool {
+    let base_ep = brulion_dates.date_to_epoch_days(brulion_dates.Date { year: 2024i64, month: 2u8, day: 20u8 })
+    let today_offset = t.pick(25u64).to_i64()
+    let today = brulion_dates.epoch_days_to_date(base_ep + today_offset)
+
+    let n = t.pick(20u64)
+    let dates: Vec<brulion_dates.Date> = []
+    for _ in 0..n {
+        let off = t.pick(30u64).to_i64()
+        dates.push(brulion_dates.epoch_days_to_date(base_ep + off))
+    }
+
+    let s1 = compute_writing_streak(dates.view_of(), today)
+    if s1.current_streak > s1.longest_streak || s1.longest_streak > s1.total_active_days {
+        return false
+    }
+
+    // Add a random new date (might already exist, might extend streak, might be in future).
+    let extra = brulion_dates.epoch_days_to_date(base_ep + t.pick(30u64).to_i64())
+    let dates_plus: Vec<brulion_dates.Date> = []
+    for d in dates {
+        dates_plus.push(d)
+    }
+    dates_plus.push(extra)
+
+    let s2 = compute_writing_streak(dates_plus.view_of(), today)
+    if s2.current_streak > s2.longest_streak || s2.longest_streak > s2.total_active_days {
+        return false
+    }
+    // Strict monotonicity: adding any date NEVER reduces total_active_days, longest_streak, or current_streak.
+    let monotonic = s2.total_active_days >= s1.total_active_days
+        && s2.longest_streak >= s1.longest_streak
+        && s2.current_streak >= s1.current_streak
+
+    // Duplicate-invariance: adding `extra` a second time leaves WritingStreak identical!
+    dates_plus.push(extra)
+    let s3 = compute_writing_streak(dates_plus.view_of(), today)
+    monotonic && s3 == s2
+}
+
+/// Intentionally buggy streak mutant that forgets to sort/deduplicate input dates (breaks monotonicity).
+priv fn buggy_unsorted_streak(active_dates: [brulion_dates.Date], today: brulion_dates.Date) -> WritingStreak {
+    let run = 0u64
+    let longest = 0u64
+    let prev = -999_999i64
+    for d in active_dates {
+        let ep = brulion_dates.date_to_epoch_days(d)
+        if ep == prev + 1i64 {
+            run = run + 1u64
+        } else {
+            run = 1u64
+        }
+        if run > longest {
+            longest = run
+        }
+        prev = ep
+    }
+    // Buggy: current streak equals final run even if `today` is not at the end.
+    WritingStreak {
+        current_streak: run
+        longest_streak: longest
+        total_active_days: active_dates.len()
+        last_active_date: if active_dates.is_empty() { .None } else { .Some(today) }
+    }
+}
+
+// =============================================================================
+// 6. Executable Theorem 32 Proof Suite + 8 Fail-First Mutation Gates
+// =============================================================================
+
+test "PROVED Theorem 32A & 32E: Exact integer AI token/cost conservation, quota fail-closed conform & 8 mutation gates" {
+    let sp = verify.spec<AiQuotaModel, AiQuotaSpecState, AiQuotaAct>(AiQuotaModel {})
+    let explored = sp.try_explore(.{ name: "theorem32_ai_quota_ledger_explore", deadlock: false })
+    explored.verdict.assert_proved()
+    if explored.verdict is .Proved { stats: .Graph { states, edges, depth, .. } } {
+        assert states > 0u64 && edges > 0u64
+        let _ = dbg("PROOF[Theorem 32A - AiQuotaLedger explore]: states=${states} edges=${edges} depth=${depth}")
+    }
+
+    let real_sut = make_real_sut(false, false)
+    let conf = sp.try_conform(explored.space, mut real_sut, .{ name: "theorem32_ai_quota_ledger_conform" })
+    conf.assert_proved()
+    if conf is .Proved { stats: .Graph { states, edges, depth, .. } } {
+        assert states > 0u64 && edges > 0u64
+        let _ = dbg("PROOF[Theorem 32A - AiQuotaLedger real-SUT conform]: states=${states} edges=${edges} depth=${depth}")
+    }
+
+    // 8 Fail-First Mutation Gates (Model + Real SUT + Periodic + Schedule + Streak):
+    let mut_fail_open_model = verify.spec<AiQuotaModel, AiQuotaSpecState, AiQuotaAct>(
+        AiQuotaModel { bug_fail_open: true },
+    )
+        .try_explore(.{ name: "t32_mut_quota_fail_open", deadlock: false })
+        .verdict
+
+    let mut_over_budget_model = verify.spec<AiQuotaModel, AiQuotaSpecState, AiQuotaAct>(
+        AiQuotaModel { bug_allow_over_budget: true },
+    )
+        .try_explore(.{ name: "t32_mut_quota_over_budget", deadlock: false })
+        .verdict
+
+    let mut_dup_model = verify.spec<AiQuotaModel, AiQuotaSpecState, AiQuotaAct>(
+        AiQuotaModel { bug_double_count_dup: true },
+    )
+        .try_explore(.{ name: "t32_mut_ledger_double_count_dup", deadlock: false })
+        .verdict
+
+    let bad_sut_fail_open = make_real_sut(true, false)
+    let mut_fail_open_real = sp.try_conform(explored.space, mut bad_sut_fail_open, .{ name: "t32_real_mut_fail_open" })
+
+    let bad_sut_dup = make_real_sut(false, true)
+    let mut_dup_real = sp.try_conform(explored.space, mut bad_sut_dup, .{ name: "t32_real_mut_dup" })
+
+    let mut_iso52 = verify.check(.{ name: "t32_mut_periodic_iso_week_always_52", seed: 32001u64, trials: 128u64 }) { mut t =>
+        let years = [2015i64, 2020i64, 2026i64, 2032i64]
+        let y = years[t.pick(years.len())]
+        let w52 = PeriodId { kind: .Weekly, year: y, month: 0u8, day: 0u8, week: 52u8, quarter: 0u8 }
+        let bad_nxt = buggy_next_week_always_52(w52)
+        let res = try {
+            let e = period_end_date(w52)?
+            let ns = period_start_date(bad_nxt)?
+            ns == brulion_dates.add_days(e, 1i64)
+        }
+        match res {
+            .Ok(ok) => ok
+            .Err(_) => false
+        }
+    }
+
+    let mut_sched_overlap = verify.check(.{ name: "t32_mut_schedule_ignores_fixed_event", seed: 32002u64, trials: 64u64 }) { mut t =>
+        let ev_s = 540u64 + t.pick(2u64) * 15u64
+        let ev = FixedEvent { id: "ev", title: "Meeting", start_min: ev_s, end_min: ev_s + 60u64 }
+        let tk = TaskToSchedule { id: "tk", title: "Work", priority: .High, duration_min: 60u64, deadline_min: .None, preferred_start_min: .None }
+        let sched = buggy_schedule_ignoring_events(
+            brulion_dates.Date { year: 2026i64, month: 12u8, day: 27u8 },
+            [ev],
+            [tk],
+            WorkHoursConfig.default_config(),
+        )
+        !has_scheduled_overlaps(sched)
+    }
+
+    let mut_streak_nonmono = verify.check(.{ name: "t32_mut_streak_non_monotonic", seed: 32003u64, trials: 128u64 }) { mut t =>
+        let base_ep = brulion_dates.date_to_epoch_days(brulion_dates.Date { year: 2026i64, month: 12u8, day: 1u8 })
+        let today = brulion_dates.epoch_days_to_date(base_ep + 10i64)
+        let d1 = brulion_dates.epoch_days_to_date(base_ep + 8i64)
+        let d2 = brulion_dates.epoch_days_to_date(base_ep + 9i64)
+        let d3 = brulion_dates.epoch_days_to_date(base_ep + 10i64)
+        let extra = brulion_dates.epoch_days_to_date(base_ep + t.pick(5u64).to_i64())
+        let s1 = buggy_unsorted_streak([d1, d2, d3], today)
+        let s2 = buggy_unsorted_streak([d1, d2, d3, extra], today)
+        s2.current_streak >= s1.current_streak
+    }
+
+    verify.assert_all_break([
+        verify.breaks(
+            "quota_fail_open_on_failure",
+            mut_fail_open_model,
+            .{ kind: .Some(.Custom("quota_fail_closed_violated")) },
+        )
+        verify.breaks(
+            "quota_allows_over_budget",
+            mut_over_budget_model,
+            .{ kind: .Some(.Custom("quota_allows_over_budget")) },
+        )
+        verify.breaks(
+            "ledger_double_counts_duplicate_key",
+            mut_dup_model,
+            .{ kind: .Some(.Custom("ledger_double_counts_duplicate_key")) },
+        )
+        verify.breaks("real_sut_quota_fail_open", mut_fail_open_real, .{})
+        verify.breaks("real_sut_double_counts_duplicate", mut_dup_real, .{})
+        verify.breaks("periodic_iso_week_always_52", mut_iso52, .{})
+        verify.breaks("schedule_ignores_fixed_event_overlap", mut_sched_overlap, .{})
+        verify.breaks("streak_non_monotonic_reset", mut_streak_nonmono, .{})
+    ])
+    let _ = dbg("PROOF[Theorem 32E - Mutation gates]: 8/8 caught (quota_fail_open_on_failure, quota_allows_over_budget, ledger_double_counts_duplicate_key, real_sut_quota_fail_open, real_sut_double_counts_duplicate, periodic_iso_week_always_52, schedule_ignores_fixed_event_overlap, streak_non_monotonic_reset)")
+}
+
+test "PROVED Theorem 32B: 400/400 PBT periodic prev/next bijection across leap years & ISO 52/53-week boundaries" {
+    verify.property(.{ name: "theorem32_periodic_bijection_property", seed: 20261232u64, trials: 400u64, shrink_replays: 128u64 }) { mut t =>
+        periodic_bijection_trial(mut t)
+    }
+    let sampled = verify.check(.{ name: "theorem32_periodic_bijection_check", seed: 20261233u64, trials: 400u64, shrink_replays: 128u64 }) { mut t =>
+        periodic_bijection_trial(mut t)
+    }
+    sampled.assert_ok()
+    if sampled is .Sampled { accepted, rejected, masked } {
+        assert accepted == 400u64 && rejected == 0u64
+        let _ = dbg("PROOF[Theorem 32B - Periodic Bijection PBT]: accepted=${accepted} rejected=${rejected} masked=${masked}")
+    }
+}
+
+test "PROVED Theorem 32C: 400/400 PBT day schedule non-overlap, break buffer & work-window containment" {
+    verify.property(.{ name: "theorem32_schedule_non_overlap_property", seed: 20261234u64, trials: 400u64, shrink_replays: 128u64 }) { mut t =>
+        schedule_invariant_trial(mut t)
+    }
+    let sampled = verify.check(.{ name: "theorem32_schedule_non_overlap_check", seed: 20261235u64, trials: 400u64, shrink_replays: 128u64 }) { mut t =>
+        schedule_invariant_trial(mut t)
+    }
+    sampled.assert_ok()
+    if sampled is .Sampled { accepted, rejected, masked } {
+        assert accepted == 400u64 && rejected == 0u64
+        let _ = dbg("PROOF[Theorem 32C - Schedule Non-Overlap PBT]: accepted=${accepted} rejected=${rejected} masked=${masked}")
+    }
+}
+
+test "PROVED Theorem 32D: 400/400 PBT monotonic vault writing streak calculation" {
+    verify.property(.{ name: "theorem32_streak_monotonic_property", seed: 20261236u64, trials: 400u64, shrink_replays: 128u64 }) { mut t =>
+        streak_monotonic_trial(mut t)
+    }
+    let sampled = verify.check(.{ name: "theorem32_streak_monotonic_check", seed: 20261237u64, trials: 400u64, shrink_replays: 128u64 }) { mut t =>
+        streak_monotonic_trial(mut t)
+    }
+    sampled.assert_ok()
+    if sampled is .Sampled { accepted, rejected, masked } {
+        assert accepted == 400u64 && rejected == 0u64
+        let _ = dbg("PROOF[Theorem 32D - Monotonic Writing Streak PBT]: accepted=${accepted} rejected=${rejected} masked=${masked}")
+    }
+}

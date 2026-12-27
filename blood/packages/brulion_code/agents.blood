@@ -1,0 +1,609 @@
+namespace brulion_code
+
+/// Single message turn inside an AI Agent conversation thread.
+@derive(Eq, Show, std.Json)
+pub struct ChatTurn {
+    pub id: str
+    pub role: str
+    pub content: str
+    pub created_at: str
+    pub status: str
+}
+
+/// Device-local AI Agent conversation thread persisted in `.brulion/chats/<thread-id>.json`.
+@derive(Eq, Show, std.Json)
+pub struct AgentThread {
+    pub id: str
+    pub title: str
+    pub project_id: str
+    pub agent: str
+    pub created_at: str
+    pub updated_at: str
+    pub forked_from: Option<str>
+    pub turns: Vec<ChatTurn>
+}
+
+/// Input parameters for recording a turn via `agents_record_turn`.
+@derive(Eq, Show, std.Json)
+pub struct RecordTurnInput {
+    pub thread_id: str
+    pub role: str
+    pub content: str
+    pub now_iso: str
+    pub status: str = "complete"
+}
+
+/// Input parameters for sending a prompt via `agents_send`.
+@derive(Eq, Show, std.Json)
+pub struct AgentSendRequest {
+    pub thread_id: str
+    pub prompt: str
+    pub provider: str
+    pub now_iso: str
+}
+
+priv struct ThreadSeed {
+    pub thread_id: str
+    pub seed_text: str
+    pub default_agent: str
+    pub now_iso: str
+}
+
+@derive(Eq, Show, std.Json)
+priv struct DeletedChatMeta {
+    pub original_path: str
+    pub deleted_at: str
+    pub size_bytes: u64
+    pub is_folder: bool
+}
+
+/// Lists all AI Agent threads stored under `.brulion/chats/*.json`, sorted newest-first
+/// by `updated_at` (with ascending `id` tie-breaker).
+pub fn agents_list(root: str) -> Vec<AgentThread>
+    needs { std.sys.Fs }
+    fails { CodeError }
+{
+    let clean_root = validate_vault_root(root)?
+    let chats_dir = join_confined(clean_root, ".brulion/chats")?
+    let dir_exists = std.sys.Fs.exists(chats_dir) catch {
+        _ => fail .IoError
+    }
+    if !dir_exists {
+        return []
+    }
+    let entries = std.sys.Fs.list(chats_dir) catch {
+        _ => fail .IoError
+    }
+    let threads: Vec<AgentThread> = []
+    for entry in entries {
+        if entry.kind is .Dir {
+            continue
+        }
+        let name = entry.name
+        if name.starts_with(".") || brulion_vault.is_temp_or_conflict_name(name) {
+            continue
+        }
+        if !brulion_vault.fold_case(name).ends_with(".json") {
+            continue
+        }
+        let rel = ".brulion/chats/$name"
+        let full = join_confined(clean_root, rel)?
+        let raw = std.sys.Fs.read_text(full) catch {
+            std.sys.IoError { .. } => fail .IoError
+            std.Malformed { .. } => fail .MalformedData
+        }
+        let parsed = std.json.decode<AgentThread>(raw) catch {
+            _ => fail .MalformedData
+        }
+        threads.push(move parsed)
+    }
+    threads.sort_by { (a: AgentThread, b: AgentThread) -> Ordering =>
+        match b.updated_at.cmp(a.updated_at) {
+            .Equal => a.id.cmp(b.id)
+            ord => ord
+        }
+    }
+    threads
+}
+
+/// Loads a single AI Agent thread by strictly validated single-segment `thread_id`.
+pub fn agents_get(root: str, thread_id: str) -> AgentThread
+    needs { std.sys.Fs }
+    fails { CodeError }
+{
+    let clean_root = validate_vault_root(root)?
+    let clean_id = validate_safe_id(thread_id)?
+    let maybe_raw = read_optional_confined_text(clean_root, ".brulion/chats/${clean_id}.json")?
+    match maybe_raw {
+        .None => fail .NotFound
+        .Some(raw) => std.json.decode<AgentThread>(raw) catch {
+            _ => fail .MalformedData
+        }
+    }
+}
+
+/// Records a turn into `.brulion/chats/<thread-id>.json`, creating the thread if it does not yet exist.
+/// Enforces strict single-segment `thread_id` jail and valid roles (`user`/`assistant`/`system`/`tool`).
+pub fn agents_record_turn(root: str, input: RecordTurnInput) -> AgentThread
+    needs { std.sys.Fs }
+    fails { CodeError }
+{
+    let clean_root = validate_vault_root(root)?
+    let clean_id = validate_safe_id(input.thread_id)?
+    let clean_role = validate_turn_role(input.role)?
+    let clean_status = if input.status.trim().is_empty() { "complete" } else { input.status.trim() }
+
+    let thread = load_or_create_thread(
+        clean_root,
+        ThreadSeed {
+            thread_id: clean_id
+            seed_text: input.content.clone()
+            default_agent: "brulion-local"
+            now_iso: input.now_iso.clone()
+        },
+    )?
+    let next_idx = thread.turns.len() + 1u64
+    let turn = ChatTurn {
+        id: "turn_${next_idx}"
+        role: clean_role
+        content: input.content.clone()
+        created_at: input.now_iso.clone()
+        status: clean_status
+    }
+    thread.turns.push(move turn)
+    thread.updated_at = input.now_iso.clone()
+    save_thread(clean_root, thread)?
+    thread
+}
+
+/// Creates an immutable checkpoint fork of `thread_id` containing the exact turn prefix `0..=up_to_turn_idx`.
+///
+/// The parent thread file on disk is NEVER modified; subsequent edits or turns on the returned child
+/// thread are written only to the child's own `.brulion/chats/<child-id>.json` file.
+pub fn agents_fork(
+    root: str,
+    thread_id: str,
+    up_to_turn_idx: u64,
+    new_title: str,
+    now_iso: str,
+) -> AgentThread
+    needs { std.sys.Fs }
+    fails { CodeError }
+{
+    let clean_root = validate_vault_root(root)?
+    let parent = agents_get(clean_root, thread_id)?
+    if parent.turns.is_empty() || up_to_turn_idx >= parent.turns.len() {
+        fail .InvalidInput
+    }
+
+    let copied_turns: Vec<ChatTurn> = []
+    let end_exclusive = up_to_turn_idx + 1u64
+    for i in 0..end_exclusive {
+        let src = parent.turns[i]
+        copied_turns.push(ChatTurn {
+            id: src.id.clone()
+            role: src.role.clone()
+            content: src.content.clone()
+            created_at: src.created_at.clone()
+            status: src.status.clone()
+        })
+    }
+
+    let child_id = allocate_unique_fork_id(clean_root, parent.id, up_to_turn_idx)?
+    let trimmed_title = new_title.trim()
+    let title = if trimmed_title.is_empty() {
+        "${parent.title} (fork)"
+    } else {
+        trimmed_title
+    }
+    let child = AgentThread {
+        id: child_id
+        title
+        project_id: parent.project_id.clone()
+        agent: parent.agent.clone()
+        created_at: now_iso.clone()
+        updated_at: now_iso.clone()
+        forked_from: .Some(parent.id.clone())
+        turns: copied_turns
+    }
+    save_thread(clean_root, child)?
+    child
+}
+
+/// Renames an existing AI Agent thread in `.brulion/chats/<thread-id>.json`.
+pub fn agents_rename(root: str, thread_id: str, new_title: str) -> AgentThread
+    needs { std.sys.Fs }
+    fails { CodeError }
+{
+    let clean_root = validate_vault_root(root)?
+    let trimmed_title = new_title.trim()
+    if trimmed_title.is_empty() {
+        fail .InvalidName
+    }
+    let thread = agents_get(clean_root, thread_id)?
+    thread.title = trimmed_title
+    save_thread(clean_root, thread)?
+    thread
+}
+
+/// Deletes an AI Agent thread safely by archiving its JSON into `.trash/` before removing
+/// `.brulion/chats/<thread-id>.json`.
+pub fn agents_delete(root: str, thread_id: str, deleted_at: str = "") -> bool
+    needs { std.sys.Fs }
+    fails { CodeError }
+{
+    let clean_root = validate_vault_root(root)?
+    let clean_id = validate_safe_id(thread_id)?
+    let rel = ".brulion/chats/${clean_id}.json"
+    let full = join_confined(clean_root, rel)?
+    let ex = std.sys.Fs.exists(full) catch {
+        _ => fail .IoError
+    }
+    if !ex {
+        fail .NotFound
+    }
+    let raw_bytes = std.sys.Fs.read(full) catch {
+        _ => fail .IoError
+    }
+
+    let trash_dir = join_confined(clean_root, ".trash")?
+    std.sys.Fs.make_dir_all(trash_dir) catch {
+        _ => fail .IoError
+    }
+
+    let fp = content_fingerprint_bytes(raw_bytes.view_of())
+    let h8 = slice_bytes_str(fp, 0u64, 8u64)
+    let base_entry = "chat_${clean_id}_${h8}"
+    let entry_id = allocate_unique_trash_chat_id(clean_root, base_entry)?
+    let data_full = join_confined(clean_root, ".trash/${entry_id}.json")?
+    let meta_full = join_confined(clean_root, ".trash/${entry_id}.meta.json")?
+
+    let meta = DeletedChatMeta {
+        original_path: rel
+        deleted_at: deleted_at.clone()
+        size_bytes: raw_bytes.len()
+        is_folder: false
+    }
+    let meta_json = std.json.encode(meta)
+
+    // Archive bytes + metadata first before unlinking live thread file.
+    std.sys.Fs.write(data_full, raw_bytes) catch {
+        _ => fail .IoError
+    }
+    std.sys.write_text(meta_full, "${meta_json}\n") catch {
+        _ => fail .IoError
+    }
+    std.sys.Fs.remove(full) catch {
+        _ => fail .IoError
+    }
+    true
+}
+
+/// Appends a user prompt to `.brulion/chats/<thread-id>.json` and dispatches honestly:
+///
+/// - For `"brulion-local"` slash commands (`/info`, `/search <q>`, `/tasks`): executes genuinely
+///   over `brulion_index.VaultIndex` and persists the assistant reply turn.
+/// - For external LLM providers (`"claude"`, `"openai"`, `"gemini"`, `"ollama"`, `"acp"`), or
+///   free-form AI prompts on `"brulion-local"`: persists the user turn with
+///   `status: "awaiting_host_provider"` and fails closed with `.HostLlmProviderRequired`
+///   (ZERO fake AI replies).
+pub fn agents_send(root: str, req: AgentSendRequest) -> AgentThread
+    needs { std.sys.Fs }
+    fails { CodeError }
+{
+    let clean_root = validate_vault_root(root)?
+    let clean_id = validate_safe_id(req.thread_id)?
+    let trimmed_prompt = req.prompt.trim()
+    if trimmed_prompt.is_empty() {
+        fail .InvalidInput
+    }
+    let prov = brulion_vault.fold_case(req.provider.trim())
+    if prov.is_empty() {
+        fail .InvalidInput
+    }
+
+    if is_external_llm_provider(prov) {
+        let thread = load_or_create_thread(
+            clean_root,
+            ThreadSeed {
+                thread_id: clean_id
+                seed_text: trimmed_prompt.clone()
+                default_agent: prov.clone()
+                now_iso: req.now_iso.clone()
+            },
+        )?
+        thread.agent = prov
+        let next_idx = thread.turns.len() + 1u64
+        thread.turns.push(ChatTurn {
+            id: "turn_${next_idx}"
+            role: "user"
+            content: trimmed_prompt
+            created_at: req.now_iso.clone()
+            status: "awaiting_host_provider"
+        })
+        thread.updated_at = req.now_iso.clone()
+        save_thread(clean_root, thread)?
+        fail .HostLlmProviderRequired
+    }
+
+    if prov != "brulion-local" {
+        fail .InvalidInput
+    }
+
+    // Local `"brulion-local"` execution: only genuine vault slash commands run natively in Blood.
+    let maybe_reply = try_execute_local_slash(clean_root, trimmed_prompt)?
+    match maybe_reply {
+        .None => {
+            let thread = load_or_create_thread(
+                clean_root,
+                ThreadSeed {
+                    thread_id: clean_id
+                    seed_text: trimmed_prompt.clone()
+                    default_agent: prov.clone()
+                    now_iso: req.now_iso.clone()
+                },
+            )?
+            thread.agent = prov
+            let next_idx = thread.turns.len() + 1u64
+            thread.turns.push(ChatTurn {
+                id: "turn_${next_idx}"
+                role: "user"
+                content: trimmed_prompt
+                created_at: req.now_iso.clone()
+                status: "awaiting_host_provider"
+            })
+            thread.updated_at = req.now_iso.clone()
+            save_thread(clean_root, thread)?
+            fail .HostLlmProviderRequired
+        }
+        .Some(reply_text) => {
+            let thread = load_or_create_thread(
+                clean_root,
+                ThreadSeed {
+                    thread_id: clean_id
+                    seed_text: trimmed_prompt.clone()
+                    default_agent: prov.clone()
+                    now_iso: req.now_iso.clone()
+                },
+            )?
+            thread.agent = prov
+            let user_idx = thread.turns.len() + 1u64
+            thread.turns.push(ChatTurn {
+                id: "turn_${user_idx}"
+                role: "user"
+                content: trimmed_prompt
+                created_at: req.now_iso.clone()
+                status: "complete"
+            })
+            let asst_idx = thread.turns.len() + 1u64
+            thread.turns.push(ChatTurn {
+                id: "turn_${asst_idx}"
+                role: "assistant"
+                content: reply_text
+                created_at: req.now_iso.clone()
+                status: "complete"
+            })
+            thread.updated_at = req.now_iso.clone()
+            save_thread(clean_root, thread)?
+            thread
+        }
+    }
+}
+
+priv fn is_external_llm_provider(prov: str) -> bool {
+    prov == "claude"
+        || prov == "openai"
+        || prov == "gemini"
+        || prov == "ollama"
+        || prov == "acp"
+}
+
+priv fn try_execute_local_slash(clean_root: str, prompt: str) -> Option<str>
+    needs { std.sys.Fs }
+    fails { CodeError }
+{
+    let lo = brulion_vault.fold_case(prompt)
+    if lo == "/info" {
+        let idx = build_vault_index(clean_root)?
+        let page_count = idx.page_count()
+        let open_tasks = idx.all_tasks(false)
+        let all_tasks = idx.all_tasks(true)
+        let tags = Set.new<str>()
+        let link_count = 0u64
+        for k in idx.pages.keys_view() {
+            if idx.pages.get_view(k) is .Some(p) {
+                link_count = link_count + p.parsed.links.len()
+                for tg in p.parsed.tags {
+                    let tg_s = tg.clone()
+                    let _ = tags.insert(brulion_vault.fold_case(tg_s))
+                }
+            }
+        }
+        let summary = "Vault info: ${page_count} pages, ${open_tasks.len()} open tasks (${all_tasks.len()} total), ${tags.len()} unique tags, ${link_count} links."
+        return .Some(summary)
+    }
+
+    if lo == "/tasks" {
+        let idx = build_vault_index(clean_root)?
+        let tasks = idx.all_tasks(false)
+        tasks.sort_by { (a: brulion_index.IndexedTask, b: brulion_index.IndexedTask) -> Ordering =>
+            match a.path.cmp(b.path) {
+                .Equal => a.line_idx.cmp(b.line_idx)
+                ord => ord
+            }
+        }
+        if tasks.is_empty() {
+            return .Some("Open tasks (0): none.")
+        }
+        let out = std.text.Builder.with_capacity(256u64)
+        out.push_str("Open tasks (${tasks.len()}):\n")
+        for t in tasks {
+            let line_no = t.line_idx + 1u64
+            out.push_str("- [${t.path}:${line_no}] ${t.text}\n")
+        }
+        return .Some(out.finish().trim())
+    }
+
+    if lo == "/search" || lo.starts_with("/search ") {
+        let query = if prompt.len() > 7u64 {
+            slice_bytes_str(prompt, 7u64, prompt.len()).trim()
+        } else {
+            ""
+        }
+        if query.is_empty() {
+            fail .InvalidInput
+        }
+        let idx = build_vault_index(clean_root)?
+        let hits = idx.search(query)
+        if hits.is_empty() {
+            return .Some("Search '${query}': 0 matches.")
+        }
+        let out = std.text.Builder.with_capacity(256u64)
+        out.push_str("Search '${query}' (${hits.len()} matches):\n")
+        for h in hits {
+            out.push_str("- ${h.title} (${h.path}, score=${h.score}): ${h.snippet}\n")
+        }
+        return .Some(out.finish().trim())
+    }
+
+    .None
+}
+
+priv fn validate_turn_role(role: str) -> str fails { CodeError } {
+    let lo = brulion_vault.fold_case(role.trim())
+    if lo == "user" || lo == "assistant" || lo == "system" || lo == "tool" {
+        lo
+    } else {
+        fail .InvalidInput
+    }
+}
+
+priv fn load_or_create_thread(clean_root: str, seed: ThreadSeed) -> AgentThread
+    needs { std.sys.Fs }
+    fails { CodeError }
+{
+    let maybe_raw = read_optional_confined_text(clean_root, ".brulion/chats/${seed.thread_id}.json")?
+    match maybe_raw {
+        .Some(raw) => std.json.decode<AgentThread>(raw) catch {
+            _ => fail .MalformedData
+        }
+        .None => {
+            let title = derive_thread_title(seed.seed_text, seed.thread_id)
+            AgentThread {
+                id: seed.thread_id.clone()
+                title
+                project_id: ""
+                agent: seed.default_agent.clone()
+                created_at: seed.now_iso.clone()
+                updated_at: seed.now_iso.clone()
+                forked_from: .None
+                turns: []
+            }
+        }
+    }
+}
+
+priv fn save_thread(clean_root: str, thread: AgentThread) -> ()
+    needs { std.sys.Fs }
+    fails { CodeError }
+{
+    let clean_id = validate_safe_id(thread.id)?
+    let _ = ensure_brulion_dir(clean_root, "chats")?
+    let payload = std.json.encode(thread)
+    write_confined_text(clean_root, ".brulion/chats/${clean_id}.json", "${payload}\n")?
+}
+
+priv fn derive_thread_title(content: str, fallback: str) -> str {
+    let first_line = content.trim()
+    let b: [u8] = first_line
+    let end = b.len()
+    for i in 0..b.len() {
+        if b[i] == 10u8 || b[i] == 13u8 {
+            end = i
+            break
+        }
+    }
+    let line = slice_bytes_str(first_line, 0u64, end).trim()
+    if line.is_empty() {
+        fallback.clone()
+    } else if line.len() > 72u64 {
+        let clipped = std.text.Builder.with_capacity(72u64)
+        let count = 0u64
+        for cp in line.chars() {
+            if count >= 60u64 {
+                break
+            }
+            let tmp = std.bytes.Bytes.with_capacity(4u64)
+            brulion_vault.push_codepoint(mut tmp, cp)
+            let piece = tmp.to_str() ?? ""
+            if clipped.len() + piece.len() > 72u64 {
+                break
+            }
+            clipped.push_str(piece)
+            count = count + 1u64
+        }
+        clipped.finish()
+    } else {
+        line
+    }
+}
+
+priv fn allocate_unique_fork_id(clean_root: str, parent_id: str, turn_idx: u64) -> str
+    needs { std.sys.Fs }
+    fails { CodeError }
+{
+    // Keep prefix bounded so repeated forks of forks stay well within 160-byte safe ID limit.
+    let prefix = if parent_id.len() > 80u64 {
+        slice_bytes_str(parent_id, 0u64, 80u64)
+    } else {
+        parent_id.clone()
+    }
+    let counter = 1u64
+    loop {
+        let cand = "${prefix}_fork_${turn_idx}_${counter}"
+        let safe = validate_safe_id(cand)?
+        let full = join_confined(clean_root, ".brulion/chats/${safe}.json")?
+        let exists = std.sys.Fs.exists(full) catch {
+            _ => fail .IoError
+        }
+        if !exists {
+            return safe
+        }
+        counter = counter + 1u64
+        if counter > 10000u64 {
+            fail .IoError
+        }
+    }
+}
+
+priv fn allocate_unique_trash_chat_id(clean_root: str, base_raw: str) -> str
+    needs { std.sys.Fs }
+    fails { CodeError }
+{
+    let base = if base_raw.len() > 120u64 {
+        slice_bytes_str(base_raw, 0u64, 120u64)
+    } else {
+        base_raw.clone()
+    }
+    let probe = base.clone()
+    let counter = 1u64
+    loop {
+        let safe = validate_safe_id(probe)?
+        let data_full = join_confined(clean_root, ".trash/${safe}.json")?
+        let meta_full = join_confined(clean_root, ".trash/${safe}.meta.json")?
+        let d_ex = std.sys.Fs.exists(data_full) catch {
+            _ => fail .IoError
+        }
+        let m_ex = std.sys.Fs.exists(meta_full) catch {
+            _ => fail .IoError
+        }
+        if !d_ex && !m_ex {
+            return safe
+        }
+        probe = "${base}_${counter}"
+        counter = counter + 1u64
+        if counter > 10000u64 {
+            fail .IoError
+        }
+    }
+}

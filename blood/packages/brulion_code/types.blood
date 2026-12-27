@@ -1,0 +1,257 @@
+namespace brulion_code
+
+/// Error returned by `brulion_code` operations (Macros, Extensions Governance/Sandbox,
+/// Code Mode Projects, and AI Agent Threads).
+///
+/// Every capability boundary fails closed explicitly (`NotApproved`, `Disabled`,
+/// `FingerprintMismatch`, `MacroCycleOrDepthLimit`, `HostSandboxVmRequired`,
+/// `HostLlmProviderRequired`) — never with fake success stubs.
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum CodeError {
+    InvalidPath
+    InvalidName
+    InvalidInput
+    NotFound
+    AlreadyExists
+    MacroCycleOrDepthLimit
+    NotApproved
+    Disabled
+    FingerprintMismatch
+    HostSandboxVmRequired
+    HostLlmProviderRequired
+    IoError
+    MalformedData
+}
+
+/// Computes a deterministic 64-character lowercase hex 256-bit content fingerprint using
+/// 4 independent seeded FNV-1a 64-bit lanes (zero dependency on unaudited `std.crypto`).
+///
+/// Used for the device-local Extension Version Approval Gate so any single-byte edit
+/// immediately invalidates prior approval.
+pub fn content_fingerprint(src: str) -> str {
+    let b: [u8] = src
+    content_fingerprint_bytes(b)
+}
+
+/// Computes a deterministic 64-char lowercase hex 256-bit 4-lane FNV-1a fingerprint over raw bytes.
+pub fn content_fingerprint_bytes(data: [u8]) -> str {
+    let h0 = 0xcbf29ce484222325u64
+    let h1 = 0x84222325cbf29ce4u64
+    let h2 = 0x9e3779b97f4a7c15u64
+    let h3 = 0x517cc1b727220a95u64
+    let p0 = 0x100000001b3u64
+    let p1 = 0x100000001b5u64
+    for i in 0..data.len() {
+        let b = data[i].to_u64()
+        h0 = (h0 ^ b).wrapping_mul(p0)
+        h1 = (h1 ^ b.wrapping_add(i)).wrapping_mul(p1)
+        h2 = (h2 ^ b.wrapping_mul(31u64)).wrapping_mul(p0)
+        h3 = (h3 ^ (b ^ i.wrapping_mul(17u64))).wrapping_mul(p1)
+    }
+    let len_tag = data.len()
+    h0 = (h0 ^ len_tag).wrapping_mul(p0)
+    h1 = (h1 ^ len_tag.wrapping_mul(3u64)).wrapping_mul(p1)
+    h2 = (h2 ^ len_tag.wrapping_mul(7u64)).wrapping_mul(p0)
+    h3 = (h3 ^ len_tag.wrapping_mul(13u64)).wrapping_mul(p1)
+    let out = std.text.Builder.with_capacity(64u64)
+    out.push_hex(h0, 16u64, std.enc.Case.Lower)
+    out.push_hex(h1, 16u64, std.enc.Case.Lower)
+    out.push_hex(h2, 16u64, std.enc.Case.Lower)
+    out.push_hex(h3, 16u64, std.enc.Case.Lower)
+    out.finish()
+}
+
+/// Computes the combined approval fingerprint of an extension's source text plus an optional
+/// companion `.wasm` binary payload (domain-separated so binary swaps always invalidate approval).
+pub fn content_fingerprint_with_companion(src: str, companion: Option<Vec<u8>>) -> str {
+    match companion {
+        .None => content_fingerprint(src)
+        .Some(extra) => {
+            let buf = std.bytes.Bytes.with_capacity(src.len() + 24u64 + extra.len())
+            buf.push_str(src)
+            buf.push_byte(0u8)
+            buf.push_str("brulion-companion-wasm")
+            buf.push_byte(0u8)
+            buf.push_bytes(extra.view_of())
+            content_fingerprint_bytes(buf.view_of())
+        }
+    }
+}
+
+/// Validates and normalizes `vault_root` (non-empty, zero NUL bytes, trailing slashes stripped).
+priv fn validate_vault_root(root: str) -> str fails { CodeError } {
+    let b: [u8] = root
+    if b.len() == 0u64 {
+        fail .InvalidPath
+    }
+    for i in 0..b.len() {
+        if b[i] == 0u8 {
+            fail .InvalidPath
+        }
+    }
+    let end = b.len()
+    while end > 1u64 && b[end - 1u64] == 47u8 {
+        end = end - 1u64
+    }
+    if end == b.len() {
+        root.clone()
+    } else {
+        let out = std.bytes.Bytes.with_capacity(end)
+        out.push_bytes(b[0..end])
+        out.to_str() catch {
+            _ => fail .InvalidPath
+        }
+    }
+}
+
+/// Joins a relative path inside `clean_root` and enforces strict `brulion_vault.is_confined_to`.
+priv fn join_confined(clean_root: str, rel: str) -> str fails { CodeError } {
+    if rel.is_empty() {
+        fail .InvalidPath
+    }
+    let full = if clean_root == "/" {
+        "/$rel"
+    } else {
+        "$clean_root/$rel"
+    }
+    if !brulion_vault.is_confined_to(clean_root, full) {
+        fail .InvalidPath
+    }
+    full
+}
+
+/// Strict single-segment identifier jail (`thread_id`, `question_id`, `entry_id`, `project_id`):
+/// non-empty, <= 160 bytes, strictly ASCII `[A-Za-z0-9_-]`, no leading dot, no path separators,
+/// no traversal segments, and not a Windows reserved device name.
+pub fn validate_safe_id(id: str) -> str fails { CodeError } {
+    let b: [u8] = id
+    if b.len() == 0u64 || b.len() > 160u64 {
+        fail .InvalidPath
+    }
+    if b[0u64] == 46u8 {
+        fail .InvalidPath
+    }
+    for i in 0..b.len() {
+        let ch = b[i]
+        let ok = (ch >= 48u8 && ch <= 57u8)
+            || (ch >= 65u8 && ch <= 90u8)
+            || (ch >= 97u8 && ch <= 122u8)
+            || ch == 45u8
+            || ch == 95u8
+        if !ok {
+            fail .InvalidPath
+        }
+    }
+    if brulion_vault.is_windows_reserved(id) {
+        fail .InvalidPath
+    }
+    id.clone()
+}
+
+/// Ensures `.brulion` (or a subdirectory under `.brulion/`) exists inside `clean_root`.
+priv fn ensure_brulion_dir(clean_root: str, subdir: str) -> str
+    needs { std.sys.Fs }
+    fails { CodeError }
+{
+    let rel = if subdir.is_empty() {
+        ".brulion"
+    } else {
+        ".brulion/$subdir"
+    }
+    let full = join_confined(clean_root, rel)?
+    std.sys.Fs.make_dir_all(full) catch {
+        _ => fail .IoError
+    }
+    full
+}
+
+/// Reads a UTF-8 file if it exists inside `clean_root`, returning `.None` when absent.
+priv fn read_optional_confined_text(clean_root: str, rel: str) -> Option<str>
+    needs { std.sys.Fs }
+    fails { CodeError }
+{
+    let full = join_confined(clean_root, rel)?
+    let ex = std.sys.Fs.exists(full) catch {
+        _ => fail .IoError
+    }
+    if !ex {
+        return .None
+    }
+    let txt = std.sys.Fs.read_text(full) catch {
+        std.sys.IoError { .. } => fail .IoError
+        std.Malformed { .. } => fail .MalformedData
+    }
+    .Some(txt)
+}
+
+/// Writes UTF-8 JSON text inside `.brulion/` (creating `.brulion/` if missing).
+priv fn write_confined_text(clean_root: str, rel: str, content: str) -> ()
+    needs { std.sys.Fs }
+    fails { CodeError }
+{
+    let full = join_confined(clean_root, rel)?
+    let parent = brulion_vault.parent_folder(rel)
+    if !parent.is_empty() {
+        let parent_full = join_confined(clean_root, parent)?
+        std.sys.Fs.make_dir_all(parent_full) catch {
+            _ => fail .IoError
+        }
+    }
+    std.sys.write_text(full, content) catch {
+        _ => fail .IoError
+    }
+}
+
+/// Loads all indexable Markdown files from `clean_root` into a fresh `brulion_index.VaultIndex`.
+priv fn build_vault_index(clean_root: str) -> brulion_index.VaultIndex
+    needs { std.sys.Fs }
+    fails { CodeError }
+{
+    let files = brulion_vault.list_markdown_files(clean_root) catch {
+        std.sys.IoError { .. } => fail .IoError
+        _ => fail .InvalidPath
+    }
+    let idx = brulion_index.VaultIndex.new()
+    for rel in files {
+        let body = brulion_vault.read_note(clean_root, rel) catch {
+            std.sys.IoError { .. } => fail .IoError
+            std.Malformed { .. } => fail .MalformedData
+            _ => fail .InvalidPath
+        }
+        let _ = idx.upsert(rel, body) catch {
+            _ => fail .InvalidPath
+        }
+    }
+    idx
+}
+
+/// Extracts a safe UTF-8 substring slice `[start..end]` by byte bounds.
+priv fn slice_bytes_str(s: str, start: u64, end: u64) -> str {
+    let b: [u8] = s
+    if start >= end || start >= b.len() {
+        return ""
+    }
+    let clamped_end = if end > b.len() { b.len() } else { end }
+    let out = std.bytes.Bytes.with_capacity(clamped_end - start)
+    out.push_bytes(b[start..clamped_end])
+    out.to_str() ?? ""
+}
+
+/// Formats a floating-point value rounded to 1 decimal place (deterministic, locale-independent `.`).
+priv fn format_f64_1dp(x: f64) -> str {
+    let scaled = (x * 10.0)
+    let rounded = if scaled >= 0.0 {
+        (scaled + 0.5).to_i64()
+    } else {
+        (scaled - 0.5).to_i64()
+    }
+    let neg = rounded < 0i64
+    let abs_v = if neg { 0i64 - rounded } else { rounded }
+    let whole = abs_v / 10i64
+    let frac = abs_v % 10i64
+    if neg {
+        "-${whole}.${frac}"
+    } else {
+        "${whole}.${frac}"
+    }
+}

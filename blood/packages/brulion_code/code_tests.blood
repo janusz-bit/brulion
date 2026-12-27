@@ -1,0 +1,1623 @@
+namespace brulion_code
+
+// =============================================================================
+// Unit tests covering all 27 Brulion RPCs over MemFs (zero host disk I/O)
+// =============================================================================
+
+test "macros: save, list, delete, validation, positional params, nested args, and cycle/depth guards" {
+    provide { std.sys.MemFs } {
+        let _ = brulion_vault.init_vault("/notatki")?
+        assert macro_list("/notatki")?.is_empty()
+
+        // Invalid macro names MUST be rejected with .InvalidName
+        assert (try macro_save("/notatki", MacroDef { name: "", body: "x", description: "" })) is .Err(.InvalidName)
+        assert (try macro_save("/notatki", MacroDef { name: "   ", body: "x", description: "" })) is .Err(.InvalidName)
+        assert (try macro_save("/notatki", MacroDef { name: "1bad", body: "x", description: "" })) is .Err(.InvalidName)
+        assert (try macro_save("/notatki", MacroDef { name: "bad name", body: "x", description: "" })) is .Err(.InvalidName)
+        assert (try macro_save("/notatki", MacroDef { name: "bad/name", body: "x", description: "" })) is .Err(.InvalidName)
+        assert (try macro_delete("/notatki", "")) is .Err(.InvalidName)
+
+        // Save, list, case-insensitive upsert, and delete
+        let _ = macro_save("/notatki", MacroDef {
+            name: "greet"
+            body: "Cześć, $$1 $$2!"
+            description: "Greeting with two positional params"
+        })?
+        let _ = macro_save("/notatki", MacroDef {
+            name: "badge"
+            body: "[$$1]($$2) (cena: $$$$10)"
+            description: "Badge with escaped dollar"
+        })?
+        let _ = macro_save("/notatki", MacroDef {
+            name: "wrap"
+            body: "«$$1»"
+            description: "Guillemet wrapper"
+        })?
+
+        let listed = macro_list("/notatki")?
+        assert listed.len() == 3u64
+        assert listed[0u64].name == "badge"
+        assert listed[1u64].name == "greet"
+        assert listed[2u64].name == "wrap"
+
+        // Case-insensitive update replaces existing entry cleanly
+        let _ = macro_save("/notatki", MacroDef {
+            name: "Greet"
+            body: "Hej, $$1 $$2!"
+            description: "Updated greeting"
+        })?
+        assert macro_list("/notatki")?.len() == 3u64
+
+        let all_macros = macro_list("/notatki")?
+        let exp = macro_expand(
+            all_macros,
+            "{{greet Jan|Kowalski}} / {{wrap {{badge Żółw|https://example.com}}}} / {{unknown_var}}",
+        )?
+        assert exp.output == "Hej, Jan Kowalski! / «[Żółw](https://example.com) (cena: $$10)» / {{unknown_var}}"
+        assert exp.expanded_count == 3u64
+        assert exp.max_depth_reached == 2u64
+        assert exp.used_macros.len() == 3u64
+
+        // Positional substitution MUST be single-pass (arg containing "$2" is NOT re-substituted!)
+        let sp = macro_expand(
+            [MacroDef { name: "pair", body: "A=$$1 B=$$2", description: "" }],
+            "{{pair literal-$$2|second}}",
+        )?
+        assert sp.output == "A=literal-$$2 B=second"
+
+        // Non-cyclic DAG reuse MUST succeed
+        let dag = macro_expand(
+            [
+                MacroDef { name: "a", body: "{{b}}-{{b}}", description: "" }
+                MacroDef { name: "b", body: "ok", description: "" }
+            ],
+            "{{a}}",
+        )?
+        assert dag.output == "ok-ok"
+        assert dag.expanded_count == 3u64
+
+        // Direct self-cycle, mutual 2-cycle, and parameter-injected cycle MUST fail .MacroCycleOrDepthLimit
+        assert (try macro_expand(
+            [MacroDef { name: "self_loop", body: "{{self_loop}}", description: "" }],
+            "{{self_loop}}",
+        )) is .Err(.MacroCycleOrDepthLimit)
+
+        assert (try macro_expand(
+            [
+                MacroDef { name: "ping", body: "{{pong}}", description: "" }
+                MacroDef { name: "pong", body: "{{ping}}", description: "" }
+            ],
+            "{{ping}}",
+        )) is .Err(.MacroCycleOrDepthLimit)
+
+        assert (try macro_expand(
+            [MacroDef { name: "inj", body: "{{$$1}}", description: "" }],
+            "{{inj inj}}",
+        )) is .Err(.MacroCycleOrDepthLimit)
+
+        // Exact depth boundary: chain of 16 succeeds, chain of 17 fails even if caller passes max_depth=99
+        let chain16: Vec<MacroDef> = []
+        for i in 0u64..15u64 {
+            let next_i = i + 1u64
+            chain16.push(MacroDef { name: "c${i}", body: "{{c${next_i}}}", description: "" })
+        }
+        chain16.push(MacroDef { name: "c15", body: "bottom", description: "" })
+        let ok16 = macro_expand(chain16, "{{c0}}", 16u64)?
+        assert ok16.output == "bottom"
+        assert ok16.max_depth_reached == 16u64
+
+        let chain17: Vec<MacroDef> = []
+        for i in 0u64..16u64 {
+            let next_i = i + 1u64
+            chain17.push(MacroDef { name: "d${i}", body: "{{d${next_i}}}", description: "" })
+        }
+        chain17.push(MacroDef { name: "d16", body: "too-deep", description: "" })
+        assert (try macro_expand(chain17, "{{d0}}", 99u64)) is .Err(.MacroCycleOrDepthLimit)
+
+        // Exponential billion-laughs blowup MUST fail closed instead of hanging or exhausting memory
+        let blowup: Vec<MacroDef> = []
+        for i in 0u64..14u64 {
+            let next_i = i + 1u64
+            blowup.push(MacroDef { name: "e${i}", body: "{{e${next_i}}}{{e${next_i}}}", description: "" })
+        }
+        blowup.push(MacroDef { name: "e14", body: "boom", description: "" })
+        assert (try macro_expand(blowup, "{{e0}}", 16u64)) is .Err(.MacroCycleOrDepthLimit)
+
+        // Delete existing & missing macro
+        assert macro_delete("/notatki", "greet")?
+        assert !macro_delete("/notatki", "greet")?
+        assert macro_list("/notatki")?.len() == 2u64
+    }
+}
+
+test "extensions: catalog, Luau & WASM discovery, approval gate, TOCTOU, save_source invalidation, restore_builtin" {
+    provide { std.sys.MemFs } {
+        let _ = brulion_vault.init_vault("/vault")?
+        let today = brulion_dates.Date { year: 2026i64, month: 12u8, day: 26u8 }
+
+        // Seed notebook Luau extensions (#extension and #rozszerzenie) + WASM plugin notes (EN/PL/DE)
+        let luau_en = """
+---
+tags: [extension]
+description: Quick helper
+permissions: [write, ai]
+---
+```luau
+brulion.command("quick.hello", function(ctx) return "hi" end, { label = "Quick Hello" })
+brulion.view("quick.panel", function(ctx) return "panel" end, { label = "Quick Panel" })
+```
+"""
+        let luau_pl = """
+# Pomocnik
+#rozszerzenie
+```luau
+brulion.command("pomocnik.run", function(ctx) return "ok" end, { label = "Uruchom" })
+```
+"""
+        let wasm_en = """
+---
+tags: [plugin, wasm]
+description: Hello WASM
+permissions: [write]
+---
+```wasm+gzip
+H4sIAAAAAAAAA0tJLElUTwQAIx4vHgYAAAA=
+```
+"""
+        let wasm_pl = """
+---
+tags: [plugin, wasm]
+description: Skaner WASM
+wasm: skaner.wasm
+---
+# Skaner
+"""
+        let wasm_de = """
+---
+tags: [plugin, wasm]
+description: Rechner WASM
+---
+```wasm
+AGFzbQEAAAA=
+```
+"""
+        let regular_note = """
+# Normal Note
+```luau
+brulion.command("ignored", function() return "no" end)
+```
+```wasm
+AGFzbQEAAAA=
+```
+"""
+
+        let _ = brulion_vault.write_note("/vault", "Extensions/QuickNote.md", luau_en)?
+        let _ = brulion_vault.write_note("/vault", "Rozszerzenia/Pomocnik.md", luau_pl)?
+        let _ = brulion_vault.write_note("/vault", "Plugins/HelloWasm.md", wasm_en)?
+        let _ = brulion_vault.write_note("/vault", "Wtyczki/Skaner.md", wasm_pl)?
+        std.sys.Fs.write("/vault/Wtyczki/skaner.wasm", [0u8, 97u8, 115u8, 109u8, 1u8, 0u8, 0u8, 0u8])?
+        let _ = brulion_vault.write_note("/vault", "Erweiterungen/Rechner.md", wasm_de)?
+        let _ = brulion_vault.write_note("/vault", "Regular.md", regular_note)?
+
+        let listed = extensions_list("/vault")?
+        // 4 built-ins + 2 Luau notes + 3 WASM plugin notes = 9 (Regular.md MUST be excluded!)
+        assert listed.len() == 9u64
+        assert listed[0u64].id == "nawyki"
+        assert listed[1u64].id == "silownia"
+        assert listed[2u64].id == "fiszki"
+        assert listed[3u64].id == "asystent"
+
+        let ext_id = "page:Extensions/QuickNote.md"
+        let src = extensions_get_source("/vault", ext_id)?
+        assert src.source_fingerprint.len() == 64u64
+        assert !src.is_builtin
+        assert src.source_fingerprint == content_fingerprint(luau_en)
+
+        // Unapproved notebook extension MUST fail .NotApproved and NEVER appear in contributions
+        assert (try extensions_run_command(
+            "/vault",
+            ExtensionCommandRequest { ext_id: ext_id.clone(), command_id: "quick.hello" },
+            today,
+        )) is .Err(.NotApproved)
+        assert (try extensions_sandbox_render_view("/vault", ext_id, "quick.panel", today)) is .Err(.NotApproved)
+        assert (try extensions_activate_contribution(
+            "/vault",
+            ContributionTarget { ext_id: ext_id.clone(), kind: "command", contrib_id: "quick.hello" },
+            today,
+        )) is .Err(.NotApproved)
+        let contribs_before = extensions_contributions("/vault")?
+        for c in contribs_before {
+            assert c.ext_id != ext_id
+            assert c.ext_id != "wasm:Wtyczki/Skaner.md"
+        }
+
+        // Approval review reports unapproved status, declared permissions, and non-empty unified diff
+        let rev0 = extensions_approval_review("/vault", ext_id)?
+        assert !rev0.approved
+        assert rev0.approved_fingerprint.is_empty()
+        assert rev0.declared_permissions == ["ai", "write"]
+        assert !rev0.diff_summary.is_empty()
+
+        // TOCTOU protection: wrong fingerprint MUST be rejected with .FingerprintMismatch
+        assert (try extensions_approve_version("/vault", ext_id, "0000000000000000")) is .Err(.FingerprintMismatch)
+        assert (try extensions_approve_version("/vault", ext_id, "")) is .Err(.FingerprintMismatch)
+
+        // Exact fingerprint approval succeeds
+        let rev1 = extensions_approve_version("/vault", ext_id, rev0.source_fingerprint)?
+        assert rev1.approved
+        assert rev1.approved_fingerprint == rev1.source_fingerprint
+        assert rev1.diff_summary.is_empty()
+
+        // Approved + enabled Luau extension now surfaces in contributions, and execution fails honestly with .HostSandboxVmRequired
+        let contribs_after = extensions_contributions("/vault")?
+        let saw_quick = for c in contribs_after {
+            if c.ext_id == ext_id && c.id == "quick.hello" {
+                break true
+            }
+        } else {
+            false
+        }
+        assert saw_quick
+        assert (try extensions_run_command(
+            "/vault",
+            ExtensionCommandRequest { ext_id: ext_id.clone(), command_id: "quick.hello" },
+            today,
+        )) is .Err(.HostSandboxVmRequired)
+        assert (try extensions_sandbox_render_view("/vault", ext_id, "quick.panel", today)) is .Err(.HostSandboxVmRequired)
+
+        // Companion .wasm binary swap MUST invalidate approval immediately!
+        let wasm_id = "wasm:Wtyczki/Skaner.md"
+        let wrev0 = extensions_approval_review("/vault", wasm_id)?
+        assert !wrev0.approved
+        let wrev1 = extensions_approve_version("/vault", wasm_id, wrev0.source_fingerprint)?
+        assert wrev1.approved
+        assert (try extensions_run_command(
+            "/vault",
+            ExtensionCommandRequest { ext_id: wasm_id.clone(), command_id: "run" },
+            today,
+        )) is .Err(.HostSandboxVmRequired)
+        // Tamper companion binary on disk -> fingerprint changes -> immediately unapproved!
+        std.sys.Fs.write("/vault/Wtyczki/skaner.wasm", [0u8, 97u8, 115u8, 109u8, 2u8, 0u8, 0u8, 0u8])?
+        assert !(extensions_approval_review("/vault", wasm_id)?.approved)
+        assert (try extensions_run_command(
+            "/vault",
+            ExtensionCommandRequest { ext_id: wasm_id.clone(), command_id: "run" },
+            today,
+        )) is .Err(.NotApproved)
+
+        // Saving modified source IMMEDIATELY invalidates prior approval
+        let luau_v2 = """
+---
+tags: [extension]
+description: Quick helper v2
+permissions: [write, ai, app]
+---
+```luau
+brulion.command("quick.hello", function(ctx) return "modified" end, { label = "Quick Hello v2" })
+```
+"""
+        let saved_info = extensions_save_source("/vault", ext_id, luau_v2)?
+        assert !saved_info.approved
+        assert saved_info.source_fingerprint != rev1.source_fingerprint
+        assert (try extensions_run_command(
+            "/vault",
+            ExtensionCommandRequest { ext_id: ext_id.clone(), command_id: "quick.hello" },
+            today,
+        )) is .Err(.NotApproved)
+        let rev_after_edit = extensions_approval_review("/vault", ext_id)?
+        assert !rev_after_edit.approved
+        assert rev_after_edit.approved_fingerprint == rev1.source_fingerprint
+        assert rev_after_edit.diff_summary.contains("-brulion.command")
+        assert rev_after_edit.diff_summary.contains("+brulion.command")
+
+        // Toggle off -> .Disabled, omitted from contributions
+        let disabled_info = extensions_toggle("/vault", "nawyki", false)?
+        assert !disabled_info.enabled
+        assert (try extensions_run_command(
+            "/vault",
+            ExtensionCommandRequest { ext_id: "nawyki", command_id: "nawyki.summary" },
+            today,
+        )) is .Err(.Disabled)
+        for c in extensions_contributions("/vault")? {
+            assert c.ext_id != "nawyki"
+        }
+        let reenabled = extensions_toggle("/vault", "nawyki", true)?
+        assert reenabled.enabled
+
+        // Overriding a built-in invalidates stock approval until approved; restore_builtin returns stock execution
+        let custom_nawyki = "-- custom override\nbrulion.command(\"nawyki.custom\", function() return 1 end)\n"
+        let ovr_info = extensions_save_source("/vault", "nawyki", custom_nawyki)?
+        assert ovr_info.overridden
+        assert !ovr_info.approved
+        assert (try extensions_run_command(
+            "/vault",
+            ExtensionCommandRequest { ext_id: "nawyki", command_id: "nawyki.custom" },
+            today,
+        )) is .Err(.NotApproved)
+        let _ = extensions_approve_version("/vault", "nawyki", ovr_info.source_fingerprint)?
+        assert (try extensions_run_command(
+            "/vault",
+            ExtensionCommandRequest { ext_id: "nawyki", command_id: "nawyki.custom" },
+            today,
+        )) is .Err(.HostSandboxVmRequired)
+        let restored = extensions_restore_builtin("/vault", "nawyki")?
+        assert !restored.overridden
+        assert restored.approved
+        let res_ok = extensions_run_command(
+            "/vault",
+            ExtensionCommandRequest { ext_id: "nawyki", command_id: "nawyki.summary" },
+            today,
+        )?
+        assert res_ok.ext_id == "nawyki"
+
+        // Extension path jail MUST reject traversal and WASM notes outside Plugins/Wtyczki/Erweiterungen
+        assert (try extensions_save_source("/vault", "page:../escape.md", luau_en)) is .Err(.InvalidPath)
+        assert (try extensions_save_source("/vault", "wasm:Outside/evil.md", wasm_en)) is .Err(.InvalidPath)
+        assert (try extensions_get_source("/vault", "page:../escape.md")) is .Err(.InvalidPath)
+        assert (try extensions_approval_review("/vault", "page:../escape.md")) is .Err(.InvalidPath)
+    }
+}
+
+test "extensions: pure-Blood built-ins (nawyki, silownia, fiszki, asystent), settings, questions, and console eval" {
+    provide { std.sys.MemFs } {
+        let _ = brulion_vault.init_vault("/vault")?
+        let today = brulion_dates.Date { year: 2026i64, month: 12u8, day: 26u8 }
+
+        // Seed genuine vault data for all 4 built-ins
+        let _ = brulion_vault.write_note(
+            "/vault",
+            "Nawyki.md",
+            "# Nawyki\n- Bieganie\n  habit:: codziennie\n- [ ] Kupić buty #sport\nZobacz [[Trening]]\n",
+        )?
+        let _ = brulion_vault.write_note(
+            "/vault",
+            "journals/2026-12-25.md",
+            "# 2026-12-25\n- [x] Bieganie 5 km\n",
+        )?
+        let _ = brulion_vault.write_note(
+            "/vault",
+            "journals/2026-12-26.md",
+            "# 2026-12-26\n- [x] Bieganie 6 km\n\n## #trening FBW\n- [x] [[Przysiad]] 100 kg 5x5\n",
+        )?
+        let _ = brulion_vault.write_note(
+            "/vault",
+            "Nauka/Geografia.md",
+            "#fiszki/geografia\nStolica Polski?::Warszawa\nNajdłuższa rzeka Polski?::Wisła\n",
+        )?
+
+        // 1. Nawyki (Habits) via brulion_index
+        let nawyki_cmd = extensions_run_command(
+            "/vault",
+            ExtensionCommandRequest { ext_id: "nawyki", command_id: "nawyki.summary" },
+            today,
+        )?
+        assert nawyki_cmd.summary.contains("1 tracked")
+        assert nawyki_cmd.summary.contains("1 active streaks")
+        assert nawyki_cmd.summary.contains("2 total check-ins")
+        let nawyki_view = extensions_sandbox_render_view("/vault", "nawyki", "nawyki.streaks", today)?
+        assert nawyki_view.rows.len() == 1u64
+        assert nawyki_view.rows[0u64].contains("streak 2d")
+
+        // 2. Siłownia (Gym) via brulion_gym
+        let gym_cmd = extensions_run_command(
+            "/vault",
+            ExtensionCommandRequest { ext_id: "silownia", command_id: "silownia.summary" },
+            today,
+        )?
+        assert gym_cmd.summary.contains("1 sessions")
+        assert gym_cmd.summary.contains("2500.0 kg")
+        let gym_view = extensions_sandbox_render_view("/vault", "silownia", "silownia.analytics", today)?
+        assert gym_view.rows.len() >= 1u64
+        assert gym_view.rows[0u64].contains("100.0 kg")
+
+        // 3. Fiszki (Flashcards) via brulion_fsrs
+        let fiszki_cmd = extensions_run_command(
+            "/vault",
+            ExtensionCommandRequest { ext_id: "fiszki", command_id: "fiszki.due" },
+            today,
+        )?
+        assert fiszki_cmd.summary.contains("2 total")
+        assert fiszki_cmd.summary.contains("2 due today")
+        let fiszki_view = extensions_sandbox_render_view("/vault", "fiszki", "fiszki.decks", today)?
+        assert fiszki_view.rows.len() == 2u64
+
+        // 4. Asystent (Assistant) via brulion_index
+        let asst_cmd = extensions_run_command(
+            "/vault",
+            ExtensionCommandRequest { ext_id: "asystent", command_id: "asystent.summary" },
+            today,
+        )?
+        assert asst_cmd.summary.contains("4 pages")
+        assert asst_cmd.summary.contains("1 open tasks")
+        let asst_view = extensions_activate_contribution(
+            "/vault",
+            ContributionTarget { ext_id: "asystent", kind: "view", contrib_id: "asystent.overview" },
+            today,
+        )?
+        assert asst_view.summary.contains("Vault Overview")
+
+        // Settings: get defaults, set override, reset back to defaults
+        let s0 = extensions_get_settings("/vault", "silownia")?
+        assert s0.values.get_view("default_unit") is .Some(u) && u == "kg"
+        let s1 = extensions_set_setting(
+            "/vault",
+            ExtensionSettingInput { ext_id: "silownia", key: "default_unit", value: "lb" },
+        )?
+        assert s1.values.get_view("default_unit") is .Some(u2) && u2 == "lb"
+        let s2 = extensions_set_setting(
+            "/vault",
+            ExtensionSettingInput { ext_id: "silownia", key: "custom_flag", value: "yes" },
+        )?
+        assert s2.values.get_view("custom_flag") is .Some(cf) && cf == "yes"
+        let s3 = extensions_reset_settings("/vault", "silownia")?
+        assert s3.values.get_view("default_unit") is .Some(u3) && u3 == "kg"
+        assert s3.values.get_view("custom_flag").is_none()
+        assert (try extensions_set_setting(
+            "/vault",
+            ExtensionSettingInput { ext_id: "silownia", key: "", value: "x" },
+        )) is .Err(.InvalidName)
+
+        // Questions: ask + answer + choice validation + reject double-answer
+        let q0 = extensions_ask_question(
+            "/vault",
+            ExtensionQuestionRequest {
+                ext_id: "asystent"
+                question_id: "q_mode"
+                prompt: "Choose mode"
+                choices: ["fast", "deep"]
+            },
+        )?
+        assert !q0.answered
+        assert (try extensions_answer_question("/vault", "q_mode", "invalid")) is .Err(.InvalidInput)
+        let q1 = extensions_answer_question("/vault", "q_mode", "deep")?
+        assert q1.answered
+        assert q1.answer is .Some(ans) && ans == "deep"
+        assert (try extensions_answer_question("/vault", "q_mode", "fast")) is .Err(.InvalidInput)
+        assert (try extensions_answer_question("/vault", "../bad", "fast")) is .Err(.InvalidPath)
+        assert (try extensions_answer_question("/vault", "missing_q", "fast")) is .Err(.NotFound)
+
+        // Pure-Blood read-only sandbox console evaluation + honest VM fallback
+        let c_today = extensions_sandbox_eval_console("/vault", "brulion.today()", today)?
+        assert c_today.output == "2026-12-26"
+        let c_ver = extensions_sandbox_eval_console("/vault", "brulion.version()", today)?
+        assert c_ver.output == "0.55.0"
+        let c_pages = extensions_sandbox_eval_console("/vault", "brulion.pages()", today)?
+        assert c_pages.output.contains("Geografia")
+        let c_count = extensions_sandbox_eval_console("/vault", "#brulion.pages()", today)?
+        assert c_count.output == "4"
+        let c_search = extensions_sandbox_eval_console("/vault", "brulion.search(\"Wisla\")", today)?
+        assert c_search.output.contains("Geografia")
+        assert (try extensions_sandbox_eval_console("/vault", "   ", today)) is .Err(.InvalidInput)
+        assert (try extensions_sandbox_eval_console("/vault", "local x = 1 + 1; return x", today)) is .Err(.HostSandboxVmRequired)
+        assert (try extensions_sandbox_eval_console("/vault", "brulion.write(\"a\", \"b\")", today)) is .Err(.HostSandboxVmRequired)
+    }
+}
+
+test "projects: Polish/German slug, pinned-first local-before-remote ordering, dedup, and CRUD" {
+    assert project_slug("Projekt żółwia") == "projekt-zolwia"
+    assert project_slug("Zażółć gęślą jaźń / Über Straße") == "zazolc-gesla-jazn-uber-strasse"
+    assert project_slug("   ---   ") == "project"
+    assert project_slug("CON") == "con-project"
+    assert project_slug("../etc/passwd") == "etc-passwd"
+
+    provide { std.sys.MemFs } {
+        let _ = brulion_vault.init_vault("/vault")?
+        assert projects_list("/vault")?.is_empty()
+
+        let p1 = projects_add(
+            "/vault",
+            NewProjectInput {
+                name: "Projekt żółwia"
+                path: "/code/zolw"
+                default_agent: "claude"
+                env_mode: "worktree"
+                pinned: false
+                icon: "🐢"
+            },
+        )?
+        assert p1.id == "projekt-zolwia"
+        let p1_dup_path = projects_add(
+            "/vault",
+            NewProjectInput { name: "Inna nazwa", path: "/code/zolw" },
+        )?
+        assert p1_dup_path.id == p1.id
+        let p2 = projects_add(
+            "/vault",
+            NewProjectInput {
+                name: "Projekt żółwia"
+                path: "/code/zolw-2"
+                default_agent: "codex"
+                env_mode: "local"
+                pinned: true
+                icon: "⚡"
+            },
+        )?
+        assert p2.id == "projekt-zolwia-2"
+
+        // Save mixed local + remote projects (including a remote ID shadowed by local)
+        let mixed: Vec<CodeProject> = [
+            CodeProject { id: "rem_unpinned", name: "Remote Unpinned", path: "", pinned: false, icon: "", default_agent: "acp", env_mode: "local", remote: true }
+            CodeProject { id: "loc_unpinned", name: "Local Unpinned", path: "/code/a", pinned: false, icon: "", default_agent: "claude", env_mode: "local", remote: false }
+            CodeProject { id: "rem_pinned", name: "Remote Pinned", path: "", pinned: true, icon: "", default_agent: "acp", env_mode: "local", remote: true }
+            CodeProject { id: "loc_pinned", name: "Local Pinned", path: "/code/b", pinned: true, icon: "", default_agent: "claude", env_mode: "worktree", remote: false }
+            CodeProject { id: "loc_pinned", name: "Shadowed Remote", path: "", pinned: true, icon: "", default_agent: "acp", env_mode: "local", remote: true }
+        ]
+        let saved = projects_save("/vault", mixed)?
+        assert saved.len() == 4u64
+        // Pinned first, local before remote!
+        assert saved[0u64].id == "loc_pinned" && !saved[0u64].remote
+        assert saved[1u64].id == "rem_pinned" && saved[1u64].remote
+        assert saved[2u64].id == "loc_unpinned" && !saved[2u64].remote
+        assert saved[3u64].id == "rem_unpinned" && saved[3u64].remote
+
+        let listed = projects_list("/vault")?
+        assert listed == saved
+
+        let unpinned = projects_set_pinned("/vault", "loc_pinned", false)?
+        assert !unpinned.pinned
+        let renamed_p = projects_rename("/vault", "loc_pinned", "Local Renamed")?
+        assert renamed_p.name == "Local Renamed"
+        assert (try projects_rename("/vault", "loc_pinned", "   ")) is .Err(.InvalidName)
+        assert projects_remove("/vault", "loc_unpinned")?
+        assert !projects_remove("/vault", "loc_unpinned")?
+        assert projects_list("/vault")?.len() == 3u64
+    }
+}
+
+test "agents: thread jail, recordTurn, immutable fork, rename, delete-to-trash, local slash commands, and honest external providers" {
+    provide { std.sys.MemFs } {
+        let _ = brulion_vault.init_vault("/vault")?
+        let _ = brulion_vault.write_note(
+            "/vault",
+            "Projekty/Zolw.md",
+            "# Projekt żółwia\n- [ ] Napisać testy #code\nZobacz [[Plan]]\n",
+        )?
+        let _ = brulion_vault.write_note("/vault", "Plan.md", "# Plan\n- [x] Zrobione\n")?
+
+        // Strict single-segment thread ID jail MUST reject traversal, slashes, hidden, reserved, empty
+        assert (try agents_record_turn("/vault", RecordTurnInput { thread_id: "../evil", role: "user", content: "hi", now_iso: "2026-12-26T10:00:00Z" })) is .Err(.InvalidPath)
+        assert (try agents_record_turn("/vault", RecordTurnInput { thread_id: "a/b", role: "user", content: "hi", now_iso: "2026-12-26T10:00:00Z" })) is .Err(.InvalidPath)
+        assert (try agents_record_turn("/vault", RecordTurnInput { thread_id: "a\\b", role: "user", content: "hi", now_iso: "2026-12-26T10:00:00Z" })) is .Err(.InvalidPath)
+        assert (try agents_record_turn("/vault", RecordTurnInput { thread_id: ".hidden", role: "user", content: "hi", now_iso: "2026-12-26T10:00:00Z" })) is .Err(.InvalidPath)
+        assert (try agents_record_turn("/vault", RecordTurnInput { thread_id: "CON", role: "user", content: "hi", now_iso: "2026-12-26T10:00:00Z" })) is .Err(.InvalidPath)
+        assert (try agents_record_turn("/vault", RecordTurnInput { thread_id: "", role: "user", content: "hi", now_iso: "2026-12-26T10:00:00Z" })) is .Err(.InvalidPath)
+
+        // Record turns, rename, and fork at turn index 1 (prefix 0..=1)
+        let _ = agents_record_turn("/vault", RecordTurnInput { thread_id: "main_thread", role: "user", content: "Pierwsze pytanie", now_iso: "2026-12-26T10:00:00Z" })?
+        let _ = agents_record_turn("/vault", RecordTurnInput { thread_id: "main_thread", role: "assistant", content: "Pierwsza odpowiedź", now_iso: "2026-12-26T10:00:05Z" })?
+        let parent_before = agents_record_turn("/vault", RecordTurnInput { thread_id: "main_thread", role: "user", content: "Trzecia wiadomość", now_iso: "2026-12-26T10:00:10Z" })?
+        assert parent_before.turns.len() == 3u64
+        // Out-of-bounds fork index MUST fail .InvalidInput
+        assert (try agents_fork("/vault", "main_thread", 3u64, "Bad", "2026-12-26T10:01:00Z")) is .Err(.InvalidInput)
+
+        let forked = agents_fork("/vault", "main_thread", 1u64, "Eksperyment", "2026-12-26T10:01:00Z")?
+        assert forked.forked_from is .Some(pf) && pf == "main_thread"
+        assert forked.title == "Eksperyment"
+        assert forked.turns.len() == 2u64
+        assert forked.turns[0u64] == parent_before.turns[0u64]
+        assert forked.turns[1u64] == parent_before.turns[1u64]
+
+        // Mutate child (record turn + rename) -> parent MUST remain byte-for-byte identical!
+        let _ = agents_record_turn("/vault", RecordTurnInput { thread_id: forked.id.clone(), role: "user", content: "Nowa ścieżka w forku", now_iso: "2026-12-26T10:02:00Z" })?
+        let renamed_child = agents_rename("/vault", forked.id, "Eksperyment v2")?
+        assert renamed_child.title == "Eksperyment v2"
+        assert renamed_child.turns.len() == 3u64
+        let parent_after = agents_get("/vault", "main_thread")?
+        assert parent_after == parent_before
+
+        // Local brulion-local slash commands (/info, /search, /tasks) execute genuinely over brulion_index
+        let t_info = agents_send("/vault", AgentSendRequest { thread_id: "local_cmd", prompt: "/info", provider: "brulion-local", now_iso: "2026-12-26T11:00:00Z" })?
+        assert t_info.turns.len() == 2u64
+        assert t_info.turns[1u64].role == "assistant"
+        assert t_info.turns[1u64].content.contains("2 pages")
+        assert t_info.turns[1u64].content.contains("1 open tasks")
+
+        let t_search = agents_send("/vault", AgentSendRequest { thread_id: "local_cmd", prompt: "/search zolwia", provider: "brulion-local", now_iso: "2026-12-26T11:01:00Z" })?
+        assert t_search.turns.len() == 4u64
+        assert t_search.turns[3u64].content.contains("Zolw")
+
+        let t_tasks = agents_send("/vault", AgentSendRequest { thread_id: "local_cmd", prompt: "/tasks", provider: "brulion-local", now_iso: "2026-12-26T11:02:00Z" })?
+        assert t_tasks.turns.len() == 6u64
+        assert t_tasks.turns[5u64].content.contains("Napisać testy")
+
+        // Free-form AI prompt on brulion-local MUST NOT fabricate a reply
+        assert (try agents_send("/vault", AgentSendRequest { thread_id: "local_free", prompt: "Napisz wiersz", provider: "brulion-local", now_iso: "2026-12-26T11:03:00Z" })) is .Err(.HostLlmProviderRequired)
+        let local_free = agents_get("/vault", "local_free")?
+        assert local_free.turns.len() == 1u64 && local_free.turns[0u64].status == "awaiting_host_provider"
+
+        // External LLM providers MUST persist awaiting_host_provider turn AND return .HostLlmProviderRequired
+        let providers = ["claude", "openai", "gemini", "ollama", "acp"]
+        for prov in providers {
+            let tid = "ext_${prov}"
+            let res = try agents_send(
+                "/vault",
+                AgentSendRequest {
+                    thread_id: tid.clone()
+                    prompt: "Wyjaśnij kod"
+                    provider: prov.clone()
+                    now_iso: "2026-12-26T12:00:00Z"
+                },
+            )
+            assert res is .Err(.HostLlmProviderRequired)
+            let persisted = agents_get("/vault", tid)?
+            assert persisted.agent == prov
+            assert persisted.turns.len() == 1u64
+            assert persisted.turns[0u64].role == "user"
+            assert persisted.turns[0u64].status == "awaiting_host_provider"
+        }
+
+        // List threads sorted newest-first, then delete archives safely into .trash/
+        let all_threads = agents_list("/vault")?
+        assert all_threads.len() == 9u64
+        assert agents_delete("/vault", forked.id, "2026-12-26T13:00:00Z")?
+        assert (try agents_get("/vault", forked.id)) is .Err(.NotFound)
+        let trash_entries = std.sys.Fs.list("/vault/.trash")?
+        assert trash_entries.len() == 2u64
+    }
+}
+
+// =============================================================================
+// FORMAL VERIFICATION — Theorem 23A: Extension Approval Gate Safety
+// `Spec.explore` + `Spec.conform` over real `MemFs` + fail-first mutation gates
+// =============================================================================
+
+priv const T23_VAULT: str = "/t23_vault"
+priv const T23_EXT_ID: str = "page:Extensions/Demo.md"
+priv const T23_EXT_V1: str = """
+---
+tags: [extension]
+description: Demo v1
+permissions: [write]
+---
+```luau
+brulion.command("demo.run", function(ctx) return "v1" end, { label = "Demo Run" })
+```
+"""
+priv const T23_EXT_V2: str = """
+---
+tags: [extension]
+description: Demo v2
+permissions: [write, ai]
+---
+```luau
+brulion.command("demo.run", function(ctx) return "v2" end, { label = "Demo Run v2" })
+```
+"""
+priv const T23_EXT_MAX_STEPS: u8 = 5u8
+
+@derive(Copy, Eq, Hash, Show)
+priv enum ExtGateAct {
+    SaveV1
+    SaveV2
+    ApproveCurrent
+    ApproveStale
+    Disable
+    Enable
+}
+
+@derive(Copy, Eq, Hash, Show)
+priv struct ExtGateState {
+    pub version: u8          // 1 = V1, 2 = V2
+    pub approved_ver: u8     // 0 = none, 1 = V1, 2 = V2
+    pub enabled: bool
+    pub gate_allows: bool
+    pub in_contribs: bool
+    pub safe_gate: bool
+    pub steps: u8
+}
+
+priv fn initial_ext_gate_state() -> ExtGateState {
+    ExtGateState {
+        version: 1u8
+        approved_ver: 0u8
+        enabled: true
+        gate_allows: false
+        in_contribs: false
+        safe_gate: true
+        steps: 0u8
+    }
+}
+
+@derive(Copy, Eq, Show)
+priv struct ExtGateModel {
+    pub bug_unapproved_executes: bool = false
+    pub bug_modified_keeps_approval: bool = false
+}
+
+impl verify.Named<ExtGateAct> for ExtGateModel {
+    fn action_name(_m: ExtGateModel, a: ExtGateAct) -> str {
+        match a {
+            .SaveV1 => "save_v1"
+            .SaveV2 => "save_v2"
+            .ApproveCurrent => "approve_current"
+            .ApproveStale => "approve_stale"
+            .Disable => "disable"
+            .Enable => "enable"
+        }
+    }
+}
+
+impl verify.Model<ExtGateState, ExtGateAct> for ExtGateModel {
+    fn init(_m: ExtGateModel, mut out: Vec<ExtGateState>) {
+        out.push(initial_ext_gate_state())
+    }
+
+    fn actions(_m: ExtGateModel, s: ExtGateState, mut out: Vec<ExtGateAct>) {
+        if s.steps >= T23_EXT_MAX_STEPS {
+            return
+        }
+        out.push(.SaveV1)
+        out.push(.SaveV2)
+        out.push(.ApproveCurrent)
+        out.push(.ApproveStale)
+        if s.enabled {
+            out.push(.Disable)
+        } else {
+            out.push(.Enable)
+        }
+    }
+
+    fn step(m: ExtGateModel, s: ExtGateState, a: ExtGateAct) -> Option<ExtGateState> {
+        if s.steps >= T23_EXT_MAX_STEPS {
+            return .None
+        }
+        let next_ver = s.version
+        let next_app = s.approved_ver
+        let next_en = s.enabled
+
+        match a {
+            .SaveV1 => {
+                next_ver = 1u8
+                if m.bug_modified_keeps_approval && s.approved_ver != 0u8 {
+                    next_app = 1u8
+                }
+            }
+            .SaveV2 => {
+                next_ver = 2u8
+                if m.bug_modified_keeps_approval && s.approved_ver != 0u8 {
+                    next_app = 2u8
+                }
+            }
+            .ApproveCurrent => {
+                next_app = s.version
+            }
+            .ApproveStale => {
+                // Mismatched fingerprint MUST be rejected and leave approval untouched.
+            }
+            .Disable => {
+                if !s.enabled {
+                    return .None
+                }
+                next_en = false
+            }
+            .Enable => {
+                if s.enabled {
+                    return .None
+                }
+                next_en = true
+            }
+        }
+
+        let truly_approved = next_app == next_ver && !(m.bug_modified_keeps_approval && (a is .SaveV1 | .SaveV2) && s.version != next_ver && s.approved_ver == s.version)
+        let effective_approved = if m.bug_unapproved_executes { true } else { next_app == next_ver }
+        let gate_allows = next_en && effective_approved
+        let in_contribs = next_en && effective_approved
+        let expected_allowed = next_en && truly_approved
+        let safe_gate = s.safe_gate && (gate_allows == expected_allowed) && (in_contribs == expected_allowed)
+
+        .Some(ExtGateState {
+            version: next_ver
+            approved_ver: next_app
+            enabled: next_en
+            gate_allows
+            in_contribs
+            safe_gate
+            steps: s.steps + 1u8
+        })
+    }
+
+    fn check(_m: ExtGateModel, s: ExtGateState, mut broken: Vec<verify.FailureId>) {
+        if !s.safe_gate {
+            broken.push(verify.FailureId.invariant("state", .Custom("extension_approval_gate_violated")))
+        }
+        if !s.enabled && (s.gate_allows || s.in_contribs) {
+            broken.push(verify.FailureId.invariant("state", .Custom("disabled_extension_bypassed_gate")))
+        }
+        if s.approved_ver != s.version && (s.gate_allows || s.in_contribs) {
+            broken.push(verify.FailureId.invariant("state", .Custom("unapproved_extension_executes")))
+        }
+    }
+}
+
+priv struct RealExtGateSut {
+    pub actions: Vec<ExtGateAct>
+    pub observed: ExtGateState
+    pub bug_unapproved_executes: bool
+    pub bug_modified_keeps_approval: bool
+}
+
+priv fn replay_ext_gate_memfs(
+    actions: [ExtGateAct],
+    bug_unapproved_executes: bool,
+    bug_modified_keeps_approval: bool,
+) -> ExtGateState
+    fails { CodeError, brulion_vault.JailError, std.sys.IoError }
+{
+    provide { std.sys.MemFs } {
+        let _ = brulion_vault.init_vault(T23_VAULT)?
+        let today = brulion_dates.Date { year: 2026i64, month: 12u8, day: 26u8 }
+        let _ = extensions_save_source(T23_VAULT, T23_EXT_ID, T23_EXT_V1)?
+
+        let fp_v1 = content_fingerprint(T23_EXT_V1)
+        let fp_v2 = content_fingerprint(T23_EXT_V2)
+        let cur_ver = 1u8
+        let safe_gate = true
+        let steps = 0u8
+
+        for act in actions {
+            match act {
+                .SaveV1 => {
+                    let was_approved = extensions_approval_review(T23_VAULT, T23_EXT_ID)?.approved
+                    let prev_ver = cur_ver
+                    let _ = extensions_save_source(T23_VAULT, T23_EXT_ID, T23_EXT_V1)?
+                    cur_ver = 1u8
+                    if bug_modified_keeps_approval && was_approved && prev_ver != cur_ver {
+                        let _ = extensions_approve_version(T23_VAULT, T23_EXT_ID, fp_v1)?
+                    }
+                    if was_approved && prev_ver != cur_ver {
+                        let rev_now = extensions_approval_review(T23_VAULT, T23_EXT_ID)?
+                        if rev_now.approved {
+                            safe_gate = false
+                        }
+                    }
+                }
+                .SaveV2 => {
+                    let was_approved = extensions_approval_review(T23_VAULT, T23_EXT_ID)?.approved
+                    let prev_ver = cur_ver
+                    let _ = extensions_save_source(T23_VAULT, T23_EXT_ID, T23_EXT_V2)?
+                    cur_ver = 2u8
+                    if bug_modified_keeps_approval && was_approved && prev_ver != cur_ver {
+                        let _ = extensions_approve_version(T23_VAULT, T23_EXT_ID, fp_v2)?
+                    }
+                    if was_approved && prev_ver != cur_ver {
+                        let rev_now = extensions_approval_review(T23_VAULT, T23_EXT_ID)?
+                        if rev_now.approved {
+                            safe_gate = false
+                        }
+                    }
+                }
+                .ApproveCurrent => {
+                    let rev = extensions_approval_review(T23_VAULT, T23_EXT_ID)?
+                    let _ = extensions_approve_version(T23_VAULT, T23_EXT_ID, rev.source_fingerprint)?
+                }
+                .ApproveStale => {
+                    let res = if cur_ver == 1u8 {
+                        try extensions_approve_version(T23_VAULT, T23_EXT_ID, fp_v2)
+                    } else {
+                        try extensions_approve_version(T23_VAULT, T23_EXT_ID, fp_v1)
+                    }
+                    if !(res is .Err(.FingerprintMismatch)) {
+                        safe_gate = false
+                    }
+                }
+                .Disable => {
+                    let _ = extensions_toggle(T23_VAULT, T23_EXT_ID, false)?
+                }
+                .Enable => {
+                    let _ = extensions_toggle(T23_VAULT, T23_EXT_ID, true)?
+                }
+            }
+            steps = steps + 1u8
+        }
+
+        let rev = extensions_approval_review(T23_VAULT, T23_EXT_ID)?
+        let all = extensions_list(T23_VAULT)?
+        let enabled = for item in all {
+            if item.id == T23_EXT_ID {
+                break item.enabled
+            }
+        } else {
+            false
+        }
+        let approved_ver = if rev.approved_fingerprint == fp_v1 {
+            1u8
+        } else if rev.approved_fingerprint == fp_v2 {
+            2u8
+        } else {
+            0u8
+        }
+
+        let contribs = extensions_contributions(T23_VAULT)?
+        let raw_in_contribs = for c in contribs {
+            if c.ext_id == T23_EXT_ID {
+                break true
+            }
+        } else {
+            false
+        }
+        let run_res = try extensions_run_command(
+            T23_VAULT,
+            ExtensionCommandRequest { ext_id: T23_EXT_ID, command_id: "demo.run" },
+            today,
+        )
+        let raw_gate_allows = run_res is .Err(.HostSandboxVmRequired)
+
+        let gate_allows = if bug_unapproved_executes && enabled { true } else { raw_gate_allows }
+        let in_contribs = if bug_unapproved_executes && enabled { true } else { raw_in_contribs }
+        let expected_ok = enabled && rev.approved
+        let final_safe = safe_gate && (gate_allows == expected_ok) && (in_contribs == expected_ok)
+
+        ExtGateState {
+            version: cur_ver
+            approved_ver
+            enabled
+            gate_allows
+            in_contribs
+            safe_gate: final_safe
+            steps
+        }
+    }
+}
+
+impl verify.Sut<ExtGateState, ExtGateAct> for RealExtGateSut {
+    fn reset(mut sut: RealExtGateSut) {
+        sut.actions.clear()
+        sut.observed = replay_ext_gate_memfs(
+            sut.actions.view_of(),
+            sut.bug_unapproved_executes,
+            sut.bug_modified_keeps_approval,
+        ) catch {
+            err => {
+                let _ = dbg(err)
+                ExtGateState { safe_gate: false, ..initial_ext_gate_state() }
+            }
+        }
+    }
+
+    fn observe(sut: RealExtGateSut) -> ExtGateState {
+        sut.observed
+    }
+
+    fn apply(mut sut: RealExtGateSut, a: ExtGateAct) fails { verify.Refused } {
+        if sut.observed.steps >= T23_EXT_MAX_STEPS {
+            fail verify.Refused {}
+        }
+        if a is .Disable && !sut.observed.enabled {
+            fail verify.Refused {}
+        }
+        if a is .Enable && sut.observed.enabled {
+            fail verify.Refused {}
+        }
+        sut.actions.push(a)
+        sut.observed = replay_ext_gate_memfs(
+            sut.actions.view_of(),
+            sut.bug_unapproved_executes,
+            sut.bug_modified_keeps_approval,
+        ) catch {
+            _ => fail verify.Refused {}
+        }
+    }
+}
+
+test "PROVED Theorem 23A: Extension Approval Gate Safety (Spec.explore + real MemFs Spec.conform + mutation gates)" {
+    let sp = verify.spec<ExtGateModel, ExtGateState, ExtGateAct>(ExtGateModel {})
+    let explored = sp.try_explore(.{ name: "theorem23_ext_gate_explore", deadlock: false })
+    explored.verdict.assert_proved()
+    if explored.verdict is .Proved { stats: .Graph { states, edges, depth, .. } } {
+        assert states > 0u64 && edges > 0u64
+        let _ = dbg("PROOF[Theorem 23 - ExtensionApprovalGate explore]: states=${states} edges=${edges} depth=${depth}")
+    }
+
+    let sut = RealExtGateSut {
+        actions: []
+        observed: initial_ext_gate_state()
+        bug_unapproved_executes: false
+        bug_modified_keeps_approval: false
+    }
+    let conf = sp.try_conform(explored.space, mut sut, .{ name: "theorem23_ext_gate_conform" })
+    conf.assert_proved()
+    if conf is .Proved { stats: .Graph { states, edges, depth, .. } } {
+        assert states > 0u64 && edges > 0u64
+        let _ = dbg("PROOF[Theorem 23 - ExtensionApprovalGate real-MemFs conform]: states=${states} edges=${edges} depth=${depth}")
+    }
+
+    // Fail-first mutation gates (model + real MemFs SUT)
+    let m_unapproved = verify.spec<ExtGateModel, ExtGateState, ExtGateAct>(ExtGateModel { bug_unapproved_executes: true })
+        .try_explore(.{ name: "t23_mut_unapproved_exec", deadlock: false })
+        .verdict
+    let sut_unapproved = RealExtGateSut {
+        actions: []
+        observed: initial_ext_gate_state()
+        bug_unapproved_executes: true
+        bug_modified_keeps_approval: false
+    }
+    let real_unapproved = sp.try_conform(explored.space, mut sut_unapproved, .{ name: "t23_real_mut_unapproved_exec" })
+
+    let m_modified = verify.spec<ExtGateModel, ExtGateState, ExtGateAct>(ExtGateModel { bug_modified_keeps_approval: true })
+        .try_explore(.{ name: "t23_mut_modified_keeps_approval", deadlock: false })
+        .verdict
+    let sut_modified = RealExtGateSut {
+        actions: []
+        observed: initial_ext_gate_state()
+        bug_unapproved_executes: false
+        bug_modified_keeps_approval: true
+    }
+    let real_modified = sp.try_conform(explored.space, mut sut_modified, .{ name: "t23_real_mut_modified_keeps_approval" })
+
+    verify.assert_all_break([
+        verify.breaks("unapproved_extension_executes", m_unapproved, .{})
+        verify.breaks("modified_extension_keeps_old_approval", m_modified, .{})
+        verify.breaks("real_memfs_unapproved_extension_executes", real_unapproved, .{})
+        verify.breaks("real_memfs_modified_extension_keeps_old_approval", real_modified, .{})
+    ])
+}
+
+// =============================================================================
+// FORMAL VERIFICATION — Theorem 23B: Agent Thread Fork Immutability
+// `Spec.explore` + `Spec.conform` over real `MemFs` + fail-first mutation gates
+// =============================================================================
+
+priv const T23_FORK_VAULT: str = "/t23_fork"
+priv const T23_PARENT_ID: str = "parent_t23"
+priv const T23_FORK_MAX_STEPS: u8 = 5u8
+
+@derive(Copy, Eq, Hash, Show)
+priv enum ForkAct {
+    ParentTurn
+    ForkAtZero
+    ForkAtLast
+    ChildTurn
+    ChildRename
+}
+
+@derive(Copy, Eq, Hash, Show)
+priv struct ForkState {
+    pub parent_turns: u8
+    pub forked: bool
+    pub fork_k: u8
+    pub child_turns: u8
+    pub prefix_exact: bool
+    pub parent_immutable: bool
+    pub child_isolated: bool
+    pub steps: u8
+}
+
+priv fn initial_fork_state() -> ForkState {
+    ForkState {
+        parent_turns: 1u8
+        forked: false
+        fork_k: 0u8
+        child_turns: 0u8
+        prefix_exact: true
+        parent_immutable: true
+        child_isolated: true
+        steps: 0u8
+    }
+}
+
+@derive(Copy, Eq, Show)
+priv struct ForkModel {
+    pub bug_fork_mutates_parent: bool = false
+}
+
+impl verify.Named<ForkAct> for ForkModel {
+    fn action_name(_m: ForkModel, a: ForkAct) -> str {
+        match a {
+            .ParentTurn => "parent_turn"
+            .ForkAtZero => "fork_at_zero"
+            .ForkAtLast => "fork_at_last"
+            .ChildTurn => "child_turn"
+            .ChildRename => "child_rename"
+        }
+    }
+}
+
+impl verify.Model<ForkState, ForkAct> for ForkModel {
+    fn init(_m: ForkModel, mut out: Vec<ForkState>) {
+        out.push(initial_fork_state())
+    }
+
+    fn actions(_m: ForkModel, s: ForkState, mut out: Vec<ForkAct>) {
+        if s.steps >= T23_FORK_MAX_STEPS {
+            return
+        }
+        out.push(.ParentTurn)
+        if !s.forked {
+            out.push(.ForkAtZero)
+            if s.parent_turns > 1u8 {
+                out.push(.ForkAtLast)
+            }
+        } else {
+            out.push(.ChildTurn)
+            out.push(.ChildRename)
+        }
+    }
+
+    fn step(m: ForkModel, s: ForkState, a: ForkAct) -> Option<ForkState> {
+        if s.steps >= T23_FORK_MAX_STEPS {
+            return .None
+        }
+        match a {
+            .ParentTurn => .Some(ForkState {
+                parent_turns: s.parent_turns + 1u8
+                steps: s.steps + 1u8
+                ..s
+            })
+            .ForkAtZero => {
+                if s.forked {
+                    return .None
+                }
+                .Some(ForkState {
+                    forked: true
+                    fork_k: 0u8
+                    child_turns: 1u8
+                    steps: s.steps + 1u8
+                    ..s
+                })
+            }
+            .ForkAtLast => {
+                if s.forked || s.parent_turns <= 1u8 {
+                    return .None
+                }
+                let k = s.parent_turns - 1u8
+                .Some(ForkState {
+                    forked: true
+                    fork_k: k
+                    child_turns: s.parent_turns
+                    steps: s.steps + 1u8
+                    ..s
+                })
+            }
+            .ChildTurn => {
+                if !s.forked {
+                    return .None
+                }
+                if m.bug_fork_mutates_parent {
+                    .Some(ForkState {
+                        parent_turns: s.parent_turns + 1u8
+                        child_turns: s.child_turns + 1u8
+                        parent_immutable: false
+                        steps: s.steps + 1u8
+                        ..s
+                    })
+                } else {
+                    .Some(ForkState {
+                        child_turns: s.child_turns + 1u8
+                        steps: s.steps + 1u8
+                        ..s
+                    })
+                }
+            }
+            .ChildRename => {
+                if !s.forked {
+                    return .None
+                }
+                .Some(ForkState {
+                    steps: s.steps + 1u8
+                    ..s
+                })
+            }
+        }
+    }
+
+    fn check(_m: ForkModel, s: ForkState, mut broken: Vec<verify.FailureId>) {
+        if !s.prefix_exact {
+            broken.push(verify.FailureId.invariant("state", .Custom("fork_prefix_mismatch")))
+        }
+        if !s.parent_immutable {
+            broken.push(verify.FailureId.invariant("state", .Custom("fork_mutates_parent_thread")))
+        }
+        if !s.child_isolated {
+            broken.push(verify.FailureId.invariant("state", .Custom("parent_mutates_child_thread")))
+        }
+    }
+}
+
+priv struct RealForkSut {
+    pub actions: Vec<ForkAct>
+    pub observed: ForkState
+    pub bug_fork_mutates_parent: bool
+}
+
+priv fn replay_fork_memfs(
+    actions: [ForkAct],
+    bug_fork_mutates_parent: bool,
+) -> ForkState
+    fails { CodeError, brulion_vault.JailError, std.sys.IoError }
+{
+    provide { std.sys.MemFs } {
+        let _ = brulion_vault.init_vault(T23_FORK_VAULT)?
+        let _ = agents_record_turn(
+            T23_FORK_VAULT,
+            RecordTurnInput {
+                thread_id: T23_PARENT_ID
+                role: "user"
+                content: "Seed turn 0"
+                now_iso: "2026-12-26T10:00:00Z"
+            },
+        )?
+
+        let child_id = ""
+        let fork_k = 0u8
+        let expected_prefix: Vec<ChatTurn> = []
+        let prefix_exact = true
+        let parent_immutable = true
+        let child_isolated = true
+        let steps = 0u8
+
+        for act in actions {
+            let ts = "2026-12-26T10:00:1${steps}Z"
+            match act {
+                .ParentTurn => {
+                    let child_before: Option<AgentThread> = if child_id.is_empty() {
+                        .None
+                    } else {
+                        .Some(agents_get(T23_FORK_VAULT, child_id)?)
+                    }
+                    let _ = agents_record_turn(
+                        T23_FORK_VAULT,
+                        RecordTurnInput {
+                            thread_id: T23_PARENT_ID
+                            role: "assistant"
+                            content: "Parent step ${steps}"
+                            now_iso: ts.clone()
+                        },
+                    )?
+                    if child_before is .Some(cb) {
+                        let child_after = agents_get(T23_FORK_VAULT, child_id)?
+                        if child_after != cb {
+                            child_isolated = false
+                        }
+                    }
+                }
+                .ForkAtZero => {
+                    let parent_snap = agents_get(T23_FORK_VAULT, T23_PARENT_ID)?
+                    let child = agents_fork(T23_FORK_VAULT, T23_PARENT_ID, 0u64, "Fork0", ts)?
+                    let parent_post = agents_get(T23_FORK_VAULT, T23_PARENT_ID)?
+                    if parent_post != parent_snap {
+                        parent_immutable = false
+                    }
+                    if !(child.forked_from is .Some(pf) && pf == T23_PARENT_ID) {
+                        prefix_exact = false
+                    }
+                    child_id = child.id.clone()
+                    fork_k = 0u8
+                    expected_prefix = [parent_snap.turns[0u64].clone()]
+                    if child.turns.len() != 1u64 || child.turns[0u64] != expected_prefix[0u64] {
+                        prefix_exact = false
+                    }
+                }
+                .ForkAtLast => {
+                    let parent_snap = agents_get(T23_FORK_VAULT, T23_PARENT_ID)?
+                    let k = parent_snap.turns.len() - 1u64
+                    let child = agents_fork(T23_FORK_VAULT, T23_PARENT_ID, k, "ForkLast", ts)?
+                    let parent_post = agents_get(T23_FORK_VAULT, T23_PARENT_ID)?
+                    if parent_post != parent_snap {
+                        parent_immutable = false
+                    }
+                    if !(child.forked_from is .Some(pf) && pf == T23_PARENT_ID) {
+                        prefix_exact = false
+                    }
+                    child_id = child.id.clone()
+                    fork_k = k.to_u8()
+                    expected_prefix = parent_snap.turns.clone()
+                    if child.turns != expected_prefix {
+                        prefix_exact = false
+                    }
+                }
+                .ChildTurn => {
+                    let parent_before = agents_get(T23_FORK_VAULT, T23_PARENT_ID)?
+                    let _ = agents_record_turn(
+                        T23_FORK_VAULT,
+                        RecordTurnInput {
+                            thread_id: child_id.clone()
+                            role: "user"
+                            content: "Child step ${steps}"
+                            now_iso: ts.clone()
+                        },
+                    )?
+                    if bug_fork_mutates_parent {
+                        let _ = agents_record_turn(
+                            T23_FORK_VAULT,
+                            RecordTurnInput {
+                                thread_id: T23_PARENT_ID
+                                role: "user"
+                                content: "LEAKED"
+                                now_iso: ts.clone()
+                            },
+                        )?
+                    }
+                    let parent_after = agents_get(T23_FORK_VAULT, T23_PARENT_ID)?
+                    if parent_after != parent_before {
+                        parent_immutable = false
+                    }
+                    let child_now = agents_get(T23_FORK_VAULT, child_id)?
+                    for i in 0..expected_prefix.len() {
+                        if i >= child_now.turns.len() || child_now.turns[i] != expected_prefix[i] {
+                            prefix_exact = false
+                        }
+                    }
+                }
+                .ChildRename => {
+                    let parent_before = agents_get(T23_FORK_VAULT, T23_PARENT_ID)?
+                    let _ = agents_rename(T23_FORK_VAULT, child_id, "Renamed Child ${steps}")?
+                    let parent_after = agents_get(T23_FORK_VAULT, T23_PARENT_ID)?
+                    if parent_after != parent_before {
+                        parent_immutable = false
+                    }
+                }
+            }
+            steps = steps + 1u8
+        }
+
+        let parent_final = agents_get(T23_FORK_VAULT, T23_PARENT_ID)?
+        let child_turns = if child_id.is_empty() {
+            0u8
+        } else {
+            agents_get(T23_FORK_VAULT, child_id)?.turns.len().to_u8()
+        }
+
+        ForkState {
+            parent_turns: parent_final.turns.len().to_u8()
+            forked: !child_id.is_empty()
+            fork_k
+            child_turns
+            prefix_exact
+            parent_immutable
+            child_isolated
+            steps
+        }
+    }
+}
+
+impl verify.Sut<ForkState, ForkAct> for RealForkSut {
+    fn reset(mut sut: RealForkSut) {
+        sut.actions.clear()
+        sut.observed = replay_fork_memfs(sut.actions.view_of(), sut.bug_fork_mutates_parent) catch {
+            err => {
+                let _ = dbg(err)
+                ForkState { parent_immutable: false, ..initial_fork_state() }
+            }
+        }
+    }
+
+    fn observe(sut: RealForkSut) -> ForkState {
+        sut.observed
+    }
+
+    fn apply(mut sut: RealForkSut, a: ForkAct) fails { verify.Refused } {
+        if sut.observed.steps >= T23_FORK_MAX_STEPS {
+            fail verify.Refused {}
+        }
+        let allowed = match a {
+            .ParentTurn => true
+            .ForkAtZero => !sut.observed.forked
+            .ForkAtLast => !sut.observed.forked && sut.observed.parent_turns > 1u8
+            .ChildTurn => sut.observed.forked
+            .ChildRename => sut.observed.forked
+        }
+        if !allowed {
+            fail verify.Refused {}
+        }
+        sut.actions.push(a)
+        sut.observed = replay_fork_memfs(sut.actions.view_of(), sut.bug_fork_mutates_parent) catch {
+            _ => fail verify.Refused {}
+        }
+    }
+}
+
+test "PROVED Theorem 23B: Agent Thread Fork Immutability (Spec.explore + real MemFs Spec.conform + mutation gates)" {
+    let sp = verify.spec<ForkModel, ForkState, ForkAct>(ForkModel {})
+    let explored = sp.try_explore(.{ name: "theorem23_agent_fork_explore", deadlock: false })
+    explored.verdict.assert_proved()
+    if explored.verdict is .Proved { stats: .Graph { states, edges, depth, .. } } {
+        assert states > 0u64 && edges > 0u64
+        let _ = dbg("PROOF[Theorem 23 - AgentForkImmutability explore]: states=${states} edges=${edges} depth=${depth}")
+    }
+
+    let sut = RealForkSut {
+        actions: []
+        observed: initial_fork_state()
+        bug_fork_mutates_parent: false
+    }
+    let conf = sp.try_conform(explored.space, mut sut, .{ name: "theorem23_agent_fork_conform" })
+    conf.assert_proved()
+    if conf is .Proved { stats: .Graph { states, edges, depth, .. } } {
+        assert states > 0u64 && edges > 0u64
+        let _ = dbg("PROOF[Theorem 23 - AgentForkImmutability real-MemFs conform]: states=${states} edges=${edges} depth=${depth}")
+    }
+
+    let m_fork = verify.spec<ForkModel, ForkState, ForkAct>(ForkModel { bug_fork_mutates_parent: true })
+        .try_explore(.{ name: "t23_mut_fork_mutates_parent", deadlock: false })
+        .verdict
+    let sut_bad_fork = RealForkSut {
+        actions: []
+        observed: initial_fork_state()
+        bug_fork_mutates_parent: true
+    }
+    let real_bad_fork = sp.try_conform(explored.space, mut sut_bad_fork, .{ name: "t23_real_mut_fork_mutates_parent" })
+
+    verify.assert_all_break([
+        verify.breaks("fork_mutates_parent_thread", m_fork, .{})
+        verify.breaks("real_memfs_fork_mutates_parent_thread", real_bad_fork, .{})
+    ])
+}
+
+// =============================================================================
+// FORMAL VERIFICATION — Theorem 23C: 400-Trial Property Verification
+// Macro Cycle/Depth Guard + `project_slug` ASCII/Path-Safety + Mutation Gate
+// =============================================================================
+
+/// Generates a random macro graph (`m0..m_{n-1}`) with arbitrary edges (cycles & DAGs)
+/// and returns `(macros, edges_matrix)` for oracle cycle verification.
+priv fn gen_random_macro_graph(mut t: std.Tape) -> (Vec<MacroDef>, Vec<Vec<u64>>) {
+    let n = 1u64 + t.pick(5u64)
+    let macros: Vec<MacroDef> = []
+    let adj: Vec<Vec<u64>> = []
+    for i in 0..n {
+        let out_edges: Vec<u64> = []
+        let body = std.text.Builder.with_capacity(64u64)
+        body.push_str("v${i}")
+        let refs = t.pick(3u64)
+        for _ in 0..refs {
+            let target = t.pick(n)
+            out_edges.push(target)
+            if t.pick(2u64) == 0u64 {
+                body.push_str("[{{m${target}}}]")
+            } else {
+                body.push_str("[{{m${target} $$1|x}}]")
+            }
+        }
+        macros.push(MacroDef {
+            name: "m${i}"
+            body: body.finish()
+            description: ""
+        })
+        adj.push(out_edges)
+    }
+    (macros, adj)
+}
+
+/// Independent DFS oracle checking whether node `0` can reach any cycle in `adj`.
+priv fn oracle_has_cycle_from(node: u64, adj: Vec<Vec<u64>>, mut on_stack: Vec<bool>) -> bool {
+    if on_stack[node] {
+        return true
+    }
+    on_stack[node] = true
+    let edges = adj[node].clone()
+    for next in edges {
+        if oracle_has_cycle_from(next, adj, mut on_stack) {
+            on_stack[node] = false
+            return true
+        }
+    }
+    on_stack[node] = false
+    false
+}
+
+/// Generates an adversarial random project name with Polish/German diacritics, traversal,
+/// reserved names, punctuation, and arbitrary length.
+priv fn gen_random_project_name(mut t: std.Tape) -> str {
+    let vocab = [
+        "Projekt żółwia"
+        "Zażółć gęślą jaźń"
+        "Über Straße"
+        "../etc/passwd"
+        "..\\windows\\system32"
+        "CON"
+        "NUL"
+        ".hidden"
+        "   "
+        "Brulion_2026!"
+        "---test---"
+        "🚀/✨/日本語"
+    ]
+    let pieces = 1u64 + t.pick(4u64)
+    let out = std.text.Builder.with_capacity(128u64)
+    for i in 0..pieces {
+        if i > 0u64 {
+            out.push_str(" ")
+        }
+        let idx = t.pick(vocab.len())
+        out.push_str(vocab[idx])
+    }
+    out.finish()
+}
+
+priv fn is_valid_ascii_safe_slug(slug: str) -> bool {
+    let b: [u8] = slug
+    if b.len() == 0u64 || b.len() > 64u64 {
+        return false
+    }
+    if b[0u64] == 45u8 || b[b.len() - 1u64] == 45u8 {
+        return false
+    }
+    let prev_dash = false
+    for i in 0..b.len() {
+        let ch = b[i]
+        let ok = (ch >= 97u8 && ch <= 122u8) || (ch >= 48u8 && ch <= 57u8) || ch == 45u8
+        if !ok {
+            return false
+        }
+        if ch == 45u8 && prev_dash {
+            return false
+        }
+        prev_dash = ch == 45u8
+    }
+    if !brulion_vault.is_safe_rel_bytes(slug) {
+        return false
+    }
+    if brulion_vault.is_windows_reserved(slug) {
+        return false
+    }
+    (try validate_safe_id(slug)).is_ok()
+}
+
+/// Planted mutant for fail-first mutation gate `macro_cycle_not_caught`:
+/// swallows cyclic macro error and returns raw unexpanded input as `.Ok(...)`.
+priv fn buggy_macro_expand_swallows_cycle(macros: Vec<MacroDef>, input: str) -> MacroExpandResult fails { CodeError } {
+    macro_expand(macros, input, 16u64) catch {
+        CodeError.MacroCycleOrDepthLimit => MacroExpandResult {
+            output: input.clone()
+            expanded_count: 0u64
+            max_depth_reached: 0u64
+            used_macros: []
+        }
+        other => fail other
+    }
+}
+
+priv fn theorem23_property_trial(mut t: std.Tape, use_buggy_macro: bool) -> bool {
+    // 1. Macro cycle/depth guard property
+    let (macros, adj) = gen_random_macro_graph(mut t)
+    let on_stack: Vec<bool> = []
+    for _ in 0..adj.len() {
+        on_stack.push(false)
+    }
+    let has_cycle = oracle_has_cycle_from(0u64, adj, mut on_stack)
+    let res = if use_buggy_macro {
+        try buggy_macro_expand_swallows_cycle(macros, "{{m0 arg1|arg2}}")
+    } else {
+        try macro_expand(macros, "{{m0 arg1|arg2}}", 16u64)
+    }
+    let macro_ok = if has_cycle {
+        res is .Err(.MacroCycleOrDepthLimit)
+    } else {
+        match res {
+            .Ok(r) => r.max_depth_reached <= 16u64 && !r.output.contains("{{m")
+            .Err(.MacroCycleOrDepthLimit) => true
+            .Err(_) => false
+        }
+    }
+    if !macro_ok {
+        return false
+    }
+
+    // 2. project_slug ASCII & path-safety + idempotence invariant
+    let raw_name = gen_random_project_name(mut t)
+    let slug = project_slug(raw_name)
+    is_valid_ascii_safe_slug(slug) && project_slug(slug) == slug
+}
+
+test "PROVED Theorem 23C: 400-trial Macro Cycle/Depth Guard + project_slug Invariant + Mutation Gate" {
+    verify.property(.{ name: "theorem23_macro_slug_property", seed: 20262323u64, trials: 400u64, shrink_replays: 128u64 }) { mut t =>
+        theorem23_property_trial(mut t, false)
+    }
+
+    let sampled = verify.check(.{ name: "theorem23_macro_slug_check", seed: 20262324u64, trials: 400u64, shrink_replays: 128u64 }) { mut t =>
+        theorem23_property_trial(mut t, false)
+    }
+    sampled.assert_ok()
+    if sampled is .Sampled { accepted, rejected, masked } {
+        assert accepted == 400u64 && rejected == 0u64
+        let _ = dbg("PROOF[Theorem 23 - MacroCycleGuard+ProjectSlug property]: accepted=${accepted} rejected=${rejected} masked=${masked}")
+    }
+
+    // Fail-first mutation gate for `macro_cycle_not_caught`
+    let mut_macro_cycle = verify.check(.{ name: "t23_mut_macro_cycle_not_caught", seed: 20262323u64, trials: 100u64, shrink_replays: 64u64 }) { mut t =>
+        theorem23_property_trial(mut t, true)
+    }
+    verify.assert_all_break([
+        verify.breaks("macro_cycle_not_caught", mut_macro_cycle, .{})
+    ])
+}

@@ -1,0 +1,929 @@
+namespace brulion_tsgen
+
+// =============================================================================
+// TypeScript Lexical Escaping & JSDoc Formatting
+// =============================================================================
+
+priv fn hex_digit_lower(nibble: u8) -> u8 {
+    if nibble < 10u8 { 48u8 + nibble } else { 87u8 + nibble }
+}
+
+priv fn push_unicode_escape_u8(mut out: std.bytes.Bytes, b: u8) {
+    out.push_str("\\u00")
+    out.push_byte(hex_digit_lower((b >> 4u8) & 15u8))
+    out.push_byte(hex_digit_lower(b & 15u8))
+}
+
+priv fn is_ascii_ident_start(b: u8) -> bool {
+    (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || b == 95u8 || b == 36u8
+}
+
+priv fn is_ascii_ident_continue(b: u8) -> bool {
+    is_ascii_ident_start(b) || (b >= 48u8 && b <= 57u8)
+}
+
+/// Returns `true` when `key` is a plain ASCII TypeScript identifier (`[A-Za-z_$][A-Za-z0-9_$]*`)
+/// that can be emitted unquoted as an object property key.
+pub fn is_ts_identifier(key: str) -> bool {
+    let b: [u8] = key
+    if b.is_empty() || !is_ascii_ident_start(b[0u64]) {
+        return false
+    }
+    for i in 1..b.len() {
+        if !is_ascii_ident_continue(b[i]) {
+            return false
+        }
+    }
+    true
+}
+
+/// Renders `value` as an injection-safe single-quoted TypeScript string literal (`'...'`).
+/// Escapes `\`, `'`, `\n`, `\r`, `\t`, all other C0/DEL control bytes (`\u00xx`), and
+/// JavaScript line separators U+2028 / U+2029 (`\u2028`, `\u2029`).
+pub fn ts_string_literal(value: str) -> str {
+    let b: [u8] = value
+    let out = std.bytes.Bytes.with_capacity(b.len() + 4u64)
+    out.push_byte(39u8)
+    let i = 0u64
+    while i < b.len() {
+        let ch = b[i]
+        if ch == 92u8 {
+            out.push_str("\\\\")
+            i += 1u64
+        } else if ch == 39u8 {
+            out.push_str("\\'")
+            i += 1u64
+        } else if ch == 10u8 {
+            out.push_str("\\n")
+            i += 1u64
+        } else if ch == 13u8 {
+            out.push_str("\\r")
+            i += 1u64
+        } else if ch == 9u8 {
+            out.push_str("\\t")
+            i += 1u64
+        } else if ch < 32u8 || ch == 127u8 {
+            push_unicode_escape_u8(mut out, ch)
+            i += 1u64
+        } else if ch == 226u8 && i + 2u64 < b.len() && b[i + 1u64] == 128u8 && b[i + 2u64] == 168u8 {
+            out.push_str("\\u2028")
+            i += 3u64
+        } else if ch == 226u8 && i + 2u64 < b.len() && b[i + 1u64] == 128u8 && b[i + 2u64] == 169u8 {
+            out.push_str("\\u2029")
+            i += 3u64
+        } else {
+            out.push_byte(ch)
+            i += 1u64
+        }
+    }
+    out.push_byte(39u8)
+    out.to_str() ?? "''"
+}
+
+/// Renders a TypeScript object property key, quoting non-identifier keys safely.
+pub fn ts_property_key(key: str) -> str {
+    if is_ts_identifier(key) {
+        key.clone()
+    } else {
+        ts_string_literal(key)
+    }
+}
+
+/// Renders a JSON literal value (`const` or `enum` member) as a TypeScript literal type.
+pub fn ts_literal(lit: JsonLiteral) -> str {
+    match lit {
+        .Null => "null"
+        .Bool { value } => if value { "true" } else { "false" }
+        .Number { raw, .. } => raw.clone()
+        .Str { value } => ts_string_literal(value)
+        .RawJson { raw, .. } => raw.clone()
+    }
+}
+
+/// Sanitizes arbitrary prose for safe inclusion inside a `/** ... */` JSDoc comment:
+/// replaces every `*/` with `*\/`, escapes raw C0/DEL control bytes (preserving `\n`, `\r`, `\t`),
+/// and escapes U+2028/U+2029 line separators.
+pub fn sanitize_jsdoc_text(text: str) -> str {
+    let b: [u8] = text
+    let out = std.bytes.Bytes.with_capacity(b.len() + 8u64)
+    let i = 0u64
+    while i < b.len() {
+        let ch = b[i]
+        if ch == 42u8 && i + 1u64 < b.len() && b[i + 1u64] == 47u8 {
+            out.push_str("*\\/")
+            i += 2u64
+        } else if (ch < 32u8 && ch != 10u8 && ch != 13u8 && ch != 9u8) || ch == 127u8 {
+            push_unicode_escape_u8(mut out, ch)
+            i += 1u64
+        } else if ch == 226u8 && i + 2u64 < b.len() && b[i + 1u64] == 128u8 && b[i + 2u64] == 168u8 {
+            out.push_str("\\u2028")
+            i += 3u64
+        } else if ch == 226u8 && i + 2u64 < b.len() && b[i + 1u64] == 128u8 && b[i + 2u64] == 169u8 {
+            out.push_str("\\u2029")
+            i += 3u64
+        } else {
+            out.push_byte(ch)
+            i += 1u64
+        }
+    }
+    out.to_str() ?? ""
+}
+
+priv fn trim_end_ascii(s: str) -> str {
+    let b: [u8] = s
+    let end = b.len()
+    while end > 0u64 {
+        let ch = b[end - 1u64]
+        if ch == 32u8 || ch == 9u8 || ch == 13u8 || ch == 11u8 || ch == 12u8 {
+            end -= 1u64
+        } else {
+            break
+        }
+    }
+    if end == b.len() {
+        s.clone()
+    } else {
+        s[0u64..end].clone()
+    }
+}
+
+/// Splits `text` into lines matching Rust's `str::lines()` semantics (ignoring a single
+/// trailing `\n` or `\r\n`) and strips trailing ASCII whitespace from every line.
+priv fn split_lines_trim_end(text: str) -> Vec<str> {
+    let b: [u8] = text
+    let lines = Vec.new<str>()
+    if b.is_empty() {
+        return lines
+    }
+    let start = 0u64
+    let i = 0u64
+    while i < b.len() {
+        if b[i] == 10u8 {
+            let line_end = if i > start && b[i - 1u64] == 13u8 { i - 1u64 } else { i }
+            lines.push(trim_end_ascii(text[start..line_end].clone()))
+            start = i + 1u64
+        }
+        i += 1u64
+    }
+    if start < b.len() {
+        lines.push(trim_end_ascii(text[start..b.len()].clone()))
+    }
+    lines
+}
+
+/// Formats a JSDoc comment from optional `title`, `description`, and `@default` literal,
+/// indented by `indent`. Matches `brulion-rpc-tsgen`'s `doc_comment_with` byte-for-byte.
+pub fn render_doc_comment(
+    title: Option<str>
+    description: Option<str>
+    default_lit: Option<JsonLiteral>
+    indent: str
+) -> str {
+    let lines = Vec.new<str>()
+    if title is .Some(t) {
+        let safe = sanitize_jsdoc_text(t)
+        for line in move split_lines_trim_end(safe) {
+            lines.push(move line)
+        }
+    }
+    if description is .Some(d) {
+        if !lines.is_empty() {
+            lines.push("")
+        }
+        let safe = sanitize_jsdoc_text(d)
+        for line in move split_lines_trim_end(safe) {
+            lines.push(move line)
+        }
+    }
+    while !lines.is_empty() && lines[lines.len() - 1u64].is_empty() {
+        lines.truncate(lines.len() - 1u64)
+    }
+    if default_lit is .Some(dl) {
+        let safe_def = sanitize_jsdoc_text(dl.to_compact_json())
+        lines.push("@default ${safe_def}")
+    }
+
+    if lines.is_empty() {
+        return ""
+    }
+    if lines.len() == 1u64 {
+        return "${indent}/** ${lines[0u64]} */\n"
+    }
+
+    let out = std.bytes.Bytes.with_capacity(128u64)
+    out.push_str(indent)
+    out.push_str("/**\n")
+    for line in lines {
+        out.push_str(indent)
+        if line.is_empty() {
+            out.push_str(" *\n")
+        } else {
+            out.push_str(" * ")
+            out.push_str(line)
+            out.push_byte(10u8)
+        }
+    }
+    out.push_str(indent)
+    out.push_str(" */\n")
+    out.to_str() ?? ""
+}
+
+// =============================================================================
+// Formatting Utilities
+// =============================================================================
+
+priv fn spaces(n: u64) -> str {
+    if n == 0u64 {
+        return ""
+    }
+    let out = std.bytes.Bytes.with_capacity(n)
+    for _ in 0..n {
+        out.push_byte(32u8)
+    }
+    out.to_str() ?? ""
+}
+
+priv fn paren(ts: str) -> str {
+    if ts.contains(" | ") && !ts.starts_with("{") {
+        "(${ts})"
+    } else {
+        ts.clone()
+    }
+}
+
+/// Joins deduplicated union members into a TypeScript union expression (`never` when empty).
+pub fn join_union(members: Vec<str>) -> str {
+    if members.is_empty() {
+        return "never"
+    }
+    if members.len() == 1u64 {
+        return members[0u64].clone()
+    }
+    let parts = Vec.with_capacity<str>(members.len())
+    for m in members {
+        if m.contains(" & ") {
+            parts.push("(${m})")
+        } else {
+            parts.push(m.clone())
+        }
+    }
+    std.text.join(parts, " | ")
+}
+
+priv fn dedent(ts: str, by: u64) -> str {
+    let pad = spaces(by)
+    let raw_lines = split_lines_trim_end(ts)
+    if raw_lines.is_empty() {
+        return ts.clone()
+    }
+    let out = Vec.with_capacity<str>(raw_lines.len())
+    for i in 0..raw_lines.len() {
+        let line = raw_lines[i]
+        if i == 0u64 {
+            out.push(line.clone())
+        } else if line.starts_with(pad) {
+            out.push(line[pad.len()..line.len()].clone())
+        } else {
+            out.push(line.clone())
+        }
+    }
+    std.text.join(out, "\n")
+}
+
+priv fn push_unique_str(mut xs: Vec<str>, move item: str) {
+    if !xs.contains(item) {
+        xs.push(move item)
+    }
+}
+
+priv fn is_const_schema(schema: SchemaNode) -> bool {
+    match schema {
+        .Bool { .. } => false
+        .Object { obj } => obj.const_value.is_some()
+    }
+}
+
+// =============================================================================
+// Naming Resolution (Input/Output Split Fixed-Point)
+// =============================================================================
+
+/// Resolved TypeScript symbol names for every definition in both contracts.
+@derive(Eq, Show)
+pub struct NamingTable {
+    pub input: Map<str, str>
+    pub output: Map<str, str>
+    pub split_count: u64
+}
+
+/// Looks up the emitted TypeScript name for `def_name` on `side`.
+pub fn NamingTable.resolve(naming: NamingTable, side: ContractSide, def_name: str) -> str fails { TsgenError } {
+    let opt = match side {
+        .Input => naming.input.get_view(def_name)
+        .Output => naming.output.get_view(def_name)
+    }
+    match opt {
+        .Some(name) => name.clone()
+        .None => {
+            let side_label = match side {
+                .Input => "Input"
+                .Output => "Output"
+            }
+            fail TsgenError.new(.DanglingRef, "No definition named '${def_name}' in the ${side_label} contract", def_name)
+        }
+    }
+}
+
+// =============================================================================
+// Recursive Schema -> TypeScript Renderer
+// =============================================================================
+
+/// Computes the ordered, deduplicated TypeScript union members for `schema`.
+pub fn render_members(
+    schema: SchemaNode
+    side: ContractSide
+    naming: NamingTable
+    indent: u64
+    depth: u64
+    max_depth: u64
+) -> Vec<str> fails { TsgenError } {
+    if depth > max_depth {
+        fail TsgenError.new(.RefCycle, "Schema render recursion exceeded max depth ${max_depth}", "")
+    }
+
+    let obj = match schema {
+        .Bool { value } => {
+            if value {
+                return ["unknown"]
+            } else {
+                return ["never"]
+            }
+        }
+        .Object { obj } => obj
+    }
+
+    if obj.const_value is .Some(cv) {
+        return [ts_literal(cv)]
+    }
+    if obj.not_empty_or_true {
+        return ["never"]
+    }
+    if obj.enum_values is .Some(vals) {
+        let out = Vec.with_capacity<str>(vals.len())
+        for v in vals {
+            out.push(ts_literal(v))
+        }
+        return out
+    }
+
+    let members = Vec.new<str>()
+
+    if obj.one_of is .Some(variants) {
+        let base: Option<str> = if obj.has_properties_key {
+            .Some(render_object(obj, side, naming, indent, depth + 1u64, max_depth)?)
+        } else {
+            .None
+        }
+        for variant in variants {
+            let sub = render_members(variant, side, naming, indent, depth + 1u64, max_depth)?
+            for m in move sub {
+                let combined = match base {
+                    .Some(b) => "${b} & ${paren(m)}"
+                    .None => move m
+                }
+                push_unique_str(mut members, move combined)
+            }
+        }
+        return members
+    }
+
+    if obj.any_of is .Some(variants) {
+        let base: Option<str> = if obj.has_properties_key {
+            .Some(render_object(obj, side, naming, indent, depth + 1u64, max_depth)?)
+        } else {
+            .None
+        }
+        for variant in variants {
+            let sub = render_members(variant, side, naming, indent, depth + 1u64, max_depth)?
+            for m in move sub {
+                let combined = match base {
+                    .Some(b) => "${b} & ${paren(m)}"
+                    .None => move m
+                }
+                push_unique_str(mut members, move combined)
+            }
+        }
+        return members
+    }
+
+    let parts = Vec.new<str>()
+    if obj.ref_target is .Some(r) {
+        let resolved = naming.resolve(side, ref_name(r))?
+        parts.push(move resolved)
+    }
+    for s in obj.all_of {
+        let rendered = render_schema(s, side, naming, indent, depth + 1u64, max_depth)?
+        parts.push(paren(rendered))
+    }
+
+    if obj.types.is_empty() {
+        if parts.is_empty() {
+            if obj.has_properties_key {
+                parts.push(render_object(obj, side, naming, indent, depth + 1u64, max_depth)?)
+            } else {
+                return ["unknown"]
+            }
+        }
+        return [std.text.join(parts, " & ")]
+    }
+
+    let parts_joined = std.text.join(parts, " & ")
+    for t in obj.types {
+        let m = match t {
+            .String => "string"
+            .Integer | .Number => "number"
+            .Boolean => "boolean"
+            .Null => "null"
+            .Array => render_array(obj, side, naming, indent, depth + 1u64, max_depth)?
+            .Object => render_object(obj, side, naming, indent, depth + 1u64, max_depth)?
+        }
+        if parts.is_empty() || m == "null" {
+            push_unique_str(mut members, move m)
+        } else if t == .Object && !obj.has_properties_key {
+            push_unique_str(mut members, move parts_joined.clone())
+        } else {
+            push_unique_str(mut members, move "${parts_joined} & ${paren(m)}")
+        }
+    }
+    members
+}
+
+/// Renders `schema` as a single TypeScript type expression.
+pub fn render_schema(
+    schema: SchemaNode
+    side: ContractSide
+    naming: NamingTable
+    indent: u64
+    depth: u64
+    max_depth: u64
+) -> str fails { TsgenError } {
+    let members = render_members(schema, side, naming, indent, depth, max_depth)?
+    join_union(members)
+}
+
+priv fn render_array(
+    obj: SchemaObject
+    side: ContractSide
+    naming: NamingTable
+    indent: u64
+    depth: u64
+    max_depth: u64
+) -> str fails { TsgenError } {
+    if obj.prefix_items is .Some(prefix) {
+        let elems = Vec.with_capacity<str>(prefix.len())
+        for s in prefix {
+            elems.push(render_schema(s, side, naming, indent, depth + 1u64, max_depth)?)
+        }
+        let joined = std.text.join(elems, ", ")
+        return "[${joined}]"
+    }
+    if !obj.items.is_empty() {
+        let inner = render_schema(obj.items[0u64], side, naming, indent, depth + 1u64, max_depth)?
+        if inner.contains(" ") || inner.contains("\n") {
+            return "Array<${inner}>"
+        }
+        return "${inner}[]"
+    }
+    "unknown[]"
+}
+
+priv fn render_object(
+    obj: SchemaObject
+    side: ContractSide
+    naming: NamingTable
+    indent: u64
+    depth: u64
+    max_depth: u64
+) -> str fails { TsgenError } {
+    let has_props = !obj.properties.is_empty()
+    let has_add = obj.additional_mode == .Schema && !obj.additional_schema.is_empty()
+
+    if !has_props && !has_add {
+        return "Record<string, never>"
+    }
+    if !has_props && has_add {
+        let val_ts = render_schema(obj.additional_schema[0u64], side, naming, indent, depth + 1u64, max_depth)?
+        return "Record<string, ${val_ts}>"
+    }
+
+    let body = render_object_body(obj, side, naming, indent + 2u64, depth + 1u64, max_depth)?
+    let pad = spaces(indent)
+    let object_ts = "{\n${body}${pad}}"
+    if has_add {
+        let val_ts = render_schema(obj.additional_schema[0u64], side, naming, indent, depth + 1u64, max_depth)?
+        return "${object_ts} & Record<string, ${val_ts}>"
+    }
+    object_ts
+}
+
+priv fn render_object_body(
+    obj: SchemaObject
+    side: ContractSide
+    naming: NamingTable
+    indent: u64
+    depth: u64
+    max_depth: u64
+) -> str fails { TsgenError } {
+    let req_set = Set.new<str>()
+    for r in obj.required {
+        let _ = req_set.insert(r.clone())
+    }
+    let pad = spaces(indent)
+
+    // Tagged union discriminants (`const` properties) come first, then properties sorted by key.
+    let ordered = Vec.with_capacity<SchemaProperty>(obj.properties.len())
+    for p in obj.properties {
+        ordered.push(p.clone())
+    }
+    ordered.sort_by { (a: SchemaProperty, b: SchemaProperty) -> Ordering =>
+        let a_const = is_const_schema(a.schema)
+        let b_const = is_const_schema(b.schema)
+        if a_const && !b_const {
+            .Less
+        } else if !a_const && b_const {
+            .Greater
+        } else {
+            a.key.cmp(b.key)
+        }
+    }
+
+    let out = std.bytes.Bytes.with_capacity(256u64)
+    for prop in ordered {
+        let optional = !req_set.contains(prop.key)
+        let title_opt: Option<str> = .None
+        let desc_opt: Option<str> = .None
+        let default_opt: Option<JsonLiteral> = .None
+        if prop.schema is .Object { obj: pobj } {
+            title_opt = pobj.title.clone()
+            desc_opt = pobj.description.clone()
+            if optional && side == .Input {
+                if pobj.default_value is .Some(dl) {
+                    if !dl.is_empty_default() {
+                        default_opt = .Some(dl.clone())
+                    }
+                }
+            }
+        }
+        let doc = render_doc_comment(title_opt, desc_opt, default_opt, pad)
+        if !doc.is_empty() {
+            out.push_str(doc)
+        }
+
+        let raw_members = render_members(prop.schema, side, naming, indent, depth + 1u64, max_depth)?
+        let final_members = if optional && raw_members.len() > 1u64 {
+            let filtered = Vec.with_capacity<str>(raw_members.len())
+            for m in move raw_members {
+                if m != "null" {
+                    filtered.push(move m)
+                }
+            }
+            filtered
+        } else {
+            move raw_members
+        }
+
+        out.push_str(pad)
+        out.push_str(ts_property_key(prop.key))
+        if optional {
+            out.push_byte(63u8)
+        }
+        out.push_str(": ")
+        out.push_str(join_union(final_members))
+        out.push_str(";\n")
+    }
+    out.to_str() ?? ""
+}
+
+/// Renders one named schema definition as `export interface Name { ... }` or `export type Name = ...;`.
+pub fn render_definition(
+    name: str
+    schema: SchemaNode
+    side: ContractSide
+    naming: NamingTable
+    max_depth: u64
+) -> str fails { TsgenError } {
+    if schema is .Object { obj } {
+        let plain_object = obj.type_is_single_object
+            && !obj.properties.is_empty()
+            && obj.additional_mode == .Absent
+            && obj.ref_target.is_none()
+            && obj.one_of.is_none()
+            && obj.any_of.is_none()
+            && obj.all_of.is_empty()
+        if plain_object {
+            let body = render_object_body(obj, side, naming, 2u64, 0u64, max_depth)?
+            return "export interface ${name} {\n${body}}\n"
+        }
+    }
+
+    let members = render_members(schema, side, naming, 4u64, 0u64, max_depth)?
+    let joined = join_union(members)
+    let one_line = "export type ${name} = ${joined};"
+    if members.len() <= 1u64 || (one_line.len() <= 100u64 && !one_line.contains("\n")) {
+        let dedented = Vec.with_capacity<str>(members.len())
+        for m in move members {
+            dedented.push(dedent(m, 2u64))
+        }
+        let body = join_union(dedented)
+        return "export type ${name} = ${body};\n"
+    }
+
+    let out = std.bytes.Bytes.with_capacity(128u64)
+    out.push_str("export type ")
+    out.push_str(name)
+    out.push_str(" =\n")
+    for i in 0..members.len() {
+        let m = members[i]
+        out.push_str("  | ")
+        if m.contains(" & ") {
+            out.push_byte(40u8)
+            out.push_str(m)
+            out.push_byte(41u8)
+        } else {
+            out.push_str(m)
+        }
+        if i + 1u64 == members.len() {
+            out.push_str(";\n")
+        } else {
+            out.push_byte(10u8)
+        }
+    }
+    out.to_str() ?? ""
+}
+
+/// Computes the Input/Output TypeScript naming table, splitting shared types whose
+/// reading and writing renderings differ into `<Name>` and `<Name>Input`.
+pub fn compute_naming(contract: RpcContractIr, max_depth: u64) -> NamingTable fails { TsgenError } {
+    let out_map = defs_to_map(contract.output_defs)
+
+    let id_in = Map.new<str, str>()
+    for d in contract.input_defs {
+        id_in.insert(d.name.clone(), d.name.clone())
+    }
+    let id_out = Map.new<str, str>()
+    for d in contract.output_defs {
+        id_out.insert(d.name.clone(), d.name.clone())
+    }
+    let identity = NamingTable {
+        input: move id_in
+        output: move id_out
+        split_count: 0u64
+    }
+
+    let differs = Set.new<str>()
+    for d in contract.input_defs {
+        if out_map.get_view(d.name) is .Some(out_schema) {
+            let a = render_definition(d.name, d.schema, .Input, identity, max_depth)?
+            let b = render_definition(d.name, out_schema, .Output, identity, max_depth)?
+            if a != b {
+                let _ = differs.insert(d.name.clone())
+            }
+        }
+    }
+
+    // Fixed-point propagation: any shared type referencing a split type differs too.
+    let max_rounds = contract.input_defs.len() + 1u64
+    for _ in 0..max_rounds {
+        let changed = false
+        for d in contract.input_defs {
+            if differs.contains(d.name) || !out_map.contains(d.name) {
+                continue
+            }
+            let refs = Set.new<str>()
+            collect_direct_refs(d.schema, mut refs)
+            let touches_diff = for r in refs.items_view() {
+                if differs.contains(r) {
+                    break true
+                }
+            } else {
+                false
+            }
+            if touches_diff {
+                let _ = differs.insert(d.name.clone())
+                changed = true
+            }
+        }
+        if !changed {
+            break
+        }
+    }
+
+    let all_names = Set.new<str>()
+    for d in contract.input_defs {
+        let _ = all_names.insert(d.name.clone())
+    }
+    for d in contract.output_defs {
+        let _ = all_names.insert(d.name.clone())
+    }
+
+    let final_in = Map.new<str, str>()
+    let split_count = 0u64
+    for d in contract.input_defs {
+        if differs.contains(d.name) {
+            let renamed = "${d.name}Input"
+            if all_names.contains(renamed) {
+                fail TsgenError.new(.NameCollision, "'${renamed}' is both a defined type and the reading side of '${d.name}'", renamed)
+            }
+            final_in.insert(d.name.clone(), move renamed)
+            split_count += 1u64
+        } else {
+            final_in.insert(d.name.clone(), d.name.clone())
+        }
+    }
+
+    let final_out = Map.new<str, str>()
+    for d in contract.output_defs {
+        final_out.insert(d.name.clone(), d.name.clone())
+    }
+
+    NamingTable {
+        input: move final_in
+        output: move final_out
+        split_count
+    }
+}
+
+priv struct RenderedDecl {
+    name: str
+    text: str
+}
+
+// =============================================================================
+// Top-Level TypeScript Contract Generator
+// =============================================================================
+
+/// Generates the complete deterministic TypeScript RPC contract bundle from `contract`.
+pub fn generate_ts_bundle(contract: RpcContractIr, options: EmitOptions) -> GeneratedTsBundle fails { TsgenError } {
+    // Reject pure cyclic `$ref` aliases before emission so generation always terminates cleanly.
+    let in_map = defs_to_map(contract.input_defs)
+    for d in contract.input_defs {
+        if pure_ref_alias_target(d.schema).is_some() {
+            let _ = resolve_ref_strict(in_map, d.name, options.max_ref_depth)?
+        }
+    }
+    let out_map = defs_to_map(contract.output_defs)
+    for d in contract.output_defs {
+        if pure_ref_alias_target(d.schema).is_some() {
+            let _ = resolve_ref_strict(out_map, d.name, options.max_ref_depth)?
+        }
+    }
+
+    let naming = compute_naming(contract, options.max_ref_depth)?
+
+    // Render all unique declarations (Output first, then Input).
+    let seen_decl = Set.new<str>()
+    let decls = Vec.with_capacity<RenderedDecl>(contract.output_defs.len() + contract.input_defs.len())
+
+    for d in contract.output_defs {
+        let ts_name = naming.resolve(.Output, d.name)?
+        if !seen_decl.insert(ts_name.clone()) {
+            continue
+        }
+        let title_opt: Option<str> = .None
+        let desc_opt: Option<str> = .None
+        if d.schema is .Object { obj } {
+            title_opt = obj.title.clone()
+            desc_opt = obj.description.clone()
+        }
+        let doc = render_doc_comment(title_opt, desc_opt, .None, "")
+        let body = render_definition(ts_name, d.schema, .Output, naming, options.max_ref_depth)?
+        decls.push(RenderedDecl {
+            name: move ts_name
+            text: "${doc}${body}"
+        })
+    }
+
+    for d in contract.input_defs {
+        let ts_name = naming.resolve(.Input, d.name)?
+        if !seen_decl.insert(ts_name.clone()) {
+            continue
+        }
+        let title_opt: Option<str> = .None
+        let desc_opt: Option<str> = .None
+        if d.schema is .Object { obj } {
+            title_opt = obj.title.clone()
+            desc_opt = obj.description.clone()
+        }
+        if ts_name != d.name {
+            let note = "What Rust reads as `${d.name}` (keys with a default may be left out)."
+            desc_opt = match desc_opt {
+                .Some(existing) => .Some("${existing}\n\n${note}")
+                .None => .Some(move note)
+            }
+        }
+        let doc = render_doc_comment(title_opt, desc_opt, .None, "")
+        let body = render_definition(ts_name, d.schema, .Input, naming, options.max_ref_depth)?
+        decls.push(RenderedDecl {
+            name: move ts_name
+            text: "${doc}${body}"
+        })
+    }
+
+    decls.sort_by { (a: RenderedDecl, b: RenderedDecl) -> Ordering => a.name.cmp(b.name) }
+
+    // Verify `ShellEvent` renders to the expected exported type name.
+    let event_ts = render_schema(contract.shell_event, .Output, naming, 0u64, 0u64, options.max_ref_depth)?
+    if event_ts != "ShellEvent" {
+        fail TsgenError.new(.MissingShellEvent, "Expected shellEvent to resolve to 'ShellEvent', got '${event_ts}'", "$$.shellEvent")
+    }
+
+    // Sort methods deterministically and reject duplicate method names.
+    let sorted_methods = Vec.with_capacity<RpcMethodEntry>(contract.methods.len())
+    let seen_methods = Set.new<str>()
+    for m in contract.methods {
+        if !seen_methods.insert(m.name.clone()) {
+            fail TsgenError.new(.DuplicateMethod, "Duplicate RPC method '${m.name}'", "$$.methods.${m.name}")
+        }
+        sorted_methods.push(m.clone())
+    }
+    sorted_methods.sort_by { (a: RpcMethodEntry, b: RpcMethodEntry) -> Ordering => a.name.cmp(b.name) }
+
+    // Assemble final TypeScript file.
+    let out = std.bytes.Bytes.with_capacity(65536u64)
+    out.push_str("// Generated by brulion-rpc-tsgen from brulion-app-shell's Rust types (docs/TAURI.md,\n")
+    out.push_str("// \"The RPC contract\"). Do not edit: change the Rust types and regenerate with\n")
+    out.push_str("//   ")
+    out.push_str(REGENERATE_COMMAND)
+    out.push_str("\n// (CI fails when this file differs from what the Rust types produce.)\n\n")
+
+    let type_names = Vec.with_capacity<str>(decls.len())
+    for decl in move decls {
+        type_names.push(decl.name)
+        out.push_str(decl.text)
+        out.push_byte(10u8)
+    }
+
+    out.push_str("/** Every JSON-RPC method: what its params are read into and its result written from. */\n")
+    out.push_str("export interface RpcMethods {\n")
+    for m in sorted_methods {
+        let params_ts = render_schema(m.params, .Input, naming, 4u64, 0u64, options.max_ref_depth)?
+        let result_ts = render_schema(m.result, .Output, naming, 4u64, 0u64, options.max_ref_depth)?
+        out.push_str("  ")
+        out.push_str(ts_string_literal(m.name))
+        out.push_str(": { params: ")
+        out.push_str(params_ts)
+        out.push_str("; result: ")
+        out.push_str(result_ts)
+        out.push_str(" };\n")
+    }
+    out.push_str("}\n\n")
+
+    out.push_str("/** Every JSON-RPC method's name, sorted. */\n")
+    out.push_str("export const RPC_METHOD_NAMES = [\n")
+    let method_names = Vec.with_capacity<str>(sorted_methods.len())
+    for m in move sorted_methods {
+        out.push_str("  ")
+        out.push_str(ts_string_literal(m.name))
+        out.push_str(",\n")
+        method_names.push(m.name)
+    }
+    if options.emit_satisfies_clause {
+        out.push_str("] as const satisfies ReadonlyArray<keyof RpcMethods>;\n")
+    } else {
+        out.push_str("] as const;\n")
+    }
+
+    if options.emit_helper_types {
+        out.push_str("\nexport type RpcMethod = (typeof RPC_METHOD_NAMES)[number];\n")
+        out.push_str("export type RpcParams<M extends RpcMethod> = RpcMethods[M]['params'];\n")
+        out.push_str("export type RpcResult<M extends RpcMethod> = RpcMethods[M]['result'];\n")
+    }
+
+    let typescript = out.to_str() ?? ""
+    GeneratedTsBundle {
+        typescript: move typescript
+        method_names: move method_names
+        type_names: move type_names
+        input_def_count: contract.input_defs.len()
+        output_def_count: contract.output_defs.len()
+        split_input_type_count: naming.split_count
+    }
+}
+
+/// Convenience helper returning only the emitted TypeScript text.
+pub fn generate_ts(contract: RpcContractIr, options: EmitOptions) -> str fails { TsgenError } {
+    let bundle = generate_ts_bundle(contract, options)?
+    bundle.typescript
+}
+
+/// Parses `contracts/rpc-contract.v1.json` text and emits the TypeScript bundle in one step.
+pub fn generate_from_contract_json(raw_json: str, options: EmitOptions) -> GeneratedTsBundle fails { TsgenError } {
+    let ir = parse_rpc_contract_json(raw_json)?
+    generate_ts_bundle(ir, options)?
+}
+
+/// Generates a complete 229-method TypeScript RPC contract directly from
+/// `brulion_shell.canonical_rpc_methods()` purely in memory.
+pub fn generate_canonical_shell_ts(options: EmitOptions) -> GeneratedTsBundle fails { TsgenError } {
+    let ir = build_canonical_shell_contract_ir()
+    generate_ts_bundle(ir, options)?
+}

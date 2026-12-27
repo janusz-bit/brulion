@@ -1,0 +1,1138 @@
+namespace brulion_gym
+
+/// Canonical anatomical muscle groups matching Brulion's `exercises.json` / `scripts/gym-catalog.py`.
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum MuscleGroup {
+    Abdominals
+    Abductors
+    Adductors
+    Biceps
+    Calves
+    Chest
+    Forearms
+    Glutes
+    Hamstrings
+    Lats
+    LowerBack
+    MiddleBack
+    Neck
+    Quadriceps
+    Shoulders
+    Traps
+    Triceps
+}
+
+/// Primary equipment category for a catalog exercise.
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum Equipment {
+    Barbell
+    Dumbbell
+    Machine
+    Cable
+    Bodyweight
+    Kettlebell
+}
+
+/// Exercise modality used for default set formatting and analytics classification.
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum ExerciseKind {
+    Strength
+    Bodyweight
+    Cardio
+    Timed
+}
+
+/// Trilingual built-in exercise catalog record (English, Polish, German + aliases).
+@derive(Eq, Show, std.Json)
+pub struct ExerciseInfo {
+    pub id: str
+    pub name_en: str
+    pub name_pl: str
+    pub name_de: str
+    pub aliases: Vec<str>
+    pub primary_muscle: MuscleGroup
+    pub secondary_muscles: Vec<MuscleGroup>
+    pub equipment: Equipment
+    pub kind: ExerciseKind
+}
+
+/// Returns the canonical ASCII kebab-case identifier of a muscle group.
+pub fn muscle_group_id(m: MuscleGroup) -> str {
+    match m {
+        .Abdominals => "abdominals"
+        .Abductors => "abductors"
+        .Adductors => "adductors"
+        .Biceps => "biceps"
+        .Calves => "calves"
+        .Chest => "chest"
+        .Forearms => "forearms"
+        .Glutes => "glutes"
+        .Hamstrings => "hamstrings"
+        .Lats => "lats"
+        .LowerBack => "lower-back"
+        .MiddleBack => "middle-back"
+        .Neck => "neck"
+        .Quadriceps => "quadriceps"
+        .Shoulders => "shoulders"
+        .Traps => "traps"
+        .Triceps => "triceps"
+    }
+}
+
+/// Returns the English display name of a muscle group.
+pub fn muscle_group_name_en(m: MuscleGroup) -> str {
+    match m {
+        .Abdominals => "abdominals"
+        .Abductors => "abductors"
+        .Adductors => "adductors"
+        .Biceps => "biceps"
+        .Calves => "calves"
+        .Chest => "chest"
+        .Forearms => "forearms"
+        .Glutes => "glutes"
+        .Hamstrings => "hamstrings"
+        .Lats => "lats"
+        .LowerBack => "lower back"
+        .MiddleBack => "middle back"
+        .Neck => "neck"
+        .Quadriceps => "quadriceps"
+        .Shoulders => "shoulders"
+        .Traps => "traps"
+        .Triceps => "triceps"
+    }
+}
+
+/// Returns the Polish display name of a muscle group.
+pub fn muscle_group_name_pl(m: MuscleGroup) -> str {
+    match m {
+        .Abdominals => "brzuch"
+        .Abductors => "odwodziciele ud"
+        .Adductors => "przywodziciele ud"
+        .Biceps => "biceps"
+        .Calves => "łydki"
+        .Chest => "klatka piersiowa"
+        .Forearms => "przedramiona"
+        .Glutes => "pośladki"
+        .Hamstrings => "dwugłowe uda"
+        .Lats => "najszersze grzbietu"
+        .LowerBack => "dolna część pleców"
+        .MiddleBack => "środkowa część pleców"
+        .Neck => "szyja"
+        .Quadriceps => "czworogłowe uda"
+        .Shoulders => "barki"
+        .Traps => "czworoboczne"
+        .Triceps => "triceps"
+    }
+}
+
+/// Returns the German display name of a muscle group.
+pub fn muscle_group_name_de(m: MuscleGroup) -> str {
+    match m {
+        .Abdominals => "Bauch"
+        .Abductors => "Abduktoren"
+        .Adductors => "Adduktoren"
+        .Biceps => "Bizeps"
+        .Calves => "Waden"
+        .Chest => "Brust"
+        .Forearms => "Unterarme"
+        .Glutes => "Gesäß"
+        .Hamstrings => "Beinbeuger"
+        .Lats => "Latissimus"
+        .LowerBack => "unterer Rücken"
+        .MiddleBack => "mittlerer Rücken"
+        .Neck => "Nacken"
+        .Quadriceps => "Quadrizeps"
+        .Shoulders => "Schultern"
+        .Traps => "Trapezmuskel"
+        .Triceps => "Trizeps"
+    }
+}
+
+/// Resolves an English, Polish, or German muscle group name (diacritic- and case-insensitive).
+pub fn parse_muscle_group(raw: str) -> Option<MuscleGroup> {
+    let k = normalize_query(raw)
+    if k.is_empty() {
+        return .None
+    }
+    if k == "abdominals" || k == "abs" || k == "abdominal" || k == "core" || k == "obliques"
+        || k == "brzuch" || k == "miesnie brzucha" || k == "skosne brzucha" || k == "prosty brzucha"
+        || k == "bauch" || k == "bauchmuskeln"
+    {
+        return .Some(.Abdominals)
+    }
+    if k == "abductors" || k == "abductor" || k == "odwodziciele" || k == "odwodziciele ud" || k == "abduktoren" {
+        return .Some(.Abductors)
+    }
+    if k == "adductors" || k == "adductor" || k == "przywodziciele" || k == "przywodziciele ud" || k == "adduktoren" {
+        return .Some(.Adductors)
+    }
+    if k == "biceps" || k == "bicepsy" || k == "dwuglowe ramienia" || k == "bizeps" {
+        return .Some(.Biceps)
+    }
+    if k == "calves" || k == "calf" || k == "lydki" || k == "lydka" || k == "waden" {
+        return .Some(.Calves)
+    }
+    if k == "chest" || k == "pecs" || k == "pectorals" || k == "klatka" || k == "klatka piersiowa"
+        || k == "piersiowe" || k == "brust" || k == "brustmuskeln"
+    {
+        return .Some(.Chest)
+    }
+    if k == "forearms" || k == "forearm" || k == "przedramiona" || k == "przedramie" || k == "unterarme" {
+        return .Some(.Forearms)
+    }
+    if k == "glutes" || k == "glute" || k == "posladki" || k == "posladek" || k == "posladkowe"
+        || k == "gesass" || k == "gesaess" || k == "po"
+    {
+        return .Some(.Glutes)
+    }
+    if k == "hamstrings" || k == "hamstring" || k == "hamstringi" || k == "dwuglowe uda"
+        || k == "dwuglowy uda" || k == "tyl uda" || k == "tylna czesc uda" || k == "beinbeuger"
+    {
+        return .Some(.Hamstrings)
+    }
+    if k == "lats" || k == "lat" || k == "latissimus" || k == "najszersze grzbietu"
+        || k == "najszerszy grzbietu"
+    {
+        return .Some(.Lats)
+    }
+    if k == "lower-back" || k == "lower back" || k == "lowerback" || k == "erectors"
+        || k == "dolna czesc plecow" || k == "prostowniki grzbietu" || k == "dol plecow"
+        || k == "dolny grzbiet" || k == "ledzwie" || k == "unterer rucken" || k == "unterer ruecken"
+    {
+        return .Some(.LowerBack)
+    }
+    if k == "middle-back" || k == "middle back" || k == "mid back" || k == "upper back"
+        || k == "rhomboids" || k == "srodkowa czesc plecow" || k == "srodek plecow"
+        || k == "gorna czesc plecow" || k == "rownolegloboczne" || k == "plecy"
+        || k == "mittlerer rucken" || k == "mittlerer ruecken" || k == "rucken" || k == "ruecken"
+    {
+        return .Some(.MiddleBack)
+    }
+    if k == "neck" || k == "szyja" || k == "kark" || k == "nacken" || k == "hals" {
+        return .Some(.Neck)
+    }
+    if k == "quadriceps" || k == "quads" || k == "quad" || k == "czworoglowe uda"
+        || k == "czworoglowy uda" || k == "czworoglowe" || k == "przod uda" || k == "quadrizeps"
+        || k == "oberschenkel"
+    {
+        return .Some(.Quadriceps)
+    }
+    if k == "shoulders" || k == "shoulder" || k == "delts" || k == "deltoids"
+        || k == "front delts" || k == "side delts" || k == "rear delts"
+        || k == "barki" || k == "bark" || k == "naramienne"
+        || k == "przednie aktony barkow" || k == "boczne aktony barkow" || k == "tylne aktony barkow"
+        || k == "schultern" || k == "schulter"
+    {
+        return .Some(.Shoulders)
+    }
+    if k == "traps" || k == "trapezius" || k == "trapezy" || k == "czworoboczne"
+        || k == "czworoboczny" || k == "kaptury" || k == "trapezmuskel" || k == "trapez"
+    {
+        return .Some(.Traps)
+    }
+    if k == "triceps" || k == "tricepsy" || k == "trojglowe ramienia" || k == "trizeps" {
+        return .Some(.Triceps)
+    }
+    .None
+}
+
+/// Returns Brulion's curated trilingual exercise catalog (all 51 canonical built-in IDs
+/// from `scripts/gym-catalog.py` plus targeted coverage for every muscle group).
+pub fn builtin_catalog() -> Vec<ExerciseInfo> {
+    [
+        // --- Legs & Lower Body ---
+        ExerciseInfo {
+            id: "back-squat"
+            name_en: "Back squat"
+            name_pl: "Przysiad ze sztangą"
+            name_de: "Kniebeuge"
+            aliases: ["Przysiad", "Przysiady", "Przysiad tylny", "Squat", "Squats", "Barbell squat", "Kniebeugen", "Langhantel-Kniebeuge"]
+            primary_muscle: .Quadriceps
+            secondary_muscles: [.Glutes, .Hamstrings, .LowerBack, .Calves]
+            equipment: .Barbell
+            kind: .Strength
+        }
+        ExerciseInfo {
+            id: "front-squat"
+            name_en: "Front squat"
+            name_pl: "Przysiad przedni"
+            name_de: "Frontkniebeuge"
+            aliases: ["Przysiad przedni ze sztangą", "Front barbell squat", "Frontkniebeugen"]
+            primary_muscle: .Quadriceps
+            secondary_muscles: [.Glutes, .Abdominals, .LowerBack]
+            equipment: .Barbell
+            kind: .Strength
+        }
+        ExerciseInfo {
+            id: "goblet-squat"
+            name_en: "Goblet squat"
+            name_pl: "Przysiad goblet"
+            name_de: "Goblet-Kniebeuge"
+            aliases: ["Przysiad z kettlebell", "Goblet-Kniebeugen"]
+            primary_muscle: .Quadriceps
+            secondary_muscles: [.Glutes, .Abdominals]
+            equipment: .Kettlebell
+            kind: .Strength
+        }
+        ExerciseInfo {
+            id: "leg-press"
+            name_en: "Leg press"
+            name_pl: "Wypychanie nogami na suwnicy"
+            name_de: "Beinpresse"
+            aliases: ["Suwnica", "Wypychanie nogami", "Prasa nożna"]
+            primary_muscle: .Quadriceps
+            secondary_muscles: [.Glutes, .Hamstrings, .Calves]
+            equipment: .Machine
+            kind: .Strength
+        }
+        ExerciseInfo {
+            id: "lunge"
+            name_en: "Lunges"
+            name_pl: "Wykroki"
+            name_de: "Ausfallschritte"
+            aliases: ["Wykrok", "Wykroki z hantlami", "Lunge", "Dumbbell lunges", "Ausfallschritt"]
+            primary_muscle: .Quadriceps
+            secondary_muscles: [.Glutes, .Hamstrings, .Calves]
+            equipment: .Dumbbell
+            kind: .Strength
+        }
+        ExerciseInfo {
+            id: "bulgarian-split-squat"
+            name_en: "Bulgarian split squat"
+            name_pl: "Przysiad bułgarski"
+            name_de: "Bulgarische Kniebeuge"
+            aliases: ["Bułgarski przysiad", "Przysiad bułgarski z hantlami", "Bulgarian squat", "Split squat"]
+            primary_muscle: .Quadriceps
+            secondary_muscles: [.Glutes, .Hamstrings]
+            equipment: .Dumbbell
+            kind: .Strength
+        }
+        ExerciseInfo {
+            id: "romanian-deadlift"
+            name_en: "Romanian deadlift"
+            name_pl: "Martwy ciąg rumuński"
+            name_de: "Rumänisches Kreuzheben"
+            aliases: ["Rumuński martwy ciąg", "RDL", "Rumaenisches Kreuzheben"]
+            primary_muscle: .Hamstrings
+            secondary_muscles: [.Glutes, .LowerBack, .Forearms]
+            equipment: .Barbell
+            kind: .Strength
+        }
+        ExerciseInfo {
+            id: "leg-curl"
+            name_en: "Leg curl"
+            name_pl: "Uginanie nóg na maszynie"
+            name_de: "Beinbeuger"
+            aliases: ["Uginanie nóg", "Uginanie nóg leżąc", "Lying leg curl", "Hamstring curl", "Beinbeugen"]
+            primary_muscle: .Hamstrings
+            secondary_muscles: [.Calves]
+            equipment: .Machine
+            kind: .Strength
+        }
+        ExerciseInfo {
+            id: "leg-extension"
+            name_en: "Leg extension"
+            name_pl: "Prostowanie nóg na maszynie"
+            name_de: "Beinstrecker"
+            aliases: ["Prostowanie nóg", "Leg extensions", "Beinstrecken"]
+            primary_muscle: .Quadriceps
+            secondary_muscles: []
+            equipment: .Machine
+            kind: .Strength
+        }
+        ExerciseInfo {
+            id: "hip-thrust"
+            name_en: "Hip thrust"
+            name_pl: "Hip thrust"
+            name_de: "Hüftheben"
+            aliases: ["Wypychanie bioder", "Unoszenie bioder ze sztangą", "Barbell hip thrust", "Hueftheben"]
+            primary_muscle: .Glutes
+            secondary_muscles: [.Hamstrings, .Quadriceps]
+            equipment: .Barbell
+            kind: .Strength
+        }
+        ExerciseInfo {
+            id: "calf-raise"
+            name_en: "Calf raise"
+            name_pl: "Wspięcia na palce"
+            name_de: "Wadenheben"
+            aliases: ["Wspięcia na palce stojąc", "Standing calf raise", "Calf raises"]
+            primary_muscle: .Calves
+            secondary_muscles: []
+            equipment: .Machine
+            kind: .Strength
+        }
+        // --- Back & Posterior Chain ---
+        ExerciseInfo {
+            id: "deadlift"
+            name_en: "Deadlift"
+            name_pl: "Martwy ciąg"
+            name_de: "Kreuzheben"
+            aliases: ["Martwy ciąg klasyczny", "Barbell deadlift", "Conventional deadlift", "Langhantel-Kreuzheben"]
+            primary_muscle: .LowerBack
+            secondary_muscles: [.Glutes, .Hamstrings, .Quadriceps, .Traps, .Forearms]
+            equipment: .Barbell
+            kind: .Strength
+        }
+        ExerciseInfo {
+            id: "sumo-deadlift"
+            name_en: "Sumo deadlift"
+            name_pl: "Martwy ciąg sumo"
+            name_de: "Sumo-Kreuzheben"
+            aliases: ["Sumo Kreuzheben"]
+            primary_muscle: .Hamstrings
+            secondary_muscles: [.Glutes, .Quadriceps, .Adductors, .LowerBack, .Forearms]
+            equipment: .Barbell
+            kind: .Strength
+        }
+        ExerciseInfo {
+            id: "pull-up"
+            name_en: "Pull-up"
+            name_pl: "Podciąganie nachwytem"
+            name_de: "Klimmzüge"
+            aliases: ["Podciąganie", "Podciąganie na drążku", "Pull-ups", "Pullup", "Pullups", "Klimmzug", "Klimmzuege"]
+            primary_muscle: .Lats
+            secondary_muscles: [.Biceps, .MiddleBack, .Forearms]
+            equipment: .Bodyweight
+            kind: .Bodyweight
+        }
+        ExerciseInfo {
+            id: "chin-up"
+            name_en: "Chin-up"
+            name_pl: "Podciąganie podchwytem"
+            name_de: "Klimmzüge im Untergriff"
+            aliases: ["Chin-ups", "Chinup", "Klimmzuege im Untergriff"]
+            primary_muscle: .Lats
+            secondary_muscles: [.Biceps, .MiddleBack, .Forearms]
+            equipment: .Bodyweight
+            kind: .Bodyweight
+        }
+        ExerciseInfo {
+            id: "barbell-row"
+            name_en: "Barbell row"
+            name_pl: "Wiosłowanie sztangą"
+            name_de: "Langhantelrudern"
+            aliases: ["Wiosłowanie", "Wiosłowanie sztangą w opadzie", "Bent over row", "Bent over barbell row", "Rudern"]
+            primary_muscle: .MiddleBack
+            secondary_muscles: [.Lats, .Biceps, .LowerBack, .Shoulders]
+            equipment: .Barbell
+            kind: .Strength
+        }
+        ExerciseInfo {
+            id: "dumbbell-row"
+            name_en: "Dumbbell row"
+            name_pl: "Wiosłowanie hantlem"
+            name_de: "Kurzhantelrudern"
+            aliases: ["Wiosłowanie hantlem w opadzie", "Wiosłowanie jednorącz", "One-arm dumbbell row"]
+            primary_muscle: .MiddleBack
+            secondary_muscles: [.Lats, .Biceps, .Shoulders]
+            equipment: .Dumbbell
+            kind: .Strength
+        }
+        ExerciseInfo {
+            id: "lat-pulldown"
+            name_en: "Lat pulldown"
+            name_pl: "Ściąganie drążka wyciągu górnego"
+            name_de: "Latzug"
+            aliases: ["Ściąganie drążka", "Ściąganie drążka do klatki", "Wyciąg górny", "Pulldown", "Latzug zur Brust"]
+            primary_muscle: .Lats
+            secondary_muscles: [.Biceps, .MiddleBack, .Shoulders]
+            equipment: .Cable
+            kind: .Strength
+        }
+        ExerciseInfo {
+            id: "seated-cable-row"
+            name_en: "Seated cable row"
+            name_pl: "Przyciąganie linki wyciągu siedząc"
+            name_de: "Kabelrudern"
+            aliases: ["Wiosłowanie na wyciągu dolnym", "Wyciąg dolny", "Cable row", "Rudern am Kabelzug"]
+            primary_muscle: .MiddleBack
+            secondary_muscles: [.Lats, .Biceps, .Shoulders]
+            equipment: .Cable
+            kind: .Strength
+        }
+        ExerciseInfo {
+            id: "face-pull"
+            name_en: "Face pull"
+            name_pl: "Face pull"
+            name_de: "Face Pull"
+            aliases: ["Przyciąganie liny do twarzy", "Face pulls"]
+            primary_muscle: .Shoulders
+            secondary_muscles: [.MiddleBack, .Traps]
+            equipment: .Cable
+            kind: .Strength
+        }
+        // --- Chest ---
+        ExerciseInfo {
+            id: "bench-press"
+            name_en: "Bench press"
+            name_pl: "Wyciskanie sztangi leżąc"
+            name_de: "Bankdrücken"
+            aliases: ["Wyciskanie", "Wyciskanie leżąc", "Wyciskanie na ławce płaskiej", "Ławka", "Bench", "Barbell bench press", "Flachbankdrücken", "Bankdruecken"]
+            primary_muscle: .Chest
+            secondary_muscles: [.Shoulders, .Triceps]
+            equipment: .Barbell
+            kind: .Strength
+        }
+        ExerciseInfo {
+            id: "incline-bench-press"
+            name_en: "Incline bench press"
+            name_pl: "Wyciskanie sztangi na ławce skośnej"
+            name_de: "Schrägbankdrücken"
+            aliases: ["Wyciskanie skośne", "Wyciskanie na skosie", "Incline bench", "Schraegbankdruecken"]
+            primary_muscle: .Chest
+            secondary_muscles: [.Shoulders, .Triceps]
+            equipment: .Barbell
+            kind: .Strength
+        }
+        ExerciseInfo {
+            id: "dumbbell-bench-press"
+            name_en: "Dumbbell bench press"
+            name_pl: "Wyciskanie hantli leżąc"
+            name_de: "Kurzhantel-Bankdrücken"
+            aliases: ["Wyciskanie hantli", "Wyciskanie hantli na ławce płaskiej", "DB bench press", "Kurzhantel-Bankdruecken"]
+            primary_muscle: .Chest
+            secondary_muscles: [.Shoulders, .Triceps]
+            equipment: .Dumbbell
+            kind: .Strength
+        }
+        ExerciseInfo {
+            id: "incline-dumbbell-press"
+            name_en: "Incline dumbbell press"
+            name_pl: "Wyciskanie hantli na ławce skośnej"
+            name_de: "Kurzhantel-Schrägbankdrücken"
+            aliases: ["Wyciskanie hantli skośne", "Wyciskanie hantli na skosie", "Incline dumbbell bench press"]
+            primary_muscle: .Chest
+            secondary_muscles: [.Shoulders, .Triceps]
+            equipment: .Dumbbell
+            kind: .Strength
+        }
+        ExerciseInfo {
+            id: "dumbbell-fly"
+            name_en: "Dumbbell fly"
+            name_pl: "Rozpiętki z hantlami"
+            name_de: "Fliegende mit Kurzhanteln"
+            aliases: ["Rozpiętki", "Rozpiętki na ławce płaskiej", "Dumbbell flyes", "Chest fly", "Fliegende"]
+            primary_muscle: .Chest
+            secondary_muscles: [.Shoulders]
+            equipment: .Dumbbell
+            kind: .Strength
+        }
+        ExerciseInfo {
+            id: "dip"
+            name_en: "Dip"
+            name_pl: "Pompki na poręczach"
+            name_de: "Dips"
+            aliases: ["Dipy", "Parallel bar dip", "Barrendips"]
+            primary_muscle: .Chest
+            secondary_muscles: [.Shoulders, .Triceps]
+            equipment: .Bodyweight
+            kind: .Bodyweight
+        }
+        ExerciseInfo {
+            id: "push-up"
+            name_en: "Push-up"
+            name_pl: "Pompki"
+            name_de: "Liegestütze"
+            aliases: ["Pompka", "Pompki klasyczne", "Push-ups", "Pushups", "Liegestuetze", "Liegestütz"]
+            primary_muscle: .Chest
+            secondary_muscles: [.Shoulders, .Triceps, .Abdominals]
+            equipment: .Bodyweight
+            kind: .Bodyweight
+        }
+        // --- Shoulders & Traps ---
+        ExerciseInfo {
+            id: "overhead-press"
+            name_en: "Overhead press"
+            name_pl: "Wyciskanie żołnierskie"
+            name_de: "Schulterdrücken"
+            aliases: ["OHP", "Wyciskanie nad głowę", "Wyciskanie sztangi nad głowę", "Military press", "Shoulder press", "Überkopfdrücken", "Schulterdruecken"]
+            primary_muscle: .Shoulders
+            secondary_muscles: [.Triceps, .Traps, .Abdominals]
+            equipment: .Barbell
+            kind: .Strength
+        }
+        ExerciseInfo {
+            id: "dumbbell-shoulder-press"
+            name_en: "Dumbbell shoulder press"
+            name_pl: "Wyciskanie hantli nad głowę"
+            name_de: "Kurzhantel-Schulterdrücken"
+            aliases: ["Wyciskanie hantli nad głowę siedząc", "Dumbbell overhead press", "Kurzhantel-Schulterdruecken"]
+            primary_muscle: .Shoulders
+            secondary_muscles: [.Triceps]
+            equipment: .Dumbbell
+            kind: .Strength
+        }
+        ExerciseInfo {
+            id: "lateral-raise"
+            name_en: "Lateral raise"
+            name_pl: "Unoszenie hantli bokiem"
+            name_de: "Seitheben"
+            aliases: ["Wznosy bokiem", "Unoszenie bokiem", "Wznosy hantli bokiem", "Side lateral raise", "Lateral raises"]
+            primary_muscle: .Shoulders
+            secondary_muscles: [.Traps]
+            equipment: .Dumbbell
+            kind: .Strength
+        }
+        ExerciseInfo {
+            id: "rear-delt-fly"
+            name_en: "Rear delt fly"
+            name_pl: "Odwrotne rozpiętki"
+            name_de: "Vorgebeugtes Seitheben"
+            aliases: ["Odwrotne rozpiętki w opadzie", "Reverse fly", "Reverse flyes"]
+            primary_muscle: .Shoulders
+            secondary_muscles: [.MiddleBack, .Traps]
+            equipment: .Dumbbell
+            kind: .Strength
+        }
+        ExerciseInfo {
+            id: "shrug"
+            name_en: "Shrug"
+            name_pl: "Szrugsy"
+            name_de: "Schulterheben"
+            aliases: ["Szrugi", "Szrugsy z hantlami", "Wzruszanie ramion", "Shrugs", "Dumbbell shrug", "Nackenziehen"]
+            primary_muscle: .Traps
+            secondary_muscles: [.Forearms]
+            equipment: .Dumbbell
+            kind: .Strength
+        }
+        // --- Arms ---
+        ExerciseInfo {
+            id: "barbell-curl"
+            name_en: "Barbell curl"
+            name_pl: "Uginanie ramion ze sztangą"
+            name_de: "Langhantel-Bizepscurls"
+            aliases: ["Uginanie ramion", "Biceps ze sztangą", "Biceps curl", "Bizepscurls"]
+            primary_muscle: .Biceps
+            secondary_muscles: [.Forearms]
+            equipment: .Barbell
+            kind: .Strength
+        }
+        ExerciseInfo {
+            id: "dumbbell-curl"
+            name_en: "Dumbbell curl"
+            name_pl: "Uginanie ramion z hantlami"
+            name_de: "Kurzhantel-Bizepscurls"
+            aliases: ["Biceps z hantlami", "Dumbbell biceps curl"]
+            primary_muscle: .Biceps
+            secondary_muscles: [.Forearms]
+            equipment: .Dumbbell
+            kind: .Strength
+        }
+        ExerciseInfo {
+            id: "hammer-curl"
+            name_en: "Hammer curl"
+            name_pl: "Uginanie młotkowe"
+            name_de: "Hammercurls"
+            aliases: ["Młotki", "Hammer curls", "Hammercurl"]
+            primary_muscle: .Biceps
+            secondary_muscles: [.Forearms]
+            equipment: .Dumbbell
+            kind: .Strength
+        }
+        ExerciseInfo {
+            id: "triceps-pushdown"
+            name_en: "Triceps pushdown"
+            name_pl: "Prostowanie ramion na wyciągu"
+            name_de: "Trizepsdrücken am Kabel"
+            aliases: ["Prostowanie ramion na wyciągu górnym", "Triceps na wyciągu", "Pushdown", "Tricep pushdown", "Trizepsdrücken", "Trizepsdruecken"]
+            primary_muscle: .Triceps
+            secondary_muscles: []
+            equipment: .Cable
+            kind: .Strength
+        }
+        ExerciseInfo {
+            id: "skull-crusher"
+            name_en: "Skull crusher"
+            name_pl: "Wyciskanie francuskie"
+            name_de: "French Press"
+            aliases: ["Francuskie wyciskanie", "Wyciskanie francuskie leżąc", "Lying triceps extension", "Skullcrusher", "Stirndrücken"]
+            primary_muscle: .Triceps
+            secondary_muscles: []
+            equipment: .Barbell
+            kind: .Strength
+        }
+        ExerciseInfo {
+            id: "close-grip-bench-press"
+            name_en: "Close-grip bench press"
+            name_pl: "Wyciskanie wąskim chwytem"
+            name_de: "Enges Bankdrücken"
+            aliases: ["Wyciskanie wąsko", "Wyciskanie sztangi wąskim chwytem", "CGBP", "Enges Bankdruecken"]
+            primary_muscle: .Triceps
+            secondary_muscles: [.Chest, .Shoulders]
+            equipment: .Barbell
+            kind: .Strength
+        }
+        // --- Core ---
+        ExerciseInfo {
+            id: "plank"
+            name_en: "Plank"
+            name_pl: "Deska"
+            name_de: "Unterarmstütz"
+            aliases: ["Deska przodem", "Front plank", "Unterarmstuetz"]
+            primary_muscle: .Abdominals
+            secondary_muscles: [.Shoulders, .LowerBack, .Glutes]
+            equipment: .Bodyweight
+            kind: .Timed
+        }
+        ExerciseInfo {
+            id: "side-plank"
+            name_en: "Side plank"
+            name_pl: "Deska bokiem"
+            name_de: "Seitstütz"
+            aliases: ["Plank bokiem", "Side bridge", "Seitstuetz"]
+            primary_muscle: .Abdominals
+            secondary_muscles: [.Shoulders, .Glutes]
+            equipment: .Bodyweight
+            kind: .Timed
+        }
+        ExerciseInfo {
+            id: "hanging-leg-raise"
+            name_en: "Hanging leg raise"
+            name_pl: "Unoszenie nóg w zwisie"
+            name_de: "Beinheben hängend"
+            aliases: ["Unoszenie nóg na drążku", "Hanging leg raises", "Beinheben"]
+            primary_muscle: .Abdominals
+            secondary_muscles: [.Forearms]
+            equipment: .Bodyweight
+            kind: .Bodyweight
+        }
+        ExerciseInfo {
+            id: "crunch"
+            name_en: "Crunch"
+            name_pl: "Spięcia brzucha"
+            name_de: "Crunches"
+            aliases: ["Brzuszki", "Bauchpressen"]
+            primary_muscle: .Abdominals
+            secondary_muscles: []
+            equipment: .Bodyweight
+            kind: .Bodyweight
+        }
+        ExerciseInfo {
+            id: "russian-twist"
+            name_en: "Russian twist"
+            name_pl: "Russian twist"
+            name_de: "Russische Drehung"
+            aliases: ["Skręty tułowia siedząc"]
+            primary_muscle: .Abdominals
+            secondary_muscles: []
+            equipment: .Bodyweight
+            kind: .Bodyweight
+        }
+        ExerciseInfo {
+            id: "ab-wheel"
+            name_en: "Ab wheel rollout"
+            name_pl: "Kółko do brzucha"
+            name_de: "Bauchroller"
+            aliases: ["Kółko", "Roller do brzucha", "Ab roller", "Ab wheel"]
+            primary_muscle: .Abdominals
+            secondary_muscles: [.Shoulders, .Lats]
+            equipment: .Bodyweight
+            kind: .Bodyweight
+        }
+        // --- Conditioning, Olympic & Cardio ---
+        ExerciseInfo {
+            id: "kettlebell-swing"
+            name_en: "Kettlebell swing"
+            name_pl: "Swing kettlebell"
+            name_de: "Kettlebell-Swing"
+            aliases: ["Swing", "Swingi", "Wymachy kettlebell", "KB swing"]
+            primary_muscle: .Glutes
+            secondary_muscles: [.Hamstrings, .LowerBack, .Shoulders, .Abdominals]
+            equipment: .Kettlebell
+            kind: .Strength
+        }
+        ExerciseInfo {
+            id: "clean"
+            name_en: "Power clean"
+            name_pl: "Zarzut"
+            name_de: "Umsetzen"
+            aliases: ["Zarzut siłowy", "Clean", "Standumsetzen"]
+            primary_muscle: .Hamstrings
+            secondary_muscles: [.Quadriceps, .Glutes, .LowerBack, .Traps, .Shoulders]
+            equipment: .Barbell
+            kind: .Strength
+        }
+        ExerciseInfo {
+            id: "burpee"
+            name_en: "Burpee"
+            name_pl: "Burpees"
+            name_de: "Burpee"
+            aliases: ["Padnij-powstań"]
+            primary_muscle: .Quadriceps
+            secondary_muscles: [.Chest, .Shoulders, .Triceps, .Abdominals, .Glutes]
+            equipment: .Bodyweight
+            kind: .Bodyweight
+        }
+        ExerciseInfo {
+            id: "running"
+            name_en: "Running"
+            name_pl: "Bieg"
+            name_de: "Laufen"
+            aliases: ["Bieganie", "Run", "Jogging", "Joggen"]
+            primary_muscle: .Quadriceps
+            secondary_muscles: [.Calves, .Glutes, .Hamstrings]
+            equipment: .Bodyweight
+            kind: .Cardio
+        }
+        ExerciseInfo {
+            id: "rowing"
+            name_en: "Rowing"
+            name_pl: "Wiosłowanie na ergometrze"
+            name_de: "Rudergerät"
+            aliases: ["Ergometr", "Ergometr wioślarski", "Wioślarz", "Rowing machine", "Erg", "Rudergeraet"]
+            primary_muscle: .MiddleBack
+            secondary_muscles: [.Lats, .Quadriceps, .Biceps]
+            equipment: .Machine
+            kind: .Cardio
+        }
+        ExerciseInfo {
+            id: "cycling"
+            name_en: "Cycling"
+            name_pl: "Jazda na rowerze"
+            name_de: "Radfahren"
+            aliases: ["Rower", "Rowerek", "Bike", "Bicycling"]
+            primary_muscle: .Quadriceps
+            secondary_muscles: [.Calves, .Glutes, .Hamstrings]
+            equipment: .Machine
+            kind: .Cardio
+        }
+        ExerciseInfo {
+            id: "jump-rope"
+            name_en: "Jump rope"
+            name_pl: "Skakanka"
+            name_de: "Seilspringen"
+            aliases: ["Skakanie na skakance", "Skipping rope", "Rope jumping"]
+            primary_muscle: .Calves
+            secondary_muscles: [.Quadriceps, .Shoulders]
+            equipment: .Bodyweight
+            kind: .Cardio
+        }
+        // --- Additional Common Accessories (full 17-muscle coverage) ---
+        ExerciseInfo {
+            id: "back-extension"
+            name_en: "Back extension"
+            name_pl: "Wyprosty tułowia na ławce rzymskiej"
+            name_de: "Rückenstrecker"
+            aliases: ["Hyperekstensje", "Ławka rzymska", "Hyperextension", "Rueckenstrecker"]
+            primary_muscle: .LowerBack
+            secondary_muscles: [.Glutes, .Hamstrings]
+            equipment: .Bodyweight
+            kind: .Bodyweight
+        }
+        ExerciseInfo {
+            id: "cable-crossover"
+            name_en: "Cable crossover"
+            name_pl: "Krzyżowanie linek wyciągu"
+            name_de: "Kabelzug über Kreuz"
+            aliases: ["Brama", "Cable fly"]
+            primary_muscle: .Chest
+            secondary_muscles: [.Shoulders]
+            equipment: .Cable
+            kind: .Strength
+        }
+        ExerciseInfo {
+            id: "arnold-press"
+            name_en: "Arnold press"
+            name_pl: "Wyciskanie Arnolda"
+            name_de: "Arnold-Drücken"
+            aliases: ["Arnoldki", "Arnold-Druecken"]
+            primary_muscle: .Shoulders
+            secondary_muscles: [.Triceps]
+            equipment: .Dumbbell
+            kind: .Strength
+        }
+        ExerciseInfo {
+            id: "preacher-curl"
+            name_en: "Preacher curl"
+            name_pl: "Uginanie ramion na modlitewniku"
+            name_de: "Scottcurls"
+            aliases: ["Modlitewnik", "Scottcurl"]
+            primary_muscle: .Biceps
+            secondary_muscles: [.Forearms]
+            equipment: .Barbell
+            kind: .Strength
+        }
+        ExerciseInfo {
+            id: "cable-crunch"
+            name_en: "Cable crunch"
+            name_pl: "Spięcia brzucha z linką wyciągu"
+            name_de: "Kabel-Crunches"
+            aliases: ["Allahy", "Kabelcrunches"]
+            primary_muscle: .Abdominals
+            secondary_muscles: []
+            equipment: .Cable
+            kind: .Strength
+        }
+        ExerciseInfo {
+            id: "farmers-walk"
+            name_en: "Farmer's walk"
+            name_pl: "Spacer farmera"
+            name_de: "Farmers Walk"
+            aliases: ["Farmer walk", "Farmers carry"]
+            primary_muscle: .Forearms
+            secondary_muscles: [.Traps, .Abdominals, .Quadriceps]
+            equipment: .Dumbbell
+            kind: .Strength
+        }
+        ExerciseInfo {
+            id: "wrist-curl"
+            name_en: "Wrist curl"
+            name_pl: "Uginanie nadgarstków"
+            name_de: "Handgelenkcurls"
+            aliases: ["Uginanie nadgarstków podchwytem", "Forearm curl"]
+            primary_muscle: .Forearms
+            secondary_muscles: []
+            equipment: .Barbell
+            kind: .Strength
+        }
+        ExerciseInfo {
+            id: "hip-abduction"
+            name_en: "Hip abduction"
+            name_pl: "Odwodzenie nóg na maszynie"
+            name_de: "Abduktoren-Maschine"
+            aliases: ["Odwodziciele na maszynie", "Thigh abductor"]
+            primary_muscle: .Abductors
+            secondary_muscles: [.Glutes]
+            equipment: .Machine
+            kind: .Strength
+        }
+        ExerciseInfo {
+            id: "hip-adduction"
+            name_en: "Hip adduction"
+            name_pl: "Przywodzenie nóg na maszynie"
+            name_de: "Adduktoren-Maschine"
+            aliases: ["Przywodziciele na maszynie", "Thigh adductor"]
+            primary_muscle: .Adductors
+            secondary_muscles: [.Glutes]
+            equipment: .Machine
+            kind: .Strength
+        }
+        ExerciseInfo {
+            id: "neck-curl"
+            name_en: "Neck flexion"
+            name_pl: "Zginanie szyi"
+            name_de: "Nackenbeugen"
+            aliases: ["Neck curl"]
+            primary_muscle: .Neck
+            secondary_muscles: []
+            equipment: .Bodyweight
+            kind: .Bodyweight
+        }
+    ]
+}
+
+/// Looks up a built-in exercise by exact canonical ID (case-insensitive).
+pub fn exercise_by_id(id: str) -> Option<ExerciseInfo> {
+    let key = normalize_query(id)
+    if key.is_empty() {
+        return .None
+    }
+    let cat = builtin_catalog()
+    for ex in move cat {
+        if brulion_vault.fold_search(ex.id) == key {
+            return .Some(move ex)
+        }
+    }
+    .None
+}
+
+/// Resolves an exercise name written in English, Polish, German, or an alias (including optional
+/// `[[Target|alias]]` wikilink framing) using diacritic- and case-insensitive matching.
+pub fn resolve_exercise_name(raw_name: str) -> Option<ExerciseInfo> {
+    let cleaned = strip_wikilink_brackets(raw_name)
+    let key = normalize_query(cleaned)
+    if key.is_empty() {
+        return .None
+    }
+    let cat = builtin_catalog()
+    // Pass 1: exact match on canonical ID or primary EN/PL/DE names.
+    for ex in cat {
+        if brulion_vault.fold_search(ex.id) == key
+            || normalize_query(ex.name_en) == key
+            || normalize_query(ex.name_pl) == key
+            || normalize_query(ex.name_de) == key
+        {
+            return .Some(ex.clone())
+        }
+    }
+    // Pass 2: exact match on any alias.
+    for ex in cat {
+        for alias in ex.aliases {
+            if normalize_query(alias) == key {
+                return .Some(ex.clone())
+            }
+        }
+    }
+    .None
+}
+
+@derive(Copy, Eq)
+priv struct ScoredIdx {
+    idx: u64
+    rank: u8
+}
+
+/// Diacritic-insensitive search across the built-in exercise catalog with optional primary-muscle
+/// and equipment filters, ranked by exact match > prefix > word-boundary > multi-word substring.
+pub fn search_exercises(
+    query: str,
+    muscle_filter: Option<MuscleGroup>,
+    equipment_filter: Option<Equipment>,
+) -> Vec<ExerciseInfo> {
+    let q = normalize_query(query)
+    let words = split_words(q)
+    let cat = builtin_catalog()
+    let scored: Vec<ScoredIdx> = []
+
+    for i in 0u64..cat.len() {
+        let ex = cat[i].clone()
+        if muscle_filter is .Some(mf) && ex.primary_muscle != mf {
+            continue
+        }
+        if equipment_filter is .Some(ef) && ex.equipment != ef {
+            continue
+        }
+        let hay = build_searchable_text(ex)
+        let all_match = for w in words {
+            if !hay.contains(w) {
+                break false
+            }
+        } else {
+            true
+        }
+        if !all_match {
+            continue
+        }
+        let rank = score_match(ex, q)
+        scored.push(ScoredIdx { idx: i, rank })
+    }
+
+    scored.sort_by { (a: ScoredIdx, b: ScoredIdx) -> Ordering =>
+        if a.rank < b.rank {
+            .Less
+        } else if a.rank > b.rank {
+            .Greater
+        } else if a.idx < b.idx {
+            .Less
+        } else if a.idx > b.idx {
+            .Greater
+        } else {
+            .Equal
+        }
+    }
+
+    let out: Vec<ExerciseInfo> = []
+    for s in scored {
+        out.push(cat[s.idx].clone())
+    }
+    out
+}
+
+priv fn score_match(ex: ExerciseInfo, q: str) -> u8 {
+    if q.is_empty() {
+        return 3u8
+    }
+    let id_k = brulion_vault.fold_search(ex.id)
+    let en_k = normalize_query(ex.name_en)
+    let pl_k = normalize_query(ex.name_pl)
+    let de_k = normalize_query(ex.name_de)
+    if id_k == q || en_k == q || pl_k == q || de_k == q {
+        return 0u8
+    }
+    let alias_exact = for a in ex.aliases {
+        if normalize_query(a) == q {
+            break true
+        }
+    } else {
+        false
+    }
+    if alias_exact {
+        return 0u8
+    }
+    if en_k.starts_with(q) || pl_k.starts_with(q) || de_k.starts_with(q) {
+        return 1u8
+    }
+    let spaced = " ${q}"
+    if en_k.contains(spaced) || pl_k.contains(spaced) || de_k.contains(spaced) {
+        return 2u8
+    }
+    3u8
+}
+
+priv fn build_searchable_text(ex: ExerciseInfo) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_byte(32u8)
+    out.push_str(brulion_vault.fold_search(ex.id))
+    out.push_byte(32u8)
+    out.push_str(normalize_query(ex.name_en))
+    out.push_byte(32u8)
+    out.push_str(normalize_query(ex.name_pl))
+    out.push_byte(32u8)
+    out.push_str(normalize_query(ex.name_de))
+    for alias in ex.aliases {
+        out.push_byte(32u8)
+        out.push_str(normalize_query(alias))
+    }
+    out.to_str() ?? ""
+}
+
+priv fn strip_wikilink_brackets(raw: str) -> str {
+    let t = raw.trim()
+    if t.starts_with("[[") && t.ends_with("]]") && t.len() >= 4u64 {
+        let b: [u8] = t
+        let inner_buf = std.bytes.Bytes.with_capacity(b.len() - 4u64)
+        inner_buf.push_bytes(b[2u64..(b.len() - 2u64)])
+        let inner = inner_buf.to_str() ?? t
+        let pipe = try {
+            inner.find("|")?
+        } catch {
+            NotFound { .. } => inner.len()
+        }
+        if pipe < inner.len() {
+            let ib: [u8] = inner
+            let left = std.bytes.Bytes.with_capacity(pipe)
+            left.push_bytes(ib[0u64..pipe])
+            return (left.to_str() ?? inner).trim()
+        }
+        return inner.trim()
+    }
+    t
+}
+
+/// Folds via `brulion_vault.fold_search` and collapses runs of ASCII whitespace to single spaces.
+priv fn normalize_query(raw: str) -> str {
+    let folded = brulion_vault.fold_search(raw)
+    let b: [u8] = folded
+    let out = std.bytes.Bytes.with_capacity(b.len())
+    let prev_ws = true
+    for i in 0u64..b.len() {
+        let ch = b[i]
+        let is_ws = ch == 32u8 || ch == 9u8 || ch == 10u8 || ch == 13u8
+        if is_ws {
+            if !prev_ws {
+                out.push_byte(32u8)
+                prev_ws = true
+            }
+        } else {
+            out.push_byte(ch)
+            prev_ws = false
+        }
+    }
+    let s = out.to_str() ?? ""
+    s.trim()
+}
+
+priv fn split_words(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    if s.is_empty() {
+        return out
+    }
+    for part in s.split(" ") {
+        let p = part.trim()
+        if !p.is_empty() {
+            out.push(p)
+        }
+    }
+    out
+}

@@ -1,0 +1,2395 @@
+namespace brulion_gym
+
+/// Exact international avoirdupois pound-to-kilogram conversion factor (`0.45359237`).
+pub fn kg_per_lb() -> f64 {
+    0.45359237
+}
+
+/// Converts pounds (`lb`) to kilograms (`kg`).
+pub fn lb_to_kg(lb: f64) -> f64 {
+    lb * 0.45359237
+}
+
+/// Converts kilograms (`kg`) to pounds (`lb`).
+pub fn kg_to_lb(kg: f64) -> f64 {
+    kg / 0.45359237
+}
+
+/// Weight unit written on a workout set or bodyweight log entry.
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum WeightUnit {
+    Kg
+    Lb
+}
+
+/// Converts a raw weight value in `unit` to kilograms.
+pub fn to_kg(weight: f64, unit: WeightUnit) -> f64 {
+    match unit {
+        .Kg => weight
+        .Lb => lb_to_kg(weight)
+    }
+}
+
+/// Completion state of a logged exercise line per docs/SYNTAX.md §5:
+/// plain bullets and `[x]`/`DONE` are `Done`, `[ ]`/`TODO` are `Planned`, `[-]`/`CANCELLED` are `Cancelled`.
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum SetStatus {
+    Done
+    Planned
+    Cancelled
+}
+
+/// A single parsed workout set.
+///
+/// For external-load sets (`is_bodyweight == false`), `weight_kg` holds the external load in kg.
+/// For bodyweight sets (`is_bodyweight == true`), `weight_kg` holds added/assisted load in kg
+/// (positive for `MC+10 kg`, negative for `MC-20 kg`, `0.0` for pure `MC`/`BW`).
+@derive(Copy, Eq, Show, std.Json)
+pub struct WorkoutSet {
+    pub weight_kg: f64
+    pub raw_weight: f64
+    pub unit: WeightUnit
+    pub reps: u64
+    pub duration_secs: f64
+    pub distance_m: f64
+    pub is_bodyweight: bool
+    pub is_warmup: bool
+    pub rpe: Option<f64>
+}
+
+/// One parsed exercise line inside a workout session (e.g. `- [x] [[Przysiad]] 100 kg 5×5`).
+@derive(Eq, Show, std.Json)
+pub struct ExerciseEntry {
+    pub raw_name: str
+    pub label: Option<str>
+    pub exercise_id: str
+    pub linked: bool
+    pub status: SetStatus
+    pub sets: Vec<WorkoutSet>
+    pub notes: str
+}
+
+/// A parsed workout session belonging to a journal/note date.
+@derive(Eq, Show, std.Json)
+pub struct WorkoutSession {
+    pub date: brulion_dates.Date
+    pub title: str
+    pub plan: Option<str>
+    pub rest_secs: Option<u64>
+    pub exercises: Vec<ExerciseEntry>
+    pub bodyweight_kg: Option<f64>
+}
+
+/// Per-ISO-week and per-muscle working volume summary (warmups excluded).
+@derive(Eq, Show, std.Json)
+pub struct MuscleVolumeSummary {
+    pub iso_week: brulion_dates.IsoWeek
+    pub week_label: str
+    pub muscle: MuscleGroup
+    pub effective_sets: f64
+    pub tonnage_kg: f64
+}
+
+/// Personal records for one exercise across workout history (working, completed, external-load sets).
+@derive(Eq, Show, std.Json)
+pub struct ExercisePR {
+    pub exercise_key: str
+    pub exercise_name: str
+    pub max_weight_kg: f64
+    pub max_weight_date: brulion_dates.Date
+    pub max_e1rm_kg: f64
+    pub max_e1rm_weight_kg: f64
+    pub max_e1rm_reps: u64
+    pub max_e1rm_date: brulion_dates.Date
+    pub max_set_volume_kg: f64
+    pub max_set_volume_date: brulion_dates.Date
+}
+
+/// A single parsed bodyweight weigh-in entry.
+@derive(Eq, Show, std.Json)
+pub struct WeightEntry {
+    pub date: brulion_dates.Date
+    pub weight_kg: f64
+    pub raw_weight: f64
+    pub unit: WeightUnit
+    pub body_fat_pct: Option<f64>
+    pub notes: str
+}
+
+/// Daily deduplicated point in the bodyweight trend series.
+@derive(Copy, Eq, Show, std.Json)
+pub struct WeightTrendPoint {
+    pub date: brulion_dates.Date
+    pub weight_kg: f64
+    pub moving_avg_7d_kg: f64
+    pub ewma_trend_kg: f64
+    pub body_fat_pct: Option<f64>
+}
+
+/// Summary statistics over a sequence of bodyweight weigh-ins.
+@derive(Eq, Show, std.Json)
+pub struct WeightTrendSummary {
+    pub points: Vec<WeightTrendPoint>
+    pub count: u64
+    pub latest_kg: Option<f64>
+    pub latest_date: Option<brulion_dates.Date>
+    pub delta_vs_previous_kg: Option<f64>
+    pub moving_avg_7d_kg: Option<f64>
+    pub delta_vs_7d_avg_kg: Option<f64>
+    pub ewma_trend_kg: Option<f64>
+    pub overall_avg_kg: Option<f64>
+    pub min_kg: Option<f64>
+    pub max_kg: Option<f64>
+    pub latest_body_fat_pct: Option<f64>
+}
+
+// =============================================================================
+// Analytics: 1RM Estimators, Working Volume, Weekly Muscle Volume, PRs, Trend
+// =============================================================================
+
+/// Epley estimated one-rep max (in kg):
+/// - `0.0` when `reps == 0` or `weight_kg <= 0.0`,
+/// - `weight_kg` when `reps == 1`,
+/// - `weight_kg * (1.0 + reps / 30.0)` when `reps > 1`.
+pub fn estimate_1rm_epley(weight_kg: f64, reps: u64) -> f64 {
+    if reps == 0u64 || weight_kg <= 0.0 {
+        return 0.0
+    }
+    if reps == 1u64 {
+        return weight_kg
+    }
+    weight_kg * (1.0 + reps.to_f64() / 30.0)
+}
+
+/// Brzycki estimated one-rep max (in kg):
+/// - `0.0` when `reps == 0`, `weight_kg <= 0.0`, or `reps >= 37` (pole at 37 reps),
+/// - `weight_kg` when `reps == 1`,
+/// - `weight_kg * 36.0 / (37.0 - reps)` for `2 <= reps <= 36`.
+pub fn estimate_1rm_brzycki(weight_kg: f64, reps: u64) -> f64 {
+    if reps == 0u64 || weight_kg <= 0.0 || reps >= 37u64 {
+        return 0.0
+    }
+    if reps == 1u64 {
+        return weight_kg
+    }
+    weight_kg * 36.0 / (37.0 - reps.to_f64())
+}
+
+/// Working tonnage (in kg) for a single set.
+/// Warmup sets, zero-rep sets, and negative effective loads contribute `0.0`.
+pub fn set_working_tonnage(set: WorkoutSet, bodyweight_kg: Option<f64>) -> f64 {
+    if set.is_warmup || set.reps == 0u64 {
+        return 0.0
+    }
+    if set.is_bodyweight {
+        if bodyweight_kg is .Some(bw) && bw > 0.0 {
+            let eff = bw + set.weight_kg
+            if eff > 0.0 {
+                return eff * set.reps.to_f64()
+            }
+        }
+        return 0.0
+    }
+    if set.weight_kg > 0.0 {
+        set.weight_kg * set.reps.to_f64()
+    } else {
+        0.0
+    }
+}
+
+/// Total working tonnage (in kg) for one workout session (only `Done` exercises, warmups excluded).
+pub fn session_total_tonnage(session: WorkoutSession) -> f64 {
+    let total = 0.0
+    for ex in session.exercises {
+        if !(ex.status is .Done) {
+            continue
+        }
+        for s in ex.sets {
+            total = total + set_working_tonnage(s, session.bodyweight_kg)
+        }
+    }
+    total
+}
+
+/// Total working tonnage (in kg) summed across a list of workout sessions.
+pub fn sessions_total_tonnage(sessions: Vec<WorkoutSession>) -> f64 {
+    let total = 0.0
+    for sess in sessions {
+        total = total + session_total_tonnage(sess)
+    }
+    total
+}
+
+@derive(Copy, Eq, Hash)
+priv struct WeekMuscleKey {
+    week_year: i64
+    week: u8
+    muscle: MuscleGroup
+}
+
+@derive(Copy, Eq)
+priv struct VolAccum {
+    effective_sets: f64
+    tonnage_kg: f64
+}
+
+/// Computes per-ISO-week and per-muscle working sets (primary `1.0`, secondary `0.5`)
+/// and tonnage (`sets * reps * weight_kg`), excluding warmup sets and non-completed exercises.
+pub fn weekly_muscle_volume(sessions: Vec<WorkoutSession>) -> Vec<MuscleVolumeSummary> {
+    let accum = Map.new<WeekMuscleKey, VolAccum>()
+
+    for sess in sessions {
+        let iso = brulion_dates.iso_week(sess.date)
+        for ex in sess.exercises {
+            if !(ex.status is .Done) {
+                continue
+            }
+            let info_opt = resolve_entry_info(ex)
+            let .Some(info) = info_opt else { continue }
+
+            for s in ex.sets {
+                if s.is_warmup {
+                    continue
+                }
+                let ton = set_working_tonnage(s, sess.bodyweight_kg)
+                add_muscle_vol(mut accum, iso, info.primary_muscle, 1.0, ton)
+                for sec in info.secondary_muscles {
+                    if sec != info.primary_muscle {
+                        add_muscle_vol(mut accum, iso, sec, 0.5, ton * 0.5)
+                    }
+                }
+            }
+        }
+    }
+
+    let out: Vec<MuscleVolumeSummary> = []
+    for k in accum.keys_view() {
+        if accum.get_view(k) is .Some(v) {
+            let iso = brulion_dates.IsoWeek { week_year: k.week_year, week: k.week }
+            out.push(MuscleVolumeSummary {
+                iso_week: iso
+                week_label: brulion_dates.format_iso_week(iso)
+                muscle: k.muscle
+                effective_sets: v.effective_sets
+                tonnage_kg: v.tonnage_kg
+            })
+        }
+    }
+
+    out.sort_by { (a: MuscleVolumeSummary, b: MuscleVolumeSummary) -> Ordering =>
+        if a.iso_week.week_year < b.iso_week.week_year {
+            .Less
+        } else if a.iso_week.week_year > b.iso_week.week_year {
+            .Greater
+        } else if a.iso_week.week < b.iso_week.week {
+            .Less
+        } else if a.iso_week.week > b.iso_week.week {
+            .Greater
+        } else {
+            muscle_group_id(a.muscle).cmp(muscle_group_id(b.muscle))
+        }
+    }
+    out
+}
+
+priv fn add_muscle_vol(
+    mut accum: Map<WeekMuscleKey, VolAccum>,
+    iso: brulion_dates.IsoWeek,
+    muscle: MuscleGroup,
+    sets_delta: f64,
+    tonnage_delta: f64,
+) {
+    let key = WeekMuscleKey { week_year: iso.week_year, week: iso.week, muscle }
+    let prev = accum.get(key) ?? VolAccum { effective_sets: 0.0, tonnage_kg: 0.0 }
+    accum.insert(
+        key,
+        VolAccum {
+            effective_sets: prev.effective_sets + sets_delta
+            tonnage_kg: prev.tonnage_kg + tonnage_delta
+        },
+    )
+}
+
+priv fn resolve_entry_info(ex: ExerciseEntry) -> Option<ExerciseInfo> {
+    if !ex.exercise_id.is_empty() {
+        if exercise_by_id(ex.exercise_id) is .Some(info) {
+            return .Some(info)
+        }
+    }
+    resolve_exercise_name(ex.raw_name)
+}
+
+@derive(Copy, Eq)
+priv struct IndexedSession {
+    idx: u64
+    epoch_day: i64
+}
+
+/// Computes per-exercise personal records (max weight, max Epley 1RM, max single-set volume)
+/// over completed, non-warmup, external-load sets. Earlier dates win ties.
+pub fn compute_personal_records(sessions: Vec<WorkoutSession>) -> Vec<ExercisePR> {
+    let order: Vec<IndexedSession> = []
+    for i in 0u64..sessions.len() {
+        order.push(IndexedSession {
+            idx: i
+            epoch_day: brulion_dates.date_to_epoch_days(sessions[i].date)
+        })
+    }
+    order.sort_by { (a: IndexedSession, b: IndexedSession) -> Ordering =>
+        if a.epoch_day < b.epoch_day {
+            .Less
+        } else if a.epoch_day > b.epoch_day {
+            .Greater
+        } else if a.idx < b.idx {
+            .Less
+        } else if a.idx > b.idx {
+            .Greater
+        } else {
+            .Equal
+        }
+    }
+
+    let records = Map.new<str, ExercisePR>()
+
+    for ord in order {
+        let sess = sessions[ord.idx].clone()
+        for ex in sess.exercises {
+            if !(ex.status is .Done) {
+                continue
+            }
+            let info_opt = resolve_entry_info(ex)
+            let ex_key = match info_opt {
+                .Some(info) => info.id.clone()
+                .None => normalize_query(ex.raw_name)
+            }
+            if ex_key.is_empty() {
+                continue
+            }
+            let ex_name = match info_opt {
+                .Some(info) => info.name_en.clone()
+                .None => ex.raw_name.clone()
+            }
+
+            for s in ex.sets {
+                if s.is_warmup || s.is_bodyweight || s.weight_kg <= 0.0 || s.reps == 0u64 {
+                    continue
+                }
+                let e1rm = estimate_1rm_epley(s.weight_kg, s.reps)
+                let set_vol = s.weight_kg * s.reps.to_f64()
+
+                if records.get_view(ex_key) is .Some(prev) {
+                    let mw = prev.max_weight_kg
+                    let mwd = prev.max_weight_date
+                    if s.weight_kg > mw {
+                        mw = s.weight_kg
+                        mwd = sess.date
+                    }
+                    let me = prev.max_e1rm_kg
+                    let mew = prev.max_e1rm_weight_kg
+                    let mer = prev.max_e1rm_reps
+                    let med = prev.max_e1rm_date
+                    if e1rm > me {
+                        me = e1rm
+                        mew = s.weight_kg
+                        mer = s.reps
+                        med = sess.date
+                    }
+                    let mv = prev.max_set_volume_kg
+                    let mvd = prev.max_set_volume_date
+                    if set_vol > mv {
+                        mv = set_vol
+                        mvd = sess.date
+                    }
+                    records.insert(
+                        ex_key.clone(),
+                        ExercisePR {
+                            exercise_key: ex_key.clone()
+                            exercise_name: prev.exercise_name.clone()
+                            max_weight_kg: mw
+                            max_weight_date: mwd
+                            max_e1rm_kg: me
+                            max_e1rm_weight_kg: mew
+                            max_e1rm_reps: mer
+                            max_e1rm_date: med
+                            max_set_volume_kg: mv
+                            max_set_volume_date: mvd
+                        },
+                    )
+                } else {
+                    records.insert(
+                        ex_key.clone(),
+                        ExercisePR {
+                            exercise_key: ex_key.clone()
+                            exercise_name: ex_name.clone()
+                            max_weight_kg: s.weight_kg
+                            max_weight_date: sess.date
+                            max_e1rm_kg: e1rm
+                            max_e1rm_weight_kg: s.weight_kg
+                            max_e1rm_reps: s.reps
+                            max_e1rm_date: sess.date
+                            max_set_volume_kg: set_vol
+                            max_set_volume_date: sess.date
+                        },
+                    )
+                }
+            }
+        }
+    }
+
+    let out: Vec<ExercisePR> = []
+    for k in records.keys_view() {
+        if records.get_cloned(k) is .Some(pr) {
+            out.push(move pr)
+        }
+    }
+    out.sort_by { (a: ExercisePR, b: ExercisePR) -> Ordering =>
+        a.exercise_key.cmp(b.exercise_key)
+    }
+    out
+}
+
+@derive(Copy, Eq)
+priv struct IndexedWeight {
+    idx: u64
+    epoch_day: i64
+}
+
+@derive(Copy, Eq)
+priv struct DailyWeight {
+    date: brulion_dates.Date
+    epoch_day: i64
+    weight_kg: f64
+    body_fat_pct: Option<f64>
+}
+
+/// Computes bodyweight trend statistics sorted ascending by date:
+/// deduplicates same-day weigh-ins (last wins per docs/SYNTAX.md §5), computes
+/// trailing 7-day calendar moving average, Hacker's Diet exponential trend (`1 - 0.9^gap`),
+/// overall average, min/max, and deltas vs previous weigh-in and 7-day average.
+pub fn bodyweight_trend(entries: Vec<WeightEntry>) -> WeightTrendSummary {
+    let valid: Vec<IndexedWeight> = []
+    for i in 0u64..entries.len() {
+        if entries[i].weight_kg > 0.0 {
+            valid.push(IndexedWeight {
+                idx: i
+                epoch_day: brulion_dates.date_to_epoch_days(entries[i].date)
+            })
+        }
+    }
+    if valid.is_empty() {
+        return WeightTrendSummary {
+            points: []
+            count: 0u64
+            latest_kg: .None
+            latest_date: .None
+            delta_vs_previous_kg: .None
+            moving_avg_7d_kg: .None
+            delta_vs_7d_avg_kg: .None
+            ewma_trend_kg: .None
+            overall_avg_kg: .None
+            min_kg: .None
+            max_kg: .None
+            latest_body_fat_pct: .None
+        }
+    }
+
+    valid.sort_by { (a: IndexedWeight, b: IndexedWeight) -> Ordering =>
+        if a.epoch_day < b.epoch_day {
+            .Less
+        } else if a.epoch_day > b.epoch_day {
+            .Greater
+        } else if a.idx < b.idx {
+            .Less
+        } else if a.idx > b.idx {
+            .Greater
+        } else {
+            .Equal
+        }
+    }
+
+    // Deduplicate same-day weigh-ins: last weigh-in wins, keeping earlier body fat if absent.
+    let days: Vec<DailyWeight> = []
+    for item in valid {
+        let e = entries[item.idx].clone()
+        if !days.is_empty() && days[days.len() - 1u64].epoch_day == item.epoch_day {
+            let last_i = days.len() - 1u64
+            let prev = days[last_i]
+            let bf: Option<f64> = match e.body_fat_pct {
+                .Some(f) => .Some(f)
+                .None => prev.body_fat_pct
+            }
+            days[last_i] = DailyWeight {
+                date: e.date
+                epoch_day: item.epoch_day
+                weight_kg: e.weight_kg
+                body_fat_pct: bf
+            }
+        } else {
+            days.push(DailyWeight {
+                date: e.date
+                epoch_day: item.epoch_day
+                weight_kg: e.weight_kg
+                body_fat_pct: e.body_fat_pct
+            })
+        }
+    }
+
+    let n = days.len()
+    let points: Vec<WeightTrendPoint> = []
+    let min_w = days[0u64].weight_kg
+    let max_w = days[0u64].weight_kg
+    let sum_all = 0.0
+    let prev_ewma = days[0u64].weight_kg
+    let latest_bf: Option<f64> = .None
+
+    for i in 0u64..n {
+        let d = days[i]
+        if d.weight_kg < min_w {
+            min_w = d.weight_kg
+        }
+        if d.weight_kg > max_w {
+            max_w = d.weight_kg
+        }
+        sum_all = sum_all + d.weight_kg
+        if d.body_fat_pct is .Some(f) {
+            latest_bf = .Some(f)
+        }
+
+        // Hacker's Diet exponential smoothing: trend += (1 - 0.9^gap) * (kg - trend)
+        let ewma = if i == 0u64 {
+            d.weight_kg
+        } else {
+            let gap_i = d.epoch_day - days[i - 1u64].epoch_day
+            let gap = if gap_i > 1i64 { gap_i.to_u64() } else { 1u64 }
+            let decay = pow_09(gap)
+            let raw_ewma = prev_ewma + (1.0 - decay) * (d.weight_kg - prev_ewma)
+            let lo = min_f64(prev_ewma, d.weight_kg)
+            let hi = max_f64(prev_ewma, d.weight_kg)
+            clamp_f64(raw_ewma, lo, hi)
+        }
+        prev_ewma = ewma
+
+        // Trailing 7-day calendar window moving average: all points in [date - 6 days, date].
+        let win_sum = 0.0
+        let win_cnt = 0u64
+        let win_min = d.weight_kg
+        let win_max = d.weight_kg
+        for j in 0u64..(i + 1u64) {
+            if d.epoch_day - days[j].epoch_day < 7i64 {
+                let wj = days[j].weight_kg
+                win_sum = win_sum + wj
+                win_cnt = win_cnt + 1u64
+                if wj < win_min {
+                    win_min = wj
+                }
+                if wj > win_max {
+                    win_max = wj
+                }
+            }
+        }
+        let ma7 = clamp_f64(win_sum / win_cnt.to_f64(), win_min, win_max)
+
+        points.push(WeightTrendPoint {
+            date: d.date
+            weight_kg: d.weight_kg
+            moving_avg_7d_kg: ma7
+            ewma_trend_kg: ewma
+            body_fat_pct: d.body_fat_pct
+        })
+    }
+
+    let last_pt = points[n - 1u64]
+    let delta_prev: Option<f64> = if n >= 2u64 {
+        .Some(last_pt.weight_kg - points[n - 2u64].weight_kg)
+    } else {
+        .None
+    }
+    let overall_avg = clamp_f64(sum_all / n.to_f64(), min_w, max_w)
+
+    WeightTrendSummary {
+        points
+        count: n
+        latest_kg: .Some(last_pt.weight_kg)
+        latest_date: .Some(last_pt.date)
+        delta_vs_previous_kg: delta_prev
+        moving_avg_7d_kg: .Some(last_pt.moving_avg_7d_kg)
+        delta_vs_7d_avg_kg: .Some(last_pt.weight_kg - last_pt.moving_avg_7d_kg)
+        ewma_trend_kg: .Some(last_pt.ewma_trend_kg)
+        overall_avg_kg: .Some(overall_avg)
+        min_kg: .Some(min_w)
+        max_kg: .Some(max_w)
+        latest_body_fat_pct: latest_bf
+    }
+}
+
+priv fn pow_09(exp: u64) -> f64 {
+    if exp >= 256u64 {
+        return 0.0
+    }
+    let res: f64 = 1.0
+    let base: f64 = 0.9
+    let e = exp
+    while e > 0u64 {
+        if (e % 2u64) == 1u64 {
+            res = res * base
+        }
+        base = base * base
+        e = e / 2u64
+    }
+    res
+}
+
+priv fn min_f64(a: f64, b: f64) -> f64 {
+    if a < b { a } else { b }
+}
+
+priv fn max_f64(a: f64, b: f64) -> f64 {
+    if a > b { a } else { b }
+}
+
+priv fn clamp_f64(x: f64, lo: f64, hi: f64) -> f64 {
+    if x < lo {
+        lo
+    } else if x > hi {
+        hi
+    } else {
+        x
+    }
+}
+
+// =============================================================================
+// Markdown Parser: Bodyweight Weigh-Ins (`docs/SYNTAX.md` §5 + `waga::`/`weight::`/`gewicht::`)
+// =============================================================================
+
+/// Extracts all bodyweight weigh-ins from a Markdown journal/note (skipping fenced code blocks).
+pub fn parse_weights_markdown(
+    markdown: str,
+    date: brulion_dates.Date,
+    default_unit: WeightUnit,
+) -> Vec<WeightEntry> {
+    let out: Vec<WeightEntry> = []
+    let in_fence = false
+    for raw_line in markdown.lines() {
+        let trimmed = raw_line.trim()
+        if is_code_fence(trimmed) {
+            in_fence = !in_fence
+            continue
+        }
+        if in_fence || trimmed.is_empty() {
+            continue
+        }
+        if parse_weight_line(trimmed, date, default_unit) is .Some(entry) {
+            out.push(entry)
+        }
+    }
+    out
+}
+
+/// Parses a single bodyweight weigh-in line (`waga:: 78.4 kg`, `weight:: 78,4`, `gewicht:: 78.4 kg`,
+/// `- 82,5 kg 18 % rano #waga`, `- 181 lb #weight`). Returns `.None` if no weigh-in marker or valid weight.
+pub fn parse_weight_line(
+    line: str,
+    date: brulion_dates.Date,
+    default_unit: WeightUnit,
+) -> Option<WeightEntry> {
+    if line.len() > 2000u64 {
+        return .None
+    }
+    let stripped = strip_bullet_and_task(line)
+    if stripped.status is .Cancelled {
+        return .None
+    }
+    let text = stripped.text.trim()
+    if text.is_empty() {
+        return .None
+    }
+
+    // Property syntax: `waga:: ...`, `weight:: ...`, `gewicht:: ...`, `bodyweight:: ...`
+    if split_property(text) is .Some(prop) {
+        let key = brulion_vault.fold_search(prop.key)
+        if key == "waga" || key == "weight" || key == "gewicht" || key == "bodyweight" {
+            return parse_weight_body(prop.value, date, default_unit)
+        }
+        return .None
+    }
+
+    // Tag syntax: `#waga`, `#weight`, `#gewicht`
+    let meta = strip_meta_and_tags(text)
+    let has_weight_tag = for tg in meta.tags {
+        let tk = brulion_vault.fold_search(tg)
+        if tk == "#waga" || tk == "#weight" || tk == "#gewicht" {
+            break true
+        }
+    } else {
+        false
+    }
+    if !has_weight_tag {
+        return .None
+    }
+    let extra_tags: Vec<str> = []
+    for tg in meta.tags {
+        let tk = brulion_vault.fold_search(tg)
+        if tk != "#waga" && tk != "#weight" && tk != "#gewicht" {
+            extra_tags.push(tg.clone())
+        }
+    }
+    parse_weight_body_with_tags(meta.cleaned, extra_tags, date, default_unit)
+}
+
+/// Parses a bodyweight value body directly (e.g. `"78.4 kg"`, `"78,4"`, `"172 lb"`, `"82,5 kg 18 % rano"`).
+pub fn parse_weight_body(
+    body: str,
+    date: brulion_dates.Date,
+    default_unit: WeightUnit,
+) -> Option<WeightEntry> {
+    if body.len() > 2000u64 {
+        return .None
+    }
+    let meta = strip_meta_and_tags(body)
+    let extra_tags: Vec<str> = []
+    for tg in meta.tags {
+        let tk = brulion_vault.fold_search(tg)
+        if tk != "#waga" && tk != "#weight" && tk != "#gewicht" {
+            extra_tags.push(tg.clone())
+        }
+    }
+    parse_weight_body_with_tags(meta.cleaned, extra_tags, date, default_unit)
+}
+
+priv fn parse_weight_body_with_tags(
+    cleaned: str,
+    extra_tags: Vec<str>,
+    date: brulion_dates.Date,
+    default_unit: WeightUnit,
+) -> Option<WeightEntry> {
+    let t = cleaned.trim()
+    let b: [u8] = t
+    let n = b.len()
+    let pos = 0u64
+    let weight_opt: Option<f64> = .None
+    let unit_opt: Option<WeightUnit> = .None
+    let fat_opt: Option<f64> = .None
+    let note_parts: Vec<str> = []
+
+    while pos < n {
+        if is_ascii_ws(b[pos]) {
+            pos = pos + 1u64
+            continue
+        }
+        if read_number_span(b, pos) is .Some(num) {
+            let p_pct = skip_ws(b, num.end)
+            let has_pct = p_pct < n && b[p_pct] == 37u8
+            if has_pct && fat_opt.is_none() {
+                fat_opt = .Some(num.value)
+                pos = p_pct + 1u64
+                continue
+            }
+            if weight_opt.is_none() && !has_pct {
+                weight_opt = .Some(num.value)
+                let p_u = skip_ws(b, num.end)
+                let u_end = read_alpha_end(b, p_u)
+                if u_end > p_u {
+                    if parse_weight_unit_bytes(b, p_u, u_end) is .Some(wu) {
+                        unit_opt = .Some(wu)
+                        pos = u_end
+                        continue
+                    }
+                }
+                pos = num.end
+                continue
+            }
+        }
+        let stop = pos
+        while stop < n && !is_ascii_ws(b[stop]) {
+            stop = stop + 1u64
+        }
+        let tok = slice_utf8(b, pos, stop)
+        if !tok.is_empty() {
+            note_parts.push(tok)
+        }
+        pos = stop
+    }
+
+    for tg in extra_tags {
+        note_parts.push(tg.clone())
+    }
+
+    let .Some(w_val) = weight_opt else { return .None }
+    if w_val <= 0.0 {
+        return .None
+    }
+    let final_unit = unit_opt ?? default_unit
+    .Some(WeightEntry {
+        date
+        weight_kg: to_kg(w_val, final_unit)
+        raw_weight: w_val
+        unit: final_unit
+        body_fat_pct: fat_opt
+        notes: std.text.join(note_parts, " ")
+    })
+}
+
+// =============================================================================
+// Markdown Parser: Workout Sessions & Structured Exercise Sets (`docs/SYNTAX.md` §5)
+// =============================================================================
+
+/// Parses all workout sessions from a Markdown daily note / journal following docs/SYNTAX.md §5:
+/// supports `#trening` / `#workout` / `#gym` / `#silownia` blocks, `gym::` / `trening::` properties,
+/// heading workout sections, plan/rest properties, cancelled workout exclusion, and fenced code block skipping.
+pub fn parse_workouts_markdown(
+    markdown: str,
+    date: brulion_dates.Date,
+    default_unit: WeightUnit,
+) -> Vec<WorkoutSession> {
+    let weighings = parse_weights_markdown(markdown, date, default_unit)
+    let note_bw: Option<f64> = if !weighings.is_empty() {
+        .Some(weighings[weighings.len() - 1u64].weight_kg)
+    } else {
+        .None
+    }
+
+    let sessions: Vec<WorkoutSession> = []
+    let in_fence = false
+    let in_workout = false
+    let workout_is_heading = false
+    let workout_cancelled = false
+    let workout_indent = 0u64
+    let cur_title = ""
+    let cur_header_raw = ""
+    let cur_plan: Option<str> = .None
+    let cur_rest: Option<u64> = .None
+    let cur_exercises: Vec<ExerciseEntry> = []
+
+    for raw_line in markdown.lines() {
+        let trimmed = raw_line.trim()
+        if is_code_fence(trimmed) {
+            in_fence = !in_fence
+            continue
+        }
+        if in_fence {
+            continue
+        }
+
+        let indent = leading_indent(raw_line)
+
+        if in_workout {
+            let closes_workout = if trimmed.is_empty() {
+                !workout_is_heading
+            } else if workout_is_heading {
+                is_heading_line(trimmed) || is_workout_opener(trimmed) || parse_weight_line(trimmed, date, default_unit).is_some()
+            } else {
+                indent <= workout_indent
+            }
+
+            if closes_workout {
+                flush_workout(
+                    mut sessions,
+                    date,
+                    default_unit,
+                    note_bw,
+                    workout_cancelled,
+                    cur_title,
+                    cur_header_raw,
+                    cur_plan,
+                    cur_rest,
+                    cur_exercises,
+                )
+                in_workout = false
+                workout_is_heading = false
+                workout_cancelled = false
+                cur_title = ""
+                cur_header_raw = ""
+                cur_plan = .None
+                cur_rest = .None
+                cur_exercises.clear()
+            } else if !trimmed.is_empty() {
+                if !workout_cancelled {
+                    let stripped = strip_bullet_and_task(trimmed)
+                    if split_property(stripped.text.trim()) is .Some(prop) {
+                        let pk = brulion_vault.fold_search(prop.key)
+                        if pk == "plan" {
+                            cur_plan = .Some(strip_wikilink_brackets(prop.value))
+                        } else if pk == "przerwa" || pk == "rest" {
+                            if parse_duration_secs(prop.value) is .Some(secs) {
+                                cur_rest = .Some(secs)
+                            }
+                        } else if pk == "gym" || pk == "trening" {
+                            if parse_exercise_line(prop.value, default_unit) is .Some(ex) {
+                                cur_exercises.push(ex)
+                            }
+                        }
+                    } else if parse_exercise_line(trimmed, default_unit) is .Some(ex) {
+                        cur_exercises.push(ex)
+                    }
+                }
+                continue
+            } else {
+                continue
+            }
+        }
+
+        if trimmed.is_empty() {
+            continue
+        }
+
+        // Check if this line opens a new workout via heading + workout tag (e.g. `## Push Day #gym`).
+        if is_heading_line(trimmed) {
+            let h_body = strip_heading_prefix(trimmed)
+            let h_meta = strip_meta_and_tags(h_body)
+            if has_workout_tag(h_meta.tags) {
+                in_workout = true
+                workout_is_heading = true
+                workout_cancelled = false
+                workout_indent = 0u64
+                cur_title = h_meta.cleaned.trim()
+                cur_header_raw = ""
+                cur_plan = .None
+                cur_rest = .None
+                cur_exercises.clear()
+            }
+            continue
+        }
+
+        // Check `gym::` / `trening::` property opener (single-line exercise or indented parent block).
+        let stripped = strip_bullet_and_task(trimmed)
+        if split_property(stripped.text.trim()) is .Some(prop) {
+            let pk = brulion_vault.fold_search(prop.key)
+            if pk == "gym" || pk == "trening" {
+                let cancelled = stripped.status is .Cancelled
+                in_workout = true
+                workout_is_heading = false
+                workout_cancelled = cancelled
+                workout_indent = indent
+                cur_plan = .None
+                cur_rest = .None
+                cur_exercises.clear()
+                if !cancelled {
+                    if parse_exercise_line(prop.value, default_unit) is .Some(ex) {
+                        cur_title = ex.raw_name.clone()
+                        cur_header_raw = ""
+                        cur_exercises.push(ex)
+                    } else {
+                        cur_title = strip_wikilink_brackets(prop.value)
+                        cur_header_raw = ""
+                    }
+                } else {
+                    cur_title = ""
+                    cur_header_raw = ""
+                }
+                continue
+            }
+        }
+
+        // Check `#trening` / `#workout` / `#gym` / `#silownia` / `#training` tagged block.
+        let meta = strip_meta_and_tags(stripped.text)
+        if has_workout_tag(meta.tags) {
+            let cancelled = stripped.status is .Cancelled
+            in_workout = true
+            workout_is_heading = false
+            workout_cancelled = cancelled
+            workout_indent = indent
+            cur_title = strip_wikilink_brackets(meta.cleaned.trim())
+            cur_header_raw = trimmed.clone()
+            cur_plan = .None
+            cur_rest = .None
+            cur_exercises.clear()
+            continue
+        }
+    }
+
+    if in_workout {
+        flush_workout(
+            mut sessions,
+            date,
+            default_unit,
+            note_bw,
+            workout_cancelled,
+            cur_title,
+            cur_header_raw,
+            cur_plan,
+            cur_rest,
+            cur_exercises,
+        )
+    }
+
+    sessions
+}
+
+priv fn flush_workout(
+    mut sessions: Vec<WorkoutSession>,
+    date: brulion_dates.Date,
+    default_unit: WeightUnit,
+    note_bw: Option<f64>,
+    cancelled: bool,
+    title: str,
+    header_raw: str,
+    plan: Option<str>,
+    rest_secs: Option<u64>,
+    exercises: Vec<ExerciseEntry>,
+) {
+    if cancelled {
+        return
+    }
+    let final_exercises: Vec<ExerciseEntry> = []
+    for ex in exercises {
+        final_exercises.push(ex.clone())
+    }
+    let final_title = title.clone()
+    if final_exercises.is_empty() && !header_raw.is_empty() {
+        if parse_exercise_line(header_raw, default_unit) is .Some(single) {
+            final_title = single.raw_name.clone()
+            final_exercises.push(single)
+        }
+    }
+    if final_exercises.is_empty() {
+        return
+    }
+    sessions.push(WorkoutSession {
+        date
+        title: final_title
+        plan: plan.clone()
+        rest_secs
+        exercises: final_exercises
+        bodyweight_kg: note_bw
+    })
+}
+
+/// Parses one exercise line (e.g. `"- [x] [[Przysiad]] 100 kg 5×5"`, `"Bench Press: 3x8 @ 80kg"`,
+/// `"Przysiad 4×6 100 kg"`, `"Bench Press 3x10x60kg RPE 8.5"`, `"[[Podciąganie]] MC × 10, 8, 6"`).
+pub fn parse_exercise_line(line: str, default_unit: WeightUnit) -> Option<ExerciseEntry> {
+    if line.len() > 2000u64 {
+        return .None
+    }
+    let stripped = strip_bullet_and_task(line)
+    let raw_body = stripped.text.trim()
+    if raw_body.is_empty() {
+        return .None
+    }
+
+    // Optional `gym::` or `trening::` prefix on a standalone exercise line.
+    if split_property(raw_body) is .Some(prop) {
+        let pk = brulion_vault.fold_search(prop.key)
+        if pk == "gym" || pk == "trening" {
+            raw_body = prop.value.trim()
+        } else {
+            return .None
+        }
+    }
+
+    let meta = strip_meta_and_tags(raw_body)
+    let line_warmup = for tg in meta.tags {
+        let tk = brulion_vault.fold_search(tg)
+        if tk == "#warmup" || tk == "#rozgrzewka" || tk == "#aufwarmen" {
+            break true
+        }
+    } else {
+        false
+    }
+
+    let t = meta.cleaned.trim()
+    // Optional line-level warmup prefix before exercise name: `W: ...`, `[W] ...`, `(W) ...`, `W [[...]]`
+    if t.starts_with("W:") || t.starts_with("w:") {
+        line_warmup = true
+        let tb: [u8] = t
+        t = slice_utf8(tb, 2u64, tb.len()).trim()
+    } else if t.starts_with("[W]") || t.starts_with("[w]") || t.starts_with("(W)") || t.starts_with("(w)") {
+        line_warmup = true
+        let tb: [u8] = t
+        t = slice_utf8(tb, 3u64, tb.len()).trim()
+    } else if t.starts_with("W [[") {
+        line_warmup = true
+        let tb: [u8] = t
+        t = slice_utf8(tb, 2u64, tb.len()).trim()
+    }
+
+    if t.is_empty() {
+        return .None
+    }
+
+    let ex_name = ""
+    let label: Option<str> = .None
+    let rest = ""
+    let linked = false
+
+    // Case 1: Leading `[[Target]]` or `[[Target|alias]]` wikilink.
+    if t.starts_with("[[") {
+        let close_idx = try {
+            t.find("]]")?
+        } catch {
+            NotFound { .. } => 0u64
+        }
+        if close_idx > 2u64 {
+            let tb: [u8] = t
+            let inner = slice_utf8(tb, 2u64, close_idx)
+            rest = slice_utf8(tb, close_idx + 2u64, tb.len())
+            let pipe = try {
+                inner.find("|")?
+            } catch {
+                NotFound { .. } => inner.len()
+            }
+            if pipe < inner.len() {
+                let ib: [u8] = inner
+                ex_name = slice_utf8(ib, 0u64, pipe).trim()
+                let a = slice_utf8(ib, pipe + 1u64, ib.len()).trim()
+                if !a.is_empty() {
+                    label = .Some(a)
+                }
+            } else {
+                ex_name = inner.trim()
+            }
+            linked = true
+        }
+    }
+
+    // Case 2: Plain name — either `Name: <sets>` or words before first set starter.
+    if !linked {
+        let split_res = split_plain_exercise_and_sets(t)
+        ex_name = split_res.exercise
+        rest = split_res.rest
+    }
+
+    if ex_name.is_empty() {
+        return .None
+    }
+
+    let sc = split_comment(rest)
+    let parsed_sets = parse_sets(sc.body, default_unit, line_warmup)
+    if parsed_sets.sets.is_empty() {
+        return .None
+    }
+
+    let extra_tags: Vec<str> = []
+    for tg in meta.tags {
+        if !is_workout_tag_str(tg) {
+            extra_tags.push(tg.clone())
+        }
+    }
+    let notes = join_notes(parsed_sets.notes, sc.comment, extra_tags)
+    let resolved_id = match resolve_exercise_name(ex_name) {
+        .Some(info) => info.id.clone()
+        .None => ""
+    }
+
+    .Some(ExerciseEntry {
+        raw_name: ex_name
+        label
+        exercise_id: resolved_id
+        linked
+        status: stripped.status
+        sets: parsed_sets.sets
+        notes
+    })
+}
+
+priv struct NameRestSplit {
+    exercise: str
+    rest: str
+}
+
+priv fn split_plain_exercise_and_sets(t: str) -> NameRestSplit {
+    // Check explicit colon separator before sets (e.g. `Bench Press: 3x8 @ 80kg`, `Przysiad: W 60kg 2x5`).
+    // Ignore `:` inside clock times like `27:30` by requiring the colon not to be between digits.
+    let b: [u8] = t
+    let n = b.len()
+    let colon_pos = for i in 0u64..n {
+        if b[i] == 58u8 {
+            let prev_digit = i > 0u64 && is_ascii_digit(b[i - 1u64])
+            let next_digit = i + 1u64 < n && is_ascii_digit(b[i + 1u64])
+            let double_colon = i + 1u64 < n && b[i + 1u64] == 58u8
+            if !prev_digit && !next_digit && !double_colon {
+                break i
+            }
+        }
+    } else {
+        n
+    }
+    if colon_pos < n && colon_pos > 0u64 {
+        let left = slice_utf8(b, 0u64, colon_pos).trim()
+        let right = slice_utf8(b, colon_pos + 1u64, n).trim()
+        if !left.is_empty() && !right.is_empty() {
+            return NameRestSplit { exercise: left, rest: right }
+        }
+    }
+
+    // Scan words until first token that starts sets (number, `MC`/`BW`, `@`, or uppercase `W` followed by sets).
+    let words = t.split(" ")
+    let name_parts: Vec<str> = []
+    let rest_parts: Vec<str> = []
+    let in_sets = false
+    for i in 0u64..words.len() {
+        let w = words[i]
+        if !in_sets && !w.is_empty() {
+            let is_w_marker = is_warmup_starter(words, i)
+            if starts_sets_word(w) || is_w_marker {
+                in_sets = true
+            }
+        }
+        if in_sets {
+            if !w.is_empty() {
+                rest_parts.push(w.clone())
+            }
+        } else if !w.is_empty() {
+            name_parts.push(w.clone())
+        }
+    }
+    let joined_name = std.text.join(name_parts, " ")
+    let clean_name = if joined_name.ends_with(":") && joined_name.len() > 1u64 {
+        let nb: [u8] = joined_name
+        slice_utf8(nb, 0u64, nb.len() - 1u64).trim()
+    } else {
+        joined_name
+    }
+    NameRestSplit {
+        exercise: clean_name
+        rest: std.text.join(rest_parts, " ")
+    }
+}
+
+priv fn is_warmup_starter(words: Vec<str>, idx: u64) -> bool {
+    let w = words[idx]
+    if w == "W:" || w == "[W]" || w == "(W)" || w == "[w]" || w == "(w)" {
+        return true
+    }
+    // Only uppercase `W` followed by a set starter begins sets (keeps Polish preposition `w`).
+    if w == "W" {
+        for j in (idx + 1u64)..words.len() {
+            if !words[j].is_empty() {
+                return starts_sets_word(words[j])
+            }
+        }
+    }
+    false
+}
+
+priv fn starts_sets_word(word: str) -> bool {
+    let b: [u8] = word
+    if b.is_empty() {
+        return false
+    }
+    if is_ascii_digit(b[0u64]) || b[0u64] == 64u8 {
+        return true
+    }
+    if is_bodyweight_slice(b, 0u64, b.len()) {
+        return true
+    }
+    if b.len() >= 3u64 && (b[2u64] == 43u8 || b[2u64] == 45u8) {
+        return is_bodyweight_slice(b, 0u64, 2u64)
+    }
+    false
+}
+
+priv struct ParsedSets {
+    sets: Vec<WorkoutSet>
+    notes: str
+}
+
+@derive(Copy, Eq)
+priv struct ActiveLoad {
+    weight_kg: f64
+    raw_weight: f64
+    unit: WeightUnit
+    is_bodyweight: bool
+}
+
+priv fn empty_set(load: Option<ActiveLoad>, default_unit: WeightUnit, is_warmup: bool) -> WorkoutSet {
+    match load {
+        .Some(l) => WorkoutSet {
+            weight_kg: l.weight_kg
+            raw_weight: l.raw_weight
+            unit: l.unit
+            reps: 0u64
+            duration_secs: 0.0
+            distance_m: 0.0
+            is_bodyweight: l.is_bodyweight
+            is_warmup
+            rpe: .None
+        }
+        .None => WorkoutSet {
+            weight_kg: 0.0
+            raw_weight: 0.0
+            unit: default_unit
+            reps: 0u64
+            duration_secs: 0.0
+            distance_m: 0.0
+            is_bodyweight: false
+            is_warmup
+            rpe: .None
+        }
+    }
+}
+
+/// Linear-time parser for the sets section of an exercise line.
+priv fn parse_sets(rest: str, default_unit: WeightUnit, line_warmup: bool) -> ParsedSets {
+    // Normalize `×` (UTF-8 `\u{00D7}`) and `*` to ASCII `x`.
+    let norm = rest.replace("×", "x").replace("*", "x")
+    let b: [u8] = norm
+    let n = b.len()
+
+    let sets: Vec<WorkoutSet> = []
+    let notes: Vec<str> = []
+    let load: Option<ActiveLoad> = .None
+    let group: Vec<u64> = []
+    let unloaded_group = false
+    let after_sep = true
+    let new_group = true
+    let noted = false
+    let group_warmup = line_warmup
+    let pos = 0u64
+
+    while pos < n {
+        let ch = b[pos]
+        if is_ascii_ws(ch) || ch == 44u8 || ch == 59u8 || ch == 58u8 {
+            if ch == 44u8 || ch == 59u8 {
+                after_sep = true
+            }
+            if ch == 59u8 {
+                new_group = true
+                noted = false
+                group_warmup = line_warmup
+                group.clear()
+                unloaded_group = false
+            }
+            pos = pos + 1u64
+            continue
+        }
+
+        let glued_comma = pos > 0u64 && b[pos - 1u64] == 44u8
+        let may_reload = load.is_none() || after_sep
+        let may_start = load.is_none() || new_group
+        let separated = after_sep
+        after_sep = false
+        let starting_semi = new_group
+        new_group = false
+
+        // Bracketed warmup marker `[W]` / `[w]` / `(W)` / `(w)`.
+        if (ch == 91u8 || ch == 40u8) && pos + 2u64 < n
+            && (b[pos + 1u64] == 87u8 || b[pos + 1u64] == 119u8)
+            && ((ch == 91u8 && b[pos + 2u64] == 93u8) || (ch == 40u8 && b[pos + 2u64] == 41u8))
+        {
+            group_warmup = true
+            mark_group_warmup(mut sets, group)
+            if group.is_empty() {
+                new_group = starting_semi
+                after_sep = separated
+            }
+            pos = pos + 3u64
+            continue
+        }
+
+        // Alphabetic tokens: `MC`/`BW`, `RPE`, `W` warmup marker, standalone `x` separator.
+        if is_ascii_alpha(ch) {
+            let word_end = read_alpha_end(b, pos)
+
+            // Bodyweight load `MC` / `BW` with optional `+10 kg` / `-20 kg` / `+10`.
+            if is_bodyweight_slice(b, pos, word_end) {
+                let bw_raw = 0.0
+                let bw_unit = default_unit
+                pos = word_end
+                let p_sign = skip_ws(b, pos)
+                if p_sign < n && (b[p_sign] == 43u8 || b[p_sign] == 45u8) {
+                    let sign = if b[p_sign] == 45u8 { -1.0 } else { 1.0 }
+                    let p_num = skip_ws(b, p_sign + 1u64)
+                    if read_number_span(b, p_num) is .Some(num) {
+                        let p_u = skip_ws(b, num.end)
+                        let u_end = read_alpha_end(b, p_u)
+                        if u_end > p_u {
+                            if parse_weight_unit_bytes(b, p_u, u_end) is .Some(wu) {
+                                bw_raw = num.value * sign
+                                bw_unit = wu
+                                pos = u_end
+                            }
+                        } else if p_num == p_sign + 1u64
+                            && (num.end == n
+                                || is_ascii_ws(b[num.end])
+                                || b[num.end] == 44u8
+                                || b[num.end] == 59u8
+                                || b[num.end] == 64u8
+                                || b[num.end] == 120u8
+                                || b[num.end] == 88u8)
+                        {
+                            bw_raw = num.value * sign
+                            pos = num.end
+                        }
+                    }
+                }
+                let new_load = ActiveLoad {
+                    weight_kg: to_kg(bw_raw, bw_unit)
+                    raw_weight: bw_raw
+                    unit: bw_unit
+                    is_bodyweight: true
+                }
+                apply_active_load(
+                    mut sets,
+                    mut group,
+                    mut unloaded_group,
+                    mut load,
+                    new_load,
+                    separated && has_following_sets(b, pos),
+                )
+                continue
+            }
+
+            // Explicit `RPE 8.5` / `rpe: 9` / `RPE=8`.
+            if eq_ascii_ci(b, pos, word_end, "rpe") {
+                let p_r = skip_ws(b, word_end)
+                if p_r < n && (b[p_r] == 58u8 || b[p_r] == 61u8) {
+                    p_r = skip_ws(b, p_r + 1u64)
+                }
+                if read_number_span(b, p_r) is .Some(rpe_num) {
+                    apply_group_rpe(mut sets, group, rpe_num.value)
+                    pos = rpe_num.end
+                    continue
+                }
+            }
+
+            // Standalone warmup marker: uppercase `W`, `warmup`, `rozgrzewka`.
+            let is_single_w = word_end == pos + 1u64 && b[pos] == 87u8
+            let is_warmup_word = eq_ascii_ci(b, pos, word_end, "warmup")
+                || eq_ascii_ci(b, pos, word_end, "rozgrzewka")
+            if is_single_w || is_warmup_word {
+                group_warmup = true
+                mark_group_warmup(mut sets, group)
+                if group.is_empty() {
+                    new_group = starting_semi
+                    after_sep = separated
+                }
+                pos = word_end
+                if pos < n && b[pos] == 58u8 {
+                    pos = pos + 1u64
+                }
+                continue
+            }
+
+            // Standalone multiplication sign `x` / `X` before reps or trailing weight (`3x10x60kg`).
+            if word_end == pos + 1u64 && (b[pos] == 120u8 || b[pos] == 88u8) {
+                pos = word_end
+                continue
+            }
+        }
+
+        // `@`: either `@ 80kg` / `@ 175 lb` (load!) or `@9` / `@7,5` (RPE!).
+        if ch == 64u8 {
+            let p_val = skip_ws(b, pos + 1u64)
+            if read_number_span(b, p_val) is .Some(num) {
+                let p_u = skip_ws(b, num.end)
+                let u_end = read_alpha_end(b, p_u)
+                if u_end > p_u {
+                    if parse_weight_unit_bytes(b, p_u, u_end) is .Some(wu) {
+                        // `@ 80kg` / `@ 175 lb`: load!
+                        let new_load = ActiveLoad {
+                            weight_kg: to_kg(num.value, wu)
+                            raw_weight: num.value
+                            unit: wu
+                            is_bodyweight: false
+                        }
+                        apply_active_load(
+                            mut sets,
+                            mut group,
+                            mut unloaded_group,
+                            mut load,
+                            new_load,
+                            false,
+                        )
+                        pos = u_end
+                        continue
+                    }
+                }
+                // Bare `@ 80` with unloaded sets and value > 10 (impossible as RPE 1..10): unitless load.
+                if unloaded_group && !group.is_empty() && num.value > 10.0 {
+                    let new_load = ActiveLoad {
+                        weight_kg: to_kg(num.value, default_unit)
+                        raw_weight: num.value
+                        unit: default_unit
+                        is_bodyweight: false
+                    }
+                    apply_active_load(mut sets, mut group, mut unloaded_group, mut load, new_load, false)
+                    pos = num.end
+                    continue
+                }
+                // Otherwise `@8`, `@9`, `@7,5` is RPE!
+                apply_group_rpe(mut sets, group, num.value)
+                pos = num.end
+                continue
+            }
+        }
+
+        // Numeric tokens: clock times, `N×M` sets/duration, weights with units, unitless weights, bare reps.
+        if read_number_span(b, pos) is .Some(num) {
+            let after = num.end
+            let value = num.value
+
+            if num.is_int {
+                // Clock time: `27:30` or `1:35:10`.
+                if after + 3u64 <= n
+                    && b[after] == 58u8
+                    && is_ascii_digit(b[after + 1u64])
+                    && is_ascii_digit(b[after + 2u64])
+                    && (after + 3u64 == n || !is_ascii_digit(b[after + 3u64]))
+                {
+                    let m1 = after + 3u64
+                    let mm = parse_small_digits(b, after + 1u64, m1)
+                    let secs = if m1 + 3u64 <= n
+                        && b[m1] == 58u8
+                        && is_ascii_digit(b[m1 + 1u64])
+                        && is_ascii_digit(b[m1 + 2u64])
+                        && (m1 + 3u64 == n || !is_ascii_digit(b[m1 + 3u64]))
+                    {
+                        let s1 = m1 + 3u64
+                        let ss = parse_small_digits(b, m1 + 1u64, s1)
+                        pos = s1
+                        value * 3600.0 + mm * 60.0 + ss
+                    } else {
+                        pos = m1
+                        value * 60.0 + mm
+                    }
+                    push_duration_set(mut sets, mut group, load, default_unit, group_warmup, secs)
+                    continue
+                }
+
+                // `N x <duration>` (`3x60 s`) or `N x <reps>` (`5x5`, `3x8`) or `<weight> x 5, 5, 4`.
+                let p_x = skip_ws(b, after)
+                if p_x < n && (b[p_x] == 120u8 || b[p_x] == 88u8) {
+                    let x_end = skip_ws(b, p_x + 1u64)
+                    if read_number_span(b, x_end) is .Some(q) {
+                        let p_u = skip_ws(b, q.end)
+                        let u_end = read_alpha_end(b, p_u)
+                        // Timed repeated sets: `3x60 s`, `3x2 min`.
+                        if u_end > p_u {
+                            if parse_duration_unit_bytes(b, p_u, u_end) is .Some(mult) {
+                                let cnt = cap_set_count(value)
+                                let secs = q.value * mult
+                                for _ in 0u64..cnt {
+                                    let s = empty_set(load, default_unit, group_warmup)
+                                    let timed = WorkoutSet { duration_secs: secs, ..s }
+                                    let idx = sets.len()
+                                    sets.push(timed)
+                                    group.push(idx)
+                                }
+                                pos = u_end
+                                continue
+                            }
+                        }
+
+                        // Compact comma list after `x` (e.g. `60 x 5,5,4` where `5,5` scanned as decimal).
+                        if q.has_comma {
+                            if !glued_comma && may_start && value >= 10.0 {
+                                if largest_listed_rep(b, x_end) is .Some(top) && value > top {
+                                    let new_load = ActiveLoad {
+                                        weight_kg: to_kg(value, default_unit)
+                                        raw_weight: value
+                                        unit: default_unit
+                                        is_bodyweight: false
+                                    }
+                                    apply_active_load(mut sets, mut group, mut unloaded_group, mut load, new_load, separated)
+                                    pos = p_x + 1u64
+                                    continue
+                                }
+                            }
+                        } else if q.is_int {
+                            // Unitless `<weight> x <rep1>, <rep2>...` (e.g. `60 x 5, 5, 4`).
+                            let comma_rep_list = !glued_comma
+                                && may_start
+                                && value >= 10.0
+                                && q.end < n
+                                && b[q.end] == 44u8
+                                && largest_listed_rep(b, x_end) is .Some(top)
+                                && value > top
+                            if comma_rep_list {
+                                let new_load = ActiveLoad {
+                                    weight_kg: to_kg(value, default_unit)
+                                    raw_weight: value
+                                    unit: default_unit
+                                    is_bodyweight: false
+                                }
+                                apply_active_load(mut sets, mut group, mut unloaded_group, mut load, new_load, separated)
+                                pos = p_x + 1u64
+                                continue
+                            }
+
+                            // Otherwise standard `N x M` sets x reps (`3x8`, `4x6`, `5x5`, `3x10x60kg`).
+                            if may_start {
+                                group.clear()
+                                unloaded_group = true
+                            }
+                            let cnt = cap_set_count(value)
+                            let reps_u = if q.value >= 0.0 { q.value.to_u64() } else { 0u64 }
+                            for _ in 0u64..cnt {
+                                let s = empty_set(load, default_unit, group_warmup)
+                                let rep_set = WorkoutSet { reps: reps_u, ..s }
+                                let idx = sets.len()
+                                sets.push(rep_set)
+                                group.push(idx)
+                            }
+                            pos = q.end
+                            continue
+                        }
+                    }
+                }
+            }
+
+            // Explicit quantity with unit: weight (`kg`/`lb`/`lbs`), duration (`s`/`min`/`h`), or distance (`km`/`m`).
+            let p_u = skip_ws(b, after)
+            let u_end = read_alpha_end(b, p_u)
+            if u_end > p_u {
+                if parse_weight_unit_bytes(b, p_u, u_end) is .Some(wu) {
+                    let new_load = ActiveLoad {
+                        weight_kg: to_kg(value, wu)
+                        raw_weight: value
+                        unit: wu
+                        is_bodyweight: false
+                    }
+                    let keep_separate = separated && has_following_sets(b, u_end)
+                    apply_active_load(mut sets, mut group, mut unloaded_group, mut load, new_load, keep_separate)
+                    pos = u_end
+                    continue
+                }
+                if parse_duration_unit_bytes(b, p_u, u_end) is .Some(mult) {
+                    push_duration_set(mut sets, mut group, load, default_unit, group_warmup, value * mult)
+                    pos = u_end
+                    continue
+                }
+                if parse_distance_unit_bytes(b, p_u, u_end) is .Some(mult) {
+                    let s = empty_set(load, default_unit, group_warmup)
+                    let dist_set = WorkoutSet { distance_m: value * mult, ..s }
+                    let idx = sets.len()
+                    sets.push(dist_set)
+                    group.push(idx)
+                    pos = u_end
+                    continue
+                }
+            }
+
+            // Unitless weight cases (docs/SYNTAX.md §5):
+            // (i) `<weight> <sets>x<reps>` (e.g. `60 5x5`, `72,5 5x5`),
+            // (ii) `<decimal_weight> [x] <reps>` (e.g. `72,5 x 5`),
+            // (iii) retroactive `<sets>x<reps> [x] <weight>` (e.g. `5x5 60`, `5x5 72,5`).
+            let in_compact_list = after < n && b[after] == 44u8
+            if !in_compact_list && !glued_comma {
+                let next_ws = skip_ws(b, after)
+                let before_nxm = next_ws > after && starts_sets_x_reps(b, next_ws)
+                let decimal_before_reps = !num.is_int && has_decimal_weight_reps(b, next_ws)
+                let next_is_rpe = {
+                    let we = read_alpha_end(b, next_ws)
+                    eq_ascii_ci(b, next_ws, we, "rpe") || eq_ascii_ci(b, next_ws, we, "rir")
+                }
+                let retroactive_bare = unloaded_group
+                    && !next_is_rpe
+                    && !group.is_empty()
+                    && !separated
+                    && !noted
+                    && (after == n || is_ascii_ws(b[after]) || b[after] == 59u8 || b[after] == 64u8)
+                if (may_reload && (before_nxm || decimal_before_reps)) || retroactive_bare {
+                    let new_load = ActiveLoad {
+                        weight_kg: to_kg(value, default_unit)
+                        raw_weight: value
+                        unit: default_unit
+                        is_bodyweight: false
+                    }
+                    apply_active_load(
+                        mut sets,
+                        mut group,
+                        mut unloaded_group,
+                        mut load,
+                        new_load,
+                        !retroactive_bare,
+                    )
+                    pos = after
+                    continue
+                }
+            }
+
+            // Bare integer reps (`5, 5, 4` or `5,5,4` -> 5, 5, 4).
+            let int_end = pos
+            while int_end < n && is_ascii_digit(b[int_end]) {
+                int_end = int_end + 1u64
+            }
+            let reps_val = parse_small_digits(b, pos, int_end).to_u64()
+            let s = empty_set(load, default_unit, group_warmup)
+            let rep_set = WorkoutSet { reps: reps_val, ..s }
+            let idx = sets.len()
+            sets.push(rep_set)
+            group.push(idx)
+            pos = int_end
+            continue
+        }
+
+        // Unrecognized token -> keep as note word.
+        let stop = pos
+        while stop < n && !is_ascii_ws(b[stop]) && b[stop] != 59u8 {
+            stop = stop + 1u64
+        }
+        let tok = slice_utf8(b, pos, stop)
+        if !tok.is_empty() {
+            notes.push(tok)
+        }
+        noted = true
+        pos = stop
+    }
+
+    ParsedSets {
+        sets
+        notes: std.text.join(notes, " ")
+    }
+}
+
+priv fn apply_active_load(
+    mut sets: Vec<WorkoutSet>,
+    mut group: Vec<u64>,
+    mut unloaded_group: bool,
+    mut load: Option<ActiveLoad>,
+    new_load: ActiveLoad,
+    starts_new_group: bool,
+) {
+    if unloaded_group && !group.is_empty() && !starts_new_group {
+        for idx in group {
+            let s = sets[idx]
+            let updated = WorkoutSet {
+                weight_kg: new_load.weight_kg
+                raw_weight: new_load.raw_weight
+                unit: new_load.unit
+                is_bodyweight: new_load.is_bodyweight
+                ..s
+            }
+            sets[idx] = updated
+        }
+    } else {
+        group.clear()
+    }
+    unloaded_group = false
+    load = .Some(new_load)
+}
+
+priv fn mark_group_warmup(mut sets: Vec<WorkoutSet>, group: Vec<u64>) {
+    for idx in group {
+        let s = sets[idx]
+        let updated = WorkoutSet { is_warmup: true, ..s }
+        sets[idx] = updated
+    }
+}
+
+priv fn apply_group_rpe(mut sets: Vec<WorkoutSet>, group: Vec<u64>, rpe_val: f64) {
+    for idx in group {
+        let s = sets[idx]
+        let updated = WorkoutSet { rpe: .Some(rpe_val), ..s }
+        sets[idx] = updated
+    }
+}
+
+priv fn push_duration_set(
+    mut sets: Vec<WorkoutSet>,
+    mut group: Vec<u64>,
+    load: Option<ActiveLoad>,
+    default_unit: WeightUnit,
+    group_warmup: bool,
+    secs: f64,
+) {
+    if !sets.is_empty() {
+        let last_i = sets.len() - 1u64
+        let last = sets[last_i]
+        if last.distance_m > 0.0 && last.duration_secs == 0.0 {
+            let updated = WorkoutSet { duration_secs: secs, ..last }
+            sets[last_i] = updated
+            return
+        }
+    }
+    let s = empty_set(load, default_unit, group_warmup)
+    let timed = WorkoutSet { duration_secs: secs, ..s }
+    let idx = sets.len()
+    sets.push(timed)
+    group.push(idx)
+}
+
+priv fn cap_set_count(v: f64) -> u64 {
+    if v < 1.0 {
+        0u64
+    } else if v > 100.0 {
+        100u64
+    } else {
+        v.to_u64()
+    }
+}
+
+priv fn has_following_sets(b: [u8], pos: u64) -> bool {
+    let n = b.len()
+    let p = skip_ws(b, pos)
+    let saw_x = p < n && (b[p] == 120u8 || b[p] == 88u8)
+    if saw_x {
+        p = skip_ws(b, p + 1u64)
+    }
+    let .Some(num) = read_number_span(b, p) else { return false }
+    if !num.is_int {
+        return false
+    }
+    if num.end < n && (b[num.end] == 58u8 || b[num.end] == 37u8 || b[num.end] == 47u8 || b[num.end] == 45u8) {
+        return false
+    }
+    if has_any_unit_after(b, num.end) {
+        return false
+    }
+    let after = skip_ws(b, num.end)
+    if after < n && (b[after] == 120u8 || b[after] == 88u8) {
+        let m_start = skip_ws(b, after + 1u64)
+        if read_number_span(b, m_start) is .Some(m) && m.is_int {
+            return !has_any_unit_after(b, m.end)
+        }
+        return false
+    }
+    saw_x || after == n || b[after] == 44u8 || b[after] == 59u8 || b[after] == 64u8 || is_ascii_digit(b[after])
+}
+
+priv fn starts_sets_x_reps(b: [u8], pos: u64) -> bool {
+    let n = b.len()
+    let .Some(a) = read_number_span(b, pos) else { return false }
+    if !a.is_int {
+        return false
+    }
+    let p_x = skip_ws(b, a.end)
+    if p_x >= n || (b[p_x] != 120u8 && b[p_x] != 88u8) {
+        return false
+    }
+    let b_start = skip_ws(b, p_x + 1u64)
+    let .Some(m) = read_number_span(b, b_start) else { return false }
+    if !m.is_int {
+        return false
+    }
+    let p_u = skip_ws(b, m.end)
+    let u_end = read_alpha_end(b, p_u)
+    !(u_end > p_u && parse_duration_unit_bytes(b, p_u, u_end).is_some())
+}
+
+priv fn has_decimal_weight_reps(b: [u8], pos: u64) -> bool {
+    let n = b.len()
+    let p = pos
+    if p < n && (b[p] == 120u8 || b[p] == 88u8) {
+        p = skip_ws(b, p + 1u64)
+    }
+    let .Some(t) = read_number_span(b, p) else { return false }
+    if t.end < n && b[t.end] == 58u8 {
+        return false
+    }
+    if has_any_unit_after(b, t.end) {
+        return false
+    }
+    t.is_int || t.has_comma
+}
+
+priv fn largest_listed_rep(b: [u8], start_pos: u64) -> Option<f64> {
+    let n = b.len()
+    let pos = start_pos
+    let top = 0.0
+    let count = 0u64
+    while pos < n {
+        let p = skip_ws(b, pos)
+        let end = p
+        while end < n && is_ascii_digit(b[end]) {
+            end = end + 1u64
+        }
+        if end == p {
+            return .None
+        }
+        if end < n && (b[end] == 58u8 || b[end] == 120u8 || b[end] == 88u8) {
+            return .None
+        }
+        if has_any_unit_after(b, end) {
+            return .None
+        }
+        let v = parse_small_digits(b, p, end)
+        if v > top {
+            top = v
+        }
+        count = count + 1u64
+        let sep = skip_ws(b, end)
+        if sep >= n || b[sep] != 44u8 {
+            return if count >= 2u64 { .Some(top) } else { .None }
+        }
+        pos = sep + 1u64
+    }
+    if count >= 2u64 { .Some(top) } else { .None }
+}
+
+// =============================================================================
+// Low-Level Token & Metadata Helpers
+// =============================================================================
+
+@derive(Copy, Eq)
+priv struct NumSpan {
+    end: u64
+    value: f64
+    is_int: bool
+    has_comma: bool
+}
+
+priv fn read_number_span(b: [u8], pos: u64) -> Option<NumSpan> {
+    let n = b.len()
+    let e = pos
+    while e < n && is_ascii_digit(b[e]) {
+        e = e + 1u64
+    }
+    if e == pos {
+        return .None
+    }
+    let last = e
+    let is_int = true
+    let has_comma = false
+    if e + 1u64 < n && (b[e] == 46u8 || b[e] == 44u8) && is_ascii_digit(b[e + 1u64]) {
+        is_int = false
+        has_comma = b[e] == 44u8
+        let f = e + 2u64
+        while f < n && is_ascii_digit(b[f]) {
+            f = f + 1u64
+        }
+        last = f
+    }
+    let val = parse_decimal_bytes(b, pos, last)
+    .Some(NumSpan { end: last, value: val, is_int, has_comma })
+}
+
+priv fn parse_decimal_bytes(b: [u8], start: u64, end: u64) -> f64 {
+    let buf = std.bytes.Bytes.with_capacity(end - start)
+    for i in start..end {
+        let ch = b[i]
+        if ch == 44u8 {
+            buf.push_byte(46u8)
+        } else {
+            buf.push_byte(ch)
+        }
+    }
+    let s = buf.to_str() ?? "0"
+    try {
+        std.num.parse_f64(s)?
+    } catch {
+        std.Malformed { .. } => 0.0
+    }
+}
+
+priv fn parse_small_digits(b: [u8], start: u64, end: u64) -> f64 {
+    let acc = 0.0
+    for i in start..end {
+        if is_ascii_digit(b[i]) {
+            acc = acc * 10.0 + (b[i] - 48u8).to_f64()
+        }
+    }
+    acc
+}
+
+priv fn is_ascii_ws(c: u8) -> bool {
+    c == 32u8 || c == 9u8 || c == 10u8 || c == 13u8
+}
+
+priv fn is_ascii_digit(c: u8) -> bool {
+    c >= 48u8 && c <= 57u8
+}
+
+priv fn is_ascii_alpha(c: u8) -> bool {
+    (c >= 65u8 && c <= 90u8) || (c >= 97u8 && c <= 122u8)
+}
+
+priv fn is_ascii_alnum(c: u8) -> bool {
+    is_ascii_alpha(c) || is_ascii_digit(c)
+}
+
+priv fn ascii_lower(c: u8) -> u8 {
+    if c >= 65u8 && c <= 90u8 { c + 32u8 } else { c }
+}
+
+priv fn skip_ws(b: [u8], start: u64) -> u64 {
+    let p = start
+    while p < b.len() && is_ascii_ws(b[p]) {
+        p = p + 1u64
+    }
+    p
+}
+
+priv fn read_alpha_end(b: [u8], start: u64) -> u64 {
+    let p = start
+    while p < b.len() && is_ascii_alpha(b[p]) {
+        p = p + 1u64
+    }
+    p
+}
+
+priv fn eq_ascii_ci(b: [u8], start: u64, end: u64, lit: str) -> bool {
+    let lb: [u8] = lit
+    if end - start != lb.len() {
+        return false
+    }
+    for i in 0u64..lb.len() {
+        if ascii_lower(b[start + i]) != lb[i] {
+            return false
+        }
+    }
+    true
+}
+
+priv fn parse_weight_unit_bytes(b: [u8], start: u64, end: u64) -> Option<WeightUnit> {
+    if eq_ascii_ci(b, start, end, "kg") {
+        .Some(.Kg)
+    } else if eq_ascii_ci(b, start, end, "lb") || eq_ascii_ci(b, start, end, "lbs") {
+        .Some(.Lb)
+    } else {
+        .None
+    }
+}
+
+priv fn parse_duration_unit_bytes(b: [u8], start: u64, end: u64) -> Option<f64> {
+    if eq_ascii_ci(b, start, end, "s")
+        || eq_ascii_ci(b, start, end, "sek")
+        || eq_ascii_ci(b, start, end, "sec")
+    {
+        .Some(1.0)
+    } else if eq_ascii_ci(b, start, end, "min") {
+        .Some(60.0)
+    } else if eq_ascii_ci(b, start, end, "h") {
+        .Some(3600.0)
+    } else {
+        .None
+    }
+}
+
+priv fn parse_distance_unit_bytes(b: [u8], start: u64, end: u64) -> Option<f64> {
+    if eq_ascii_ci(b, start, end, "km") {
+        .Some(1000.0)
+    } else if eq_ascii_ci(b, start, end, "m") {
+        .Some(1.0)
+    } else {
+        .None
+    }
+}
+
+priv fn has_any_unit_after(b: [u8], after_num: u64) -> bool {
+    let p_u = skip_ws(b, after_num)
+    let u_end = read_alpha_end(b, p_u)
+    if u_end <= p_u {
+        return false
+    }
+    parse_weight_unit_bytes(b, p_u, u_end).is_some()
+        || parse_duration_unit_bytes(b, p_u, u_end).is_some()
+        || parse_distance_unit_bytes(b, p_u, u_end).is_some()
+}
+
+priv fn is_bodyweight_slice(b: [u8], start: u64, end: u64) -> bool {
+    eq_ascii_ci(b, start, end, "mc") || eq_ascii_ci(b, start, end, "bw")
+}
+
+priv fn slice_utf8(b: [u8], start: u64, end: u64) -> str {
+    if start >= end || start >= b.len() {
+        return ""
+    }
+    let hi = if end > b.len() { b.len() } else { end }
+    let out = std.bytes.Bytes.with_capacity(hi - start)
+    out.push_bytes(b[start..hi])
+    out.to_str() ?? ""
+}
+
+priv struct StrippedTask {
+    status: SetStatus
+    text: str
+}
+
+priv fn strip_bullet_and_task(line: str) -> StrippedTask {
+    let t = line.trim()
+    // Strip leading bullet `- ` or `* ` or `+ `.
+    if (t.starts_with("- ") || t.starts_with("* ") || t.starts_with("+ ")) && t.len() >= 2u64 {
+        let tb: [u8] = t
+        t = slice_utf8(tb, 2u64, tb.len()).trim()
+    }
+    if t.starts_with("[x] ") || t.starts_with("[X] ") {
+        let tb: [u8] = t
+        return StrippedTask { status: .Done, text: slice_utf8(tb, 4u64, tb.len()).trim() }
+    }
+    if t.starts_with("[ ] ") {
+        let tb: [u8] = t
+        return StrippedTask { status: .Planned, text: slice_utf8(tb, 4u64, tb.len()).trim() }
+    }
+    if t.starts_with("[-] ") {
+        let tb: [u8] = t
+        return StrippedTask { status: .Cancelled, text: slice_utf8(tb, 4u64, tb.len()).trim() }
+    }
+    if t.starts_with("DONE ") {
+        let tb: [u8] = t
+        return StrippedTask { status: .Done, text: slice_utf8(tb, 5u64, tb.len()).trim() }
+    }
+    if t.starts_with("TODO ") {
+        let tb: [u8] = t
+        return StrippedTask { status: .Planned, text: slice_utf8(tb, 5u64, tb.len()).trim() }
+    }
+    if t.starts_with("DOING ") {
+        let tb: [u8] = t
+        return StrippedTask { status: .Planned, text: slice_utf8(tb, 6u64, tb.len()).trim() }
+    }
+    if t.starts_with("CANCELLED ") {
+        let tb: [u8] = t
+        return StrippedTask { status: .Cancelled, text: slice_utf8(tb, 10u64, tb.len()).trim() }
+    }
+    if t.starts_with("CANCELED ") {
+        let tb: [u8] = t
+        return StrippedTask { status: .Cancelled, text: slice_utf8(tb, 9u64, tb.len()).trim() }
+    }
+    StrippedTask { status: .Done, text: t }
+}
+
+priv struct PropPair {
+    key: str
+    value: str
+}
+
+priv fn split_property(t: str) -> Option<PropPair> {
+    let idx = try {
+        t.find("::")?
+    } catch {
+        NotFound { .. } => t.len()
+    }
+    if idx == 0u64 || idx >= t.len() {
+        return .None
+    }
+    let b: [u8] = t
+    let key = slice_utf8(b, 0u64, idx).trim()
+    if key.is_empty() || key.contains(" ") {
+        return .None
+    }
+    let val = slice_utf8(b, idx + 2u64, b.len()).trim()
+    .Some(PropPair { key, value: val })
+}
+
+priv struct MetaStripped {
+    cleaned: str
+    tags: Vec<str>
+}
+
+priv fn strip_meta_and_tags(text: str) -> MetaStripped {
+    let t = " ${text}"
+    // 1. Strip trailing block id (` ^ab12-cd`).
+    if t.contains("^") {
+        let tb: [u8] = t
+        let end = tb.len()
+        while end > 0u64 && is_ascii_ws(tb[end - 1u64]) {
+            end = end - 1u64
+        }
+        let i = end
+        while i > 0u64 && (is_ascii_alnum(tb[i - 1u64]) || tb[i - 1u64] == 45u8) {
+            i = i - 1u64
+        }
+        if i < end && i >= 2u64 && tb[i - 1u64] == 94u8 && is_ascii_ws(tb[i - 2u64]) {
+            t = slice_utf8(tb, 0u64, i - 2u64)
+        }
+    }
+
+    // 2. Strip Obsidian Tasks emoji date fields (` ✅ YYYY-MM-DD`, etc.).
+    let task_emojis: Vec<str> = ["✅", "❌", "➕", "📅", "⏳", "🛫"]
+    for em in task_emojis {
+        if t.contains(em) {
+            t = strip_emoji_date(t, em)
+        }
+    }
+
+    // 3. Extract and strip `#tags` preceded by whitespace.
+    let tags: Vec<str> = []
+    if t.contains("#") {
+        let tb: [u8] = t
+        let n = tb.len()
+        let out = std.bytes.Bytes.with_capacity(n)
+        let i = 0u64
+        while i < n {
+            if is_ascii_ws(tb[i]) && i + 1u64 < n && tb[i + 1u64] == 35u8 {
+                let j = i + 2u64
+                while j < n && !is_ascii_ws(tb[j]) && tb[j] != 35u8 {
+                    j = j + 1u64
+                }
+                if j > i + 2u64 {
+                    tags.push(slice_utf8(tb, i + 1u64, j))
+                    i = j
+                    continue
+                }
+            }
+            out.push_byte(tb[i])
+            i = i + 1u64
+        }
+        t = out.to_str() ?? t
+    }
+
+    MetaStripped { cleaned: t.trim(), tags }
+}
+
+priv fn strip_emoji_date(src: str, emoji: str) -> str {
+    let sb: [u8] = src
+    let eb: [u8] = emoji
+    let n = sb.len()
+    let elen = eb.len()
+    let out = std.bytes.Bytes.with_capacity(n)
+    let i = 0u64
+    while i < n {
+        if is_ascii_ws(sb[i]) && i + 1u64 + elen <= n && bytes_match(sb, i + 1u64, eb) {
+            let d_start = skip_ws(sb, i + 1u64 + elen)
+            if d_start + 10u64 <= n && is_iso_date_at(sb, d_start) {
+                i = d_start + 10u64
+                continue
+            }
+        }
+        out.push_byte(sb[i])
+        i = i + 1u64
+    }
+    out.to_str() ?? src
+}
+
+priv fn bytes_match(hay: [u8], pos: u64, needle: [u8]) -> bool {
+    if pos + needle.len() > hay.len() {
+        return false
+    }
+    for k in 0u64..needle.len() {
+        if hay[pos + k] != needle[k] {
+            return false
+        }
+    }
+    true
+}
+
+priv fn is_iso_date_at(b: [u8], p: u64) -> bool {
+    p + 10u64 <= b.len()
+        && is_ascii_digit(b[p])
+        && is_ascii_digit(b[p + 1u64])
+        && is_ascii_digit(b[p + 2u64])
+        && is_ascii_digit(b[p + 3u64])
+        && b[p + 4u64] == 45u8
+        && is_ascii_digit(b[p + 5u64])
+        && is_ascii_digit(b[p + 6u64])
+        && b[p + 7u64] == 45u8
+        && is_ascii_digit(b[p + 8u64])
+        && is_ascii_digit(b[p + 9u64])
+}
+
+priv struct CommentSplit {
+    body: str
+    comment: str
+}
+
+/// Splits trailing comment starting at `(`, `—`, or `//`, while preserving inline `(W)` / `(w)` warmup markers.
+priv fn split_comment(rest: str) -> CommentSplit {
+    let b: [u8] = rest
+    let n = b.len()
+    let cut = n
+
+    // Find earliest `(` that is NOT `(W)` or `(w)`.
+    for i in 0u64..n {
+        if b[i] == 40u8 {
+            let is_w = i + 2u64 < n && (b[i + 1u64] == 87u8 || b[i + 1u64] == 119u8) && b[i + 2u64] == 41u8
+            if !is_w {
+                cut = i
+                break
+            }
+        }
+    }
+
+    let slash_idx = try {
+        rest.find("//")?
+    } catch {
+        NotFound { .. } => n
+    }
+    if slash_idx < cut {
+        cut = slash_idx
+    }
+
+    let emdash_idx = try {
+        rest.find("—")?
+    } catch {
+        NotFound { .. } => n
+    }
+    if emdash_idx < cut {
+        cut = emdash_idx
+    }
+
+    if cut < n {
+        CommentSplit {
+            body: slice_utf8(b, 0u64, cut)
+            comment: slice_utf8(b, cut, n).trim()
+        }
+    } else {
+        CommentSplit { body: rest.clone(), comment: "" }
+    }
+}
+
+priv fn join_notes(note_words: str, comment: str, tags: Vec<str>) -> str {
+    let parts: Vec<str> = []
+    if !note_words.trim().is_empty() {
+        parts.push(note_words.trim())
+    }
+    if !comment.trim().is_empty() {
+        parts.push(comment.trim())
+    }
+    for tg in tags {
+        if !tg.is_empty() {
+            parts.push(tg.clone())
+        }
+    }
+    std.text.join(parts, " ")
+}
+
+priv fn is_code_fence(trimmed: str) -> bool {
+    trimmed.starts_with("```") || trimmed.starts_with("~~~")
+}
+
+priv fn leading_indent(line: str) -> u64 {
+    let b: [u8] = line
+    let cols = 0u64
+    for i in 0u64..b.len() {
+        if b[i] == 32u8 {
+            cols = cols + 1u64
+        } else if b[i] == 9u8 {
+            cols = cols + 2u64
+        } else {
+            break
+        }
+    }
+    cols
+}
+
+priv fn is_heading_line(trimmed: str) -> bool {
+    let b: [u8] = trimmed
+    let i = 0u64
+    while i < b.len() && b[i] == 35u8 {
+        i = i + 1u64
+    }
+    i >= 1u64 && i <= 6u64 && i < b.len() && b[i] == 32u8
+}
+
+priv fn strip_heading_prefix(trimmed: str) -> str {
+    let b: [u8] = trimmed
+    let i = 0u64
+    while i < b.len() && b[i] == 35u8 {
+        i = i + 1u64
+    }
+    slice_utf8(b, i, b.len()).trim()
+}
+
+priv fn is_workout_tag_str(tg: str) -> bool {
+    let k = brulion_vault.fold_search(tg)
+    k == "#trening" || k == "#workout" || k == "#gym" || k == "#silownia" || k == "#training"
+}
+
+priv fn has_workout_tag(tags: Vec<str>) -> bool {
+    for tg in tags {
+        if is_workout_tag_str(tg) {
+            return true
+        }
+    }
+    false
+}
+
+priv fn is_workout_opener(trimmed: str) -> bool {
+    let stripped = strip_bullet_and_task(trimmed)
+    if split_property(stripped.text.trim()) is .Some(prop) {
+        let pk = brulion_vault.fold_search(prop.key)
+        if pk == "gym" || pk == "trening" {
+            return true
+        }
+    }
+    let meta = strip_meta_and_tags(stripped.text)
+    has_workout_tag(meta.tags)
+}
+
+priv fn parse_duration_secs(text: str) -> Option<u64> {
+    let ps = parse_sets(text, .Kg, false)
+    if !ps.sets.is_empty() && ps.sets[0u64].duration_secs > 0.0 {
+        return .Some((ps.sets[0u64].duration_secs + 0.5).to_u64())
+    }
+    .None
+}

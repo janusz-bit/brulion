@@ -1,0 +1,312 @@
+namespace brulion_shell
+
+/// Total number of canonical JSON-RPC methods in Brulion's typed contract
+/// (`rust/crates/brulion-app-shell/src/methods.rs`).
+pub const CANONICAL_RPC_METHOD_COUNT: u64 = 229u64
+
+/// Honest execution route for every method in Brulion's 229-method JSON-RPC contract.
+///
+/// - `NativeBlood`: genuinely implemented in pure Blood inside `AppShell` (`caps: []`, over `std.sys.Fs`).
+/// - `RustCryptoFfi`: E2EE & app-lock TCB methods that MUST delegate to audited Rust via
+///   `contracts/brulion_ffi.h` and are NEVER stubbed or reimplemented in Blood.
+/// - `Wave4Deferred`: unmigrated Wave 4 / host extension methods returning explicit
+///   `unsupported_in_wave3` errors (zero green stubs).
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum RpcRoute {
+    NativeBlood
+    RustCryptoFfi
+    Wave4Deferred
+}
+
+/// Canonical specification entry for one JSON-RPC method.
+@derive(Eq, Show, std.Json)
+pub struct RpcMethodSpec {
+    pub name: str
+    pub category: str
+    pub route: RpcRoute
+}
+
+priv fn spec(name: str, category: str, route: RpcRoute) -> RpcMethodSpec {
+    RpcMethodSpec { name: name.clone(), category: category.clone(), route }
+}
+
+/// Returns all 229 exact canonical RPC methods in table order matching
+/// `rust/crates/brulion-app-shell/src/methods.rs`.
+pub fn canonical_rpc_methods() -> Vec<RpcMethodSpec> {
+    [
+        // 1..10
+        spec("app.bootstrap", "app", .NativeBlood)
+        spec("theme.getCssVariables", "theme", .NativeBlood)
+        spec("theme.setAppearance", "theme", .NativeBlood)
+        spec("theme.resetLook", "theme", .NativeBlood)
+        spec("vault.open", "vault", .NativeBlood)
+        spec("vault.create", "vault", .NativeBlood)
+        spec("vault.close", "vault", .NativeBlood)
+        spec("vault.delete", "vault", .NativeBlood)
+        spec("vault.openDocs", "vault", .NativeBlood)
+        spec("vault.status", "vault", .NativeBlood)
+        // 11..20
+        spec("tree.list", "tree", .NativeBlood)
+        spec("folder.create", "folder", .NativeBlood)
+        spec("journal.list", "journal", .NativeBlood)
+        spec("journal.dayPage", "journal", .NativeBlood)
+        spec("page.read", "page", .NativeBlood)
+        spec("page.write", "page", .NativeBlood)
+        spec("page.append", "page", .NativeBlood)
+        spec("page.unappend", "page", .NativeBlood)
+        spec("page.create", "page", .NativeBlood)
+        spec("page.followLink", "page", .NativeBlood)
+        // 21..30
+        spec("page.rename", "page", .NativeBlood)
+        spec("page.move", "page", .NativeBlood)
+        spec("page.delete", "page", .NativeBlood)
+        spec("page.backlinks", "page", .NativeBlood)
+        spec("page.outline", "page", .NativeBlood)
+        spec("page.richBlocks", "page", .NativeBlood)
+        spec("page.toggleFavorite", "page", .NativeBlood)
+        spec("page.setProperty", "page", .NativeBlood)
+        spec("page.deleteProperty", "page", .NativeBlood)
+        spec("editor.open", "editor", .NativeBlood)
+        // 31..40
+        spec("editor.blocks", "editor", .NativeBlood)
+        spec("editor.command", "editor", .NativeBlood)
+        spec("tasks.list", "tasks", .NativeBlood)
+        spec("tasks.toggle", "tasks", .NativeBlood)
+        spec("tasks.add", "tasks", .NativeBlood)
+        spec("tasks.update", "tasks", .NativeBlood)
+        spec("tasks.timeSummary", "tasks", .NativeBlood)
+        spec("tasks.savedQueries", "tasks", .NativeBlood)
+        spec("tasks.saveQuery", "tasks", .NativeBlood)
+        spec("tasks.deleteQuery", "tasks", .NativeBlood)
+        // 41..50
+        spec("calendar.range", "calendar", .NativeBlood)
+        spec("search.query", "search", .NativeBlood)
+        spec("tags.list", "tags", .NativeBlood)
+        spec("graph.data", "graph", .NativeBlood)
+        spec("commands.list", "commands", .NativeBlood)
+        spec("commands.run", "commands", .NativeBlood)
+        spec("tabs.state", "tabs", .NativeBlood)
+        spec("tabs.open", "tabs", .NativeBlood)
+        spec("tabs.close", "tabs", .NativeBlood)
+        spec("tabs.select", "tabs", .NativeBlood)
+        // 51..60
+        spec("sync.status", "sync", .NativeBlood)
+        spec("sync.trigger", "sync", .NativeBlood)
+        spec("agents.list", "agents", .NativeBlood)
+        spec("agents.send", "agents", .NativeBlood)
+        spec("agents.fork", "agents", .NativeBlood)
+        spec("agents.rename", "agents", .NativeBlood)
+        spec("agents.delete", "agents", .NativeBlood)
+        spec("agents.recordTurn", "agents", .NativeBlood)
+        spec("settings.get", "settings", .NativeBlood)
+        spec("settings.set", "settings", .NativeBlood)
+        // 61..70
+        spec("extensions.list", "extensions", .NativeBlood)
+        spec("extensions.toggle", "extensions", .NativeBlood)
+        spec("extensions.runCommand", "extensions", .NativeBlood)
+        spec("extensions.getSource", "extensions", .NativeBlood)
+        spec("extensions.saveSource", "extensions", .NativeBlood)
+        spec("extensions.restoreBuiltIn", "extensions", .NativeBlood)
+        spec("macros.list", "macros", .NativeBlood)
+        spec("macros.save", "macros", .NativeBlood)
+        spec("macros.delete", "macros", .NativeBlood)
+        spec("macros.expand", "macros", .NativeBlood)
+        // 71..80
+        spec("extensions.approvalReview", "extensions", .NativeBlood)
+        spec("extensions.approveVersion", "extensions", .NativeBlood)
+        spec("extensions.getSettings", "extensions", .NativeBlood)
+        spec("extensions.setSetting", "extensions", .NativeBlood)
+        spec("extensions.resetSettings", "extensions", .NativeBlood)
+        spec("extensions.contributions", "extensions", .NativeBlood)
+        spec("extensions.activateContribution", "extensions", .NativeBlood)
+        spec("extensions.answerQuestion", "extensions", .NativeBlood)
+        spec("extensions.sandboxRenderView", "extensions", .NativeBlood)
+        spec("extensions.sandboxEvalConsole", "extensions", .NativeBlood)
+        // 81..90
+        spec("backups.list", "backups", .NativeBlood)
+        spec("backups.create", "backups", .NativeBlood)
+        spec("io.formats", "io", .NativeBlood)
+        spec("io.exportPlan", "io", .NativeBlood)
+        spec("projects.list", "projects", .NativeBlood)
+        spec("flashcards.due", "flashcards", .NativeBlood)
+        spec("flashcards.review", "flashcards", .NativeBlood)
+        spec("flashcards.stats", "flashcards", .NativeBlood)
+        spec("flashcards.getSettings", "flashcards", .NativeBlood)
+        spec("flashcards.saveSettings", "flashcards", .NativeBlood)
+        // 91..100
+        spec("flashcards.fitFsrs", "flashcards", .NativeBlood)
+        spec("flashcards.saveOcclusion", "flashcards", .NativeBlood)
+        spec("habits.summary", "habits", .NativeBlood)
+        spec("habits.toggle", "habits", .NativeBlood)
+        spec("habits.create", "habits", .NativeBlood)
+        spec("habits.update", "habits", .NativeBlood)
+        spec("habits.delete", "habits", .NativeBlood)
+        spec("habits.log", "habits", .NativeBlood)
+        spec("gym.summary", "gym", .NativeBlood)
+        spec("gym.logSet", "gym", .NativeBlood)
+        // 101..110
+        spec("gym.startPlan", "gym", .NativeBlood)
+        spec("gym.toggleExercise", "gym", .NativeBlood)
+        spec("gym.logWeight", "gym", .NativeBlood)
+        spec("gym.exercises", "gym", .NativeBlood)
+        spec("canvas.read", "canvas", .NativeBlood)
+        spec("canvas.save", "canvas", .NativeBlood)
+        spec("conflicts.list", "conflicts", .NativeBlood)
+        spec("conflicts.resolve", "conflicts", .NativeBlood)
+        spec("replace.preview", "replace", .NativeBlood)
+        spec("replace.apply", "replace", .NativeBlood)
+        // 111..120
+        spec("replace.undo", "replace", .NativeBlood)
+        spec("attachments.list", "attachments", .NativeBlood)
+        spec("lock.status", "lock", .RustCryptoFfi)
+        spec("lock.unlock", "lock", .RustCryptoFfi)
+        spec("lock.lock", "lock", .RustCryptoFfi)
+        spec("lock.configure", "lock", .RustCryptoFfi)
+        spec("lock.activity", "lock", .RustCryptoFfi)
+        spec("encryption.status", "encryption", .RustCryptoFfi)
+        spec("encryption.unlockNote", "encryption", .RustCryptoFfi)
+        spec("encryption.lockNote", "encryption", .RustCryptoFfi)
+        // 121..130
+        spec("encryption.encryptNote", "encryption", .RustCryptoFfi)
+        spec("encryption.decryptNotePermanently", "encryption", .RustCryptoFfi)
+        spec("encryption.encryptInline", "encryption", .RustCryptoFfi)
+        spec("encryption.decryptInline", "encryption", .RustCryptoFfi)
+        spec("notifications.list", "notifications", .NativeBlood)
+        spec("notifications.markAllRead", "notifications", .NativeBlood)
+        spec("trash.list", "trash", .NativeBlood)
+        spec("trash.restore", "trash", .NativeBlood)
+        spec("trash.deletePermanent", "trash", .NativeBlood)
+        spec("trash.empty", "trash", .NativeBlood)
+        // 131..140
+        spec("history.list", "history", .NativeBlood)
+        spec("history.read", "history", .NativeBlood)
+        spec("history.restore", "history", .NativeBlood)
+        spec("cleanup.scan", "cleanup", .NativeBlood)
+        spec("cleanup.trash", "cleanup", .NativeBlood)
+        spec("periodic.list", "periodic", .NativeBlood)
+        spec("periodic.open", "periodic", .NativeBlood)
+        spec("templates.list", "templates", .NativeBlood)
+        spec("templates.createPage", "templates", .NativeBlood)
+        spec("templates.saveFromPage", "templates", .NativeBlood)
+        // 141..150
+        spec("stats.summary", "stats", .NativeBlood)
+        spec("page.qr", "page", .NativeBlood)
+        spec("dates.parse", "dates", .NativeBlood)
+        spec("vim.feed", "vim", .NativeBlood)
+        spec("vim.reset", "vim", .NativeBlood)
+        spec("comments.list", "comments", .NativeBlood)
+        spec("comments.add", "comments", .NativeBlood)
+        spec("comments.resolve", "comments", .NativeBlood)
+        spec("comments.delete", "comments", .NativeBlood)
+        spec("themes.list", "themes", .NativeBlood)
+        // 151..160
+        spec("themes.apply", "themes", .NativeBlood)
+        spec("drawing.list", "drawing", .NativeBlood)
+        spec("drawing.read", "drawing", .NativeBlood)
+        spec("drawing.save", "drawing", .NativeBlood)
+        spec("drawing.importExcalidraw", "drawing", .NativeBlood)
+        spec("canvas.list", "canvas", .NativeBlood)
+        spec("bases.list", "bases", .NativeBlood)
+        spec("bases.evaluate", "bases", .NativeBlood)
+        spec("bases.save", "bases", .NativeBlood)
+        spec("bases.saveCells", "bases", .NativeBlood)
+        // 161..170
+        spec("properties.list", "properties", .NativeBlood)
+        spec("properties.manage", "properties", .NativeBlood)
+        spec("bookmarks.list", "bookmarks", .NativeBlood)
+        spec("bookmarks.save", "bookmarks", .NativeBlood)
+        spec("page.merge", "page", .NativeBlood)
+        spec("page.extract", "page", .NativeBlood)
+        spec("page.createUnique", "page", .NativeBlood)
+        spec("page.random", "page", .NativeBlood)
+        spec("page.linkMention", "page", .NativeBlood)
+        spec("page.saveAttachment", "page", .NativeBlood)
+        // 171..180
+        spec("templates.insert", "templates", .NativeBlood)
+        spec("snippets.list", "snippets", .NativeBlood)
+        spec("snippets.save", "snippets", .NativeBlood)
+        spec("snippets.toggle", "snippets", .NativeBlood)
+        spec("snippets.delete", "snippets", .NativeBlood)
+        spec("hotkeys.list", "hotkeys", .NativeBlood)
+        spec("hotkeys.set", "hotkeys", .NativeBlood)
+        spec("hotkeys.resetAll", "hotkeys", .NativeBlood)
+        spec("workspaces.list", "workspaces", .NativeBlood)
+        spec("workspaces.save", "workspaces", .NativeBlood)
+        // 181..190
+        spec("graph.saveConfig", "graph", .NativeBlood)
+        spec("format.convert", "format", .NativeBlood)
+        spec("tabs.pin", "tabs", .NativeBlood)
+        spec("backups.restore", "backups", .NativeBlood)
+        spec("backups.saveConfig", "backups", .NativeBlood)
+        spec("backups.delete", "backups", .NativeBlood)
+        spec("backups.runScheduled", "backups", .NativeBlood)
+        spec("backups.restoreFromFile", "backups", .NativeBlood)
+        spec("qr.encode", "qr", .NativeBlood)
+        spec("qr.receive", "qr", .NativeBlood)
+        // 191..200
+        spec("io.analyzeCsv", "io", .NativeBlood)
+        spec("io.importFiles", "io", .NativeBlood)
+        spec("io.exportPage", "io", .NativeBlood)
+        spec("spell.check", "spell", .NativeBlood)
+        spec("spell.suggest", "spell", .NativeBlood)
+        spec("spell.addWord", "spell", .NativeBlood)
+        spec("spell.ignoreWord", "spell", .NativeBlood)
+        spec("spell.getConfig", "spell", .NativeBlood)
+        spec("spell.setConfig", "spell", .NativeBlood)
+        spec("writing.presets", "writing", .NativeBlood)
+        // 201..210
+        spec("writing.diff", "writing", .NativeBlood)
+        spec("writing.request", "writing", .NativeBlood)
+        spec("writing.finish", "writing", .NativeBlood)
+        spec("editor.blockRefs", "editor", .NativeBlood)
+        spec("editor.headings", "editor", .NativeBlood)
+        spec("editor.inputRule", "editor", .NativeBlood)
+        spec("editor.pasteHtml", "editor", .NativeBlood)
+        spec("table.mutate", "table", .NativeBlood)
+        spec("table.exportCsv", "table", .NativeBlood)
+        spec("journal.dayContext", "journal", .NativeBlood)
+        // 211..220
+        spec("journal.capture", "journal", .NativeBlood)
+        spec("pages.listMeta", "pages", .NativeBlood)
+        spec("pages.bulkAction", "pages", .NativeBlood)
+        spec("tags.rename", "tags", .NativeBlood)
+        spec("tags.blocks", "tags", .NativeBlood)
+        spec("search.savedList", "search", .NativeBlood)
+        spec("search.save", "search", .NativeBlood)
+        spec("search.delete", "search", .NativeBlood)
+        spec("vault.getConfig", "vault", .NativeBlood)
+        spec("vault.setConfig", "vault", .NativeBlood)
+        // 221..229
+        spec("layout.get", "layout", .NativeBlood)
+        spec("layout.set", "layout", .NativeBlood)
+        spec("layout.reset", "layout", .NativeBlood)
+        spec("media.modelsStatus", "media", .NativeBlood)
+        spec("media.modelAction", "media", .NativeBlood)
+        spec("widgets.snapshot", "widgets", .NativeBlood)
+        spec("widgets.applyInbox", "widgets", .NativeBlood)
+        spec("reminders.snooze", "reminders", .NativeBlood)
+        spec("reminders.dismissMissed", "reminders", .NativeBlood)
+    ]
+}
+
+/// Classifies an exact canonical RPC method name into its honest execution route,
+/// returning `.None` for unknown method names.
+pub fn classify_rpc_method(method: str) -> Option<RpcRoute> {
+    for item in canonical_rpc_methods() {
+        if item.name == method {
+            return .Some(item.route)
+        }
+    }
+    .None
+}
+
+/// Returns the exact count of canonical RPC methods assigned to `route`.
+pub fn count_methods_by_route(route: RpcRoute) -> u64 {
+    let total = 0u64
+    for item in canonical_rpc_methods() {
+        if item.route == route {
+            total += 1u64
+        }
+    }
+    total
+}

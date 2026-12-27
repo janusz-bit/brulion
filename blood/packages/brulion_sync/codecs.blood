@@ -1,0 +1,903 @@
+namespace brulion_sync
+
+// =============================================================================
+// 1. CalDAV RFC 5545 iCalendar Sans-I/O Codec (CRLF 75-octet folding + escaping)
+// =============================================================================
+
+/// Escapes RFC 5545 §3.3.11 TEXT values (`\` -> `\\`, `\n` -> `\n`, `,` -> `\,`, `;` -> `\;`).
+/// Strips raw `\r` bytes so CRLF line framing is never broken.
+pub fn escape_ical_text(text: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(text.len() + 8u64)
+    let b: [u8] = text
+    for i in 0..b.len() {
+        let ch = b[i]
+        if ch == 92u8 {
+            out.push_byte(92u8)
+            out.push_byte(92u8)
+        } else if ch == 10u8 {
+            out.push_byte(92u8)
+            out.push_byte(110u8)
+        } else if ch == 13u8 {
+            // Skip raw CR to maintain strict CRLF framing.
+        } else if ch == 44u8 {
+            out.push_byte(92u8)
+            out.push_byte(44u8)
+        } else if ch == 59u8 {
+            out.push_byte(92u8)
+            out.push_byte(59u8)
+        } else {
+            out.push_byte(ch)
+        }
+    }
+    out.to_str() ?? ""
+}
+
+/// Unescapes RFC 5545 §3.3.11 TEXT values (`\\`, `\n`/`\N`, `\,`, `\;`).
+pub fn unescape_ical_text(text: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(text.len())
+    let b: [u8] = text
+    let i = 0u64
+    while i < b.len() {
+        let ch = b[i]
+        if ch == 92u8 && i + 1u64 < b.len() {
+            let next = b[i + 1u64]
+            if next == 92u8 {
+                out.push_byte(92u8)
+            } else if next == 110u8 || next == 78u8 {
+                out.push_byte(10u8)
+            } else if next == 44u8 {
+                out.push_byte(44u8)
+            } else if next == 59u8 {
+                out.push_byte(59u8)
+            } else {
+                out.push_byte(next)
+            }
+            i = i + 2u64
+        } else {
+            out.push_byte(ch)
+            i = i + 1u64
+        }
+    }
+    out.to_str() ?? ""
+}
+
+/// Sanitizes non-TEXT RFC 5545 property values (`DTSTART`, `DTEND`/`DUE`) against CR/LF injection.
+priv fn strip_crlf(text: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(text.len())
+    let b: [u8] = text
+    for i in 0..b.len() {
+        let ch = b[i]
+        if ch != 13u8 && ch != 10u8 {
+            out.push_byte(ch)
+        }
+    }
+    out.to_str() ?? ""
+}
+
+/// Appends one RFC 5545 content line folded at <= 75 octets on UTF-8 character boundaries,
+/// using `\r\n ` (CRLF + single space) continuations and terminating with `\r\n`.
+priv fn push_folded_ical_line(mut out: std.bytes.Bytes, line: str) {
+    let b: [u8] = line
+    let line_octets = 0u64
+    let i = 0u64
+    while i < b.len() {
+        let lead = b[i]
+        let clen = if lead < 0x80u8 {
+            1u64
+        } else if (lead & 0xE0u8) == 0xC0u8 {
+            2u64
+        } else if (lead & 0xF0u8) == 0xE0u8 {
+            3u64
+        } else {
+            4u64
+        }
+        let step = if i + clen <= b.len() {
+            clen
+        } else {
+            b.len() - i
+        }
+        if line_octets > 0u64 && line_octets + step > 75u64 {
+            out.push_byte(13u8)
+            out.push_byte(10u8)
+            out.push_byte(32u8)
+            line_octets = 1u64
+        }
+        out.push_bytes(b[i..(i + step)])
+        line_octets = line_octets + step
+        i = i + step
+    }
+    out.push_byte(13u8)
+    out.push_byte(10u8)
+}
+
+/// Renders a list of `IcalItem` (`VEVENT` / `VTODO`) records into a valid RFC 5545 `VCALENDAR`
+/// document with strict CRLF 75-octet line folding and RFC 5545 §3.3.11 text escaping.
+pub fn render_icalendar(items: Vec<IcalItem>) -> str {
+    let out = std.bytes.Bytes.with_capacity(256u64 + items.len() * 192u64)
+    push_folded_ical_line(mut out, "BEGIN:VCALENDAR")
+    push_folded_ical_line(mut out, "VERSION:2.0")
+    push_folded_ical_line(mut out, "PRODID:-//Brulion//CalDAV//EN")
+
+    for item in items {
+        let comp = match item.kind {
+            .Event => "VEVENT"
+            .Todo => "VTODO"
+        }
+        push_folded_ical_line(mut out, "BEGIN:${comp}")
+        push_folded_ical_line(mut out, "UID:${escape_ical_text(item.uid)}")
+        push_folded_ical_line(mut out, "SUMMARY:${escape_ical_text(item.summary)}")
+        if !item.dtstart.is_empty() {
+            push_folded_ical_line(mut out, "DTSTART:${strip_crlf(item.dtstart)}")
+        }
+        if !item.dtend.is_empty() {
+            match item.kind {
+                .Event => push_folded_ical_line(mut out, "DTEND:${strip_crlf(item.dtend)}")
+                .Todo => push_folded_ical_line(mut out, "DUE:${strip_crlf(item.dtend)}")
+            }
+        }
+        if item.kind is .Todo {
+            if item.completed {
+                push_folded_ical_line(mut out, "STATUS:COMPLETED")
+            } else {
+                push_folded_ical_line(mut out, "STATUS:NEEDS-ACTION")
+            }
+        }
+        if !item.description.is_empty() {
+            push_folded_ical_line(mut out, "DESCRIPTION:${escape_ical_text(item.description)}")
+        }
+        push_folded_ical_line(mut out, "END:${comp}")
+    }
+
+    push_folded_ical_line(mut out, "END:VCALENDAR")
+    out.to_str() ?? ""
+}
+
+/// Unfolds RFC 5545 §3.1 physical lines (joining any continuation line beginning with SPACE or
+/// HTAB onto the previous logical line, supporting both CRLF and LF inputs).
+priv fn unfold_ical_lines(ics: str) -> Vec<str> {
+    let lines: Vec<str> = []
+    let b: [u8] = ics
+    let start = 0u64
+    let i = 0u64
+    while i <= b.len() {
+        let at_end = i == b.len()
+        let is_lf = !at_end && b[i] == 10u8
+        if at_end || is_lf {
+            let line_end = if i > start && b[i - 1u64] == 13u8 {
+                i - 1u64
+            } else {
+                i
+            }
+            if line_end > start {
+                let first = b[start]
+                if (first == 32u8 || first == 9u8) && !lines.is_empty() {
+                    let prev_idx = lines.len() - 1u64
+                    let cont = std.bytes.Bytes.with_capacity(lines[prev_idx].len() + (line_end - start - 1u64))
+                    cont.push_str(lines[prev_idx])
+                    cont.push_bytes(b[(start + 1u64)..line_end])
+                    let joined = cont.to_str() ?? ""
+                    let _ = std.mem.replace(mut lines[prev_idx], move joined)
+                } else {
+                    let seg = std.bytes.Bytes.with_capacity(line_end - start)
+                    seg.push_bytes(b[start..line_end])
+                    lines.push(seg.to_str() ?? "")
+                }
+            }
+            start = i + 1u64
+        }
+        i = i + 1u64
+    }
+    lines
+}
+
+/// Converts an ASCII string to uppercase for RFC 5545 / XML keyword comparisons.
+priv fn ascii_upper(s: str) -> str {
+    let b: [u8] = s
+    let out = std.bytes.Bytes.with_capacity(b.len())
+    for i in 0..b.len() {
+        let ch = b[i]
+        if ch >= 97u8 && ch <= 122u8 {
+            out.push_byte(ch - 32u8)
+        } else {
+            out.push_byte(ch)
+        }
+    }
+    out.to_str() ?? s.clone()
+}
+
+/// Splits an RFC 5545 content line into `(UPPER_PROP_NAME, raw_value)`, ignoring `:` inside
+/// double-quoted parameter values.
+priv fn split_ical_prop(line: str) -> Option<(str, str)> {
+    let b: [u8] = line
+    let in_quotes = false
+    let colon_pos: Option<u64> = .None
+    for i in 0..b.len() {
+        let ch = b[i]
+        if ch == 34u8 {
+            in_quotes = !in_quotes
+        } else if ch == 58u8 && !in_quotes {
+            colon_pos = .Some(i)
+            break
+        }
+    }
+    let .Some(colon) = colon_pos else {
+        return .None
+    }
+    let name_end = colon
+    for i in 0..colon {
+        if b[i] == 59u8 {
+            name_end = i
+            break
+        }
+    }
+    let name_b = std.bytes.Bytes.with_capacity(name_end)
+    name_b.push_bytes(b[0..name_end])
+    let prop_name = ascii_upper((name_b.to_str() ?? "").trim_view().to_owned())
+
+    let val_start = colon + 1u64
+    let val_b = std.bytes.Bytes.with_capacity(b.len() - val_start)
+    val_b.push_bytes(b[val_start..b.len()])
+    let prop_val = val_b.to_str() ?? ""
+    .Some((prop_name, prop_val))
+}
+
+/// Parses an RFC 5545 `VCALENDAR` text stream into `Vec<IcalItem>`, unfolding folded lines,
+/// ignoring nested sub-components (such as `VALARM`), and unescaping RFC 5545 text fields.
+pub fn parse_icalendar(ics: str) -> Vec<IcalItem> fails { SyncError } {
+    let lines = unfold_ical_lines(ics)
+    if lines.is_empty() {
+        fail .MalformedData("empty iCalendar input")
+    }
+
+    let items: Vec<IcalItem> = []
+    let saw_calendar = false
+    let in_calendar = false
+    let in_item = false
+    let cur_kind = IcalKind.Event
+    let cur_uid = ""
+    let cur_summary = ""
+    let cur_dtstart = ""
+    let cur_dtend = ""
+    let cur_completed = false
+    let cur_description = ""
+    let sub_depth = 0u64
+
+    for line in lines {
+        let .Some(pair) = split_ical_prop(line) else {
+            continue
+        }
+        let prop = pair.0
+        let raw_val = pair.1
+        let upper_val = ascii_upper(raw_val.trim_view().to_owned())
+
+        if prop == "BEGIN" {
+            if upper_val == "VCALENDAR" {
+                saw_calendar = true
+                in_calendar = true
+            } else if in_calendar && !in_item && (upper_val == "VEVENT" || upper_val == "VTODO") {
+                in_item = true
+                cur_kind = if upper_val == "VEVENT" { IcalKind.Event } else { IcalKind.Todo }
+                cur_uid = ""
+                cur_summary = ""
+                cur_dtstart = ""
+                cur_dtend = ""
+                cur_completed = false
+                cur_description = ""
+                sub_depth = 0u64
+            } else if in_item {
+                sub_depth = sub_depth + 1u64
+            }
+        } else if prop == "END" {
+            if upper_val == "VCALENDAR" {
+                if in_item {
+                    fail .MalformedData("unclosed component before END:VCALENDAR")
+                }
+                in_calendar = false
+            } else if in_item && sub_depth > 0u64 {
+                sub_depth = sub_depth - 1u64
+            } else if in_item {
+                let expected = match cur_kind {
+                    .Event => "VEVENT"
+                    .Todo => "VTODO"
+                }
+                if upper_val != expected {
+                    fail .MalformedData("mismatched END:${upper_val}, expected END:${expected}")
+                }
+                items.push(IcalItem {
+                    kind: cur_kind
+                    uid: cur_uid.clone()
+                    summary: cur_summary.clone()
+                    dtstart: cur_dtstart.clone()
+                    dtend: cur_dtend.clone()
+                    completed: cur_completed
+                    description: cur_description.clone()
+                })
+                in_item = false
+            } else if upper_val == "VEVENT" || upper_val == "VTODO" {
+                fail .MalformedData("unexpected END:${upper_val} without BEGIN")
+            }
+        } else if in_item && sub_depth == 0u64 {
+            if prop == "UID" {
+                cur_uid = unescape_ical_text(raw_val)
+            } else if prop == "SUMMARY" {
+                cur_summary = unescape_ical_text(raw_val)
+            } else if prop == "DTSTART" {
+                cur_dtstart = raw_val.trim_view().to_owned()
+            } else if prop == "DTEND" || prop == "DUE" {
+                cur_dtend = raw_val.trim_view().to_owned()
+            } else if prop == "STATUS" {
+                if cur_kind is .Todo {
+                    cur_completed = upper_val == "COMPLETED"
+                }
+            } else if prop == "COMPLETED" {
+                if cur_kind is .Todo && !raw_val.trim_view().is_empty() {
+                    cur_completed = true
+                }
+            } else if prop == "PERCENT-COMPLETE" {
+                if cur_kind is .Todo && raw_val.trim_view().to_owned() == "100" {
+                    cur_completed = true
+                }
+            } else if prop == "DESCRIPTION" {
+                cur_description = unescape_ical_text(raw_val)
+            }
+        }
+    }
+
+    if !saw_calendar {
+        fail .MalformedData("missing BEGIN:VCALENDAR envelope")
+    }
+    if in_calendar || in_item {
+        fail .MalformedData("unclosed VCALENDAR or component")
+    }
+    items
+}
+
+// =============================================================================
+// 2. WebDAV PROPFIND 207 Multi-Status Sans-I/O XML Codec
+// =============================================================================
+
+/// Standard WebDAV PROPFIND XML request body asking for ETag, mtime, size, and resourcetype.
+pub fn webdav_propfind_request_body() -> str {
+    "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<d:propfind xmlns:d=\"DAV:\">\n  <d:prop>\n    <d:getetag/>\n    <d:getlastmodified/>\n    <d:getcontentlength/>\n    <d:resourcetype/>\n  </d:prop>\n</d:propfind>\n"
+}
+
+/// Decodes common XML character & entity references (`&amp;`, `&lt;`, `&gt;`, `&quot;`, `&apos;`,
+/// `&#DEC;`, `&#xHEX;`).
+priv fn decode_xml_entities(raw: str) -> str {
+    let b: [u8] = raw
+    let out = std.bytes.Bytes.with_capacity(b.len())
+    let i = 0u64
+    while i < b.len() {
+        if b[i] == 38u8 {
+            let semi: Option<u64> = .None
+            let j = i + 1u64
+            while j < b.len() && j - i <= 12u64 {
+                if b[j] == 59u8 {
+                    semi = .Some(j)
+                    break
+                }
+                j = j + 1u64
+            }
+            if semi is .Some(end_pos) {
+                let ent_b = std.bytes.Bytes.with_capacity(end_pos - (i + 1u64))
+                ent_b.push_bytes(b[(i + 1u64)..end_pos])
+                let ent = ent_b.to_str() ?? ""
+                if ent == "amp" {
+                    out.push_byte(38u8)
+                    i = end_pos + 1u64
+                    continue
+                } else if ent == "lt" {
+                    out.push_byte(60u8)
+                    i = end_pos + 1u64
+                    continue
+                } else if ent == "gt" {
+                    out.push_byte(62u8)
+                    i = end_pos + 1u64
+                    continue
+                } else if ent == "quot" {
+                    out.push_byte(34u8)
+                    i = end_pos + 1u64
+                    continue
+                } else if ent == "apos" {
+                    out.push_byte(39u8)
+                    i = end_pos + 1u64
+                    continue
+                } else if ent.starts_with("#x") || ent.starts_with("#X") {
+                    let hex_s = slice_from_byte(ent, 2u64)
+                    if parse_hex_u32(hex_s) is .Some(cp) {
+                        brulion_vault.push_codepoint(mut out, cp)
+                        i = end_pos + 1u64
+                        continue
+                    }
+                } else if ent.starts_with("#") {
+                    let dec_s = slice_from_byte(ent, 1u64)
+                    let parsed: Option<u64> = try std.num.parse_u64(dec_s)
+                    if parsed is .Some(v) && v <= 0x10FFFFu64 {
+                        brulion_vault.push_codepoint(mut out, v.to_u32())
+                        i = end_pos + 1u64
+                        continue
+                    }
+                }
+            }
+        }
+        out.push_byte(b[i])
+        i = i + 1u64
+    }
+    out.to_str() ?? raw.clone()
+}
+
+priv fn hex_nibble(ch: u8) -> Option<u8> {
+    if ch >= 48u8 && ch <= 57u8 {
+        .Some(ch - 48u8)
+    } else if ch >= 65u8 && ch <= 70u8 {
+        .Some(ch - 55u8)
+    } else if ch >= 97u8 && ch <= 102u8 {
+        .Some(ch - 87u8)
+    } else {
+        .None
+    }
+}
+
+priv fn parse_hex_u32(s: str) -> Option<u32> {
+    let b: [u8] = s
+    if b.is_empty() || b.len() > 8u64 {
+        return .None
+    }
+    let acc = 0u32
+    for i in 0..b.len() {
+        let .Some(d) = hex_nibble(b[i]) else {
+            return .None
+        }
+        acc = (acc << 4u32) | d.to_u32()
+    }
+    if acc <= 0x10FFFFu32 {
+        .Some(acc)
+    } else {
+        .None
+    }
+}
+
+/// Percent-decodes UTF-8 `%XX` sequences in a URL path.
+priv fn percent_decode_path(raw: str) -> str {
+    let b: [u8] = raw
+    let out = std.bytes.Bytes.with_capacity(b.len())
+    let i = 0u64
+    while i < b.len() {
+        if b[i] == 37u8 && i + 2u64 < b.len() {
+            if hex_nibble(b[i + 1u64]) is .Some(hi) && hex_nibble(b[i + 2u64]) is .Some(lo) {
+                out.push_byte((hi << 4u8) | lo)
+                i = i + 3u64
+                continue
+            }
+        }
+        out.push_byte(b[i])
+        i = i + 1u64
+    }
+    out.to_str() ?? raw.clone()
+}
+
+/// Extracts the path portion of an `href` (stripping `scheme://authority` if present)
+/// and normalizes slashes.
+priv fn href_to_decoded_path(href: str) -> str {
+    let trimmed = href.trim_view().to_owned()
+    let path_only = match (try trimmed.find("://")) {
+        .Ok(scheme_pos) => {
+            let after_scheme = slice_from_byte(trimmed, scheme_pos + 3u64)
+            match (try after_scheme.find("/")) {
+                .Ok(slash) => slice_from_byte(after_scheme, slash)
+                .Err(_) => "/"
+            }
+        }
+        .Err(_) => trimmed
+    }
+    // Drop any `?query` or `#fragment`.
+    let clean = match (try path_only.find("?")) {
+        .Ok(q) => {
+            let pb: [u8] = path_only
+            let out = std.bytes.Bytes.with_capacity(q)
+            out.push_bytes(pb[0..q])
+            out.to_str() ?? path_only
+        }
+        .Err(_) => path_only
+    }
+    percent_decode_path(clean)
+}
+
+/// Derives a clean, traversal-free vault-relative path from WebDAV `href` relative to `base_href`.
+/// Returns `.None` for the base directory itself or any path escaping `base_href`.
+priv fn webdav_rel_path(href: str, base_href: str) -> Option<str> {
+    let h = strip_trailing_slash_only(href_to_decoded_path(href))
+    let base = strip_trailing_slash_only(href_to_decoded_path(base_href))
+    if h == base {
+        return .None
+    }
+    let rel_raw = if base.is_empty() || base == "/" {
+        if h.starts_with("/") {
+            slice_from_byte(h, 1u64)
+        } else {
+            h
+        }
+    } else {
+        let prefix = "${base}/"
+        if !h.starts_with(prefix) {
+            return .None
+        }
+        slice_from_byte(h, prefix.len())
+    }
+    let rel = strip_trailing_slash_only(rel_raw)
+    if rel.is_empty() || !brulion_vault.is_safe_rel_bytes(rel) {
+        return .None
+    }
+    .Some(rel)
+}
+
+/// Normalizes a WebDAV `<getetag>` value (strips `W/` weak prefix and surrounding `"..."`).
+priv fn normalize_etag(raw: str) -> str {
+    let s = raw.trim_view().to_owned()
+    let no_weak = if s.starts_with("W/") || s.starts_with("w/") {
+        slice_from_byte(s, 2u64).trim_view().to_owned()
+    } else {
+        s
+    }
+    if no_weak.len() >= 2u64 && no_weak.starts_with("\"") && no_weak.ends_with("\"") {
+        let b: [u8] = no_weak
+        let out = std.bytes.Bytes.with_capacity(b.len() - 2u64)
+        out.push_bytes(b[1..(b.len() - 1u64)])
+        out.to_str() ?? ""
+    } else {
+        no_weak
+    }
+}
+
+/// Checks whether a WebDAV HTTP status line (`"HTTP/1.1 200 OK"`, etc.) is empty or 2xx.
+priv fn is_http_2xx_or_empty(status: str) -> bool {
+    let trimmed = status.trim_view().to_owned()
+    if trimmed.is_empty() {
+        return true
+    }
+    let parts = trimmed.split(" ")
+    for part in parts {
+        if part.len() == 3u64 {
+            let parsed: Option<u64> = try std.num.parse_u64(part)
+            if parsed is .Some(code) {
+                return code >= 200u64 && code < 300u64
+            }
+        }
+    }
+    false
+}
+
+/// Extracts the lowercased local name of an XML tag (stripping namespace prefix and attributes).
+priv fn xml_tag_local_name(raw_tag_body: str) -> str {
+    let b: [u8] = raw_tag_body
+    let end = 0u64
+    while end < b.len() {
+        let ch = b[end]
+        if ch == 32u8 || ch == 9u8 || ch == 10u8 || ch == 13u8 || ch == 47u8 {
+            break
+        }
+        end = end + 1u64
+    }
+    let name_b = std.bytes.Bytes.with_capacity(end)
+    name_b.push_bytes(b[0..end])
+    let qname = name_b.to_str() ?? ""
+    let local = match (try qname.rfind(":")) {
+        .Ok(colon) => slice_from_byte(qname, colon + 1u64)
+        .Err(_) => qname
+    }
+    brulion_vault.fold_case(local)
+}
+
+/// Parses a WebDAV `207 Multi-Status` PROPFIND XML document into sorted `RemoteEntry` records
+/// relative to `base_href`.
+///
+/// Namespace-prefix agnostic (`d:`, `D:`, `lp1:`, or unprefixed), ignores non-2xx `<propstat>`
+/// and `<response>` blocks, decodes XML entities and percent-encoded UTF-8 `href`s, normalizes
+/// ETags, omits the `base_href` collection self-entry, and rejects traversal paths.
+pub fn parse_webdav_propfind_xml(xml: str, base_href: str) -> Vec<RemoteEntry> {
+    let entries: Vec<RemoteEntry> = []
+    let b: [u8] = xml
+    let len = b.len()
+    let i = 0u64
+
+    let in_response = false
+    let resp_href = ""
+    let resp_status = ""
+    let resp_is_collection = false
+    let resp_etag = ""
+    let resp_size = 0u64
+    let resp_last_mod = ""
+
+    let in_propstat = false
+    let ps_status = ""
+    let ps_has_collection = false
+    let ps_collection = false
+    let ps_has_etag = false
+    let ps_etag = ""
+    let ps_has_size = false
+    let ps_size = 0u64
+    let ps_has_last_mod = false
+    let ps_last_mod = ""
+
+    let in_resourcetype = false
+    let capture_tag = ""
+    let capture_buf = std.bytes.Bytes.with_capacity(64u64)
+
+    while i < len {
+        if b[i] == 60u8 {
+            // Check XML comment `<!-- ... -->`
+            if i + 3u64 < len && b[i + 1u64] == 33u8 && b[i + 2u64] == 45u8 && b[i + 3u64] == 45u8 {
+                let k = i + 4u64
+                let found_end = false
+                while k + 2u64 < len {
+                    if b[k] == 45u8 && b[k + 1u64] == 45u8 && b[k + 2u64] == 62u8 {
+                        i = k + 3u64
+                        found_end = true
+                        break
+                    }
+                    k = k + 1u64
+                }
+                if !found_end {
+                    break
+                }
+                continue
+            }
+            // Check CDATA `<![CDATA[ ... ]]>`
+            if i + 8u64 < len
+                && b[i + 1u64] == 33u8
+                && b[i + 2u64] == 91u8
+                && b[i + 3u64] == 67u8
+                && b[i + 4u64] == 68u8
+                && b[i + 5u64] == 65u8
+                && b[i + 6u64] == 84u8
+                && b[i + 7u64] == 65u8
+                && b[i + 8u64] == 91u8
+            {
+                let k = i + 9u64
+                let found_end = false
+                while k + 2u64 < len {
+                    if b[k] == 93u8 && b[k + 1u64] == 93u8 && b[k + 2u64] == 62u8 {
+                        if !capture_tag.is_empty() {
+                            capture_buf.push_bytes(b[(i + 9u64)..k])
+                        }
+                        i = k + 3u64
+                        found_end = true
+                        break
+                    }
+                    k = k + 1u64
+                }
+                if !found_end {
+                    break
+                }
+                continue
+            }
+            // Check processing instruction `<? ... ?>`
+            if i + 1u64 < len && b[i + 1u64] == 63u8 {
+                let k = i + 2u64
+                let found_end = false
+                while k + 1u64 < len {
+                    if b[k] == 63u8 && b[k + 1u64] == 62u8 {
+                        i = k + 2u64
+                        found_end = true
+                        break
+                    }
+                    k = k + 1u64
+                }
+                if !found_end {
+                    break
+                }
+                continue
+            }
+
+            // Locate closing `>` respecting quoted attribute values.
+            let close_pos: Option<u64> = .None
+            let quote: u8 = 0u8
+            let k = i + 1u64
+            while k < len {
+                let ch = b[k]
+                if quote != 0u8 {
+                    if ch == quote {
+                        quote = 0u8
+                    }
+                } else if ch == 34u8 || ch == 39u8 {
+                    quote = ch
+                } else if ch == 62u8 {
+                    close_pos = .Some(k)
+                    break
+                }
+                k = k + 1u64
+            }
+            let .Some(gt) = close_pos else {
+                break
+            }
+
+            let tag_inner = std.bytes.Bytes.with_capacity(gt - (i + 1u64))
+            tag_inner.push_bytes(b[(i + 1u64)..gt])
+            let raw_tag = (tag_inner.to_str() ?? "").trim_view().to_owned()
+            i = gt + 1u64
+
+            if raw_tag.is_empty() {
+                continue
+            }
+
+            let is_end = raw_tag.starts_with("/")
+            let is_self_closing = !is_end && raw_tag.ends_with("/")
+            let name_src = if is_end {
+                slice_from_byte(raw_tag, 1u64)
+            } else {
+                raw_tag
+            }
+            let local = xml_tag_local_name(name_src)
+
+            if !is_end {
+                if local == "response" {
+                    in_response = true
+                    resp_href = ""
+                    resp_status = ""
+                    resp_is_collection = false
+                    resp_etag = ""
+                    resp_size = 0u64
+                    resp_last_mod = ""
+                    in_propstat = false
+                    in_resourcetype = false
+                    capture_tag = ""
+                    capture_buf.clear()
+                } else if in_response && local == "propstat" {
+                    in_propstat = true
+                    ps_status = ""
+                    ps_has_collection = false
+                    ps_collection = false
+                    ps_has_etag = false
+                    ps_etag = ""
+                    ps_has_size = false
+                    ps_size = 0u64
+                    ps_has_last_mod = false
+                    ps_last_mod = ""
+                    in_resourcetype = false
+                } else if in_propstat && local == "resourcetype" {
+                    ps_has_collection = true
+                    if !is_self_closing {
+                        in_resourcetype = true
+                    }
+                } else if in_propstat && in_resourcetype && local == "collection" {
+                    ps_collection = true
+                } else if in_response
+                    && !is_self_closing
+                    && (local == "href"
+                        || local == "status"
+                        || local == "getetag"
+                        || local == "getcontentlength"
+                        || local == "getlastmodified")
+                {
+                    capture_tag = local
+                    capture_buf.clear()
+                }
+            } else {
+                if !capture_tag.is_empty() && local == capture_tag {
+                    let val = decode_xml_entities(capture_buf.to_str() ?? "")
+                    let trimmed_val = val.trim_view().to_owned()
+                    if local == "href" && in_response && !in_propstat {
+                        resp_href = trimmed_val
+                    } else if local == "status" {
+                        if in_propstat {
+                            ps_status = trimmed_val
+                        } else if in_response {
+                            resp_status = trimmed_val
+                        }
+                    } else if local == "getetag" && in_propstat {
+                        ps_has_etag = true
+                        ps_etag = normalize_etag(trimmed_val)
+                    } else if local == "getcontentlength" && in_propstat {
+                        ps_has_size = true
+                        let parsed_sz: Option<u64> = try std.num.parse_u64(trimmed_val)
+                        ps_size = match parsed_sz {
+                            .Some(n) => n
+                            .None => 0u64
+                        }
+                    } else if local == "getlastmodified" && in_propstat {
+                        ps_has_last_mod = true
+                        ps_last_mod = trimmed_val
+                    }
+                    capture_tag = ""
+                    capture_buf.clear()
+                } else if local == "resourcetype" {
+                    in_resourcetype = false
+                } else if local == "propstat" && in_propstat {
+                    if is_http_2xx_or_empty(ps_status) {
+                        if ps_has_collection {
+                            resp_is_collection = ps_collection
+                        }
+                        if ps_has_etag {
+                            resp_etag = ps_etag.clone()
+                        }
+                        if ps_has_size {
+                            resp_size = ps_size
+                        }
+                        if ps_has_last_mod {
+                            resp_last_mod = ps_last_mod.clone()
+                        }
+                    }
+                    in_propstat = false
+                    in_resourcetype = false
+                } else if local == "response" && in_response {
+                    if !resp_href.is_empty() && is_http_2xx_or_empty(resp_status) {
+                        if webdav_rel_path(resp_href, base_href) is .Some(rel_path) {
+                            entries.push(RemoteEntry {
+                                rel_path
+                                href: resp_href.clone()
+                                is_collection: resp_is_collection
+                                etag: resp_etag.clone()
+                                content_length: resp_size
+                                last_modified: resp_last_mod.clone()
+                            })
+                        }
+                    }
+                    in_response = false
+                    in_propstat = false
+                    in_resourcetype = false
+                }
+            }
+        } else {
+            if !capture_tag.is_empty() {
+                capture_buf.push_byte(b[i])
+            }
+            i = i + 1u64
+        }
+    }
+
+    entries.sort_by { (a: RemoteEntry, b: RemoteEntry) -> Ordering =>
+        a.rel_path.cmp(b.rel_path)
+    }
+    entries
+}
+
+// =============================================================================
+// 3. GitHub Git-Tree Diff Planner (Sans-I/O)
+// =============================================================================
+
+/// Translates a deterministic `SyncPlan` into outgoing GitHub Git Data Trees API operations.
+///
+/// - `.UploadToRemote` -> `UpsertBlob` (`mode: "100644"`, `content_hash: local_hash`)
+/// - `.DeleteRemote` -> `DeletePath` (`mode: "100644"`, `content_hash: ""` -> `sha: null`)
+/// - `.ConflictKeepBoth` -> `SkipConflict` (never blindly overwrites a remote conflict)
+/// - `.NoOp`, `.DownloadToLocal`, `.DeleteLocal` -> omitted (no remote tree write)
+/// - Strictly re-enforces `is_sync_eligible_path` so `.brulion/chats/` can NEVER be emitted.
+pub fn plan_github_tree_ops(plan: SyncPlan) -> Vec<GitHubTreeOp> {
+    let ops: Vec<GitHubTreeOp> = []
+    for action in plan.actions {
+        if !is_sync_eligible_path(action.rel_path) {
+            continue
+        }
+        match action.kind {
+            .UploadToRemote => {
+                ops.push(GitHubTreeOp {
+                    path: action.rel_path.clone()
+                    kind: .UpsertBlob
+                    mode: "100644"
+                    content_hash: action.local_hash.clone()
+                })
+            }
+            .DeleteRemote => {
+                ops.push(GitHubTreeOp {
+                    path: action.rel_path.clone()
+                    kind: .DeletePath
+                    mode: "100644"
+                    content_hash: ""
+                })
+            }
+            .ConflictKeepBoth => {
+                ops.push(GitHubTreeOp {
+                    path: action.rel_path.clone()
+                    kind: .SkipConflict
+                    mode: "100644"
+                    content_hash: action.local_hash.clone()
+                })
+            }
+            .NoOp | .DownloadToLocal | .DeleteLocal => {}
+        }
+    }
+    ops.sort_by { (a: GitHubTreeOp, b: GitHubTreeOp) -> Ordering =>
+        a.path.cmp(b.path)
+    }
+    ops
+}

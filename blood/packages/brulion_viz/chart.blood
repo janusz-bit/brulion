@@ -1,0 +1,1672 @@
+namespace brulion_viz
+
+// =============================================================================
+// Pure-Blood Brulion Chart Engine (port of `rust/crates/brulion-chart`)
+//
+// Supports:
+//   - Brulion ```chart``` block parsing (English & Polish keys, comments, limits)
+//   - Chart types: Bar, StackedBar, Line, Area, Pie, Donut
+//   - Inline data (`labels`, `series`, `values`, `data`) & Markdown table sources
+//   - Finite Nice-Tick scale solver (empty, constant, negative, ULP-close, stacked)
+//   - Deterministic, XML/XSS-safe SVG renderer using Nocny 2 / Papier 2 tokens
+//   - Accessible text description (`describe_chart`)
+//
+// Zero ambient authority (`caps: []`), zero `std.crypto`, zero `std.Unsafe`.
+// =============================================================================
+
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum ChartType {
+    Bar
+    StackedBar
+    Line
+    Area
+    Pie
+    Donut
+}
+
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum ChartSourceKind {
+    Inline
+    Table
+    Calc
+    Query
+}
+
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum ChartLegendMode {
+    Auto
+    Show
+    Hide
+}
+
+@derive(Eq, Show)
+pub struct ChartSeries {
+    pub name: str
+    pub values: Vec<f64>
+}
+
+@derive(Eq, Show)
+pub struct ChartData {
+    pub labels: Vec<str>
+    pub series: Vec<ChartSeries>
+    pub labels_name: str = ""
+}
+
+@derive(Eq, Show)
+pub struct ChartSpec {
+    pub chart_type: ChartType = .Bar
+    pub source: ChartSourceKind = .Inline
+    pub source_index: u64 = 0u64
+    pub query: str = ""
+    pub x: str = ""
+    pub y: Vec<str> = []
+    pub title: str = ""
+    pub labels: Vec<str> = []
+    pub series: Vec<ChartSeries> = []
+    pub colors: Vec<str> = []
+    pub stacked: bool = false
+    pub legend: ChartLegendMode = .Auto
+    pub axes: bool = true
+    pub x_label: str = ""
+    pub y_label: str = ""
+    pub width: f64 = 640.0
+    pub height: f64 = 0.0
+    pub x_line: u64 = 0u64
+    pub y_line: u64 = 0u64
+    pub source_line: u64 = 0u64
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct NiceTicks {
+    pub lo: f64
+    pub hi: f64
+    pub step: f64
+    pub tick_count: u64
+}
+
+// =============================================================================
+// 1. Chart Block Parsing
+// =============================================================================
+
+/// Strips a trailing `// comment` preceded by whitespace (preserving URLs like `https://`).
+priv fn strip_trailing_comment(line: str) -> str {
+    let b: [u8] = line
+    let n = b.len()
+    let in_q = false
+    let i = 0u64
+    while i < n {
+        let ch = b[i]
+        if ch == 34u8 {
+            in_q = !in_q
+        } else if !in_q && ch == 47u8 && i + 1u64 < n && b[i + 1u64] == 47u8 && i > 0u64 && is_ascii_ws(b[i - 1u64]) {
+            return slice_str(line, 0u64, i).trim()
+        }
+        i = i + 1u64
+    }
+    line.trim()
+}
+
+priv fn unquote_item(raw: str) -> str {
+    let t = raw.trim()
+    let b: [u8] = t
+    if b.len() >= 2u64 {
+        let first = b[0u64]
+        let last = b[b.len() - 1u64]
+        if (first == 34u8 && last == 34u8)
+            || (first == 39u8 && last == 39u8)
+            || (first == 91u8 && last == 93u8)
+        {
+            return slice_str(t, 1u64, b.len() - 1u64).trim()
+        }
+    }
+    t.clone()
+}
+
+/// Splits a comma- or semicolon-separated list outside quotes and brackets.
+priv fn split_delimited_items(value: str) -> Vec<str> {
+    let b: [u8] = value
+    let n = b.len()
+    let out: Vec<str> = []
+    let start = 0u64
+    let close_ch = 0u8
+    let i = 0u64
+    while i < n {
+        let ch = b[i]
+        if close_ch != 0u8 {
+            if ch == close_ch {
+                close_ch = 0u8
+            }
+        } else if ch == 34u8 {
+            close_ch = 34u8
+        } else if ch == 39u8 {
+            close_ch = 39u8
+        } else if ch == 91u8 {
+            close_ch = 93u8
+        } else if ch == 44u8 || ch == 59u8 {
+            let item = unquote_item(slice_str(value, start, i))
+            if !item.is_empty() {
+                out.push(cap_str(item, MAX_CHART_LABEL_LEN))
+            }
+            start = i + 1u64
+        }
+        i = i + 1u64
+    }
+    let tail = unquote_item(slice_str(value, start, n))
+    if !tail.is_empty() {
+        out.push(cap_str(tail, MAX_CHART_LABEL_LEN))
+    }
+    out
+}
+
+priv fn parse_chart_type(value: str) -> Option<ChartType> {
+    match fold_viz_key(value) {
+        "bar" | "bars" | "column" | "columns" | "slupkowy" | "slupki" | "kolumnowy" => .Some(.Bar)
+        "stacked-bar" | "stacked_bar" | "stackedbar" | "stacked" | "skumulowany" => .Some(.StackedBar)
+        "line" | "lines" | "liniowy" | "linia" | "linie" => .Some(.Line)
+        "area" | "warstwowy" | "obszarowy" => .Some(.Area)
+        "pie" | "kolowy" | "kolo" => .Some(.Pie)
+        "donut" | "doughnut" | "pierscieniowy" => .Some(.Donut)
+        _ => .None
+    }
+}
+
+priv fn parse_bool_flag(value: str) -> Option<bool> {
+    match fold_viz_key(value) {
+        "true" | "yes" | "on" | "1" | "tak" | "show" => .Some(true)
+        "false" | "no" | "off" | "0" | "nie" | "hide" | "none" => .Some(false)
+        _ => .None
+    }
+}
+
+priv fn parse_source_index(value: str) -> Option<u64> {
+    let k = fold_viz_key(value)
+    if k.is_empty() || k == "above" || k == "powyzej" || k == "previous" || k == "poprzednia" {
+        return .Some(0u64)
+    }
+    match parse_u32_opt(k) {
+        .Some(n) => if n >= 1u32 && n <= 100000u32 { .Some(n.to_u64()) } else { .None }
+        .None => .None
+    }
+}
+
+/// Parses a single chart numeric token (supports gaps via `-`, `null`, `none`, `na`, empty).
+priv fn parse_chart_value(raw: str) -> f64 {
+    let t = raw.trim()
+    if t.is_empty() {
+        return std.f64.NAN
+    }
+    let lo = to_ascii_lower(t)
+    if lo == "-" || lo == "null" || lo == "none" || lo == "na" || lo == "n/a" {
+        return std.f64.NAN
+    }
+    // Strip optional trailing `%` or common currency markers for table/inline parity.
+    let cleaned = if t.ends_with("%") && t.len() > 1u64 {
+        slice_str(t, 0u64, t.len() - 1u64).trim()
+    } else {
+        t.clone()
+    }
+    match parse_f64_opt(cleaned) {
+        .Some(v) => if is_valid_finite(v) { v } else { std.f64.NAN }
+        .None => std.f64.NAN
+    }
+}
+
+priv fn parse_number_list(raw: str) -> Vec<f64> {
+    let parts = split_delimited_items(raw)
+    let out: Vec<f64> = Vec.with_capacity(parts.len())
+    for i in 0..parts.len() {
+        out.push(parse_chart_value(parts[i]))
+    }
+    out
+}
+
+priv fn parse_series_line(raw: str) -> ChartSeries {
+    // Supports `Name | 10, 20, 30`, `Name: 10, 20, 30`, or bare `10, 20, 30`.
+    let pipe_idx: Option<u64> = try {
+        .Some(raw.find("|")?)
+    } catch {
+        NotFound { .. } => .None
+    }
+    if pipe_idx is .Some(idx) {
+        let name = cap_str(unquote_item(slice_str(raw, 0u64, idx)), MAX_CHART_LABEL_LEN)
+        let nums = parse_number_list(slice_str(raw, idx + 1u64, raw.len()))
+        return ChartSeries { name, values: move nums }
+    }
+    let colon_idx: Option<u64> = try {
+        .Some(raw.find(":")?)
+    } catch {
+        NotFound { .. } => .None
+    }
+    if colon_idx is .Some(idx) {
+        let name = cap_str(unquote_item(slice_str(raw, 0u64, idx)), MAX_CHART_LABEL_LEN)
+        let nums = parse_number_list(slice_str(raw, idx + 1u64, raw.len()))
+        return ChartSeries { name, values: move nums }
+    }
+    let nums = parse_number_list(raw)
+    ChartSeries { name: "", values: move nums }
+}
+
+/// Parses a Brulion ```chart``` block specification.
+/// Supports both inline datasets (`labels:`, `series:`, `values:`, `data:`) and page sources
+/// (`table:`, `calc:`, `query:`, `x:`, `y:`), with English & Polish keys and strict bounds.
+pub fn parse_chart(source: str) -> ChartSpec fails { VizError } {
+    if source.len() > MAX_CHART_SPEC_BYTES {
+        fail .TooLarge("source")
+    }
+    let spec = ChartSpec {}
+    let lines = split_lines_lf(source)
+    let source_given = false
+    let data_labels: Vec<str> = []
+    let data_vals: Vec<f64> = []
+
+    for i in 0..lines.len() {
+        let line_no = i + 1u64
+        let raw = lines[i].trim()
+        if raw.is_empty() || raw.starts_with("//") || raw.starts_with("#") || raw.starts_with("%%") {
+            continue
+        }
+        let clean_line = strip_trailing_comment(raw)
+        if clean_line.is_empty() {
+            continue
+        }
+        let colon_pos = try {
+            clean_line.find(":")?
+        } catch {
+            NotFound { .. } => fail .Syntax { line: line_no, detail: cap_str(raw, 40u64) }
+        }
+        if colon_pos == 0u64 {
+            fail .Syntax { line: line_no, detail: cap_str(raw, 40u64) }
+        }
+        let word = slice_str(clean_line, 0u64, colon_pos).trim()
+        let value = slice_str(clean_line, colon_pos + 1u64, clean_line.len()).trim()
+        let key = fold_viz_key(word)
+
+        match key {
+            "type" | "typ" | "rodzaj" => {
+                match parse_chart_type(value) {
+                    .Some(ct) => {
+                        spec.chart_type = ct
+                        if ct == .StackedBar {
+                            spec.stacked = true
+                        }
+                    }
+                    .None => fail .InvalidType { line: line_no, value: cap_str(value, 40u64) }
+                }
+            }
+            "table" | "tabela" | "tabelka" => {
+                if source_given {
+                    fail .SeveralSources { line: line_no }
+                }
+                source_given = true
+                spec.source = .Table
+                spec.source_line = line_no
+                match parse_source_index(value) {
+                    .Some(idx) => spec.source_index = idx
+                    .None => fail .InvalidSource { line: line_no, detail: cap_str(value, 40u64) }
+                }
+            }
+            "calc" | "obliczenia" => {
+                if source_given {
+                    fail .SeveralSources { line: line_no }
+                }
+                source_given = true
+                spec.source = .Calc
+                spec.source_line = line_no
+                match parse_source_index(value) {
+                    .Some(idx) => spec.source_index = idx
+                    .None => fail .InvalidSource { line: line_no, detail: cap_str(value, 40u64) }
+                }
+            }
+            "query" | "zapytanie" => {
+                if source_given {
+                    fail .SeveralSources { line: line_no }
+                }
+                if value.is_empty() {
+                    fail .InvalidSource { line: line_no, detail: "empty query" }
+                }
+                source_given = true
+                spec.source = .Query
+                spec.source_line = line_no
+                spec.query = cap_str(value, MAX_CHART_LABEL_LEN)
+            }
+            "x" => {
+                spec.x = cap_str(unquote_item(value), MAX_CHART_LABEL_LEN)
+                spec.x_line = line_no
+            }
+            "labels" | "label" | "etykiety" | "etykieta" => {
+                let items = split_delimited_items(value)
+                if items.len() > MAX_CHART_POINTS {
+                    fail .TooLarge("points")
+                }
+                spec.labels = move items
+                spec.x_line = line_no
+            }
+            "y" => {
+                let cols = split_delimited_items(value)
+                if cols.len() > MAX_CHART_SERIES {
+                    fail .TooLarge("series")
+                }
+                spec.y = move cols
+                spec.y_line = line_no
+            }
+            "series" | "serie" | "seria" => {
+                if spec.series.len() >= MAX_CHART_SERIES {
+                    fail .TooLarge("series")
+                }
+                let s = parse_series_line(value)
+                if s.values.len() > MAX_CHART_POINTS {
+                    fail .TooLarge("points")
+                }
+                spec.series.push(move s)
+                spec.y_line = line_no
+            }
+            "values" | "value" | "wartosci" | "wartosc" => {
+                if source_given {
+                    let cols = split_delimited_items(value)
+                    if cols.len() > MAX_CHART_SERIES {
+                        fail .TooLarge("series")
+                    }
+                    spec.y = move cols
+                } else {
+                    if spec.series.len() >= MAX_CHART_SERIES {
+                        fail .TooLarge("series")
+                    }
+                    let nums = parse_number_list(value)
+                    if nums.len() > MAX_CHART_POINTS {
+                        fail .TooLarge("points")
+                    }
+                    spec.series.push(ChartSeries { name: "", values: move nums })
+                }
+                spec.y_line = line_no
+            }
+            "data" | "dane" => {
+                // Supports `A=10, B=20` or `Label | 42` lines.
+                let entries = split_delimited_items(value)
+                for j in 0..entries.len() {
+                    let entry = entries[j]
+                    let eq_pos: Option<u64> = try {
+                        .Some(entry.find("=")?)
+                    } catch {
+                        NotFound { .. } => try {
+                            .Some(entry.find("|")?)
+                        } catch {
+                            NotFound { .. } => .None
+                        }
+                    }
+                    if eq_pos is .Some(pos) {
+                        if data_labels.len() >= MAX_CHART_POINTS {
+                            fail .TooLarge("points")
+                        }
+                        let lbl = cap_str(unquote_item(slice_str(entry, 0u64, pos)), MAX_CHART_LABEL_LEN)
+                        let v = parse_chart_value(slice_str(entry, pos + 1u64, entry.len()))
+                        data_labels.push(move lbl)
+                        data_vals.push(v)
+                    } else {
+                        fail .InvalidValue { line: line_no, detail: cap_str(entry, 40u64) }
+                    }
+                }
+            }
+            "title" | "tytul" => {
+                spec.title = cap_str(unquote_item(value), MAX_CHART_LABEL_LEN)
+            }
+            "colors" | "color" | "kolory" | "kolor" => {
+                let items = split_delimited_items(value)
+                let validated: Vec<str> = Vec.with_capacity(items.len())
+                for j in 0..items.len() {
+                    match validate_safe_color(items[j]) {
+                        .Some(c) => validated.push(move c)
+                        .None => fail .InvalidColor(cap_str(items[j], 40u64))
+                    }
+                }
+                spec.colors = move validated
+            }
+            "stacked" | "skumulowany" => {
+                match parse_bool_flag(value) {
+                    .Some(flag) => {
+                        spec.stacked = flag
+                        if flag && spec.chart_type == .Bar {
+                            spec.chart_type = .StackedBar
+                        }
+                    }
+                    .None => fail .InvalidValue { line: line_no, detail: cap_str(value, 40u64) }
+                }
+            }
+            "legend" | "legenda" => {
+                let lo = fold_viz_key(value)
+                if lo == "auto" {
+                    spec.legend = .Auto
+                } else {
+                    match parse_bool_flag(value) {
+                        .Some(true) => spec.legend = .Show
+                        .Some(false) => spec.legend = .Hide
+                        .None => fail .InvalidValue { line: line_no, detail: cap_str(value, 40u64) }
+                    }
+                }
+            }
+            "axes" | "axis" | "osie" => {
+                match parse_bool_flag(value) {
+                    .Some(flag) => spec.axes = flag
+                    .None => fail .InvalidValue { line: line_no, detail: cap_str(value, 40u64) }
+                }
+            }
+            "x_label" | "xlabel" | "os_x" => {
+                spec.x_label = cap_str(unquote_item(value), MAX_CHART_LABEL_LEN)
+            }
+            "y_label" | "ylabel" | "os_y" => {
+                spec.y_label = cap_str(unquote_item(value), MAX_CHART_LABEL_LEN)
+            }
+            "width" | "szerokosc" => {
+                match parse_f64_opt(value) {
+                    .Some(w) => if w > 0.0 {
+                        spec.width = std.f64.clamp(w, MIN_CHART_WIDTH, MAX_CHART_WIDTH)
+                    } else {
+                        fail .InvalidDimension(cap_str(value, 40u64))
+                    }
+                    .None => fail .InvalidDimension(cap_str(value, 40u64))
+                }
+            }
+            "height" | "wysokosc" => {
+                match parse_f64_opt(value) {
+                    .Some(h) => if h > 0.0 {
+                        spec.height = std.f64.clamp(h, MIN_CHART_HEIGHT, MAX_CHART_HEIGHT)
+                    } else {
+                        fail .InvalidDimension(cap_str(value, 40u64))
+                    }
+                    .None => fail .InvalidDimension(cap_str(value, 40u64))
+                }
+            }
+            _ => fail .UnknownKey { line: line_no, key: cap_str(word, 40u64) }
+        }
+    }
+
+    if !data_labels.is_empty() {
+        if spec.labels.is_empty() {
+            spec.labels = move data_labels
+        }
+        if spec.series.len() < MAX_CHART_SERIES {
+            spec.series.push(ChartSeries { name: "", values: move data_vals })
+        }
+    }
+
+    if spec.stacked && spec.chart_type == .Bar {
+        spec.chart_type = .StackedBar
+    }
+
+    spec
+}
+
+// =============================================================================
+// 2. Data Resolution (Inline & Markdown Table)
+// =============================================================================
+
+/// Resolves inline `spec.labels` and `spec.series` into validated `ChartData`.
+pub fn resolve_inline_data(spec: ChartSpec) -> ChartData fails { VizError } {
+    if spec.series.is_empty() {
+        fail .NoValues("chart has no series")
+    }
+    if spec.series.len() > MAX_CHART_SERIES {
+        fail .TooLarge("series")
+    }
+    let max_pts = spec.labels.len()
+    let has_any = false
+    for i in 0..spec.series.len() {
+        let s_len = spec.series[i].values.len()
+        if s_len > max_pts {
+            max_pts = s_len
+        }
+        for j in 0..s_len {
+            if is_valid_finite(spec.series[i].values[j]) {
+                has_any = true
+            }
+        }
+    }
+    if max_pts == 0u64 || !has_any {
+        fail .NoValues("there are no numbers to draw")
+    }
+    if max_pts > MAX_CHART_POINTS {
+        fail .TooLarge("points")
+    }
+
+    let labels: Vec<str> = Vec.with_capacity(max_pts)
+    for i in 0..max_pts {
+        if i < spec.labels.len() {
+            labels.push(spec.labels[i].clone())
+        } else {
+            let idx = i + 1u64
+            labels.push("${idx}")
+        }
+    }
+
+    let series: Vec<ChartSeries> = Vec.with_capacity(spec.series.len())
+    for i in 0..spec.series.len() {
+        let src = spec.series[i]
+        let vals: Vec<f64> = Vec.with_capacity(max_pts)
+        for j in 0..max_pts {
+            if j < src.values.len() && is_valid_finite(src.values[j]) {
+                vals.push(src.values[j])
+            } else {
+                vals.push(std.f64.NAN)
+            }
+        }
+        series.push(ChartSeries { name: src.name.clone(), values: move vals })
+    }
+
+    if spec.chart_type == .Pie || spec.chart_type == .Donut {
+        let positive = 0u64
+        for j in 0..series[0u64].values.len() {
+            let v = series[0u64].values[j]
+            if is_valid_finite(v) && v > 0.0 {
+                positive = positive + 1u64
+            }
+        }
+        if positive == 0u64 {
+            fail .NoPositiveValues("pie/donut chart needs values above zero")
+        }
+        if positive > MAX_CHART_SLICES {
+            fail .TooLarge("slices")
+        }
+    }
+
+    ChartData {
+        labels: move labels
+        series: move series
+        labels_name: spec.x_label.clone()
+    }
+}
+
+priv fn split_md_row(line: str) -> Vec<str> {
+    let t = line.trim()
+    let b: [u8] = t
+    let lo = if b.len() > 0u64 && b[0u64] == 124u8 { 1u64 } else { 0u64 }
+    let hi = if b.len() > lo && b[b.len() - 1u64] == 124u8 { b.len() - 1u64 } else { b.len() }
+    let inner = slice_str(t, lo, hi)
+    let raw = inner.split("|")
+    let out: Vec<str> = Vec.with_capacity(raw.len())
+    for i in 0..raw.len() {
+        out.push(raw[i].trim())
+    }
+    out
+}
+
+priv fn is_md_separator_row(cells: Vec<str>) -> bool {
+    if cells.is_empty() {
+        return false
+    }
+    for i in 0..cells.len() {
+        let cell = cells[i].trim()
+        let b: [u8] = cell
+        if b.len() == 0u64 {
+            return false
+        }
+        let has_dash = false
+        for j in 0..b.len() {
+            let ch = b[j]
+            if ch == 45u8 {
+                has_dash = true
+            } else if ch != 58u8 && ch != 32u8 {
+                return false
+            }
+        }
+        if !has_dash {
+            return false
+        }
+    }
+    true
+}
+
+/// Resolves a Markdown pipe table into `ChartData` according to `spec.x` and `spec.y`.
+pub fn resolve_markdown_table(spec: ChartSpec, table_md: str) -> ChartData fails { VizError } {
+    let lines = split_lines_lf(table_md)
+    let rows: Vec<Vec<str>> = []
+    for i in 0..lines.len() {
+        let t = lines[i].trim()
+        if t.is_empty() || !t.contains("|") {
+            continue
+        }
+        let cells = split_md_row(t)
+        if !cells.is_empty() {
+            rows.push(move cells)
+        }
+    }
+    if rows.len() < 2u64 {
+        fail .NoValues("markdown table has no data rows")
+    }
+    let header = rows[0u64]
+    let start_row = if rows.len() >= 2u64 && is_md_separator_row(rows[1u64]) { 2u64 } else { 1u64 }
+    if start_row >= rows.len() {
+        fail .NoValues("markdown table has no data rows")
+    }
+    let data_count = rows.len() - start_row
+    if data_count > MAX_CHART_POINTS {
+        fail .TooLarge("points")
+    }
+    let cols = header.len()
+    let x_col: Option<u64> = if !spec.x.is_empty() {
+        let want = fold_viz_key(spec.x)
+        let found: Option<u64> = for c in 0..cols {
+            if fold_viz_key(header[c]) == want {
+                break .Some(c)
+            }
+        } else {
+            .None
+        }
+        if found is .None {
+            fail .InvalidValue { line: spec.x_line, detail: spec.x.clone() }
+        }
+        found
+    } else if cols > 1u64 {
+        .Some(0u64)
+    } else {
+        .None
+    }
+
+    let y_cols: Vec<u64> = []
+    if !spec.y.is_empty() {
+        for i in 0..spec.y.len() {
+            let want = fold_viz_key(spec.y[i])
+            let found: Option<u64> = for c in 0..cols {
+                if fold_viz_key(header[c]) == want {
+                    break .Some(c)
+                }
+            } else {
+                .None
+            }
+            match found {
+                .Some(c) => y_cols.push(c)
+                .None => fail .InvalidValue { line: spec.y_line, detail: spec.y[i].clone() }
+            }
+        }
+    } else {
+        for c in 0..cols {
+            if y_cols.len() >= MAX_CHART_SERIES {
+                break
+            }
+            if x_col == .Some(c) {
+                continue
+            }
+            let filled = 0u64
+            let nums = 0u64
+            for r in start_row..rows.len() {
+                if c < rows[r].len() {
+                    let cell = rows[r][c].trim()
+                    if !cell.is_empty() {
+                        filled = filled + 1u64
+                        if is_valid_finite(parse_chart_value(cell)) {
+                            nums = nums + 1u64
+                        }
+                    }
+                }
+            }
+            if nums > 0u64 && nums * 2u64 >= filled {
+                y_cols.push(c)
+            }
+        }
+    }
+    if y_cols.is_empty() {
+        fail .NoValues("no numeric columns in table")
+    }
+
+    let labels: Vec<str> = Vec.with_capacity(data_count)
+    for r in start_row..rows.len() {
+        match x_col {
+            .Some(xc) => if xc < rows[r].len() {
+                labels.push(cap_str(rows[r][xc], MAX_CHART_LABEL_LEN))
+            } else {
+                let n = r - start_row + 1u64
+                labels.push("${n}")
+            }
+            .None => {
+                let n = r - start_row + 1u64
+                labels.push("${n}")
+            }
+        }
+    }
+
+    let series: Vec<ChartSeries> = Vec.with_capacity(y_cols.len())
+    let any = false
+    for i in 0..y_cols.len() {
+        let yc = y_cols[i]
+        let vals: Vec<f64> = Vec.with_capacity(data_count)
+        for r in start_row..rows.len() {
+            let v = if yc < rows[r].len() { parse_chart_value(rows[r][yc]) } else { std.f64.NAN }
+            if is_valid_finite(v) {
+                any = true
+            }
+            vals.push(v)
+        }
+        series.push(ChartSeries { name: cap_str(header[yc], MAX_CHART_LABEL_LEN), values: move vals })
+    }
+    if !any {
+        fail .NoValues("table has no finite numbers")
+    }
+    if spec.chart_type == .Pie || spec.chart_type == .Donut {
+        let pos = 0u64
+        for j in 0..series[0u64].values.len() {
+            let v = series[0u64].values[j]
+            if is_valid_finite(v) && v > 0.0 {
+                pos = pos + 1u64
+            }
+        }
+        if pos == 0u64 {
+            fail .NoPositiveValues("pie/donut chart needs values above zero")
+        }
+        if pos > MAX_CHART_SLICES {
+            fail .TooLarge("slices")
+        }
+    }
+    let labels_name = match x_col {
+        .Some(xc) => cap_str(header[xc], MAX_CHART_LABEL_LEN)
+        .None => ""
+    }
+    ChartData {
+        labels: move labels
+        series: move series
+        labels_name
+    }
+}
+
+// =============================================================================
+// 3. Finite Nice-Tick Scale Computation
+// =============================================================================
+
+/// Axis scaling strategy for `compute_nice_ticks`.
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum TickScaleMode {
+    Auto
+    FromZero
+    StackedFromZero
+}
+
+/// Computes finite nice-tick axis bounds (`lo < hi`, `step > 0`, `1 <= tick_count <= 20`).
+/// Handles empty datasets, all-NaN/Inf gaps, constant values, zero-only values,
+/// negative values, extreme values up to `±1e15`, ULP-close values, and stacked bars.
+pub fn compute_nice_ticks(data: ChartData, mode: TickScaleMode) -> NiceTicks {
+    let from_zero = mode == .FromZero || mode == .StackedFromZero
+    let stacked = mode == .StackedFromZero
+    let lo = if from_zero { 0.0 } else { std.f64.INFINITY }
+    let hi = if from_zero { 0.0 } else { 0.0 - std.f64.INFINITY }
+    let found_any = false
+
+    if stacked && !data.series.is_empty() {
+        let n = data.labels.len()
+        for i in 0..data.series.len() {
+            if data.series[i].values.len() > n {
+                n = data.series[i].values.len()
+            }
+        }
+        for pt in 0..n {
+            let pos_sum = 0.0
+            let neg_sum = 0.0
+            let pt_any = false
+            for s in 0..data.series.len() {
+                if pt < data.series[s].values.len() {
+                    let v = data.series[s].values[pt]
+                    if is_valid_finite(v) {
+                        pt_any = true
+                        if v >= 0.0 {
+                            pos_sum = pos_sum + v
+                        } else {
+                            neg_sum = neg_sum + v
+                        }
+                    }
+                }
+            }
+            if pt_any {
+                found_any = true
+                let clamped_pos = std.f64.clamp(pos_sum, 0.0 - MAX_CHART_MAGNITUDE, MAX_CHART_MAGNITUDE)
+                let clamped_neg = std.f64.clamp(neg_sum, 0.0 - MAX_CHART_MAGNITUDE, MAX_CHART_MAGNITUDE)
+                if clamped_neg < lo {
+                    lo = clamped_neg
+                }
+                if clamped_pos > hi {
+                    hi = clamped_pos
+                }
+                if clamped_pos < lo {
+                    lo = clamped_pos
+                }
+                if clamped_neg > hi {
+                    hi = clamped_neg
+                }
+            }
+        }
+    } else {
+        for s in 0..data.series.len() {
+            let vals = data.series[s].values
+            for j in 0..vals.len() {
+                let v = vals[j]
+                if is_valid_finite(v) {
+                    found_any = true
+                    if v < lo {
+                        lo = v
+                    }
+                    if v > hi {
+                        hi = v
+                    }
+                }
+            }
+        }
+    }
+
+    if !found_any || !lo.is_finite() || !hi.is_finite() {
+        return NiceTicks { lo: 0.0, hi: 1.0, step: 0.2, tick_count: 5u64 }
+    }
+
+    let max_mag = std.f64.max(std.f64.abs(lo), std.f64.abs(hi))
+    if !(hi - lo > max_mag * 1e-12) {
+        let pad = if lo == 0.0 && hi == 0.0 {
+            1.0
+        } else {
+            max_mag * 0.1
+        }
+        lo = lo - pad
+        hi = hi + pad
+        if from_zero && lo < 0.0 && hi > 0.0 {
+            // Keep zero anchor for non-negative constant bar charts.
+            if lo + pad >= 0.0 {
+                lo = 0.0
+            }
+        }
+    }
+
+    let span = hi - lo
+    let rough = span / 5.0
+    let mag = if rough > 0.0 && rough.is_finite() {
+        std.f64.pow(10.0, std.f64.floor(log10_f64(rough)))
+    } else {
+        1.0
+    }
+    let safe_mag = if mag > 0.0 && mag.is_finite() { mag } else { 1.0 }
+    let norm = rough / safe_mag
+    let mult = if norm < 1.5 {
+        1.0
+    } else if norm < 3.0 {
+        2.0
+    } else if norm < 7.0 {
+        5.0
+    } else {
+        10.0
+    }
+    let step_raw = mult * safe_mag
+    let step = if step_raw > 0.0 && step_raw.is_finite() { step_raw } else { 1.0 }
+
+    let snapped_lo = std.f64.floor(lo / step) * step
+    let snapped_hi = ceil_f64(hi / step) * step
+    let final_lo = if snapped_lo.is_finite() { snapped_lo } else { lo }
+    let final_hi = if snapped_hi.is_finite() && snapped_hi > final_lo {
+        snapped_hi
+    } else {
+        final_lo + step
+    }
+    let raw_count = round_f64((final_hi - final_lo) / step)
+    let tick_count = if !raw_count.is_finite() || raw_count < 1.0 {
+        1u64
+    } else if raw_count > 20.0 {
+        20u64
+    } else {
+        raw_count.to_u64()
+    }
+    let eff_step = (final_hi - final_lo) / tick_count.to_f64()
+    let final_step = if eff_step > 0.0 && eff_step.is_finite() { eff_step } else { step }
+    NiceTicks {
+        lo: final_lo
+        hi: final_hi
+        step: final_step
+        tick_count
+    }
+}
+
+// =============================================================================
+// 4. Chart Layout Engine (Bar, StackedBar, Line, Area, Pie, Donut)
+// =============================================================================
+
+priv fn chart_fill_color(spec: ChartSpec, pal: VizPalette, idx: u64) -> str {
+    if !spec.colors.is_empty() {
+        return spec.colors[idx % spec.colors.len()].clone()
+    }
+    palette_slice_fill(pal, idx)
+}
+
+priv fn chart_stroke_color(spec: ChartSpec, pal: VizPalette, idx: u64) -> str {
+    if !spec.colors.is_empty() {
+        return spec.colors[idx % spec.colors.len()].clone()
+    }
+    palette_series_stroke(pal, idx)
+}
+
+priv fn should_show_legend(spec: ChartSpec, data: ChartData) -> bool {
+    match spec.legend {
+        .Show => true
+        .Hide => false
+        .Auto => data.series.len() > 1u64 || spec.chart_type == .Pie || spec.chart_type == .Donut
+    }
+}
+
+priv fn add_series_legend(
+    mut items: Vec<SceneItem>,
+    spec: ChartSpec,
+    data: ChartData,
+    pal: VizPalette,
+    top: f64,
+    width: f64,
+) -> f64 {
+    let margin = 12.0
+    let fs = 11.5
+    let lh = 16.0
+    let swatch = 10.0
+    let x = margin
+    let y = top
+    let is_line = spec.chart_type == .Line
+
+    for i in 0..data.series.len() {
+        let raw_name = if data.series[i].name.is_empty() {
+            let k = i + 1u64
+            "Series ${k}"
+        } else {
+            data.series[i].name.clone()
+        }
+        let name = cap_str(raw_name, 36u64)
+        let text_w = approx_text_width(name, fs, false)
+        let entry_w = swatch + 6.0 + text_w + 16.0
+        if x > margin && x + entry_w > width - margin {
+            x = margin
+            y = y + lh + 4.0
+        }
+        let fill_c = chart_fill_color(spec, pal, i)
+        let stroke_c = chart_stroke_color(spec, pal, i)
+        if is_line {
+            items.push(.Line {
+                x1: x
+                y1: y + lh / 2.0
+                x2: x + swatch + 2.0
+                y2: y + lh / 2.0
+                stroke: stroke_c
+                stroke_width: 2.5
+                dash: .Solid
+            })
+        } else {
+            items.push(.Rect {
+                rect: RectF.new(x, y + (lh - swatch) / 2.0, swatch, swatch)
+                rx: 2.0
+                fill: fill_c
+                stroke: stroke_c
+                stroke_width: 1.0
+                fill_opacity: 1.0
+            })
+        }
+        items.push(.Text {
+            x: x + swatch + 6.0
+            y: y + lh / 2.0
+            lines: [name]
+            font_size: fs
+            line_height: lh
+            bold: false
+            align: .Left
+            fill: pal.fg.clone()
+            bg_rect: .None
+            bg_fill: "none"
+        })
+        x = x + entry_w
+    }
+    (y + lh) - top
+}
+
+priv fn layout_cartesian_chart(
+    mut items: Vec<SceneItem>,
+    spec: ChartSpec,
+    data: ChartData,
+    pal: VizPalette,
+    width: f64,
+    top_in: f64,
+) -> f64 {
+    let margin = 12.0
+    let top = top_in
+    let n = data.labels.len()
+    let sc = data.series.len()
+    let is_bar = spec.chart_type == .Bar || spec.chart_type == .StackedBar
+    let is_stacked = spec.chart_type == .StackedBar || (spec.stacked && is_bar)
+    let is_area = spec.chart_type == .Area
+
+    if should_show_legend(spec, data) {
+        top = top + add_series_legend(mut items, spec, data, pal, top, width) + 10.0
+    }
+
+    let tick_mode = if is_stacked {
+        TickScaleMode.StackedFromZero
+    } else if is_bar || is_area {
+        TickScaleMode.FromZero
+    } else {
+        TickScaleMode.Auto
+    }
+    let ticks = compute_nice_ticks(data, tick_mode)
+    let small_fs = 11.0
+    let lh = 15.0
+
+    let tick_labels: Vec<str> = Vec.with_capacity(ticks.tick_count + 1u64)
+    let max_tick_w = 0.0
+    for i in 0..(ticks.tick_count + 1u64) {
+        let frac = i.to_f64() / ticks.tick_count.to_f64()
+        let v = ticks.lo + (ticks.hi - ticks.lo) * frac
+        let txt = fmt_axis_num(if std.f64.abs(v) < ticks.step * 1e-9 { 0.0 } else { v })
+        let tw = approx_text_width(txt, small_fs, false)
+        if tw > max_tick_w {
+            max_tick_w = tw
+        }
+        tick_labels.push(move txt)
+    }
+    let y_title_pad = if spec.axes && !spec.y_label.is_empty() { 16.0 } else { 0.0 }
+    let label_w = if spec.axes { std.f64.min(max_tick_w + 4.0, width * 0.25) } else { 0.0 }
+    let plot_left = margin + y_title_pad + label_w + (if spec.axes { 8.0 } else { 0.0 })
+    let plot_right = width - margin
+    let plot_width = std.f64.max(20.0, plot_right - plot_left)
+    let plot_top = top + lh / 2.0
+    let default_plot_h = std.f64.clamp(width * 0.42, 140.0, 360.0)
+    let plot_height = if spec.height > 0.0 {
+        std.f64.clamp(spec.height - plot_top - 48.0, 100.0, 1600.0)
+    } else {
+        default_plot_h
+    }
+    let plot_bottom = plot_top + plot_height
+    let span = ticks.hi - ticks.lo
+
+    // Grid & Y-axis labels
+    if spec.axes {
+        for i in 0..(ticks.tick_count + 1u64) {
+            let y = round_f64(plot_bottom - plot_height * i.to_f64() / ticks.tick_count.to_f64()) + 0.5
+            items.push(.Line {
+                x1: plot_left
+                y1: y
+                x2: plot_right
+                y2: y
+                stroke: pal.grid.clone()
+                stroke_width: 1.0
+                dash: .Solid
+            })
+            items.push(.Text {
+                x: plot_left - 6.0
+                y
+                lines: [tick_labels[i].clone()]
+                font_size: small_fs
+                line_height: lh
+                bold: false
+                align: .Right
+                fill: pal.fg_muted.clone()
+                bg_rect: .None
+                bg_fill: "none"
+            })
+        }
+        if !spec.y_label.is_empty() {
+            items.push(.Text {
+                x: margin + 2.0
+                y: plot_top - 4.0
+                lines: [cap_str(spec.y_label, 32u64)]
+                font_size: 10.5
+                line_height: 14.0
+                bold: true
+                align: .Left
+                fill: pal.fg_muted.clone()
+                bg_rect: .None
+                bg_fill: "none"
+            })
+        }
+    }
+
+    // X-axis labels (thinned to prevent overlap)
+    let slot = plot_width / (if n > 0u64 { n.to_f64() } else { 1.0 })
+    if spec.axes && n > 0u64 {
+        let widest = 0.0
+        for i in 0..n {
+            let tw = std.f64.min(approx_text_width(data.labels[i], small_fs, false), 140.0)
+            if tw > widest {
+                widest = tw
+            }
+        }
+        let raw_every = ceil_f64((widest + 10.0) / std.f64.max(slot, 1.0))
+        let every = if raw_every < 1.0 { 1u64 } else { raw_every.to_u64() }
+        let idx = 0u64
+        while idx < n {
+            let cx = plot_left + slot * (idx.to_f64() + 0.5)
+            items.push(.Text {
+                x: cx
+                y: plot_bottom + 4.0 + lh / 2.0
+                lines: [cap_str(data.labels[idx], 24u64)]
+                font_size: small_fs
+                line_height: lh
+                bold: false
+                align: .Center
+                fill: pal.fg_muted.clone()
+                bg_rect: .None
+                bg_fill: "none"
+            })
+            idx = idx + every
+        }
+    }
+
+    let zero_val = std.f64.clamp(0.0, ticks.lo, ticks.hi)
+    let base_y = round_f64(plot_bottom - ((zero_val - ticks.lo) / span) * plot_height) + 0.5
+
+    if is_bar && is_stacked {
+        let bar_w = std.f64.max(2.0, slot * 0.68)
+        for pt in 0..n {
+            let pos_acc = 0.0
+            let neg_acc = 0.0
+            let x = plot_left + slot * pt.to_f64() + (slot - bar_w) / 2.0
+            for s in 0..sc {
+                let v = data.series[s].values[pt]
+                if !is_valid_finite(v) || v == 0.0 {
+                    continue
+                }
+                let y0 = if v > 0.0 {
+                    plot_bottom - ((pos_acc - ticks.lo) / span) * plot_height
+                } else {
+                    plot_bottom - ((neg_acc - ticks.lo) / span) * plot_height
+                }
+                if v > 0.0 {
+                    pos_acc = pos_acc + v
+                } else {
+                    neg_acc = neg_acc + v
+                }
+                let y1 = if v > 0.0 {
+                    plot_bottom - ((pos_acc - ticks.lo) / span) * plot_height
+                } else {
+                    plot_bottom - ((neg_acc - ticks.lo) / span) * plot_height
+                }
+                let top_r = std.f64.min(y0, y1)
+                let h_r = std.f64.abs(y1 - y0)
+                items.push(.Rect {
+                    rect: RectF.new(x, top_r, bar_w, h_r)
+                    rx: 1.5
+                    fill: chart_fill_color(spec, pal, s)
+                    stroke: chart_stroke_color(spec, pal, s)
+                    stroke_width: 1.0
+                    fill_opacity: 1.0
+                })
+            }
+        }
+    } else if is_bar {
+        let group_w = slot * 0.76
+        let bar_w = group_w / (if sc > 0u64 { sc.to_f64() } else { 1.0 })
+        for s in 0..sc {
+            let fill_c = chart_fill_color(spec, pal, s)
+            let stroke_c = if bar_w > 2.0 { chart_stroke_color(spec, pal, s) } else { "none" }
+            for pt in 0..n {
+                let v = data.series[s].values[pt]
+                if !is_valid_finite(v) {
+                    continue
+                }
+                let x = plot_left + slot * pt.to_f64() + (slot - group_w) / 2.0 + bar_w * s.to_f64()
+                let y = plot_bottom - ((v - ticks.lo) / span) * plot_height
+                let rx = if bar_w > 4.0 { 2.0 } else { 0.0 }
+                let adj_x = if bar_w > 3.0 { x + 0.5 } else { x }
+                let adj_w = if bar_w > 3.0 { bar_w - 1.0 } else { bar_w }
+                items.push(.Rect {
+                    rect: RectF.new(adj_x, std.f64.min(y, base_y), std.f64.max(1.0, adj_w), std.f64.abs(base_y - y))
+                    rx
+                    fill: fill_c.clone()
+                    stroke: stroke_c.clone()
+                    stroke_width: 1.0
+                    fill_opacity: 1.0
+                })
+            }
+        }
+    } else {
+        // Line & Area charts
+        let draw_markers = n <= 60u64
+        for s in 0..sc {
+            let stroke_c = chart_stroke_color(spec, pal, s)
+            let fill_c = chart_fill_color(spec, pal, s)
+            let line_ops: Vec<PathOp> = []
+            let area_ops: Vec<PathOp> = []
+            let marker_pts: Vec<PointF> = []
+            let in_run = false
+            let run_start_x = 0.0
+            let last_x = 0.0
+            let vals = data.series[s].values
+            for pt in 0..n {
+                let v = vals[pt]
+                if !is_valid_finite(v) {
+                    if is_area && in_run {
+                        area_ops.push(PathOp.line_to(PointF.new(last_x, base_y)))
+                        area_ops.push(PathOp.line_to(PointF.new(run_start_x, base_y)))
+                        area_ops.push(PathOp.close())
+                    }
+                    in_run = false
+                    continue
+                }
+                let px = plot_left + slot * (pt.to_f64() + 0.5)
+                let py = plot_bottom - ((v - ticks.lo) / span) * plot_height
+                let p = PointF.new(px, py)
+                if !in_run {
+                    line_ops.push(PathOp.move_to(p))
+                    if is_area {
+                        area_ops.push(PathOp.move_to(PointF.new(px, base_y)))
+                        area_ops.push(PathOp.line_to(p))
+                    }
+                    run_start_x = px
+                    in_run = true
+                } else {
+                    line_ops.push(PathOp.line_to(p))
+                    if is_area {
+                        area_ops.push(PathOp.line_to(p))
+                    }
+                }
+                last_x = px
+                let prev_ok = pt > 0u64 && is_valid_finite(vals[pt - 1u64])
+                let next_ok = pt + 1u64 < n && is_valid_finite(vals[pt + 1u64])
+                if draw_markers || (!prev_ok && !next_ok) {
+                    marker_pts.push(p)
+                }
+            }
+            if is_area && in_run {
+                area_ops.push(PathOp.line_to(PointF.new(last_x, base_y)))
+                area_ops.push(PathOp.line_to(PointF.new(run_start_x, base_y)))
+                area_ops.push(PathOp.close())
+            }
+            if is_area && !area_ops.is_empty() {
+                items.push(.Path {
+                    ops: move area_ops
+                    fill: fill_c
+                    stroke: "none"
+                    stroke_width: 0.0
+                    fill_opacity: 0.28
+                    dash: .Solid
+                })
+            }
+            if !line_ops.is_empty() {
+                items.push(.Path {
+                    ops: move line_ops
+                    fill: "none"
+                    stroke: stroke_c.clone()
+                    stroke_width: 2.25
+                    fill_opacity: 1.0
+                    dash: .Solid
+                })
+            }
+            for m_idx in 0..marker_pts.len() {
+                let mp = marker_pts[m_idx]
+                items.push(.Circle {
+                    cx: mp.x
+                    cy: mp.y
+                    r: 3.25
+                    fill: stroke_c.clone()
+                    stroke: pal.bg.clone()
+                    stroke_width: 1.25
+                })
+            }
+        }
+    }
+
+    // Zero baseline over plot
+    if spec.axes {
+        items.push(.Line {
+            x1: plot_left
+            y1: base_y
+            x2: plot_right
+            y2: base_y
+            stroke: pal.line.clone()
+            stroke_width: 1.0
+            dash: .Solid
+        })
+    }
+
+    let x_title_extra = if spec.axes && !spec.x_label.is_empty() {
+        items.push(.Text {
+            x: (plot_left + plot_right) / 2.0
+            y: plot_bottom + lh + 16.0
+            lines: [cap_str(spec.x_label, 48u64)]
+            font_size: 11.0
+            line_height: 14.0
+            bold: true
+            align: .Center
+            fill: pal.fg_muted.clone()
+            bg_rect: .None
+            bg_fill: "none"
+        })
+        20.0
+    } else {
+        0.0
+    }
+
+    let bottom_h = plot_bottom + (if spec.axes { 4.0 + lh + x_title_extra } else { 0.0 }) + margin
+    ceil_f64(std.f64.max(bottom_h, spec.height))
+}
+
+priv fn layout_pie_or_donut(
+    mut items: Vec<SceneItem>,
+    spec: ChartSpec,
+    data: ChartData,
+    pal: VizPalette,
+    width: f64,
+    top: f64,
+) -> f64 {
+    let margin = 12.0
+    let is_donut = spec.chart_type == .Donut
+    let vals = data.series[0u64].values
+    let shown: Vec<u64> = []
+    let max_v = 0.0
+    for i in 0..data.labels.len() {
+        if i < vals.len() {
+            let v = vals[i]
+            if is_valid_finite(v) && v > 0.0 {
+                shown.push(i)
+                if v > max_v {
+                    max_v = v
+                }
+            }
+        }
+    }
+    if shown.is_empty() || !(max_v > 0.0) {
+        return top + margin
+    }
+    // Scale by max_v so summing large values never overflows.
+    let scaled_total = 0.0
+    for k in 0..shown.len() {
+        scaled_total = scaled_total + (vals[shown[k]] / max_v)
+    }
+    if !(scaled_total > 0.0) || !scaled_total.is_finite() {
+        return top + margin
+    }
+
+    let fs = 11.5
+    let lh = 16.0
+    let show_leg = should_show_legend(spec, data)
+    let beside = show_leg && width >= 440.0
+    let radius = if beside {
+        std.f64.clamp(width * 0.20, 60.0, 150.0)
+    } else {
+        std.f64.clamp(width / 2.0 - margin * 2.0, 44.0, 140.0)
+    }
+    let cx = if beside { margin + radius + 8.0 } else { width / 2.0 }
+    let cy = top + radius + 8.0
+    let center = PointF.new(cx, cy)
+    let inner_r = if is_donut { radius * 0.56 } else { 0.0 }
+
+    let angle = 0.0 - PI_F64 / 2.0
+    let pct_labels: Vec<SceneItem> = []
+    for k in 0..shown.len() {
+        let idx = shown[k]
+        let share = (vals[idx] / max_v) / scaled_total
+        let span = share * 2.0 * PI_F64
+        let slice_fill = chart_fill_color(spec, pal, k)
+        if shown.len() == 1u64 {
+            items.push(.Circle {
+                cx
+                cy
+                r: radius
+                fill: slice_fill.clone()
+                stroke: pal.slice_stroke.clone()
+                stroke_width: 1.5
+            })
+        } else {
+            let ops: Vec<PathOp> = []
+            ops.push(PathOp.move_to(center))
+            ops.push(PathOp.line_to(PointF.new(
+                cx + radius * std.f64.cos(angle),
+                cy + radius * std.f64.sin(angle),
+            )))
+            append_arc(mut ops, center, radius, angle, angle + span)
+            ops.push(PathOp.close())
+            items.push(.Path {
+                ops: move ops
+                fill: slice_fill.clone()
+                stroke: pal.slice_stroke.clone()
+                stroke_width: 1.5
+                fill_opacity: 1.0
+                dash: .Solid
+            })
+        }
+        if span >= 14.0 * PI_F64 / 180.0 {
+            let mid = angle + span / 2.0
+            let pct = share * 100.0
+            let pct_str = if pct >= 9.95 {
+                let r_pct = fmt_num(round_f64(pct))
+                "${r_pct}%"
+            } else {
+                let r_pct = fmt_num(round_f64(pct * 10.0) / 10.0)
+                "${r_pct}%"
+            }
+            let dist = if shown.len() == 1u64 && !is_donut {
+                0.0
+            } else if is_donut {
+                (radius + inner_r) / 2.0
+            } else {
+                radius * 0.66
+            }
+            pct_labels.push(.Text {
+                x: cx + dist * std.f64.cos(mid)
+                y: cy + dist * std.f64.sin(mid)
+                lines: [pct_str]
+                font_size: 11.0
+                line_height: 14.0
+                bold: true
+                align: .Center
+                fill: pal.slice_text.clone()
+                bg_rect: .None
+                bg_fill: "none"
+            })
+        }
+        angle = angle + span
+    }
+
+    if is_donut {
+        items.push(.Circle {
+            cx
+            cy
+            r: inner_r
+            fill: pal.bg.clone()
+            stroke: pal.border.clone()
+            stroke_width: 1.0
+        })
+        let total_raw = scaled_total * max_v
+        items.push(.Text {
+            x: cx
+            y: cy
+            lines: [fmt_axis_num(total_raw)]
+            font_size: 13.0
+            line_height: 16.0
+            bold: true
+            align: .Center
+            fill: pal.fg.clone()
+            bg_rect: .None
+            bg_fill: "none"
+        })
+    }
+
+    for i in 0..pct_labels.len() {
+        items.push(pct_labels[i].clone())
+    }
+
+    let bottom = cy + radius + 8.0
+    if show_leg {
+        let swatch = 10.0
+        let lx = if beside { cx + radius + 24.0 } else { margin }
+        let leg_h = shown.len().to_f64() * (lh + 3.0)
+        let y = if beside {
+            std.f64.max(top, cy - leg_h / 2.0)
+        } else {
+            cy + radius + 16.0
+        }
+        for k in 0..shown.len() {
+            let idx = shown[k]
+            let v = vals[idx]
+            let share = (v / max_v) / scaled_total * 100.0
+            let pct_txt = fmt_num(round_f64(share * 10.0) / 10.0)
+            let val_txt = fmt_axis_num(v)
+            let lbl = cap_str(data.labels[idx], 32u64)
+            let row_txt = "${lbl} — ${val_txt} (${pct_txt}%)"
+            items.push(.Rect {
+                rect: RectF.new(lx, y + (lh - swatch) / 2.0, swatch, swatch)
+                rx: 2.0
+                fill: chart_fill_color(spec, pal, k)
+                stroke: "none"
+                stroke_width: 0.0
+                fill_opacity: 1.0
+            })
+            items.push(.Text {
+                x: lx + swatch + 6.0
+                y: y + lh / 2.0
+                lines: [row_txt]
+                font_size: fs
+                line_height: lh
+                bold: false
+                align: .Left
+                fill: pal.fg.clone()
+                bg_rect: .None
+                bg_fill: "none"
+            })
+            y = y + lh + 3.0
+        }
+        bottom = std.f64.max(bottom, y)
+    }
+
+    ceil_f64(std.f64.max(bottom + margin, spec.height))
+}
+
+/// Lays out a parsed `ChartSpec` + resolved `ChartData` into a deterministic `Scene`.
+pub fn layout_chart(spec: ChartSpec, data: ChartData, theme: VizTheme) -> Scene fails { VizError } {
+    let pal = viz_palette(theme)
+    let width = std.f64.clamp(if spec.width.is_finite() { spec.width } else { 640.0 }, MIN_CHART_WIDTH, MAX_CHART_WIDTH)
+    let margin = 12.0
+    let items: Vec<SceneItem> = []
+    let top = margin
+
+    let scene_title = if spec.title.is_empty() {
+        match spec.chart_type {
+            .Bar => "Bar chart"
+            .StackedBar => "Stacked bar chart"
+            .Line => "Line chart"
+            .Area => "Area chart"
+            .Pie => "Pie chart"
+            .Donut => "Donut chart"
+        }
+    } else {
+        spec.title.clone()
+    }
+
+    if !spec.title.is_empty() {
+        items.push(.Text {
+            x: width / 2.0
+            y: top + 10.0
+            lines: [cap_str(spec.title, 80u64)]
+            font_size: 14.5
+            line_height: 20.0
+            bold: true
+            align: .Center
+            fill: pal.fg.clone()
+            bg_rect: .None
+            bg_fill: "none"
+        })
+        top = top + 28.0
+    }
+
+    if data.series.is_empty() || data.labels.is_empty() {
+        fail .NoValues("chart has no data points")
+    }
+
+    let height = if spec.chart_type == .Pie || spec.chart_type == .Donut {
+        layout_pie_or_donut(mut items, spec, data, pal, width, top)
+    } else {
+        layout_cartesian_chart(mut items, spec, data, pal, width, top)
+    }
+
+    Scene {
+        width
+        height
+        title: scene_title
+        bg: pal.bg.clone()
+        items: move items
+    }
+}
+
+/// Parses an inline Brulion ```chart``` block and renders deterministic XSS-safe standalone SVG.
+pub fn render_chart_svg(source: str, theme: VizTheme) -> str fails { VizError } {
+    let spec = parse_chart(source)?
+    let data = resolve_inline_data(spec)?
+    let scene = layout_chart(spec, data, theme)?
+    scene_to_svg(scene, theme)
+}
+
+/// Parses a Brulion ```chart``` block backed by a Markdown table and renders standalone SVG.
+pub fn render_chart_with_table_svg(source: str, table_md: str, theme: VizTheme) -> str fails { VizError } {
+    let spec = parse_chart(source)?
+    let data = resolve_markdown_table(spec, table_md)?
+    let scene = layout_chart(spec, data, theme)?
+    scene_to_svg(scene, theme)
+}
+
+/// Produces an accessible text summary of a chart (screen readers & plain-text export).
+pub fn describe_chart(spec: ChartSpec, data: ChartData, max_len: u64) -> str {
+    let kind_name = match spec.chart_type {
+        .Bar => "Bar chart"
+        .StackedBar => "Stacked bar chart"
+        .Line => "Line chart"
+        .Area => "Area chart"
+        .Pie => "Pie chart"
+        .Donut => "Donut chart"
+    }
+    let out = std.text.Builder.with_capacity(256u64)
+    out.push_str(kind_name)
+    if !spec.title.is_empty() {
+        out.push_str(" \"")
+        out.push_str(spec.title)
+        out.push_byte(34u8)
+    }
+    if !data.labels.is_empty() && !data.series.is_empty() {
+        out.push_str(": ")
+        let is_pie = spec.chart_type == .Pie || spec.chart_type == .Donut
+        let total = 0.0
+        if is_pie {
+            for j in 0..data.series[0u64].values.len() {
+                let v = data.series[0u64].values[j]
+                if is_valid_finite(v) && v > 0.0 {
+                    total = total + v
+                }
+            }
+        }
+        let emitted = 0u64
+        for i in 0..data.labels.len() {
+            if is_pie {
+                let v = if i < data.series[0u64].values.len() { data.series[0u64].values[i] } else { std.f64.NAN }
+                if !is_valid_finite(v) || v <= 0.0 {
+                    continue
+                }
+                if emitted > 0u64 {
+                    out.push_str("; ")
+                }
+                out.push_str(data.labels[i])
+                out.push_str(": ")
+                out.push_str(fmt_axis_num(v))
+                if total > 0.0 {
+                    let pct = fmt_num(round_f64((v / total) * 1000.0) / 10.0)
+                    out.push_str(" (")
+                    out.push_str(pct)
+                    out.push_str("%)")
+                }
+                emitted = emitted + 1u64
+            } else {
+                if emitted > 0u64 {
+                    out.push_str("; ")
+                }
+                out.push_str(data.labels[i])
+                out.push_str(": ")
+                for s in 0..data.series.len() {
+                    if s > 0u64 {
+                        out.push_str(", ")
+                    }
+                    if data.series.len() > 1u64 && !data.series[s].name.is_empty() {
+                        out.push_str(data.series[s].name)
+                        out.push_byte(32u8)
+                    }
+                    let v = if i < data.series[s].values.len() { data.series[s].values[i] } else { std.f64.NAN }
+                    if is_valid_finite(v) {
+                        out.push_str(fmt_axis_num(v))
+                    } else {
+                        out.push_str("no value")
+                    }
+                }
+                emitted = emitted + 1u64
+            }
+        }
+    }
+    out.push_byte(46u8)
+    cap_str(out.finish(), max_len)
+}

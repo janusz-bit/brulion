@@ -1,0 +1,421 @@
+namespace brulion_shell
+
+// =============================================================================
+// Wave 4 RPC Handlers (Part 2 — 27 NativeBlood methods):
+//   - Backups: backups.{list,create,restore,saveConfig,delete,runScheduled,restoreFromFile} (7)
+//   - Import/Export: io.{formats,exportPlan,analyzeCsv,importFiles,exportPage} (5)
+//   - Attachments: attachments.list, page.saveAttachment (2)
+//   - QR Codes: qr.{encode,receive}, page.qr (3)
+//   - Spellcheck: spell.{check,suggest,addWord,ignoreWord,getConfig,setConfig} (6)
+//   - Widgets: widgets.{snapshot,applyInbox} (2)
+//   - Media Models: media.{modelsStatus,modelAction} (2)
+// =============================================================================
+
+@derive(Eq, Show, std.Json)
+pub struct BackupDeleteDto {
+    pub backup_id: str
+    pub deleted: bool
+}
+
+@derive(Eq, Show, std.Json)
+pub struct SpellWordsDto {
+    pub words: Vec<str>
+}
+
+priv fn wave4_io_err(method: str, e: brulion_io.IoEngineError) -> ShellReply {
+    match e {
+        .InvalidPath => err_reply(method, .NativeBlood, "invalid_path", "Path rejected by vault jail")
+        .InvalidId => err_reply(method, .NativeBlood, "invalid_id", "Invalid backup ID")
+        .NotFound => err_reply(method, .NativeBlood, "not_found", "Requested item not found")
+        .ChecksumMismatch => err_reply(method, .NativeBlood, "checksum_mismatch", "Backup manifest integrity check failed")
+        .MalformedData(msg) => err_reply(method, .NativeBlood, "malformed_data", msg)
+        .UnsupportedFormat(fmt) => err_reply(method, .NativeBlood, "unsupported_format", "Unsupported format '${fmt}'")
+        .DisallowedExtension(ext) => err_reply(method, .NativeBlood, "disallowed_extension", "Disallowed extension '${ext}'")
+        .FileTooLarge(_) => err_reply(method, .NativeBlood, "file_too_large", "Attachment exceeds maximum size limit")
+        .IoError(msg) => err_reply(method, .NativeBlood, "io_error", msg)
+    }
+}
+
+priv fn wave4_tools_err(method: str, e: brulion_tools.ToolsError) -> ShellReply {
+    match e {
+        .InvalidPath => err_reply(method, .NativeBlood, "invalid_path", "Path rejected by vault jail")
+        .NotFound => err_reply(method, .NativeBlood, "not_found", "Requested tool/model item not found")
+        .HostTlsRequired => err_reply(method, .NativeBlood, "host_tls_required", "Network download requires audited Rust TLS transport")
+        .PayloadTooLarge => err_reply(method, .NativeBlood, "payload_too_large", "QR payload exceeds capacity")
+        .UnsafePayload(msg) => err_reply(method, .NativeBlood, "unsafe_payload", msg)
+        .InvalidInput(msg) => err_reply(method, .NativeBlood, "invalid_params", msg)
+        .UnsupportedAction(msg) => err_reply(method, .NativeBlood, "unsupported_action", msg)
+        .MalformedData(msg) => err_reply(method, .NativeBlood, "malformed_data", msg)
+        .IoError(msg) => err_reply(method, .NativeBlood, "io_error", msg)
+    }
+}
+
+priv fn dispatch_wave4_io_tools(
+    mut s: AppShell
+    method: str
+    params_json: str
+) -> Option<ShellReply> needs { std.sys.Fs } {
+    // ── Stateless IO / QR / Spell RPCs ─────────────────────────────────────────
+    if method == "io.formats" {
+        if param_bool_or(params_json, "canonical", "", false) {
+            let lang = param_str_or(params_json, ["language", "lang"], s.language)
+            return .Some(ok_reply(method, canonical_io_formats_json(lang)))
+        }
+        return .Some(ok_reply(method, std.json.encode(brulion_io.supported_io_formats())))
+    }
+
+    if method == "io.analyzeCsv" {
+        let csv_src = param_str_or(params_json, ["csv", "content"], "")
+        let analysis = brulion_io.analyze_csv(csv_src)
+        return .Some(ok_reply(method, std.json.encode(analysis)))
+    }
+
+    if method == "qr.encode" {
+        let data = match param_str(params_json, "data", "text") {
+            .Some(v) => v
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing QR data"))
+        }
+        let mat = match (try brulion_tools.qr_encode(data)) {
+            .Ok(m) => m
+            .Err(e) => return .Some(wave4_tools_err(method, e))
+        }
+        return .Some(ok_reply(method, std.json.encode(mat)))
+    }
+
+    if method == "page.qr" {
+        if param_bool_or(params_json, "canonical", "", false) {
+            return .Some(canonical_page_qr(s, params_json))
+        }
+        let path = match param_str(params_json, "path", "pageId") {
+            .Some(v) => v
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing path"))
+        }
+        let mat = match (try brulion_tools.page_qr(path)) {
+            .Ok(m) => m
+            .Err(e) => return .Some(wave4_tools_err(method, e))
+        }
+        return .Some(ok_reply(method, std.json.encode(mat)))
+    }
+
+    if method == "qr.receive" {
+        let payload = match param_str(params_json, "payload", "data") {
+            .Some(v) => v
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing payload"))
+        }
+        let act = match (try brulion_tools.qr_receive(payload)) {
+            .Ok(a) => a
+            .Err(e) => return .Some(wave4_tools_err(method, e))
+        }
+        return .Some(ok_reply(method, std.json.encode(act)))
+    }
+
+    if method == "spell.ignoreWord" {
+        let word = match param_str(params_json, "word", "text") {
+            .Some(v) => v
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing word"))
+        }
+        let updated = match (try brulion_tools.spell_ignore_word(s.spell_ignored, word)) {
+            .Ok(v) => v
+            .Err(e) => return .Some(wave4_tools_err(method, e))
+        }
+        s.spell_ignored = updated.clone()
+        return .Some(ok_reply(method, std.json.encode(SpellWordsDto { words: updated })))
+    }
+
+    // ── Vault-dependent Backups, IO, Attachments, Spell, Widgets & Media RPCs ─
+    let is_vault_io = method == "backups.list"
+        || method == "backups.create"
+        || method == "backups.restore"
+        || method == "backups.saveConfig"
+        || method == "backups.delete"
+        || method == "backups.runScheduled"
+        || method == "backups.restoreFromFile"
+        || method == "io.exportPlan"
+        || method == "io.importFiles"
+        || method == "io.exportPage"
+        || method == "attachments.list"
+        || method == "page.saveAttachment"
+        || method == "spell.check"
+        || method == "spell.suggest"
+        || method == "spell.addWord"
+        || method == "spell.getConfig"
+        || method == "spell.setConfig"
+        || method == "widgets.snapshot"
+        || method == "widgets.applyInbox"
+        || method == "media.modelsStatus"
+        || method == "media.modelAction"
+    if !is_vault_io {
+        return .None
+    }
+
+    let root = match s.vault_root {
+        .Some(r) => r.clone()
+        .None => return .Some(err_reply(method, .NativeBlood, "vault_closed", "No vault is currently open"))
+    }
+    let now_ts = wave3_now_iso(s)
+
+    if method == "backups.list" {
+        let list = match (try brulion_io.backup_list(root)) {
+            .Ok(v) => v
+            .Err(e) => return .Some(wave4_io_err(method, e))
+        }
+        return .Some(ok_reply(method, std.json.encode(list)))
+    }
+
+    if method == "backups.create" {
+        let man = match (try brulion_io.backup_create(root, now_ts)) {
+            .Ok(m) => m
+            .Err(e) => return .Some(wave4_io_err(method, e))
+        }
+        return .Some(ok_reply(method, std.json.encode(man)))
+    }
+
+    if method == "backups.restore" {
+        let bid = match param_str(params_json, "backupId", "id") {
+            .Some(v) => v
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing backupId"))
+        }
+        let res = match (try brulion_io.backup_restore(root, bid, now_ts)) {
+            .Ok(r) => r
+            .Err(e) => return .Some(wave4_io_err(method, e))
+        }
+        wave3_reload_index(mut s, root)
+        s.events.push(.VaultOpened, std.json.encode(res))
+        return .Some(ok_reply(method, std.json.encode(res)))
+    }
+
+    if method == "backups.saveConfig" {
+        let enabled = param_bool_or(params_json, "enabled", "", true)
+        let interval = param_u64(params_json, "intervalHours", "interval_hours") ?? 24u64
+        let keep_last = param_u64(params_json, "keepLast", "keep_last") ?? 10u64
+        let include_att = param_bool_or(params_json, "includeAttachments", "include_attachments", false)
+        let cfg = brulion_io.BackupConfig {
+            enabled
+            interval_hours: interval
+            keep_last
+            include_attachments: include_att
+        }
+        let saved = match (try brulion_io.backup_save_config(root, cfg)) {
+            .Ok(c) => c
+            .Err(e) => return .Some(wave4_io_err(method, e))
+        }
+        return .Some(ok_reply(method, std.json.encode(saved)))
+    }
+
+    if method == "backups.delete" {
+        let bid = match param_str(params_json, "backupId", "id") {
+            .Some(v) => v
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing backupId"))
+        }
+        let _ = match (try brulion_io.backup_delete(root, bid)) {
+            .Ok(_) => true
+            .Err(e) => return .Some(wave4_io_err(method, e))
+        }
+        return .Some(ok_reply(method, std.json.encode(BackupDeleteDto { backup_id: bid, deleted: true })))
+    }
+
+    if method == "backups.runScheduled" {
+        let epoch = param_u64(params_json, "nowEpochSecs", "now_epoch_secs")
+            ?? ((brulion_dates.date_to_epoch_days(s.now.date)).to_u64() * 86400u64)
+        let res = match (try brulion_io.backup_run_scheduled(root, epoch, now_ts)) {
+            .Ok(r) => r
+            .Err(e) => return .Some(wave4_io_err(method, e))
+        }
+        return .Some(ok_reply(method, std.json.encode(res)))
+    }
+
+    if method == "backups.restoreFromFile" {
+        let manifest_json = match param_str(params_json, "manifestJson", "content") {
+            .Some(v) => v
+            .None => match param_str(params_json, "filePath", "path") {
+                .Some(fp) => {
+                    let read_opt: Option<str> = try std.sys.Fs.read_text(fp)
+                    match read_opt {
+                        .Some(txt) => txt
+                        .None => return .Some(err_reply(method, .NativeBlood, "not_found", "Backup manifest file not found"))
+                    }
+                }
+                .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing manifestJson or filePath"))
+            }
+        }
+        let res = match (try brulion_io.backup_restore_from_manifest(root, manifest_json, now_ts)) {
+            .Ok(r) => r
+            .Err(e) => return .Some(wave4_io_err(method, e))
+        }
+        wave3_reload_index(mut s, root)
+        s.events.push(.VaultOpened, std.json.encode(res))
+        return .Some(ok_reply(method, std.json.encode(res)))
+    }
+
+    if method == "io.exportPlan" {
+        let fmt = param_str_or(params_json, ["format", "targetFormat"], "html")
+        let pages = param_str_vec(params_json, "pages", "pagePaths") ?? []
+        let plan = match (try brulion_io.export_plan(root, fmt, pages)) {
+            .Ok(p) => p
+            .Err(e) => return .Some(wave4_io_err(method, e))
+        }
+        return .Some(ok_reply(method, std.json.encode(plan)))
+    }
+
+    if method == "io.importFiles" {
+        let fmt = param_str_or(params_json, ["format", "sourceFormat"], "markdown")
+        let items_json = param_field_json(params_json, "items", "files") ?? "[]"
+        let items = match (try std.json.decode<Vec<brulion_io.ImportFileItem>>(items_json)) {
+            .Ok(v) => v
+            .Err(_) => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Invalid items JSON array"))
+        }
+        let res = match (try brulion_io.import_files(root, items, fmt)) {
+            .Ok(r) => r
+            .Err(e) => return .Some(wave4_io_err(method, e))
+        }
+        wave3_reload_index(mut s, root)
+        s.events.push(.PageCreated, std.json.encode(res))
+        return .Some(ok_reply(method, std.json.encode(res)))
+    }
+
+    if method == "io.exportPage" {
+        let path = match param_str(params_json, "path", "pageId") {
+            .Some(v) => v
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing path"))
+        }
+        let fmt = param_str_or(params_json, ["format", "targetFormat"], "html")
+        let exported = match (try brulion_io.export_page(root, path, fmt)) {
+            .Ok(r) => r
+            .Err(e) => return .Some(wave4_io_err(method, e))
+        }
+        return .Some(ok_reply(method, std.json.encode(exported)))
+    }
+
+    if method == "attachments.list" {
+        let items = match (try brulion_io.attachments_list(root, s.index)) {
+            .Ok(v) => v
+            .Err(e) => return .Some(wave4_io_err(method, e))
+        }
+        return .Some(ok_reply(method, std.json.encode(items)))
+    }
+
+    if method == "page.saveAttachment" {
+        let fname = match param_str(params_json, "fileName", "name") {
+            .Some(v) => v
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing fileName"))
+        }
+        let content_str = param_str_or(params_json, ["content", "data"], "")
+        let raw_b: [u8] = content_str
+        let bytes: Vec<u8> = []
+        for i in 0..raw_b.len() {
+            bytes.push(raw_b[i])
+        }
+        let saved = match (try brulion_io.save_attachment(root, fname, bytes)) {
+            .Ok(r) => r
+            .Err(e) => return .Some(wave4_io_err(method, e))
+        }
+        return .Some(ok_reply(method, std.json.encode(saved)))
+    }
+
+    if method == "spell.getConfig" {
+        let cfg = match (try brulion_tools.spell_get_config(root)) {
+            .Ok(c) => c
+            .Err(e) => return .Some(wave4_tools_err(method, e))
+        }
+        return .Some(ok_reply(method, std.json.encode(cfg)))
+    }
+
+    if method == "spell.setConfig" {
+        let enabled = param_bool_or(params_json, "enabled", "", true)
+        let langs = param_str_vec(params_json, "languages", "langs") ?? ["pl", "en", "de"]
+        let cfg = brulion_tools.SpellConfig { enabled, languages: langs }
+        let saved = match (try brulion_tools.spell_set_config(root, cfg)) {
+            .Ok(c) => c
+            .Err(e) => return .Some(wave4_tools_err(method, e))
+        }
+        return .Some(ok_reply(method, std.json.encode(saved)))
+    }
+
+    if method == "spell.addWord" {
+        let word = match param_str(params_json, "word", "text") {
+            .Some(v) => v
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing word"))
+        }
+        let words = match (try brulion_tools.spell_add_word(root, word)) {
+            .Ok(v) => v
+            .Err(e) => return .Some(wave4_tools_err(method, e))
+        }
+        return .Some(ok_reply(method, std.json.encode(SpellWordsDto { words })))
+    }
+
+    if method == "spell.check" {
+        let md = param_str_or(params_json, ["markdown", "text"], "")
+        let cfg = match (try brulion_tools.spell_get_config(root)) {
+            .Ok(c) => c
+            .Err(_) => brulion_tools.default_spell_config()
+        }
+        let custom = match (try brulion_tools.spell_load_custom_words(root)) {
+            .Ok(v) => v
+            .Err(_) => []
+        }
+        let issues = brulion_tools.spell_check(md, cfg, custom, s.spell_ignored)
+        return .Some(ok_reply(method, std.json.encode(issues)))
+    }
+
+    if method == "spell.suggest" {
+        let word = param_str_or(params_json, ["word", "text"], "")
+        let max_res = param_u64(params_json, "maxResults", "limit") ?? 5u64
+        let cfg = match (try brulion_tools.spell_get_config(root)) {
+            .Ok(c) => c
+            .Err(_) => brulion_tools.default_spell_config()
+        }
+        let custom = match (try brulion_tools.spell_load_custom_words(root)) {
+            .Ok(v) => v
+            .Err(_) => []
+        }
+        let sugg = brulion_tools.spell_suggest(word, cfg, custom, max_res)
+        return .Some(ok_reply(method, std.json.encode(sugg)))
+    }
+
+    if method == "widgets.snapshot" {
+        let pinned = param_str_vec(params_json, "pinnedPages", "pinned") ?? s.bookmarks
+        let snap = brulion_tools.build_widget_snapshot(s.index, s.now, pinned)
+        return .Some(ok_reply(method, std.json.encode(snap)))
+    }
+
+    if method == "widgets.applyInbox" {
+        let items_json = param_field_json(params_json, "items", "inbox") ?? "[]"
+        let items = match (try std.json.decode<Vec<brulion_tools.WidgetInboxItem>>(items_json)) {
+            .Ok(v) => v
+            .Err(_) => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Invalid widget inbox items"))
+        }
+        let res = match (try brulion_tools.apply_widget_inbox(root, items, s.now)) {
+            .Ok(r) => r
+            .Err(e) => return .Some(wave4_tools_err(method, e))
+        }
+        wave3_reload_index(mut s, root)
+        s.events.push(.PageUpdated, std.json.encode(res))
+        return .Some(ok_reply(method, std.json.encode(res)))
+    }
+
+    if method == "media.modelsStatus" {
+        let list = match (try brulion_tools.media_models_status(root)) {
+            .Ok(v) => v
+            .Err(e) => return .Some(wave4_tools_err(method, e))
+        }
+        return .Some(ok_reply(method, std.json.encode(list)))
+    }
+
+    if method == "media.modelAction" {
+        let mid = match param_str(params_json, "modelId", "id") {
+            .Some(v) => v
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing modelId"))
+        }
+        let action = match param_str(params_json, "action", "op") {
+            .Some(v) => v
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing action"))
+        }
+        let res = match (try brulion_tools.media_model_action(root, mid, action)) {
+            .Ok(r) => r
+            .Err(e) => return .Some(wave4_tools_err(method, e))
+        }
+        return .Some(ok_reply(method, std.json.encode(res)))
+    }
+
+    .None
+}

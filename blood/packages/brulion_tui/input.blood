@@ -1,0 +1,343 @@
+namespace brulion_tui
+
+// =============================================================================
+// Pure-Blood Terminal Input Decoder (`caps: []`)
+// Decodes VT/CSI navigation sequences, SS3 sequences, Ctrl keys, special keys,
+// and strict UTF-8 multi-byte characters (including Polish diacritics) without
+// ever trapping on malformed UTF-8 or truncated escape sequences.
+// =============================================================================
+
+/// Lowercase ASCII letter constants for common Ctrl keybindings.
+pub const CTRL_F: u8 = 102u8
+pub const CTRL_J: u8 = 106u8
+pub const CTRL_N: u8 = 110u8
+pub const CTRL_P: u8 = 112u8
+pub const CTRL_Q: u8 = 113u8
+pub const CTRL_S: u8 = 115u8
+
+/// Decoded terminal keyboard or resize event.
+@derive(Eq, Hash, Show)
+pub enum TuiKey {
+    Char(str)
+    Enter
+    Esc
+    Backspace
+    Tab
+    BackTab
+    Up
+    Down
+    Left
+    Right
+    Home
+    End
+    PageUp
+    PageDown
+    Ctrl(u8)
+    Resize { cols: u64, rows: u64 }
+    Unknown
+}
+
+/// Normalizes a `TuiKey.Ctrl(byte)` payload into a lowercase ASCII letter (`'a'..='z'`)
+/// whether the caller passed `0x01..=0x1A`, `'A'..='Z'`, or `'a'..='z'`.
+pub fn normalize_ctrl_byte(b: u8) -> u8 {
+    if b >= 1u8 && b <= 26u8 {
+        return b + 96u8
+    }
+    if b >= 65u8 && b <= 90u8 {
+        return b + 32u8
+    }
+    b
+}
+
+/// Parses an unsigned decimal integer from `bytes[start..end]`, returning `.None` on
+/// empty input, non-digit bytes, or overflow past `1_000_000`.
+priv fn parse_csi_u64(bytes: [u8], start: u64, end: u64) -> Option<u64> {
+    if start >= end || end > bytes.len() {
+        return .None
+    }
+    let acc = 0u64
+    for idx in start..end {
+        let ch = bytes[idx]
+        if ch < 48u8 || ch > 57u8 {
+            return .None
+        }
+        if acc > 100_000u64 {
+            return .None
+        }
+        acc = acc * 10u64 + (ch - 48u8).to_u64()
+    }
+    .Some(acc)
+}
+
+/// Decodes a CSI sequence (`ESC [` already matched; `param_start` points after `[`).
+/// Returns `(decoded_key, next_byte_index)`.
+priv fn decode_csi_sequence(bytes: [u8], param_start: u64) -> (TuiKey, u64) {
+    let n = bytes.len()
+    let i = param_start
+    while i < n && bytes[i] >= 0x30u8 && bytes[i] <= 0x3Fu8 {
+        i += 1u64
+    }
+    let param_end = i
+    while i < n && bytes[i] >= 0x20u8 && bytes[i] <= 0x2Fu8 {
+        i += 1u64
+    }
+    if i >= n {
+        // Truncated CSI sequence: consume safely without trapping
+        return (.Unknown, n)
+    }
+    let final_b = bytes[i]
+    if final_b < 0x40u8 || final_b > 0x7Eu8 {
+        return (.Unknown, i + 1u64)
+    }
+    let next_i = i + 1u64
+
+    if final_b == 0x41u8 {
+        return (.Up, next_i)
+    }
+    if final_b == 0x42u8 {
+        return (.Down, next_i)
+    }
+    if final_b == 0x43u8 {
+        return (.Right, next_i)
+    }
+    if final_b == 0x44u8 {
+        return (.Left, next_i)
+    }
+    if final_b == 0x48u8 {
+        return (.Home, next_i)
+    }
+    if final_b == 0x46u8 {
+        return (.End, next_i)
+    }
+    if final_b == 0x5Au8 {
+        return (.BackTab, next_i)
+    }
+
+    if final_b == 0x7Eu8 {
+        // Tilde navigation keys: 1~/7~ Home, 4~/8~ End, 5~ PageUp, 6~ PageDown
+        let first_end = param_start
+        while first_end < param_end && bytes[first_end] != 59u8 {
+            first_end += 1u64
+        }
+        match parse_csi_u64(bytes, param_start, first_end) {
+            .Some(1u64) | .Some(7u64) => return (.Home, next_i)
+            .Some(4u64) | .Some(8u64) => return (.End, next_i)
+            .Some(5u64) => return (.PageUp, next_i)
+            .Some(6u64) => return (.PageDown, next_i)
+            _ => return (.Unknown, next_i)
+        }
+    }
+
+    if final_b == 0x74u8 {
+        // Optional xterm in-band resize report: ESC [ 8 ; <rows> ; <cols> t
+        let s1 = param_start
+        while s1 < param_end && bytes[s1] != 59u8 {
+            s1 += 1u64
+        }
+        if s1 < param_end {
+            let s2 = s1 + 1u64
+            while s2 < param_end && bytes[s2] != 59u8 {
+                s2 += 1u64
+            }
+            if s2 < param_end {
+                let tag = parse_csi_u64(bytes, param_start, s1)
+                let rows_opt = parse_csi_u64(bytes, s1 + 1u64, s2)
+                let cols_opt = parse_csi_u64(bytes, s2 + 1u64, param_end)
+                if tag is .Some(8u64) && rows_opt is .Some(r) && cols_opt is .Some(c) {
+                    return (.Resize { cols: c, rows: r }, next_i)
+                }
+            }
+        }
+    }
+
+    (.Unknown, next_i)
+}
+
+/// Strictly validates and decodes one multi-byte UTF-8 scalar starting at `bytes[i]`.
+/// Rejects truncated sequences, overlong encodings, UTF-16 surrogates, out-of-range
+/// scalars (`> U+10FFFF`), and C1 control codepoints (`U+0080..=U+009F`).
+priv fn decode_utf8_char(bytes: [u8], i: u64) -> (TuiKey, u64) {
+    let n = bytes.len()
+    let b0 = bytes[i]
+
+    if b0 >= 0xC2u8 && b0 <= 0xDFu8 {
+        if i + 1u64 >= n {
+            return (.Unknown, i + 1u64)
+        }
+        let b1 = bytes[i + 1u64]
+        if (b1 & 0xC0u8) != 0x80u8 {
+            return (.Unknown, i + 1u64)
+        }
+        let cp = ((b0 & 0x1Fu8).to_u32() << 6u32) | (b1 & 0x3Fu8).to_u32()
+        if cp >= 0x80u32 && cp <= 0x9Fu32 {
+            // C1 control character: never expose as printable Char
+            return (.Unknown, i + 2u64)
+        }
+        let buf = std.bytes.Bytes.with_capacity(2u64)
+        buf.push_byte(b0)
+        buf.push_byte(b1)
+        match (try buf.to_str()) {
+            .Ok(s) => return (.Char(s), i + 2u64)
+            .Err(_) => return (.Unknown, i + 1u64)
+        }
+    }
+
+    if b0 >= 0xE0u8 && b0 <= 0xEFu8 {
+        if i + 2u64 >= n {
+            return (.Unknown, i + 1u64)
+        }
+        let b1 = bytes[i + 1u64]
+        let b2 = bytes[i + 2u64]
+        if (b1 & 0xC0u8) != 0x80u8 || (b2 & 0xC0u8) != 0x80u8 {
+            return (.Unknown, i + 1u64)
+        }
+        // Reject overlong 3-byte sequences and UTF-16 surrogates (U+D800..=U+DFFF)
+        if b0 == 0xE0u8 && b1 < 0xA0u8 {
+            return (.Unknown, i + 1u64)
+        }
+        if b0 == 0xEDu8 && b1 >= 0xA0u8 {
+            return (.Unknown, i + 1u64)
+        }
+        let buf = std.bytes.Bytes.with_capacity(3u64)
+        buf.push_byte(b0)
+        buf.push_byte(b1)
+        buf.push_byte(b2)
+        match (try buf.to_str()) {
+            .Ok(s) => return (.Char(s), i + 3u64)
+            .Err(_) => return (.Unknown, i + 1u64)
+        }
+    }
+
+    if b0 >= 0xF0u8 && b0 <= 0xF4u8 {
+        if i + 3u64 >= n {
+            return (.Unknown, i + 1u64)
+        }
+        let b1 = bytes[i + 1u64]
+        let b2 = bytes[i + 2u64]
+        let b3 = bytes[i + 3u64]
+        if (b1 & 0xC0u8) != 0x80u8 || (b2 & 0xC0u8) != 0x80u8 || (b3 & 0xC0u8) != 0x80u8 {
+            return (.Unknown, i + 1u64)
+        }
+        // Reject overlong 4-byte sequences (< U+10000) and scalars > U+10FFFF
+        if b0 == 0xF0u8 && b1 < 0x90u8 {
+            return (.Unknown, i + 1u64)
+        }
+        if b0 == 0xF4u8 && b1 > 0x8Fu8 {
+            return (.Unknown, i + 1u64)
+        }
+        let buf = std.bytes.Bytes.with_capacity(4u64)
+        buf.push_byte(b0)
+        buf.push_byte(b1)
+        buf.push_byte(b2)
+        buf.push_byte(b3)
+        match (try buf.to_str()) {
+            .Ok(s) => return (.Char(s), i + 4u64)
+            .Err(_) => return (.Unknown, i + 1u64)
+        }
+    }
+
+    (.Unknown, i + 1u64)
+}
+
+/// Decodes raw terminal stdin bytes into a sequence of `TuiKey` events.
+/// Total function: NEVER traps on arbitrary byte slices, partial escapes, or malformed UTF-8.
+pub fn decode_input_bytes(bytes: [u8]) -> Vec<TuiKey> {
+    let out: Vec<TuiKey> = []
+    let n = bytes.len()
+    let i = 0u64
+
+    while i < n {
+        let b = bytes[i]
+
+        if b == 0x1Bu8 {
+            // ESC introducer
+            if i + 1u64 >= n {
+                out.push(.Esc)
+                i += 1u64
+                continue
+            }
+            let nxt = bytes[i + 1u64]
+            if nxt == 0x5Bu8 {
+                // CSI: ESC [
+                let (k, next_i) = decode_csi_sequence(bytes, i + 2u64)
+                out.push(k)
+                i = next_i
+                continue
+            }
+            if nxt == 0x4Fu8 {
+                // SS3: ESC O <final>
+                if i + 2u64 >= n {
+                    out.push(.Unknown)
+                    i = n
+                    continue
+                }
+                let ss3 = bytes[i + 2u64]
+                if ss3 == 0x41u8 {
+                    out.push(.Up)
+                } else if ss3 == 0x42u8 {
+                    out.push(.Down)
+                } else if ss3 == 0x43u8 {
+                    out.push(.Right)
+                } else if ss3 == 0x44u8 {
+                    out.push(.Left)
+                } else if ss3 == 0x48u8 {
+                    out.push(.Home)
+                } else if ss3 == 0x46u8 {
+                    out.push(.End)
+                } else {
+                    out.push(.Unknown)
+                }
+                i += 3u64
+                continue
+            }
+            out.push(.Esc)
+            i += 1u64
+            continue
+        }
+
+        if b == 0x0Du8 {
+            out.push(.Enter)
+            i += 1u64
+            continue
+        }
+        if b == 0x09u8 {
+            out.push(.Tab)
+            i += 1u64
+            continue
+        }
+        if b == 0x08u8 || b == 0x7Fu8 {
+            out.push(.Backspace)
+            i += 1u64
+            continue
+        }
+        if b >= 0x01u8 && b <= 0x1Au8 {
+            // Ctrl+A..Ctrl+Z (including Ctrl+J = 0x0A, Ctrl+P = 0x10, Ctrl+Q = 0x11,
+            // Ctrl+N = 0x0E, Ctrl+F = 0x06, Ctrl+S = 0x13) normalized to 'a'..='z'.
+            out.push(.Ctrl(b + 96u8))
+            i += 1u64
+            continue
+        }
+        if b >= 0x20u8 && b <= 0x7Eu8 {
+            let buf = std.bytes.Bytes.with_capacity(1u64)
+            buf.push_byte(b)
+            match (try buf.to_str()) {
+                .Ok(s) => out.push(.Char(s))
+                .Err(_) => out.push(.Unknown)
+            }
+            i += 1u64
+            continue
+        }
+        if b >= 0x80u8 {
+            let (k, next_i) = decode_utf8_char(bytes, i)
+            out.push(k)
+            i = next_i
+            continue
+        }
+
+        // Remaining control bytes (0x00, 0x1C..=0x1F)
+        out.push(.Unknown)
+        i += 1u64
+    }
+
+    out
+}

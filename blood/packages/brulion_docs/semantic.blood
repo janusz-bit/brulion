@@ -1,0 +1,1020 @@
+namespace brulion_docs
+
+// =============================================================================
+// Offline Semantic Search Engine (`rust/crates/brulion-semantic`)
+//
+// Components:
+//   - Heading-aware Markdown chunker with YAML frontmatter skip & bounded overlap
+//   - PL / EN / DE diacritic-folded tokenizer & stopword filter + `looks_english`
+//   - L2-normalized sparse vector algebra & exact symmetric cosine similarity
+//   - Local offline TF-IDF & Okapi BM25 sparse vector index with incremental
+//     upsert/remove corpus DF maintenance and deterministic tie-breaking
+//   - Min-max convex hybrid fusion (`fuse_convex`) & passage excerpts
+// =============================================================================
+
+priv const BM25_K1: f64 = 1.2
+priv const BM25_B: f64 = 0.75
+
+// =============================================================================
+// 1. PL / EN / DE Diacritic Folding, Tokenization & Stopwords
+// =============================================================================
+
+/// Case- and diacritic-folds Polish, German, English, and extended Latin text to ASCII lowercase.
+pub fn fold_text_pl_en_de(text: str) -> str {
+    let base = brulion_vault.fold_search(text)
+    let out = std.bytes.Bytes.with_capacity(base.len())
+    for cp in base.chars() {
+        if cp == 0x00E0u32 || cp == 0x00E1u32 || cp == 0x00E2u32 || cp == 0x00E3u32 || cp == 0x00E5u32
+            || cp == 0x00C0u32 || cp == 0x00C1u32 || cp == 0x00C2u32 || cp == 0x00C3u32 || cp == 0x00C5u32
+        {
+            out.push_byte(97u8) // a
+        } else if cp == 0x00E8u32 || cp == 0x00E9u32 || cp == 0x00EAu32 || cp == 0x00EBu32
+            || cp == 0x00C8u32 || cp == 0x00C9u32 || cp == 0x00CAu32 || cp == 0x00CBu32
+            || cp == 0x011Au32 || cp == 0x011Bu32
+        {
+            out.push_byte(101u8) // e
+        } else if cp == 0x00ECu32 || cp == 0x00EDu32 || cp == 0x00EEu32 || cp == 0x00EFu32
+            || cp == 0x00CCu32 || cp == 0x00CDu32 || cp == 0x00CEu32 || cp == 0x00CFu32
+        {
+            out.push_byte(105u8) // i
+        } else if cp == 0x00F2u32 || cp == 0x00F4u32 || cp == 0x00F5u32
+            || cp == 0x00D2u32 || cp == 0x00D4u32 || cp == 0x00D5u32
+        {
+            out.push_byte(111u8) // o
+        } else if cp == 0x00F9u32 || cp == 0x00FAu32 || cp == 0x00FBu32
+            || cp == 0x00D9u32 || cp == 0x00DAu32 || cp == 0x00DBu32
+            || cp == 0x016Eu32 || cp == 0x016Fu32
+        {
+            out.push_byte(117u8) // u
+        } else if cp == 0x00E7u32 || cp == 0x00C7u32 || cp == 0x010Cu32 || cp == 0x010Du32 {
+            out.push_byte(99u8) // c
+        } else if cp == 0x00F1u32 || cp == 0x00D1u32 || cp == 0x0147u32 || cp == 0x0148u32 {
+            out.push_byte(110u8) // n
+        } else if cp == 0x0160u32 || cp == 0x0161u32 {
+            out.push_byte(115u8) // s
+        } else if cp == 0x017Du32 || cp == 0x017Eu32 {
+            out.push_byte(122u8) // z
+        } else if cp == 0x0158u32 || cp == 0x0159u32 {
+            out.push_byte(114u8) // r
+        } else if cp == 0x00FDu32 || cp == 0x00FFu32 || cp == 0x00DDu32 || cp == 0x0178u32 {
+            out.push_byte(121u8) // y
+        } else if cp == 0x1E9Eu32 {
+            // Capital sharp S (ẞ) -> ss
+            out.push_str("ss")
+        } else {
+            brulion_vault.push_codepoint(mut out, cp)
+        }
+    }
+    out.to_str() ?? base
+}
+
+/// Returns `true` for Polish, English, or German stopwords (after diacritic/case folding).
+pub fn is_stopword(folded_word: str) -> bool {
+    // Polish (folded)
+    if folded_word == "a" || folded_word == "aby" || folded_word == "albo" || folded_word == "ale"
+        || folded_word == "bez" || folded_word == "bo" || folded_word == "by" || folded_word == "byc"
+        || folded_word == "byl" || folded_word == "byla" || folded_word == "bylo" || folded_word == "byly"
+        || folded_word == "co" || folded_word == "czy" || folded_word == "dla" || folded_word == "do"
+        || folded_word == "gdy" || folded_word == "go" || folded_word == "i" || folded_word == "ich"
+        || folded_word == "im" || folded_word == "iz" || folded_word == "ja" || folded_word == "jak"
+        || folded_word == "jako" || folded_word == "je" || folded_word == "jeden" || folded_word == "jednak"
+        || folded_word == "jego" || folded_word == "jej" || folded_word == "jemu" || folded_word == "jest"
+        || folded_word == "jeszcze" || folded_word == "juz" || folded_word == "kiedy" || folded_word == "ktora"
+        || folded_word == "ktore" || folded_word == "ktory" || folded_word == "lub" || folded_word == "ma"
+        || folded_word == "mnie" || folded_word == "moze" || folded_word == "na" || folded_word == "nad"
+        || folded_word == "nam" || folded_word == "nas" || folded_word == "nie" || folded_word == "nich"
+        || folded_word == "nim" || folded_word == "niz" || folded_word == "o" || folded_word == "od"
+        || folded_word == "on" || folded_word == "ona" || folded_word == "one" || folded_word == "oni"
+        || folded_word == "ono" || folded_word == "oraz" || folded_word == "po" || folded_word == "pod"
+        || folded_word == "poniewaz" || folded_word == "przed" || folded_word == "przez" || folded_word == "przy"
+        || folded_word == "sa" || folded_word == "sie" || folded_word == "sobie" || folded_word == "ta"
+        || folded_word == "tak" || folded_word == "taki" || folded_word == "tam" || folded_word == "te"
+        || folded_word == "tego" || folded_word == "tej" || folded_word == "ten" || folded_word == "tez"
+        || folded_word == "to" || folded_word == "tu" || folded_word == "ty" || folded_word == "tylko"
+        || folded_word == "u" || folded_word == "w" || folded_word == "we" || folded_word == "wiec"
+        || folded_word == "wszystko" || folded_word == "z" || folded_word == "za" || folded_word == "ze"
+        || folded_word == "zeby"
+    {
+        return true
+    }
+    // English
+    if folded_word == "an" || folded_word == "and" || folded_word == "are" || folded_word == "as"
+        || folded_word == "at" || folded_word == "be" || folded_word == "been" || folded_word == "but"
+        || folded_word == "for" || folded_word == "from" || folded_word == "had" || folded_word == "has"
+        || folded_word == "have" || folded_word == "he" || folded_word == "her" || folded_word == "his"
+        || folded_word == "if" || folded_word == "in" || folded_word == "into" || folded_word == "is"
+        || folded_word == "it" || folded_word == "its" || folded_word == "no" || folded_word == "not"
+        || folded_word == "of" || folded_word == "or" || folded_word == "our" || folded_word == "she"
+        || folded_word == "so" || folded_word == "than" || folded_word == "that" || folded_word == "the"
+        || folded_word == "their" || folded_word == "them" || folded_word == "then" || folded_word == "there"
+        || folded_word == "these" || folded_word == "they" || folded_word == "this" || folded_word == "was"
+        || folded_word == "were" || folded_word == "what" || folded_word == "when" || folded_word == "where"
+        || folded_word == "which" || folded_word == "who" || folded_word == "will" || folded_word == "with"
+        || folded_word == "you" || folded_word == "your"
+    {
+        return true
+    }
+    // German (folded)
+    folded_word == "aber" || folded_word == "alle" || folded_word == "als" || folded_word == "am"
+        || folded_word == "auch" || folded_word == "auf" || folded_word == "aus" || folded_word == "bei"
+        || folded_word == "bin" || folded_word == "bis" || folded_word == "bist" || folded_word == "da"
+        || folded_word == "damit" || folded_word == "dann" || folded_word == "das" || folded_word == "dass"
+        || folded_word == "dein" || folded_word == "dem" || folded_word == "den" || folded_word == "der"
+        || folded_word == "des" || folded_word == "die" || folded_word == "dies" || folded_word == "diese"
+        || folded_word == "dieser" || folded_word == "doch" || folded_word == "du" || folded_word == "durch"
+        || folded_word == "ein" || folded_word == "eine" || folded_word == "einem" || folded_word == "einen"
+        || folded_word == "einer" || folded_word == "er" || folded_word == "es" || folded_word == "fur"
+        || folded_word == "gegen" || folded_word == "gewesen" || folded_word == "hab" || folded_word == "habe"
+        || folded_word == "haben" || folded_word == "hat" || folded_word == "hatte" || folded_word == "hier"
+        || folded_word == "hin" || folded_word == "ihm" || folded_word == "ihn" || folded_word == "ihr"
+        || folded_word == "ihre" || folded_word == "ist" || folded_word == "jede" || folded_word == "jeder"
+        || folded_word == "jedes" || folded_word == "jetzt" || folded_word == "kann" || folded_word == "kein"
+        || folded_word == "keine" || folded_word == "man" || folded_word == "mein" || folded_word == "mit"
+        || folded_word == "muss" || folded_word == "nach" || folded_word == "nicht" || folded_word == "noch"
+        || folded_word == "nun" || folded_word == "nur" || folded_word == "ob" || folded_word == "oder"
+        || folded_word == "ohne" || folded_word == "sehr" || folded_word == "sein" || folded_word == "seine"
+        || folded_word == "sich" || folded_word == "sind" || folded_word == "uber" || folded_word == "um"
+        || folded_word == "und" || folded_word == "uns" || folded_word == "unter" || folded_word == "vom"
+        || folded_word == "von" || folded_word == "vor" || folded_word == "war" || folded_word == "waren"
+        || folded_word == "weg" || folded_word == "weil" || folded_word == "weiter" || folded_word == "wenn"
+        || folded_word == "wer" || folded_word == "werden" || folded_word == "wie" || folded_word == "wieder"
+        || folded_word == "wir" || folded_word == "wird" || folded_word == "wo" || folded_word == "wollen"
+        || folded_word == "zu" || folded_word == "zum" || folded_word == "zur" || folded_word == "zwischen"
+}
+
+priv fn is_word_codepoint(cp: u32) -> bool {
+    (cp >= 97u32 && cp <= 122u32)
+        || (cp >= 48u32 && cp <= 57u32)
+        || (cp >= 0x80u32 && cp != 0x2013u32 && cp != 0x2014u32 && cp != 0x2018u32 && cp != 0x2019u32
+            && cp != 0x201Cu32 && cp != 0x201Du32 && cp != 0x201Eu32 && cp != 0x2026u32
+            && cp != 0x00A0u32 && cp != 0x00ABu32 && cp != 0x00BBu32)
+}
+
+/// Diacritic-folded PL/EN/DE tokenizer with optional stopword filtering.
+pub fn tokenize_text(text: str, filter_stopwords: bool) -> Vec<str> {
+    let folded = fold_text_pl_en_de(text)
+    let out: Vec<str> = []
+    let cur = std.bytes.Bytes.new()
+    for cp in folded.chars() {
+        if is_word_codepoint(cp) {
+            brulion_vault.push_codepoint(mut cur, cp)
+        } else if !cur.is_empty() {
+            let tok = cur.to_str() ?? ""
+            cur.clear()
+            if !tok.is_empty() && (!filter_stopwords || !is_stopword(tok)) {
+                out.push(move tok)
+            }
+        }
+    }
+    if !cur.is_empty() {
+        let tok = cur.to_str() ?? ""
+        if !tok.is_empty() && (!filter_stopwords || !is_stopword(tok)) {
+            out.push(move tok)
+        }
+    }
+    out
+}
+
+priv fn tokenize_for_index(text: str) -> Vec<str> {
+    let filtered = tokenize_text(text, true)
+    if !filtered.is_empty() {
+        filtered
+    } else {
+        tokenize_text(text, false)
+    }
+}
+
+priv fn is_polish_letter(cp: u32) -> bool {
+    cp == 0x0104u32 || cp == 0x0105u32
+        || cp == 0x0106u32 || cp == 0x0107u32
+        || cp == 0x0118u32 || cp == 0x0119u32
+        || cp == 0x0141u32 || cp == 0x0142u32
+        || cp == 0x0143u32 || cp == 0x0144u32
+        || cp == 0x00D3u32 || cp == 0x00F3u32
+        || cp == 0x015Au32 || cp == 0x015Bu32
+        || cp == 0x0179u32 || cp == 0x017Au32
+        || cp == 0x017Bu32 || cp == 0x017Cu32
+}
+
+/// Heuristic from `brulion-semantic/src/chunker.rs`: returns `true` when `text` reads as English
+/// rather than Polish based on Polish diacritics and Polish vs English function words.
+pub fn looks_english(text: str) -> bool {
+    let p_score = 0u64
+    let e_score = 0u64
+    for cp in text.chars() {
+        if is_polish_letter(cp) {
+            p_score = p_score + 1u64
+        }
+    }
+    let words = tokenize_text(text, false)
+    for i in 0..words.len() {
+        let w = words[i]
+        if w == "sie" || w == "jest" || w == "nie" || w == "ze" || w == "juz"
+            || w == "jak" || w == "przez" || w == "oraz" || w == "dla"
+        {
+            p_score = p_score + 1u64
+        }
+        if w == "the" || w == "and" || w == "is" || w == "with" || w == "for"
+            || w == "that" || w == "this" || w == "to" || w == "of" || w == "was" || w == "have"
+        {
+            e_score = e_score + 1u64
+        }
+    }
+    e_score > p_score
+}
+
+// =============================================================================
+// 2. Heading-Aware Markdown Chunker with Bounded Overlap & Passage Excerpt
+// =============================================================================
+
+priv fn split_lines_crlf(content: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let b: [u8] = content
+    let n = b.len()
+    let start = 0u64
+    let i = 0u64
+    while i < n {
+        if b[i] == 10u8 {
+            let end = if i > start && b[i - 1u64] == 13u8 { i - 1u64 } else { i }
+            let buf = std.bytes.Bytes.with_capacity(end - start)
+            buf.push_bytes(b[start..end])
+            out.push(buf.to_str() ?? "")
+            start = i + 1u64
+        }
+        i = i + 1u64
+    }
+    let end = if n > start && b[n - 1u64] == 13u8 { n - 1u64 } else { n }
+    let buf = std.bytes.Bytes.with_capacity(end - start)
+    buf.push_bytes(b[start..end])
+    out.push(buf.to_str() ?? "")
+    out
+}
+
+priv fn frontmatter_body_start(lines: [str]) -> u64 {
+    if lines.is_empty() || lines[0u64].trim() != "---" {
+        return 0u64
+    }
+    let i = 1u64
+    while i < lines.len() {
+        if lines[i].trim() == "---" {
+            return i + 1u64
+        }
+        i = i + 1u64
+    }
+    0u64
+}
+
+priv fn parse_atx_heading(line: str) -> Option<str> {
+    let trimmed = line.trim()
+    let b: [u8] = trimmed
+    if b.is_empty() || b[0u64] != 35u8 {
+        return .None
+    }
+    let hashes = 0u64
+    while hashes < b.len() && hashes < 6u64 && b[hashes] == 35u8 {
+        hashes = hashes + 1u64
+    }
+    if hashes < b.len() && b[hashes] != 32u8 && b[hashes] != 9u8 {
+        return .None
+    }
+    let rest = std.bytes.Bytes.with_capacity(b.len() - hashes)
+    rest.push_bytes(b[hashes..b.len()])
+    let heading_text = (rest.to_str() ?? "").trim()
+    .Some(heading_text)
+}
+
+priv fn split_ws_words(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let b: [u8] = text
+    let n = b.len()
+    let i = 0u64
+    while i < n {
+        while i < n && (b[i] == 32u8 || b[i] == 9u8 || b[i] == 10u8 || b[i] == 11u8 || b[i] == 12u8 || b[i] == 13u8) {
+            i = i + 1u64
+        }
+        let start = i
+        while i < n && !(b[i] == 32u8 || b[i] == 9u8 || b[i] == 10u8 || b[i] == 11u8 || b[i] == 12u8 || b[i] == 13u8) {
+            i = i + 1u64
+        }
+        if i > start {
+            let buf = std.bytes.Bytes.with_capacity(i - start)
+            buf.push_bytes(b[start..i])
+            out.push(buf.to_str() ?? "")
+        }
+    }
+    out
+}
+
+priv fn join_words_range(words: [str], from: u64, to: u64) -> str {
+    let sb = std.text.Builder.new()
+    let i = from
+    while i < to && i < words.len() {
+        if i > from {
+            sb.push_byte(32u8)
+        }
+        sb.push_str(words[i])
+        i = i + 1u64
+    }
+    sb.finish()
+}
+
+struct ChunkPart {
+    heading: str
+    text: str
+    start_line: u64
+    words: Vec<str>
+}
+
+priv fn flush_chunk_part(
+    mut cur_text: std.text.Builder
+    cur_line: u64
+    cur_heading: str
+    mut parts: Vec<ChunkPart>
+    max_words: u64
+    overlap_words: u64
+) {
+    let trimmed = cur_text.to_str().trim()
+    cur_text.clear()
+    if trimmed.is_empty() {
+        return
+    }
+    let words = split_ws_words(trimmed)
+    if words.is_empty() {
+        return
+    }
+    if words.len() <= max_words {
+        parts.push(ChunkPart {
+            heading: cur_heading.clone()
+            text: trimmed
+            start_line: cur_line
+            words
+        })
+        return
+    }
+    let stride = std.num.max(1u64, max_words - overlap_words)
+    let start = 0u64
+    while start < words.len() {
+        let end = std.num.min(start + max_words, words.len())
+        let slice_words: Vec<str> = Vec.with_capacity(end - start)
+        let k = start
+        while k < end {
+            slice_words.push(words[k].clone())
+            k = k + 1u64
+        }
+        let seg = join_words_range(words.view_of(), start, end)
+        parts.push(ChunkPart {
+            heading: cur_heading.clone()
+            text: seg
+            start_line: cur_line
+            words: slice_words
+        })
+        if end >= words.len() {
+            break
+        }
+        start = start + stride
+    }
+}
+
+priv fn format_chunk_text(title: str, heading: str, body: str) -> str {
+    let sb = std.text.Builder.new()
+    sb.push_str(title)
+    if !heading.is_empty() && heading != title {
+        sb.push_str("\n# ")
+        sb.push_str(heading)
+    }
+    sb.push_byte(10u8)
+    sb.push_str(body)
+    sb.finish()
+}
+
+/// Cuts a Markdown note into heading-aware chunks of at most `max_words` body words
+/// with bounded overlap (`min(overlap_words, max_words / 2)`).
+/// Skips YAML frontmatter; never returns an empty list; capped at `MAX_CHUNKS_PER_NOTE`.
+pub fn chunk_markdown(
+    doc_id: str
+    title: str
+    content: str
+    max_words: u64
+    overlap_words: u64
+) -> Vec<MarkdownChunk> {
+    let eff_max = std.num.max(max_words, 1u64)
+    let eff_overlap = std.num.min(overlap_words, eff_max / 2u64)
+    let lines = split_lines_crlf(content)
+    let body_start = frontmatter_body_start(lines.view_of())
+
+    let parts: Vec<ChunkPart> = []
+    let cur_text = std.text.Builder.new()
+    let cur_line = 0u64
+    let cur_heading = ""
+    let i = body_start
+    while i < lines.len() {
+        let line = lines[i]
+        let trimmed = line.trim()
+        if trimmed.is_empty() {
+            flush_chunk_part(mut cur_text, cur_line, cur_heading, mut parts, eff_max, eff_overlap)
+            i = i + 1u64
+            continue
+        }
+        if parse_atx_heading(line) is .Some(h_text) {
+            flush_chunk_part(mut cur_text, cur_line, cur_heading, mut parts, eff_max, eff_overlap)
+            cur_heading = h_text
+            cur_line = i
+            cur_text.push_str(line)
+            i = i + 1u64
+            continue
+        }
+        if line.starts_with("- ") {
+            flush_chunk_part(mut cur_text, cur_line, cur_heading, mut parts, eff_max, eff_overlap)
+        }
+        if cur_text.is_empty() {
+            cur_line = i
+        } else {
+            cur_text.push_byte(10u8)
+        }
+        cur_text.push_str(line)
+        i = i + 1u64
+    }
+    flush_chunk_part(mut cur_text, cur_line, cur_heading, mut parts, eff_max, eff_overlap)
+
+    if parts.is_empty() {
+        let wc = split_ws_words(title).len()
+        return [MarkdownChunk {
+            doc_id: doc_id.clone()
+            heading: ""
+            text: format_chunk_text(title, "", "")
+            start_line: 0u64
+            word_count: wc
+        }]
+    }
+
+    let chunks: Vec<MarkdownChunk> = []
+    let acc_words: Vec<str> = []
+    let acc_body = std.text.Builder.new()
+    let acc_line = parts[0u64].start_line
+    let acc_heading = parts[0u64].heading.clone()
+
+    for p_idx in 0..parts.len() {
+        let p = parts[p_idx]
+        let heading_changed = !acc_words.is_empty() && p.heading != acc_heading
+        let would_overflow = !acc_words.is_empty() && acc_words.len() + p.words.len() > eff_max
+        if heading_changed || would_overflow {
+            chunks.push(MarkdownChunk {
+                doc_id: doc_id.clone()
+                heading: acc_heading.clone()
+                text: format_chunk_text(title, acc_heading, acc_body.to_str())
+                start_line: acc_line
+                word_count: acc_words.len()
+            })
+            if chunks.len() >= MAX_CHUNKS_PER_NOTE {
+                return chunks
+            }
+            // Carry bounded overlap within the same heading section when it fits
+            let next_words: Vec<str> = []
+            let next_body = std.text.Builder.new()
+            if !heading_changed && eff_overlap > 0u64 && p.words.len() < eff_max {
+                let take = std.num.min(eff_overlap, std.num.min(acc_words.len(), eff_max - p.words.len()))
+                let start_ov = acc_words.len() - take
+                let k = start_ov
+                while k < acc_words.len() {
+                    if !next_body.is_empty() {
+                        next_body.push_byte(32u8)
+                    }
+                    next_body.push_str(acc_words[k])
+                    next_words.push(acc_words[k].clone())
+                    k = k + 1u64
+                }
+            }
+            acc_words = next_words
+            acc_body = next_body
+            acc_line = p.start_line
+            acc_heading = p.heading.clone()
+        }
+        if acc_body.is_empty() {
+            acc_line = p.start_line
+            acc_heading = p.heading.clone()
+        } else {
+            acc_body.push_byte(32u8)
+        }
+        acc_body.push_str(p.text)
+        for k in 0..p.words.len() {
+            acc_words.push(p.words[k].clone())
+        }
+    }
+    if !acc_words.is_empty() && chunks.len() < MAX_CHUNKS_PER_NOTE {
+        chunks.push(MarkdownChunk {
+            doc_id: doc_id.clone()
+            heading: acc_heading.clone()
+            text: format_chunk_text(title, acc_heading, acc_body.to_str())
+            start_line: acc_line
+            word_count: acc_words.len()
+        })
+    }
+    chunks
+}
+
+priv fn strip_md_line_marker(line: str) -> str {
+    let t = line.trim()
+    for _pass in 0..3u64 {
+        let b: [u8] = t
+        if b.is_empty() {
+            break
+        }
+        let cut = 0u64
+        if b[0u64] == 35u8 {
+            // ATX heading: #{1,6} + space
+            let h = 0u64
+            while h < b.len() && h < 6u64 && b[h] == 35u8 {
+                h = h + 1u64
+            }
+            if h < b.len() && (b[h] == 32u8 || b[h] == 9u8) {
+                cut = h + 1u64
+            }
+        } else if b[0u64] == 62u8 {
+            // Blockquote: >
+            cut = 1u64
+        } else if (b[0u64] == 45u8 || b[0u64] == 42u8 || b[0u64] == 43u8)
+            && b.len() >= 2u64
+            && (b[1u64] == 32u8 || b[1u64] == 9u8)
+        {
+            // Bullet list + optional task box `[x] `
+            cut = 2u64
+            while cut < b.len() && (b[cut] == 32u8 || b[cut] == 9u8) {
+                cut = cut + 1u64
+            }
+            if cut + 3u64 < b.len()
+                && b[cut] == 91u8
+                && b[cut + 2u64] == 93u8
+                && (b[cut + 3u64] == 32u8 || b[cut + 3u64] == 9u8)
+            {
+                cut = cut + 4u64
+            }
+        } else if b[0u64] >= 48u8 && b[0u64] <= 57u8 {
+            // Numbered list: 1. or 1)
+            let d = 0u64
+            while d < b.len() && b[d] >= 48u8 && b[d] <= 57u8 {
+                d = d + 1u64
+            }
+            if d + 1u64 < b.len()
+                && (b[d] == 46u8 || b[d] == 41u8)
+                && (b[d + 1u64] == 32u8 || b[d + 1u64] == 9u8)
+            {
+                cut = d + 2u64
+            }
+        }
+        if cut == 0u64 {
+            break
+        }
+        let rest = std.bytes.Bytes.with_capacity(b.len() - cut)
+        rest.push_bytes(b[cut..b.len()])
+        t = (rest.to_str() ?? "").trim()
+    }
+    t
+}
+
+/// Extracts a clean search excerpt starting at `start_line`, skipping code fences and Markdown markers.
+pub fn passage_excerpt(content: str, start_line: u64, max_chars: u64) -> str {
+    let lines = split_lines_crlf(content)
+    let sb = std.text.Builder.new()
+    let i = start_line
+    while i < lines.len() {
+        let trimmed = lines[i].trim()
+        i = i + 1u64
+        if trimmed.is_empty() || trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            continue
+        }
+        let cleaned = strip_md_line_marker(trimmed)
+        if cleaned.is_empty() {
+            continue
+        }
+        if !sb.is_empty() {
+            sb.push_byte(32u8)
+        }
+        sb.push_str(cleaned)
+        if utf16_len(sb.to_str()) >= max_chars {
+            break
+        }
+    }
+    sb.finish()
+}
+
+// =============================================================================
+// 3. L2-Normalized Sparse Vectors & Cosine Similarity
+// =============================================================================
+
+/// Computes the Euclidean (L2) norm of a sparse vector.
+pub fn sparse_norm(v: SparseVector) -> f64 {
+    let sum_sq = 0.0
+    for i in 0..v.entries.len() {
+        let w = v.entries[i].weight
+        sum_sq = sum_sq + w * w
+    }
+    std.f64.sqrt(std.f64.max(sum_sq, 0.0))
+}
+
+/// Sorts, merges duplicate terms, drops non-positive/non-finite weights, and L2-normalizes.
+pub fn normalize_sparse(move entries: Vec<SparseTerm>) -> SparseVector {
+    let clean: Vec<SparseTerm> = []
+    for item in move entries {
+        if !item.term.is_empty() && item.weight.is_finite() && item.weight > 0.0 {
+            clean.push(move item)
+        }
+    }
+    if clean.is_empty() {
+        return SparseVector { entries: [] }
+    }
+    clean.sort_by(|a: SparseTerm, b: SparseTerm| std.text.cmp(a.term, b.term))
+
+    let merged: Vec<SparseTerm> = []
+    for item in move clean {
+        if !merged.is_empty() && merged[merged.len() - 1u64].term == item.term {
+            let last = merged.len() - 1u64
+            merged[last].weight = merged[last].weight + item.weight
+        } else {
+            merged.push(move item)
+        }
+    }
+
+    let sum_sq = 0.0
+    for i in 0..merged.len() {
+        let w = merged[i].weight
+        sum_sq = sum_sq + w * w
+    }
+    let norm = std.f64.sqrt(sum_sq)
+    if !norm.is_finite() || norm <= 0.0 {
+        return SparseVector { entries: [] }
+    }
+    let out: Vec<SparseTerm> = Vec.with_capacity(merged.len())
+    for item in move merged {
+        out.push(SparseTerm {
+            term: item.term
+            weight: item.weight / norm
+        })
+    }
+    SparseVector { entries: out }
+}
+
+/// Computes exact symmetric cosine similarity in `[0.0, 1.0]` between two L2-normalized sparse vectors.
+pub fn sparse_cosine(a: SparseVector, b: SparseVector) -> f64 {
+    let i = 0u64
+    let j = 0u64
+    let dot = 0.0
+    let na = a.entries.len()
+    let nb = b.entries.len()
+    while i < na && j < nb {
+        let ord = std.text.cmp(a.entries[i].term, b.entries[j].term)
+        match ord {
+            .Equal => {
+                dot = dot + a.entries[i].weight * b.entries[j].weight
+                i = i + 1u64
+                j = j + 1u64
+            }
+            .Less => {
+                i = i + 1u64
+            }
+            .Greater => {
+                j = j + 1u64
+            }
+        }
+    }
+    if !dot.is_finite() {
+        return 0.0
+    }
+    std.f64.clamp(dot, 0.0, 1.0)
+}
+
+// =============================================================================
+// 4. Local Offline TF-IDF / BM25 Sparse Vector Index
+// =============================================================================
+
+struct IndexedChunkRecord {
+    heading: str
+    start_line: u64
+    token_count: u64
+    term_freqs: Map<str, u64>
+}
+
+struct IndexedDocRecord {
+    doc_id: str
+    content: str
+    chunks: Vec<IndexedChunkRecord>
+}
+
+/// Offline sparse-vector semantic search index over Markdown notes (TF-IDF & Okapi BM25).
+pub struct SemanticIndex {
+    docs: Map<str, IndexedDocRecord>
+    df: Map<str, u64>
+    total_chunks: u64
+    total_tokens: u64
+}
+
+/// Creates an empty offline `SemanticIndex`.
+pub fn SemanticIndex.new() -> SemanticIndex {
+    SemanticIndex {
+        docs: Map.new<str, IndexedDocRecord>()
+        df: Map.new<str, u64>()
+        total_chunks: 0u64
+        total_tokens: 0u64
+    }
+}
+
+/// Returns the number of indexed documents.
+pub fn SemanticIndex.doc_count(idx: SemanticIndex) -> u64 {
+    idx.docs.len()
+}
+
+/// Returns the total number of indexed chunks across all documents.
+pub fn SemanticIndex.chunk_count(idx: SemanticIndex) -> u64 {
+    idx.total_chunks
+}
+
+/// Returns `true` iff `doc_id` is currently present in the index.
+pub fn SemanticIndex.contains(idx: SemanticIndex, doc_id: str) -> bool {
+    idx.docs.contains(doc_id)
+}
+
+/// Removes `doc_id` from the index and updates corpus DF/token statistics exactly.
+/// Returns `true` if the document existed.
+pub fn SemanticIndex.remove(mut idx: SemanticIndex, doc_id: str) -> bool {
+    let old = match idx.docs.remove(doc_id) {
+        .Some(rec) => rec
+        .None => return false
+    }
+    for ch in move old.chunks {
+        if idx.total_chunks > 0u64 {
+            idx.total_chunks = idx.total_chunks - 1u64
+        }
+        if idx.total_tokens >= ch.token_count {
+            idx.total_tokens = idx.total_tokens - ch.token_count
+        } else {
+            idx.total_tokens = 0u64
+        }
+        let keys = ch.term_freqs.keys_view()
+        for t in keys {
+            let cur_df = match idx.df.get_view(t) {
+                .Some(c) => c.to_owned()
+                .None => 0u64
+            }
+            if cur_df <= 1u64 {
+                let _ = idx.df.remove(t)
+            } else {
+                idx.df.insert(t.clone(), cur_df - 1u64)
+            }
+        }
+    }
+    true
+}
+
+/// Upserts a document using custom chunk word limit and bounded overlap.
+pub fn SemanticIndex.upsert_with(
+    mut idx: SemanticIndex
+    doc_id: str
+    title: str
+    content: str
+    max_words: u64
+    overlap_words: u64
+) {
+    let _ = idx.remove(doc_id)
+    let raw_chunks = chunk_markdown(doc_id, title, content, max_words, overlap_words)
+    let chunk_recs: Vec<IndexedChunkRecord> = Vec.with_capacity(raw_chunks.len())
+    for ch in move raw_chunks {
+        let toks = tokenize_for_index(ch.text)
+        let tf = Map.new<str, u64>()
+        let tok_count = toks.len()
+        for tok in move toks {
+            let prev = match tf.get_view(tok) {
+                .Some(c) => c.to_owned()
+                .None => 0u64
+            }
+            tf.insert(move tok, prev + 1u64)
+        }
+        let tf_keys = tf.keys_view()
+        for term in tf_keys {
+            let prev_df = match idx.df.get_view(term) {
+                .Some(c) => c.to_owned()
+                .None => 0u64
+            }
+            idx.df.insert(term.clone(), prev_df + 1u64)
+        }
+        idx.total_chunks = idx.total_chunks + 1u64
+        idx.total_tokens = idx.total_tokens + tok_count
+        chunk_recs.push(IndexedChunkRecord {
+            heading: ch.heading
+            start_line: ch.start_line
+            token_count: tok_count
+            term_freqs: tf
+        })
+    }
+    let rec = IndexedDocRecord {
+        doc_id: doc_id.clone()
+        content: content.clone()
+        chunks: chunk_recs
+    }
+    idx.docs.insert(doc_id.clone(), move rec)
+}
+
+/// Upserts a document using default chunking parameters (`DEFAULT_CHUNK_WORDS`, `DEFAULT_CHUNK_OVERLAP`).
+pub fn SemanticIndex.upsert(mut idx: SemanticIndex, doc_id: str, title: str, content: str) {
+    idx.upsert_with(doc_id, title, content, DEFAULT_CHUNK_WORDS, DEFAULT_CHUNK_OVERLAP)
+}
+
+/// Smooth inverse document frequency: `ln((N + 1) / (df + 1)) + 1.0` (always >= 1.0).
+pub fn SemanticIndex.idf(idx: SemanticIndex, term: str) -> f64 {
+    let n = idx.total_chunks.to_f64()
+    let df_val = match idx.df.get_view(term) {
+        .Some(c) => c.to_f64()
+        .None => 0.0
+    }
+    std.f64.ln((n + 1.0) / (df_val + 1.0)) + 1.0
+}
+
+priv fn SemanticIndex.avg_chunk_len(idx: SemanticIndex) -> f64 {
+    if idx.total_chunks == 0u64 || idx.total_tokens == 0u64 {
+        1.0
+    } else {
+        idx.total_tokens.to_f64() / idx.total_chunks.to_f64()
+    }
+}
+
+priv fn SemanticIndex.vector_from_tf(
+    idx: SemanticIndex
+    tf: Map<str, u64>
+    doc_len: u64
+    mode: SemanticModelKind
+) -> SparseVector {
+    let avg_len = idx.avg_chunk_len()
+    let dl = std.f64.max(doc_len.to_f64(), 1.0)
+    let raw: Vec<SparseTerm> = Vec.with_capacity(tf.len())
+    let keys = tf.keys_view()
+    for term in keys {
+        let count = match tf.get_view(term) {
+            .Some(c) => c.to_f64()
+            .None => 0.0
+        }
+        if count <= 0.0 {
+            continue
+        }
+        let idf_w = idx.idf(term)
+        let weight = match mode {
+            .TfIdf => (1.0 + std.f64.ln(count)) * idf_w
+            .Bm25 => {
+                let denom = count + BM25_K1 * (1.0 - BM25_B + BM25_B * (dl / avg_len))
+                idf_w * (count * (BM25_K1 + 1.0)) / std.f64.max(denom, 1e-9)
+            }
+        }
+        raw.push(SparseTerm { term: term.clone(), weight })
+    }
+    normalize_sparse(move raw)
+}
+
+/// Computes the L2-normalized sparse vector for arbitrary text against the index's IDF statistics.
+pub fn SemanticIndex.embed_text(idx: SemanticIndex, text: str, mode: SemanticModelKind) -> SparseVector {
+    let toks = tokenize_for_index(text)
+    let tf = Map.new<str, u64>()
+    let tok_len = toks.len()
+    for tok in move toks {
+        let prev = match tf.get_view(tok) {
+            .Some(c) => c.to_owned()
+            .None => 0u64
+        }
+        tf.insert(move tok, prev + 1u64)
+    }
+    idx.vector_from_tf(tf, tok_len, mode)
+}
+
+/// Searches the index with cosine similarity over TF-IDF or BM25 L2-normalized sparse vectors.
+/// Each document scores by its best matching chunk; ties break deterministically by `doc_id` ascending.
+pub fn SemanticIndex.search(
+    idx: SemanticIndex
+    query: str
+    limit: u64
+    mode: SemanticModelKind
+) -> Vec<SemanticHit> {
+    if limit == 0u64 || idx.total_chunks == 0u64 {
+        return []
+    }
+    let q_vec = idx.embed_text(query, mode)
+    if q_vec.entries.is_empty() {
+        return []
+    }
+    let hits: Vec<SemanticHit> = []
+    let doc_keys = idx.docs.keys_view()
+    for dk in doc_keys {
+        if idx.docs.get_view(dk) is .Some(doc) {
+            let best_score = 0.0
+            let best_line = 0u64
+            let best_heading = ""
+            let found = false
+            for c_idx in 0..doc.chunks.len() {
+                let ch = doc.chunks[c_idx]
+                let c_vec = idx.vector_from_tf(ch.term_freqs, ch.token_count, mode)
+                let score = sparse_cosine(q_vec, c_vec)
+                if score > 0.0 && (!found || score > best_score) {
+                    found = true
+                    best_score = score
+                    best_line = ch.start_line
+                    best_heading = ch.heading.clone()
+                }
+            }
+            if found {
+                hits.push(SemanticHit {
+                    doc_id: doc.doc_id.clone()
+                    score: best_score
+                    best_line
+                    best_heading
+                    excerpt: passage_excerpt(doc.content, best_line, 260u64)
+                })
+            }
+        }
+    }
+    hits.sort_by(|a: SemanticHit, b: SemanticHit| {
+        if a.score > b.score {
+            std.Ordering.Less
+        } else if a.score < b.score {
+            std.Ordering.Greater
+        } else {
+            std.text.cmp(a.doc_id, b.doc_id)
+        }
+    })
+    if hits.len() > limit {
+        hits.truncate(limit)
+    }
+    hits
+}
+
+// =============================================================================
+// 5. Min-Max Convex Hybrid Fusion (`brulion-semantic/src/fusion.rs`)
+// =============================================================================
+
+priv fn min_max_scale(list: [ScoredId]) -> Map<str, f64> {
+    let out = Map.new<str, f64>()
+    if list.is_empty() {
+        return out
+    }
+    let lo = std.f64.INFINITY
+    let hi = std.f64.NEG_INFINITY
+    for i in 0..list.len() {
+        let s = list[i].score
+        if s.is_finite() {
+            if s < lo { lo = s }
+            if s > hi { hi = s }
+        }
+    }
+    if !lo.is_finite() || !hi.is_finite() {
+        return out
+    }
+    for i in 0..list.len() {
+        let item = list[i]
+        if item.score.is_finite() {
+            let scaled = if hi > lo { (item.score - lo) / (hi - lo) } else { 1.0 }
+            out.insert(item.id.clone(), std.f64.clamp(scaled, 0.0, 1.0))
+        }
+    }
+    out
+}
+
+/// Fuses lexical and semantic ranked lists via `alpha * sem + (1 - alpha) * lex`
+/// after min-max scaling each list to `[0.0, 1.0]`. Deterministic tie-breaking by `id` ascending.
+pub fn fuse_convex(lexical: [ScoredId], semantic: [ScoredId], alpha: f64, limit: u64) -> Vec<ScoredId> {
+    let a = if alpha.is_finite() { std.f64.clamp(alpha, 0.0, 1.0) } else { DEFAULT_SEMANTIC_WEIGHT }
+    let lex_map = min_max_scale(lexical)
+    let sem_map = min_max_scale(semantic)
+    let combined = Map.new<str, f64>()
+
+    let lk = lex_map.keys_view()
+    for id in lk {
+        if lex_map.get_view(id) is .Some(v) {
+            combined.insert(id.clone(), (1.0 - a) * v.to_owned())
+        }
+    }
+    let sk = sem_map.keys_view()
+    for id in sk {
+        if sem_map.get_view(id) is .Some(v) {
+            let prev = match combined.get_view(id) {
+                .Some(p) => p.to_owned()
+                .None => 0.0
+            }
+            combined.insert(id.clone(), prev + a * v.to_owned())
+        }
+    }
+
+    let out: Vec<ScoredId> = Vec.with_capacity(combined.len())
+    let ck = combined.keys_view()
+    for id in ck {
+        if combined.get_view(id) is .Some(sc) {
+            out.push(ScoredId { id: id.clone(), score: std.f64.clamp(sc.to_owned(), 0.0, 1.0) })
+        }
+    }
+    out.sort_by(|x: ScoredId, y: ScoredId| {
+        if x.score > y.score {
+            std.Ordering.Less
+        } else if x.score < y.score {
+            std.Ordering.Greater
+        } else {
+            std.text.cmp(x.id, y.id)
+        }
+    })
+    if limit > 0u64 && out.len() > limit {
+        out.truncate(limit)
+    }
+    out
+}

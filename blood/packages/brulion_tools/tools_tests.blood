@@ -1,0 +1,1322 @@
+namespace brulion_tools
+
+// =============================================================================
+// Independent ISO/IEC 18004 QR Verification Helpers (Finder, Format, RS, Decode)
+// =============================================================================
+
+priv fn check_finder_7x7_at(modules: [bool], size: u64, ox: u64, oy: u64) -> bool {
+    for dy in 0..7u64 {
+        for dx in 0..7u64 {
+            let adx = if dx >= 3u64 { dx - 3u64 } else { 3u64 - dx }
+            let ady = if dy >= 3u64 { dy - 3u64 } else { 3u64 - dy }
+            let dist = if adx > ady { adx } else { ady }
+            let expected = dist != 2u64
+            if modules[(oy + dy) * size + (ox + dx)] != expected {
+                return false
+            }
+        }
+    }
+    true
+}
+
+priv fn check_alignment_5x5_at(modules: [bool], size: u64, cx: u64, cy: u64) -> bool {
+    let cx_i = cx.to_i64()
+    let cy_i = cy.to_i64()
+    for dy in -2i64..3i64 {
+        for dx in -2i64..3i64 {
+            let adx = if dx < 0i64 { -dx } else { dx }
+            let ady = if dy < 0i64 { -dy } else { dy }
+            let dist = if adx > ady { adx } else { ady }
+            let expected = dist != 1i64
+            let x = (cx_i + dx).to_u64()
+            let y = (cy_i + dy).to_u64()
+            if modules[y * size + x] != expected {
+                return false
+            }
+        }
+    }
+    true
+}
+
+/// Verifies all 3 standard 7x7 finder patterns, their white separators, timing patterns,
+/// alignment patterns (v2..v10), and the mandatory always-dark module `(8, size - 8)`.
+priv fn verify_qr_structural_patterns(qr: QrMatrix) -> bool {
+    if qr.version < 1u8 || qr.version > 10u8 || qr.mask > 7u8 {
+        return false
+    }
+    let expected_size = 17u64 + 4u64 * qr.version.to_u64()
+    if qr.size != expected_size || qr.modules.len() != expected_size * expected_size {
+        return false
+    }
+    let mods = qr.modules.view_of()
+    let sz = qr.size
+    if !check_finder_7x7_at(mods, sz, 0u64, 0u64) {
+        return false
+    }
+    if !check_finder_7x7_at(mods, sz, sz - 7u64, 0u64) {
+        return false
+    }
+    if !check_finder_7x7_at(mods, sz, 0u64, sz - 7u64) {
+        return false
+    }
+    // White 1-module separators around all 3 finders
+    for i in 0..8u64 {
+        if mods[7u64 * sz + i] || mods[i * sz + 7u64] {
+            return false
+        }
+        if mods[7u64 * sz + (sz - 8u64 + i)] || mods[i * sz + (sz - 8u64)] {
+            return false
+        }
+        if mods[(sz - 8u64) * sz + i] || mods[(sz - 8u64 + i) * sz + 7u64] {
+            return false
+        }
+    }
+    // Always-dark module at (8, size - 8)
+    if !mods[(sz - 8u64) * sz + 8u64] {
+        return false
+    }
+    // Timing patterns (row 6 and col 6 between separators)
+    for i in 8..(sz - 8u64) {
+        let exp = (i % 2u64) == 0u64
+        if mods[6u64 * sz + i] != exp || mods[i * sz + 6u64] != exp {
+            return false
+        }
+    }
+    // Alignment patterns for versions 2..=10
+    let centers = alignment_centers(qr.version)
+    let num_c = centers.len()
+    for i in 0..num_c {
+        for j in 0..num_c {
+            let overlaps_tl = i == 0u64 && j == 0u64
+            let overlaps_tr = i == 0u64 && j + 1u64 == num_c
+            let overlaps_bl = i + 1u64 == num_c && j == 0u64
+            if !overlaps_tl && !overlaps_tr && !overlaps_bl {
+                if !check_alignment_5x5_at(mods, sz, centers[j], centers[i]) {
+                    return false
+                }
+            }
+        }
+    }
+    // Standalone SVG envelope
+    qr.svg.starts_with("<svg ") && qr.svg.ends_with("</svg>") && qr.svg.contains("viewBox=")
+}
+
+/// Independent ISO/IEC 18004 decoder for our Versions 1–10 Byte-mode QR matrix:
+/// reads format info (both copies must match!), verifies version info (v7..v10), unmasks data,
+/// extracts zigzag codewords, de-interleaves blocks, verifies Reed-Solomon syndromes == 0 for
+/// every block and every generator root `alpha^0..alpha^{d-1}`, and decodes UTF-8 payload bytes.
+priv fn verify_and_decode_qr_matrix(qr: QrMatrix) -> Option<str> {
+    if !verify_qr_structural_patterns(qr) {
+        return .None
+    }
+    let sz = qr.size
+    let mods = qr.modules.view_of()
+
+    // Read Format Copy 1 (bits 0..14)
+    let fmt1 = 0u32
+    for i in 0..6u64 {
+        if mods[i * sz + 8u64] {
+            fmt1 = fmt1 | (1u32 << i.to_u32())
+        }
+    }
+    if mods[7u64 * sz + 8u64] {
+        fmt1 = fmt1 | (1u32 << 6u32)
+    }
+    if mods[8u64 * sz + 8u64] {
+        fmt1 = fmt1 | (1u32 << 7u32)
+    }
+    if mods[8u64 * sz + 7u64] {
+        fmt1 = fmt1 | (1u32 << 8u32)
+    }
+    for i in 9..15u64 {
+        if mods[8u64 * sz + (14u64 - i)] {
+            fmt1 = fmt1 | (1u32 << i.to_u32())
+        }
+    }
+
+    // Read Format Copy 2 (bits 0..14)
+    let fmt2 = 0u32
+    for i in 0..8u64 {
+        if mods[8u64 * sz + (sz - 1u64 - i)] {
+            fmt2 = fmt2 | (1u32 << i.to_u32())
+        }
+    }
+    for i in 8..15u64 {
+        if mods[(sz - 15u64 + i) * sz + 8u64] {
+            fmt2 = fmt2 | (1u32 << i.to_u32())
+        }
+    }
+    if fmt1 != fmt2 {
+        return .None
+    }
+
+    let ecc = if fmt1 == qr_format_bits(.Low, qr.mask) {
+        QrEcc.Low
+    } else if fmt1 == qr_format_bits(.Medium, qr.mask) {
+        QrEcc.Medium
+    } else {
+        return .None
+    }
+
+    // Verify Version info copies for v7..v10
+    if qr.version >= 7u8 {
+        let expected_v = qr_version_bits(qr.version)
+        let v1 = 0u32
+        let v2 = 0u32
+        for i in 0..18u64 {
+            let a = sz - 11u64 + (i % 3u64)
+            let b = i / 3u64
+            if mods[b * sz + a] {
+                v1 = v1 | (1u32 << i.to_u32())
+            }
+            if mods[a * sz + b] {
+                v2 = v2 | (1u32 << i.to_u32())
+            }
+        }
+        if v1 != expected_v || v2 != expected_v {
+            return .None
+        }
+    }
+
+    // Reconstruct function-module mask for this version
+    let dummy_mods: Vec<bool> = []
+    let is_func: Vec<bool> = []
+    for _ in 0..(sz * sz) {
+        dummy_mods.push(false)
+        is_func.push(false)
+    }
+    draw_function_patterns(mut dummy_mods, mut is_func, sz, qr.version, ecc)
+
+    // Unmask and read zigzag bits
+    let unmasked = apply_mask(mods, is_func.view_of(), sz, qr.mask)
+    let spec = qr_version_spec(qr.version, ecc)
+    let raw_bits: Vec<bool> = []
+    let right = sz - 1u64
+    let upward = true
+    while right >= 1u64 {
+        if right == 6u64 {
+            right = 5u64
+        }
+        for step in 0..sz {
+            let y = if upward { sz - 1u64 - step } else { step }
+            for col_off in 0..2u64 {
+                let x = right - col_off
+                let idx = y * sz + x
+                if !is_func[idx] {
+                    raw_bits.push(unmasked[idx])
+                }
+            }
+        }
+        upward = !upward
+        if right < 2u64 {
+            break
+        }
+        right = right - 2u64
+    }
+
+    if raw_bits.len() < spec.total_cw * 8u64 {
+        return .None
+    }
+
+    let cw: Vec<u8> = []
+    for i in 0..spec.total_cw {
+        let acc = 0u8
+        for j in 0..8u64 {
+            acc = (acc << 1u8) | (if raw_bits[i * 8u64 + j] { 1u8 } else { 0u8 })
+        }
+        cw.push(acc)
+    }
+
+    // De-interleave blocks and check Reed-Solomon syndromes for EVERY block
+    let num_blocks = spec.num_blocks
+    let num_short_blocks = num_blocks - (spec.total_cw % num_blocks)
+    let short_block_total = spec.total_cw / num_blocks
+    let short_block_data = short_block_total - spec.ec_per_block
+    let max_data_len = if num_short_blocks == num_blocks {
+        short_block_data
+    } else {
+        short_block_data + 1u64
+    }
+
+    let data_blocks: Vec<Vec<u8>> = []
+    let ec_blocks: Vec<Vec<u8>> = []
+    for _ in 0..num_blocks {
+        data_blocks.push([])
+        ec_blocks.push([])
+    }
+
+    let pos = 0u64
+    for i in 0..max_data_len {
+        for b in 0..num_blocks {
+            let limit = if b < num_short_blocks { short_block_data } else { short_block_data + 1u64 }
+            if i < limit {
+                data_blocks[b].push(cw[pos])
+                pos = pos + 1u64
+            }
+        }
+    }
+    for _ in 0..spec.ec_per_block {
+        for b in 0..num_blocks {
+            ec_blocks[b].push(cw[pos])
+            pos = pos + 1u64
+        }
+    }
+
+    let tables = build_gf256_tables()
+    let data_stream: Vec<u8> = []
+    for b in 0..num_blocks {
+        let full_block: Vec<u8> = []
+        for x in data_blocks[b] {
+            full_block.push(x)
+            data_stream.push(x)
+        }
+        for x in ec_blocks[b] {
+            full_block.push(x)
+        }
+        // Every RS codeword polynomial MUST evaluate to 0 at alpha^0..alpha^{ec-1}
+        for r in 0..spec.ec_per_block {
+            if rs_poly_eval_gf256(full_block.view_of(), tables.exp[r]) != 0u8 {
+                return .None
+            }
+        }
+    }
+
+    // Decode Byte-mode bit stream (4-bit mode 0100 + 8/16-bit length + UTF-8 bytes)
+    let dbits: Vec<bool> = []
+    for byte_val in data_stream {
+        let k = 8u64
+        while k > 0u64 {
+            k = k - 1u64
+            dbits.push(((byte_val.to_u64() >> k) & 1u64) != 0u64)
+        }
+    }
+    let mode = (if dbits[0u64] { 8u64 } else { 0u64 })
+        | (if dbits[1u64] { 4u64 } else { 0u64 })
+        | (if dbits[2u64] { 2u64 } else { 0u64 })
+        | (if dbits[3u64] { 1u64 } else { 0u64 })
+    if mode != 4u64 {
+        return .None
+    }
+    let count_bits = if qr.version >= 10u8 { 16u64 } else { 8u64 }
+    let byte_len = 0u64
+    for i in 0..count_bits {
+        byte_len = (byte_len << 1u64) | (if dbits[4u64 + i] { 1u64 } else { 0u64 })
+    }
+    let header_end = 4u64 + count_bits
+    if header_end + byte_len * 8u64 > dbits.len() {
+        return .None
+    }
+    let payload = std.bytes.Bytes.with_capacity(byte_len)
+    for i in 0..byte_len {
+        let bval = 0u8
+        for j in 0..8u64 {
+            bval = (bval << 1u8) | (if dbits[header_end + i * 8u64 + j] { 1u8 } else { 0u8 })
+        }
+        payload.push_byte(bval)
+    }
+    match (try payload.to_str()) {
+        .Ok(s) => .Some(s)
+        .Err(_) => .None
+    }
+}
+
+// =============================================================================
+// Unit Tests: QR Code Encoder, page_qr, and Deep-Link Receiver
+// =============================================================================
+
+test "GF(256) log/antilog table, BCH format/version vectors, and QR v1..v10 round-trip decode" {
+    let tables = build_gf256_tables()
+    let samples: Vec<u8> = [0u8, 1u8, 2u8, 3u8, 7u8, 16u8, 0x53u8, 0xCAu8, 0x80u8, 0xFFu8]
+    for a in samples {
+        for b in samples {
+            assert gf_mul(tables, a, b) == gf256_mul_pure(a, b)
+        }
+    }
+
+    // Exact ISO/IEC 18004 Table A.1 Reed-Solomon generator polynomials (degrees 7 and 10)
+    assert rs_generator_poly(tables, 7u64) == [1u8, 127u8, 122u8, 154u8, 164u8, 11u8, 68u8, 117u8]
+    assert rs_generator_poly(tables, 10u64) == [1u8, 216u8, 194u8, 159u8, 111u8, 199u8, 94u8, 95u8, 113u8, 157u8, 193u8]
+
+    // Exact ISO/IEC 18004 Annex C & Annex D test vectors
+    assert qr_format_bits(.Low, 0u8) == 0x77C4u32
+    assert qr_format_bits(.Medium, 0u8) == 0x5412u32
+    assert qr_version_bits(7u8) == 0x07C94u32
+    assert qr_version_bits(8u8) == 0x085BCu32
+    assert qr_version_bits(9u8) == 0x09A99u32
+    assert qr_version_bits(10u8) == 0x0A4D3u32
+
+    // Version 1..10 boundary round-trip through full unmask + de-interleave + RS syndrome + decode
+    let short_pl = "Zażółć!"
+    let q1 = qr_encode(short_pl)?
+    assert q1.version == 1u8
+    assert q1.size == 21u64
+    assert verify_and_decode_qr_matrix(q1) == .Some(short_pl.clone())
+
+    // Explicit Level L and Level M encoding across single-block & multi-block versions (v1, v4, v7, v10)
+    let make_payload = std.text.Builder.with_capacity(280u64)
+    for i in 0..271u64 {
+        let ch = (65u64 + (i % 26u64)).to_u8()
+        make_payload.push_byte(ch)
+    }
+    let full_271 = make_payload.finish()
+    assert full_271.len() == 271u64
+
+    let q10_l = qr_encode(full_271)?
+    assert q10_l.version == 10u8
+    assert q10_l.size == 57u64
+    assert q10_l.modules.len() == 3249u64
+    assert verify_and_decode_qr_matrix(q10_l) == .Some(full_271.clone())
+
+    // v7-M (multi-block + 18-bit version info)
+    let v7_payload = slice_utf8_bytes(full_271, 0u64, 120u64)
+    let q7_m = qr_encode_ecc(v7_payload, .Medium)?
+    assert q7_m.version == 7u8
+    assert q7_m.size == 45u64
+    assert verify_and_decode_qr_matrix(q7_m) == .Some(v7_payload)
+
+    // v10-M exact max capacity (213 bytes) vs 214 bytes rejected
+    let v10_m_payload = slice_utf8_bytes(full_271, 0u64, 213u64)
+    let q10_m = qr_encode_ecc(v10_m_payload, .Medium)?
+    assert q10_m.version == 10u8
+    assert verify_and_decode_qr_matrix(q10_m) == .Some(v10_m_payload)
+
+    let v10_m_over = slice_utf8_bytes(full_271, 0u64, 214u64)
+    assert (try qr_encode_ecc(v10_m_over, .Medium)) is .Err(.PayloadTooLarge)
+
+    // Fail-closed on empty and > 271 bytes
+    assert (try qr_encode("")) is .Err(.InvalidInput(_))
+    assert (try qr_encode("${full_271}X")) is .Err(.PayloadTooLarge)
+}
+
+test "page_qr and qr_receive round-trip Polish paths and fail closed on unsafe payloads" {
+    let qr = page_qr("Projekty/Zażółć gęślą")?
+    assert verify_qr_structural_patterns(qr)
+    let decoded_uri = verify_and_decode_qr_matrix(qr)
+    let .Some(uri) = decoded_uri else {
+        assert false
+        return
+    }
+    assert uri.starts_with("brulion://open?page=")
+    let action = qr_receive(uri)?
+    assert action == QrReceiveAction.OpenPage { rel_path: "Projekty/Zażółć gęślą.md" }
+
+    // Capture deep-link & plain UTF-8 note text
+    let cap_act = qr_receive("brulion://capture?text=Zadzwoni%C4%87%20jutro%20o%209")?
+    assert cap_act == QrReceiveAction.CaptureText { text: "Zadzwonić jutro o 9" }
+
+    let plain_act = qr_receive("Notatka z żółwiem\nDruga linia")?
+    assert plain_act == QrReceiveAction.PlainNote { text: "Notatka z żółwiem\nDruga linia" }
+
+    // Reject path escapes in page_qr
+    assert (try page_qr("../etc/passwd")) is .Err(.InvalidPath)
+    assert (try page_qr("/etc/passwd")) is .Err(.InvalidPath)
+    assert (try page_qr(".brulion/config.json")) is .Err(.InvalidPath)
+    assert (try page_qr("CON.md")) is .Err(.InvalidPath)
+
+    // Reject dangerous URI schemes, traversal, hidden paths, control bytes, and bad escapes in qr_receive
+    assert (try qr_receive("javascript:alert(1)")) is .Err(.UnsafePayload(_))
+    assert (try qr_receive("  JaVaScRiPt:alert(1)")) is .Err(.UnsafePayload(_))
+    assert (try qr_receive("file:///etc/passwd")) is .Err(.UnsafePayload(_))
+    assert (try qr_receive("data:text/html,<script>alert(1)</script>")) is .Err(.UnsafePayload(_))
+    assert (try qr_receive("vbscript:msgbox(1)")) is .Err(.UnsafePayload(_))
+    assert (try qr_receive("brulion://open?page=..%2F..%2Fetc%2Fpasswd")) is .Err(.InvalidPath)
+    assert (try qr_receive("brulion://open?page=%2Fetc%2Fpasswd")) is .Err(.InvalidPath)
+    assert (try qr_receive("brulion://open?page=.brulion%2Fconfig.json")) is .Err(.InvalidPath)
+    assert (try qr_receive("brulion://open?page=CON")) is .Err(.InvalidPath)
+    assert (try qr_receive("brulion://open?page=bad%00path.md")) is .Err(.UnsafePayload(_))
+    assert (try qr_receive("brulion://exec?cmd=whoami")) is .Err(.UnsafePayload(_))
+    assert (try qr_receive("hello\u{0007}world")) is .Err(.UnsafePayload(_))
+    assert (try qr_receive("brulion://open?page=%ZZ")) is .Err(.InvalidInput(_))
+    assert (try qr_receive("   ")) is .Err(.InvalidInput(_))
+}
+
+// =============================================================================
+// Unit Tests: Trilingual Spellcheck & Vault Persistence
+// =============================================================================
+
+@budget(max_heap_allocs: 0)
+priv fn zero_alloc_kernels_probe(a: str, b: str, x: u8, y: u8) -> u64 {
+    damerau_byte_lower_bound(a, b) + gf256_mul_pure(x, y).to_u64()
+}
+
+test "damerau_levenshtein handles ASCII, Polish, German, and zero-alloc budget kernels" {
+    assert damerau_levenshtein("", "") == 0u64
+    assert damerau_levenshtein("ab", "ba") == 1u64
+    assert damerau_levenshtein("żółw", "żółw") == 0u64
+    assert damerau_levenshtein("żółw", "óżłw") == 1u64
+    assert damerau_levenshtein("straße", "srtaße") == 1u64
+    assert damerau_levenshtein("straße", "satrße") == 2u64
+    assert damerau_levenshtein("bücher", "bühcer") == 1u64
+    assert damerau_levenshtein("zażółć", "zazolc") == 4u64
+    assert damerau_levenshtein("notatka", "ntoatka") == 1u64
+    assert damerau_levenshtein("hello", "helo") == 1u64
+    assert zero_alloc_kernels_probe("abcdef", "a", 0x53u8, 0xCAu8) >= 1u64
+}
+
+test "spell_check skips Markdown syntax and spell_suggest prioritizes diacritics and transpositions" {
+    let md = "---\ntitle: XyzzyFrontmatter\nweirdkey: qwertzuiop\n---\n# Notatka\nDzisiaj mam zolw oraz ntoatka i helo na strasse.\nZobacz [[XyzzyLink]] oraz ![[XyzzyEmbed]] i #xyzzytag/sub oraz `xyzzy_code` i https://xyzzy.example/foo.\n[badwrod](https://xyzzy.invalid/dest) $$$$xyzzymath$$$$ $$inlinemath$$ %%xyzzycomment%% ^xyzzyblk 2026 v2 TODO\n```rust\nlet xyzzy_in_fence = 42;\n```\n"
+    let cfg = default_spell_config()
+    let issues = spell_check(md, cfg, [], [])
+
+    // Exactly 5 prose typos: zolw, ntoatka, helo, strasse, badwrod (zero syntax leaks!)
+    assert issues.len() == 5u64
+    assert issues[0u64].word == "zolw"
+    assert issues[0u64].line == 6u64
+    assert !issues[0u64].suggestions.is_empty()
+    assert issues[0u64].suggestions[0u64] == "żółw"
+
+    assert issues[1u64].word == "ntoatka"
+    assert issues[1u64].suggestions[0u64] == "notatka"
+
+    assert issues[2u64].word == "helo"
+    assert issues[2u64].suggestions[0u64] == "hello"
+
+    assert issues[3u64].word == "strasse"
+    assert issues[3u64].suggestions[0u64] == "straße"
+
+    assert issues[4u64].word == "badwrod"
+    assert issues[4u64].line == 8u64
+
+    // Disabled config reports zero issues
+    let off_cfg = SpellConfig { enabled: false, languages: ["pl", "en", "de"] }
+    assert spell_check(md, off_cfg, [], []).is_empty()
+
+    // Diacritic-folded suggestion ranking
+    let s_pl = spell_suggest("ksiazka", cfg, [], 3u64)
+    assert !s_pl.is_empty() && s_pl[0u64] == "książka"
+}
+
+test "spell vault persistence: dictionary.txt, spell-config.json, ignore list, and SpellEngine" {
+    provide { std.sys.MemFs } {
+        let _ = brulion_vault.init_vault("/notatki")?
+
+        // Default config before write
+        let c0 = spell_get_config("/notatki")?
+        assert c0.enabled
+        assert c0.languages == ["pl", "en", "de"]
+
+        // Persist custom config & reject unknown language
+        let saved = spell_set_config("/notatki", SpellConfig { enabled: true, languages: ["pl", "EN", "pl"] })?
+        assert saved.languages == ["pl", "en"]
+        assert spell_get_config("/notatki")? == saved
+        assert (try spell_set_config("/notatki", SpellConfig { enabled: true, languages: ["xx"] })) is .Err(.InvalidInput(_))
+
+        // Add custom words to .brulion/dictionary.txt (sorted, deduplicated, newline-safe)
+        let d1 = spell_add_word("/notatki", "Brulionek")?
+        let d2 = spell_add_word("/notatki", "Akwilon")?
+        let d3 = spell_add_word("/notatki", "brulionek")?
+        assert d1 == ["brulionek"]
+        assert d2 == ["akwilon", "brulionek"]
+        assert d3 == ["akwilon", "brulionek"]
+        assert std.sys.Fs.read_text("/notatki/.brulion/dictionary.txt")? == "akwilon\nbrulionek\n"
+
+        // Reject newline/control injection in dictionary words
+        assert (try spell_add_word("/notatki", "bad\nword")) is .Err(.InvalidInput(_))
+        assert (try spell_add_word("/notatki", "two words")) is .Err(.InvalidInput(_))
+        assert (try spell_add_word("/notatki", "   ")) is .Err(.InvalidInput(_))
+
+        // SpellEngine loads vault state and respects both custom_words and session ignore
+        let eng = SpellEngine.load_from_vault("/notatki")?
+        assert eng.check("Brulionek i Akwilon to dobre słowa.").len() == 1u64 // "słowa" not in compact core
+        eng.ignore_word("słowa")?
+        assert eng.check("Brulionek i Akwilon to dobre słowa.").is_empty()
+    }
+}
+
+// =============================================================================
+// Unit Tests: Home-Screen Widgets & Local Media Models
+// =============================================================================
+
+test "build_widget_snapshot and idempotent apply_widget_inbox over MemFs" {
+    provide { std.sys.MemFs } {
+        let _ = brulion_vault.init_vault("/notatki")?
+        let idx = brulion_index.VaultIndex.new()
+        let today = brulion_dates.Date { year: 2026i64, month: 12u8, day: 26u8 }
+        let now = brulion_dates.DateTime {
+            date: today
+            time: .Some(brulion_dates.Time { hour: 10u8, minute: 30u8 })
+        }
+
+        let _ = idx.upsert(
+            "Projekty/Plan.md",
+            "# Plan\n- [ ] Zaległe zadanie 📅 2026-12-20\n- [ ] Dzisiejsze ważne zadanie 📅 2026-12-26 ⏫\n- [ ] Przyszłe zadanie 📅 2026-12-30\n- [x] Zrobione zadanie 📅 2026-12-26\n",
+        )?
+        let _ = idx.upsert(
+            "Archiwum.md",
+            "---\ntasks: ignore\n---\n- [ ] Ignorowane 📅 2026-12-20\n",
+        )?
+        let _ = idx.upsert(
+            "Nawyki.md",
+            "- Czytanie\n  habit:: every day\n- Bieganie\n  nawyk:: codziennie\n",
+        )?
+        let _ = idx.upsert(
+            "journals/2026-12-26.md",
+            "# 2026-12-26\n- [x] Czytanie 30 min\n- [ ] Bieganie 5 km\n",
+        )?
+
+        let snap = build_widget_snapshot(
+            idx,
+            now,
+            ["Projekty/Plan", "../escape.md", "projekty/plan.md", "Nawyki.md"],
+        )
+        assert snap.today_date == "2026-12-26"
+        assert snap.generated_at == "2026-12-26 10:30"
+        assert snap.overdue_count == 1u64
+        assert snap.due_today_count == 1u64
+        assert snap.open_tasks.len() == 4u64
+        assert snap.open_tasks[0u64].overdue
+        assert snap.open_tasks[1u64].due_today
+        assert snap.habit_total == 2u64
+        assert snap.habit_done == 1u64
+        assert snap.pinned_pages == ["Projekty/Plan.md", "Nawyki.md"]
+
+        // Apply inbox batch with natural Polish date & duplicate ID inside same batch
+        let batch1: Vec<WidgetInboxItem> = [
+            WidgetInboxItem { id: "w-1", text: "Zadzwonić jutro o 9", created_at: "2026-12-26T10:30:00Z" }
+            WidgetInboxItem { id: "w-2", text: "Kupić kawę", created_at: "2026-12-26T10:31:00Z" }
+            WidgetInboxItem { id: "w-1", text: "Duplikat w tej samej paczce", created_at: "2026-12-26T10:32:00Z" }
+        ]
+        let r1 = apply_widget_inbox("/notatki", batch1, now)?
+        assert r1.applied_count == 2u64
+        assert r1.skipped_duplicate_count == 1u64
+        assert r1.journal_path == "journals/2026-12-26.md"
+
+        let journal_after_1 = brulion_vault.read_note("/notatki", "journals/2026-12-26.md")?
+        assert journal_after_1.contains("- [ ] Zadzwonić ⏰ 2026-12-27 09:00\n")
+        assert journal_after_1.contains("- [ ] Kupić kawę\n")
+        assert !journal_after_1.contains("Duplikat")
+
+        // Re-applying exact same batch MUST be 100% idempotent
+        let r2 = apply_widget_inbox("/notatki", batch1, now)?
+        assert r2.applied_count == 0u64
+        assert r2.skipped_duplicate_count == 3u64
+        assert brulion_vault.read_note("/notatki", "journals/2026-12-26.md")? == journal_after_1
+
+        // Mixed batch applies ONLY the new ID
+        let batch2: Vec<WidgetInboxItem> = [
+            WidgetInboxItem { id: "w-2", text: "Kupić kawę", created_at: "2026-12-26T10:31:00Z" }
+            WidgetInboxItem { id: "w-3", text: "Sprawdzić budżet", created_at: "2026-12-26T10:35:00Z" }
+        ]
+        let r3 = apply_widget_inbox("/notatki", batch2, now)?
+        assert r3.applied_count == 1u64
+        assert r3.skipped_duplicate_count == 1u64
+        let journal_after_3 = brulion_vault.read_note("/notatki", "journals/2026-12-26.md")?
+        assert journal_after_3.contains("- [ ] Sprawdzić budżet\n")
+    }
+}
+
+test "media_models_status and media_model_action verify/delete genuinely and fail closed on download" {
+    provide { std.sys.MemFs } {
+        let _ = brulion_vault.init_vault("/notatki")?
+
+        // Fresh vault: all catalog models uninstalled
+        let st0 = media_models_status("/notatki")?
+        assert st0.len() == 7u64
+        for m in st0 {
+            assert !m.installed && m.size_bytes == 0u64
+        }
+
+        // Seed installed models inside .brulion/models/
+        std.sys.Fs.make_dir_all("/notatki/.brulion/models")?
+        std.sys.write_text("/notatki/.brulion/models/whisper-tiny.bin", "GGML_FAKE_WEIGHTS_BYTES_12345")?
+        std.sys.write_text("/notatki/.brulion/models/custom-ocr.traineddata", "TESSDATA_PAYLOAD")?
+        std.sys.write_text("/notatki/.brulion/models/empty-model.bin", "")?
+
+        let st1 = media_models_status("/notatki")?
+        assert st1.len() == 9u64
+        let found_whisper = false
+        let found_custom = false
+        for m in st1 {
+            if m.id == "whisper-tiny.bin" {
+                assert m.installed && m.size_bytes == 29u64 && m.kind == "whisper"
+                found_whisper = true
+            }
+            if m.id == "custom-ocr.traineddata" {
+                assert m.installed && m.size_bytes == 16u64 && m.kind == "ocr"
+                found_custom = true
+            }
+        }
+        assert found_whisper && found_custom
+
+        // Verify genuine model succeeds with FNV-1a checksum
+        let v_ok = media_model_action("/notatki", "whisper-tiny.bin", "verify")?
+        assert v_ok.ok && v_ok.size_bytes == 29u64 && v_ok.detail.contains("fnv1a64=")
+
+        // Verify empty model fails MalformedData
+        assert (try media_model_action("/notatki", "empty-model.bin", "verify")) is .Err(.MalformedData(_))
+
+        // Delete removes file cleanly
+        let del_ok = media_model_action("/notatki", "whisper-tiny.bin", "delete")?
+        assert del_ok.ok && del_ok.action == "delete"
+        assert !std.sys.Fs.exists("/notatki/.brulion/models/whisper-tiny.bin")?
+
+        // Deleting/verifying absent model fails NotFound
+        assert (try media_model_action("/notatki", "whisper-tiny.bin", "delete")) is .Err(.NotFound)
+        assert (try media_model_action("/notatki", "whisper-tiny.bin", "verify")) is .Err(.NotFound)
+
+        // Download MUST fail closed with .HostTlsRequired (ZERO green stubs!)
+        assert (try media_model_action("/notatki", "whisper-tiny.bin", "download")) is .Err(.HostTlsRequired)
+
+        // Unknown action & unsafe model IDs fail closed
+        assert (try media_model_action("/notatki", "whisper-tiny.bin", "exec")) is .Err(.UnsupportedAction(_))
+        assert (try media_model_action("/notatki", "../etc/passwd", "delete")) is .Err(.InvalidPath)
+        assert (try media_model_action("/notatki", "sub/model.bin", "verify")) is .Err(.InvalidPath)
+        assert (try media_model_action("/notatki", ".hidden", "delete")) is .Err(.InvalidPath)
+        assert (try media_model_action("/notatki", "bad..name.bin", "verify")) is .Err(.InvalidPath)
+        assert (try media_model_action("/notatki", "CON.bin", "verify")) is .Err(.InvalidPath)
+    }
+}
+
+test "all public brulion_tools DTOs round-trip cleanly through std.Json" {
+    let qr = qr_encode("Brulion")?
+    assert std.json.decode<QrMatrix>(std.json.encode(qr))? == qr
+    assert std.json.decode<QrEcc>(std.json.encode(QrEcc.Medium))? == QrEcc.Medium
+
+    let act = QrReceiveAction.OpenPage { rel_path: "Plan.md" }
+    assert std.json.decode<QrReceiveAction>(std.json.encode(act))? == act
+
+    let sc = default_spell_config()
+    assert std.json.decode<SpellConfig>(std.json.encode(sc))? == sc
+
+    let si = SpellIssue { word: "zolw", line: 1u64, col: 5u64, suggestions: ["żółw"] }
+    assert std.json.decode<SpellIssue>(std.json.encode(si))? == si
+
+    let wi = WidgetInboxItem { id: "id-1", text: "Task", created_at: "2026-12-26T12:00:00Z" }
+    assert std.json.decode<WidgetInboxItem>(std.json.encode(wi))? == wi
+
+    let wr = WidgetInboxApplyResult { applied_count: 1u64, skipped_duplicate_count: 0u64, journal_path: "journals/2026-12-26.md" }
+    assert std.json.decode<WidgetInboxApplyResult>(std.json.encode(wr))? == wr
+
+    let mm = MediaModelInfo { id: "whisper-tiny.bin", kind: "whisper", installed: true, size_bytes: 128u64, rel_path: ".brulion/models/whisper-tiny.bin" }
+    assert std.json.decode<MediaModelInfo>(std.json.encode(mm))? == mm
+
+    let ma = MediaActionResult { model_id: "whisper-tiny.bin", action: "verify", ok: true, size_bytes: 128u64, detail: "ok" }
+    assert std.json.decode<MediaActionResult>(std.json.encode(ma))? == ma
+
+    let te = ToolsError.HostTlsRequired
+    assert std.json.decode<ToolsError>(std.json.encode(te))? == te
+}
+
+// =============================================================================
+// Formal Verification — Theorem 21A: 400-Trial Damerau-Levenshtein Metric Laws
+// =============================================================================
+
+priv fn trilingual_cp(k: u64) -> u32 {
+    match k % 20u64 {
+        0u64 => 97u32      // a
+        1u64 => 98u32      // b
+        2u64 => 99u32      // c
+        3u64 => 101u32     // e
+        4u64 => 111u32     // o
+        5u64 => 115u32     // s
+        6u64 => 122u32     // z
+        7u64 => 0x0105u32  // ą
+        8u64 => 0x0107u32  // ć
+        9u64 => 0x0119u32  // ę
+        10u64 => 0x0142u32 // ł
+        11u64 => 0x0144u32 // ń
+        12u64 => 0x00F3u32 // ó
+        13u64 => 0x015Bu32 // ś
+        14u64 => 0x017Au32 // ź
+        15u64 => 0x017Cu32 // ż
+        16u64 => 0x00E4u32 // ä
+        17u64 => 0x00F6u32 // ö
+        18u64 => 0x00FCu32 // ü
+        _ => 0x00DFu32     // ß
+    }
+}
+
+priv fn gen_unicode_word(mut t: std.Tape, max_len: u64) -> str {
+    let n = t.pick(max_len + 1u64)
+    let out = std.bytes.Bytes.with_capacity(n * 2u64)
+    for _ in 0..n {
+        brulion_vault.push_codepoint(mut out, trilingual_cp(t.pick(20u64)))
+    }
+    out.to_str() ?? ""
+}
+
+priv fn damerau_metric_trial(mut t: std.Tape) -> bool {
+    let a = gen_unicode_word(mut t, 14u64)
+    let b = gen_unicode_word(mut t, 14u64)
+
+    // 1. Identity
+    if damerau_levenshtein(a, a) != 0u64 || damerau_levenshtein(b, b) != 0u64 {
+        return false
+    }
+    // 2. Exact symmetry and zero iff equal
+    let dab = damerau_levenshtein(a, b)
+    let dba = damerau_levenshtein(b, a)
+    if dab != dba {
+        return false
+    }
+    if (dab == 0u64) != (a == b) {
+        return false
+    }
+    // 3. Lower bound consistency
+    if dab < damerau_byte_lower_bound(a, b) {
+        return false
+    }
+    // 4. Adjacent transposition law: swapping distinct adjacent codepoints yields exact distance 1
+    let c1 = trilingual_cp(t.pick(20u64))
+    let c2 = trilingual_cp((t.pick(19u64) + 1u64 + c1.to_u64()) % 20u64)
+    if c1 != c2 {
+        let prefix = gen_unicode_word(mut t, 4u64)
+        let suffix = gen_unicode_word(mut t, 4u64)
+        let b1 = std.bytes.Bytes.new()
+        b1.push_str(prefix)
+        brulion_vault.push_codepoint(mut b1, c1)
+        brulion_vault.push_codepoint(mut b1, c2)
+        b1.push_str(suffix)
+        let b2 = std.bytes.Bytes.new()
+        b2.push_str(prefix)
+        brulion_vault.push_codepoint(mut b2, c2)
+        brulion_vault.push_codepoint(mut b2, c1)
+        b2.push_str(suffix)
+        let s1 = b1.to_str() ?? ""
+        let s2 = b2.to_str() ?? ""
+        if damerau_levenshtein(s1, s2) != 1u64 || damerau_levenshtein(s2, s1) != 1u64 {
+            return false
+        }
+    }
+    true
+}
+
+test "PROVED Theorem 21A: 400-trial Damerau-Levenshtein metric & transposition laws over PL/EN/DE Unicode" {
+    verify.property(.{ name: "theorem21_damerau_metric_property", seed: 20261226u64, trials: 400u64, shrink_replays: 64u64 }) { mut t =>
+        damerau_metric_trial(mut t)
+    }
+    let sampled = verify.check(.{ name: "theorem21_damerau_metric_check", seed: 20261227u64, trials: 400u64, shrink_replays: 64u64 }) { mut t =>
+        damerau_metric_trial(mut t)
+    }
+    sampled.assert_ok()
+    if sampled is .Sampled { accepted, rejected, masked } {
+        assert accepted == 400u64 && rejected == 0u64
+        let _ = dbg("PROOF[Theorem 21A - Damerau-Levenshtein Metric Laws]: accepted=${accepted} rejected=${rejected} masked=${masked}")
+    }
+}
+
+// =============================================================================
+// Formal Verification — Theorem 21B: 400-Trial QR Encoder & Deep-Link Security
+// =============================================================================
+
+priv fn gen_qr_payload(mut t: std.Tape) -> str {
+    let target_len = 1u64 + t.pick(271u64)
+    let out = std.bytes.Bytes.with_capacity(target_len + 4u64)
+    while out.len() < target_len {
+        let rem = target_len - out.len()
+        if rem >= 2u64 && t.pick(5u64) == 0u64 {
+            // Mix in Polish/German UTF-8 codepoints (2 bytes each)
+            brulion_vault.push_codepoint(mut out, trilingual_cp(7u64 + t.pick(13u64)))
+        } else {
+            let ascii = (32u64 + t.pick(95u64)).to_u8()
+            out.push_byte(ascii)
+        }
+    }
+    out.to_str() ?? "a"
+}
+
+priv fn gen_malicious_qr_payload(mut t: std.Tape) -> str {
+    let suffix = gen_unicode_word(mut t, 8u64)
+    match t.pick(6u64) {
+        0u64 => "javascript:alert('${suffix}')"
+        1u64 => "JAVASCRIPT:${suffix}"
+        2u64 => "file:///etc/${suffix}"
+        3u64 => "data:text/html,${suffix}"
+        4u64 => "brulion://open?page=..%2F${url_encode_component(suffix)}"
+        _ => "brulion://open?page=%2Fetc%2F${url_encode_component(suffix)}"
+    }
+}
+
+/// Buggy mutant of `qr_receive` that forgets to reject dangerous URI schemes and vault escapes.
+priv fn mutant_qr_receive_unjailed(payload: str) -> QrReceiveAction fails { ToolsError } {
+    let trimmed = payload.trim()
+    if trimmed.is_empty() {
+        fail .InvalidInput("empty")
+    }
+    let lo = brulion_vault.fold_case(trimmed)
+    if lo.starts_with("brulion://open?page=") {
+        let b: [u8] = trimmed
+        let raw_val = slice_utf8_bytes(b, 20u64, b.len())
+        let decoded = url_decode_component(raw_val)?
+        return .OpenPage { rel_path: decoded }
+    }
+    .PlainNote { text: trimmed }
+}
+
+priv fn qr_property_trial(mut t: std.Tape, bug_corrupt_finder: bool, bug_accept_unsafe: bool) -> bool {
+    let payload = gen_qr_payload(mut t)
+    let encoded = match (try qr_encode(payload)) {
+        .Ok(m) => m
+        .Err(_) => return false
+    }
+    if bug_corrupt_finder {
+        // Planted mutant: corrupts a top-left finder pattern module!
+        encoded.modules[0u64] = !encoded.modules[0u64]
+    }
+    if !verify_qr_structural_patterns(encoded) {
+        return false
+    }
+    let decoded = verify_and_decode_qr_matrix(encoded)
+    if decoded != .Some(payload) {
+        return false
+    }
+
+    // Security invariant: malicious javascript:/file:///data:/traversal payloads MUST fail closed
+    let evil = gen_malicious_qr_payload(mut t)
+    let recv = if bug_accept_unsafe {
+        try mutant_qr_receive_unjailed(evil)
+    } else {
+        try qr_receive(evil)
+    }
+    recv is .Err(_)
+}
+
+test "PROVED Theorem 21B: 400-trial QR v1..v10 structural, RS decode, SVG, and deep-link jail invariants" {
+    verify.property(.{ name: "theorem21_qr_invariants_property", seed: 20261228u64, trials: 400u64, shrink_replays: 32u64 }) { mut t =>
+        qr_property_trial(mut t, false, false)
+    }
+    let sampled = verify.check(.{ name: "theorem21_qr_invariants_check", seed: 20261229u64, trials: 400u64, shrink_replays: 32u64 }) { mut t =>
+        qr_property_trial(mut t, false, false)
+    }
+    sampled.assert_ok()
+    if sampled is .Sampled { accepted, rejected, masked } {
+        assert accepted == 400u64 && rejected == 0u64
+        let _ = dbg("PROOF[Theorem 21B - QR Encoder & Deep-Link Security]: accepted=${accepted} rejected=${rejected} masked=${masked}")
+    }
+}
+
+// =============================================================================
+// Formal Verification — Theorem 21C & 21D:
+//   Spec.explore + Spec.conform over REAL MemFs proving Widget Inbox Idempotence
+//   & Custom Dictionary Monotonicity + Fail-First Mutation Gates
+// =============================================================================
+
+const T21_VAULT_ROOT: str = "/vault/tools_t21"
+const T21_MAX_STEPS: u8 = 5u8
+const T21_WORD_ALPHA: str = "kwantowyzapis"
+const T21_WORD_BETA: str = "brulionarium"
+
+@derive(Copy, Eq, Hash, Show)
+struct ToolsState {
+    has_batch_a: bool
+    has_batch_b: bool
+    journal_tasks: u8
+    has_word_alpha: bool
+    has_word_beta: bool
+    dict_size: u8
+    inbox_idempotent: bool
+    dict_monotonic: bool
+    no_false_positives: bool
+    all_confined: bool
+    steps: u8
+}
+
+@derive(Copy, Eq, Hash, Show)
+enum ToolsAct {
+    ApplyBatchA
+    ApplyBatchB
+    AddWordAlpha
+    AddWordBeta
+    VerifyProse
+}
+
+@derive(Copy)
+struct ToolsModel {
+    bug_inbox_duplicates: bool = false
+    bug_dict_ignored: bool = false
+}
+
+priv fn initial_tools_state() -> ToolsState {
+    ToolsState {
+        has_batch_a: false
+        has_batch_b: false
+        journal_tasks: 0u8
+        has_word_alpha: false
+        has_word_beta: false
+        dict_size: 0u8
+        inbox_idempotent: true
+        dict_monotonic: true
+        no_false_positives: true
+        all_confined: true
+        steps: 0u8
+    }
+}
+
+impl verify.Named<ToolsAct> for ToolsModel {
+    fn action_name(_m: ToolsModel, a: ToolsAct) -> str {
+        match a {
+            .ApplyBatchA => "apply_batch_a"
+            .ApplyBatchB => "apply_batch_b"
+            .AddWordAlpha => "add_word_alpha"
+            .AddWordBeta => "add_word_beta"
+            .VerifyProse => "verify_prose"
+        }
+    }
+}
+
+impl verify.Model<ToolsState, ToolsAct> for ToolsModel {
+    fn init(_m: ToolsModel, mut out: Vec<ToolsState>) {
+        out.push(initial_tools_state())
+    }
+
+    fn actions(_m: ToolsModel, s: ToolsState, mut out: Vec<ToolsAct>) {
+        if s.steps >= T21_MAX_STEPS {
+            return
+        }
+        out.push(.ApplyBatchA)
+        out.push(.ApplyBatchB)
+        out.push(.AddWordAlpha)
+        out.push(.AddWordBeta)
+        out.push(.VerifyProse)
+    }
+
+    fn step(m: ToolsModel, s: ToolsState, a: ToolsAct) -> Option<ToolsState> {
+        if s.steps >= T21_MAX_STEPS {
+            return .None
+        }
+        match a {
+            .ApplyBatchA => {
+                if m.bug_inbox_duplicates {
+                    let next_tasks = s.journal_tasks + 2u8
+                    let expected = (if true { 2u8 } else { 0u8 }) + (if s.has_batch_b { 1u8 } else { 0u8 })
+                    .Some(ToolsState {
+                        has_batch_a: true
+                        journal_tasks: next_tasks
+                        inbox_idempotent: s.inbox_idempotent && next_tasks == expected
+                        steps: s.steps + 1u8
+                        ..s
+                    })
+                } else {
+                    let added = if s.has_batch_a { 0u8 } else { 2u8 }
+                    .Some(ToolsState {
+                        has_batch_a: true
+                        journal_tasks: s.journal_tasks + added
+                        steps: s.steps + 1u8
+                        ..s
+                    })
+                }
+            }
+            .ApplyBatchB => {
+                if m.bug_inbox_duplicates {
+                    let next_tasks = s.journal_tasks + 1u8
+                    let expected = (if s.has_batch_a { 2u8 } else { 0u8 }) + 1u8
+                    .Some(ToolsState {
+                        has_batch_b: true
+                        journal_tasks: next_tasks
+                        inbox_idempotent: s.inbox_idempotent && next_tasks == expected
+                        steps: s.steps + 1u8
+                        ..s
+                    })
+                } else {
+                    let added = if s.has_batch_b { 0u8 } else { 1u8 }
+                    .Some(ToolsState {
+                        has_batch_b: true
+                        journal_tasks: s.journal_tasks + added
+                        steps: s.steps + 1u8
+                        ..s
+                    })
+                }
+            }
+            .AddWordAlpha => {
+                let added = if s.has_word_alpha { 0u8 } else { 1u8 }
+                .Some(ToolsState {
+                    has_word_alpha: true
+                    dict_size: s.dict_size + added
+                    steps: s.steps + 1u8
+                    ..s
+                })
+            }
+            .AddWordBeta => {
+                let added = if s.has_word_beta { 0u8 } else { 1u8 }
+                .Some(ToolsState {
+                    has_word_beta: true
+                    dict_size: s.dict_size + added
+                    steps: s.steps + 1u8
+                    ..s
+                })
+            }
+            .VerifyProse => {
+                let ok_fp = if m.bug_dict_ignored && (s.has_word_alpha || s.has_word_beta) {
+                    false
+                } else {
+                    s.no_false_positives
+                }
+                .Some(ToolsState {
+                    no_false_positives: ok_fp
+                    steps: s.steps + 1u8
+                    ..s
+                })
+            }
+        }
+    }
+
+    fn check(_m: ToolsModel, s: ToolsState, mut broken: Vec<verify.FailureId>) {
+        if !s.inbox_idempotent {
+            broken.push(verify.FailureId.invariant("state", .Custom("widget_inbox_duplicates_on_replay")))
+        }
+        if !s.dict_monotonic {
+            broken.push(verify.FailureId.invariant("state", .Custom("dictionary_shrank")))
+        }
+        if !s.no_false_positives {
+            broken.push(verify.FailureId.invariant("state", .Custom("custom_word_still_flagged")))
+        }
+        if !s.all_confined {
+            broken.push(verify.FailureId.invariant("state", .Custom("vault_confinement_broken")))
+        }
+    }
+}
+
+struct RealToolsSut {
+    actions: Vec<ToolsAct>
+    observed: ToolsState
+    bug_inbox_duplicates: bool
+    bug_dict_ignored: bool
+}
+
+priv fn count_task_lines(content: str) -> u8 {
+    let n = 0u8
+    for line in content.lines() {
+        if line.trim().starts_with("- [ ] ") {
+            n = n + 1u8
+        }
+    }
+    n
+}
+
+priv fn replay_tools_on_memfs(
+    actions: [ToolsAct],
+    bug_inbox_duplicates: bool,
+    bug_dict_ignored: bool,
+) -> ToolsState
+    fails { ToolsError, brulion_vault.JailError, std.sys.IoError, std.Malformed }
+{
+    provide { std.sys.MemFs } {
+        let _ = brulion_vault.init_vault(T21_VAULT_ROOT)?
+        let now = brulion_dates.DateTime {
+            date: brulion_dates.Date { year: 2026i64, month: 12u8, day: 26u8 }
+            time: .Some(brulion_dates.Time { hour: 12u8, minute: 0u8 })
+        }
+        let batch_a: Vec<WidgetInboxItem> = [
+            WidgetInboxItem { id: "t21-a1", text: "Kupić mleko", created_at: "2026-12-26T12:00:00Z" }
+            WidgetInboxItem { id: "t21-a2", text: "Napisać raport jutro o 9", created_at: "2026-12-26T12:01:00Z" }
+        ]
+        let batch_b: Vec<WidgetInboxItem> = [
+            WidgetInboxItem { id: "t21-b1", text: "Przeczytać książkę", created_at: "2026-12-26T12:02:00Z" }
+        ]
+
+        let has_batch_a = false
+        let has_batch_b = false
+        let has_word_alpha = false
+        let has_word_beta = false
+        let prev_dict_len = 0u64
+        let inbox_idempotent = true
+        let dict_monotonic = true
+        let no_false_positives = true
+        let all_confined = true
+        let steps = 0u8
+
+        for act in actions {
+            match act {
+                .ApplyBatchA => {
+                    if bug_inbox_duplicates {
+                        // Planted mutant: wipes applied-ID ledger before applying so replays duplicate tasks!
+                        let ledger = "${T21_VAULT_ROOT}/.brulion/widget-inbox-applied.json"
+                        if std.sys.Fs.exists(ledger)? {
+                            std.sys.Fs.remove(ledger)?
+                        }
+                    }
+                    let res = apply_widget_inbox(T21_VAULT_ROOT, batch_a, now)?
+                    if !brulion_vault.is_confined_to(T21_VAULT_ROOT, "${T21_VAULT_ROOT}/${res.journal_path}") {
+                        all_confined = false
+                    }
+                    has_batch_a = true
+                }
+                .ApplyBatchB => {
+                    if bug_inbox_duplicates {
+                        let ledger = "${T21_VAULT_ROOT}/.brulion/widget-inbox-applied.json"
+                        if std.sys.Fs.exists(ledger)? {
+                            std.sys.Fs.remove(ledger)?
+                        }
+                    }
+                    let res = apply_widget_inbox(T21_VAULT_ROOT, batch_b, now)?
+                    if !brulion_vault.is_confined_to(T21_VAULT_ROOT, "${T21_VAULT_ROOT}/${res.journal_path}") {
+                        all_confined = false
+                    }
+                    has_batch_b = true
+                }
+                .AddWordAlpha => {
+                    let _ = spell_add_word(T21_VAULT_ROOT, T21_WORD_ALPHA)?
+                    has_word_alpha = true
+                }
+                .AddWordBeta => {
+                    let _ = spell_add_word(T21_VAULT_ROOT, T21_WORD_BETA)?
+                    has_word_beta = true
+                }
+                .VerifyProse => {
+                    let cfg = spell_get_config(T21_VAULT_ROOT)?
+                    let custom = if bug_dict_ignored {
+                        []
+                    } else {
+                        spell_load_custom_words(T21_VAULT_ROOT)?
+                    }
+                    let issues = spell_check("Dzisiaj ${T21_WORD_ALPHA} oraz ${T21_WORD_BETA} są gotowe.", cfg, custom, [])
+                    for iss in issues {
+                        let folded = brulion_vault.fold_case(iss.word)
+                        if (has_word_alpha && folded == T21_WORD_ALPHA)
+                            || (has_word_beta && folded == T21_WORD_BETA)
+                        {
+                            no_false_positives = false
+                        }
+                    }
+                }
+            }
+
+            let cur_dict = spell_load_custom_words(T21_VAULT_ROOT)?
+            if cur_dict.len() < prev_dict_len {
+                dict_monotonic = false
+            }
+            prev_dict_len = cur_dict.len()
+
+            let cur_tasks = if brulion_vault.note_exists(T21_VAULT_ROOT, "journals/2026-12-26.md")? {
+                count_task_lines(brulion_vault.read_note(T21_VAULT_ROOT, "journals/2026-12-26.md")?)
+            } else {
+                0u8
+            }
+            let expected_tasks = (if has_batch_a { 2u8 } else { 0u8 }) + (if has_batch_b { 1u8 } else { 0u8 })
+            if cur_tasks != expected_tasks {
+                inbox_idempotent = false
+            }
+            steps = steps + 1u8
+        }
+
+        let final_tasks = if brulion_vault.note_exists(T21_VAULT_ROOT, "journals/2026-12-26.md")? {
+            count_task_lines(brulion_vault.read_note(T21_VAULT_ROOT, "journals/2026-12-26.md")?)
+        } else {
+            0u8
+        }
+        let final_dict = spell_load_custom_words(T21_VAULT_ROOT)?
+
+        ToolsState {
+            has_batch_a
+            has_batch_b
+            journal_tasks: final_tasks
+            has_word_alpha
+            has_word_beta
+            dict_size: final_dict.len().to_u8()
+            inbox_idempotent
+            dict_monotonic
+            no_false_positives
+            all_confined
+            steps
+        }
+    }
+}
+
+priv fn replay_tools_or_fail(
+    actions: [ToolsAct],
+    bug_inbox_duplicates: bool,
+    bug_dict_ignored: bool,
+) -> ToolsState {
+    replay_tools_on_memfs(actions, bug_inbox_duplicates, bug_dict_ignored) catch {
+        err => {
+            let _ = dbg(err)
+            ToolsState {
+                inbox_idempotent: false
+                dict_monotonic: false
+                no_false_positives: false
+                all_confined: false
+                ..initial_tools_state()
+            }
+        }
+    }
+}
+
+impl verify.Sut<ToolsState, ToolsAct> for RealToolsSut {
+    fn reset(mut sut: RealToolsSut) {
+        sut.actions.clear()
+        sut.observed = replay_tools_or_fail(
+            sut.actions.view_of(),
+            sut.bug_inbox_duplicates,
+            sut.bug_dict_ignored,
+        )
+    }
+
+    fn observe(sut: RealToolsSut) -> ToolsState {
+        sut.observed
+    }
+
+    fn apply(mut sut: RealToolsSut, a: ToolsAct) fails { verify.Refused } {
+        if sut.observed.steps >= T21_MAX_STEPS {
+            fail verify.Refused {}
+        }
+        sut.actions.push(a)
+        sut.observed = replay_tools_on_memfs(
+            sut.actions.view_of(),
+            sut.bug_inbox_duplicates,
+            sut.bug_dict_ignored,
+        ) catch {
+            _ => fail verify.Refused {}
+        }
+    }
+}
+
+test "PROVED Theorem 21C & 21D: MemFs Widget Inbox Idempotence, Custom Dictionary Monotonicity, and Mutation Gates" {
+    let sp = verify.spec<ToolsModel, ToolsState, ToolsAct>(ToolsModel {})
+    let explored = sp.try_explore(.{ name: "theorem21_tools_explore", deadlock: false })
+    explored.verdict.assert_proved()
+    if explored.verdict is .Proved { stats: .Graph { states, edges, depth, .. } } {
+        assert states > 0u64 && edges > 0u64
+        let _ = dbg("PROOF[Theorem 21C - WidgetInbox & Dictionary explore]: states=${states} edges=${edges} depth=${depth}")
+    }
+
+    let sut = RealToolsSut {
+        actions: []
+        observed: initial_tools_state()
+        bug_inbox_duplicates: false
+        bug_dict_ignored: false
+    }
+    let conf = sp.try_conform(explored.space, mut sut, .{ name: "theorem21_tools_real_memfs_conform" })
+    conf.assert_proved()
+    if conf is .Proved { stats: .Graph { states, edges, depth, .. } } {
+        assert states > 0u64 && edges > 0u64
+        let _ = dbg("PROOF[Theorem 21C - WidgetInbox & Dictionary real-MemFs conform]: states=${states} edges=${edges} depth=${depth}")
+    }
+
+    // Fail-first mutation gates (all MUST break under verify.assert_all_break):
+    // 1. qr_corrupted_finder_pattern
+    let m_qr_finder = verify.check(.{ name: "t21_mut_qr_corrupted_finder_pattern", seed: 20261230u64, trials: 16u64, shrink_replays: 8u64 }) { mut t =>
+        qr_property_trial(mut t, true, false)
+    }
+    // 2. qr_receive_accepts_traversal_or_js
+    let m_qr_unsafe = verify.check(.{ name: "t21_mut_qr_receive_accepts_traversal_or_js", seed: 20261231u64, trials: 16u64, shrink_replays: 8u64 }) { mut t =>
+        qr_property_trial(mut t, false, true)
+    }
+    // 3. widget_inbox_duplicates_on_replay (both model-level explore and real-MemFs conform!)
+    let m_inbox_model = verify.spec<ToolsModel, ToolsState, ToolsAct>(ToolsModel { bug_inbox_duplicates: true })
+        .try_explore(.{ name: "t21_mut_widget_inbox_duplicates_model", deadlock: false })
+        .verdict
+    let sut_dup = RealToolsSut {
+        actions: []
+        observed: initial_tools_state()
+        bug_inbox_duplicates: true
+        bug_dict_ignored: false
+    }
+    let m_inbox_real = sp.try_conform(explored.space, mut sut_dup, .{ name: "t21_mut_widget_inbox_duplicates_real" })
+    // 4. custom_dictionary_word_still_flagged (real-MemFs conform)
+    let sut_dict = RealToolsSut {
+        actions: []
+        observed: initial_tools_state()
+        bug_inbox_duplicates: false
+        bug_dict_ignored: true
+    }
+    let m_dict_real = sp.try_conform(explored.space, mut sut_dict, .{ name: "t21_mut_custom_dict_ignored_real" })
+
+    verify.assert_all_break([
+        verify.breaks("qr_corrupted_finder_pattern", m_qr_finder, .{})
+        verify.breaks("qr_receive_accepts_traversal_or_js", m_qr_unsafe, .{})
+        verify.breaks("widget_inbox_duplicates_on_replay", m_inbox_model, .{})
+        verify.breaks("real_memfs_widget_inbox_duplicates_on_replay", m_inbox_real, .{})
+        verify.breaks("real_memfs_custom_dict_ignored", m_dict_real, .{})
+    ])
+    let _ = dbg("PROOF[Theorem 21D - Fail-First Mutation Gates]: 5/5 mutants killed (qr_corrupted_finder_pattern, qr_receive_accepts_traversal_or_js, widget_inbox_duplicates_on_replay, real_memfs_widget_inbox_duplicates_on_replay, real_memfs_custom_dict_ignored)")
+}

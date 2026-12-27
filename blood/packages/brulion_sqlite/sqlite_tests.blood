@@ -1,0 +1,696 @@
+namespace brulion_sqlite
+
+// =============================================================================
+// Unit tests: FNV-1a hash, JSON DTOs, CRUD, path jail, FTS5 Polish diacritics,
+// backlinks, tags, open tasks, FK cascade, and integrity checks
+// =============================================================================
+
+test "FNV-1a hash_content matches standard 64-bit vectors and DTOs round-trip JSON" {
+    assert hash_content("") == "cbf29ce484222325"
+    assert hash_content("a") == "af63dc4c8601ec8c"
+    assert hash_content("żółw") == hash_content("żółw")
+    assert hash_content("żółw") != hash_content("zolw")
+    assert hash_content("żółw").len() == 16u64
+
+    let stats = SyncStats {
+        added: 2u64
+        updated: 1u64
+        unchanged: 3u64
+        deleted: 1u64
+        total_pages: 6u64
+    }
+    let stats_json = std.json.encode(stats)
+    assert std.json.decode<SyncStats>(stats_json)? == stats
+
+    let hit = SqliteSearchHit {
+        path: "Przyroda.md"
+        title: "Przyroda"
+        score: 250u64
+        snippet: "Obserwacja żółwia błotnego."
+    }
+    let hit_json = std.json.encode(hit)
+    assert std.json.decode<SqliteSearchHit>(hit_json)? == hit
+
+    let task = SqliteTaskRow {
+        path: "Projekty/Dom.md"
+        line_idx: 2u64
+        status: "todo"
+        priority: "high"
+        text: "Kupić farby"
+        due_date: "2026-10-20"
+    }
+    let task_json = std.json.encode(task)
+    assert std.json.decode<SqliteTaskRow>(task_json)? == task
+}
+
+test "in-memory SQLite vault index enforces jail, FTS5 diacritics, backlinks, tasks, and FK cascade" {
+    provide { std.sys.MemFs } {
+        let idx = SqliteVaultIndex.open_memory()?
+        defer SqliteVaultIndex.close(move idx)
+
+        assert idx.page_count()? == 0u64
+        assert idx.fts_count()? == 0u64
+        assert idx.verify_integrity()?
+
+        // Path jail refuses escapes, hidden paths, and reserved names
+        assert (try idx.upsert_page("../escape.md", "bad")) is .Err(.InvalidPath)
+        assert (try idx.upsert_page("/etc/passwd", "bad")) is .Err(.InvalidPath)
+        assert (try idx.upsert_page(".brulion/config.json", "bad")) is .Err(.InvalidPath)
+        assert (try idx.upsert_page("sub/CON.md", "bad")) is .Err(.InvalidPath)
+        assert (try idx.delete_page("../escape.md")) is .Err(.InvalidPath)
+        assert (try idx.read_page("../escape.md")) is .Err(.InvalidPath)
+
+        let dom_content = "# Dom\nZobacz [[Zakupy]] i [[Projekty/Ogród|Ogród]] #dom #remont\n- [ ] Kupić farby ⏫ 📅 2026-10-20\n- [x] Wybrać kolory\n"
+        assert idx.upsert_page("Projekty/Dom.md", dom_content)?
+        // Identical hash + path MUST be a no-op returning false
+        assert !idx.upsert_page("Projekty/Dom.md", dom_content)?
+
+        assert idx.upsert_page("Zakupy.md", "# Zakupy\nPowiązane z [[Dom|Nasz dom]]\n- [/] Zamówić pędzle\n- [-] Anulowane zadanie\n")?
+        assert idx.upsert_page("Przyroda.md", "# Przyroda\nObserwacja żółwia błotnego oraz Café w parku.\n")?
+        assert idx.upsert_page("Inne/Dom.md", "# Inny Dom\nBez powiązań.\n")?
+        assert idx.upsert_page("Archiwum.md", "zadania:: ignoruj\n- [ ] Ignorowane zadanie\n")?
+
+        assert idx.page_count()? == 5u64
+        assert idx.fts_count()? == 5u64
+        assert idx.verify_integrity()?
+        assert idx.read_page("Projekty/Dom.md")? == .Some(dom_content)
+
+        // Backlinks resolve by path, bare title, and case-insensitively without cross-folder leaks
+        let bl_zakupy = idx.backlinks("Zakupy.md")?
+        assert bl_zakupy.len() == 1u64
+        assert bl_zakupy[0u64] == "Projekty/Dom.md"
+        assert idx.backlinks("zakupy")? == bl_zakupy
+
+        let bl_dom = idx.backlinks("Projekty/Dom.md")?
+        assert bl_dom.len() == 1u64
+        assert bl_dom[0u64] == "Zakupy.md"
+
+        // Tags lookup (with or without leading #, case-insensitive)
+        let dom_tagged = idx.pages_with_tag("#DOM")?
+        assert dom_tagged.len() == 1u64
+        assert dom_tagged[0u64] == "Projekty/Dom.md"
+        assert idx.pages_with_tag("remont")? == dom_tagged
+
+        // Open tasks exclude done, cancelled, and tasks_ignored pages
+        let tasks = idx.open_tasks()?
+        assert tasks.len() == 2u64
+        assert tasks[0u64].path == "Projekty/Dom.md"
+        assert tasks[0u64].status == "todo"
+        assert tasks[0u64].priority == "high"
+        assert tasks[0u64].due_date == "2026-10-20"
+        assert tasks[1u64].path == "Zakupy.md"
+        assert tasks[1u64].status == "doing"
+
+        // FTS5 Polish diacritic folding ("zolw" -> "żółwia") + Unicode diacritics ("cafe" -> "Café")
+        let pl_hits = idx.search_fts("zolw", 10u64)?
+        assert pl_hits.len() == 1u64
+        assert pl_hits[0u64].path == "Przyroda.md"
+        assert pl_hits[0u64].title == "Przyroda"
+        assert pl_hits[0u64].snippet.contains("żółwia")
+
+        let fr_hits = idx.search_fts("cafe", 10u64)?
+        assert fr_hits.len() == 1u64
+        assert fr_hits[0u64].path == "Przyroda.md"
+
+        // Title match ranks above body-only match, and limit caps results cleanly
+        let dom_hits = idx.search_fts("Dom", 10u64)?
+        assert dom_hits.len() == 3u64
+        assert dom_hits[0u64].title == "Dom"
+        assert dom_hits[2u64].path == "Zakupy.md"
+        let capped = idx.search_fts("Dom", 1u64)?
+        assert capped.len() == 1u64
+        assert idx.search_fts("Dom", 0u64)?.is_empty()
+
+        // Safe FTS5 query quoting neutralizes operators and punctuation
+        let quoted_or = idx.search_fts("zolw: (OR) \"***\" --", 10u64)?
+        assert quoted_or.len() == 1u64
+        assert quoted_or[0u64].path == "Przyroda.md"
+        let quoted_not = idx.search_fts("zolw: (NOT) \"***\" --", 10u64)?
+        assert quoted_not.is_empty()
+        let punct_only = idx.search_fts("--- *** ::: ()", 10u64)?
+        assert punct_only.is_empty()
+        let safe_word = idx.search_fts("\"żółw\"!", 10u64)?
+        assert safe_word.len() == 1u64
+        assert safe_word[0u64].path == "Przyroda.md"
+
+        // Delete removes page, FTS5 row, and cascades links/tags/tasks
+        assert idx.delete_page("Projekty/Dom.md")?
+        assert !idx.delete_page("Projekty/Dom.md")?
+        assert idx.page_count()? == 4u64
+        assert idx.fts_count()? == 4u64
+        assert idx.backlinks("Zakupy.md")?.is_empty()
+        assert idx.pages_with_tag("remont")?.is_empty()
+        assert idx.open_tasks()?.len() == 1u64
+        assert idx.verify_integrity()?
+    }
+}
+
+// =============================================================================
+// End-to-end Disk Persistence Test (real WAL SQLite .db file + reopen)
+// =============================================================================
+
+test "disk persistence: incremental vault sync, WAL close/reopen, FTS5 Polish search, and integrity" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let tmp = std.r#test.TempDir.with_prefix("brulion-sqlite-test")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = std.r#test.TempDir.path(tmp)
+        let vault_dir = "${dir}/vault"
+        let db_path = "${dir}/brulion-index.db"
+
+        let _ = brulion_vault.init_vault(vault_dir)?
+        let _ = brulion_vault.write_note(
+            vault_dir,
+            "Projekty/Dom.md",
+            "# Dom\nPlan remontu, zobacz [[Zakupy]] #dom\n- [ ] Kupić klej 📅 2026-11-01\n",
+        )?
+        let _ = brulion_vault.write_note(
+            vault_dir,
+            "Przyroda.md",
+            "# Przyroda\nNad jeziorem żyje żółw błotny.\n",
+        )?
+        let _ = brulion_vault.write_note(
+            vault_dir,
+            "Zakupy.md",
+            "# Zakupy\nLista do [[Dom]]\n",
+        )?
+        let _ = brulion_vault.write_note(
+            vault_dir,
+            "journals/2026-10-15.md",
+            "# 2026-10-15\n- [ ] Przejrzeć notatki #dziennik\n",
+        )?
+
+        // First open, full initial sync, incremental no-op, incremental mutation, and linear WAL close
+        {
+            let idx = SqliteVaultIndex.open(db_path)?
+            defer SqliteVaultIndex.close(move idx)
+
+            let jm_rs = idx.db.query("PRAGMA journal_mode")?
+            assert cell_str(jm_rs, 0u64, 0u64)? == "wal"
+
+            let s1 = idx.sync_vault(vault_dir)?
+            assert s1.added == 4u64
+            assert s1.updated == 0u64
+            assert s1.unchanged == 0u64
+            assert s1.deleted == 0u64
+            assert s1.total_pages == 4u64
+            assert idx.verify_integrity()?
+
+            // Second sync with zero disk changes MUST skip every unchanged file
+            let s2 = idx.sync_vault(vault_dir)?
+            assert s2.added == 0u64
+            assert s2.updated == 0u64
+            assert s2.unchanged == 4u64
+            assert s2.deleted == 0u64
+            assert s2.total_pages == 4u64
+
+            // Incremental mutation on disk: update 1, add 1, delete 1
+            let _ = brulion_vault.write_note(
+                vault_dir,
+                "Zakupy.md",
+                "# Zakupy\nZaktualizowana lista do [[Dom]] #zakupy\n",
+            )?
+            let _ = brulion_vault.write_note(
+                vault_dir,
+                "Kuchnia.md",
+                "# Kuchnia\nPrzepis na żurek.\n",
+            )?
+            std.sys.Fs.remove("${vault_dir}/journals/2026-10-15.md")?
+
+            let s3 = idx.sync_vault(vault_dir)?
+            assert s3.added == 1u64
+            assert s3.updated == 1u64
+            assert s3.unchanged == 2u64
+            assert s3.deleted == 1u64
+            assert s3.total_pages == 4u64
+            assert idx.verify_integrity()?
+        }
+
+        // Reopen from real .db file on disk
+        let reopened = SqliteVaultIndex.open(db_path)?
+        defer SqliteVaultIndex.close(move reopened)
+
+        assert reopened.page_count()? == 4u64
+        assert reopened.fts_count()? == 4u64
+        assert reopened.verify_integrity()?
+
+        // Incremental sync after reopen still sees 0 changes
+        let s4 = reopened.sync_vault(vault_dir)?
+        assert s4.added == 0u64
+        assert s4.updated == 0u64
+        assert s4.unchanged == 4u64
+        assert s4.deleted == 0u64
+        assert s4.total_pages == 4u64
+
+        // FTS5 Polish diacritic search works after reopen from disk
+        let hits = reopened.search_fts("zolw", 10u64)?
+        assert hits.len() == 1u64
+        assert hits[0u64].path == "Przyroda.md"
+        assert hits[0u64].snippet.contains("żółw")
+
+        let multi_hits = reopened.search_fts("zolw blotny", 10u64)?
+        assert multi_hits.len() == 1u64
+        assert multi_hits[0u64].path == "Przyroda.md"
+
+        let zurek_hits = reopened.search_fts("zurek", 10u64)?
+        assert zurek_hits.len() == 1u64
+        assert zurek_hits[0u64].path == "Kuchnia.md"
+
+        // Backlinks & tasks survived disk reopen intact
+        assert reopened.backlinks("Zakupy.md")? == ["Projekty/Dom.md"]
+        let open = reopened.open_tasks()?
+        assert open.len() == 1u64
+        assert open[0u64].path == "Projekty/Dom.md"
+        assert open[0u64].due_date == "2026-11-01"
+    }
+}
+
+test "case-insensitive path updates preserve uniqueness, FTS5 coherence, and error messages" {
+    assert !sqlite_error_text(.InvalidPath).is_empty()
+    assert !sqlite_error_text(.Io).is_empty()
+    assert !sqlite_error_text(.MalformedUtf8).is_empty()
+    assert !sqlite_error_text(.CorruptRow).is_empty()
+    assert !sqlite_error_text(.Db(.Busy)).is_empty()
+
+    provide { std.sys.MemFs } {
+        let idx = SqliteVaultIndex.open_memory()?
+        defer SqliteVaultIndex.close(move idx)
+
+        assert idx.upsert_page("Notatka.md", "# Pierwsza\nGęś w stawie #ptaki\n")?
+        // Same path_key with different casing replaces existing page without creating duplicates
+        assert idx.upsert_page("notatka.md", "# Pierwsza\nGęś w stawie #ptaki\n")?
+        assert idx.page_count()? == 1u64
+        assert idx.fts_count()? == 1u64
+        assert idx.verify_integrity()?
+        let hits = idx.search_fts("ges stawie", 5u64)?
+        assert hits.len() == 1u64
+        assert hits[0u64].path == "notatka.md"
+        assert idx.pages_with_tag("ptaki")? == ["notatka.md"]
+    }
+}
+
+// =============================================================================
+// Formal Proof Theorem 11: SQLite Transactional Integrity, FTS5 Sync Coherence
+//   & Rollback Atomicity + Real SqliteVaultIndex Conformance + Mutation Gate
+// =============================================================================
+
+priv const T11_MAX_STEPS: u8 = 5u8
+priv const T11_PAGE_PATH: str = "PageA.md"
+priv const T11_CONTENT_V1: str = "# Strona A\nObserwacja żółwia. [[Cel]] #alpha\n- [ ] Otwarte zadanie\n"
+priv const T11_CONTENT_V2: str = "# Strona A\nNowy opis bobra. [[Inny]] #beta\n- [x] Zrobione zadanie\n"
+
+@derive(Copy, Eq, Hash, Show)
+struct SqlState {
+    version: u8
+    pages_cnt: u8
+    fts_cnt: u8
+    fts_coherent: bool
+    tags_coherent: bool
+    integrity_ok: bool
+    last_wrote: bool
+    steps: u8
+}
+
+@derive(Copy, Eq, Hash, Show)
+enum SqlAct {
+    UpsertA
+    UpsertASameHash
+    UpdateA
+    FailedTxRollback
+    DeleteA
+}
+
+@derive(Copy)
+struct SqlModel {
+    bug_fts5_orphan_on_delete: bool = false
+}
+
+impl verify.Named<SqlAct> for SqlModel {
+    fn action_name(_m: SqlModel, a: SqlAct) -> str {
+        match a {
+            .UpsertA => "upsert_a"
+            .UpsertASameHash => "upsert_a_same_hash"
+            .UpdateA => "update_a"
+            .FailedTxRollback => "failed_tx_rollback"
+            .DeleteA => "delete_a"
+        }
+    }
+}
+
+impl verify.Model<SqlState, SqlAct> for SqlModel {
+    fn init(_m: SqlModel, mut out: Vec<SqlState>) {
+        out.push(SqlState {
+            version: 0u8
+            pages_cnt: 0u8
+            fts_cnt: 0u8
+            fts_coherent: true
+            tags_coherent: true
+            integrity_ok: true
+            last_wrote: false
+            steps: 0u8
+        })
+    }
+
+    fn actions(_m: SqlModel, s: SqlState, mut out: Vec<SqlAct>) {
+        if s.steps >= T11_MAX_STEPS {
+            return
+        }
+        if s.version == 0u8 {
+            out.push(.UpsertA)
+        }
+        if s.version == 1u8 || s.version == 2u8 {
+            out.push(.UpsertASameHash)
+            out.push(.DeleteA)
+        }
+        if s.version == 1u8 {
+            out.push(.UpdateA)
+        }
+        out.push(.FailedTxRollback)
+    }
+
+    fn step(m: SqlModel, s: SqlState, a: SqlAct) -> Option<SqlState> {
+        if s.steps >= T11_MAX_STEPS {
+            return .None
+        }
+        match a {
+            .UpsertA => {
+                if s.version != 0u8 {
+                    return .None
+                }
+                .Some(SqlState {
+                    version: 1u8
+                    pages_cnt: 1u8
+                    fts_cnt: 1u8
+                    fts_coherent: true
+                    tags_coherent: true
+                    integrity_ok: true
+                    last_wrote: true
+                    steps: s.steps + 1u8
+                })
+            }
+            .UpsertASameHash => {
+                if s.version != 1u8 && s.version != 2u8 {
+                    return .None
+                }
+                .Some(SqlState {
+                    last_wrote: false
+                    steps: s.steps + 1u8
+                    ..s
+                })
+            }
+            .UpdateA => {
+                if s.version != 1u8 {
+                    return .None
+                }
+                .Some(SqlState {
+                    version: 2u8
+                    pages_cnt: 1u8
+                    fts_cnt: 1u8
+                    fts_coherent: true
+                    tags_coherent: true
+                    integrity_ok: true
+                    last_wrote: true
+                    steps: s.steps + 1u8
+                })
+            }
+            .FailedTxRollback => {
+                .Some(SqlState {
+                    last_wrote: false
+                    steps: s.steps + 1u8
+                    ..s
+                })
+            }
+            .DeleteA => {
+                if s.version != 1u8 && s.version != 2u8 {
+                    return .None
+                }
+                let next_fts = if m.bug_fts5_orphan_on_delete { s.fts_cnt } else { 0u8 }
+                let clean = !m.bug_fts5_orphan_on_delete
+                .Some(SqlState {
+                    version: 0u8
+                    pages_cnt: 0u8
+                    fts_cnt: next_fts
+                    fts_coherent: s.fts_coherent && clean
+                    tags_coherent: true
+                    integrity_ok: s.integrity_ok && clean
+                    last_wrote: true
+                    steps: s.steps + 1u8
+                })
+            }
+        }
+    }
+
+    fn check(_m: SqlModel, s: SqlState, mut broken: Vec<verify.FailureId>) {
+        if s.pages_cnt != s.fts_cnt {
+            broken.push(verify.FailureId.invariant("state", .Custom("fts5_orphan_count_mismatch")))
+        }
+        if !s.fts_coherent {
+            broken.push(verify.FailureId.invariant("state", .Custom("fts5_search_drift")))
+        }
+        if !s.tags_coherent {
+            broken.push(verify.FailureId.invariant("state", .Custom("tags_cascade_drift")))
+        }
+        if !s.integrity_ok {
+            broken.push(verify.FailureId.invariant("state", .Custom("sqlite_integrity_failed")))
+        }
+        if (s.version == 0u8) != (s.pages_cnt == 0u8) {
+            broken.push(verify.FailureId.invariant("state", .Custom("phantom_or_missing_page")))
+        }
+    }
+}
+
+struct RealSqliteSut {
+    history: Vec<SqlAct>
+    observed: SqlState
+    bug_orphan_fts_on_delete: bool
+}
+
+priv fn initial_sql_state() -> SqlState from {} {
+    SqlState {
+        version: 0u8
+        pages_cnt: 0u8
+        fts_cnt: 0u8
+        fts_coherent: true
+        tags_coherent: true
+        integrity_ok: true
+        last_wrote: false
+        steps: 0u8
+    }
+}
+
+/// Runs explicit `BEGIN ... INSERT INTO pages & pages_fts ... ROLLBACK` on a real
+/// `SqliteVaultIndex` and confirms the rolled-back phantom row never leaks.
+priv fn run_failed_tx_rollback(mut idx: SqliteVaultIndex) needs { std.sys.Fs } fails { SqliteIndexError } {
+    let _ = idx.db.exec("BEGIN") catch {
+        e => fail .Db(e)
+    }
+    let ins_res = try {
+        let p_params: Vec<bsqlite.OwnedVal> = [
+            bsqlite.OwnedVal.text("Phantom.md")
+            bsqlite.OwnedVal.text("phantom.md")
+            bsqlite.OwnedVal.text("Phantom")
+            bsqlite.OwnedVal.text(hash_content("widmo"))
+            bsqlite.OwnedVal.text("# Phantom\nTajne widmo w transakcji.")
+            bsqlite.OwnedVal.Int(9999i64)
+        ]
+        let _ = idx.db.exec_params(
+            "INSERT INTO pages(path, path_key, title, content_hash, content, updated_seq) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            p_params.view_of(),
+        )?
+        let rid = idx.db.last_insert_rowid()
+        let f_params: Vec<bsqlite.OwnedVal> = [
+            bsqlite.OwnedVal.Int(rid)
+            bsqlite.OwnedVal.text("phantom")
+            bsqlite.OwnedVal.text("tajne widmo w transakcji")
+        ]
+        let _ = idx.db.exec_params(
+            "INSERT INTO pages_fts(rowid, title, content) VALUES (?1, ?2, ?3)",
+            f_params.view_of(),
+        )?
+    }
+    let _ = idx.db.exec("ROLLBACK") catch {
+        e => fail .Db(e)
+    }
+    if ins_res is .Err(e) {
+        fail .Db(e)
+    }
+}
+
+/// Mutant helper: deletes from `pages` while intentionally forgetting to delete from `pages_fts`.
+priv fn mutant_delete_leaving_fts_orphan(mut idx: SqliteVaultIndex, rel_path: str) -> bool needs { std.sys.Fs } fails { SqliteIndexError } {
+    let norm = brulion_vault.note_rel_path(rel_path) catch {
+        _ => fail .InvalidPath
+    }
+    let key = brulion_vault.fold_case(norm)
+    let params: Vec<bsqlite.OwnedVal> = [bsqlite.OwnedVal.text(key)]
+    let changed = idx.db.exec_params("DELETE FROM pages WHERE path_key = ?1", params.view_of()) catch {
+        e => fail .Db(e)
+    }
+    changed > 0i64
+}
+
+priv fn replay_on_real_sqlite(history: [SqlAct], bug_orphan_fts_on_delete: bool) -> SqlState fails { SqliteIndexError } {
+    provide { std.sys.MemFs } {
+        let idx = SqliteVaultIndex.open_memory()?
+        defer SqliteVaultIndex.close(move idx)
+
+        let version = 0u8
+        let last_wrote = false
+        let steps = 0u8
+
+        for act in history {
+            match act {
+                .UpsertA => {
+                    let wrote = idx.upsert_page(T11_PAGE_PATH, T11_CONTENT_V1)?
+                    version = 1u8
+                    last_wrote = wrote
+                    steps = steps + 1u8
+                }
+                .UpsertASameHash => {
+                    let body = if version == 2u8 { T11_CONTENT_V2 } else { T11_CONTENT_V1 }
+                    let wrote = idx.upsert_page(T11_PAGE_PATH, body)?
+                    last_wrote = wrote
+                    steps = steps + 1u8
+                }
+                .UpdateA => {
+                    let wrote = idx.upsert_page(T11_PAGE_PATH, T11_CONTENT_V2)?
+                    version = 2u8
+                    last_wrote = wrote
+                    steps = steps + 1u8
+                }
+                .FailedTxRollback => {
+                    run_failed_tx_rollback(mut idx)?
+                    last_wrote = false
+                    steps = steps + 1u8
+                }
+                .DeleteA => {
+                    let deleted = if bug_orphan_fts_on_delete {
+                        mutant_delete_leaving_fts_orphan(mut idx, T11_PAGE_PATH)?
+                    } else {
+                        idx.delete_page(T11_PAGE_PATH)?
+                    }
+                    version = 0u8
+                    last_wrote = deleted
+                    steps = steps + 1u8
+                }
+            }
+        }
+
+        let pages_cnt = idx.page_count()?.to_u8()
+        let fts_cnt = idx.fts_count()?.to_u8()
+        let zolw_hits = idx.search_fts("zolw", 10u64)?
+        let bobr_hits = idx.search_fts("bobr", 10u64)?
+        let widmo_hits = idx.search_fts("widmo", 10u64)?
+        let alpha_pages = idx.pages_with_tag("alpha")?
+        let beta_pages = idx.pages_with_tag("beta")?
+        let link_cnt = query_count(mut idx.db, "SELECT count(*) FROM links")?
+        let task_cnt = query_count(mut idx.db, "SELECT count(*) FROM tasks")?
+        let integrity_ok = idx.verify_integrity()?
+
+        let expected_zolw = if version == 1u8 { 1u64 } else { 0u64 }
+        let expected_bobr = if version == 2u8 { 1u64 } else { 0u64 }
+        let expected_alpha = if version == 1u8 { 1u64 } else { 0u64 }
+        let expected_beta = if version == 2u8 { 1u64 } else { 0u64 }
+        let expected_children = if version == 0u8 { 0u64 } else { 1u64 }
+
+        let fts_coherent = zolw_hits.len() == expected_zolw &&
+            bobr_hits.len() == expected_bobr &&
+            widmo_hits.is_empty() &&
+            pages_cnt == fts_cnt
+
+        let tags_coherent = alpha_pages.len() == expected_alpha &&
+            beta_pages.len() == expected_beta &&
+            link_cnt == expected_children &&
+            task_cnt == expected_children
+
+        SqlState {
+            version
+            pages_cnt
+            fts_cnt
+            fts_coherent
+            tags_coherent
+            integrity_ok
+            last_wrote
+            steps
+        }
+    }
+}
+
+impl verify.Sut<SqlState, SqlAct> for RealSqliteSut {
+    fn reset(mut sut: RealSqliteSut) {
+        sut.history.clear()
+        sut.observed = match (try replay_on_real_sqlite(sut.history.view_of(), sut.bug_orphan_fts_on_delete)) {
+            .Ok(st) => st
+            .Err(_) => SqlState {
+                integrity_ok: false
+                fts_coherent: false
+                tags_coherent: false
+                ..initial_sql_state()
+            }
+        }
+    }
+
+    fn observe(sut: RealSqliteSut) -> SqlState {
+        sut.observed
+    }
+
+    fn apply(mut sut: RealSqliteSut, a: SqlAct) fails { verify.Refused } {
+        if sut.observed.steps >= T11_MAX_STEPS {
+            fail verify.Refused {}
+        }
+        let allowed = match a {
+            .UpsertA => sut.observed.version == 0u8
+            .UpsertASameHash => sut.observed.version == 1u8 || sut.observed.version == 2u8
+            .UpdateA => sut.observed.version == 1u8
+            .FailedTxRollback => true
+            .DeleteA => sut.observed.version == 1u8 || sut.observed.version == 2u8
+        }
+        if !allowed {
+            fail verify.Refused {}
+        }
+        sut.history.push(a)
+        sut.observed = replay_on_real_sqlite(sut.history.view_of(), sut.bug_orphan_fts_on_delete) catch {
+            _ => fail verify.Refused {}
+        }
+    }
+}
+
+test "PROVED Theorem 11: SQLite transactional integrity, FTS5 sync coherence, rollback atomicity, and mutation gate" {
+    let sp = verify.spec<SqlModel, SqlState, SqlAct>(SqlModel {})
+    let explored = sp.try_explore(.{ name: "sqlite_fts_coherence", deadlock: false })
+    explored.verdict.assert_proved()
+    if explored.verdict is .Proved { stats: .Graph { states, edges, depth, .. } } {
+        assert states > 0u64 && edges > 0u64
+        let _ = dbg("PROOF[Theorem 11 - SqliteCoherence explore]: states=$states edges=$edges depth=$depth")
+    }
+
+    let sut = RealSqliteSut {
+        history: []
+        observed: initial_sql_state()
+        bug_orphan_fts_on_delete: false
+    }
+    let conf = sp.try_conform(explored.space, mut sut, .{ name: "sqlite_fts_conform" })
+    conf.assert_proved()
+    if conf is .Proved { stats: .Graph { states, edges, depth, .. } } {
+        assert states > 0u64 && edges > 0u64
+        let _ = dbg("PROOF[Theorem 11 - SqliteCoherence conform]: states=$states edges=$edges depth=$depth")
+    }
+
+    // Fail-first mutation gate:
+    // 1) Specification mutant forgetting to delete from `pages_fts` on page delete
+    let model_mutant = verify.spec<SqlModel, SqlState, SqlAct>(SqlModel { bug_fts5_orphan_on_delete: true })
+        .try_explore(.{ name: "sqlite_mut_fts5_orphan", deadlock: false })
+        .verdict
+
+    // 2) Real SQLite SUT mutant running `DELETE FROM pages` without `DELETE FROM pages_fts`
+    let bad_sut = RealSqliteSut {
+        history: []
+        observed: initial_sql_state()
+        bug_orphan_fts_on_delete: true
+    }
+    let real_sut_mutant = sp.try_conform(explored.space, mut bad_sut, .{ name: "sqlite_real_mut_fts5_orphan" })
+
+    verify.assert_all_break([
+        verify.breaks("fts5_orphan_after_delete", model_mutant, .{})
+        verify.breaks("real_sqlite_fts5_orphan_after_delete", real_sut_mutant, .{})
+    ])
+}

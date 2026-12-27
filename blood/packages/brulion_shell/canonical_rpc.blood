@@ -1,0 +1,2840 @@
+namespace brulion_shell
+
+// =============================================================================
+// Canonical Contract-Exact RPC Implementations (Wave 8)
+//
+// Pure-Blood 1:1 parity implementations matching `rust/crates/brulion-app-shell`
+// and `web/src/rpc/protocol.generated.ts`:
+//   - `writing.presets` (canonical: 7 presets + maxText/maxContext)
+//   - `writing.diff` (canonical: exact word-level LCS & whitespace coalescing)
+//   - `writing.request` (canonical: prompt, context trimming, maxTokens, effort)
+//   - `writing.finish` (canonical: fence/preamble/quote/inline/overlap clean, replacement, diff)
+//   - `editor.inputRule` (canonical: 9 smart rules, UTF-16 offsets, full protection)
+//   - `io.formats` (canonical: 19 importers + 11 exporters localized pl/en/de)
+//   - `page.qr` (canonical: non-encrypted single-chunk Markdown QR via brulion_tools)
+//   - `tags.list` (canonical: frontmatter + Logseq + per-block inline counts, parent, pageIds)
+// =============================================================================
+
+const CANON_MAX_TEXT: u64 = 20000u64
+const CANON_MAX_CONTEXT: u64 = 1500u64
+const CANON_MAX_ANSWER: u64 = 100000u64
+const CANON_MAX_TARGET_LANGUAGE: u64 = 40u64
+const CANON_MAX_DIFF_WORK: u64 = 4000000u64
+const CANON_QR_SINGLE_CHUNK_MAX_BYTES: u64 = 256u64
+
+const CANON_WRITING_SYSTEM: str = "You are the writing assistant of the notes app Brulion. You get a part of the user's note and what to do with it. Reply with the resulting text alone: no preamble, no explanation, no quotes or code fence around it. Keep the note's Markdown as it is: links [[…]], tags #…, tasks - [ ] and - [x], due dates 📅 …, reminders ⏰ …, the list's markers and indentation, line breaks where they belong. Keep the text's language unless you are asked to translate it. Never add facts the text does not give."
+
+const CANON_USER_ASKS: str = "The user also asks:"
+
+// =============================================================================
+// Shared Unicode, UTF-16 & String Helpers
+// =============================================================================
+
+priv fn canon_slice(s: str, start: u64, end: u64) -> str {
+    let b: [u8] = s
+    let n = b.len()
+    let lo = if start > n { n } else { start }
+    let hi = if end > n { n } else { end }
+    if lo >= hi {
+        return ""
+    }
+    let out = std.bytes.Bytes.with_capacity(hi - lo)
+    out.push_bytes(b[lo..hi])
+    out.to_str() ?? ""
+}
+
+priv fn canon_is_char_boundary(b: [u8], at: u64) -> bool {
+    if at == 0u64 || at >= b.len() {
+        return at <= b.len()
+    }
+    (b[at] & 0xC0u8) != 0x80u8
+}
+
+priv fn canon_floor_boundary(s: str, at: u64) -> u64 {
+    let b: [u8] = s
+    let pos = if at > b.len() { b.len() } else { at }
+    while pos > 0u64 && !canon_is_char_boundary(b, pos) {
+        pos = pos - 1u64
+    }
+    pos
+}
+
+priv fn canon_cp_utf8_len(cp: u32) -> u64 {
+    if cp < 0x80u32 {
+        1u64
+    } else if cp < 0x800u32 {
+        2u64
+    } else if cp < 0x10000u32 {
+        3u64
+    } else {
+        4u64
+    }
+}
+
+priv fn canon_cp_utf16_len(cp: u32) -> u64 {
+    if cp < 0x10000u32 { 1u64 } else { 2u64 }
+}
+
+priv fn canon_utf16_len(s: str) -> u64 {
+    let total = 0u64
+    for cp in s.chars() {
+        total = total + canon_cp_utf16_len(cp)
+    }
+    total
+}
+
+priv fn canon_utf16_to_byte(s: str, utf16_offset: u64) -> u64 {
+    let units = 0u64
+    let byte_pos = 0u64
+    for cp in s.chars() {
+        let ulen = canon_cp_utf16_len(cp)
+        if units + ulen > utf16_offset {
+            return byte_pos
+        }
+        units = units + ulen
+        byte_pos = byte_pos + canon_cp_utf8_len(cp)
+    }
+    byte_pos
+}
+
+priv fn canon_byte_to_utf16(s: str, byte_offset: u64) -> u64 {
+    let bound = canon_floor_boundary(s, byte_offset)
+    let units = 0u64
+    let pos = 0u64
+    for cp in s.chars() {
+        if pos >= bound {
+            break
+        }
+        units = units + canon_cp_utf16_len(cp)
+        pos = pos + canon_cp_utf8_len(cp)
+    }
+    units
+}
+
+priv fn canon_decode_utf8_at(b: [u8], pos: u64) -> (u32, u64) {
+    let n = b.len()
+    if pos >= n {
+        return (0u32, 0u64)
+    }
+    let b0 = b[pos].to_u32()
+    if b0 < 0x80u32 {
+        return (b0, 1u64)
+    }
+    if (b0 & 0xE0u32) == 0xC0u32 && pos + 1u64 < n {
+        let cp = ((b0 & 0x1Fu32) << 6u32) | (b[pos + 1u64].to_u32() & 0x3Fu32)
+        return (cp, 2u64)
+    }
+    if (b0 & 0xF0u32) == 0xE0u32 && pos + 2u64 < n {
+        let cp = ((b0 & 0x0Fu32) << 12u32)
+            | ((b[pos + 1u64].to_u32() & 0x3Fu32) << 6u32)
+            | (b[pos + 2u64].to_u32() & 0x3Fu32)
+        return (cp, 3u64)
+    }
+    if (b0 & 0xF8u32) == 0xF0u32 && pos + 3u64 < n {
+        let cp = ((b0 & 0x07u32) << 18u32)
+            | ((b[pos + 1u64].to_u32() & 0x3Fu32) << 12u32)
+            | ((b[pos + 2u64].to_u32() & 0x3Fu32) << 6u32)
+            | (b[pos + 3u64].to_u32() & 0x3Fu32)
+        return (cp, 4u64)
+    }
+    (0xFFFDu32, 1u64)
+}
+
+priv fn canon_char_before(s: str, at: u64) -> Option<(u32, u64)> {
+    let b: [u8] = s
+    if at == 0u64 || at > b.len() || !canon_is_char_boundary(b, at) {
+        return .None
+    }
+    let start = at - 1u64
+    while start > 0u64 && !canon_is_char_boundary(b, start) {
+        start = start - 1u64
+    }
+    let (cp, clen) = canon_decode_utf8_at(b, start)
+    .Some((cp, clen))
+}
+
+priv fn canon_is_ascii_digit(c: u8) -> bool {
+    c >= 48u8 && c <= 57u8
+}
+
+priv fn canon_is_ascii_alpha(c: u8) -> bool {
+    (c >= 65u8 && c <= 90u8) || (c >= 97u8 && c <= 122u8)
+}
+
+priv fn canon_is_ascii_alnum(c: u8) -> bool {
+    canon_is_ascii_alpha(c) || canon_is_ascii_digit(c)
+}
+
+priv fn canon_is_ascii_punct(c: u8) -> bool {
+    (c >= 0x21u8 && c <= 0x2Fu8)
+        || (c >= 0x3Au8 && c <= 0x40u8)
+        || (c >= 0x5Bu8 && c <= 0x60u8)
+        || (c >= 0x7Bu8 && c <= 0x7Eu8)
+}
+
+priv fn canon_is_unicode_ws(cp: u32) -> bool {
+    (cp >= 0x09u32 && cp <= 0x0Du32)
+        || cp == 0x20u32
+        || cp == 0x85u32
+        || cp == 0xA0u32
+        || cp == 0x1680u32
+        || (cp >= 0x2000u32 && cp <= 0x200Au32)
+        || cp == 0x2028u32
+        || cp == 0x2029u32
+        || cp == 0x202Fu32
+        || cp == 0x205Fu32
+        || cp == 0x3000u32
+}
+
+priv fn canon_is_digit_cp(cp: u32) -> bool {
+    (cp >= 48u32 && cp <= 57u32)
+        || (cp >= 0x0660u32 && cp <= 0x0669u32)
+        || (cp >= 0x06F0u32 && cp <= 0x06F9u32)
+        || (cp >= 0xFF10u32 && cp <= 0xFF19u32)
+}
+
+priv fn canon_is_letter_cp(cp: u32) -> bool {
+    if (cp >= 65u32 && cp <= 90u32) || (cp >= 97u32 && cp <= 122u32) {
+        return true
+    }
+    if cp < 128u32 {
+        return false
+    }
+    (cp >= 0x00C0u32 && cp <= 0x00D6u32)
+        || (cp >= 0x00D8u32 && cp <= 0x00F6u32)
+        || (cp >= 0x00F8u32 && cp <= 0x02AFu32)
+        || cp == 0x00AAu32
+        || cp == 0x00B5u32
+        || cp == 0x00BAu32
+        || (cp >= 0x0370u32 && cp <= 0x052Fu32)
+        || (cp >= 0x0590u32 && cp <= 0x065Fu32)
+        || (cp >= 0x066Eu32 && cp <= 0x06D5u32)
+        || (cp >= 0x0904u32 && cp <= 0x0939u32)
+        || (cp >= 0x1E00u32 && cp <= 0x1EFFu32)
+        || (cp >= 0x3041u32 && cp <= 0x30FFu32)
+        || (cp >= 0x4E00u32 && cp <= 0x9FFFu32)
+        || (cp >= 0xAC00u32 && cp <= 0xD7AFu32)
+        || (cp >= 0xFF21u32 && cp <= 0xFF3Au32)
+        || (cp >= 0xFF41u32 && cp <= 0xFF5Au32)
+        || (cp >= 0x1D400u32 && cp <= 0x1D7FFu32)
+}
+
+priv fn canon_is_letter_or_number(cp: u32) -> bool {
+    canon_is_digit_cp(cp)
+        || canon_is_letter_cp(cp)
+        || cp == 0x00B2u32
+        || cp == 0x00B3u32
+        || cp == 0x00B9u32
+        || (cp >= 0x00BCu32 && cp <= 0x00BEu32)
+}
+
+priv fn canon_is_mark(cp: u32) -> bool {
+    (cp >= 0x0300u32 && cp <= 0x036Fu32)
+        || (cp >= 0x1AB0u32 && cp <= 0x1AFFu32)
+        || (cp >= 0x1DC0u32 && cp <= 0x1DFFu32)
+        || (cp >= 0x20D0u32 && cp <= 0x20FFu32)
+        || (cp >= 0xFE20u32 && cp <= 0xFE2Fu32)
+}
+
+priv fn canon_is_word_cp(cp: u32) -> bool {
+    cp == 95u32 || canon_is_letter_or_number(cp) || canon_is_mark(cp)
+}
+
+priv fn canon_to_lower_cp(cp: u32) -> u32 {
+    if cp >= 65u32 && cp <= 90u32 {
+        return cp + 32u32
+    }
+    if (cp >= 0x00C0u32 && cp <= 0x00D6u32) || (cp >= 0x00D8u32 && cp <= 0x00DEu32) {
+        return cp + 32u32
+    }
+    if cp == 0x0104u32 { return 0x0105u32 }
+    if cp == 0x0106u32 { return 0x0107u32 }
+    if cp == 0x0118u32 { return 0x0119u32 }
+    if cp == 0x0141u32 { return 0x0142u32 }
+    if cp == 0x0143u32 { return 0x0144u32 }
+    if cp == 0x015Au32 { return 0x015Bu32 }
+    if cp == 0x0179u32 { return 0x017Au32 }
+    if cp == 0x017Bu32 { return 0x017Cu32 }
+    if cp >= 0x0100u32 && cp <= 0x0136u32 && (cp & 1u32) == 0u32 {
+        return cp + 1u32
+    }
+    if cp >= 0x0139u32 && cp <= 0x0147u32 && (cp & 1u32) == 1u32 {
+        return cp + 1u32
+    }
+    if cp >= 0x014Au32 && cp <= 0x0176u32 && (cp & 1u32) == 0u32 {
+        return cp + 1u32
+    }
+    if cp == 0x0178u32 {
+        return 0x00FFu32
+    }
+    if cp >= 0x0410u32 && cp <= 0x042Fu32 {
+        return cp + 32u32
+    }
+    cp
+}
+
+priv fn canon_to_lower(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    for cp in s.chars() {
+        brulion_vault.push_codepoint(mut out, canon_to_lower_cp(cp))
+    }
+    out.to_str() ?? s.clone()
+}
+
+priv fn canon_trim_start(s: str) -> str {
+    let b: [u8] = s
+    let n = b.len()
+    let i = 0u64
+    while i < n {
+        let (cp, clen) = canon_decode_utf8_at(b, i)
+        if !canon_is_unicode_ws(cp) {
+            break
+        }
+        i = i + clen
+    }
+    canon_slice(s, i, n)
+}
+
+priv fn canon_trim_end(s: str) -> str {
+    let b: [u8] = s
+    let end = b.len()
+    while end > 0u64 {
+        let prev = canon_char_before(s, end)
+        match prev {
+            .Some((cp, clen)) => {
+                if canon_is_unicode_ws(cp) {
+                    end = end - clen
+                } else {
+                    break
+                }
+            }
+            .None => break
+        }
+    }
+    canon_slice(s, 0u64, end)
+}
+
+priv fn canon_trim(s: str) -> str {
+    canon_trim_end(canon_trim_start(s))
+}
+
+priv fn canon_simplified(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    let in_ws = false
+    let started = false
+    for cp in s.chars() {
+        if canon_is_unicode_ws(cp) {
+            if started {
+                in_ws = true
+            }
+        } else {
+            if in_ws {
+                out.push_byte(32u8)
+                in_ws = false
+            }
+            started = true
+            brulion_vault.push_codepoint(mut out, cp)
+        }
+    }
+    out.to_str() ?? ""
+}
+
+priv fn canon_starts_with_ascii_ci(s: str, prefix: str) -> bool {
+    let sb: [u8] = s
+    let pb: [u8] = prefix
+    if sb.len() < pb.len() {
+        return false
+    }
+    for i in 0..pb.len() {
+        let a = if sb[i] >= 65u8 && sb[i] <= 90u8 { sb[i] + 32u8 } else { sb[i] }
+        let c = if pb[i] >= 65u8 && pb[i] <= 90u8 { pb[i] + 32u8 } else { pb[i] }
+        if a != c {
+            return false
+        }
+    }
+    true
+}
+
+priv fn canon_utf16_first_unit(cp: u32) -> u32 {
+    if cp < 0x10000u32 {
+        cp
+    } else {
+        0xD800u32 + ((cp - 0x10000u32) >> 10u32)
+    }
+}
+
+priv fn canon_utf16_cmp(a: str, b: str) -> Ordering {
+    let ab: [u8] = a
+    let bb: [u8] = b
+    let ia = 0u64
+    let ib = 0u64
+    while ia < ab.len() && ib < bb.len() {
+        let (ca, la) = canon_decode_utf8_at(ab, ia)
+        let (cb, lb) = canon_decode_utf8_at(bb, ib)
+        if ca != cb {
+            let ua = canon_utf16_first_unit(ca)
+            let ub = canon_utf16_first_unit(cb)
+            if ua != ub {
+                return if ua < ub { .Less } else { .Greater }
+            }
+            return if ca < cb { .Less } else { .Greater }
+        }
+        ia = ia + la
+        ib = ib + lb
+    }
+    if ia < ab.len() {
+        .Greater
+    } else if ib < bb.len() {
+        .Less
+    } else {
+        .Equal
+    }
+}
+
+priv fn canon_replace_crlf(s: str) -> str {
+    let b: [u8] = s
+    let n = b.len()
+    let out = std.bytes.Bytes.with_capacity(n)
+    let i = 0u64
+    while i < n {
+        if b[i] == 13u8 && i + 1u64 < n && b[i + 1u64] == 10u8 {
+            out.push_byte(10u8)
+            i = i + 2u64
+        } else {
+            out.push_byte(b[i])
+            i = i + 1u64
+        }
+    }
+    out.to_str() ?? ""
+}
+
+// =============================================================================
+// 4. `writing.presets` (canonical)
+// =============================================================================
+
+priv fn canon_preset_instruction(preset: str) -> str {
+    if preset == "shorter" {
+        "Make it shorter: say the same in fewer words."
+    } else if preset == "clearer" {
+        "Make it clearer and easier to read, without changing what it says."
+    } else if preset == "grammar" {
+        "Fix its spelling, grammar and punctuation; change nothing else."
+    } else if preset == "formal" {
+        "Make its tone more formal."
+    } else if preset == "casual" {
+        "Make its tone more casual and friendly."
+    } else if preset == "english" {
+        "Translate it into English."
+    } else if preset == "polish" {
+        "Translate it into Polish."
+    } else {
+        ""
+    }
+}
+
+priv fn canonical_writing_presets_json() -> str {
+    let ids = ["shorter", "clearer", "grammar", "formal", "casual", "english", "polish"]
+    let out = std.text.Builder.with_capacity(768u64)
+    out.push_str("{\"presets\":[")
+    for i in 0..ids.len() {
+        if i > 0u64 {
+            out.push_str(",")
+        }
+        let id = ids[i]
+        let instr = canon_preset_instruction(id)
+        out.push_str("{\"id\":")
+        out.push_str(std.json.encode(id))
+        out.push_str(",\"instruction\":")
+        out.push_str(std.json.encode(instr))
+        out.push_str("}")
+    }
+    out.push_str("],\"maxText\":20000,\"maxContext\":1500}")
+    out.finish()
+}
+
+// =============================================================================
+// 1. `writing.diff` (canonical 1:1 with `rust/crates/brulion-writing/src/diff.rs`)
+// =============================================================================
+
+@derive(Copy, Eq, Show)
+priv enum CanonDiffKind {
+    Same
+    Removed
+    Added
+}
+
+@derive(Eq, Show)
+priv struct CanonDiffChange {
+    kind: CanonDiffKind
+    text: str
+}
+
+priv fn canon_diff_tokenize(text: str) -> Vec<str> {
+    let b: [u8] = text
+    let n = b.len()
+    let out: Vec<str> = []
+    let i = 0u64
+    while i < n {
+        let (cp, clen) = canon_decode_utf8_at(b, i)
+        if canon_is_word_cp(cp) {
+            let start = i
+            i = i + clen
+            while i < n {
+                let (ncp, nlen) = canon_decode_utf8_at(b, i)
+                if !canon_is_word_cp(ncp) {
+                    break
+                }
+                i = i + nlen
+            }
+            out.push(canon_slice(text, start, i))
+        } else if canon_is_unicode_ws(cp) {
+            let start = i
+            i = i + clen
+            while i < n {
+                let (ncp, nlen) = canon_decode_utf8_at(b, i)
+                if !canon_is_unicode_ws(ncp) {
+                    break
+                }
+                i = i + nlen
+            }
+            out.push(canon_slice(text, start, i))
+        } else {
+            out.push(canon_slice(text, i, i + clen))
+            i = i + clen
+        }
+    }
+    out
+}
+
+priv fn canon_diff_add(mut raw: Vec<CanonDiffChange>, kind: CanonDiffKind, text: str) {
+    if text.is_empty() {
+        return
+    }
+    if !raw.is_empty() {
+        let last = raw.len() - 1u64
+        if raw[last].kind == kind {
+            let prev = raw[last].text.clone()
+            raw[last].text = "${prev}${text}"
+            return
+        }
+    }
+    raw.push(CanonDiffChange { kind, text: text.clone() })
+}
+
+priv fn canonical_writing_diff(before: str, after: str) -> Vec<CanonDiffChange> {
+    let a = canon_diff_tokenize(before)
+    let b = canon_diff_tokenize(after)
+    let alen = a.len()
+    let blen = b.len()
+    let head = 0u64
+    while head < alen && head < blen && a[head] == b[head] {
+        head = head + 1u64
+    }
+    let tail = 0u64
+    while alen - tail > head && blen - tail > head && a[alen - 1u64 - tail] == b[blen - 1u64 - tail] {
+        tail = tail + 1u64
+    }
+    let n = alen - head - tail
+    let m = blen - head - tail
+    let raw: Vec<CanonDiffChange> = []
+    for i in 0..head {
+        canon_diff_add(mut raw, .Same, a[i])
+    }
+    let too_big = n > 0u64 && m > 0u64 && n > CANON_MAX_DIFF_WORK / m
+    if too_big {
+        for i in 0..n {
+            canon_diff_add(mut raw, .Removed, a[head + i])
+        }
+        for j in 0..m {
+            canon_diff_add(mut raw, .Added, b[head + j])
+        }
+    } else if n > 0u64 || m > 0u64 {
+        let width = m + 1u64
+        let lcs = Vec.filled<u32>((n + 1u64) * width, 0u32)
+        let ii = n
+        while ii > 0u64 {
+            ii = ii - 1u64
+            let jj = m
+            while jj > 0u64 {
+                jj = jj - 1u64
+                if a[head + ii] == b[head + jj] {
+                    lcs[ii * width + jj] = lcs[(ii + 1u64) * width + (jj + 1u64)] + 1u32
+                } else {
+                    let down = lcs[(ii + 1u64) * width + jj]
+                    let right = lcs[ii * width + (jj + 1u64)]
+                    lcs[ii * width + jj] = if down >= right { down } else { right }
+                }
+            }
+        }
+        let i = 0u64
+        let j = 0u64
+        while i < n || j < m {
+            if i < n && j < m && a[head + i] == b[head + j] {
+                canon_diff_add(mut raw, .Same, a[head + i])
+                i = i + 1u64
+                j = j + 1u64
+            } else if j < m && (i == n || lcs[i * width + (j + 1u64)] >= lcs[(i + 1u64) * width + j]) {
+                canon_diff_add(mut raw, .Added, b[head + j])
+                j = j + 1u64
+            } else {
+                canon_diff_add(mut raw, .Removed, a[head + i])
+                i = i + 1u64
+            }
+        }
+    }
+    for k in (alen - tail)..alen {
+        canon_diff_add(mut raw, .Same, a[k])
+    }
+
+    let out: Vec<CanonDiffChange> = []
+    let k = 0u64
+    while k < raw.len() {
+        if raw[k].kind is .Same {
+            out.push(raw[k].clone())
+            k = k + 1u64
+            continue
+        }
+        let removed = std.text.Builder.with_capacity(64u64)
+        let added = std.text.Builder.with_capacity(64u64)
+        let e = k
+        while e < raw.len() {
+            let cur = raw[e].clone()
+            if cur.kind is .Same {
+                let between = e + 1u64 < raw.len() && !(raw[e + 1u64].kind is .Same)
+                if !between || !canon_trim(cur.text).is_empty() {
+                    break
+                }
+                removed.push_str(cur.text)
+                added.push_str(cur.text)
+            } else if cur.kind is .Removed {
+                removed.push_str(cur.text)
+            } else {
+                added.push_str(cur.text)
+            }
+            e = e + 1u64
+        }
+        let rem_s = removed.finish()
+        let add_s = added.finish()
+        if !rem_s.is_empty() {
+            out.push(CanonDiffChange { kind: .Removed, text: rem_s })
+        }
+        if !add_s.is_empty() {
+            out.push(CanonDiffChange { kind: .Added, text: add_s })
+        }
+        k = e
+    }
+    out
+}
+
+priv fn canon_encode_diff_array(changes: [CanonDiffChange]) -> str {
+    let out = std.text.Builder.with_capacity(128u64)
+    out.push_str("[")
+    for i in 0..changes.len() {
+        if i > 0u64 {
+            out.push_str(",")
+        }
+        let k = match changes[i].kind {
+            .Same => "same"
+            .Removed => "removed"
+            .Added => "added"
+        }
+        out.push_str("{\"kind\":")
+        out.push_str(std.json.encode(k))
+        out.push_str(",\"text\":")
+        out.push_str(std.json.encode(changes[i].text))
+        out.push_str("}")
+    }
+    out.push_str("]")
+    out.finish()
+}
+
+priv fn canonical_writing_diff_json(before: str, after: str) -> str {
+    let changes = canonical_writing_diff(before, after)
+    let arr = canon_encode_diff_array(changes.view_of())
+    "{\"changes\":${arr}}"
+}
+
+// =============================================================================
+// 5 & 6. `writing.request` and `writing.finish` (canonical)
+// =============================================================================
+
+@derive(Copy, Eq, Show)
+priv enum CanonWritingAction {
+    Rewrite
+    Continue
+    Summarize
+}
+
+@derive(Eq, Show)
+priv struct CanonWritingInput {
+    action: CanonWritingAction
+    instruction: str
+    text: str
+    before: str
+    after: str
+    page: str
+    inline: bool
+}
+
+priv fn canon_action_from(name: str) -> CanonWritingAction {
+    if name == "continue" {
+        .Continue
+    } else if name == "summarize" {
+        .Summarize
+    } else {
+        .Rewrite
+    }
+}
+
+priv fn canon_translate_instruction(language: str) -> str {
+    let kept = std.bytes.Bytes.with_capacity(language.len())
+    for cp in language.chars() {
+        if canon_is_unicode_ws(cp) {
+            kept.push_byte(32u8)
+        } else if canon_is_letter_or_number(cp)
+            || cp == 32u32
+            || cp == 45u32
+            || cp == 39u32
+            || cp == 40u32
+            || cp == 41u32
+            || cp == 46u32
+        {
+            brulion_vault.push_codepoint(mut kept, cp)
+        }
+    }
+    let simp = canon_simplified(kept.to_str() ?? "")
+    let limited = std.bytes.Bytes.with_capacity(simp.len())
+    let count = 0u64
+    for cp in simp.chars() {
+        if count >= CANON_MAX_TARGET_LANGUAGE {
+            break
+        }
+        brulion_vault.push_codepoint(mut limited, cp)
+        count = count + 1u64
+    }
+    let name = canon_trim(limited.to_str() ?? "")
+    if name.is_empty() {
+        ""
+    } else {
+        "Translate it into ${name}."
+    }
+}
+
+priv fn canon_compose_instruction(preset: str, target_language: str, instruction: str) -> str {
+    let p = canon_trim(preset)
+    let from_preset = if p == "translate" {
+        canon_translate_instruction(target_language)
+    } else {
+        canon_preset_instruction(p)
+    }
+    let own = canon_trim(instruction)
+    if from_preset.is_empty() {
+        own
+    } else if own.is_empty() {
+        from_preset
+    } else {
+        "${from_preset} ${CANON_USER_ASKS} ${own}"
+    }
+}
+
+priv fn canon_parse_writing_input(params_json: str) -> CanonWritingInput {
+    let action_s = param_str_or(params_json, ["action", ""], "")
+    let preset = param_str_or(params_json, ["preset", ""], "")
+    let target_lang = param_str_or(params_json, ["targetLanguage", "target_language"], "")
+    let instruction = param_str_or(params_json, ["instruction", ""], "")
+    let text = param_str_or(params_json, ["text", ""], "")
+    let before = param_str_or(params_json, ["before", ""], "")
+    let after = param_str_or(params_json, ["after", ""], "")
+    let page = param_str_or(params_json, ["page", ""], "")
+    let inline = param_bool_or(params_json, "inline", "", false)
+    let action = canon_action_from(action_s)
+    let eff_instr = if action is .Rewrite {
+        canon_compose_instruction(preset, target_lang, instruction)
+    } else {
+        canon_trim(instruction)
+    }
+    CanonWritingInput {
+        action
+        instruction: eff_instr
+        text
+        before
+        after
+        page
+        inline
+    }
+}
+
+priv fn canon_writing_problem(input: CanonWritingInput) -> str {
+    if canon_trim(input.text).is_empty() {
+        return if input.action is .Continue {
+            "there is no text before the caret to continue"
+        } else {
+            "there is no text to work on"
+        }
+    }
+    let length = canon_utf16_len(input.text)
+    if !(input.action is .Continue) && length > CANON_MAX_TEXT {
+        return "the text is too long (${length} characters; at most ${CANON_MAX_TEXT})"
+    }
+    if input.action is .Rewrite && canon_trim(input.instruction).is_empty() {
+        return "say how to rewrite it"
+    }
+    ""
+}
+
+priv fn canon_encode_utf16_units(text: str) -> Vec<u32> {
+    let units: Vec<u32> = []
+    for cp: u32 in text.chars() {
+        if cp < 0x10000u32 {
+            units.push(cp)
+        } else {
+            let v = cp - 0x10000u32
+            units.push(0xD800u32 + (v >> 10u32))
+            units.push(0xDC00u32 + (v & 0x3FFu32))
+        }
+    }
+    units
+}
+
+priv fn canon_decode_utf16_slice(units: [u32], start: u64, end: u64) -> str {
+    let out = std.bytes.Bytes.with_capacity((end - start) * 2u64)
+    let i = start
+    while i < end {
+        let u = units[i]
+        if u >= 0xD800u32 && u < 0xDC00u32 && i + 1u64 < end {
+            let lo = units[i + 1u64]
+            if lo >= 0xDC00u32 && lo < 0xE000u32 {
+                let cp = 0x10000u32 + (((u - 0xD800u32) << 10u32) | (lo - 0xDC00u32))
+                brulion_vault.push_codepoint(mut out, cp)
+                i = i + 2u64
+                continue
+            }
+        }
+        if u >= 0xD800u32 && u < 0xE000u32 {
+            brulion_vault.push_codepoint(mut out, 0xFFFDu32)
+        } else {
+            brulion_vault.push_codepoint(mut out, u)
+        }
+        i = i + 1u64
+    }
+    out.to_str() ?? ""
+}
+
+priv fn canon_writing_around(text: str, max: u64, from_end: bool) -> str {
+    let units = canon_encode_utf16_units(text)
+    if units.len() <= max {
+        return text.clone()
+    }
+    if from_end {
+        let from = units.len() - max
+        if units[from] >= 0xDC00u32 && units[from] < 0xE000u32 {
+            from = from + 1u64
+        }
+        let limit = if from + 80u64 < units.len() { from + 80u64 } else { units.len() }
+        let k = from
+        while k < limit {
+            if units[k] == 32u32 {
+                from = k + 1u64
+                break
+            }
+            k = k + 1u64
+        }
+        let body = canon_decode_utf16_slice(units.view_of(), from, units.len())
+        return "…${body}"
+    }
+    let to = max
+    if to > 0u64 && units[to - 1u64] >= 0xD800u32 && units[to - 1u64] < 0xDC00u32 {
+        to = to - 1u64
+    }
+    // Search backwards in `units[..=to]` matching Rust `writing.rs::around`
+    let min_found = if to > 80u64 { to - 80u64 } else { 0u64 }
+    let j = to
+    while j > 0u64 {
+        if j <= min_found {
+            break
+        }
+        if units[j] == 32u32 {
+            to = j
+            break
+        }
+        j = j - 1u64
+    }
+    let body = canon_decode_utf16_slice(units.view_of(), 0u64, to)
+    "${body}…"
+}
+
+priv fn canon_with_user_words(task: str, instruction: str) -> str {
+    let own = canon_trim(instruction)
+    if own.is_empty() {
+        task.clone()
+    } else {
+        "${task} ${CANON_USER_ASKS} ${own}"
+    }
+}
+
+priv fn canonical_writing_request_json(params_json: str) -> str {
+    let input = canon_parse_writing_input(params_json)
+    let prob = canon_writing_problem(input)
+    if !prob.is_empty() {
+        let p_json = std.json.encode(prob)
+        return "{\"problem\":${p_json},\"system\":\"\",\"message\":\"\",\"maxTokens\":0,\"effort\":\"\"}"
+    }
+    let parts: Vec<str> = []
+    match input.action {
+        .Rewrite => {
+            let trimmed_i = canon_trim(input.instruction)
+            parts.push("Rewrite the text below: ${trimmed_i}")
+        }
+        .Continue => {
+            parts.push(canon_with_user_words(
+                "Continue the text below where it ends: write what comes next — a sentence or two, or the next items when it ends in a list —, in its language, tone and format. Reply with the continuation alone, without repeating the text."
+                input.instruction
+            ))
+        }
+        .Summarize => {
+            parts.push(canon_with_user_words(
+                "Sum the text below up in a short paragraph (at most three sentences), in its language. Reply with the summary alone."
+                input.instruction
+            ))
+        }
+    }
+    let page_t = canon_trim(input.page)
+    if !page_t.is_empty() {
+        parts.push("The note: ${page_t}")
+    }
+    let text = if input.action is .Continue {
+        canon_writing_around(input.text, CANON_MAX_TEXT, true)
+    } else {
+        input.text.clone()
+    }
+    if !(input.action is .Continue) && !canon_trim(input.before).is_empty() {
+        let bef = canon_trim(canon_writing_around(input.before, CANON_MAX_CONTEXT, true))
+        parts.push("Before it in the note (context, not to repeat):\n<before>\n${bef}\n</before>")
+    }
+    parts.push("<text>\n${text}\n</text>")
+    if !canon_trim(input.after).is_empty() {
+        let aft = canon_trim(canon_writing_around(input.after, CANON_MAX_CONTEXT, false))
+        parts.push("After it in the note (context, not to repeat):\n<after>\n${aft}\n</after>")
+    }
+    if input.inline {
+        if input.text.contains("\n") {
+            parts.push("The text is a part of one item of the note: give back text for its place, without a list marker or heading of its own.")
+        } else {
+            parts.push("The text is a part of one line of the note: give back one line for its place, without a list marker or heading of its own.")
+        }
+    }
+    let max_tokens = match input.action {
+        .Rewrite => {
+            parts.push("Reply with the rewritten text alone.")
+            let raw_t = canon_utf16_len(input.text) + 600u64
+            if raw_t < 1000u64 {
+                1000u64
+            } else if raw_t > 16000u64 {
+                16000u64
+            } else {
+                raw_t
+            }
+        }
+        .Continue => 800u64
+        .Summarize => 600u64
+    }
+    let msg = std.text.join(parts, "\n\n")
+    let sys_json = std.json.encode(CANON_WRITING_SYSTEM)
+    let msg_json = std.json.encode(msg)
+    "{\"problem\":\"\",\"system\":${sys_json},\"message\":${msg_json},\"maxTokens\":${max_tokens},\"effort\":\"low\"}"
+}
+
+// --- `writing.finish` cleaning & replacement helpers ---
+
+priv fn canon_over_answer_limit(text: str) -> bool {
+    text.len() > CANON_MAX_ANSWER && canon_utf16_len(text) > CANON_MAX_ANSWER
+}
+
+/// Matches `^(`{3,}|~{3,})[A-Za-z0-9_+-]*[ \t]*\n`, returning `(fence, end_byte)`.
+priv fn canon_match_opening_fence(s: str) -> Option<(str, u64)> {
+    let b: [u8] = s
+    let n = b.len()
+    if n < 4u64 || (b[0u64] != 96u8 && b[0u64] != 126u8) {
+        return .None
+    }
+    let ch = b[0u64]
+    let f = 0u64
+    while f < n && b[f] == ch {
+        f = f + 1u64
+    }
+    if f < 3u64 {
+        return .None
+    }
+    let i = f
+    while i < n && (canon_is_ascii_alnum(b[i]) || b[i] == 95u8 || b[i] == 43u8 || b[i] == 45u8) {
+        i = i + 1u64
+    }
+    while i < n && (b[i] == 32u8 || b[i] == 9u8) {
+        i = i + 1u64
+    }
+    if i < n && b[i] == 10u8 {
+        return .Some((canon_slice(s, 0u64, f), i + 1u64))
+    }
+    .None
+}
+
+/// Matches `(?i)^(?:here is|here's|here are|sure|certainly|of course|oto|poniżej|proszę|jasne|oczywiście)\b[^\n]{0,120}:[ \t]*\n+`.
+priv fn canon_find_preamble_end(s: str) -> Option<u64> {
+    let lower = canon_to_lower(s)
+    let prefixes = [
+        "here is", "here's", "here are", "sure", "certainly", "of course",
+        "oto", "poniżej", "proszę", "jasne", "oczywiście"
+    ]
+    let matched_len = for p in prefixes {
+        if lower.starts_with(p) {
+            let lb: [u8] = lower
+            let plen = p.len()
+            let boundary_ok = if plen >= lb.len() {
+                true
+            } else {
+                let (next_cp, _) = canon_decode_utf8_at(lb, plen)
+                !canon_is_word_cp(next_cp)
+            }
+            if boundary_ok {
+                break plen
+            }
+        }
+    } else {
+        0u64
+    }
+    if matched_len == 0u64 {
+        return .None
+    }
+    // Map character count up to 120 chars on `s` (note: lowercasing Polish/ASCII preserves byte lengths!)
+    let sb: [u8] = s
+    let n = sb.len()
+    let i = matched_len
+    let chars_between = 0u64
+    let best_end: Option<u64> = .None
+    while i < n && chars_between <= 120u64 {
+        if sb[i] == 10u8 {
+            break
+        }
+        if sb[i] == 58u8 {
+            let j = i + 1u64
+            while j < n && (sb[j] == 32u8 || sb[j] == 9u8) {
+                j = j + 1u64
+            }
+            if j < n && sb[j] == 10u8 {
+                while j < n && sb[j] == 10u8 {
+                    j = j + 1u64
+                }
+                // Greedy `[^\n]{0,120}:[ \t]*\n+` takes the LAST matching colon within 120 chars
+                best_end = .Some(j)
+            }
+        }
+        let (_, clen) = canon_decode_utf8_at(sb, i)
+        i = i + clen
+        chars_between = chars_between + 1u64
+    }
+    best_end
+}
+
+/// Matches `^[ \t]*(?:[-*+]|[0-9]{1,9}[.)])[ \t]+`.
+priv fn canon_starts_list(s: str) -> bool {
+    let b: [u8] = s
+    let n = b.len()
+    let i = 0u64
+    while i < n && (b[i] == 32u8 || b[i] == 9u8) {
+        i = i + 1u64
+    }
+    if i >= n {
+        return false
+    }
+    if b[i] == 45u8 || b[i] == 42u8 || b[i] == 43u8 {
+        i = i + 1u64
+    } else if canon_is_ascii_digit(b[i]) {
+        let d0 = i
+        while i < n && canon_is_ascii_digit(b[i]) && i - d0 < 10u64 {
+            i = i + 1u64
+        }
+        let d = i - d0
+        if d < 1u64 || d > 9u64 || i >= n || (b[i] != 46u8 && b[i] != 41u8) {
+            return false
+        }
+        i = i + 1u64
+    } else {
+        return false
+    }
+    i < n && (b[i] == 32u8 || b[i] == 9u8)
+}
+
+/// Matches `^(?:[ \t]*(?:[-*+]|[0-9]{1,9}[.)])[ \t]+|#{1,6}[ \t]|>|```|~~~|\|)`.
+priv fn canon_writing_starts_block(s: str) -> bool {
+    if canon_starts_list(s) {
+        return true
+    }
+    let b: [u8] = s
+    let n = b.len()
+    if n == 0u64 {
+        return false
+    }
+    if b[0u64] == 62u8 || b[0u64] == 124u8 {
+        return true
+    }
+    if s.starts_with("```") || s.starts_with("~~~") {
+        return true
+    }
+    if b[0u64] == 35u8 {
+        let h = 0u64
+        while h < n && b[h] == 35u8 && h < 7u64 {
+            h = h + 1u64
+        }
+        if h >= 1u64 && h <= 6u64 && h < n && (b[h] == 32u8 || b[h] == 9u8) {
+            return true
+        }
+    }
+    false
+}
+
+/// Matches `^(?:[-*+]|[0-9]{1,9}[.)])[ \t]+(?:\[[ xX/-]\][ \t]+)?`, returning byte end.
+priv fn canon_list_marker_end(s: str) -> Option<u64> {
+    let b: [u8] = s
+    let n = b.len()
+    if n == 0u64 {
+        return .None
+    }
+    let i = 0u64
+    if b[0u64] == 45u8 || b[0u64] == 42u8 || b[0u64] == 43u8 {
+        i = 1u64
+    } else if canon_is_ascii_digit(b[0u64]) {
+        while i < n && canon_is_ascii_digit(b[i]) && i < 10u64 {
+            i = i + 1u64
+        }
+        if i < 1u64 || i > 9u64 || i >= n || (b[i] != 46u8 && b[i] != 41u8) {
+            return .None
+        }
+        i = i + 1u64
+    } else {
+        return .None
+    }
+    if i >= n || (b[i] != 32u8 && b[i] != 9u8) {
+        return .None
+    }
+    while i < n && (b[i] == 32u8 || b[i] == 9u8) {
+        i = i + 1u64
+    }
+    // Optional checkbox `\[[ xX/-]\][ \t]+`
+    if i + 3u64 < n && b[i] == 91u8 && b[i + 2u64] == 93u8 {
+        let mid = b[i + 1u64]
+        let ok_mid = mid == 32u8 || mid == 120u8 || mid == 88u8 || mid == 47u8 || mid == 45u8
+        if ok_mid && (b[i + 3u64] == 32u8 || b[i + 3u64] == 9u8) {
+            let j = i + 3u64
+            while j < n && (b[j] == 32u8 || b[j] == 9u8) {
+                j = j + 1u64
+            }
+            return .Some(j)
+        }
+    }
+    .Some(i)
+}
+
+priv fn canon_char_count(s: str) -> u64 {
+    let c = 0u64
+    for _cp in s.chars() {
+        c = c + 1u64
+    }
+    c
+}
+
+priv fn canon_writing_clean(answer: str, input: CanonWritingInput) -> str {
+    let s = canon_trim(canon_replace_crlf(answer))
+    let original = canon_trim(input.text)
+
+    // 1. Strip surrounding code fence if original did not start with it.
+    if canon_match_opening_fence(s) is .Some((fence, whole)) {
+        if !original.starts_with(fence) {
+            let inner = canon_slice(s, whole, s.len())
+            let ib: [u8] = inner
+            let closed = inner.ends_with(fence)
+                && (ib.len() == fence.len() || ib[ib.len() - fence.len() - 1u64] == 10u8)
+            if closed {
+                s = canon_trim(canon_slice(inner, 0u64, ib.len() - fence.len()))
+            }
+        }
+    }
+
+    // 2. Strip preamble ("Here is ...:", "Oto ...:") unless original itself starts with one.
+    if canon_find_preamble_end(s) is .Some(end) {
+        if end < s.len() && canon_find_preamble_end("${original}\n").is_none() {
+            s = canon_trim(canon_slice(s, end, s.len()))
+        }
+    }
+
+    // 3. Strip outer quote pair that original did not have.
+    let q_open = ["\"", "'", "„", "“", "«", "‚", "‘"]
+    let q_close = ["\"", "'", "”", "”", "»", "’", "’"]
+    for qi in 0..q_open.len() {
+        let first = q_open[qi]
+        let last = q_close[qi]
+        if s.starts_with(first)
+            && s.ends_with(last)
+            && canon_char_count(s) >= 2u64
+            && !original.starts_with(first)
+        {
+            let inner = canon_slice(s, first.len(), s.len() - last.len())
+            if !inner.contains(first) && !inner.contains(last) {
+                s = canon_trim(inner)
+            }
+            break
+        }
+    }
+
+    // 4. Inline mode: strip unwanted list marker and collapse to one line when original had no `\n`.
+    if input.inline {
+        if !canon_starts_list(original) && canon_starts_list(s) {
+            if canon_list_marker_end(s) is .Some(mend) {
+                s = canon_slice(s, mend, s.len())
+            }
+        }
+        if !input.text.contains("\n") {
+            s = canon_simplified(s)
+        }
+    }
+
+    // 5. Continue: strip repeated tail of original (12..=min(len_s, len_text, 2000) UTF-16 units).
+    if input.action is .Continue && !s.is_empty() {
+        let s_u16 = canon_utf16_len(s)
+        let o_u16 = canon_utf16_len(original)
+        let most = if s_u16 < o_u16 { s_u16 } else { o_u16 }
+        if most > 2000u64 {
+            most = 2000u64
+        }
+        let cuts: Vec<u64> = []
+        let units = 0u64
+        let byte_pos = 0u64
+        for cp in s.chars() {
+            if units >= 12u64 && units <= most {
+                cuts.push(byte_pos)
+            }
+            units = units + canon_cp_utf16_len(cp)
+            byte_pos = byte_pos + canon_cp_utf8_len(cp)
+        }
+        if units >= 12u64 && units <= most {
+            cuts.push(s.len())
+        }
+        let ci = cuts.len()
+        while ci > 0u64 {
+            ci = ci - 1u64
+            let cut_b = cuts[ci]
+            let prefix = canon_slice(s, 0u64, cut_b)
+            if original.ends_with(prefix) {
+                s = canon_trim(canon_slice(s, cut_b, s.len()))
+                break
+            }
+        }
+    }
+    s
+}
+
+priv fn canon_edit_boundary(text: str, at: u64) -> u64 {
+    let pos = canon_floor_boundary(text, at)
+    let b: [u8] = text
+    if pos > 0u64 && b[pos - 1u64] == 13u8 && pos < b.len() && b[pos] == 10u8 {
+        pos - 1u64
+    } else {
+        pos
+    }
+}
+
+priv fn canon_line_ending(text: str) -> str {
+    let b: [u8] = text
+    for i in 0..b.len() {
+        if b[i] == 13u8 {
+            if i + 1u64 < b.len() && b[i + 1u64] == 10u8 {
+                return "\r\n"
+            }
+            return "\r"
+        }
+        if b[i] == 10u8 {
+            return "\n"
+        }
+    }
+    "\n"
+}
+
+priv fn canon_with_line_ending(s: str, eol: str) -> str {
+    let b: [u8] = s
+    let n = b.len()
+    let out = std.bytes.Bytes.with_capacity(n)
+    let i = 0u64
+    while i < n {
+        if b[i] == 13u8 {
+            if i + 1u64 < n && b[i + 1u64] == 10u8 {
+                i = i + 2u64
+            } else {
+                i = i + 1u64
+            }
+            out.push_str(eol)
+        } else if b[i] == 10u8 {
+            out.push_str(eol)
+            i = i + 1u64
+        } else {
+            out.push_byte(b[i])
+            i = i + 1u64
+        }
+    }
+    out.to_str() ?? ""
+}
+
+priv fn canon_breaks_after(before: str) -> u64 {
+    let b: [u8] = before
+    let start = b.len()
+    while start > 0u64 && b[start - 1u64] != 10u8 && b[start - 1u64] != 13u8 {
+        start = start - 1u64
+    }
+    let line = canon_trim(canon_slice(before, start, b.len()))
+    let backticks = if line.starts_with("```") {
+        let lb: [u8] = line
+        let k = 0u64
+        while k < lb.len() && lb[k] == 96u8 {
+            k = k + 1u64
+        }
+        !canon_slice(line, k, lb.len()).contains("`")
+    } else {
+        false
+    }
+    if backticks || line.starts_with("~~~") {
+        1u64
+    } else if line.len() > 1u64 && line.starts_with("|") && line.ends_with("|") {
+        2u64
+    } else {
+        0u64
+    }
+}
+
+priv fn canon_is_continue_punct(cp: u32) -> bool {
+    cp == 44u32
+        || cp == 46u32
+        || cp == 59u32
+        || cp == 58u32
+        || cp == 33u32
+        || cp == 63u32
+        || cp == 41u32
+        || cp == 93u32
+        || cp == 0x2026u32
+}
+
+priv fn canon_apply_edit(text: str, from_in: u64, to_in: u64, inserted: str) -> str {
+    let from = canon_floor_boundary(text, from_in)
+    let to_f = canon_floor_boundary(text, to_in)
+    let to = if to_f < from { from } else { to_f }
+    let head = canon_slice(text, 0u64, from)
+    let tail = canon_slice(text, to, text.len())
+    "${head}${inserted}${tail}"
+}
+
+priv fn canon_edit_rewrite(text: str, from_raw: u64, to_raw: u64, result: str) -> str {
+    let from = canon_edit_boundary(text, from_raw)
+    let to = canon_edit_boundary(text, to_raw)
+    if from > to {
+        let tmp = from
+        from = to
+        to = tmp
+    }
+    let eol = canon_line_ending(text)
+    let inserted = canon_with_line_ending(canon_trim(result), eol)
+    let selected = canon_slice(text, from, to)
+    let lead = selected.len() - canon_trim_start(selected).len()
+    if lead == selected.len() {
+        return canon_apply_edit(text, from, to, inserted)
+    }
+    let trail = selected.len() - canon_trim_end(selected).len()
+    canon_apply_edit(text, from + lead, to - trail, inserted)
+}
+
+priv fn canon_edit_continue(text: str, at_raw: u64, result: str) -> str {
+    let to = canon_edit_boundary(text, at_raw)
+    let eol = canon_line_ending(text)
+    let inserted = canon_with_line_ending(canon_trim(result), eol)
+    if inserted.is_empty() {
+        return text.clone()
+    }
+    let before = canon_slice(text, 0u64, to)
+    let rest = canon_slice(text, to, text.len())
+    let rb: [u8] = rest
+    let first_line_end = 0u64
+    while first_line_end < rb.len() && rb[first_line_end] != 10u8 && rb[first_line_end] != 13u8 {
+        first_line_end = first_line_end + 1u64
+    }
+    let at_line_end = canon_trim(canon_slice(rest, 0u64, first_line_end)).is_empty()
+    let breaks = if at_line_end { canon_breaks_after(before) } else { 0u64 }
+    let out = std.text.Builder.with_capacity(inserted.len() + 8u64)
+    let bb: [u8] = before
+    let before_ends_eol = !bb.is_empty() && (bb[bb.len() - 1u64] == 10u8 || bb[bb.len() - 1u64] == 13u8)
+    if before.is_empty() || before_ends_eol {
+        // Already on its own line
+    } else if canon_writing_starts_block(inserted) {
+        out.push_str(eol)
+    } else if breaks > 0u64 {
+        for _k in 0..breaks {
+            out.push_str(eol)
+        }
+    } else if canon_char_before(before, before.len()) is .Some((last_cp, _)) && !canon_is_unicode_ws(last_cp) {
+        let ib: [u8] = inserted
+        let (first_cp, _) = canon_decode_utf8_at(ib, 0u64)
+        if !canon_is_continue_punct(first_cp) {
+            out.push_str(" ")
+        }
+    }
+    out.push_str(inserted)
+    if !rb.is_empty() {
+        let (next_cp, _) = canon_decode_utf8_at(rb, 0u64)
+        if !canon_is_unicode_ws(next_cp) {
+            out.push_str(" ")
+        }
+    }
+    canon_apply_edit(text, to, to, out.finish())
+}
+
+priv fn canon_writing_replacement(text: str, result: str, action: CanonWritingAction) -> str {
+    if action is .Continue {
+        if canon_trim(result).is_empty() {
+            return text.clone()
+        }
+        let body = canon_trim_end(text).len()
+        let tb: [u8] = text
+        let brk_off: Option<u64> = .None
+        for i in body..tb.len() {
+            if tb[i] == 13u8 || tb[i] == 10u8 {
+                brk_off = .Some(i - body)
+                break
+            }
+        }
+        match brk_off {
+            .Some(i) if body > 0u64 => {
+                let cont = canon_edit_continue(text, text.len(), result)
+                let tail = canon_slice(text, body + i, text.len())
+                "${cont}${tail}"
+            }
+            .None if body > 0u64 => canon_edit_continue(text, body, result)
+            _ => canon_edit_continue(text, text.len(), result)
+        }
+    } else {
+        canon_edit_rewrite(text, 0u64, text.len(), result)
+    }
+}
+
+priv fn canonical_writing_finish_json(params_json: str) -> str {
+    let answer = param_str_or(params_json, ["answer", ""], "")
+    let text = param_str_or(params_json, ["text", ""], "")
+    if canon_over_answer_limit(answer) || canon_over_answer_limit(text) {
+        let prob = "the answer or the text is too long (at most ${CANON_MAX_ANSWER} characters)"
+        let p_json = std.json.encode(prob)
+        return "{\"problem\":${p_json},\"result\":\"\",\"replacement\":\"\",\"diff\":[]}"
+    }
+    let input = canon_parse_writing_input(params_json)
+    let cleaned = canon_writing_clean(answer, input)
+    let replaced = canon_writing_replacement(input.text, cleaned, input.action)
+    let changes = canonical_writing_diff(input.text, cleaned)
+    let res_json = std.json.encode(cleaned)
+    let rep_json = std.json.encode(replaced)
+    let diff_json = canon_encode_diff_array(changes.view_of())
+    "{\"problem\":\"\",\"result\":${res_json},\"replacement\":${rep_json},\"diff\":${diff_json}}"
+}
+
+// =============================================================================
+// 7. `editor.inputRule` (canonical 1:1 with `brulion-app-editor::inputrules`)
+// =============================================================================
+
+@derive(Copy, Eq, Show)
+priv struct CanonMathSpan {
+    from: u64
+    to: u64
+    content_from: u64
+    content_to: u64
+    display: bool
+}
+
+priv fn canon_run_len(b: [u8], i: u64, ch: u8) -> u64 {
+    let k = i
+    while k < b.len() && b[k] == ch {
+        k = k + 1u64
+    }
+    k - i
+}
+
+/// Exact port of `brulion_markdown::mask_inline_code` (backtick spans, `%%comments%%`, `<!-- html -->`).
+priv fn canon_mask_inline_code(s: str) -> str {
+    if !s.contains("`") && !s.contains("%%") && !s.contains("<!--") {
+        return s.clone()
+    }
+    let b: [u8] = s
+    let n = b.len()
+    let masked = std.bytes.Bytes.with_capacity(n)
+    masked.push_bytes(b[0..n])
+    let out_b = Vec.filled<u8>(n, 0u8)
+    for k in 0..n {
+        out_b[k] = b[k]
+    }
+    let no_comment_close = false
+    let no_html_close = false
+    let i = 0u64
+    while i < n {
+        let c = b[i]
+        if c == 92u8 {
+            i = i + 2u64
+            continue
+        }
+        if c == 96u8 {
+            let run = canon_run_len(b, i, 96u8)
+            // Find first maximal run of exact length `run` at or after `i + run`
+            let j = i + run
+            let close: Option<u64> = .None
+            while j < n {
+                if b[j] == 96u8 {
+                    let r2 = canon_run_len(b, j, 96u8)
+                    if r2 == run {
+                        close = .Some(j)
+                        break
+                    }
+                    j = j + r2
+                } else {
+                    j = j + 1u64
+                }
+            }
+            if close is .Some(cl) {
+                let end = cl + run
+                for p in i..end {
+                    if out_b[p] != 10u8 && out_b[p] != 13u8 {
+                        out_b[p] = 32u8
+                    }
+                }
+                i = end
+            } else {
+                i = i + run
+            }
+            continue
+        }
+        if c == 37u8 && i + 1u64 < n && b[i + 1u64] == 37u8 && !no_comment_close {
+            let found = (try s.find_from("%%", i + 2u64)).ok()
+            if found is .Some(cl) {
+                let end = cl + 2u64
+                for p in i..end {
+                    if out_b[p] != 10u8 && out_b[p] != 13u8 {
+                        out_b[p] = 32u8
+                    }
+                }
+                i = end
+                continue
+            }
+            no_comment_close = true
+        }
+        if c == 60u8 && !no_html_close && i + 3u64 < n
+            && b[i + 1u64] == 33u8 && b[i + 2u64] == 45u8 && b[i + 3u64] == 45u8
+        {
+            let found = (try s.find_from("-->", i + 4u64)).ok()
+            if found is .Some(cl) {
+                let end = cl + 3u64
+                for p in i..end {
+                    if out_b[p] != 10u8 && out_b[p] != 13u8 {
+                        out_b[p] = 32u8
+                    }
+                }
+                i = end
+                continue
+            }
+            no_html_close = true
+        }
+        i = i + 1u64
+    }
+    let res = std.bytes.Bytes.with_capacity(n)
+    for k in 0..n {
+        res.push_byte(out_b[k])
+    }
+    res.to_str() ?? s.clone()
+}
+
+priv fn canon_blank_line_after(b: [u8], nl: u64) -> bool {
+    let i = nl + 1u64
+    while i < b.len() {
+        let c = b[i]
+        if c == 10u8 {
+            return true
+        }
+        if c != 32u8 && c != 9u8 && c != 13u8 {
+            return false
+        }
+        i = i + 1u64
+    }
+    false
+}
+
+/// Exact port of `brulion_markdown::find_math_spans`.
+priv fn canon_find_math_spans(text: str) -> Vec<CanonMathSpan> {
+    let spans: Vec<CanonMathSpan> = []
+    if !text.contains("$$") {
+        return spans
+    }
+    let b: [u8] = text
+    let n = b.len()
+    let no_display_close = false
+    let i = 0u64
+    while i < n {
+        let c = b[i]
+        if c == 92u8 {
+            i = if i + 1u64 < n && canon_is_ascii_punct(b[i + 1u64]) {
+                i + 2u64
+            } else {
+                i + 1u64
+            }
+            continue
+        }
+        if c != 36u8 {
+            i = i + 1u64
+            continue
+        }
+        if i + 1u64 < n && b[i + 1u64] == 36u8 {
+            let open = i + 2u64
+            let end_pos: Option<u64> = .None
+            let j = open
+            while !no_display_close && j + 1u64 < n {
+                if b[j] == 92u8 && canon_is_ascii_punct(b[j + 1u64]) {
+                    j = j + 2u64
+                    continue
+                }
+                if b[j] == 36u8 && b[j + 1u64] == 36u8 {
+                    end_pos = .Some(j)
+                    break
+                }
+                j = j + 1u64
+            }
+            match end_pos {
+                .None => {
+                    no_display_close = true
+                    i = open
+                }
+                .Some(ep) => {
+                    if !canon_trim(canon_slice(text, open, ep)).is_empty() {
+                        spans.push(CanonMathSpan {
+                            from: i
+                            to: ep + 2u64
+                            content_from: open
+                            content_to: ep
+                            display: true
+                        })
+                    }
+                    i = ep + 2u64
+                }
+            }
+            continue
+        }
+        let open = i + 1u64
+        let next_is_space = if open >= n {
+            true
+        } else {
+            let (ncp, _) = canon_decode_utf8_at(b, open)
+            canon_is_unicode_ws(ncp)
+        }
+        let prev_is_alnum = match canon_char_before(text, i) {
+            .Some((pcp, _)) => canon_is_letter_or_number(pcp)
+            .None => false
+        }
+        if open >= n || next_is_space || prev_is_alnum {
+            i = open
+            continue
+        }
+        let end_pos: Option<u64> = .None
+        let j = open
+        while j < n {
+            let d = b[j]
+            if d == 92u8 && j + 1u64 < n && canon_is_ascii_punct(b[j + 1u64]) {
+                j = j + 2u64
+                continue
+            }
+            if d == 10u8 && canon_blank_line_after(b, j) {
+                break
+            }
+            if d == 36u8 {
+                let prev_ws = match canon_char_before(text, j) {
+                    .Some((pcp, _)) => canon_is_unicode_ws(pcp)
+                    .None => false
+                }
+                if prev_ws {
+                    break
+                }
+                let next_alnum = if j + 1u64 < n {
+                    let (ncp, _) = canon_decode_utf8_at(b, j + 1u64)
+                    canon_is_letter_or_number(ncp)
+                } else {
+                    false
+                }
+                if !next_alnum {
+                    end_pos = .Some(j)
+                    break
+                }
+            }
+            j = j + 1u64
+        }
+        match end_pos {
+            .None => {
+                i = j
+            }
+            .Some(ep) => {
+                spans.push(CanonMathSpan {
+                    from: i
+                    to: ep + 1u64
+                    content_from: open
+                    content_to: ep
+                    display: false
+                })
+                i = ep + 1u64
+            }
+        }
+    }
+    spans
+}
+
+priv fn canon_find_frontmatter_body_start(content: str) -> Option<u64> {
+    let b: [u8] = content
+    let n = b.len()
+    let start = if n >= 3u64 && b[0u64] == 0xEFu8 && b[1u64] == 0xBBu8 && b[2u64] == 0xBFu8 {
+        3u64
+    } else {
+        0u64
+    }
+    let end = start
+    while end < n && b[end] != 10u8 && b[end] != 13u8 {
+        end = end + 1u64
+    }
+    if canon_trim_end(canon_slice(content, start, end)) != "---" || end >= n {
+        return .None
+    }
+    let pos = if b[end] == 13u8 && end + 1u64 < n && b[end + 1u64] == 10u8 {
+        end + 2u64
+    } else {
+        end + 1u64
+    }
+    while pos <= n {
+        let lend = pos
+        while lend < n && b[lend] != 10u8 && b[lend] != 13u8 {
+            lend = lend + 1u64
+        }
+        let t = canon_trim_end(canon_slice(content, pos, lend))
+        if t == "---" || t == "..." {
+            let next_start = if lend >= n {
+                n
+            } else if b[lend] == 13u8 && lend + 1u64 < n && b[lend + 1u64] == 10u8 {
+                lend + 2u64
+            } else {
+                lend + 1u64
+            }
+            return .Some(next_start)
+        }
+        if lend >= n {
+            return .None
+        }
+        pos = if b[lend] == 13u8 && lend + 1u64 < n && b[lend + 1u64] == 10u8 {
+            lend + 2u64
+        } else {
+            lend + 1u64
+        }
+    }
+    .None
+}
+
+priv fn canon_ir_fence_of(line: str) -> Option<(u8, u64)> {
+    let b: [u8] = line
+    let n = b.len()
+    let i = 0u64
+    while i < n && i < 3u64 && b[i] == 32u8 {
+        i = i + 1u64
+    }
+    if i >= n || (b[i] != 96u8 && b[i] != 126u8) {
+        return .None
+    }
+    let c = b[i]
+    let run = canon_run_len(b, i, c)
+    if run >= 3u64 {
+        .Some((c, run))
+    } else {
+        .None
+    }
+}
+
+priv fn canon_ir_closes_fence(line: str, marker: u8, length: u64) -> bool {
+    match canon_ir_fence_of(line) {
+        .Some((m, n)) => m == marker && n >= length && canon_trim(line).len() == n
+        .None => false
+    }
+}
+
+priv fn canon_ir_starts_block(line: str) -> bool {
+    let b: [u8] = line
+    let n = b.len()
+    let i = 0u64
+    while i < n && (b[i] == 32u8 || b[i] == 9u8) {
+        i = i + 1u64
+    }
+    if i >= n {
+        return false
+    }
+    let c = b[i]
+    if c == 45u8 || c == 42u8 || c == 43u8 {
+        return i + 1u64 == n || b[i + 1u64] == 32u8 || b[i + 1u64] == 9u8
+    }
+    if c == 35u8 {
+        let run = canon_run_len(b, i, 35u8)
+        return run <= 6u64 && (i + run == n || b[i + run] == 32u8 || b[i + run] == 9u8)
+    }
+    if c == 62u8 {
+        return true
+    }
+    if canon_is_ascii_digit(c) {
+        let d0 = i
+        while i < n && canon_is_ascii_digit(b[i]) {
+            i = i + 1u64
+        }
+        let d = i - d0
+        if d <= 9u64 && i < n && (b[i] == 46u8 || b[i] == 41u8) {
+            return i + 1u64 == n || b[i + 1u64] == 32u8 || b[i + 1u64] == 9u8
+        }
+    }
+    false
+}
+
+priv fn canon_ir_paragraph_start(prefix: str) -> Option<u64> {
+    let in_fence = false
+    let in_display = false
+    let fence_marker = 0u8
+    let fence_length = 0u64
+    let paragraph = 0u64
+    let start = 0u64
+    let pb: [u8] = prefix
+    let plen = pb.len()
+    let i = 0u64
+    while i < plen {
+        if pb[i] == 10u8 {
+            let line = canon_slice(prefix, start, i)
+            let next = i + 1u64
+            if in_fence {
+                if canon_ir_closes_fence(line, fence_marker, fence_length) {
+                    in_fence = false
+                    paragraph = next
+                }
+            } else if in_display {
+                if canon_trim(line) == "$$$$" {
+                    in_display = false
+                    paragraph = next
+                }
+            } else if canon_ir_fence_of(line) is .Some((m, l)) {
+                in_fence = true
+                in_display = false
+                fence_marker = m
+                fence_length = l
+            } else if canon_trim(line) == "$$$$" {
+                in_display = true
+            } else if canon_trim(line).is_empty() {
+                paragraph = next
+            } else if canon_ir_starts_block(line) {
+                paragraph = start
+            }
+            start = next
+        }
+        i = i + 1u64
+    }
+    let last_line = canon_slice(prefix, start, plen)
+    if in_fence || in_display || canon_ir_fence_of(last_line).is_some() || canon_trim(last_line) == "$$$$" {
+        return .None
+    }
+    .Some(if canon_ir_starts_block(last_line) { start } else { paragraph })
+}
+
+priv fn canon_ir_in_code_or_comment(para: str) -> bool {
+    let b: [u8] = para
+    let n = b.len()
+    let open_run = 0u64
+    let comment = false
+    let i = 0u64
+    while i < n {
+        if open_run == 0u64 && b[i] == 92u8 && i + 1u64 < n && b[i + 1u64] == 96u8 {
+            i = i + 2u64
+            continue
+        }
+        if b[i] == 96u8 {
+            let run = canon_run_len(b, i, 96u8)
+            if open_run == 0u64 {
+                if !comment {
+                    open_run = run
+                }
+            } else if open_run == run {
+                open_run = 0u64
+            }
+            i = i + run
+            continue
+        }
+        if open_run == 0u64 && b[i] == 37u8 && i + 1u64 < n && b[i + 1u64] == 37u8 {
+            comment = !comment
+            i = i + 2u64
+            continue
+        }
+        i = i + 1u64
+    }
+    open_run > 0u64 || comment
+}
+
+priv fn canon_ir_in_formula(para: str, rest: str) -> bool {
+    let pos = para.len()
+    let suffixes = [rest.clone(), "x$$", "x$$$$"]
+    for suf in suffixes {
+        let combined = "${para}${suf}"
+        let masked = canon_mask_inline_code(combined)
+        let spans = canon_find_math_spans(masked)
+        for sp in spans {
+            if sp.content_from <= pos && sp.content_to > pos {
+                return true
+            }
+        }
+    }
+    false
+}
+
+priv fn canon_rfind_str(haystack: str, needle: str) -> Option<u64> {
+    let pos = 0u64
+    let last: Option<u64> = .None
+    while pos <= haystack.len() {
+        let f = (try haystack.find_from(needle, pos)).ok()
+        match f {
+            .Some(idx) => {
+                last = .Some(idx)
+                pos = idx + 1u64
+            }
+            .None => break
+        }
+    }
+    last
+}
+
+priv fn canon_ir_in_link_target(masked: str) -> bool {
+    if canon_rfind_str(masked, "[[") is .Some(wiki) {
+        if !canon_slice(masked, wiki, masked.len()).contains("]]") {
+            return true
+        }
+    }
+    if canon_rfind_str(masked, "](") is .Some(dest) {
+        if !canon_slice(masked, dest, masked.len()).contains(")") {
+            return true
+        }
+    }
+    false
+}
+
+priv fn canon_ir_ends_in_url(masked: str) -> bool {
+    let mb: [u8] = masked
+    let word = 0u64
+    let pos = mb.len()
+    while pos > 0u64 {
+        match canon_char_before(masked, pos) {
+            .Some((cp, clen)) => {
+                if canon_is_unicode_ws(cp) {
+                    word = pos
+                    break
+                }
+                pos = pos - clen
+            }
+            .None => break
+        }
+    }
+    let token = canon_slice(masked, word, mb.len())
+    token.contains("://") || canon_starts_with_ascii_ci(token, "www.") || token.starts_with("<")
+}
+
+priv fn canon_input_rule_protected(text: str, at_in: u64) -> bool {
+    let at = canon_floor_boundary(text, at_in)
+    let prefix = canon_slice(text, 0u64, at)
+    let paragraph = match canon_ir_paragraph_start(prefix) {
+        .Some(p) => p
+        .None => return true
+    }
+    let para = canon_slice(prefix, paragraph, prefix.len())
+    let rest = canon_slice(text, at, text.len())
+    if canon_ir_in_code_or_comment(para) || canon_ir_in_formula(para, rest) {
+        return true
+    }
+    let masked = canon_mask_inline_code(para)
+    canon_ir_in_link_target(masked) || canon_ir_ends_in_url(masked)
+}
+
+priv fn canon_source_input_rule_protected(source: str, at: u64) -> bool {
+    if canon_find_frontmatter_body_start(source) is .Some(body_start) {
+        if at < body_start {
+            return true
+        }
+    }
+    canon_input_rule_protected(source, at)
+}
+
+priv fn canonical_editor_input_rule_json(params_json: str) -> str {
+    let text = param_str_or(params_json, ["text", ""], "")
+    let cursor_u16 = param_u64(params_json, "cursor", "") ?? 0u64
+    let typed_u16 = param_u64(params_json, "typed", "") ?? 1u64
+    let source_mode = param_bool_or(params_json, "sourceMode", "source_mode", false)
+
+    let no_match = "{\"matched\":false,\"from\":0,\"to\":0,\"replace\":\"\"}"
+    let cursor_byte = canon_utf16_to_byte(text, cursor_u16)
+    if source_mode && canon_source_input_rule_protected(text, cursor_byte) {
+        return no_match
+    }
+    let eff_cursor_u16 = canon_byte_to_utf16(text, cursor_byte)
+    let typed_bytes = if typed_u16 == 0u64 || eff_cursor_u16 < typed_u16 {
+        0u64
+    } else {
+        let start_b = canon_utf16_to_byte(text, eff_cursor_u16 - typed_u16)
+        if cursor_byte > start_b { cursor_byte - start_b } else { 0u64 }
+    }
+    if typed_bytes < 1u64 || cursor_byte < typed_bytes || cursor_byte > text.len() {
+        return no_match
+    }
+
+    // Built-in 9 smart typographic rules (all ASCII, non-word); longest match wins (len 3 before len 2).
+    let matches_arr = ["<->", "...", "--", ">=", "<=", "!=", "=>", "<-", "->"]
+    let replaces_arr = ["↔", "…", "—", "≥", "≤", "≠", "⇒", "←", "→"]
+
+    let best_from = 0u64
+    let best_to = 0u64
+    let best_replace = ""
+    let best_len = 0u64
+    for ri in 0..matches_arr.len() {
+        let pat = matches_arr[ri]
+        let m = pat.len()
+        if best_len >= m || typed_bytes > m || cursor_byte < m {
+            continue
+        }
+        if canon_slice(text, cursor_byte - m, cursor_byte) == pat {
+            best_from = cursor_byte - m
+            best_to = cursor_byte
+            best_replace = replaces_arr[ri]
+            best_len = m
+        }
+    }
+    if best_len == 0u64 {
+        return no_match
+    }
+    if canon_input_rule_protected(text, best_from) {
+        return no_match
+    }
+    let from_u16 = canon_byte_to_utf16(text, best_from)
+    let to_u16 = canon_byte_to_utf16(text, best_to)
+    let rep_json = std.json.encode(best_replace)
+    "{\"matched\":true,\"from\":${from_u16},\"to\":${to_u16},\"replace\":${rep_json}}"
+}
+
+// =============================================================================
+// 9. `io.formats` (canonical 1:1 with `views.rs::build_io_formats`)
+// =============================================================================
+
+priv fn canon_io_entry_json(id: str, name: str, exts: [str], desc: str) -> str {
+    let out = std.text.Builder.with_capacity(128u64)
+    out.push_str("{\"id\":")
+    out.push_str(std.json.encode(id))
+    out.push_str(",\"name\":")
+    out.push_str(std.json.encode(name))
+    out.push_str(",\"extensions\":[")
+    for i in 0..exts.len() {
+        if i > 0u64 {
+            out.push_str(",")
+        }
+        out.push_str(std.json.encode(exts[i]))
+    }
+    out.push_str("],\"description\":")
+    out.push_str(std.json.encode(desc))
+    out.push_str("}")
+    out.finish()
+}
+
+priv fn canon_import_desc(lang: str, name: str) -> str {
+    if lang == "pl" {
+        "Importuj notatki w formacie ${name}"
+    } else if lang == "de" {
+        "Notizen aus ${name} importieren"
+    } else {
+        "Import notes from ${name}"
+    }
+}
+
+priv fn canon_export_desc(lang: str, name: str) -> str {
+    if lang == "pl" {
+        "Eksportuj do formatu ${name}"
+    } else if lang == "de" {
+        "Notizbuch nach ${name} exportieren"
+    } else {
+        "Export notebook to ${name}"
+    }
+}
+
+priv fn canonical_io_formats_json(raw_lang: str) -> str {
+    let lo = canon_to_lower(canon_trim(raw_lang))
+    let lang = if lo == "pl" || lo.starts_with("pl-") || lo.starts_with("pl_") {
+        "pl"
+    } else if lo == "de" || lo.starts_with("de-") || lo.starts_with("de_") {
+        "de"
+    } else {
+        "en"
+    }
+    let imp_entries = [
+        canon_io_entry_json("obsidian", "Obsidian", ["*.zip", "*.md"], canon_import_desc(lang, "Obsidian")),
+        canon_io_entry_json("logseq", "Logseq", ["*.zip", "*.md"], canon_import_desc(lang, "Logseq")),
+        canon_io_entry_json("notion", "Notion", ["*.zip"], canon_import_desc(lang, "Notion")),
+        canon_io_entry_json("evernote", "Evernote", ["*.enex"], canon_import_desc(lang, "Evernote")),
+        canon_io_entry_json("keep", "Google Keep", ["*.zip", "*.json"], canon_import_desc(lang, "Google Keep")),
+        canon_io_entry_json("onenote", "OneNote", ["*.json", "*.zip"], canon_import_desc(lang, "OneNote")),
+        canon_io_entry_json("applenotes", "Apple Notes", ["NoteStore.sqlite", "*.zip"], canon_import_desc(lang, "Apple Notes")),
+        canon_io_entry_json("mstodo", "Microsoft To Do", ["*.json", "*.zip"], canon_import_desc(lang, "Microsoft To Do")),
+        canon_io_entry_json("todoist", "Todoist", ["*.csv", "*.json", "*.zip"], canon_import_desc(lang, "Todoist")),
+        canon_io_entry_json("joplin", "Joplin", ["*.jex", "*.zip", "*.md"], canon_import_desc(lang, "Joplin")),
+        canon_io_entry_json("simplenote", "Simplenote", ["*.zip", "notes.json"], canon_import_desc(lang, "Simplenote")),
+        canon_io_entry_json("roam", "Roam Research", ["*.json", "*.zip"], canon_import_desc(lang, "Roam Research")),
+        canon_io_entry_json("trilium", "Trilium", ["*.zip"], canon_import_desc(lang, "Trilium")),
+        canon_io_entry_json("bear", "Bear", ["*.bear2bk", "*.textpack", "*.zip", "*.md"], canon_import_desc(lang, "Bear")),
+        canon_io_entry_json("airtable", "Airtable", ["*.csv", "*.json", "*.zip"], canon_import_desc(lang, "Airtable")),
+        canon_io_entry_json("markdown", "Markdown", ["*.md", "*.markdown", "*.txt", "*.zip"], canon_import_desc(lang, "Markdown")),
+        canon_io_entry_json("html", "HTML", ["*.html", "*.htm", "*.zip"], canon_import_desc(lang, "HTML")),
+        canon_io_entry_json("csv", "CSV", ["*.csv", "*.tsv", "*.zip"], canon_import_desc(lang, "CSV")),
+        canon_io_entry_json("ics", "iCalendar", ["*.ics", "*.ical"], canon_import_desc(lang, "iCalendar")),
+    ]
+    let exp_entries = [
+        canon_io_entry_json("markdown-zip", "Markdown (ZIP)", ["*.zip"], canon_export_desc(lang, "Markdown (ZIP)")),
+        canon_io_entry_json("obsidian-zip", "Obsidian (ZIP)", ["*.zip"], canon_export_desc(lang, "Obsidian (ZIP)")),
+        canon_io_entry_json("logseq-zip", "Logseq (ZIP)", ["*.zip"], canon_export_desc(lang, "Logseq (ZIP)")),
+        canon_io_entry_json("html-site", "HTML website (ZIP)", ["*.zip"], canon_export_desc(lang, "HTML website (ZIP)")),
+        canon_io_entry_json("html-single", "HTML document", ["*.html"], canon_export_desc(lang, "HTML document")),
+        canon_io_entry_json("docx", "Word document (DOCX)", ["*.docx"], canon_export_desc(lang, "Word document (DOCX)")),
+        canon_io_entry_json("pandoc", "Pandoc Markdown (ZIP)", ["*.zip"], canon_export_desc(lang, "Pandoc Markdown (ZIP)")),
+        canon_io_entry_json("json", "JSON", ["*.json"], canon_export_desc(lang, "JSON")),
+        canon_io_entry_json("ics", "iCalendar", ["*.ics"], canon_export_desc(lang, "iCalendar")),
+        canon_io_entry_json("opml", "OPML", ["*.opml"], canon_export_desc(lang, "OPML")),
+        canon_io_entry_json("tasks-csv", "Tasks (CSV)", ["*.csv"], canon_export_desc(lang, "Tasks (CSV)")),
+    ]
+    let out = std.text.Builder.with_capacity(4096u64)
+    out.push_str("{\"importFormats\":[")
+    for i in 0..imp_entries.len() {
+        if i > 0u64 {
+            out.push_str(",")
+        }
+        out.push_str(imp_entries[i])
+    }
+    out.push_str("],\"exportFormats\":[")
+    for i in 0..exp_entries.len() {
+        if i > 0u64 {
+            out.push_str(",")
+        }
+        out.push_str(exp_entries[i])
+    }
+    out.push_str("]}")
+    out.finish()
+}
+
+// =============================================================================
+// 10. `page.qr` (canonical non-encrypted single-chunk Markdown QR)
+// =============================================================================
+
+priv fn canon_qr_with_line_feeds(text: str) -> str {
+    let b: [u8] = text
+    let start = if b.len() >= 3u64 && b[0u64] == 0xEFu8 && b[1u64] == 0xBBu8 && b[2u64] == 0xBFu8 {
+        3u64
+    } else {
+        0u64
+    }
+    let out = std.bytes.Bytes.with_capacity(b.len())
+    let i = start
+    while i < b.len() {
+        if b[i] == 13u8 {
+            if i + 1u64 < b.len() && b[i + 1u64] == 10u8 {
+                i = i + 2u64
+            } else {
+                i = i + 1u64
+            }
+            out.push_byte(10u8)
+        } else {
+            out.push_byte(b[i])
+            i = i + 1u64
+        }
+    }
+    out.to_str() ?? ""
+}
+
+priv fn canon_qr_trimmed_lines(text: str) -> str {
+    let b: [u8] = text
+    let begin = 0u64
+    for i in 0..b.len() {
+        let c = b[i]
+        if c != 32u8 && c != 9u8 && c != 10u8 {
+            break
+        }
+        if c == 10u8 {
+            begin = i + 1u64
+        }
+    }
+    let end = b.len()
+    while end > begin && (b[end - 1u64] == 32u8 || b[end - 1u64] == 9u8 || b[end - 1u64] == 10u8) {
+        end = end - 1u64
+    }
+    canon_slice(text, begin, end)
+}
+
+priv fn canon_is_page_prop_line(line: str) -> bool {
+    let b: [u8] = line
+    let n = b.len()
+    if n < 3u64 {
+        return false
+    }
+    // Must start at col 0 with property key char (letter/digit/`_`/`-`) before `::`
+    let i = 0u64
+    while i < n && (canon_is_ascii_alnum(b[i]) || b[i] == 95u8 || b[i] == 45u8) {
+        i = i + 1u64
+    }
+    i > 0u64 && i + 1u64 < n && b[i] == 58u8 && b[i + 1u64] == 58u8
+}
+
+priv fn canon_is_h1_line(line: str) -> bool {
+    let b: [u8] = line
+    let n = b.len()
+    let i = 0u64
+    while i < n && i < 3u64 && b[i] == 32u8 {
+        i = i + 1u64
+    }
+    if i >= n || b[i] != 35u8 {
+        return false
+    }
+    let run = canon_run_len(b, i, 35u8)
+    run == 1u64 && (i + 1u64 == n || b[i + 1u64] == 32u8 || b[i + 1u64] == 9u8)
+}
+
+priv fn canon_qr_one_line_title(title: str) -> str {
+    let b: [u8] = title
+    let out = std.bytes.Bytes.with_capacity(b.len())
+    for i in 0..b.len() {
+        if b[i] == 10u8 || b[i] == 13u8 {
+            out.push_byte(32u8)
+        } else {
+            out.push_byte(b[i])
+        }
+    }
+    canon_trim(out.to_str() ?? "")
+}
+
+priv fn canon_qr_path_stem(path: str) -> str {
+    let b: [u8] = path
+    let slash = 0u64
+    for i in 0..b.len() {
+        if b[i] == 47u8 {
+            slash = i + 1u64
+        }
+    }
+    let base = canon_slice(path, slash, b.len())
+    let bb: [u8] = base
+    let dot: Option<u64> = .None
+    let j = bb.len()
+    while j > 0u64 {
+        j = j - 1u64
+        if bb[j] == 46u8 {
+            dot = .Some(j)
+            break
+        }
+    }
+    match dot {
+        .Some(d) => canon_slice(base, 0u64, d)
+        .None => base
+    }
+}
+
+priv fn canon_qr_note_text_markdown(markdown: str, title_in: str) -> str {
+    let text = canon_qr_with_line_feeds(markdown)
+    let lines = split_doc_lines(text)
+    let n = lines.len()
+    let line_idx = 0u64
+    // Skip optional YAML frontmatter
+    if canon_find_frontmatter_body_start(text) is .Some(body_start) {
+        let pos = 0u64
+        while line_idx < n && pos < body_start {
+            pos = pos + lines[line_idx].len() + 1u64
+            line_idx = line_idx + 1u64
+        }
+    }
+    // Skip blank lines and top-level Logseq `key:: value` page properties
+    let saw_prop = false
+    while line_idx < n {
+        let ln = lines[line_idx]
+        if canon_trim(ln).is_empty() {
+            line_idx = line_idx + 1u64
+            continue
+        }
+        if canon_is_page_prop_line(ln) {
+            saw_prop = true
+            line_idx = line_idx + 1u64
+            continue
+        }
+        break
+    }
+    let _ = saw_prop
+    if line_idx >= n {
+        return ""
+    }
+    let own_title = canon_is_h1_line(lines[line_idx])
+    let title = if own_title { "" } else { canon_qr_one_line_title(title_in) }
+    if title.is_empty() {
+        return canon_qr_trimmed_lines(text)
+    }
+    // Compute byte offset of `line_idx`
+    let at = 0u64
+    let tb: [u8] = text
+    let cur = 0u64
+    while cur < line_idx && at < tb.len() {
+        if tb[at] == 10u8 {
+            cur = cur + 1u64
+        }
+        at = at + 1u64
+    }
+    let head = canon_slice(text, 0u64, at)
+    let tail = canon_slice(text, at, tb.len())
+    let sep = if !head.is_empty() && !head.ends_with("\n") { "\n" } else { "" }
+    canon_qr_trimmed_lines("${head}${sep}# ${title}\n\n${tail}")
+}
+
+priv fn canonical_page_qr(s: AppShell, params_json: str) -> ShellReply needs { std.sys.Fs } {
+    let root = match s.vault_root {
+        .Some(r) => r.clone()
+        .None => return err_reply("page.qr", .NativeBlood, "vault_not_open", "No vault is currently open")
+    }
+    let page_id = match param_str(params_json, "pageId", "path") {
+        .Some(p) if !canon_trim(p).is_empty() => canon_trim(p)
+        _ => return err_reply("page.qr", .NativeBlood, "invalid_params", "pageId cannot be empty")
+    }
+    if canon_to_lower(page_id).ends_with(".mdenc") {
+        return err_reply("page.qr", .NativeBlood, "delegate_rust_tcb", "Encrypted note QR stays in Rust TCB")
+    }
+    let content = brulion_vault.read_note(root, page_id) catch {
+        brulion_vault.JailError.Empty | brulion_vault.JailError.NullByte | brulion_vault.JailError.AbsolutePath | brulion_vault.JailError.Traversal | brulion_vault.JailError.HiddenSegment | brulion_vault.JailError.IgnoredFolder | brulion_vault.JailError.ReservedName | brulion_vault.JailError.TooLong => {
+            return err_reply("page.qr", .NativeBlood, "not_found", "Page not found: ${page_id}")
+        }
+        std.sys.IoError { .. } => {
+            return err_reply("page.qr", .NativeBlood, "not_found", "Page not found: ${page_id}")
+        }
+        std.Malformed { .. } => {
+            return err_reply("page.qr", .NativeBlood, "internal", "Invalid UTF-8 in note")
+        }
+    }
+    let title = canon_qr_path_stem(page_id)
+    let payload = canon_qr_note_text_markdown(content, title)
+    if payload.is_empty() {
+        payload = canon_trim(content)
+    }
+    if payload.is_empty() {
+        payload = title.clone()
+    }
+    if payload.len() > CANON_QR_SINGLE_CHUNK_MAX_BYTES {
+        return err_reply("page.qr", .NativeBlood, "payload_too_large", "Payload exceeds single-chunk QR bound")
+    }
+    let mat = match (try brulion_tools.qr_encode(payload)) {
+        .Ok(m) => m
+        .Err(e) => return wave4_tools_err("page.qr", e)
+    }
+    let sz = mat.size
+    let rows_buf = std.text.Builder.with_capacity(sz * (sz + 3u64) + 16u64)
+    rows_buf.push_str("[")
+    for y in 0..sz {
+        if y > 0u64 {
+            rows_buf.push_str(",")
+        }
+        let row = std.bytes.Bytes.with_capacity(sz)
+        for x in 0..sz {
+            let dark = mat.modules[y * sz + x]
+            row.push_byte(if dark { 49u8 } else { 48u8 })
+        }
+        rows_buf.push_str(std.json.encode(row.to_str() ?? ""))
+    }
+    rows_buf.push_str("]")
+    let pid_json = std.json.encode(page_id)
+    let title_json = std.json.encode(title)
+    let rows_json = rows_buf.finish()
+    ok_reply(
+        "page.qr"
+        "{\"pageId\":${pid_json},\"title\":${title_json},\"truncated\":false,\"parts\":[{\"index\":1,\"total\":1,\"size\":${sz},\"rows\":${rows_json}}]}"
+    )
+}
+
+// =============================================================================
+// 11. `tags.list` (canonical 1:1 with `views.rs::build_tags_list` & `VaultIndex::tags`)
+// =============================================================================
+
+@derive(Eq, Show)
+priv struct CanonTagEntry {
+    name: str
+    count: u64
+    parent: Option<str>
+    page_ids: Vec<str>
+}
+
+/// Computes parent hierarchy prefix (`"a/b/c"` -> `.Some("a/b")`, `"a"` -> `.None`).
+priv fn extract_tag_parent(tag: str) -> Option<str> {
+    let b: [u8] = tag
+    let i = b.len()
+    while i > 0u64 {
+        i = i - 1u64
+        if b[i] == 47u8 {
+            if i > 0u64 {
+                return .Some(canon_slice(tag, 0u64, i))
+            }
+            return .None
+        }
+    }
+    .None
+}
+
+priv fn canon_clean_tag_name(raw: str) -> str {
+    let t = canon_trim(raw)
+    if t.starts_with("\"") && t.ends_with("\"") && t.len() >= 2u64 {
+        t = canon_trim(canon_slice(t, 1u64, t.len() - 1u64))
+    } else if t.starts_with("'") && t.ends_with("'") && t.len() >= 2u64 {
+        t = canon_trim(canon_slice(t, 1u64, t.len() - 1u64))
+    }
+    if t.starts_with("#[[") && t.ends_with("]]") && t.len() >= 5u64 {
+        t = canon_trim(canon_slice(t, 3u64, t.len() - 2u64))
+    } else if t.starts_with("[[") && t.ends_with("]]") && t.len() >= 4u64 {
+        t = canon_trim(canon_slice(t, 2u64, t.len() - 2u64))
+    } else if t.starts_with("#") {
+        t = canon_trim(canon_slice(t, 1u64, t.len()))
+    }
+    while t.ends_with("/") {
+        t = canon_slice(t, 0u64, t.len() - 1u64)
+    }
+    canon_to_lower(t)
+}
+
+priv fn canon_push_prop_tag_values(raw_val: str, split_ws: bool, mut dest: Vec<str>) {
+    let t = canon_trim(raw_val)
+    if t.is_empty() {
+        return
+    }
+    // Strip outer YAML flow sequence `[ ... ]`
+    if t.starts_with("[") && t.ends_with("]") && t.len() >= 2u64 {
+        t = canon_trim(canon_slice(t, 1u64, t.len() - 1u64))
+    }
+    let parts = t.split(",")
+    for part in parts {
+        let p = canon_trim(part)
+        if p.is_empty() {
+            continue
+        }
+        if split_ws && !p.starts_with("[[") && !p.starts_with("#[[") {
+            let cur = std.bytes.Bytes.new()
+            for cp in p.chars() {
+                if canon_is_unicode_ws(cp) {
+                    let item = canon_clean_tag_name(cur.to_str() ?? "")
+                    if !item.is_empty() {
+                        dest.push(item)
+                    }
+                    cur.clear()
+                } else {
+                    brulion_vault.push_codepoint(mut cur, cp)
+                }
+            }
+            let last_item = canon_clean_tag_name(cur.to_str() ?? "")
+            if !last_item.is_empty() {
+                dest.push(last_item)
+            }
+        } else {
+            let item = canon_clean_tag_name(p)
+            if !item.is_empty() {
+                dest.push(item)
+            }
+        }
+    }
+}
+
+priv fn canon_clean_inline_tag_body(body: str) -> Option<str> {
+    let name = body.clone()
+    while name.ends_with("/") {
+        name = canon_slice(name, 0u64, name.len() - 1u64)
+    }
+    if name.is_empty() {
+        return .None
+    }
+    let all_digits = true
+    let has_alnum = false
+    for cp in name.chars() {
+        if !canon_is_digit_cp(cp) {
+            all_digits = false
+        }
+        if canon_is_letter_or_number(cp) {
+            has_alnum = true
+        }
+    }
+    if all_digits || !has_alnum {
+        return .None
+    }
+    .Some(canon_to_lower(name))
+}
+
+/// Scans one block's text for inline `#tag` and `#[[tag]]` occurrences, masking inline code,
+/// `%%comments%%`, `<!-- html -->`, math spans, wikilinks, markdown links, and bare URLs.
+priv fn canon_extract_inline_tags(text: str, mut dest: Vec<str>) {
+    if !text.contains("#") {
+        return
+    }
+    let masked = canon_mask_inline_code(text)
+    let math_spans = canon_find_math_spans(masked)
+    let mb: [u8] = masked
+    let n = mb.len()
+    let i = 0u64
+    while i < n {
+        // Skip math spans
+        let in_math_end = 0u64
+        for ms in math_spans {
+            if i >= ms.from && i < ms.to {
+                in_math_end = ms.to
+                break
+            }
+        }
+        if in_math_end > i {
+            i = in_math_end
+            continue
+        }
+        let c = mb[i]
+        // Skip `[[...]]` or `![[...]]`
+        if (c == 91u8 && i + 1u64 < n && mb[i + 1u64] == 91u8)
+            || (c == 33u8 && i + 2u64 < n && mb[i + 1u64] == 91u8 && mb[i + 2u64] == 91u8)
+        {
+            let start = if c == 33u8 { i + 3u64 } else { i + 2u64 }
+            if (try masked.find_from("]]", start)).ok() is .Some(cl) {
+                i = cl + 2u64
+                continue
+            }
+        }
+        // Skip `[label](dest)`
+        if c == 91u8 {
+            if (try masked.find_from("](", i + 1u64)).ok() is .Some(mid) {
+                if (try masked.find_from(")", mid + 2u64)).ok() is .Some(end_p) {
+                    i = end_p + 1u64
+                    continue
+                }
+            }
+        }
+        // Skip `<http...>` autolinks
+        if c == 60u8 && canon_starts_with_ascii_ci(canon_slice(masked, i + 1u64, n), "http") {
+            if (try masked.find_from(">", i + 1u64)).ok() is .Some(end_a) {
+                i = end_a + 1u64
+                continue
+            }
+        }
+        // Skip bare `http://` / `https://` URLs
+        if (c == 104u8 || c == 72u8)
+            && (canon_starts_with_ascii_ci(canon_slice(masked, i, n), "http://")
+                || canon_starts_with_ascii_ci(canon_slice(masked, i, n), "https://"))
+        {
+            let j = i
+            while j < n {
+                let (ncp, nlen) = canon_decode_utf8_at(mb, j)
+                if canon_is_unicode_ws(ncp) || ncp == 41u32 || ncp == 62u32 {
+                    break
+                }
+                j = j + nlen
+            }
+            i = j
+            continue
+        }
+        if c == 35u8 {
+            let prev_ok = match canon_char_before(masked, i) {
+                .None => true
+                .Some((pcp, _)) => pcp == 40u32 || canon_is_unicode_ws(pcp)
+            }
+            if prev_ok {
+                if i + 2u64 < n && mb[i + 1u64] == 91u8 && mb[i + 2u64] == 91u8 {
+                    if (try masked.find_from("]]", i + 3u64)).ok() is .Some(cl) {
+                        let inner = canon_trim(canon_slice(text, i + 3u64, cl))
+                        if !inner.is_empty() && !inner.contains("[") && !inner.contains("]") && !inner.contains("|") {
+                            dest.push(canon_to_lower(inner))
+                            i = cl + 2u64
+                            continue
+                        }
+                    }
+                } else {
+                    let j = i + 1u64
+                    while j < n {
+                        let (ncp, nlen) = canon_decode_utf8_at(mb, j)
+                        if ncp == 95u32 || ncp == 45u32 || ncp == 47u32
+                            || canon_is_letter_or_number(ncp) || canon_is_mark(ncp)
+                        {
+                            j = j + nlen
+                        } else {
+                            break
+                        }
+                    }
+                    if j > i + 1u64 {
+                        let raw_body = canon_slice(text, i + 1u64, j)
+                        if canon_clean_inline_tag_body(raw_body) is .Some(tag_k) {
+                            dest.push(tag_k)
+                        }
+                        i = j
+                        continue
+                    }
+                }
+            }
+        }
+        let (_, clen) = canon_decode_utf8_at(mb, i)
+        i = i + clen
+    }
+}
+
+/// Extracts `(tag_key -> block_count_on_page)` matching Rust `VaultIndex::make_note_keys`
+/// (`max(1, number of blocks on this page carrying tag)`).
+priv fn canon_extract_note_tag_counts(content: str) -> Map<str, u64> {
+    let page_counts = Map.new<str, u64>()
+    let page_all_tags = Set.new<str>()
+    let normalized = canon_qr_with_line_feeds(content)
+    let lines = split_doc_lines(normalized)
+    let n = lines.len()
+    let i = 0u64
+
+    // 1. YAML frontmatter `tags:` / `tag:` (inline or block list)
+    if canon_find_frontmatter_body_start(normalized) is .Some(body_start) {
+        let pos = 0u64
+        let fm_end_line = 0u64
+        while fm_end_line < n && pos < body_start {
+            pos = pos + lines[fm_end_line].len() + 1u64
+            fm_end_line = fm_end_line + 1u64
+        }
+        let in_tags_list = false
+        let j = 1u64
+        while j + 1u64 < fm_end_line {
+            let ln = lines[j]
+            let trimmed = canon_trim(ln)
+            if trimmed.is_empty() || trimmed.starts_with("#") {
+                j = j + 1u64
+                continue
+            }
+            if in_tags_list {
+                if trimmed.starts_with("- ") {
+                    let item = canon_trim(canon_slice(trimmed, 2u64, trimmed.len()))
+                    let fm_items: Vec<str> = []
+                    canon_push_prop_tag_values(item, item.starts_with("#"), mut fm_items)
+                    for tk in fm_items {
+                        let _ = page_all_tags.insert(tk.clone())
+                    }
+                    j = j + 1u64
+                    continue
+                } else {
+                    in_tags_list = false
+                }
+            }
+            if (try ln.find(":")).ok() is .Some(colon) {
+                let k = canon_to_lower(canon_trim(canon_slice(ln, 0u64, colon)))
+                let v = canon_trim(canon_slice(ln, colon + 1u64, ln.len()))
+                if k == "tags" || k == "tag" {
+                    if v.is_empty() {
+                        in_tags_list = true
+                    } else {
+                        let fm_items: Vec<str> = []
+                        canon_push_prop_tag_values(v, true, mut fm_items)
+                        for tk in fm_items {
+                            let _ = page_all_tags.insert(tk.clone())
+                        }
+                    }
+                }
+            }
+            j = j + 1u64
+        }
+        i = fm_end_line
+    }
+
+    // 2. Skip top-level Logseq `tags::` / `tag::` page properties
+    while i < n {
+        let ln = lines[i]
+        if canon_trim(ln).is_empty() {
+            i = i + 1u64
+            continue
+        }
+        if canon_is_page_prop_line(ln) {
+            if (try ln.find("::")).ok() is .Some(dc) {
+                let k = canon_to_lower(canon_trim(canon_slice(ln, 0u64, dc)))
+                if k == "tags" || k == "tag" {
+                    let v = canon_trim(canon_slice(ln, dc + 2u64, ln.len()))
+                    let prop_items: Vec<str> = []
+                    canon_push_prop_tag_values(v, false, mut prop_items)
+                    for tk in prop_items {
+                        let _ = page_all_tags.insert(tk.clone())
+                    }
+                }
+            }
+            i = i + 1u64
+            continue
+        }
+        break
+    }
+
+    // 3. Body lines grouped into blocks (each list item / heading / paragraph line outside fences & `$$`)
+    let in_fence = false
+    let fence_marker = 0u8
+    let fence_length = 0u64
+    let in_display_math = false
+    let in_doc_comment = false
+    while i < n {
+        let ln = lines[i]
+        let trimmed = canon_trim(ln)
+        if in_fence {
+            if canon_ir_closes_fence(ln, fence_marker, fence_length) {
+                in_fence = false
+            }
+            i = i + 1u64
+            continue
+        }
+        if in_display_math {
+            if trimmed == "$$$$" {
+                in_display_math = false
+            }
+            i = i + 1u64
+            continue
+        }
+        if canon_ir_fence_of(ln) is .Some((m, l)) {
+            in_fence = true
+            fence_marker = m
+            fence_length = l
+            i = i + 1u64
+            continue
+        }
+        if trimmed == "$$$$" {
+            in_display_math = true
+            i = i + 1u64
+            continue
+        }
+        if trimmed.is_empty() {
+            i = i + 1u64
+            continue
+        }
+        // Track multi-line `%%...%%` doc comments
+        if in_doc_comment {
+            if (try ln.find("%%")).ok() is .Some(end_c) {
+                in_doc_comment = false
+                let after_c = canon_slice(ln, end_c + 2u64, ln.len())
+                let blk_tags: Vec<str> = []
+                canon_extract_inline_tags(after_c, mut blk_tags)
+                let blk_seen = Set.new<str>()
+                for tk in blk_tags {
+                    if blk_seen.insert(tk.clone()) {
+                        let _ = page_all_tags.insert(tk.clone())
+                        let cur = page_counts.lookup(tk) ?? 0u64
+                        page_counts.insert(tk.clone(), cur + 1u64)
+                    }
+                }
+            }
+            i = i + 1u64
+            continue
+        }
+        // Check if this line opens an unclosed `%%` comment
+        let masked_line = canon_mask_inline_code(ln)
+        let scan_line = ln.clone()
+        if (try masked_line.find("%%")).ok() is .Some(open_c) {
+            // Unclosed `%%` (closed ones were masked by `canon_mask_inline_code`)
+            scan_line = canon_slice(ln, 0u64, open_c)
+            in_doc_comment = true
+        }
+
+        // Check block-level `tags::` / `tag::` property line inside a block
+        let blk_tags: Vec<str> = []
+        if (try trimmed.find("::")).ok() is .Some(dc) && canon_is_page_prop_line(trimmed) {
+            let k = canon_to_lower(canon_trim(canon_slice(trimmed, 0u64, dc)))
+            if k == "tags" || k == "tag" {
+                let v = canon_trim(canon_slice(trimmed, dc + 2u64, trimmed.len()))
+                canon_push_prop_tag_values(v, false, mut blk_tags)
+            }
+        }
+        // Extract inline `#tag`s from this line (note: skip ATX heading `#` markers)
+        let inline_src = scan_line.clone()
+        if trimmed.starts_with("#") {
+            let tb: [u8] = trimmed
+            let hrun = canon_run_len(tb, 0u64, 35u8)
+            if hrun <= 6u64 && (hrun == tb.len() || tb[hrun] == 32u8 || tb[hrun] == 9u8) {
+                inline_src = canon_slice(trimmed, hrun, tb.len())
+            }
+        }
+        canon_extract_inline_tags(inline_src, mut blk_tags)
+
+        let blk_seen = Set.new<str>()
+        for tk in blk_tags {
+            if blk_seen.insert(tk.clone()) {
+                let _ = page_all_tags.insert(tk.clone())
+                let cur = page_counts.lookup(tk) ?? 0u64
+                page_counts.insert(tk.clone(), cur + 1u64)
+            }
+        }
+        i = i + 1u64
+    }
+
+    // Ensure frontmatter/page-property-only tags get count = 1 on this page (matching Rust `.max(1)`)
+    for tk in page_all_tags.items_view() {
+        let k = tk.clone()
+        let cur = page_counts.lookup(k) ?? 0u64
+        if cur == 0u64 {
+            page_counts.insert(move k, 1u64)
+        }
+    }
+    page_counts
+}
+
+priv fn canonical_tags_list_json(s: AppShell) -> str {
+    let counts = Map.new<str, u64>()
+    let tag_pages = Map.new<str, Vec<str>>()
+    for p in sorted_page_paths(s.index) {
+        let k = brulion_vault.fold_case(p)
+        if s.index.pages.get_view(k) is .Some(page) {
+            let note_counts = canon_extract_note_tag_counts(page.content)
+            for tk in note_counts.keys_view() {
+                let c = note_counts.lookup(tk) ?? 0u64
+                if c > 0u64 {
+                    let prev = counts.lookup(tk) ?? 0u64
+                    counts.insert(tk.clone(), prev + c)
+                    let plist = tag_pages.lookup(tk) ?? []
+                    plist.push(page.path.clone())
+                    tag_pages.insert(tk.clone(), move plist)
+                }
+            }
+        }
+    }
+    let entries: Vec<CanonTagEntry> = []
+    for tk in counts.keys_view() {
+        let cnt = counts.lookup(tk) ?? 0u64
+        let pids = tag_pages.lookup(tk) ?? []
+        pids.sort_by { (a: str, b: str) -> Ordering => canon_utf16_cmp(a, b) }
+        entries.push(CanonTagEntry {
+            name: tk.clone()
+            count: cnt
+            parent: extract_tag_parent(tk)
+            page_ids: move pids
+        })
+    }
+    entries.sort_by { (a: CanonTagEntry, b: CanonTagEntry) -> Ordering =>
+        if a.count > b.count {
+            .Less
+        } else if a.count < b.count {
+            .Greater
+        } else {
+            a.name.cmp(b.name)
+        }
+    }
+
+    let out = std.text.Builder.with_capacity(512u64)
+    out.push_str("{\"tags\":[")
+    for i in 0..entries.len() {
+        if i > 0u64 {
+            out.push_str(",")
+        }
+        let e = entries[i].clone()
+        out.push_str("{\"name\":")
+        out.push_str(std.json.encode(e.name))
+        out.push_str(",\"count\":${e.count}")
+        if e.parent is .Some(par) {
+            out.push_str(",\"parent\":")
+            out.push_str(std.json.encode(par))
+        }
+        out.push_str(",\"pageIds\":")
+        out.push_str(std.json.encode(e.page_ids))
+        out.push_str("}")
+    }
+    out.push_str("]}")
+    out.finish()
+}

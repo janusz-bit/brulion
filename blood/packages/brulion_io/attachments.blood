@@ -1,0 +1,272 @@
+namespace brulion_io
+
+/// Returns `true` if `ext_lower` (already lowercase, without leading `.`) is on the
+/// strict attachment extension allowlist.
+pub fn is_allowed_attachment_ext(ext_lower: str) -> bool {
+    ext_lower == "png"
+        || ext_lower == "jpg"
+        || ext_lower == "jpeg"
+        || ext_lower == "webp"
+        || ext_lower == "gif"
+        || ext_lower == "svg"
+        || ext_lower == "pdf"
+        || ext_lower == "txt"
+        || ext_lower == "csv"
+        || ext_lower == "mp3"
+        || ext_lower == "wav"
+        || ext_lower == "ogg"
+        || ext_lower == "m4a"
+        || ext_lower == "zip"
+}
+
+/// Scans `attachments/` and `assets/` for non-`.md` files and resolves referencing notes
+/// from `idx` (`attachments.list`). Results are sorted ascending by `rel_path`.
+pub fn attachments_list(
+    root: str,
+    idx: brulion_index.VaultIndex,
+) -> Vec<AttachmentInfo>
+    needs { std.sys.Fs }
+    fails { IoEngineError }
+{
+    let clean_root = validate_vault_root(root)?
+    let rels: Vec<str> = []
+    collect_attachments_in_dir(clean_root, "attachments", mut rels)?
+    collect_attachments_in_dir(clean_root, "assets", mut rels)?
+    rels.sort()
+
+    let out: Vec<AttachmentInfo> = []
+    for rel in rels {
+        let full = brulion_vault.resolve_in_vault(clean_root, rel) catch {
+            _ => fail .InvalidPath
+        }
+        let raw = std.sys.Fs.read(full) catch {
+            e => fail map_io_err(e)
+        }
+        let file_name = path_basename(rel)
+        let ext_lo = brulion_vault.fold_case(split_name_ext(file_name).1)
+        let refs = find_referencing_pages(idx, rel, file_name)
+        out.push(AttachmentInfo {
+            rel_path: rel.clone()
+            file_name
+            extension: ext_lo
+            size_bytes: raw.len()
+            referenced_by: refs
+        })
+    }
+    out
+}
+
+/// Validates filename jail, extension allowlist, and 16 MiB size cap, then writes raw bytes
+/// collision-safely under `attachments/<name>` and returns `embed_markdown: "![[attachments/...]]"`
+/// (`page.saveAttachment`).
+pub fn save_attachment(
+    root: str,
+    file_name: str,
+    bytes: Vec<u8>,
+) -> SavedAttachment
+    needs { std.sys.Fs }
+    fails { IoEngineError }
+{
+    let clean_root = validate_vault_root(root)?
+    let size_bytes = bytes.len()
+    if size_bytes > MAX_ATTACHMENT_BYTES {
+        fail .FileTooLarge(size_bytes)
+    }
+
+    let validated = validate_attachment_filename(file_name)?
+    let stem = validated.0
+    let ext_lo = validated.1
+
+    let att_dir_full = brulion_vault.resolve_in_vault(clean_root, "attachments") catch {
+        _ => fail .InvalidPath
+    }
+    std.sys.Fs.make_dir_all(att_dir_full) catch {
+        e => fail map_io_err(e)
+    }
+
+    let picked = allocate_unique_attachment_path(clean_root, stem, ext_lo)?
+    let final_rel = picked.0
+    let final_name = picked.1
+    let full = brulion_vault.resolve_in_vault(clean_root, final_rel) catch {
+        _ => fail .InvalidPath
+    }
+    std.sys.Fs.write(full, bytes) catch {
+        e => fail map_io_err(e)
+    }
+
+    SavedAttachment {
+        rel_path: final_rel.clone()
+        file_name: final_name
+        extension: ext_lo
+        size_bytes
+        embed_markdown: "![[${final_rel}]]"
+    }
+}
+
+priv fn validate_attachment_filename(raw: str) -> (str, str) fails { IoEngineError } {
+    let b: [u8] = raw
+    if b.len() == 0u64 || b.len() > 255u64 {
+        fail .InvalidPath
+    }
+    if b[0u64] == 46u8 || b[0u64] == 32u8 || b[b.len() - 1u64] == 32u8 || b[b.len() - 1u64] == 46u8 {
+        fail .InvalidPath
+    }
+    for i in 0..b.len() {
+        let ch = b[i]
+        let forbidden = ch < 32u8
+            || ch == 47u8   // /
+            || ch == 92u8   // \
+            || ch == 58u8   // :
+            || ch == 42u8   // *
+            || ch == 63u8   // ?
+            || ch == 34u8   // "
+            || ch == 60u8   // <
+            || ch == 62u8   // >
+            || ch == 124u8  // |
+        if forbidden {
+            fail .InvalidPath
+        }
+    }
+    if raw == "." || raw == ".." || raw.contains("..") {
+        fail .InvalidPath
+    }
+    if brulion_vault.is_windows_reserved(raw) || brulion_vault.is_ignored_folder(raw) {
+        fail .InvalidPath
+    }
+
+    let split = split_name_ext(raw)
+    let stem = split.0
+    let ext = split.1
+    if stem.is_empty() || stem.starts_with(".") || brulion_vault.is_windows_reserved(stem) {
+        fail .InvalidPath
+    }
+    if ext.is_empty() {
+        fail .DisallowedExtension("")
+    }
+    let ext_lo = brulion_vault.fold_case(ext)
+    if !is_allowed_attachment_ext(ext_lo) {
+        fail .DisallowedExtension(ext_lo)
+    }
+    (stem, ext_lo)
+}
+
+priv fn allocate_unique_attachment_path(
+    clean_root: str,
+    stem: str,
+    ext_lo: str,
+) -> (str, str)
+    needs { std.sys.Fs }
+    fails { IoEngineError }
+{
+    let n = 1u64
+    loop {
+        let fname = if n == 1u64 {
+            "${stem}.${ext_lo}"
+        } else {
+            "${stem}-${n}.${ext_lo}"
+        }
+        let rel = brulion_vault.normalize_vault_rel("attachments/${fname}") catch {
+            _ => fail .InvalidPath
+        }
+        let full = brulion_vault.resolve_in_vault(clean_root, rel) catch {
+            _ => fail .InvalidPath
+        }
+        let exists = std.sys.Fs.exists(full) catch {
+            e => fail map_io_err(e)
+        }
+        if !exists {
+            return (rel, fname)
+        }
+        n = n + 1u64
+        if n > 10000u64 {
+            fail .IoError("attachment filename collision limit exceeded")
+        }
+    }
+}
+
+priv fn collect_attachments_in_dir(
+    clean_root: str,
+    rel_dir: str,
+    mut out: Vec<str>,
+) -> ()
+    needs { std.sys.Fs }
+    fails { IoEngineError }
+{
+    let dir_full = brulion_vault.resolve_in_vault(clean_root, rel_dir) catch {
+        _ => fail .InvalidPath
+    }
+    let exists = std.sys.Fs.exists(dir_full) catch {
+        e => fail map_io_err(e)
+    }
+    if !exists {
+        return
+    }
+    let entries = std.sys.Fs.list(dir_full) catch {
+        e => fail map_io_err(e)
+    }
+    for entry in entries {
+        let name = entry.name
+        if name.is_empty()
+            || name.starts_with(".")
+            || brulion_vault.is_ignored_folder(name)
+            || brulion_vault.is_temp_or_conflict_name(name)
+        {
+            continue
+        }
+        let child_rel = "${rel_dir}/${name}"
+        if entry.kind is .Dir {
+            collect_attachments_in_dir(clean_root, child_rel, mut out)?
+        } else if entry.kind is .File {
+            if !brulion_vault.fold_case(name).ends_with(".md")
+                && !brulion_vault.is_windows_reserved(name)
+                && name.len() <= 255u64
+            {
+                let norm = brulion_vault.normalize_vault_rel(child_rel) catch {
+                    _ => fail .InvalidPath
+                }
+                out.push(move norm)
+            }
+        }
+    }
+}
+
+priv fn find_referencing_pages(
+    idx: brulion_index.VaultIndex,
+    rel_path: str,
+    file_name: str,
+) -> Vec<str> {
+    let rel_lo = brulion_vault.fold_case(rel_path)
+    let name_lo = brulion_vault.fold_case(file_name)
+    let out: Vec<str> = []
+    for k in idx.pages.keys_view() {
+        if idx.pages.get_view(k) is .Some(p) {
+            if page_references_attachment(p, rel_lo, name_lo) {
+                out.push(p.path.clone())
+            }
+        }
+    }
+    out.sort()
+    out
+}
+
+priv fn page_references_attachment(
+    page: brulion_index.IndexedPage,
+    rel_lo: str,
+    name_lo: str,
+) -> bool {
+    for lnk in page.parsed.links {
+        let raw_t = brulion_vault.fold_case(lnk.target.trim())
+        let norm_t = match (try raw_t.strip_prefix("./")) {
+            .Ok(s) => s
+            .Err(_) => raw_t
+        }
+        if norm_t == rel_lo || norm_t == name_lo {
+            return true
+        }
+    }
+    let body_lo = brulion_vault.fold_case(page.content)
+    body_lo.contains("(${rel_lo})")
+        || body_lo.contains("(./${rel_lo})")
+        || body_lo.contains("(${name_lo})")
+        || body_lo.contains("(./${name_lo})")
+}

@@ -1,0 +1,120 @@
+namespace brulion_sync
+
+/// Deterministic 3-way sync planner comparing `base` (last-synced manifest), `local`, and `remote`.
+///
+/// 3-way matrix (for every sync-eligible path):
+/// - `local == remote` -> `NoOp`
+/// - `local == base && remote != base` -> `DownloadToLocal` (or `DeleteLocal` if remote absent)
+/// - `remote == base && local != base` -> `UploadToRemote` (or `DeleteRemote` if local absent)
+/// - `local != base && remote != base && local != remote` -> `ConflictKeepBoth` (NEVER overwrites)
+///
+/// Automatically skips every path failing `is_sync_eligible_path(rel_path)` (such as
+/// `.brulion/chats/`, `.brulion/history/`, `.trash/`, `.git/`, traversal/absolute paths) and
+/// counts each unique excluded path in `SyncPlan.excluded_count`.
+pub fn plan_three_way_sync(
+    base: Vec<FileDigest>,
+    local: Vec<FileDigest>,
+    remote: Vec<FileDigest>,
+) -> SyncPlan {
+    let base_map: std.Map<str, str> = std.Map.with_capacity(base.len())
+    let local_map: std.Map<str, str> = std.Map.with_capacity(local.len())
+    let remote_map: std.Map<str, str> = std.Map.with_capacity(remote.len())
+    let seen_eligible: std.Map<str, bool> = std.Map.with_capacity(base.len() + local.len() + remote.len())
+    let seen_excluded: std.Map<str, bool> = std.Map.new()
+    let eligible_paths: Vec<str> = []
+
+    for d in base {
+        if !is_sync_eligible_path(d.rel_path) {
+            if !seen_excluded.contains_str(d.rel_path) {
+                let _ = seen_excluded.put(d.rel_path.clone(), true)
+            }
+            continue
+        }
+        let _ = base_map.put(d.rel_path.clone(), d.hash.clone())
+        if !seen_eligible.contains_str(d.rel_path) {
+            let _ = seen_eligible.put(d.rel_path.clone(), true)
+            eligible_paths.push(d.rel_path.clone())
+        }
+    }
+
+    for d in local {
+        if !is_sync_eligible_path(d.rel_path) {
+            if !seen_excluded.contains_str(d.rel_path) {
+                let _ = seen_excluded.put(d.rel_path.clone(), true)
+            }
+            continue
+        }
+        let _ = local_map.put(d.rel_path.clone(), d.hash.clone())
+        if !seen_eligible.contains_str(d.rel_path) {
+            let _ = seen_eligible.put(d.rel_path.clone(), true)
+            eligible_paths.push(d.rel_path.clone())
+        }
+    }
+
+    for d in remote {
+        if !is_sync_eligible_path(d.rel_path) {
+            if !seen_excluded.contains_str(d.rel_path) {
+                let _ = seen_excluded.put(d.rel_path.clone(), true)
+            }
+            continue
+        }
+        let _ = remote_map.put(d.rel_path.clone(), d.hash.clone())
+        if !seen_eligible.contains_str(d.rel_path) {
+            let _ = seen_eligible.put(d.rel_path.clone(), true)
+            eligible_paths.push(d.rel_path.clone())
+        }
+    }
+
+    eligible_paths.sort()
+
+    let actions: Vec<SyncAction> = Vec.with_capacity(eligible_paths.len())
+    let conflict_count = 0u64
+
+    for rel_path in eligible_paths {
+        let base_hash = match base_map.get_view_str(rel_path) {
+            .Some(v) => v.to_owned()
+            .None => ""
+        }
+        let local_hash = match local_map.get_view_str(rel_path) {
+            .Some(v) => v.to_owned()
+            .None => ""
+        }
+        let remote_hash = match remote_map.get_view_str(rel_path) {
+            .Some(v) => v.to_owned()
+            .None => ""
+        }
+
+        let kind = if local_hash == remote_hash {
+            SyncActionKind.NoOp
+        } else if local_hash == base_hash {
+            if remote_hash.is_empty() {
+                SyncActionKind.DeleteLocal
+            } else {
+                SyncActionKind.DownloadToLocal
+            }
+        } else if remote_hash == base_hash {
+            if local_hash.is_empty() {
+                SyncActionKind.DeleteRemote
+            } else {
+                SyncActionKind.UploadToRemote
+            }
+        } else {
+            conflict_count = conflict_count + 1u64
+            SyncActionKind.ConflictKeepBoth
+        }
+
+        actions.push(SyncAction {
+            rel_path: rel_path.clone()
+            kind
+            local_hash
+            remote_hash
+            base_hash
+        })
+    }
+
+    SyncPlan {
+        actions
+        conflict_count
+        excluded_count: seen_excluded.len()
+    }
+}

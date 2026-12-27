@@ -1,0 +1,874 @@
+namespace brulion_calc
+
+/// Semantic kind of a Brulion calculator value (docs/SYNTAX.md §9).
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum ValueKind {
+    Plain
+    Percent
+    LengthMeters
+    MassGrams
+    DurationSeconds
+    CurrencyPln
+    CurrencyEur
+    CurrencyUsd
+}
+
+/// Numeric result with unit/currency tag and full f64 precision.
+@derive(Copy, Eq, Show, std.Json)
+pub struct CalcValue {
+    pub num: f64
+    pub kind: ValueKind
+    pub display_unit: UnitDisplay
+}
+
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum UnitDisplay {
+    None
+    Percent
+    Km
+    Mi
+    Meters
+    Kg
+    Grams
+    Hours
+    Minutes
+    Seconds
+    Pln
+    Eur
+    Usd
+}
+
+@derive(Copy, Eq, Show)
+pub enum CalcError {
+    Empty
+    SyntaxError
+    UnexpectedToken
+    DivisionByZero
+    UnknownVariable
+    UnknownFunction
+    IncompatibleUnits
+    DomainError
+    RecursionDepth
+}
+
+@derive(Eq, Show, std.Json)
+pub struct CalcLineResult {
+    pub line: str
+    pub ok: bool
+    pub formatted: str
+    pub error: str
+    pub value: Option<CalcValue>
+}
+
+pub fn plain_val(n: f64) -> CalcValue {
+    CalcValue { num: n, kind: .Plain, display_unit: .None }
+}
+
+pub fn percent_val(n: f64) -> CalcValue {
+    CalcValue { num: n, kind: .Percent, display_unit: .Percent }
+}
+
+// =============================================================================
+// Lexer
+// =============================================================================
+
+@derive(Eq, Show)
+enum TokKind {
+    Num(f64)
+    Ident(str)
+    Plus
+    Minus
+    Star
+    Slash
+    Caret
+    Percent
+    LParen
+    RParen
+    Comma
+    Semi
+    Eq
+    Lt
+    Gt
+    Eof
+}
+
+struct Lexer {
+    src: str
+    pos: u64
+}
+
+fn lex_all(input: str) -> Vec<TokKind> fails { CalcError } {
+    let b: [u8] = input
+    let n = b.len()
+    let i = 0u64
+    let out: Vec<TokKind> = []
+
+    while i < n {
+        let ch = b[i]
+        // Whitespace
+        if ch == 32u8 || ch == 9u8 || ch == 13u8 || ch == 10u8 {
+            i = i + 1u64
+            continue
+        }
+        // Comments `#` or `//`
+        if ch == 35u8 || (ch == 47u8 && i + 1u64 < n && b[i + 1u64] == 47u8) {
+            break
+        }
+        // Numbers (including Polish decimal comma `12,5` when followed by digit)
+        if ch >= 48u8 && ch <= 57u8 {
+            let num_buf = std.bytes.Bytes.new()
+            let saw_dot = false
+            while i < n {
+                let c = b[i]
+                if c >= 48u8 && c <= 57u8 {
+                    num_buf.push_byte(c)
+                    i = i + 1u64
+                } else if c == 46u8 && !saw_dot {
+                    num_buf.push_byte(46u8)
+                    saw_dot = true
+                    i = i + 1u64
+                } else if c == 44u8 && !saw_dot && i + 1u64 < n && b[i + 1u64] >= 48u8 && b[i + 1u64] <= 57u8 {
+                    // Check if thousands separator (3 digits then non-digit) vs decimal comma
+                    num_buf.push_byte(46u8)
+                    saw_dot = true
+                    i = i + 1u64
+                } else if c == 95u8 {
+                    i = i + 1u64
+                } else {
+                    break
+                }
+            }
+            let num_s = num_buf.to_str() catch { std.Malformed { .. } => fail .SyntaxError }
+            let val = std.num.parse_f64(num_s) catch { std.Malformed { .. } => fail .SyntaxError }
+            out.push(.Num(val))
+            continue
+        }
+        // Single-char punctuation
+        if ch == 43u8 { out.push(.Plus); i = i + 1u64; continue }
+        if ch == 45u8 { out.push(.Minus); i = i + 1u64; continue }
+        if ch == 42u8 { out.push(.Star); i = i + 1u64; continue }
+        if ch == 47u8 { out.push(.Slash); i = i + 1u64; continue }
+        if ch == 94u8 { out.push(.Caret); i = i + 1u64; continue }
+        if ch == 37u8 { out.push(.Percent); i = i + 1u64; continue }
+        if ch == 40u8 { out.push(.LParen); i = i + 1u64; continue }
+        if ch == 41u8 { out.push(.RParen); i = i + 1u64; continue }
+        if ch == 44u8 { out.push(.Comma); i = i + 1u64; continue }
+        if ch == 59u8 { out.push(.Semi); i = i + 1u64; continue }
+        if ch == 61u8 { out.push(.Eq); i = i + 1u64; continue }
+        if ch == 60u8 { out.push(.Lt); i = i + 1u64; continue }
+        if ch == 62u8 { out.push(.Gt); i = i + 1u64; continue }
+        // Currency symbol `$`
+        if ch == 36u8 { out.push(.Ident("usd")); i = i + 1u64; continue }
+        // Currency symbol `€` (UTF-8: E2 82 AC)
+        if ch == 0xE2u8 && i + 2u64 < n && b[i + 1u64] == 0x82u8 && b[i + 2u64] == 0xACu8 {
+            out.push(.Ident("eur"))
+            i = i + 3u64
+            continue
+        }
+
+        // Identifiers (ASCII or UTF-8 multi-byte letters like `ilość`, `zł`, `średnia`)
+        if is_ident_start_byte(ch) {
+            let start = i
+            while i < n && is_ident_cont_byte(b[i]) {
+                i = i + 1u64
+            }
+            let id_buf = std.bytes.Bytes.with_capacity(i - start)
+            id_buf.push_bytes(b[start..i])
+            let id_s = id_buf.to_str() catch { std.Malformed { .. } => fail .SyntaxError }
+            out.push(.Ident(brulion_vault.fold_case(id_s)))
+            continue
+        }
+
+        fail .SyntaxError
+    }
+
+    out.push(.Eof)
+    out
+}
+
+fn is_ident_start_byte(c: u8) -> bool {
+    (c >= 65u8 && c <= 90u8) || (c >= 97u8 && c <= 122u8) || c == 95u8 || c >= 128u8
+}
+
+fn is_ident_cont_byte(c: u8) -> bool {
+    is_ident_start_byte(c) || (c >= 48u8 && c <= 57u8)
+}
+
+// =============================================================================
+// Recursive-Descent Parser & Evaluator (bounded depth <= 64)
+// =============================================================================
+
+struct Parser {
+    toks: Vec<TokKind>
+    pos: u64
+    depth: u64
+}
+
+fn peek(p: Parser) -> TokKind {
+    if p.pos < p.toks.len() {
+        p.toks[p.pos].clone()
+    } else {
+        .Eof
+    }
+}
+
+fn advance(mut p: Parser) -> TokKind {
+    let t = peek(p)
+    if p.pos < p.toks.len() {
+        p.pos = p.pos + 1u64
+    }
+    t
+}
+
+/// Evaluates a single expression with a variable scope (stored in HashDoS-safe `std.SecureMap`).
+pub fn eval_expr(input: str, scope: Map<str, CalcValue>) -> CalcValue fails { CalcError } {
+    let stripped = strip_label_prefix(input)
+    let toks = lex_all(stripped)?
+    if toks.len() <= 1u64 {
+        fail .Empty
+    }
+    let p = Parser { toks: move toks, pos: 0u64, depth: 0u64 }
+    let val = parse_conversion(mut p, scope)?
+    if !(peek(p) is .Eof) {
+        fail .UnexpectedToken
+    }
+    val
+}
+
+/// Evaluates a multi-line Brulion `calc` block top-to-bottom (docs/SYNTAX.md §9):
+/// supports `name = expr`, `ans`, `sum`/`suma`/`total`, `avg`/`średnia`, percentages, units, and currencies.
+pub fn eval_block(block: str) -> Vec<CalcLineResult> {
+    let scope = Map.new<str, CalcValue>()
+    let results: Vec<CalcLineResult> = []
+    let section_vals: Vec<CalcValue> = []
+    let lines = block.lines()
+
+    for raw_line in lines {
+        let trimmed = raw_line.trim()
+        if trimmed.is_empty() {
+            section_vals.clear()
+            results.push(CalcLineResult {
+                line: raw_line.clone()
+                ok: true
+                formatted: ""
+                error: ""
+                value: .None
+            })
+            continue
+        }
+        if trimmed.starts_with("#") || trimmed.starts_with("//") {
+            results.push(CalcLineResult {
+                line: raw_line.clone()
+                ok: true
+                formatted: ""
+                error: ""
+                value: .None
+            })
+            continue
+        }
+
+        let low = brulion_vault.fold_case(trimmed)
+        if low == "sum" || low == "total" || low == "suma" || low == "razem" || low == "summe" || low == "gesamt" {
+            let acc = aggregate_section(section_vals, false)
+            scope.insert("ans", acc)
+            results.push(CalcLineResult {
+                line: raw_line.clone()
+                ok: true
+                formatted: format_value(acc, false)
+                error: ""
+                value: .Some(acc)
+            })
+            continue
+        }
+        if low == "avg" || low == "average" || low == "mean" || low == "średnia" || low == "srednia" || low == "durchschnitt" || low == "mittelwert" {
+            let acc = aggregate_section(section_vals, true)
+            scope.insert("ans", acc)
+            results.push(CalcLineResult {
+                line: raw_line.clone()
+                ok: true
+                formatted: format_value(acc, false)
+                error: ""
+                value: .Some(acc)
+            })
+            continue
+        }
+
+        let line_res = try eval_block_line(trimmed, mut scope)
+        match line_res {
+            .Ok(v) => {
+                if !(v.kind is .Percent) {
+                    scope.insert("ans", v)
+                    section_vals.push(v)
+                }
+                results.push(CalcLineResult {
+                    line: raw_line.clone()
+                    ok: true
+                    formatted: format_value(v, false)
+                    error: ""
+                    value: .Some(v)
+                })
+            }
+            .Err(e) => {
+                results.push(CalcLineResult {
+                    line: raw_line.clone()
+                    ok: false
+                    formatted: "#ERR"
+                    error: "$e"
+                    value: .None
+                })
+            }
+        }
+    }
+    results
+}
+
+fn eval_block_line(trimmed: str, mut scope: Map<str, CalcValue>) -> CalcValue fails { CalcError } {
+    let body = strip_label_prefix(trimmed)
+    let toks = lex_all(body)?
+    if toks.len() <= 1u64 {
+        fail .Empty
+    }
+    let assign_name: Option<str> = if toks.len() >= 3u64 && toks[0u64] is .Ident(v) && toks[1u64] is .Eq {
+        .Some(v.clone())
+    } else {
+        .None
+    }
+    if assign_name is .Some(var_name) {
+        let p = Parser { toks: move toks, pos: 2u64, depth: 0u64 }
+        let val = parse_conversion(mut p, scope)?
+        if !(peek(p) is .Eof) {
+            fail .UnexpectedToken
+        }
+        scope.insert(move var_name, val)
+        return val
+    }
+    let p = Parser { toks: move toks, pos: 0u64, depth: 0u64 }
+    let val = parse_conversion(mut p, scope)?
+    if !(peek(p) is .Eof) {
+        fail .UnexpectedToken
+    }
+    val
+}
+
+fn aggregate_section(vals: Vec<CalcValue>, take_avg: bool) -> CalcValue {
+    if vals.is_empty() {
+        return plain_val(0.0)
+    }
+    // If all non-percent items share one unit/currency kind, keep it; else sum plain numbers (docs/SYNTAX.md §9).
+    let first_kind = vals[0u64].kind
+    let first_disp = vals[0u64].display_unit
+    let same_kind = for v in vals {
+        if v.kind != first_kind {
+            break false
+        }
+    } else {
+        true
+    }
+    let sum = 0.0
+    let count = 0u64
+    for v in vals {
+        if same_kind || v.kind is .Plain {
+            sum = sum + v.num
+            count = count + 1u64
+        }
+    }
+    let out_num = if take_avg && count > 0u64 { sum / count.to_f64() } else { sum }
+    if same_kind {
+        CalcValue { num: out_num, kind: first_kind, display_unit: first_disp }
+    } else {
+        plain_val(out_num)
+    }
+}
+
+fn strip_label_prefix(s: str) -> str {
+    let b: [u8] = s
+    for i in 0..b.len() {
+        if b[i] == 58u8 {
+            let out = std.bytes.Bytes.with_capacity(b.len() - i - 1u64)
+            out.push_bytes(b[(i + 1u64)..b.len()])
+            return out.to_str() ?? s.clone()
+        }
+    }
+    s.clone()
+}
+
+fn parse_conversion(mut p: Parser, scope: Map<str, CalcValue>) -> CalcValue fails { CalcError } {
+    let lhs = parse_additive(mut p, scope)?
+    // Handle chained conversions: `5 km to mi to km` (docs/SYNTAX.md §9)
+    while peek(p) is .Ident(kw) && (kw == "to" || kw == "in" || kw == "na" || kw == "w") {
+        let _ = advance(mut p)
+        if peek(p) is .Ident(target_u) {
+            let _ = advance(mut p)
+            lhs = convert_unit(lhs, target_u)?
+        } else {
+            fail .UnexpectedToken
+        }
+    }
+    lhs
+}
+
+fn parse_additive(mut p: Parser, scope: Map<str, CalcValue>) -> CalcValue fails { CalcError } {
+    let lhs = parse_multiplicative(mut p, scope)?
+    while true {
+        match peek(p) {
+            .Plus => {
+                let _ = advance(mut p)
+                let rhs = parse_multiplicative(mut p, scope)?
+                lhs = add_values(lhs, rhs)?
+            }
+            .Minus => {
+                let _ = advance(mut p)
+                let rhs = parse_multiplicative(mut p, scope)?
+                lhs = sub_values(lhs, rhs)?
+            }
+            _ => break
+        }
+    }
+    lhs
+}
+
+fn parse_multiplicative(mut p: Parser, scope: Map<str, CalcValue>) -> CalcValue fails { CalcError } {
+    let lhs = parse_power(mut p, scope)?
+    while true {
+        match peek(p) {
+            .Star => {
+                let _ = advance(mut p)
+                let rhs = parse_power(mut p, scope)?
+                lhs = mul_values(lhs, rhs)?
+            }
+            .Slash => {
+                let _ = advance(mut p)
+                let rhs = parse_power(mut p, scope)?
+                lhs = div_values(lhs, rhs)?
+            }
+            .Ident(kw) if (kw == "of" || kw == "z" || kw == "od" || kw == "von") && lhs.kind is .Percent => {
+                let _ = advance(mut p)
+                let rhs = parse_power(mut p, scope)?
+                lhs = CalcValue {
+                    num: rhs.num * (lhs.num / 100.0)
+                    kind: rhs.kind
+                    display_unit: rhs.display_unit
+                }
+            }
+            _ => break
+        }
+    }
+    lhs
+}
+
+fn parse_power(mut p: Parser, scope: Map<str, CalcValue>) -> CalcValue fails { CalcError } {
+    let base = parse_unary(mut p, scope)?
+    if peek(p) is .Caret {
+        let _ = advance(mut p)
+        let exp = parse_power(mut p, scope)?
+        return plain_val(pow_f64(base.num, exp.num)?)
+    }
+    base
+}
+
+fn parse_unary(mut p: Parser, scope: Map<str, CalcValue>) -> CalcValue fails { CalcError } {
+    if p.depth >= 64u64 {
+        fail .RecursionDepth
+    }
+    p.depth = p.depth + 1u64
+    let res = match peek(p) {
+        .Minus => {
+            let _ = advance(mut p)
+            let v = parse_unary(mut p, scope)?
+            CalcValue { num: 0.0 - v.num, kind: v.kind, display_unit: v.display_unit }
+        }
+        .Plus => {
+            let _ = advance(mut p)
+            parse_unary(mut p, scope)?
+        }
+        _ => parse_primary(mut p, scope)?
+    }
+    p.depth = p.depth - 1u64
+    res
+}
+
+fn parse_primary(mut p: Parser, scope: Map<str, CalcValue>) -> CalcValue fails { CalcError } {
+    let base = match advance(mut p) {
+        .Num(v) => plain_val(v)
+        .LParen => {
+            let inner = parse_conversion(mut p, scope)?
+            if !(peek(p) is .RParen) {
+                fail .SyntaxError
+            }
+            let _ = advance(mut p)
+            inner
+        }
+        .Ident(name) => {
+            // Prefix currency like `$5` or `€10`
+            if (name == "usd" || name == "eur") && peek(p) is .Num(_) {
+                let amt = parse_primary(mut p, scope)?
+                return apply_unit(amt, name)?
+            }
+            if peek(p) is .LParen {
+                let _ = advance(mut p)
+                let args: Vec<CalcValue> = []
+                if !(peek(p) is .RParen) {
+                    while true {
+                        args.push(parse_conversion(mut p, scope)?)
+                        if peek(p) is .Comma | .Semi {
+                            let _ = advance(mut p)
+                        } else {
+                            break
+                        }
+                    }
+                }
+                if !(peek(p) is .RParen) {
+                    fail .SyntaxError
+                }
+                let _ = advance(mut p)
+                eval_builtin_fn(name, args)?
+            } else if name == "pi" {
+                plain_val(3.141592653589793)
+            } else if name == "e" {
+                plain_val(2.718281828459045)
+            } else if name == "true" || name == "prawda" || name == "wahr" {
+                plain_val(1.0)
+            } else if name == "false" || name == "fałsz" || name == "falsch" {
+                plain_val(0.0)
+            } else {
+                match scope.lookup(name) {
+                    .Some(v) => v
+                    .None => fail .UnknownVariable
+                }
+            }
+        }
+        _ => fail .UnexpectedToken
+    }
+
+    // Postfix `%` or unit/currency suffix (`5 km`, `12 zł`, `3 h`)
+    if peek(p) is .Percent {
+        let _ = advance(mut p)
+        return percent_val(base.num)
+    }
+    if base.kind is .Plain && peek(p) is .Ident(u) && is_unit_token(u) {
+        let _ = advance(mut p)
+        return apply_unit(base, u)?
+    }
+    base
+}
+
+fn is_unit_token(u: str) -> bool {
+    u == "km" || u == "mi" || u == "m" || u == "kg" || u == "g"
+        || u == "h" || u == "min" || u == "s"
+        || u == "zł" || u == "zl" || u == "pln" || u == "eur" || u == "usd"
+}
+
+fn apply_unit(v: CalcValue, u: str) -> CalcValue fails { CalcError } {
+    if u == "km" { return CalcValue { num: v.num * 1000.0, kind: .LengthMeters, display_unit: .Km } }
+    if u == "mi" { return CalcValue { num: v.num * 1609.344, kind: .LengthMeters, display_unit: .Mi } }
+    if u == "m" { return CalcValue { num: v.num, kind: .LengthMeters, display_unit: .Meters } }
+    if u == "kg" { return CalcValue { num: v.num * 1000.0, kind: .MassGrams, display_unit: .Kg } }
+    if u == "g" { return CalcValue { num: v.num, kind: .MassGrams, display_unit: .Grams } }
+    if u == "h" { return CalcValue { num: v.num * 3600.0, kind: .DurationSeconds, display_unit: .Hours } }
+    if u == "min" { return CalcValue { num: v.num * 60.0, kind: .DurationSeconds, display_unit: .Minutes } }
+    if u == "s" { return CalcValue { num: v.num, kind: .DurationSeconds, display_unit: .Seconds } }
+    if u == "zł" || u == "zl" || u == "pln" { return CalcValue { num: v.num, kind: .CurrencyPln, display_unit: .Pln } }
+    if u == "eur" { return CalcValue { num: v.num, kind: .CurrencyEur, display_unit: .Eur } }
+    if u == "usd" { return CalcValue { num: v.num, kind: .CurrencyUsd, display_unit: .Usd } }
+    fail .IncompatibleUnits
+}
+
+fn convert_unit(v: CalcValue, target: str) -> CalcValue fails { CalcError } {
+    if target == "km" && v.kind is .LengthMeters { return CalcValue { num: v.num, kind: .LengthMeters, display_unit: .Km } }
+    if target == "mi" && v.kind is .LengthMeters { return CalcValue { num: v.num, kind: .LengthMeters, display_unit: .Mi } }
+    if target == "m" && v.kind is .LengthMeters { return CalcValue { num: v.num, kind: .LengthMeters, display_unit: .Meters } }
+    if target == "kg" && v.kind is .MassGrams { return CalcValue { num: v.num, kind: .MassGrams, display_unit: .Kg } }
+    if target == "g" && v.kind is .MassGrams { return CalcValue { num: v.num, kind: .MassGrams, display_unit: .Grams } }
+    if target == "h" && v.kind is .DurationSeconds { return CalcValue { num: v.num, kind: .DurationSeconds, display_unit: .Hours } }
+    if target == "min" && v.kind is .DurationSeconds { return CalcValue { num: v.num, kind: .DurationSeconds, display_unit: .Minutes } }
+    if target == "s" && v.kind is .DurationSeconds { return CalcValue { num: v.num, kind: .DurationSeconds, display_unit: .Seconds } }
+    fail .IncompatibleUnits
+}
+
+fn add_values(a: CalcValue, b: CalcValue) -> CalcValue fails { CalcError } {
+    if b.kind is .Percent && !(a.kind is .Percent) {
+        return CalcValue {
+            num: a.num * (1.0 + b.num / 100.0)
+            kind: a.kind
+            display_unit: a.display_unit
+        }
+    }
+    if a.kind == b.kind {
+        return CalcValue { num: a.num + b.num, kind: a.kind, display_unit: a.display_unit }
+    }
+    fail .IncompatibleUnits
+}
+
+fn sub_values(a: CalcValue, b: CalcValue) -> CalcValue fails { CalcError } {
+    if b.kind is .Percent && !(a.kind is .Percent) {
+        return CalcValue {
+            num: a.num * (1.0 - b.num / 100.0)
+            kind: a.kind
+            display_unit: a.display_unit
+        }
+    }
+    if a.kind == b.kind {
+        return CalcValue { num: a.num - b.num, kind: a.kind, display_unit: a.display_unit }
+    }
+    fail .IncompatibleUnits
+}
+
+fn mul_values(a: CalcValue, b: CalcValue) -> CalcValue fails { CalcError } {
+    if b.kind is .Percent {
+        return CalcValue { num: a.num * (b.num / 100.0), kind: a.kind, display_unit: a.display_unit }
+    }
+    if a.kind is .Percent {
+        return CalcValue { num: b.num * (a.num / 100.0), kind: b.kind, display_unit: b.display_unit }
+    }
+    if a.kind is .Plain {
+        return CalcValue { num: a.num * b.num, kind: b.kind, display_unit: b.display_unit }
+    }
+    if b.kind is .Plain {
+        return CalcValue { num: a.num * b.num, kind: a.kind, display_unit: a.display_unit }
+    }
+    fail .IncompatibleUnits
+}
+
+fn div_values(a: CalcValue, b: CalcValue) -> CalcValue fails { CalcError } {
+    if b.num == 0.0 {
+        fail .DivisionByZero
+    }
+    if b.kind is .Plain {
+        return CalcValue { num: a.num / b.num, kind: a.kind, display_unit: a.display_unit }
+    }
+    if a.kind == b.kind {
+        return plain_val(a.num / b.num)
+    }
+    fail .IncompatibleUnits
+}
+
+fn eval_builtin_fn(name: str, args: Vec<CalcValue>) -> CalcValue fails { CalcError } {
+    if name == "abs" && args.len() == 1u64 {
+        let x = args[0u64]
+        return CalcValue { num: if x.num < 0.0 { 0.0 - x.num } else { x.num }, kind: x.kind, display_unit: x.display_unit }
+    }
+    if (name == "sqrt" || name == "wurzel") && args.len() == 1u64 {
+        let x = args[0u64].num
+        if x < 0.0 {
+            fail .DomainError
+        }
+        return plain_val(sqrt_newton(x))
+    }
+    if (name == "pow" || name == "potenz") && args.len() == 2u64 {
+        return plain_val(pow_f64(args[0u64].num, args[1u64].num)?)
+    }
+    if (name == "round" || name == "zaokr" || name == "runden") && (args.len() == 1u64 || args.len() == 2u64) {
+        let x = args[0u64]
+        let places = if args.len() == 2u64 { args[1u64].num.to_i64() } else { 0i64 }
+        return CalcValue { num: round_half_away(x.num, places), kind: x.kind, display_unit: x.display_unit }
+    }
+    if name == "floor" && args.len() == 1u64 {
+        return plain_val(floor_f64(args[0u64].num))
+    }
+    if name == "ceil" && args.len() == 1u64 {
+        return plain_val(ceil_f64(args[0u64].num))
+    }
+    if (name == "sum" || name == "suma" || name == "summe") && !args.is_empty() {
+        let acc = 0.0
+        for a in args {
+            acc = acc + a.num
+        }
+        return CalcValue { num: acc, kind: args[0u64].kind, display_unit: args[0u64].display_unit }
+    }
+    if (name == "avg" || name == "średnia" || name == "srednia" || name == "durchschnitt") && !args.is_empty() {
+        let acc = 0.0
+        for a in args {
+            acc = acc + a.num
+        }
+        return CalcValue { num: acc / args.len().to_f64(), kind: args[0u64].kind, display_unit: args[0u64].display_unit }
+    }
+    if name == "min" && !args.is_empty() {
+        let best = args[0u64]
+        for a in args {
+            if a.num < best.num {
+                best = a
+            }
+        }
+        return best
+    }
+    if name == "max" && !args.is_empty() {
+        let best = args[0u64]
+        for a in args {
+            if a.num > best.num {
+                best = a
+            }
+        }
+        return best
+    }
+    if (name == "count" || name == "anzahl") {
+        return plain_val(args.len().to_f64())
+    }
+    if (name == "if" || name == "jeżeli" || name == "jeśli" || name == "wenn") && (args.len() == 2u64 || args.len() == 3u64) {
+        if args[0u64].num != 0.0 {
+            return args[1u64]
+        } else if args.len() == 3u64 {
+            return args[2u64]
+        } else {
+            return plain_val(0.0)
+        }
+    }
+    fail .UnknownFunction
+}
+
+/// Deterministic Newton-Raphson square root (no libm dependency required).
+pub fn sqrt_newton(x: f64) -> f64
+    requires x >= 0.0
+{
+    if x == 0.0 {
+        return 0.0
+    }
+    let g = if x > 1.0 { x * 0.5 } else { 1.0 }
+    for _ in 0..48u64 {
+        let next = 0.5 * (g + x / g)
+        if next == g {
+            break
+        }
+        g = next
+    }
+    g
+}
+
+fn pow_f64(base: f64, exp: f64) -> f64 fails { CalcError } {
+    let ei = exp.to_i64()
+    if ei.to_f64() != exp {
+        fail .DomainError
+    }
+    if ei == 0i64 {
+        return 1.0
+    }
+    let neg = ei < 0i64
+    let n = if neg { (0i64 - ei).to_u64() } else { ei.to_u64() }
+    if n > 1000u64 {
+        fail .DomainError
+    }
+    let acc = 1.0
+    let b = base
+    let k = n
+    while k > 0u64 {
+        if (k & 1u64) == 1u64 {
+            acc = acc * b
+        }
+        b = b * b
+        k = k >> 1u64
+    }
+    if neg {
+        if acc == 0.0 {
+            fail .DivisionByZero
+        }
+        1.0 / acc
+    } else {
+        acc
+    }
+}
+
+pub fn floor_f64(x: f64) -> f64 {
+    let i = x.to_i64()
+    let f = i.to_f64()
+    if x < f { f - 1.0 } else { f }
+}
+
+pub fn ceil_f64(x: f64) -> f64 {
+    let i = x.to_i64()
+    let f = i.to_f64()
+    if x > f { f + 1.0 } else { f }
+}
+
+/// Half-away-from-zero decimal rounding (docs/SYNTAX.md §9: `round(0.75 * 0.3, 2) == 0.23`,
+/// `-1.035 -> -1.04`).
+pub fn round_half_away(x: f64, places: i64) -> f64 {
+    let p = std.num.clamp(places, 0i64, 9i64).to_u64()
+    let factor: f64 = 1.0
+    for _ in 0..p {
+        factor = factor * 10.0
+    }
+    let scaled = x * factor
+    let eps = 0.0000000001
+    let rounded = if scaled >= 0.0 {
+        floor_f64(scaled + 0.5 + eps)
+    } else {
+        ceil_f64(scaled - 0.5 - eps)
+    }
+    rounded / factor
+}
+
+/// Converts internal SI base value to display scalar for formatting.
+pub fn display_scalar(v: CalcValue) -> f64 {
+    match v.display_unit {
+        .Km => v.num / 1000.0
+        .Mi => v.num / 1609.344
+        .Kg => v.num / 1000.0
+        .Hours => v.num / 3600.0
+        .Minutes => v.num / 60.0
+        _ => v.num
+    }
+}
+
+/// Formats a CalcValue according to docs/SYNTAX.md §9 display rounding rules.
+pub fn format_value(v: CalcValue, polish_comma: bool) -> str {
+    let raw = display_scalar(v)
+    let is_money = v.kind is .CurrencyPln | .CurrencyEur | .CurrencyUsd
+    let is_unit = v.kind is .LengthMeters | .MassGrams | .DurationSeconds
+    let places = if is_money || is_unit { 2i64 } else { 6i64 }
+    let rounded = round_half_away(raw, places)
+    let num_s = format_decimal(rounded, places, is_money, polish_comma)
+    match v.display_unit {
+        .None => num_s
+        .Percent => "${num_s}%"
+        .Km => "$num_s km"
+        .Mi => "$num_s mi"
+        .Meters => "$num_s m"
+        .Kg => "$num_s kg"
+        .Grams => "$num_s g"
+        .Hours => "$num_s h"
+        .Minutes => "$num_s min"
+        .Seconds => "$num_s s"
+        .Pln => "$num_s zł"
+        .Eur => "$num_s EUR"
+        .Usd => "$num_s USD"
+    }
+}
+
+priv fn format_decimal(val: f64, places: i64, fixed_money: bool, polish_comma: bool) -> str {
+    let neg = val < 0.0
+    let av = if neg { 0.0 - val } else { val }
+    let p = std.num.clamp(places, 0i64, 6i64).to_u64()
+    let scale = 1u64
+    for _ in 0..p {
+        scale = scale * 10u64
+    }
+    let scaled = floor_f64(av * scale.to_f64() + 0.5000001).to_u64()
+    let int_part = scaled / scale
+    let frac_part = scaled % scale
+
+    let out = std.bytes.Bytes.new()
+    if neg && scaled > 0u64 {
+        out.push_byte(45u8)
+    }
+    out.push_u64(int_part)
+    if frac_part > 0u64 {
+        let sep = if polish_comma { 44u8 } else { 46u8 }
+        out.push_byte(sep)
+        let fbuf = std.bytes.Bytes.new()
+        fbuf.push_u64(frac_part)
+        let pad = p - fbuf.len()
+        let digits = std.bytes.Bytes.with_capacity(p)
+        for _ in 0..pad {
+            digits.push_byte(48u8)
+        }
+        digits.push_bytes(fbuf.view_of())
+        let dv = digits.view_of()
+        let end = dv.len()
+        if !fixed_money {
+            while end > 0u64 && dv[end - 1u64] == 48u8 {
+                end = end - 1u64
+            }
+        }
+        out.push_bytes(dv[0..end])
+    }
+    out.to_str() ?? "0"
+}

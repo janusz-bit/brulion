@@ -1,0 +1,641 @@
+namespace brulion_base
+
+/// Internal YAML-subset AST for Obsidian `.base` files (docs/SYNTAX.md §4 & §10).
+@derive(Eq, Show)
+enum YamlValue {
+    Null
+    Bool(bool)
+    Str(str)
+    List(Vec<YamlValue>)
+    Map(Vec<YamlEntry>)
+}
+
+@derive(Eq, Show)
+struct YamlEntry {
+    key: str
+    value: YamlValue
+}
+
+@derive(Eq, Show)
+struct YamlLine {
+    indent: u64
+    text: str
+}
+
+struct YamlCursor {
+    lines: Vec<YamlLine>
+    pos: u64
+}
+
+/// Parses a `.base` YAML document into a top-level ordered list of key-value entries.
+priv fn parse_yaml_root(src: str) -> Vec<YamlEntry> fails { BaseError } {
+    if src.len() > MAX_BASE_BYTES {
+        fail .InvalidSyntax
+    }
+    let lines = prepare_yaml_lines(src)?
+    if lines.is_empty() {
+        fail .EmptySpec
+    }
+    let base_indent = lines[0u64].indent
+    if is_seq_dash(lines[0u64].text) {
+        fail .InvalidSyntax
+    }
+    let cur = YamlCursor { lines: move lines, pos: 0u64 }
+    let entries = parse_block_map(mut cur, base_indent, 0u64)?
+    if cur.pos < cur.lines.len() {
+        fail .InvalidSyntax
+    }
+    if entries.is_empty() {
+        fail .EmptySpec
+    }
+    entries
+}
+
+priv fn yaml_map_get(entries: Vec<YamlEntry>, key: str) -> Option<YamlValue> {
+    let want = brulion_vault.fold_case(key)
+    for e in entries {
+        if brulion_vault.fold_case(e.key) == want {
+            break .Some(e.value.clone())
+        }
+    } else {
+        .None
+    }
+}
+
+priv fn yaml_value_to_text(v: YamlValue) -> Option<str> {
+    match v {
+        .Str(s) => .Some(s.clone())
+        .Bool(b) => .Some(if b { "true" } else { "false" })
+        .Null => .None
+        .List(_) => .None
+        .Map(_) => .None
+    }
+}
+
+priv fn prepare_yaml_lines(src: str) -> Vec<YamlLine> fails { BaseError } {
+    let raw_lines = split_lines_raw(src)
+    let out: Vec<YamlLine> = []
+    for raw in raw_lines {
+        let b: [u8] = raw
+        let n = b.len()
+        let indent = 0u64
+        while indent < n && b[indent] == 32u8 {
+            indent = indent + 1u64
+        }
+        if indent == n {
+            continue
+        }
+        // Reject raw tab indentation on non-blank, non-comment lines (YAML 1.2)
+        if b[indent] == 9u8 {
+            let probe = indent
+            while probe < n && (b[probe] == 32u8 || b[probe] == 9u8) {
+                probe = probe + 1u64
+            }
+            if probe == n || b[probe] == 35u8 {
+                continue
+            }
+            fail .InvalidSyntax
+        }
+        if b[indent] == 35u8 {
+            continue
+        }
+        let rest = slice_bytes_str(raw, indent, n)
+        let stripped = strip_yaml_comment(rest)?.trim()
+        if stripped.is_empty() {
+            continue
+        }
+        out.push(YamlLine { indent, text: stripped })
+    }
+    out
+}
+
+priv fn split_lines_raw(s: str) -> Vec<str> {
+    if s.is_empty() {
+        return []
+    }
+    let b: [u8] = s
+    let out: Vec<str> = []
+    let start = 0u64
+    for i in 0..b.len() {
+        if b[i] == 10u8 {
+            let line_end = if i > start && b[i - 1u64] == 13u8 { i - 1u64 } else { i }
+            out.push(slice_bytes_str(s, start, line_end))
+            start = i + 1u64
+        }
+    }
+    let last_end = if b.len() > start && b[b.len() - 1u64] == 13u8 { b.len() - 1u64 } else { b.len() }
+    out.push(slice_bytes_str(s, start, last_end))
+    out
+}
+
+/// Strips a trailing `# ...` YAML comment outside single/double quotes and verifies quotes balance.
+priv fn strip_yaml_comment(line: str) -> str fails { BaseError } {
+    let b: [u8] = line
+    let n = b.len()
+    let in_sq = false
+    let in_dq = false
+    let i = 0u64
+    let cut = n
+    while i < n {
+        let ch = b[i]
+        if in_dq {
+            if ch == 92u8 {
+                if i + 1u64 >= n {
+                    fail .InvalidSyntax
+                }
+                i = i + 2u64
+                continue
+            }
+            if ch == 34u8 {
+                in_dq = false
+            }
+            i = i + 1u64
+            continue
+        }
+        if in_sq {
+            if ch == 39u8 {
+                if i + 1u64 < n && b[i + 1u64] == 39u8 {
+                    i = i + 2u64
+                    continue
+                }
+                in_sq = false
+            }
+            i = i + 1u64
+            continue
+        }
+        if ch == 34u8 {
+            in_dq = true
+            i = i + 1u64
+            continue
+        }
+        if ch == 39u8 {
+            in_sq = true
+            i = i + 1u64
+            continue
+        }
+        if ch == 35u8 && (i == 0u64 || b[i - 1u64] == 32u8 || b[i - 1u64] == 9u8) {
+            cut = i
+            break
+        }
+        i = i + 1u64
+    }
+    if in_sq || in_dq {
+        fail .InvalidSyntax
+    }
+    slice_bytes_str(line, 0u64, cut)
+}
+
+priv fn is_seq_dash(text: str) -> bool {
+    text == "-" || text.starts_with("- ")
+}
+
+priv fn starts_with_flow_delim(text: str) -> bool {
+    text.starts_with("[") || text.starts_with("{")
+}
+
+/// Finds the byte index of the YAML mapping separator `:` at depth 0 (outside quotes and brackets),
+/// where `:` is at end-of-string or followed by space/tab.
+priv fn find_mapping_colon(s: str) -> Option<u64> {
+    let b: [u8] = s
+    let n = b.len()
+    let in_sq = false
+    let in_dq = false
+    let parens = 0u64
+    let brackets = 0u64
+    let braces = 0u64
+    let i = 0u64
+    while i < n {
+        let ch = b[i]
+        if in_dq {
+            if ch == 92u8 && i + 1u64 < n {
+                i = i + 2u64
+                continue
+            }
+            if ch == 34u8 {
+                in_dq = false
+            }
+            i = i + 1u64
+            continue
+        }
+        if in_sq {
+            if ch == 39u8 {
+                if i + 1u64 < n && b[i + 1u64] == 39u8 {
+                    i = i + 2u64
+                    continue
+                }
+                in_sq = false
+            }
+            i = i + 1u64
+            continue
+        }
+        if ch == 34u8 {
+            in_dq = true
+        } else if ch == 39u8 {
+            in_sq = true
+        } else if ch == 40u8 {
+            parens = parens + 1u64
+        } else if ch == 41u8 && parens > 0u64 {
+            parens = parens - 1u64
+        } else if ch == 91u8 {
+            brackets = brackets + 1u64
+        } else if ch == 93u8 && brackets > 0u64 {
+            brackets = brackets - 1u64
+        } else if ch == 123u8 {
+            braces = braces + 1u64
+        } else if ch == 125u8 && braces > 0u64 {
+            braces = braces - 1u64
+        } else if ch == 58u8 && parens == 0u64 && brackets == 0u64 && braces == 0u64 {
+            if i + 1u64 == n || b[i + 1u64] == 32u8 || b[i + 1u64] == 9u8 {
+                return .Some(i)
+            }
+        }
+        i = i + 1u64
+    }
+    .None
+}
+
+priv fn parse_block_map(mut cur: YamlCursor, min_indent: u64, depth: u64) -> Vec<YamlEntry> fails { BaseError } {
+    if depth > MAX_BASE_DEPTH {
+        fail .InvalidSyntax
+    }
+    let entries: Vec<YamlEntry> = []
+    while cur.pos < cur.lines.len() {
+        let ln = cur.lines[cur.pos]
+        if ln.indent < min_indent {
+            break
+        }
+        if ln.indent > min_indent {
+            fail .InvalidSyntax
+        }
+        if is_seq_dash(ln.text) {
+            break
+        }
+        let colon_pos = match find_mapping_colon(ln.text) {
+            .Some(pos) => pos
+            .None => fail .InvalidSyntax
+        }
+        let key = parse_yaml_key(slice_bytes_str(ln.text, 0u64, colon_pos))?
+        let val_str = slice_from_str(ln.text, colon_pos + 1u64).trim()
+        cur.pos = cur.pos + 1u64
+        let val = if !val_str.is_empty() {
+            parse_yaml_inline(val_str, depth + 1u64)?
+        } else {
+            parse_nested_value(mut cur, min_indent, depth + 1u64)?
+        }
+        entries.push(YamlEntry { key, value: val })
+    }
+    entries
+}
+
+priv fn parse_nested_value(mut cur: YamlCursor, parent_indent: u64, depth: u64) -> YamlValue fails { BaseError } {
+    if depth > MAX_BASE_DEPTH {
+        fail .InvalidSyntax
+    }
+    if cur.pos >= cur.lines.len() {
+        return .Null
+    }
+    let next = cur.lines[cur.pos]
+    if next.indent < parent_indent {
+        return .Null
+    }
+    if next.indent == parent_indent {
+        if is_seq_dash(next.text) {
+            return .List(parse_block_seq(mut cur, next.indent, depth + 1u64)?)
+        }
+        return .Null
+    }
+    if is_seq_dash(next.text) {
+        .List(parse_block_seq(mut cur, next.indent, depth + 1u64)?)
+    } else {
+        .Map(parse_block_map(mut cur, next.indent, depth + 1u64)?)
+    }
+}
+
+priv fn parse_block_seq(mut cur: YamlCursor, seq_indent: u64, depth: u64) -> Vec<YamlValue> fails { BaseError } {
+    if depth > MAX_BASE_DEPTH {
+        fail .InvalidSyntax
+    }
+    let items: Vec<YamlValue> = []
+    while cur.pos < cur.lines.len() {
+        let ln = cur.lines[cur.pos]
+        if ln.indent < seq_indent {
+            break
+        }
+        if ln.indent > seq_indent {
+            fail .InvalidSyntax
+        }
+        if !is_seq_dash(ln.text) {
+            break
+        }
+        if ln.text == "-" {
+            cur.pos = cur.pos + 1u64
+            let val = parse_nested_value(mut cur, seq_indent, depth + 1u64)?
+            items.push(val)
+            continue
+        }
+        let b: [u8] = ln.text
+        let after_dash = 1u64
+        while after_dash < b.len() && b[after_dash] == 32u8 {
+            after_dash = after_dash + 1u64
+        }
+        let item_col = seq_indent + after_dash
+        let rest = slice_from_str(ln.text, after_dash)
+        cur.pos = cur.pos + 1u64
+
+        if !starts_with_flow_delim(rest) {
+            if find_mapping_colon(rest) is .Some(cpos) {
+                let first_key = parse_yaml_key(slice_bytes_str(rest, 0u64, cpos))?
+                let first_val_str = slice_from_str(rest, cpos + 1u64).trim()
+                let first_val = if !first_val_str.is_empty() {
+                    parse_yaml_inline(first_val_str, depth + 1u64)?
+                } else {
+                    parse_nested_value(mut cur, item_col, depth + 1u64)?
+                }
+                let map_entries: Vec<YamlEntry> = [YamlEntry { key: first_key, value: first_val }]
+                while cur.pos < cur.lines.len() {
+                    let sub = cur.lines[cur.pos]
+                    if sub.indent <= seq_indent {
+                        break
+                    }
+                    if sub.indent != item_col || is_seq_dash(sub.text) {
+                        fail .InvalidSyntax
+                    }
+                    let sub_colon = match find_mapping_colon(sub.text) {
+                        .Some(pos) => pos
+                        .None => fail .InvalidSyntax
+                    }
+                    let sk = parse_yaml_key(slice_bytes_str(sub.text, 0u64, sub_colon))?
+                    let sv_str = slice_from_str(sub.text, sub_colon + 1u64).trim()
+                    cur.pos = cur.pos + 1u64
+                    let sv = if !sv_str.is_empty() {
+                        parse_yaml_inline(sv_str, depth + 1u64)?
+                    } else {
+                        parse_nested_value(mut cur, item_col, depth + 1u64)?
+                    }
+                    map_entries.push(YamlEntry { key: sk, value: sv })
+                }
+                items.push(.Map(map_entries))
+                continue
+            }
+        }
+        let val = parse_yaml_inline(rest, depth + 1u64)?
+        items.push(val)
+    }
+    items
+}
+
+priv fn parse_yaml_key(raw: str) -> str fails { BaseError } {
+    let s = raw.trim()
+    if s.is_empty() {
+        fail .InvalidSyntax
+    }
+    if s.starts_with("\"") || s.starts_with("'") {
+        let unq = unquote_yaml_str(s)?
+        if unq.is_empty() {
+            fail .InvalidSyntax
+        }
+        return unq
+    }
+    s
+}
+
+priv fn parse_yaml_inline(raw: str, depth: u64) -> YamlValue fails { BaseError } {
+    if depth > MAX_BASE_DEPTH {
+        fail .InvalidSyntax
+    }
+    let s = raw.trim()
+    if s.is_empty() {
+        return .Null
+    }
+    if s.starts_with("[") {
+        return .List(parse_flow_list(s, depth + 1u64)?)
+    }
+    if s.starts_with("{") {
+        return .Map(parse_flow_map(s, depth + 1u64)?)
+    }
+    if s.starts_with("\"") || s.starts_with("'") {
+        return .Str(unquote_yaml_str(s)?)
+    }
+    if s == "null" || s == "Null" || s == "NULL" || s == "~" {
+        return .Null
+    }
+    if s == "true" || s == "True" || s == "TRUE" {
+        return .Bool(true)
+    }
+    if s == "false" || s == "False" || s == "FALSE" {
+        return .Bool(false)
+    }
+    .Str(s)
+}
+
+priv fn parse_flow_list(s: str, depth: u64) -> Vec<YamlValue> fails { BaseError } {
+    if depth > MAX_BASE_DEPTH {
+        fail .InvalidSyntax
+    }
+    if !s.starts_with("[") || !s.ends_with("]") || s.len() < 2u64 {
+        fail .InvalidSyntax
+    }
+    let inner = slice_bytes_str(s, 1u64, s.len() - 1u64).trim()
+    if inner.is_empty() {
+        return []
+    }
+    let parts = split_flow_items(inner)?
+    let out: Vec<YamlValue> = []
+    for p in parts {
+        let t = p.trim()
+        if !t.is_empty() {
+            out.push(parse_yaml_inline(t, depth + 1u64)?)
+        }
+    }
+    out
+}
+
+priv fn parse_flow_map(s: str, depth: u64) -> Vec<YamlEntry> fails { BaseError } {
+    if depth > MAX_BASE_DEPTH {
+        fail .InvalidSyntax
+    }
+    if !s.starts_with("{") || !s.ends_with("}") || s.len() < 2u64 {
+        fail .InvalidSyntax
+    }
+    let inner = slice_bytes_str(s, 1u64, s.len() - 1u64).trim()
+    if inner.is_empty() {
+        return []
+    }
+    let parts = split_flow_items(inner)?
+    let out: Vec<YamlEntry> = []
+    for p in parts {
+        let t = p.trim()
+        if t.is_empty() {
+            continue
+        }
+        let colon_pos = match find_mapping_colon(t) {
+            .Some(pos) => pos
+            .None => fail .InvalidSyntax
+        }
+        let key = parse_yaml_key(slice_bytes_str(t, 0u64, colon_pos))?
+        let val_str = slice_from_str(t, colon_pos + 1u64).trim()
+        let val = parse_yaml_inline(val_str, depth + 1u64)?
+        out.push(YamlEntry { key, value: val })
+    }
+    out
+}
+
+/// Splits top-level comma-separated items inside `[...]` or `{...}`, validating delimiter balance.
+priv fn split_flow_items(inner: str) -> Vec<str> fails { BaseError } {
+    let b: [u8] = inner
+    let n = b.len()
+    let out: Vec<str> = []
+    let start = 0u64
+    let in_sq = false
+    let in_dq = false
+    let parens = 0u64
+    let brackets = 0u64
+    let braces = 0u64
+    let i = 0u64
+    while i < n {
+        let ch = b[i]
+        if in_dq {
+            if ch == 92u8 {
+                if i + 1u64 >= n {
+                    fail .InvalidSyntax
+                }
+                i = i + 2u64
+                continue
+            }
+            if ch == 34u8 {
+                in_dq = false
+            }
+            i = i + 1u64
+            continue
+        }
+        if in_sq {
+            if ch == 39u8 {
+                if i + 1u64 < n && b[i + 1u64] == 39u8 {
+                    i = i + 2u64
+                    continue
+                }
+                in_sq = false
+            }
+            i = i + 1u64
+            continue
+        }
+        if ch == 34u8 {
+            in_dq = true
+        } else if ch == 39u8 {
+            in_sq = true
+        } else if ch == 40u8 {
+            parens = parens + 1u64
+        } else if ch == 41u8 {
+            if parens == 0u64 {
+                fail .InvalidSyntax
+            }
+            parens = parens - 1u64
+        } else if ch == 91u8 {
+            brackets = brackets + 1u64
+        } else if ch == 93u8 {
+            if brackets == 0u64 {
+                fail .InvalidSyntax
+            }
+            brackets = brackets - 1u64
+        } else if ch == 123u8 {
+            braces = braces + 1u64
+        } else if ch == 125u8 {
+            if braces == 0u64 {
+                fail .InvalidSyntax
+            }
+            braces = braces - 1u64
+        } else if ch == 44u8 && parens == 0u64 && brackets == 0u64 && braces == 0u64 {
+            out.push(slice_bytes_str(inner, start, i))
+            start = i + 1u64
+        }
+        i = i + 1u64
+    }
+    if in_sq || in_dq || parens != 0u64 || brackets != 0u64 || braces != 0u64 {
+        fail .InvalidSyntax
+    }
+    out.push(slice_bytes_str(inner, start, n))
+    out
+}
+
+/// Unquotes a single- or double-quoted YAML scalar string strictly.
+priv fn unquote_yaml_str(s: str) -> str fails { BaseError } {
+    let b: [u8] = s
+    let n = b.len()
+    if n < 2u64 {
+        fail .InvalidSyntax
+    }
+    let q = b[0u64]
+    if (q != 34u8 && q != 39u8) || b[n - 1u64] != q {
+        fail .InvalidSyntax
+    }
+    let out = std.bytes.Bytes.with_capacity(n)
+    let i = 1u64
+    let end = n - 1u64
+    if q == 34u8 {
+        while i < end {
+            let ch = b[i]
+            if ch == 92u8 {
+                if i + 1u64 >= end {
+                    fail .InvalidSyntax
+                }
+                let esc = b[i + 1u64]
+                if esc == 34u8 {
+                    out.push_byte(34u8)
+                } else if esc == 92u8 {
+                    out.push_byte(92u8)
+                } else if esc == 110u8 {
+                    out.push_byte(10u8)
+                } else if esc == 114u8 {
+                    out.push_byte(13u8)
+                } else if esc == 116u8 {
+                    out.push_byte(9u8)
+                } else {
+                    out.push_byte(esc)
+                }
+                i = i + 2u64
+            } else if ch == 34u8 {
+                // Unescaped quote before the end means trailing garbage after closing quote
+                fail .InvalidSyntax
+            } else {
+                out.push_byte(ch)
+                i = i + 1u64
+            }
+        }
+    } else {
+        while i < end {
+            let ch = b[i]
+            if ch == 39u8 {
+                if i + 1u64 < end && b[i + 1u64] == 39u8 {
+                    out.push_byte(39u8)
+                    i = i + 2u64
+                } else {
+                    fail .InvalidSyntax
+                }
+            } else {
+                out.push_byte(ch)
+                i = i + 1u64
+            }
+        }
+    }
+    out.to_str() catch {
+        std.Malformed { .. } => fail .InvalidSyntax
+    }
+}
+
+priv fn slice_bytes_str(s: str, start: u64, end: u64) -> str {
+    let b: [u8] = s
+    if start >= end || end > b.len() {
+        return ""
+    }
+    let out = std.bytes.Bytes.with_capacity(end - start)
+    out.push_bytes(b[start..end])
+    out.to_str() ?? ""
+}
+
+priv fn slice_from_str(s: str, start: u64) -> str {
+    let b: [u8] = s
+    if start >= b.len() {
+        return ""
+    }
+    slice_bytes_str(s, start, b.len())
+}

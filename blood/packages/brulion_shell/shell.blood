@@ -1,0 +1,252 @@
+namespace brulion_shell
+
+/// Structured JSON-RPC response envelope returned by `AppShell.call`.
+@derive(Eq, Show, std.Json)
+pub struct ShellReply {
+    pub ok: bool
+    pub method: str
+    pub result_json: str
+    pub error_code: str
+    pub error_message: str
+    pub route: RpcRoute
+}
+
+/// Persistent UI layout metrics matching `DESIGN.md` / `brulion-app-host/src/tokens.rs`.
+@derive(Copy, Eq, Show, std.Json)
+pub struct UiLayoutState {
+    pub rail_width: u64 = 56u64
+    pub rail_expanded: bool = false
+    pub tree_width: u64 = 248u64
+    pub tree_visible: bool = true
+    pub inspector_width: u64 = 300u64
+    pub inspector_visible: bool = false
+    pub statusbar_visible: bool = true
+}
+
+/// Persisted graph view filter configuration.
+@derive(Copy, Eq, Show, std.Json)
+pub struct GraphConfigState {
+    pub show_orphans: bool = true
+    pub show_tags: bool = true
+    pub show_attachments: bool = false
+    pub max_depth: u64 = 3u64
+}
+
+/// Session notification record surfaced through `notifications.*`.
+@derive(Eq, Show, std.Json)
+pub struct NotificationItem {
+    pub id: u64
+    pub title: str
+    pub body: str
+    pub read: bool
+}
+
+/// Saved full-text search entry managed by `search.savedList`/`save`/`delete`.
+@derive(Eq, Show, std.Json)
+pub struct SavedSearchEntry {
+    pub id: str
+    pub name: str
+    pub query: str
+}
+
+/// Saved task query entry managed by `tasks.savedQueries`/`saveQuery`/`deleteQuery`.
+@derive(Eq, Show, std.Json)
+pub struct SavedTaskQueryEntry {
+    pub id: str
+    pub name: str
+    pub query: str
+}
+
+/// Undo snapshot for `page.append` / `page.unappend`.
+@derive(Eq, Show, std.Json)
+pub struct PageAppendUndoRecord {
+    pub token: str
+    pub page_path: str
+    pub previous_content: str
+}
+
+/// Single page snapshot stored inside a `replace.apply` undo batch.
+@derive(Eq, Show, std.Json)
+pub struct PageContentSnapshot {
+    pub path: str
+    pub content: str
+}
+
+/// Multi-file undo snapshot for `replace.apply` / `replace.undo`.
+@derive(Eq, Show, std.Json)
+pub struct ReplaceUndoRecord {
+    pub token: str
+    pub snapshots: Vec<PageContentSnapshot>
+}
+
+/// Stateful pure-Blood Brulion `AppShell` session engine (`caps: []`, works over `MemFs` & `Host`
+/// via `needs { std.sys.Fs }`). Implements 217/229 canonical RPCs natively in pure Blood and
+/// enforces fail-closed delegation to audited Rust for the 12 `encryption.*` & `lock.*` TCB RPCs.
+pub struct AppShell {
+    pub vault_root: Option<str>
+    pub index: brulion_index.VaultIndex
+    pub events: EventQueue
+    pub now: brulion_dates.DateTime
+    pub theme: str
+    pub language: str
+    pub tabs: Vec<str>
+    pub active_tab: str
+    pub bookmarks: Vec<str>
+    pub favorites: Set<str>
+    pub workspaces: Map<str, Vec<str>>
+    pub hotkeys: Map<str, str>
+    pub snippets: Map<str, str>
+    pub recent_vaults: Vec<str>
+    pub pinned_tabs: Set<str>
+    pub enabled_snippets: Set<str>
+    pub accent: str
+    pub dark_mode: bool
+    pub font_size: u64
+    pub layout: UiLayoutState
+    pub graph_config: GraphConfigState
+    pub notifications: Vec<NotificationItem>
+    pub next_notification_id: u64
+    pub saved_searches: Vec<SavedSearchEntry>
+    pub saved_task_queries: Vec<SavedTaskQueryEntry>
+    pub fsrs_params: brulion_fsrs.FsrsParams
+    pub reminders_state: Map<str, brulion_dates.ReminderEntry>
+    pub append_undos: Map<str, PageAppendUndoRecord>
+    pub replace_undos: Map<str, ReplaceUndoRecord>
+    pub next_undo_id: u64
+    pub next_unique_seq: u64
+    pub editor_doc: Option<brulion_editor.EditorDocument>
+    pub vim_state: brulion_editor.VimState
+    pub spell_ignored: Vec<str>
+    pub sync_config: brulion_sync.SyncConfig
+}
+
+/// Default Brulion keyboard shortcuts used by `hotkeys.list` and `hotkeys.resetAll`.
+priv fn default_hotkeys() -> Map<str, str> {
+    let m = Map.new<str, str>()
+    m.insert("command.palette", "Ctrl+P")
+    m.insert("search.open", "Ctrl+Shift+F")
+    m.insert("journal.today", "Ctrl+J")
+    m.insert("page.new", "Ctrl+N")
+    m.insert("tab.close", "Ctrl+W")
+    m.insert("theme.toggle", "Ctrl+Shift+T")
+    m
+}
+
+/// Creates a fresh `AppShell` session with no vault open, Nocny 2 defaults, and an empty
+/// monotonic `EventQueue`.
+pub fn AppShell.new(now: brulion_dates.DateTime) -> AppShell {
+    AppShell {
+        vault_root: .None
+        index: brulion_index.VaultIndex.new()
+        events: EventQueue.new()
+        now
+        theme: "nocny2"
+        language: "en"
+        tabs: []
+        active_tab: ""
+        bookmarks: []
+        favorites: Set.new<str>()
+        workspaces: Map.new<str, Vec<str>>()
+        hotkeys: default_hotkeys()
+        snippets: Map.new<str, str>()
+        recent_vaults: []
+        pinned_tabs: Set.new<str>()
+        enabled_snippets: Set.new<str>()
+        accent: "coral"
+        dark_mode: true
+        font_size: 14u64
+        layout: UiLayoutState {}
+        graph_config: GraphConfigState {}
+        notifications: []
+        next_notification_id: 1u64
+        saved_searches: []
+        saved_task_queries: []
+        fsrs_params: brulion_fsrs.default_params()
+        reminders_state: Map.new<str, brulion_dates.ReminderEntry>()
+        append_undos: Map.new<str, PageAppendUndoRecord>()
+        replace_undos: Map.new<str, ReplaceUndoRecord>()
+        next_undo_id: 1u64
+        next_unique_seq: 1u64
+        editor_doc: .None
+        vim_state: brulion_editor.VimState.new("")
+        spell_ignored: []
+        sync_config: brulion_sync.SyncConfig {
+            backend: .Syncthing
+            target_path_or_url: ""
+            device_id: "local-blood"
+            enabled: true
+        }
+    }
+}
+
+/// Drains all queued `HostEvent`s in strict FIFO monotonic order.
+pub fn AppShell.poll_events(mut s: AppShell) -> Vec<HostEvent> {
+    s.events.drain()
+}
+
+/// Dispatches one JSON-RPC method against `AppShell`:
+/// - Unknown methods fail with `error_code: "method_not_found"`.
+/// - `RustCryptoFfi` methods (`encryption.*`, `lock.*`) fail closed with
+///   `error_code: "delegate_rust_ffi"` naming `contracts/brulion_ffi.h`.
+/// - `NativeBlood` methods (all 217 non-crypto RPCs) validate `params_json` and execute real
+///   pure-Blood logic over `std.sys.Fs` and session state.
+pub fn AppShell.call(mut s: AppShell, method: str, params_json: str) -> ShellReply needs { std.sys.Fs } {
+    let route = match classify_rpc_method(method) {
+        .Some(r) => r
+        .None => return err_reply(
+            method
+            .Wave4Deferred
+            "method_not_found"
+            "Unknown JSON-RPC method '$method'"
+        )
+    }
+
+    match route {
+        .RustCryptoFfi => return err_reply(
+            method
+            .RustCryptoFfi
+            "delegate_rust_ffi"
+            "Method '$method' belongs to the audited Rust E2EE/lock TCB and must delegate via contracts/brulion_ffi.h"
+        )
+        .Wave4Deferred => return err_reply(
+            method
+            .Wave4Deferred
+            "unsupported_in_wave4"
+            "Method '$method' is deferred"
+        )
+        .NativeBlood => {}
+    }
+
+    if !is_valid_params_json(params_json) {
+        return err_reply(method, .NativeBlood, "invalid_params", "Malformed JSON params payload")
+    }
+
+    if dispatch_vault_methods(mut s, method, params_json) is .Some(reply) {
+        return reply
+    }
+    if dispatch_domain_methods(mut s, method, params_json) is .Some(reply) {
+        return reply
+    }
+    if dispatch_session_methods(mut s, method, params_json) is .Some(reply) {
+        return reply
+    }
+    if dispatch_wave3_methods(mut s, method, params_json) is .Some(reply) {
+        return reply
+    }
+    if dispatch_wave4_editor_canvas(mut s, method, params_json) is .Some(reply) {
+        return reply
+    }
+    if dispatch_wave4_io_tools(mut s, method, params_json) is .Some(reply) {
+        return reply
+    }
+    if dispatch_wave4_sync_code(mut s, method, params_json) is .Some(reply) {
+        return reply
+    }
+
+    err_reply(
+        method
+        .NativeBlood
+        "internal_dispatch_missing"
+        "NativeBlood method '$method' has no dispatcher arm"
+    )
+}

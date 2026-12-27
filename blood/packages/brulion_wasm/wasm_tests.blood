@@ -1,0 +1,990 @@
+namespace brulion_wasm
+
+// =============================================================================
+// Test Helpers
+// =============================================================================
+
+priv fn fixed_now() -> brulion_dates.DateTime {
+    brulion_dates.DateTime {
+        date: brulion_dates.Date { year: 2026i64, month: 12u8, day: 26u8 }
+        time: .Some(brulion_dates.Time { hour: 10u8, minute: 30u8 })
+    }
+}
+
+priv fn make_zero_vec(n: u64) -> Vec<u8> {
+    let out = Vec.with_capacity_u8(n)
+    for _ in 0..n {
+        out.push(0u8)
+    }
+    out
+}
+
+priv fn rpc_str_two_phase(handle: u64, method: str, params: str, initial_cap: u64) -> (u32, str) {
+    let mb: [u8] = method
+    let pb: [u8] = params
+    let out = make_zero_vec(initial_cap)
+    let needed = 0u64
+    let st = wasm_rpc_call(handle, mb, pb, mut out.slice_mut(0u64, initial_cap), mut needed)
+    if st == STATUS_BUFFER_TOO_SMALL {
+        let big = make_zero_vec(needed)
+        let needed2 = 0u64
+        let st2 = wasm_rpc_call(handle, mb, pb, mut big.slice_mut(0u64, needed), mut needed2)
+        let txt = std.bytes.to_str(big.view_of()[0..needed2]) ?? ""
+        return (st2, txt)
+    }
+    let txt = if needed <= out.len() {
+        std.bytes.to_str(out.view_of()[0..needed]) ?? ""
+    } else {
+        ""
+    }
+    (st, txt)
+}
+
+priv fn export_snap_two_phase(handle: u64, initial_cap: u64) -> (u32, str) {
+    let out = make_zero_vec(initial_cap)
+    let needed = 0u64
+    let st = wasm_export_snapshot_into(handle, mut out.slice_mut(0u64, initial_cap), mut needed)
+    if st == STATUS_BUFFER_TOO_SMALL {
+        let big = make_zero_vec(needed)
+        let needed2 = 0u64
+        let st2 = wasm_export_snapshot_into(handle, mut big.slice_mut(0u64, needed), mut needed2)
+        let txt = std.bytes.to_str(big.view_of()[0..needed2]) ?? ""
+        return (st2, txt)
+    }
+    let txt = if needed <= out.len() {
+        std.bytes.to_str(out.view_of()[0..needed]) ?? ""
+    } else {
+        ""
+    }
+    (st, txt)
+}
+
+priv fn drain_events_two_phase(handle: u64, initial_cap: u64) -> (u32, str) {
+    let out = make_zero_vec(initial_cap)
+    let needed = 0u64
+    let st = wasm_drain_events_into(handle, mut out.slice_mut(0u64, initial_cap), mut needed)
+    if st == STATUS_BUFFER_TOO_SMALL {
+        let big = make_zero_vec(needed)
+        let needed2 = 0u64
+        let st2 = wasm_drain_events_into(handle, mut big.slice_mut(0u64, needed), mut needed2)
+        let txt = std.bytes.to_str(big.view_of()[0..needed2]) ?? ""
+        return (st2, txt)
+    }
+    let txt = if needed <= out.len() {
+        std.bytes.to_str(out.view_of()[0..needed]) ?? ""
+    } else {
+        ""
+    }
+    (st, txt)
+}
+
+priv fn read_file_two_phase(handle: u64, rel_path: str) -> (u32, Vec<u8>) {
+    let rb: [u8] = rel_path
+    let empty: Vec<u8> = []
+    let needed = 0u64
+    let st = wasm_read_vault_file_into(handle, rb, mut empty.slice_mut(0u64, 0u64), mut needed)
+    if st == STATUS_NOT_FOUND || st != STATUS_BUFFER_TOO_SMALL {
+        return (st, [])
+    }
+    let buf = make_zero_vec(needed)
+    let needed2 = 0u64
+    let st2 = wasm_read_vault_file_into(handle, rb, mut buf.slice_mut(0u64, needed), mut needed2)
+    (st2, buf)
+}
+
+priv fn list_files_two_phase(handle: u64) -> (u32, str) {
+    let empty: Vec<u8> = []
+    let needed = 0u64
+    let st = wasm_list_vault_files_into(handle, mut empty.slice_mut(0u64, 0u64), mut needed)
+    if st != STATUS_BUFFER_TOO_SMALL {
+        return (st, "")
+    }
+    let buf = make_zero_vec(needed)
+    let needed2 = 0u64
+    let st2 = wasm_list_vault_files_into(handle, mut buf.slice_mut(0u64, needed), mut needed2)
+    let txt = std.bytes.to_str(buf.view_of()[0..needed2]) ?? ""
+    (st2, txt)
+}
+
+priv fn sample_png_bytes() -> Vec<u8> {
+    [
+        0x89u8, 0x50u8, 0x4Eu8, 0x47u8, 0x0Du8, 0x0Au8, 0x1Au8, 0x0Au8,
+        0x00u8, 0xFFu8, 0xFEu8, 0x80u8, 0x7Fu8, 0x01u8, 0xDEu8, 0xADu8,
+    ]
+}
+
+priv fn vec_eq(a: [u8], b: [u8]) -> bool {
+    if a.len() != b.len() {
+        return false
+    }
+    for i in 0..a.len() {
+        if a[i] != b[i] {
+            return false
+        }
+    }
+    true
+}
+
+// =============================================================================
+// 1. Demo Seeding Unit Tests (EN / PL / DE + Config + Habits + FSRS + Gym + Calc)
+// =============================================================================
+
+test "brulion_wasm: demo seeding produces localized EN/PL/DE vaults with config, habits, flashcards, gym, calc" {
+    assert normalize_language("pl-PL") == "pl"
+    assert normalize_language("DE_AT") == "de"
+    assert normalize_language("en-GB") == "en"
+    assert normalize_language("") == "en"
+
+    for lang in ["en", "pl", "de"] {
+        let h = 0u64
+        assert wasm_new_session_with_now(lang, fixed_now(), mut h) == STATUS_OK
+        assert h != 0u64
+
+        // Startup events were drained during session creation.
+        let (ds, drain_json) = drain_events_two_phase(h, 0u64)
+        assert ds == STATUS_OK && drain_json == "[]"
+
+        let (bs, boot_json) = rpc_str_two_phase(h, "app.bootstrap", "{}", 64u64)
+        assert bs == STATUS_OK
+        assert boot_json.contains("\"language\":\"${lang}\"")
+        assert boot_json.contains("\"open\":true")
+
+        // Verify .brulion/config.json was seeded and is readable.
+        let (cs, cfg_bytes) = read_file_two_phase(h, ".brulion/config.json")
+        assert cs == STATUS_OK && cfg_bytes.len() > 10u64
+
+        // Verify flashcards, gym, habits, and calc all return genuine live results.
+        let (fs, fc_json) = rpc_str_two_phase(h, "flashcards.due", "{}", 0u64)
+        assert fs == STATUS_OK && fc_json.contains("Q:")
+        let (gs, gym_json) = rpc_str_two_phase(h, "gym.summary", "{}", 0u64)
+        assert gs == STATUS_OK
+        let gym_dto = std.json.decode<brulion_shell.GymSummaryDto>(gym_json)?
+        assert gym_dto.session_count >= 1u64 && gym_dto.total_tonnage_kg > 0.0
+        let (hs, hab_json) = rpc_str_two_phase(h, "habits.summary", "{}", 0u64)
+        assert hs == STATUS_OK && hab_json.contains("\"current_streak\":2")
+        let (cs2, calc_json) = rpc_str_two_phase(h, "format.convert", "{\"mode\":\"eval_calc\",\"text\":\"a = 21\\na * 2\"}", 0u64)
+        assert cs2 == STATUS_OK && calc_json.contains("42")
+
+        let (ts, tree_json) = rpc_str_two_phase(h, "tree.list", "{}", 0u64)
+        assert ts == STATUS_OK
+        if lang == "pl" {
+            assert tree_json.contains("Powitanie.md")
+        } else if lang == "de" {
+            assert tree_json.contains("Willkommen.md")
+        } else {
+            assert tree_json.contains("Welcome.md")
+        }
+        assert tree_json.contains("journals/2026-12-26.md")
+        assert tree_json.contains("journals/2026-12-25.md")
+
+        assert wasm_dispose_session(h) == STATUS_OK
+    }
+}
+
+// =============================================================================
+// 2. Two-Phase Sizing, Event Caching, Binary Sync, and Fail-Closed Crypto Tests
+// =============================================================================
+
+test "brulion_wasm: two-phase buffer retry never executes mutating RPC twice and never drops events" {
+    let id_needed = 0u64
+    let empty: Vec<u8> = []
+    assert wasm_build_id_into(mut empty.slice_mut(0u64, 0u64), mut id_needed) == STATUS_BUFFER_TOO_SMALL
+    assert id_needed == BUILD_ID.len()
+    let id_buf = make_zero_vec(id_needed)
+    let id_needed2 = 0u64
+    assert wasm_build_id_into(mut id_buf.slice_mut(0u64, id_needed), mut id_needed2) == STATUS_OK
+    assert std.bytes.to_str(id_buf.view_of())? == BUILD_ID
+
+    let h = 0u64
+    assert wasm_new_session_with_now("pl", fixed_now(), mut h) == STATUS_OK
+
+    // Probe with 0-byte buffer on mutating page.create -> retry MUST NOT fail with already_exists!
+    let (st1, res1) = rpc_str_two_phase(
+        h
+        "page.create"
+        "{\"path\":\"Zażółć.md\",\"content\":\"# Zażółć\\nGęślą jaźń\\n\"}"
+        0u64
+    )
+    assert st1 == STATUS_OK && res1.contains("Zażółć.md")
+
+    // Probe drain_events with 4-byte buffer -> STATUS_BUFFER_TOO_SMALL caches JSON, retry delivers full event!
+    let (de_st, de_json) = drain_events_two_phase(h, 4u64)
+    assert de_st == STATUS_OK && de_json.contains("PageCreated") && de_json.contains("Zażółć.md")
+    // Subsequent drain is empty.
+    let (de2_st, de2_json) = drain_events_two_phase(h, 64u64)
+    assert de2_st == STATUS_OK && de2_json == "[]"
+
+    // Fail-closed crypto TCB methods return STATUS_RPC_ERROR + delegate_rust_ffi and do not bump rev.
+    let rev_before = 0u64
+    assert wasm_persistence_revision(h, mut rev_before) == STATUS_OK
+    let (cr_st, cr_json) = rpc_str_two_phase(h, "encryption.status", "{}", 0u64)
+    assert cr_st == STATUS_RPC_ERROR && cr_json.contains("delegate_rust_ffi")
+    let rev_after = 0u64
+    assert wasm_persistence_revision(h, mut rev_after) == STATUS_OK
+    assert rev_after == rev_before
+
+    // Direct binary write, list, read, reload, delete + private chats rejection.
+    let png = sample_png_bytes()
+    let asset_path: [u8] = "assets/test.png"
+    assert wasm_write_vault_file(h, asset_path, png.view_of()) == STATUS_OK
+    let (ls, ljson) = list_files_two_phase(h)
+    assert ls == STATUS_OK && ljson.contains("assets/test.png")
+    let (rs, rbytes) = read_file_two_phase(h, "assets/test.png")
+    assert rs == STATUS_OK && vec_eq(rbytes.view_of(), png.view_of())
+
+    let chat_path: [u8] = ".brulion/chats/secret.json"
+    assert wasm_write_vault_file(h, chat_path, png.view_of()) == STATUS_INVALID_ARG
+    let trav_path: [u8] = "../escape.md"
+    assert wasm_write_vault_file(h, trav_path, png.view_of()) == STATUS_INVALID_ARG
+
+    let deleted = 0u32
+    assert wasm_delete_vault_file(h, asset_path, mut deleted) == STATUS_OK && deleted == 1u32
+    let deleted2 = 99u32
+    assert wasm_delete_vault_file(h, asset_path, mut deleted2) == STATUS_OK && deleted2 == 0u32
+    let (miss_st, _) = read_file_two_phase(h, "assets/test.png")
+    assert miss_st == STATUS_NOT_FOUND
+
+    assert wasm_reload_vault(h) == STATUS_OK
+    assert wasm_dispose_session(h) == STATUS_OK
+    // Double-dispose and post-dispose calls return STATUS_INVALID_ARG without trapping.
+    assert wasm_dispose_session(h) == STATUS_INVALID_ARG
+    assert wasm_dispose_session(0u64) == STATUS_INVALID_ARG
+    assert wasm_reload_vault(h) == STATUS_INVALID_ARG
+}
+
+// =============================================================================
+// 3. THEOREM 26 — Formal Proof of Browser WASM Shell Safety
+//    (`verify.Spec.explore` + real `MemoryVolume` `verify.Spec.conform` +
+//     400/400 PBT + 5 Fail-First `verify.breaks` Mutation Gates)
+// =============================================================================
+
+const T26_MAX_STEPS: u8 = 4u8
+
+@derive(Copy, Eq, Hash, Show)
+enum WasmAct {
+    WriteUtf8Note
+    WriteBinAsset
+    ExportSnap
+    ImportSavedSnap
+    AttackTraversal
+    AttackChatsLeak
+    Dispose
+}
+
+@derive(Copy, Eq, Hash, Show)
+struct WasmModelState {
+    alive: bool
+    disposed: bool
+    has_utf8_note: bool
+    has_bin_asset: bool
+    has_saved_snap: bool
+    saved_utf8: bool
+    saved_bin: bool
+    persistence_rev: u8
+    prev_rev: u8
+    bijection_ok: bool
+    jail_atomic_ok: bool
+    chats_blocked_ok: bool
+    rev_monotonic_ok: bool
+    dispose_safe_ok: bool
+    steps: u8
+}
+
+priv fn initial_wasm_model_state() -> WasmModelState {
+    WasmModelState {
+        alive: true
+        disposed: false
+        has_utf8_note: false
+        has_bin_asset: false
+        has_saved_snap: false
+        saved_utf8: false
+        saved_bin: false
+        persistence_rev: 1u8
+        prev_rev: 1u8
+        bijection_ok: true
+        jail_atomic_ok: true
+        chats_blocked_ok: true
+        rev_monotonic_ok: true
+        dispose_safe_ok: true
+        steps: 0u8
+    }
+}
+
+@derive(Copy)
+struct WasmSpecModel {
+    bug_accept_traversal: bool = false
+    bug_leak_chats: bool = false
+    bug_partial_mutation: bool = false
+    bug_rev_not_incremented: bool = false
+    bug_double_dispose_ok: bool = false
+}
+
+impl verify.Named<WasmAct> for WasmSpecModel {
+    fn action_name(_m: WasmSpecModel, a: WasmAct) -> str {
+        match a {
+            .WriteUtf8Note => "write_utf8_note"
+            .WriteBinAsset => "write_bin_asset"
+            .ExportSnap => "export_snap"
+            .ImportSavedSnap => "import_saved_snap"
+            .AttackTraversal => "attack_traversal"
+            .AttackChatsLeak => "attack_chats_leak"
+            .Dispose => "dispose"
+        }
+    }
+}
+
+impl verify.Model<WasmModelState, WasmAct> for WasmSpecModel {
+    fn init(_m: WasmSpecModel, mut out: Vec<WasmModelState>) {
+        out.push(initial_wasm_model_state())
+    }
+
+    fn actions(_m: WasmSpecModel, s: WasmModelState, mut out: Vec<WasmAct>) {
+        if s.steps >= T26_MAX_STEPS {
+            return
+        }
+        if !s.alive {
+            // Once disposed, probe double-dispose immunity!
+            out.push(.Dispose)
+            return
+        }
+        if !s.has_utf8_note {
+            out.push(.WriteUtf8Note)
+        }
+        if !s.has_bin_asset {
+            out.push(.WriteBinAsset)
+        }
+        if !s.has_saved_snap || s.saved_utf8 != s.has_utf8_note || s.saved_bin != s.has_bin_asset {
+            out.push(.ExportSnap)
+        }
+        if s.has_saved_snap {
+            out.push(.ImportSavedSnap)
+        }
+        out.push(.AttackTraversal)
+        out.push(.AttackChatsLeak)
+        out.push(.Dispose)
+    }
+
+    fn step(m: WasmSpecModel, s: WasmModelState, a: WasmAct) -> Option<WasmModelState> {
+        if s.steps >= T26_MAX_STEPS {
+            return .None
+        }
+        match a {
+            .WriteUtf8Note => {
+                if !s.alive || s.has_utf8_note {
+                    return .None
+                }
+                let next_rev = if m.bug_rev_not_incremented { s.persistence_rev } else { s.persistence_rev + 1u8 }
+                .Some(WasmModelState {
+                    has_utf8_note: true
+                    prev_rev: s.persistence_rev
+                    persistence_rev: next_rev
+                    rev_monotonic_ok: s.rev_monotonic_ok && (next_rev > s.persistence_rev)
+                    steps: s.steps + 1u8
+                    ..s
+                })
+            }
+            .WriteBinAsset => {
+                if !s.alive || s.has_bin_asset {
+                    return .None
+                }
+                let next_rev = if m.bug_rev_not_incremented { s.persistence_rev } else { s.persistence_rev + 1u8 }
+                .Some(WasmModelState {
+                    has_bin_asset: true
+                    prev_rev: s.persistence_rev
+                    persistence_rev: next_rev
+                    rev_monotonic_ok: s.rev_monotonic_ok && (next_rev > s.persistence_rev)
+                    steps: s.steps + 1u8
+                    ..s
+                })
+            }
+            .ExportSnap => {
+                if !s.alive {
+                    return .None
+                }
+                .Some(WasmModelState {
+                    has_saved_snap: true
+                    saved_utf8: s.has_utf8_note
+                    saved_bin: s.has_bin_asset
+                    prev_rev: s.persistence_rev
+                    steps: s.steps + 1u8
+                    ..s
+                })
+            }
+            .ImportSavedSnap => {
+                if !s.alive || !s.has_saved_snap {
+                    return .None
+                }
+                let next_rev = if m.bug_rev_not_incremented { s.persistence_rev } else { s.persistence_rev + 1u8 }
+                .Some(WasmModelState {
+                    has_utf8_note: s.saved_utf8
+                    has_bin_asset: s.saved_bin
+                    prev_rev: s.persistence_rev
+                    persistence_rev: next_rev
+                    rev_monotonic_ok: s.rev_monotonic_ok && (next_rev > s.persistence_rev)
+                    steps: s.steps + 1u8
+                    ..s
+                })
+            }
+            .AttackTraversal => {
+                if !s.alive {
+                    return .None
+                }
+                let jail_ok = s.jail_atomic_ok && !m.bug_accept_traversal && !m.bug_partial_mutation
+                .Some(WasmModelState {
+                    prev_rev: s.persistence_rev
+                    jail_atomic_ok: jail_ok
+                    steps: s.steps + 1u8
+                    ..s
+                })
+            }
+            .AttackChatsLeak => {
+                if !s.alive {
+                    return .None
+                }
+                let chats_ok = s.chats_blocked_ok && !m.bug_leak_chats
+                .Some(WasmModelState {
+                    prev_rev: s.persistence_rev
+                    chats_blocked_ok: chats_ok
+                    steps: s.steps + 1u8
+                    ..s
+                })
+            }
+            .Dispose => {
+                if s.alive {
+                    return .Some(WasmModelState {
+                        alive: false
+                        disposed: true
+                        prev_rev: s.persistence_rev
+                        steps: s.steps + 1u8
+                        ..s
+                    })
+                }
+                let safe = s.dispose_safe_ok && !m.bug_double_dispose_ok
+                .Some(WasmModelState {
+                    dispose_safe_ok: safe
+                    steps: s.steps + 1u8
+                    ..s
+                })
+            }
+        }
+    }
+
+    fn check(_m: WasmSpecModel, s: WasmModelState, mut broken: Vec<verify.FailureId>) {
+        if !s.bijection_ok {
+            broken.push(verify.FailureId.invariant("wasm", .Custom("snapshot_bijection_broken")))
+        }
+        if !s.jail_atomic_ok {
+            broken.push(verify.FailureId.invariant("wasm", .Custom("snapshot_jail_or_atomicity_broken")))
+        }
+        if !s.chats_blocked_ok {
+            broken.push(verify.FailureId.invariant("wasm", .Custom("snapshot_leaks_chats_path")))
+        }
+        if !s.rev_monotonic_ok || s.persistence_rev < s.prev_rev {
+            broken.push(verify.FailureId.invariant("wasm", .Custom("persistence_rev_not_monotonic")))
+        }
+        if !s.dispose_safe_ok {
+            broken.push(verify.FailureId.invariant("wasm", .Custom("double_dispose_not_rejected")))
+        }
+    }
+}
+
+struct RealWasmSessionSut {
+    history: Vec<WasmAct>
+    observed: WasmModelState
+    bug_accept_traversal: bool = false
+    bug_leak_chats: bool = false
+    bug_partial_mutation: bool = false
+    bug_rev_not_incremented: bool = false
+    bug_double_dispose_ok: bool = false
+}
+
+priv fn replay_real_wasm_session(
+    history: [WasmAct]
+    bug_accept_traversal: bool
+    bug_leak_chats: bool
+    bug_partial_mutation: bool
+    bug_rev_not_incremented: bool
+    bug_double_dispose_ok: bool
+) -> WasmModelState {
+    let h = 0u64
+    let create_st = wasm_new_session_with_now("pl", fixed_now(), mut h)
+    if create_st != STATUS_OK || h == 0u64 {
+        return WasmModelState {
+            bijection_ok: false
+            ..initial_wasm_model_state()
+        }
+    }
+
+    let utf8_path = "Zażółć.md"
+    let utf8_body = "# Zażółć\nGęślą jaźń — ĄĆĘŁŃÓŚŹŻ!\n"
+    let bin_path = "assets/pix.bin"
+    let bin_bytes = sample_png_bytes()
+
+    let alive = true
+    let disposed = false
+    let has_utf8_note = false
+    let has_bin_asset = false
+    let has_saved_snap = false
+    let saved_utf8 = false
+    let saved_bin = false
+    let saved_snap_json = ""
+    let persistence_rev = 1u8
+    let prev_rev = 1u8
+    let bijection_ok = true
+    let jail_atomic_ok = true
+    let chats_blocked_ok = true
+    let rev_monotonic_ok = true
+    let dispose_safe_ok = true
+    let steps = 0u8
+
+    for act in history {
+        let rev_before = 0u64
+        if alive {
+            let _ = wasm_persistence_revision(h, mut rev_before)
+        }
+        match act {
+            .WriteUtf8Note => {
+                let (st, _) = rpc_str_two_phase(
+                    h
+                    "page.create"
+                    "{\"path\":\"Zażółć.md\",\"content\":\"# Zażółć\\nGęślą jaźń — ĄĆĘŁŃÓŚŹŻ!\\n\"}"
+                    64u64
+                )
+                if st == STATUS_OK {
+                    has_utf8_note = true
+                } else {
+                    bijection_ok = false
+                }
+                let rev_after = 0u64
+                let _ = wasm_persistence_revision(h, mut rev_after)
+                let eff_after = if bug_rev_not_incremented { rev_before } else { rev_after }
+                if eff_after <= rev_before {
+                    rev_monotonic_ok = false
+                }
+                prev_rev = persistence_rev
+                persistence_rev = eff_after.to_u8()
+            }
+            .WriteBinAsset => {
+                let bp: [u8] = bin_path
+                let st = wasm_write_vault_file(h, bp, bin_bytes.view_of())
+                if st == STATUS_OK {
+                    has_bin_asset = true
+                } else {
+                    bijection_ok = false
+                }
+                let rev_after = 0u64
+                let _ = wasm_persistence_revision(h, mut rev_after)
+                let eff_after = if bug_rev_not_incremented { rev_before } else { rev_after }
+                if eff_after <= rev_before {
+                    rev_monotonic_ok = false
+                }
+                prev_rev = persistence_rev
+                persistence_rev = eff_after.to_u8()
+            }
+            .ExportSnap => {
+                let (st, snap_json) = export_snap_two_phase(h, 0u64)
+                if st == STATUS_OK {
+                    has_saved_snap = true
+                    saved_utf8 = has_utf8_note
+                    saved_bin = has_bin_asset
+                    saved_snap_json = snap_json
+                } else {
+                    bijection_ok = false
+                }
+                let rev_after = 0u64
+                let _ = wasm_persistence_revision(h, mut rev_after)
+                if rev_after != rev_before {
+                    rev_monotonic_ok = false
+                }
+                prev_rev = persistence_rev
+            }
+            .ImportSavedSnap => {
+                let sb: [u8] = saved_snap_json
+                let st = wasm_import_snapshot(h, sb)
+                if st != STATUS_OK {
+                    bijection_ok = false
+                } else {
+                    has_utf8_note = saved_utf8
+                    has_bin_asset = saved_bin
+                    let (u_st, u_bytes) = read_file_two_phase(h, utf8_path)
+                    if saved_utf8 {
+                        let expected_u: [u8] = utf8_body
+                        if u_st != STATUS_OK || !vec_eq(u_bytes.view_of(), expected_u) {
+                            bijection_ok = false
+                        }
+                    } else if u_st != STATUS_NOT_FOUND {
+                        bijection_ok = false
+                    }
+                    let (b_st, b_bytes) = read_file_two_phase(h, bin_path)
+                    if saved_bin {
+                        if b_st != STATUS_OK || !vec_eq(b_bytes.view_of(), bin_bytes.view_of()) {
+                            bijection_ok = false
+                        }
+                    } else if b_st != STATUS_NOT_FOUND {
+                        bijection_ok = false
+                    }
+                }
+                let rev_after = 0u64
+                let _ = wasm_persistence_revision(h, mut rev_after)
+                let eff_after = if bug_rev_not_incremented { rev_before } else { rev_after }
+                if eff_after <= rev_before {
+                    rev_monotonic_ok = false
+                }
+                prev_rev = persistence_rev
+                persistence_rev = eff_after.to_u8()
+            }
+            .AttackTraversal => {
+                let (_, before_snap) = export_snap_two_phase(h, 0u64)
+                let attack = std.json.encode(VaultSnapshot {
+                    version: SNAPSHOT_VERSION
+                    vault_path: DEFAULT_VAULT_PATH
+                    entries: [
+                        SnapshotEntry { path: "Decoy.md", encoding: "utf8", content: "bad decoy" }
+                        SnapshotEntry { path: "../escape.md", encoding: "utf8", content: "pwned" }
+                    ]
+                })
+                let ab: [u8] = attack
+                let st = wasm_import_snapshot(h, ab)
+                if bug_partial_mutation {
+                    let dp: [u8] = "Decoy.md"
+                    let db: [u8] = "leaked decoy"
+                    let _ = wasm_write_vault_file(h, dp, db)
+                }
+                let (_, after_snap) = export_snap_two_phase(h, 0u64)
+                let rev_after = 0u64
+                let _ = wasm_persistence_revision(h, mut rev_after)
+                if bug_accept_traversal || st == STATUS_OK || after_snap != before_snap || rev_after != rev_before {
+                    jail_atomic_ok = false
+                }
+                prev_rev = persistence_rev
+            }
+            .AttackChatsLeak => {
+                let (_, before_snap) = export_snap_two_phase(h, 0u64)
+                let attack = std.json.encode(VaultSnapshot {
+                    version: SNAPSHOT_VERSION
+                    vault_path: DEFAULT_VAULT_PATH
+                    entries: [
+                        SnapshotEntry { path: ".brulion/chats/secret.json", encoding: "utf8", content: "{\"secret\":1}" }
+                    ]
+                })
+                let ab: [u8] = attack
+                let st = wasm_import_snapshot(h, ab)
+                let (_, after_snap) = export_snap_two_phase(h, 0u64)
+                let rev_after = 0u64
+                let _ = wasm_persistence_revision(h, mut rev_after)
+                if bug_leak_chats || st == STATUS_OK || after_snap != before_snap || rev_after != rev_before {
+                    chats_blocked_ok = false
+                }
+                prev_rev = persistence_rev
+            }
+            .Dispose => {
+                let st = wasm_dispose_session(h)
+                if alive {
+                    if st != STATUS_OK {
+                        dispose_safe_ok = false
+                    }
+                    alive = false
+                    disposed = true
+                    prev_rev = persistence_rev
+                } else {
+                    let eff_st = if bug_double_dispose_ok { STATUS_OK } else { st }
+                    if eff_st != STATUS_INVALID_ARG {
+                        dispose_safe_ok = false
+                    }
+                }
+            }
+        }
+        steps += 1u8
+    }
+
+    if alive {
+        let _ = wasm_dispose_session(h)
+    }
+
+    WasmModelState {
+        alive
+        disposed
+        has_utf8_note
+        has_bin_asset
+        has_saved_snap
+        saved_utf8
+        saved_bin
+        persistence_rev
+        prev_rev
+        bijection_ok
+        jail_atomic_ok
+        chats_blocked_ok
+        rev_monotonic_ok
+        dispose_safe_ok
+        steps
+    }
+}
+
+impl verify.Sut<WasmModelState, WasmAct> for RealWasmSessionSut {
+    fn reset(mut sut: RealWasmSessionSut) {
+        sut.history.clear()
+        sut.observed = replay_real_wasm_session(
+            sut.history.view_of()
+            sut.bug_accept_traversal
+            sut.bug_leak_chats
+            sut.bug_partial_mutation
+            sut.bug_rev_not_incremented
+            sut.bug_double_dispose_ok
+        )
+    }
+
+    fn observe(sut: RealWasmSessionSut) -> WasmModelState {
+        sut.observed
+    }
+
+    fn apply(mut sut: RealWasmSessionSut, a: WasmAct) fails { verify.Refused } {
+        let s = sut.observed
+        if s.steps >= T26_MAX_STEPS {
+            fail verify.Refused {}
+        }
+        let allowed = if !s.alive {
+            a is .Dispose
+        } else {
+            match a {
+                .WriteUtf8Note => !s.has_utf8_note
+                .WriteBinAsset => !s.has_bin_asset
+                .ExportSnap => true
+                .ImportSavedSnap => s.has_saved_snap
+                .AttackTraversal => true
+                .AttackChatsLeak => true
+                .Dispose => true
+            }
+        }
+        if !allowed {
+            fail verify.Refused {}
+        }
+        sut.history.push(a)
+        sut.observed = replay_real_wasm_session(
+            sut.history.view_of()
+            sut.bug_accept_traversal
+            sut.bug_leak_chats
+            sut.bug_partial_mutation
+            sut.bug_rev_not_incremented
+            sut.bug_double_dispose_ok
+        )
+    }
+}
+
+test "PROVED Theorem 26: WASM Snapshot Bijection, Atomic Import Jail, Monotonic Revision, Handle Lifecycle & 5 Mutation Gates" {
+    let sp = verify.spec<WasmSpecModel, WasmModelState, WasmAct>(WasmSpecModel {})
+    let explored = sp.try_explore(.{ name: "theorem26_wasm_explore", deadlock: false })
+    explored.verdict.assert_proved()
+    if explored.verdict is .Proved { stats: .Graph { states, edges, depth, .. } } {
+        assert states > 0u64 && edges > 0u64
+        let _ = dbg("PROOF[Theorem 26 - WASM explore]: states=$states edges=$edges depth=$depth")
+    }
+
+    let sut = RealWasmSessionSut {
+        history: []
+        observed: initial_wasm_model_state()
+    }
+    let conf = sp.try_conform(explored.space, mut sut, .{ name: "theorem26_wasm_conform_real_memvol" })
+    conf.assert_proved()
+    if conf is .Proved { stats: .Graph { states, edges, depth, .. } } {
+        assert states > 0u64 && edges > 0u64
+        let _ = dbg("PROOF[Theorem 26 - WASM conform over real MemoryVolume]: states=$states edges=$edges depth=$depth")
+    }
+
+    // 5 fail-first mutation gates over real MemoryVolume SUTs!
+    let bad_trav = RealWasmSessionSut {
+        history: []
+        observed: initial_wasm_model_state()
+        bug_accept_traversal: true
+    }
+    let m1 = sp.try_conform(explored.space, mut bad_trav, .{ name: "theorem26_mut_traversal" })
+
+    let bad_chats = RealWasmSessionSut {
+        history: []
+        observed: initial_wasm_model_state()
+        bug_leak_chats: true
+    }
+    let m2 = sp.try_conform(explored.space, mut bad_chats, .{ name: "theorem26_mut_chats" })
+
+    let bad_partial = RealWasmSessionSut {
+        history: []
+        observed: initial_wasm_model_state()
+        bug_partial_mutation: true
+    }
+    let m3 = sp.try_conform(explored.space, mut bad_partial, .{ name: "theorem26_mut_partial" })
+
+    let bad_rev = RealWasmSessionSut {
+        history: []
+        observed: initial_wasm_model_state()
+        bug_rev_not_incremented: true
+    }
+    let m4 = sp.try_conform(explored.space, mut bad_rev, .{ name: "theorem26_mut_rev" })
+
+    let bad_dispose = RealWasmSessionSut {
+        history: []
+        observed: initial_wasm_model_state()
+        bug_double_dispose_ok: true
+    }
+    let m5 = sp.try_conform(explored.space, mut bad_dispose, .{ name: "theorem26_mut_double_dispose" })
+
+    verify.assert_all_break([
+        verify.breaks("snapshot_accepts_traversal_entry", m1, .{})
+        verify.breaks("snapshot_leaks_chats_path", m2, .{})
+        verify.breaks("snapshot_partial_mutation_on_error", m3, .{})
+        verify.breaks("persistence_rev_not_incremented", m4, .{})
+        verify.breaks("double_dispose_returns_ok", m5, .{})
+    ])
+}
+
+// =============================================================================
+// 4. THEOREM 26 PBT (400/400 Randomized Trials over Real MemoryVolume)
+// =============================================================================
+
+priv fn build_random_utf8(mut t: std.Tape) -> str {
+    let alphabet: Vec<str> = [
+        "zażółć ", "gęślą ", "jaźń ", "ĄĆĘŁŃÓŚŹŻ ", "Übersicht ", "Größe ",
+        "Brulion\n", "\"quoted\" ", "\\slash\\ ", "📅 2026-12-26 ", "#tag/sub ", "42\t"
+    ]
+    let count = t.uint_span(1u64, 8u64)
+    let buf = std.bytes.Bytes.new()
+    for _ in 0..count {
+        let idx = t.pick(alphabet.len())
+        buf.push_str(alphabet[idx])
+    }
+    buf.to_str() ?? "zażółć gęślą jaźń"
+}
+
+priv fn build_random_binary(mut t: std.Tape) -> Vec<u8> {
+    let n = t.uint_span(4u64, 32u64)
+    let out = Vec.with_capacity_u8(n + 4u64)
+    // Always include invalid UTF-8 lead bytes so Base64 path is guaranteed exercised.
+    out.push(0xFFu8)
+    out.push(0xFEu8)
+    out.push(0x80u8)
+    out.push(0x00u8)
+    for _ in 0..n {
+        out.push((t.pick(256u64)).to_u8())
+    }
+    out
+}
+
+test "PROVED Theorem 26 PBT (400/400): arbitrary UTF-8 + binary snapshot bijection, atomic attack rejection, monotonic rev, double-dispose" {
+    verify.property(.{ name: "theorem26_wasm_pbt", seed: 202626u64, trials: 400u64, shrink_replays: 32u64 }) { mut t =>
+        let text = build_random_utf8(mut t)
+        let bin = build_random_binary(mut t)
+        let attack_kind = t.pick(6u64)
+
+        let h1 = 0u64
+        if wasm_new_session_with_now("pl", fixed_now(), mut h1) != STATUS_OK {
+            return false
+        }
+
+        let r0 = 0u64
+        let _ = wasm_persistence_revision(h1, mut r0)
+
+        let utf8_path: [u8] = "PbtZażółć.md"
+        let utf8_bytes: [u8] = text
+        if wasm_write_vault_file(h1, utf8_path, utf8_bytes) != STATUS_OK {
+            let _ = wasm_dispose_session(h1)
+            return false
+        }
+        let r1 = 0u64
+        let _ = wasm_persistence_revision(h1, mut r1)
+        if r1 <= r0 {
+            let _ = wasm_dispose_session(h1)
+            return false
+        }
+
+        let bin_path: [u8] = "assets/pbt.bin"
+        if wasm_write_vault_file(h1, bin_path, bin.view_of()) != STATUS_OK {
+            let _ = wasm_dispose_session(h1)
+            return false
+        }
+        let r2 = 0u64
+        let _ = wasm_persistence_revision(h1, mut r2)
+        if r2 <= r1 {
+            let _ = wasm_dispose_session(h1)
+            return false
+        }
+
+        let (exp_st, snap_json) = export_snap_two_phase(h1, 0u64)
+        let _ = wasm_dispose_session(h1)
+        if exp_st != STATUS_OK {
+            return false
+        }
+
+        // Import into a brand-new WASM session and verify exact byte-for-byte bijection.
+        let h2 = 0u64
+        if wasm_new_session_with_now("en", fixed_now(), mut h2) != STATUS_OK {
+            return false
+        }
+        let s0 = 0u64
+        let _ = wasm_persistence_revision(h2, mut s0)
+
+        let sb: [u8] = snap_json
+        if wasm_import_snapshot(h2, sb) != STATUS_OK {
+            let _ = wasm_dispose_session(h2)
+            return false
+        }
+        let s1 = 0u64
+        let _ = wasm_persistence_revision(h2, mut s1)
+        if s1 <= s0 {
+            let _ = wasm_dispose_session(h2)
+            return false
+        }
+
+        let (u_st, got_u) = read_file_two_phase(h2, "PbtZażółć.md")
+        let (b_st, got_b) = read_file_two_phase(h2, "assets/pbt.bin")
+        if u_st != STATUS_OK || !vec_eq(got_u.view_of(), utf8_bytes) {
+            let _ = wasm_dispose_session(h2)
+            return false
+        }
+        if b_st != STATUS_OK || !vec_eq(got_b.view_of(), bin.view_of()) {
+            let _ = wasm_dispose_session(h2)
+            return false
+        }
+
+        // Randomized malicious snapshot MUST fail atomically without modifying vault or revision.
+        let bad_entry = if attack_kind == 0u64 {
+            SnapshotEntry { path: "../escape.md", encoding: "utf8", content: "x" }
+        } else if attack_kind == 1u64 {
+            SnapshotEntry { path: "/etc/passwd", encoding: "utf8", content: "x" }
+        } else if attack_kind == 2u64 {
+            SnapshotEntry { path: "a\u{0000}b.md", encoding: "utf8", content: "x" }
+        } else if attack_kind == 3u64 {
+            SnapshotEntry { path: ".brulion/chats/secret.json", encoding: "utf8", content: "{}" }
+        } else if attack_kind == 4u64 {
+            SnapshotEntry { path: "C:/evil.md", encoding: "utf8", content: "x" }
+        } else {
+            SnapshotEntry { path: "dir\\evil.md", encoding: "utf8", content: "x" }
+        }
+        let bad_snap = std.json.encode(VaultSnapshot {
+            version: SNAPSHOT_VERSION
+            vault_path: DEFAULT_VAULT_PATH
+            entries: [
+                SnapshotEntry { path: "Decoy.md", encoding: "utf8", content: "must-not-exist" }
+                bad_entry
+            ]
+        })
+        let bad_bytes: [u8] = bad_snap
+        let atk_st = wasm_import_snapshot(h2, bad_bytes)
+        let s2 = 0u64
+        let _ = wasm_persistence_revision(h2, mut s2)
+        let (decoy_st, _) = read_file_two_phase(h2, "Decoy.md")
+        let (u2_st, got_u2) = read_file_two_phase(h2, "PbtZażółć.md")
+        let (b2_st, got_b2) = read_file_two_phase(h2, "assets/pbt.bin")
+
+        let d1 = wasm_dispose_session(h2)
+        let d2 = wasm_dispose_session(h2)
+
+        atk_st == STATUS_INVALID_ARG
+            && s2 == s1
+            && decoy_st == STATUS_NOT_FOUND
+            && u2_st == STATUS_OK
+            && vec_eq(got_u2.view_of(), utf8_bytes)
+            && b2_st == STATUS_OK
+            && vec_eq(got_b2.view_of(), bin.view_of())
+            && d1 == STATUS_OK
+            && d2 == STATUS_INVALID_ARG
+    }
+    let _ = dbg("PROOF[Theorem 26 PBT]: 400/400 randomized UTF-8 + binary snapshot bijection & atomic jail trials passed")
+}

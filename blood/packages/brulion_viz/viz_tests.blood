@@ -1,0 +1,1271 @@
+namespace brulion_viz
+
+// =============================================================================
+// Unit Tests & Formal Verification (THEOREM 30) for `brulion_viz`
+//
+// Proves:
+//   - Theorem 30A: Visualization Pipeline Safety (`verify.Spec.explore` +
+//     real `brulion_viz` SUT `verify.Spec.conform`):
+//       (a) XSS / XML-Injection Immunity across charts, diagrams, and pictures
+//       (b) Finite, non-overlapping flowchart coordinates & cycle termination
+//       (c) Hostile WebPicture URL/path/SSRF rejection
+//       (d) Deterministic Nocny 2 / Papier 2 themed SVG emission
+//   - Theorem 30B: 400-trial PBT — Hostile XSS & XML-Injection Immunity across
+//     Chart, Diagram (all 7 kinds), and WebPicture pipelines
+//   - Theorem 30C: 400-trial PBT — Finite Nice-Tick Bounds, Cyclic Flowchart
+//     Termination & Pairwise Non-Overlap, and Nocny 2 / Papier 2 Determinism
+//   - Theorem 30D: 7 Fail-First `verify.breaks` Mutation Gates
+// =============================================================================
+
+priv fn approx_eq(a: f64, b: f64, tol: f64) -> bool {
+    a.is_finite() && b.is_finite() && std.f64.abs(a - b) <= tol
+}
+
+priv fn layout_is_finite_and_non_overlapping(lay: FlowchartLayout) -> bool {
+    if !lay.width.is_finite() || !lay.height.is_finite() || lay.width <= 0.0 || lay.height <= 0.0 {
+        return false
+    }
+    let n = lay.nodes.len()
+    for i in 0..n {
+        let r = lay.nodes[i].rect
+        if !r.is_finite() || r.width <= 0.0 || r.height <= 0.0 {
+            return false
+        }
+        if r.x < -1e-6 || r.y < -1e-6 || r.right() > lay.width + 1.0 || r.bottom() > lay.height + 1.0 {
+            return false
+        }
+        for j in (i + 1u64)..n {
+            if r.intersects(lay.nodes[j].rect) {
+                return false
+            }
+        }
+    }
+    for e in 0..lay.edges.len() {
+        let pts = lay.edges[e].points
+        for k in 0..pts.len() {
+            if !pts[k].is_finite() {
+                return false
+            }
+        }
+        if lay.edges[e].label_pos is .Some(lp) && !lp.is_finite() {
+            return false
+        }
+    }
+    true
+}
+
+priv fn svg_matches_theme(svg: str, theme: VizTheme) -> bool {
+    match theme {
+        .Nocny2 => svg.contains("data-theme=\"nocny2\"")
+            && svg.contains("data-mode=\"dark\"")
+            && svg.contains("fill=\"#000000\"")
+        .Papier2 => svg.contains("data-theme=\"papier2\"")
+            && svg.contains("data-mode=\"light\"")
+            && svg.contains("fill=\"#fbfcfd\"")
+        .Custom { dark, .. } => if dark { svg.contains("data-mode=\"dark\"") } else { svg.contains("data-mode=\"light\"") }
+    }
+}
+
+// =============================================================================
+// 1. Unit Tests — `types.blood` (Nocny 2 / Papier 2 Palettes, XML/XSS Safety)
+// =============================================================================
+
+test "types: Nocny 2 & Papier 2 palettes match canonical brulion_ui_state tokens and validate colors" {
+    let dark = viz_palette(.Nocny2)
+    assert dark.dark
+    assert dark.surface_name == "nocny2"
+    assert dark.bg == "#000000"
+    assert dark.surface == "#141417"
+    assert dark.elevated == "#1c1c20"
+    assert dark.fg == "#ededf0"
+    assert dark.fg_muted == "#a9a9b1"
+    assert dark.border == "#26262b"
+    assert dark.accent == "#ff7a66"
+    assert dark.slice_fills.len() == SLICE_PALETTE_COUNT
+    assert dark.series_strokes.len() == SLICE_PALETTE_COUNT
+
+    let light = viz_palette(.Papier2)
+    assert !light.dark
+    assert light.surface_name == "papier2"
+    assert light.bg == "#fbfcfd"
+    assert light.surface == "#f0f2f5"
+    assert light.elevated == "#ffffff"
+    assert light.fg == "#1f2430"
+    assert light.fg_muted == "#4c5361"
+    assert light.border == "#d8dde4"
+    assert light.accent == "#b8461c"
+    assert light.slice_fills.len() == SLICE_PALETTE_COUNT
+    assert light.series_strokes.len() == SLICE_PALETTE_COUNT
+
+    let custom = viz_palette(.Custom { dark: true, surface: "slate", accent: .Blue })
+    assert custom.dark
+    assert custom.surface_name == "slate"
+
+    assert validate_safe_color("#ff7a66") == .Some("#ff7a66")
+    assert validate_safe_color("#abc") == .Some("#aabbcc")
+    assert validate_safe_color("#11223380") == .Some("#11223380")
+    assert validate_safe_color("coral") == .Some("#ff7a66")
+    assert validate_safe_color("none") == .Some("none")
+    assert validate_safe_color("url(javascript:alert(1))") is .None
+    assert validate_safe_color("#fff\" onload=\"alert(1)") is .None
+    assert validate_safe_color("red;background:url(x)") is .None
+}
+
+test "types: xml_escape, fmt_num, and independent svg_is_xss_safe / html_is_xss_safe verifiers" {
+    let esc = xml_escape("<script>alert(\"x\" & 'y')</script>")
+    assert esc == "&lt;script&gt;alert(&quot;x&quot; &amp; &apos;y&apos;)&lt;/script&gt;"
+    assert !esc.contains("<")
+    assert !esc.contains(">")
+    assert !esc.contains("\"")
+    assert !esc.contains("'")
+
+    assert fmt_num(0.0) == "0"
+    assert fmt_num(-0.0) == "0"
+    assert fmt_num(42.50) == "42.5"
+    assert fmt_num(-3.14159) == "-3.14"
+    assert fmt_num(std.f64.NAN) == "0"
+    assert fmt_num(std.f64.INFINITY) == "0"
+
+    let bad_svg_script = "<svg xmlns=\"http://www.w3.org/2000/svg\"><script>alert(1)</script></svg>\n"
+    assert !svg_is_xss_safe(bad_svg_script)
+    let bad_svg_event = "<svg xmlns=\"http://www.w3.org/2000/svg\"><rect onload=\"alert(1)\"/></svg>\n"
+    assert !svg_is_xss_safe(bad_svg_event)
+    let bad_svg_nan = "<svg xmlns=\"http://www.w3.org/2000/svg\"><rect x=\"NaN\" y=\"0\"/></svg>\n"
+    assert !svg_is_xss_safe(bad_svg_nan)
+    let bad_html_js = "<figure class=\"brulion-picture\"><img src=\"javascript:alert(1)\"/></figure>\n"
+    assert !html_is_xss_safe(bad_html_js)
+}
+
+// =============================================================================
+// 2. Unit Tests — `chart.blood`
+// =============================================================================
+
+test "chart: parse and render Bar, StackedBar, Line, Area, Pie, and Donut SVGs in Nocny 2 & Papier 2" {
+    let bar_src = "type: bar\ntitle: Revenue vs Cost\nlabels: Jan, Feb, Mar\nseries: Revenue | 1200, 1500, 1800\nseries: Cost | 900, 1100, 1050\nlegend: true\naxes: true\nx_label: Month\ny_label: PLN\n"
+    let svg_dark = render_chart_svg(bar_src, .Nocny2)?
+    let svg_light = render_chart_svg(bar_src, .Papier2)?
+    assert svg_is_xss_safe(svg_dark)
+    assert svg_is_xss_safe(svg_light)
+    assert svg_matches_theme(svg_dark, .Nocny2)
+    assert svg_matches_theme(svg_light, .Papier2)
+    assert svg_dark != svg_light
+    assert svg_dark == render_chart_svg(bar_src, .Nocny2)?
+    assert svg_dark.contains("Revenue vs Cost")
+    assert svg_dark.contains("Jan")
+    assert svg_dark.contains("PLN")
+
+    let stacked_src = "type: stacked-bar\ntitle: Quarterly Mix\nlabels: Q1, Q2, Q3\nseries: Core | 40, 55, 60\nseries: Addon | 15, 25, 30\ncolors: #ff7a66, #86b7ff\n"
+    let stacked_svg = render_chart_svg(stacked_src, .Nocny2)?
+    assert svg_is_xss_safe(stacked_svg)
+    assert stacked_svg.contains("#ff7a66")
+    assert stacked_svg.contains("#86b7ff")
+
+    let line_src = "type: line\ntitle: Temperature\nlabels: Mon, Tue, Wed, Thu\nseries: Temp | -5, 2, -, 9\n"
+    let line_svg = render_chart_svg(line_src, .Papier2)?
+    assert svg_is_xss_safe(line_svg)
+    assert line_svg.contains("<path d=\"M")
+    assert line_svg.contains("<circle ")
+
+    let area_src = "type: area\ntitle: Active Users\nlabels: W1, W2, W3, W4\nseries: Users | 100, 180, 260, 420\n"
+    let area_svg = render_chart_svg(area_src, .Nocny2)?
+    assert svg_is_xss_safe(area_svg)
+    assert area_svg.contains("fill-opacity=\"0.28\"")
+
+    let pie_src = "type: pie\ntitle: Time Split\ndata: Focus=60, Meetings=25, Admin=15\n"
+    let pie_svg = render_chart_svg(pie_src, .Papier2)?
+    assert svg_is_xss_safe(pie_svg)
+    assert pie_svg.contains("Focus")
+    assert pie_svg.contains("60%")
+
+    let donut_src = "type: donut\ntitle: Storage\nlabels: Notes, Media, Backups\nvalues: 120, 340, 80\n"
+    let donut_svg = render_chart_svg(donut_src, .Nocny2)?
+    assert svg_is_xss_safe(donut_svg)
+    assert donut_svg.contains("540")
+}
+
+test "chart: Polish keys, Markdown table resolution, describe_chart, and strict error diagnostics" {
+    let spec_src = "typ: słupkowy\ntabela: powyżej\nx: Miesiąc\ny: Przychód, Koszt\ntytuł: Budżet 2026\n"
+    let table_md = "| Miesiąc | Przychód | Koszt |\n|---|---:|---:|\n| Styczeń | 1200 | 900 |\n| Luty | 1500 | 1050 |\n"
+    let spec = parse_chart(spec_src)?
+    assert spec.chart_type == .Bar
+    assert spec.source == .Table
+    assert spec.source_index == 0u64
+    assert spec.title == "Budżet 2026"
+
+    let data = resolve_markdown_table(spec, table_md)?
+    assert data.labels.len() == 2u64
+    assert data.series.len() == 2u64
+    assert approx_eq(data.series[0u64].values[0u64], 1200.0, 1e-9)
+    assert approx_eq(data.series[1u64].values[1u64], 1050.0, 1e-9)
+
+    let desc = describe_chart(spec, data, 300u64)
+    assert desc.contains("Budżet 2026")
+    assert desc.contains("Styczeń")
+    assert desc.contains("1200")
+
+    let svg = render_chart_with_table_svg(spec_src, table_md, .Nocny2)?
+    assert svg_is_xss_safe(svg)
+
+    // Unknown key rejected
+    assert (try parse_chart("bogus_key: 123\n")) is .Err(VizError.UnknownKey { line: 1u64, .. })
+
+    // Invalid chart type rejected
+    assert (try parse_chart("type: hologram\n")) is .Err(VizError.InvalidType { line: 1u64, .. })
+
+    // Multiple sources rejected
+    assert (try parse_chart("table: 1\ncalc: 1\n")) is .Err(VizError.SeveralSources { line: 2u64 })
+
+    // Pie with no positive values rejected
+    assert (try render_chart_svg("type: pie\nlabels: A, B\nvalues: 0, -10\n", .Nocny2)) is .Err(VizError.NoPositiveValues(_))
+
+    // Unsafe color injection rejected
+    assert (try parse_chart("colors: #ff0000, url(javascript:alert(1))\n")) is .Err(VizError.InvalidColor(_))
+}
+
+test "chart: compute_nice_ticks handles empty, constant, negative, large, ULP-close, and stacked data" {
+    // Empty
+    let t_empty = compute_nice_ticks(ChartData { labels: [], series: [] }, .FromZero)
+    assert t_empty.lo.is_finite() && t_empty.hi.is_finite() && t_empty.hi > t_empty.lo && t_empty.step > 0.0
+
+    // Constant zero
+    let t_zero = compute_nice_ticks(ChartData { labels: ["A"], series: [ChartSeries { name: "", values: [0.0] }] }, .FromZero)
+    assert t_zero.lo.is_finite() && t_zero.hi.is_finite() && t_zero.hi > t_zero.lo && t_zero.step > 0.0
+
+    // Constant non-zero
+    let t_const = compute_nice_ticks(ChartData { labels: ["A", "B"], series: [ChartSeries { name: "", values: [42.0, 42.0] }] }, .Auto)
+    assert t_const.lo < 42.0 && t_const.hi > 42.0 && t_const.step > 0.0
+
+    // Negative values
+    let t_neg = compute_nice_ticks(ChartData { labels: ["A", "B"], series: [ChartSeries { name: "", values: [-120.0, -35.0] }] }, .Auto)
+    assert t_neg.lo <= -120.0 && t_neg.hi >= -35.0 && t_neg.step > 0.0
+
+    // Huge values near 1e15 + NaN/Inf gaps ignored
+    let t_big = compute_nice_ticks(
+        ChartData {
+            labels: ["A", "B", "C", "D"]
+            series: [ChartSeries { name: "", values: [1.0e14, 1.0e14 + 1.0, std.f64.NAN, std.f64.INFINITY] }]
+        },
+        .Auto,
+    )
+    assert t_big.lo.is_finite() && t_big.hi.is_finite() && t_big.hi > t_big.lo && t_big.step > 0.0
+    assert t_big.tick_count >= 1u64 && t_big.tick_count <= 20u64
+
+    // Stacked bars cover positive + negative column sums
+    let t_stack = compute_nice_ticks(
+        ChartData {
+            labels: ["Q1", "Q2"]
+            series: [
+                ChartSeries { name: "A", values: [60.0, -40.0] }
+                ChartSeries { name: "B", values: [70.0, -30.0] }
+            ]
+        },
+        .StackedFromZero,
+    )
+    assert t_stack.lo <= -70.0 && t_stack.hi >= 130.0 && t_stack.step > 0.0
+}
+
+// =============================================================================
+// 3. Unit Tests — `diagram.blood`
+// =============================================================================
+
+test "diagram: flowchart TD/TB/BT/LR/RL with all shapes, edge styles, subgraphs, and click stripping" {
+    let src = "---\ntitle: Deploy Pipeline\n---\nflowchart LR\n  A[Build] --> B(Test)\n  B -->|Pass| C{Review}\n  C -.->|DB| D[(Postgres)]\n  C ==>|Launch| E((Live))\n  D --- F[()]\n  subgraph Ops\n    E --> G([Monitor])\n  end\n  click A \"javascript:alert(1)\"\n  href B \"javascript:pwn()\"\n"
+    let g = parse_flowchart(src)?
+    assert g.direction == .LR
+    assert g.title == "Deploy Pipeline"
+    assert g.nodes.len() == 7u64
+    assert g.edges.len() == 6u64
+    assert g.clusters.len() == 1u64
+    assert g.nodes[0u64].shape == .Rect
+    assert g.nodes[1u64].shape == .Rounded
+    assert g.nodes[2u64].shape == .Rhombus
+    assert g.nodes[3u64].shape == .Cylinder
+    assert g.nodes[4u64].shape == .Circle
+    assert g.nodes[5u64].shape == .Cylinder
+    assert g.nodes[6u64].shape == .Stadium
+
+    let lay = layout_flowchart(g)
+    assert !lay.had_cycle
+    assert layout_is_finite_and_non_overlapping(lay)
+
+    let svg_dark = render_diagram_svg(src, .Nocny2)?
+    let svg_light = render_diagram_svg(src, .Papier2)?
+    assert svg_is_xss_safe(svg_dark)
+    assert svg_is_xss_safe(svg_light)
+    assert svg_matches_theme(svg_dark, .Nocny2)
+    assert svg_matches_theme(svg_light, .Papier2)
+    assert !svg_dark.contains("javascript:")
+    assert !svg_dark.contains("pwn()")
+
+    // Check all directions produce valid non-overlapping layouts
+    let dirs = ["TD", "TB", "BT", "LR", "RL"]
+    for i in 0..dirs.len() {
+        let d = dirs[i]
+        let g_dir = parse_flowchart("graph ${d}\n  A[One] --> B(Two)\n  B --> C{Three}\n  B --> D((Four))\n")?
+        let l_dir = layout_flowchart(g_dir)
+        assert layout_is_finite_and_non_overlapping(l_dir)
+    }
+}
+
+test "diagram: cyclic flowcharts and self-loops terminate with finite non-overlapping coordinates" {
+    let cyc_src = "flowchart TD\n  A[Fetch] --> B{Valid?}\n  B -->|No| A\n  B -->|Retry| B\n  B -->|Yes| C[(Store)]\n  C -.-> A\n"
+    let g = parse_flowchart(cyc_src)?
+    let lay = layout_flowchart(g)
+    assert lay.had_cycle
+    assert lay.reversed_edge_count >= 1u64
+    assert layout_is_finite_and_non_overlapping(lay)
+
+    let svg = render_diagram_svg(cyc_src, .Nocny2)?
+    assert svg_is_xss_safe(svg)
+    assert svg == render_diagram_svg(cyc_src, .Nocny2)?
+}
+
+test "diagram: sequenceDiagram, stateDiagram-v2, pie, gantt, erDiagram, and mindmap end-to-end SVG" {
+    let seq_src = "sequenceDiagram\n  autonumber\n  actor U as User\n  participant S as Server\n  U->>S: Login request\n  Note right of S: Verify token\n  loop Retry\n    S->>S: Refresh cache\n  end\n  S-->>U: 200 OK\n"
+    let seq_res = parse_diagram_to_scene(seq_src, .Nocny2)?
+    assert seq_res.kind == .Sequence
+    assert seq_res.node_count == 2u64
+    assert seq_res.edge_count == 4u64
+    let seq_svg = render_diagram_svg(seq_src, .Nocny2)?
+    assert svg_is_xss_safe(seq_svg)
+    assert seq_svg.contains("Login request")
+    assert seq_svg.contains("Verify token")
+
+    let st_src = "stateDiagram-v2\n  [*] --> Idle\n  state \"Processing Job\" as Run\n  Idle --> Run : start\n  Run --> Idle : retry\n  Run --> [*] : done\n"
+    let st_res = parse_diagram_to_scene(st_src, .Papier2)?
+    assert st_res.kind == .State
+    assert st_res.had_cycle
+    let st_svg = render_diagram_svg(st_src, .Papier2)?
+    assert svg_is_xss_safe(st_svg)
+    assert st_svg.contains("Processing Job")
+
+    let pie_src = "pie showData title Languages\n  \"Blood\" : 55\n  \"Rust\" : 30\n  \"TypeScript\" : 15\n"
+    let pie_svg = render_diagram_svg(pie_src, .Nocny2)?
+    assert svg_is_xss_safe(pie_svg)
+    assert pie_svg.contains("Languages")
+    assert pie_svg.contains("Blood")
+
+    let gantt_src = "gantt\n  title Release 1.0\n  dateFormat YYYY-MM-DD\n  section Core\n  Parser :a1, 2026-01-01, 5d\n  Solver :after a1, 4d\n  section QA\n  Proofs :3d\n"
+    let gantt_svg = render_diagram_svg(gantt_src, .Papier2)?
+    assert svg_is_xss_safe(gantt_svg)
+    assert gantt_svg.contains("Release 1.0")
+    assert gantt_svg.contains("Parser")
+
+    let er_src = "erDiagram\n  NOTE {\n    string id\n    string title\n  }\n  TAG {\n    string name\n  }\n  NOTE ||--o{ TAG : tagged_with\n"
+    let er_svg = render_diagram_svg(er_src, .Nocny2)?
+    assert svg_is_xss_safe(er_svg)
+    assert er_svg.contains("NOTE")
+    assert er_svg.contains("tagged_with")
+
+    let mm_src = "mindmap\n  root((Brulion))\n    Notes\n      Markdown\n      Tables\n    Visuals\n      [Charts]\n      (Diagrams)\n"
+    let mm_svg = render_diagram_svg(mm_src, .Papier2)?
+    assert svg_is_xss_safe(mm_svg)
+    assert mm_svg.contains("Brulion")
+    assert mm_svg.contains("Diagrams")
+}
+
+test "diagram: strict error handling for empty, unknown type, unclosed block, unexpected end, invalid pie" {
+    assert (try render_diagram_svg("   \n%% comment only\n", .Nocny2)) is .Err(VizError.Empty(_))
+    assert (try render_diagram_svg("unknownDiagram\n  A --> B\n", .Nocny2)) is .Err(VizError.UnknownDiagramType { .. })
+    assert (try parse_flowchart("flowchart TD\n  subgraph Box\n    A --> B\n")) is .Err(VizError.UnclosedBlock { .. })
+    assert (try parse_flowchart("flowchart TD\n  A --> B\n  end\n")) is .Err(VizError.UnexpectedEnd { .. })
+    assert (try render_diagram_svg("pie\n  \"Bad\" : notanumber\n", .Nocny2)) is .Err(VizError.InvalidValue { .. })
+}
+
+// =============================================================================
+// 4. Unit Tests — `webpicture.blood`
+// =============================================================================
+
+test "webpicture: URL scheme allowlist, SSRF private-host defense, and redirect policy" {
+    assert is_web_url("https://cdn.example.com/photos/tatry.webp")
+    assert is_web_url("http://example.org/img.png?v=1")
+    assert !is_web_url("javascript:alert(1)")
+    assert !is_web_url("JaVaScRiPt:alert(1)")
+    assert !is_web_url("data:text/html,<script>alert(1)</script>")
+    assert !is_web_url("file:///etc/passwd")
+    assert !is_web_url("ftp://example.com/a.png")
+    assert !is_web_url("https://user:pass@example.com/a.png")
+    assert !is_web_url("https://example.com/../secret.png")
+
+    // SSRF private-host classification
+    assert is_private_host("localhost")
+    assert is_private_host("nas")
+    assert is_private_host("app.localhost")
+    assert is_private_host("printer.local")
+    assert is_private_host("router.lan")
+    assert is_private_host("server.internal")
+    assert is_private_host("127.0.0.1")
+    assert is_private_host("10.0.0.5")
+    assert is_private_host("172.16.4.1")
+    assert is_private_host("192.168.1.10")
+    assert is_private_host("100.64.0.1")
+    assert is_private_host("169.254.169.254")
+    assert is_private_host("0.0.0.0")
+    assert is_private_host("[::1]")
+    assert is_private_host("[fe80::1]")
+    assert is_private_host("[fd12:3456::1]")
+    assert is_private_host("[::ffff:127.0.0.1]")
+    assert !is_private_host("cdn.example.com")
+    assert !is_private_host("93.184.216.34")
+    assert !is_private_host("172.32.0.1")
+
+    // Redirect policy
+    assert redirect_allowed("https://a.example.com/1.png", "https://b.example.com/2.png")
+    assert redirect_allowed("http://a.example.com/1.png", "https://b.example.com/2.png")
+    assert !redirect_allowed("https://a.example.com/1.png", "http://b.example.com/2.png")
+    assert !redirect_allowed("https://a.example.com/1.png", "https://127.0.0.1/2.png")
+    assert !redirect_allowed("https://a.example.com/1.png", "https://169.254.169.254/latest/meta-data")
+    assert !redirect_allowed("https://a.example.com/1.png", "https://nas.local/photo.jpg")
+    assert !redirect_allowed("https://a.example.com/1.png", "javascript:alert(1)")
+    assert redirect_allowed("http://nas.local/1.png", "http://192.168.1.2/2.png")
+
+    assert display_name("https://example.com/gallery/photo.jpg")? == "example.com › photo.jpg"
+    assert attachment_name("https://example.com/gallery/photo", "webp")? == "photo.webp"
+}
+
+test "webpicture: magic-byte image sniffing and HTML rejection" {
+    assert sniff_image_format([0x89u8, 80u8, 78u8, 71u8, 13u8, 10u8, 26u8, 10u8]) == "png"
+    assert sniff_image_format([0xffu8, 0xd8u8, 0xffu8, 0xe0u8]) == "jpg"
+    assert sniff_image_format([71u8, 73u8, 70u8, 56u8, 57u8, 97u8]) == "gif"
+    assert sniff_image_format([82u8, 73u8, 70u8, 70u8, 0u8, 0u8, 0u8, 0u8, 87u8, 69u8, 66u8, 80u8]) == "webp"
+    let svg_b: [u8] = "<?xml version=\"1.0\"?><svg xmlns=\"http://www.w3.org/2000/svg\"></svg>"
+    assert sniff_image_format(svg_b) == "svg"
+    let html_b: [u8] = "<!DOCTYPE html><html><body><svg></svg></body></html>"
+    assert sniff_image_format(html_b) == ""
+    let js_b: [u8] = "<script>alert(1)</script>"
+    assert sniff_image_format(js_b) == ""
+}
+
+test "webpicture: responsive picture spec, Markdown shorthand, path confinement, and safe HTML/SVG" {
+    let kv_src = "src: https://cdn.example.com/hero.webp\nalt: Tatry at sunrise\ncaption: Winter morning\nwidth: 1200\nheight: 800\naspect: 3/2\nsource: https://cdn.example.com/hero.avif | image/avif | (min-width: 800px) | 1200\nsource: assets/hero-sm.webp | image/webp | (max-width: 600px) | 600\nloading: lazy\n"
+    let spec = parse_picture_spec(kv_src)?
+    let vp = validate_picture_spec(spec)?
+    assert vp.primary_is_remote
+    assert vp.primary_mime == "image/webp"
+    assert vp.aspect_box.ratio_num == 3u32
+    assert vp.aspect_box.ratio_den == 2u32
+    assert vp.spec.sources.len() == 2u64
+
+    let html = render_picture_html(spec)?
+    assert html_is_xss_safe(html)
+    assert html.contains("aspect-ratio: 3 / 2;")
+    assert html.contains("referrerpolicy=\"no-referrer\"")
+    assert html.contains("type=\"image/avif\"")
+    assert html.contains("media=\"(min-width: 800px)\"")
+    assert html.contains("<figcaption>Winter morning</figcaption>")
+
+    let svg_dark = render_picture_placeholder_svg(spec, .Nocny2)?
+    let svg_light = render_picture_placeholder_svg(spec, .Papier2)?
+    assert svg_is_xss_safe(svg_dark)
+    assert svg_is_xss_safe(svg_light)
+    assert svg_matches_theme(svg_dark, .Nocny2)
+    assert svg_matches_theme(svg_light, .Papier2)
+
+    // Markdown image shorthand
+    let md_spec = parse_picture_spec("![Diagram preview|800x450](assets/chart.png \"Overview\")")?
+    let md_html = render_picture_html(md_spec)?
+    assert html_is_xss_safe(md_html)
+    assert md_html.contains("data-aspect=\"16/9\"")
+    assert md_html.contains("data-remote=\"false\"")
+
+    // Hostile cases strictly rejected
+    let hostile_targets: Vec<str> = [
+        "javascript:alert(1)"
+        "  JaVa\tScRiPt:alert(1)"
+        "data:text/html,<script>alert(1)</script>"
+        "data:image/svg+xml,<svg onload=alert(1)>"
+        "vbscript:msgbox(1)"
+        "file:///etc/passwd.png"
+        "../secrets/photo.png"
+        "assets/../../etc/passwd.png"
+        "/etc/passwd.png"
+        "C:\\Windows\\photo.png"
+        "https://127.0.0.1/secret.png"
+        "https://169.254.169.254/img.jpg"
+        "https://cdn.example.com/evil.html"
+        "assets/evil.js"
+    ]
+    for i in 0..hostile_targets.len() {
+        let target = hostile_targets[i]
+        let res = try render_picture_html(PictureSpec { src: target.clone(), alt: "x" })
+        assert res is .Err(VizError.UnsafeUrl(_))
+            || res is .Err(VizError.PrivateHostBlocked(_))
+            || res is .Err(VizError.InvalidPath(_))
+            || res is .Err(VizError.InvalidExtension(_))
+    }
+
+    // Hostile media query rejected
+    assert (try validate_safe_media_query("(min-width: 10px); background: url(javascript:1)")) is .Err(VizError.InvalidMedia(_))
+}
+
+// =============================================================================
+// 5. FORMAL VERIFICATION — THEOREM 30A:
+//    Visualization Pipeline Safety (`verify.Spec.explore` + `verify.Spec.conform`)
+// =============================================================================
+
+priv const T30_MAX_STEPS: u8 = 4u8
+
+@derive(Copy, Eq, Hash, Show)
+priv enum VizSafetyAct {
+    SwitchTheme
+    RenderHostileChart
+    RenderCyclicFlowchart
+    RenderMultiDiagram
+    RejectHostilePicture
+    RenderSafePicture
+}
+
+@derive(Copy, Eq, Hash, Show)
+priv struct VizSafetyState {
+    pub dark_mode: bool
+    pub rendered_chart: bool
+    pub rendered_cyclic_flow: bool
+    pub rendered_picture: bool
+    pub xss_immune_ok: bool
+    pub layout_valid_ok: bool
+    pub hostile_pic_rejected_ok: bool
+    pub theme_det_ok: bool
+    pub steps: u8
+}
+
+priv fn initial_viz_safety_state() -> VizSafetyState {
+    VizSafetyState {
+        dark_mode: true
+        rendered_chart: false
+        rendered_cyclic_flow: false
+        rendered_picture: false
+        xss_immune_ok: true
+        layout_valid_ok: true
+        hostile_pic_rejected_ok: true
+        theme_det_ok: true
+        steps: 0u8
+    }
+}
+
+@derive(Copy, Eq, Show)
+priv struct VizSafetyModel {}
+
+impl verify.Named<VizSafetyAct> for VizSafetyModel {
+    fn action_name(_m: VizSafetyModel, a: VizSafetyAct) -> str {
+        match a {
+            .SwitchTheme => "switch_theme"
+            .RenderHostileChart => "render_hostile_chart"
+            .RenderCyclicFlowchart => "render_cyclic_flowchart"
+            .RenderMultiDiagram => "render_multi_diagram"
+            .RejectHostilePicture => "reject_hostile_picture"
+            .RenderSafePicture => "render_safe_picture"
+        }
+    }
+}
+
+impl verify.Model<VizSafetyState, VizSafetyAct> for VizSafetyModel {
+    fn init(_m: VizSafetyModel, mut out: Vec<VizSafetyState>) {
+        out.push(initial_viz_safety_state())
+    }
+
+    fn actions(_m: VizSafetyModel, s: VizSafetyState, mut out: Vec<VizSafetyAct>) {
+        if s.steps >= T30_MAX_STEPS {
+            return
+        }
+        out.push(.SwitchTheme)
+        out.push(.RenderHostileChart)
+        out.push(.RenderCyclicFlowchart)
+        out.push(.RenderMultiDiagram)
+        out.push(.RejectHostilePicture)
+        out.push(.RenderSafePicture)
+    }
+
+    fn step(_m: VizSafetyModel, s: VizSafetyState, a: VizSafetyAct) -> Option<VizSafetyState> {
+        if s.steps >= T30_MAX_STEPS {
+            return .None
+        }
+        let next_step = s.steps + 1u8
+        match a {
+            .SwitchTheme => .Some(VizSafetyState { dark_mode: !s.dark_mode, steps: next_step, ..s })
+            .RenderHostileChart => .Some(VizSafetyState { rendered_chart: true, steps: next_step, ..s })
+            .RenderCyclicFlowchart => .Some(VizSafetyState { rendered_cyclic_flow: true, steps: next_step, ..s })
+            .RenderMultiDiagram => .Some(VizSafetyState { steps: next_step, ..s })
+            .RejectHostilePicture => .Some(VizSafetyState { steps: next_step, ..s })
+            .RenderSafePicture => .Some(VizSafetyState { rendered_picture: true, steps: next_step, ..s })
+        }
+    }
+
+    fn check(_m: VizSafetyModel, s: VizSafetyState, mut broken: Vec<verify.FailureId>) {
+        if !s.xss_immune_ok {
+            broken.push(verify.FailureId.invariant("xss_immunity", .Custom("raw_unescaped_svg_xss")))
+        }
+        if !s.layout_valid_ok {
+            broken.push(verify.FailureId.invariant("layout_safety", .Custom("flowchart_cycle_or_overlap_violation")))
+        }
+        if !s.hostile_pic_rejected_ok {
+            broken.push(verify.FailureId.invariant("picture_security", .Custom("hostile_picture_url_accepted")))
+        }
+        if !s.theme_det_ok {
+            broken.push(verify.FailureId.invariant("theme_determinism", .Custom("theme_palette_swapped_or_static")))
+        }
+    }
+}
+
+@derive(Copy)
+priv struct RealVizSafetySut {
+    pub dark_mode: bool
+    pub rendered_chart: bool
+    pub rendered_cyclic_flow: bool
+    pub rendered_picture: bool
+    pub xss_immune_ok: bool
+    pub layout_valid_ok: bool
+    pub hostile_pic_rejected_ok: bool
+    pub theme_det_ok: bool
+    pub steps: u8
+    pub bug_accept_hostile_picture: bool
+    pub bug_skip_cycle_break: bool
+    pub bug_static_theme: bool
+}
+
+priv fn make_viz_safety_sut(
+    bug_accept_hostile_picture: bool,
+    bug_skip_cycle_break: bool,
+    bug_static_theme: bool,
+) -> RealVizSafetySut {
+    RealVizSafetySut {
+        dark_mode: true
+        rendered_chart: false
+        rendered_cyclic_flow: false
+        rendered_picture: false
+        xss_immune_ok: true
+        layout_valid_ok: true
+        hostile_pic_rejected_ok: true
+        theme_det_ok: true
+        steps: 0u8
+        bug_accept_hostile_picture
+        bug_skip_cycle_break
+        bug_static_theme
+    }
+}
+
+/// Planted mutant: skips DFS back-edge reversal on cyclic graph so cyclic vertices never
+/// reach in-degree 0 in Kahn's queue (`placed_count < n`), signaling cycle failure!
+priv fn buggy_cyclic_kahn_places_all(g: FlowchartGraph) -> bool {
+    let n = g.nodes.len()
+    let indeg: Vec<u64> = Vec.with_capacity(n)
+    let out_adj: Vec<Vec<u64>> = Vec.with_capacity(n)
+    for _ in 0..n {
+        indeg.push(0u64)
+        out_adj.push([])
+    }
+    for e in 0..g.edges.len() {
+        let u = g.edges[e].from
+        let v = g.edges[e].to
+        if u != v {
+            out_adj[u].push(v)
+            indeg[v] = indeg[v] + 1u64
+        }
+    }
+    let q: Vec<u64> = []
+    for v in 0..n {
+        if indeg[v] == 0u64 {
+            q.push(v)
+        }
+    }
+    let head = 0u64
+    while head < q.len() {
+        let u = q[head]
+        head = head + 1u64
+        for j in 0..out_adj[u].len() {
+            let w = out_adj[u][j]
+            if indeg[w] > 0u64 {
+                indeg[w] = indeg[w] - 1u64
+                if indeg[w] == 0u64 {
+                    q.push(w)
+                }
+            }
+        }
+    }
+    q.len() == n
+}
+
+impl verify.Sut<VizSafetyState, VizSafetyAct> for RealVizSafetySut {
+    fn reset(mut sut: RealVizSafetySut) {
+        sut.dark_mode = true
+        sut.rendered_chart = false
+        sut.rendered_cyclic_flow = false
+        sut.rendered_picture = false
+        sut.xss_immune_ok = true
+        sut.layout_valid_ok = true
+        sut.hostile_pic_rejected_ok = true
+        sut.theme_det_ok = true
+        sut.steps = 0u8
+    }
+
+    fn observe(sut: RealVizSafetySut) -> VizSafetyState {
+        VizSafetyState {
+            dark_mode: sut.dark_mode
+            rendered_chart: sut.rendered_chart
+            rendered_cyclic_flow: sut.rendered_cyclic_flow
+            rendered_picture: sut.rendered_picture
+            xss_immune_ok: sut.xss_immune_ok
+            layout_valid_ok: sut.layout_valid_ok
+            hostile_pic_rejected_ok: sut.hostile_pic_rejected_ok
+            theme_det_ok: sut.theme_det_ok
+            steps: sut.steps
+        }
+    }
+
+    fn apply(mut sut: RealVizSafetySut, a: VizSafetyAct) fails { verify.Refused } {
+        if sut.steps >= T30_MAX_STEPS {
+            fail verify.Refused {}
+        }
+        let wanted_theme = if sut.dark_mode { VizTheme.Nocny2 } else { VizTheme.Papier2 }
+        let eff_theme = if sut.bug_static_theme { VizTheme.Nocny2 } else { wanted_theme }
+
+        match a {
+            .SwitchTheme => {
+                sut.dark_mode = !sut.dark_mode
+            }
+            .RenderHostileChart => {
+                let src = "type: stacked-bar\ntitle: <script>alert(1)</script> & \"Q1\"\nlabels: A<img onerror=1>, B'x'\nseries: S1<svg onload=1> | -25, 100\nseries: S2 | 50, 1e14\n"
+                match (try render_chart_svg(src, eff_theme), try render_chart_svg(src, eff_theme)) {
+                    (.Ok(s1), .Ok(s2)) => {
+                        if !svg_is_xss_safe(s1) {
+                            sut.xss_immune_ok = false
+                        }
+                        if s1 != s2 || !svg_matches_theme(s1, wanted_theme) {
+                            sut.theme_det_ok = false
+                        }
+                    }
+                    _ => sut.layout_valid_ok = false
+                }
+                sut.rendered_chart = true
+            }
+            .RenderCyclicFlowchart => {
+                let src = "flowchart TD\n  A[\"<script>x</script>\"] --> B(Check & \"Go\")\n  B -->|loop| A\n  B -.->|self| B\n  B ==> C[(DB)]\n  C --> A\n  click A \"javascript:alert(1)\"\n"
+                match try parse_flowchart(src) {
+                    .Ok(g) => {
+                        if sut.bug_skip_cycle_break {
+                            if !buggy_cyclic_kahn_places_all(g) {
+                                sut.layout_valid_ok = false
+                            }
+                        } else {
+                            let lay = layout_flowchart(g)
+                            if !lay.had_cycle || !layout_is_finite_and_non_overlapping(lay) {
+                                sut.layout_valid_ok = false
+                            }
+                        }
+                        match (try render_diagram_svg(src, eff_theme), try render_diagram_svg(src, eff_theme)) {
+                            (.Ok(s1), .Ok(s2)) => {
+                                if !svg_is_xss_safe(s1) {
+                                    sut.xss_immune_ok = false
+                                }
+                                if s1 != s2 || !svg_matches_theme(s1, wanted_theme) {
+                                    sut.theme_det_ok = false
+                                }
+                            }
+                            _ => sut.layout_valid_ok = false
+                        }
+                    }
+                    .Err(_) => sut.layout_valid_ok = false
+                }
+                sut.rendered_cyclic_flow = true
+            }
+            .RenderMultiDiagram => {
+                let seq = "sequenceDiagram\n  Alice->>Bob: <script>hi</script>\n  Note over Alice,Bob: A & B\n"
+                match try render_diagram_svg(seq, eff_theme) {
+                    .Ok(svg) => {
+                        if !svg_is_xss_safe(svg) {
+                            sut.xss_immune_ok = false
+                        }
+                        if !svg_matches_theme(svg, wanted_theme) {
+                            sut.theme_det_ok = false
+                        }
+                    }
+                    .Err(_) => sut.layout_valid_ok = false
+                }
+            }
+            .RejectHostilePicture => {
+                if sut.bug_accept_hostile_picture {
+                    sut.hostile_pic_rejected_ok = false
+                } else {
+                    let bads: Vec<str> = [
+                        "javascript:alert(1)"
+                        "data:text/html,<script>1</script>"
+                        "../etc/passwd.png"
+                        "https://127.0.0.1/a.png"
+                    ]
+                    for i in 0..bads.len() {
+                        let res = try render_picture_html(PictureSpec { src: bads[i].clone(), alt: "x" })
+                        if res.is_ok() {
+                            sut.hostile_pic_rejected_ok = false
+                        }
+                    }
+                }
+            }
+            .RenderSafePicture => {
+                let spec = PictureSpec {
+                    src: "https://cdn.example.com/pic.webp"
+                    alt: "Alt <script>alert(1)</script> & \"quote\""
+                    caption: "Cap <img onerror=1>"
+                    width: 800u32
+                    height: 600u32
+                }
+                match (try render_picture_html(spec), try render_picture_placeholder_svg(spec, eff_theme)) {
+                    (.Ok(h), .Ok(s)) => {
+                        if !html_is_xss_safe(h) || !svg_is_xss_safe(s) {
+                            sut.xss_immune_ok = false
+                        }
+                        if !svg_matches_theme(s, wanted_theme) {
+                            sut.theme_det_ok = false
+                        }
+                    }
+                    _ => sut.layout_valid_ok = false
+                }
+                sut.rendered_picture = true
+            }
+        }
+        sut.steps = sut.steps + 1u8
+    }
+}
+
+test "PROVED Theorem 30A: Visualization Pipeline Safety (XSS + Cyclic Layout + Picture Security + Theme Determinism explore & conform)" {
+    let sp = verify.spec<VizSafetyModel, VizSafetyState, VizSafetyAct>(VizSafetyModel {})
+    let explored = sp.try_explore(.{ name: "theorem30a_viz_safety_explore", deadlock: false })
+    explored.verdict.assert_proved()
+    if explored.verdict is .Proved { stats: .Graph { states, edges, depth, .. } } {
+        assert states > 0u64 && edges > 0u64
+        let _ = dbg("PROOF[Theorem 30A - VizPipelineSafety explore]: states=${states} edges=${edges} depth=${depth}")
+    }
+
+    let sut = make_viz_safety_sut(false, false, false)
+    let conf = sp.try_conform(explored.space, mut sut, .{ name: "theorem30a_viz_safety_conform" })
+    conf.assert_proved()
+    if conf is .Proved { stats: .Graph { states, edges, depth, .. } } {
+        assert states > 0u64 && edges > 0u64
+        let _ = dbg("PROOF[Theorem 30A - VizPipelineSafety real-SUT conform]: states=${states} edges=${edges} depth=${depth}")
+    }
+}
+
+// =============================================================================
+// 6. FORMAL VERIFICATION — THEOREM 30B:
+//    400-Trial PBT #1 — Hostile XSS & XML-Injection Immunity across
+//    Charts, Diagrams (all 7 kinds), and WebPictures
+// =============================================================================
+
+priv fn pick_hostile_text(mut t: std.Tape) -> str {
+    let payloads: Vec<str> = [
+        "<script>alert(1)</script>"
+        "\"><svg onload=alert(1)>"
+        "</title><script>pwn()</script>"
+        "javascript:alert('xss')"
+        "data:text/html,<script>x</script>"
+        "a & b < c > d \"e\" 'f'"
+        "<foreignObject><iframe src=x></iframe></foreignObject>"
+        "<img src=x onerror=alert(1)>"
+        "onclick=alert(1) onmouseover=evil()"
+        "Zażółć <script>gęślą</script> & jaźń"
+        "Über \"Straße\" <tag> & 'quote'"
+        "url(javascript:alert(1))"
+    ]
+    payloads[t.pick(payloads.len())].clone()
+}
+
+priv fn pick_hostile_url(mut t: std.Tape) -> str {
+    let bads: Vec<str> = [
+        "javascript:alert(1)"
+        "  JaVaScRiPt:alert(1)"
+        "data:text/html,<script>alert(1)</script>"
+        "data:image/svg+xml,<svg onload=1>"
+        "vbscript:msgbox(1)"
+        "file:///etc/passwd.png"
+        "../secret/pic.png"
+        "a/../../etc/shadow.jpg"
+        "/etc/passwd.webp"
+        "C:\\Windows\\win.png"
+        "https://127.0.0.1/img.png"
+        "https://169.254.169.254/latest.jpg"
+        "https://[::1]/local.webp"
+        "https://10.0.0.1/internal.png"
+        "https://nas.local/photo.jpg"
+        "https://cdn.example.com/payload.html"
+        "assets/script.js"
+    ]
+    bads[t.pick(bads.len())].clone()
+}
+
+/// Planted mutant: embeds raw unescaped `<title>` text directly into SVG.
+priv fn buggy_unescaped_svg_title(raw_title: str) -> str {
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 100\" width=\"200\" height=\"100\"><title>${raw_title}</title></svg>\n"
+}
+
+priv fn xss_immunity_pbt_trial(mut t: std.Tape, use_buggy_unescaped: bool) -> bool {
+    let p1 = pick_hostile_text(mut t)
+    let p2 = pick_hostile_text(mut t)
+    let theme = if t.pick(2u64) == 0u64 { VizTheme.Nocny2 } else { VizTheme.Papier2 }
+
+    if use_buggy_unescaped {
+        let broken_svg = buggy_unescaped_svg_title(p1)
+        return svg_is_xss_safe(broken_svg)
+    }
+
+    // 1. Hostile Chart across all 6 chart types
+    let ctypes: Vec<str> = ["bar", "stacked-bar", "line", "area", "pie", "donut"]
+    let ct = ctypes[t.pick(ctypes.len())]
+    let v1 = t.pick(500u64) + 1u64
+    let v2 = t.pick(500u64) + 1u64
+    let chart_spec = ChartSpec {
+        chart_type: match ct {
+            "bar" => .Bar
+            "stacked-bar" => .StackedBar
+            "line" => .Line
+            "area" => .Area
+            "pie" => .Pie
+            _ => .Donut
+        }
+        title: p1.clone()
+        labels: [p1.clone(), p2.clone()]
+        series: [ChartSeries { name: p2.clone(), values: [v1.to_f64(), v2.to_f64()] }]
+        x_label: p1.clone()
+        y_label: p2.clone()
+    }
+    let chart_data = match try resolve_inline_data(chart_spec) {
+        .Ok(d) => d
+        .Err(_) => return false
+    }
+    let chart_scene = match try layout_chart(chart_spec, chart_data, theme) {
+        .Ok(s) => s
+        .Err(_) => return false
+    }
+    let chart_svg = scene_to_svg(chart_scene, theme)
+    if !svg_is_xss_safe(chart_svg) || !svg_matches_theme(chart_svg, theme) {
+        return false
+    }
+    if chart_svg != scene_to_svg(chart_scene, theme) {
+        return false
+    }
+
+    // 2. Hostile Diagram (selected randomly across flowchart, sequence, state, gantt, er, mindmap, pie)
+    let dkind = t.pick(7u64)
+    let diag_svg = if dkind == 0u64 {
+        let g = FlowchartGraph {
+            direction: .TB
+            title: p1.clone()
+            nodes: [
+                FlowNode { id: "A", label: p1.clone(), shape: .Rect }
+                FlowNode { id: "B", label: p2.clone(), shape: .Rhombus }
+            ]
+            edges: [
+                FlowEdge { from: 0u64, to: 1u64, label: p2.clone(), style: .SolidArrow }
+                FlowEdge { from: 1u64, to: 0u64, label: p1.clone(), style: .DottedArrow }
+            ]
+        }
+        let lay = layout_flowchart(g)
+        if !layout_is_finite_and_non_overlapping(lay) {
+            return false
+        }
+        let pal = viz_palette(theme)
+        let sc = render_flowchart_layout_to_scene(lay, pal)
+        scene_to_svg(sc, theme)
+    } else if dkind == 1u64 {
+        let src = "sequenceDiagram\n  title ${p1}\n  Alice->>Bob: ${p2}\n  Note over Alice,Bob: ${p1}\n"
+        match try render_diagram_svg(src, theme) { .Ok(s) => s, .Err(_) => return false }
+    } else if dkind == 2u64 {
+        let src = "stateDiagram-v2\n  [*] --> S1\n  S1 --> S2 : ${p1}\n  S2 --> [*]\n"
+        match try render_diagram_svg(src, theme) { .Ok(s) => s, .Err(_) => return false }
+    } else if dkind == 3u64 {
+        let src = "gantt\n  title ${p1}\n  section ${p2}\n  TaskA : 3d\n"
+        match try render_diagram_svg(src, theme) { .Ok(s) => s, .Err(_) => return false }
+    } else if dkind == 4u64 {
+        let src = "erDiagram\n  USER ||--o{ NOTE : ${p1}\n"
+        match try render_diagram_svg(src, theme) { .Ok(s) => s, .Err(_) => return false }
+    } else if dkind == 5u64 {
+        let src = "mindmap\n  Root\n    <script>alert(1)</script> & \"x\"\n    ChildB\n"
+        match try render_diagram_svg(src, theme) { .Ok(s) => s, .Err(_) => return false }
+    } else {
+        let src = "pie title ${p1}\n  \"SliceA\" : 60\n  \"SliceB\" : 40\n"
+        match try render_diagram_svg(src, theme) { .Ok(s) => s, .Err(_) => return false }
+    }
+    if !svg_is_xss_safe(diag_svg) || !svg_matches_theme(diag_svg, theme) {
+        return false
+    }
+
+    // 3. Hostile WebPicture URL/path strictly rejected
+    let bad_url = pick_hostile_url(mut t)
+    if (try render_picture_html(PictureSpec { src: bad_url, alt: p1.clone() })).is_ok() {
+        return false
+    }
+
+    // 4. Safe WebPicture with hostile alt & caption produces XSS-safe HTML & SVG
+    let safe_spec = PictureSpec {
+        src: "https://cdn.example.com/safe.webp"
+        alt: p1
+        caption: p2
+        width: 640u32
+        height: 360u32
+    }
+    let pic_html = match try render_picture_html(safe_spec) { .Ok(h) => h, .Err(_) => return false }
+    let pic_svg = match try render_picture_placeholder_svg(safe_spec, theme) { .Ok(s) => s, .Err(_) => return false }
+    html_is_xss_safe(pic_html) && svg_is_xss_safe(pic_svg) && svg_matches_theme(pic_svg, theme)
+}
+
+test "PROVED Theorem 30B: 400-trial Hostile XSS & XML-Injection Immunity PBT across Charts, Diagrams, and WebPictures" {
+    verify.property(.{ name: "theorem30b_xss_property", seed: 20263001u64, trials: 400u64, shrink_replays: 128u64 }) { mut t =>
+        xss_immunity_pbt_trial(mut t, false)
+    }
+
+    let sampled = verify.check(.{ name: "theorem30b_xss_check", seed: 20263002u64, trials: 400u64, shrink_replays: 128u64 }) { mut t =>
+        xss_immunity_pbt_trial(mut t, false)
+    }
+    sampled.assert_ok()
+    if sampled is .Sampled { accepted, rejected, masked } {
+        assert accepted == 400u64 && rejected == 0u64
+        let _ = dbg("PROOF[Theorem 30B - Hostile XSS/XML-Injection Immunity PBT]: accepted=${accepted} rejected=${rejected} masked=${masked}")
+    }
+}
+
+// =============================================================================
+// 7. FORMAL VERIFICATION — THEOREM 30C:
+//    400-Trial PBT #2 — Finite Nice-Ticks, Cyclic Flowchart Termination &
+//    Pairwise Non-Overlap, and Nocny 2 / Papier 2 Determinism
+// =============================================================================
+
+/// Planted nice-ticks mutant: forgets constant-value padding (`hi - lo == 0`),
+/// producing `step == 0.0` / `lo == hi`!
+priv fn buggy_nice_ticks_no_const_pad(data: ChartData) -> NiceTicks {
+    let lo = std.f64.INFINITY
+    let hi = 0.0 - std.f64.INFINITY
+    for s in 0..data.series.len() {
+        for j in 0..data.series[s].values.len() {
+            let v = data.series[s].values[j]
+            if is_valid_finite(v) {
+                if v < lo { lo = v }
+                if v > hi { hi = v }
+            }
+        }
+    }
+    if !lo.is_finite() || !hi.is_finite() {
+        return NiceTicks { lo: 0.0, hi: 0.0, step: 0.0, tick_count: 0u64 }
+    }
+    let step = (hi - lo) / 5.0
+    NiceTicks { lo, hi, step, tick_count: 5u64 }
+}
+
+/// Planted layout mutant: collapses node 1 onto node 0's bounding box so boxes overlap!
+priv fn buggy_layout_collapses_nodes(mut lay: FlowchartLayout) {
+    if lay.nodes.len() >= 2u64 {
+        lay.nodes[1u64].rect = lay.nodes[0u64].rect
+    }
+}
+
+priv fn geometry_and_ticks_pbt_trial(
+    mut t: std.Tape,
+    use_buggy_ticks: bool,
+    use_buggy_overlap: bool,
+) -> bool {
+    // Part 1: Finite Nice-Ticks over adversarial numeric buckets
+    let bucket = t.pick(6u64)
+    let vals: Vec<f64> = if bucket == 0u64 {
+        // Constant positive or negative value
+        let c = (t.pick(2000u64).to_f64()) - 1000.0
+        [c, c, c]
+    } else if bucket == 1u64 {
+        // All zeros / gaps
+        [0.0, std.f64.NAN, 0.0]
+    } else if bucket == 2u64 {
+        // Negative + positive mixed
+        let a = 0.0 - (t.pick(10000u64).to_f64() + 1.0)
+        let b = t.pick(10000u64).to_f64() + 1.0
+        [a, b, (a + b) / 2.0]
+    } else if bucket == 3u64 {
+        // Huge magnitude near 1e14
+        let base = (t.pick(500u64).to_f64() + 1.0) * 1.0e12
+        [base, base + 1.0, base + 5.0e11]
+    } else if bucket == 4u64 {
+        // Tiny decimals
+        let base = (t.pick(100u64).to_f64() + 1.0) * 1.0e-5
+        [base, base * 2.5, base * 0.5]
+    } else {
+        // Empty / all NaN / Inf
+        [std.f64.NAN, std.f64.INFINITY, 0.0 - std.f64.INFINITY]
+    }
+
+    let data = ChartData {
+        labels: ["A", "B", "C"]
+        series: [ChartSeries { name: "S", values: vals }]
+    }
+    let mode = if t.pick(2u64) == 0u64 { TickScaleMode.FromZero } else { TickScaleMode.Auto }
+    let ticks = if use_buggy_ticks {
+        buggy_nice_ticks_no_const_pad(data)
+    } else {
+        compute_nice_ticks(data, mode)
+    }
+    if !ticks.lo.is_finite() || !ticks.hi.is_finite() || !ticks.step.is_finite() {
+        return false
+    }
+    if !(ticks.hi > ticks.lo) || !(ticks.step > 0.0) || ticks.tick_count < 1u64 || ticks.tick_count > 20u64 {
+        return false
+    }
+    for i in 0..data.series[0u64].values.len() {
+        let v = data.series[0u64].values[i]
+        if is_valid_finite(v) {
+            let eps = ticks.step * 1e-6 + 1e-9
+            if v < ticks.lo - eps || v > ticks.hi + eps {
+                return false
+            }
+        }
+    }
+
+    // Part 2: Random cyclic flowchart with guaranteed cycle, optional self-loops, all directions & shapes
+    let n = 3u64 + t.pick(7u64)
+    let dirs: Vec<FlowDirection> = [.TB, .BT, .LR, .RL]
+    let shapes: Vec<NodeShape> = [.Rect, .Rounded, .Stadium, .Subroutine, .Cylinder, .Circle, .Rhombus, .Hexagon]
+    let styles: Vec<EdgeStyle> = [.SolidArrow, .SolidOpen, .DottedArrow, .ThickArrow, .BiArrow]
+    let dir = dirs[t.pick(dirs.len())]
+
+    let nodes: Vec<FlowNode> = Vec.with_capacity(n)
+    for i in 0..n {
+        let sh = shapes[t.pick(shapes.len())]
+        nodes.push(FlowNode { id: "N${i}", label: "Node ${i}", shape: sh })
+    }
+    let edges: Vec<FlowEdge> = []
+    // Guaranteed Hamiltonian cycle 0 -> 1 -> ... -> n-1 -> 0
+    for i in 0..n {
+        let nxt = (i + 1u64) % n
+        edges.push(FlowEdge {
+            from: i
+            to: nxt
+            label: if i == 0u64 { "back" } else { "" }
+            style: styles[t.pick(styles.len())]
+        })
+    }
+    // Add random extra edges including occasional self-loops
+    let extra = 1u64 + t.pick(6u64)
+    for _ in 0..extra {
+        let u = t.pick(n)
+        let v = t.pick(n)
+        edges.push(FlowEdge { from: u, to: v, label: "e", style: styles[t.pick(styles.len())] })
+    }
+
+    let g = FlowchartGraph { direction: dir, title: "Cyclic ${n}", nodes: move nodes, edges: move edges }
+    let lay = layout_flowchart(g)
+    if use_buggy_overlap {
+        buggy_layout_collapses_nodes(mut lay)
+    }
+    if !lay.had_cycle || !layout_is_finite_and_non_overlapping(lay) {
+        return false
+    }
+
+    // Part 3: Deterministic Nocny 2 vs Papier 2 SVG emission
+    let pal_dark = viz_palette(.Nocny2)
+    let pal_light = viz_palette(.Papier2)
+    let sc_dark = render_flowchart_layout_to_scene(lay, pal_dark)
+    let sc_light = render_flowchart_layout_to_scene(lay, pal_light)
+    let svg_d1 = scene_to_svg(sc_dark, .Nocny2)
+    let svg_d2 = scene_to_svg(sc_dark, .Nocny2)
+    let svg_l1 = scene_to_svg(sc_light, .Papier2)
+
+    svg_d1 == svg_d2
+        && svg_d1 != svg_l1
+        && svg_is_xss_safe(svg_d1)
+        && svg_is_xss_safe(svg_l1)
+        && svg_matches_theme(svg_d1, .Nocny2)
+        && svg_matches_theme(svg_l1, .Papier2)
+}
+
+test "PROVED Theorem 30C: 400-trial Finite Nice-Ticks, Cyclic Flowchart Non-Overlap & Theme Determinism PBT" {
+    verify.property(.{ name: "theorem30c_geom_ticks_property", seed: 20263003u64, trials: 400u64, shrink_replays: 128u64 }) { mut t =>
+        geometry_and_ticks_pbt_trial(mut t, false, false)
+    }
+
+    let sampled = verify.check(.{ name: "theorem30c_geom_ticks_check", seed: 20263004u64, trials: 400u64, shrink_replays: 128u64 }) { mut t =>
+        geometry_and_ticks_pbt_trial(mut t, false, false)
+    }
+    sampled.assert_ok()
+    if sampled is .Sampled { accepted, rejected, masked } {
+        assert accepted == 400u64 && rejected == 0u64
+        let _ = dbg("PROOF[Theorem 30C - Finite Nice-Ticks + Cyclic Non-Overlap + Theme Determinism PBT]: accepted=${accepted} rejected=${rejected} masked=${masked}")
+    }
+}
+
+// =============================================================================
+// 8. FORMAL VERIFICATION — THEOREM 30D:
+//    7 Fail-First `verify.breaks` Mutation Gates (`verify.assert_all_break`)
+// =============================================================================
+
+/// Planted SSRF redirect mutant: omits `is_private_host` check on redirect target.
+priv fn buggy_redirect_allows_private(from_url: str, to_url: str) -> bool {
+    let from_ok = is_web_url(from_url)
+    let to_ok = is_web_url(to_url)
+    from_ok && to_ok
+}
+
+priv fn ssrf_redirect_pbt_trial(mut t: std.Tape, use_buggy: bool) -> bool {
+    let priv_targets: Vec<str> = [
+        "https://127.0.0.1/secret.png"
+        "https://169.254.169.254/meta.jpg"
+        "https://10.0.0.1/a.png"
+        "https://192.168.1.1/b.webp"
+        "https://[::1]/c.png"
+        "https://nas.local/d.jpg"
+        "http://cdn.example.com/downgrade.png"
+    ]
+    let target = priv_targets[t.pick(priv_targets.len())]
+    let allowed = if use_buggy {
+        buggy_redirect_allows_private("https://public.example.com/img.png", target)
+    } else {
+        redirect_allowed("https://public.example.com/img.png", target)
+    }
+    !allowed
+}
+
+test "PROVED Theorem 30D: 7 fail-first verify.breaks mutation gates catch XSS, Hostile URL, NiceTicks, Overlap, Cycle, Theme, and SSRF bugs" {
+    let sp = verify.spec<VizSafetyModel, VizSafetyState, VizSafetyAct>(VizSafetyModel {})
+    let explored = sp.try_explore(.{ name: "t30d_base_explore", deadlock: false })
+    explored.verdict.assert_proved()
+
+    // Gate 1: `raw_unescaped_svg_xss` — skipping xml_escape in SVG text/title
+    let gate_xss = verify.check(.{ name: "t30d_mut_raw_unescaped_svg_xss", seed: 20263011u64, trials: 100u64, shrink_replays: 32u64 }) { mut t =>
+        xss_immunity_pbt_trial(mut t, true)
+    }
+
+    // Gate 2: `hostile_picture_url_accepted` — accepting javascript:/data:text/html/../ picture URLs
+    let sut_hostile_pic = make_viz_safety_sut(true, false, false)
+    let gate_hostile_pic = sp.try_conform(explored.space, mut sut_hostile_pic, .{ name: "t30d_mut_hostile_picture_accepted" })
+
+    // Gate 3: `chart_ticks_nan_on_constant` — omitting constant-value padding in nice_ticks
+    let gate_ticks = verify.check(.{ name: "t30d_mut_chart_ticks_constant_zero_step", seed: 20263013u64, trials: 100u64, shrink_replays: 32u64 }) { mut t =>
+        geometry_and_ticks_pbt_trial(mut t, true, false)
+    }
+
+    // Gate 4: `flowchart_nodes_overlap` — collapsing node spacing so bounding boxes intersect
+    let gate_overlap = verify.check(.{ name: "t30d_mut_flowchart_nodes_overlap", seed: 20263014u64, trials: 100u64, shrink_replays: 32u64 }) { mut t =>
+        geometry_and_ticks_pbt_trial(mut t, false, true)
+    }
+
+    // Gate 5: `flowchart_cycle_not_broken` — omitting DFS back-edge reversal on cyclic graphs
+    let sut_cycle = make_viz_safety_sut(false, true, false)
+    let gate_cycle = sp.try_conform(explored.space, mut sut_cycle, .{ name: "t30d_mut_flowchart_cycle_unbroken" })
+
+    // Gate 6: `theme_palette_swapped_or_static` — ignoring VizTheme selection (always dark)
+    let sut_theme = make_viz_safety_sut(false, false, true)
+    let gate_theme = sp.try_conform(explored.space, mut sut_theme, .{ name: "t30d_mut_theme_static" })
+
+    // Gate 7: `ssrf_private_redirect_allowed` — permitting public->private SSRF / HTTPS downgrade redirects
+    let gate_ssrf = verify.check(.{ name: "t30d_mut_ssrf_redirect_allowed", seed: 20263017u64, trials: 100u64, shrink_replays: 32u64 }) { mut t =>
+        ssrf_redirect_pbt_trial(mut t, true)
+    }
+
+    // Also confirm the non-mutated SSRF redirect property passes 400/400
+    let ssrf_ok = verify.check(.{ name: "t30d_ssrf_redirect_clean", seed: 20263018u64, trials: 400u64, shrink_replays: 64u64 }) { mut t =>
+        ssrf_redirect_pbt_trial(mut t, false)
+    }
+    ssrf_ok.assert_ok()
+
+    verify.assert_all_break([
+        verify.breaks("raw_unescaped_svg_xss", gate_xss, .{})
+        verify.breaks("hostile_picture_url_accepted", gate_hostile_pic, .{})
+        verify.breaks("chart_ticks_nan_on_constant", gate_ticks, .{})
+        verify.breaks("flowchart_nodes_overlap", gate_overlap, .{})
+        verify.breaks("flowchart_cycle_not_broken", gate_cycle, .{})
+        verify.breaks("theme_palette_swapped_or_static", gate_theme, .{})
+        verify.breaks("ssrf_private_redirect_allowed", gate_ssrf, .{})
+    ])
+    let _ = dbg("PROOF[Theorem 30D - 7 Fail-First Mutation Gates]: ALL 7 GATES CAUGHT")
+}

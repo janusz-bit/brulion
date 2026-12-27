@@ -1,0 +1,31 @@
+Package {
+    name: "brulion_wasm"
+    version: "0.55.0"
+    caps: []
+    test_caps: [.Clock, .Env, .Fs, .Scheduler, .Stdio]
+    ffi: Ffi {
+        symbols: [
+            "brulion_wasm_build_id"
+            "brulion_wasm_new"
+            "brulion_wasm_dispose"
+            "brulion_wasm_rpc"
+            "brulion_wasm_drain_events"
+            "brulion_wasm_export_snapshot"
+            "brulion_wasm_import_snapshot"
+            "brulion_wasm_list_vault_files"
+            "brulion_wasm_read_vault_file"
+            "brulion_wasm_write_vault_file"
+            "brulion_wasm_delete_vault_file"
+            "brulion_wasm_reload_vault"
+            "brulion_wasm_persistence_revision"
+        ]
+    }
+    deps: [
+        Dep { name: "brulion_vault", source: .Path { path: "../brulion_vault" } }
+        Dep { name: "brulion_dates", source: .Path { path: "../brulion_dates" } }
+        Dep { name: "brulion_shell", source: .Path { path: "../brulion_shell" } }
+    ]
+    test_deps: [
+        Dep { name: "verify", source: .Blood }
+    ]
+}

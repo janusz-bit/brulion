@@ -1,0 +1,134 @@
+namespace brulion_wasm_plugin_abi
+
+// =============================================================================
+// Brulion WASM Plugin ABI v1 Guest Bridge (`wasm32-unknown`)
+//
+// Wires `brulion_plugin_sdk.PluginHost` directly to the ABI v1 WASM imports:
+//   - `brulion.host_call(op_ptr, op_len, args_ptr, args_len) -> i64`
+//   - `brulion.host_read_result(dst_ptr, dst_len) -> i32`
+// (emitted as `env.*` by LLVM/wasm-ld and rewritten to `brulion.*` with
+// fail-closed import validation by `brulion-wasm-relink`).
+//
+// Guest allocations (`brulion_alloc`, `brulion_dealloc`, and returned UTF-8
+// JSON buffers) use Blood's own wasm32 runtime allocator (`blood_alloc` /
+// `blood_free`, resolved internally at link time with zero WASM imports).
+// =============================================================================
+
+/// Exact ABI v1 alignment used for guest linear-memory allocations.
+pub const GUEST_ALLOC_ALIGN: i32 = 16i32
+
+/// Low-level WASM ABI v1 host import service (`host_call`, `host_read_result`).
+/// On `wasm32-unknown`, `[u8]` / `mut [u8]` lower to exact `(ptr: i32, len: i32)` pairs.
+pub extern service WasmBrulionHost {
+    fn host_call(op: [u8], args: [u8]) -> i64 = "host_call"
+    fn host_read_result(mut dst: [u8]) -> i32 = "host_read_result"
+}
+
+/// Internal Blood wasm32 runtime allocator symbols (resolved at link time inside the cdylib).
+pub extern service BloodRtAlloc {
+    fn alloc(size: i32, align: i32) -> i32 = "blood_alloc"
+    fn free(ptr: i32, size: i32) = "blood_free"
+}
+
+/// `brulion_plugin_sdk.PluginHost` layer backed by real WASM ABI v1 host imports.
+pub layer WasmPluginHostLayer: brulion_plugin_sdk.PluginHost needs { WasmBrulionHost } {
+    fn call(op: str, args_json: str) -> str fails { brulion_plugin_sdk.PluginError } {
+        let op_bytes: [u8] = op
+        let args_str = if args_json.is_empty() { "{}" } else { args_json }
+        let args_bytes: [u8] = args_str
+        let packed = WasmBrulionHost.host_call(op_bytes, args_bytes)
+        let (status, len_u32) = brulion_plugin_sdk.unpack_u32_pair_i64(packed)
+        let len = len_u32.to_u64()
+        if len > brulion_plugin_sdk.MAX_IPC_BYTES {
+            fail .PayloadTooLarge { size: len, limit: brulion_plugin_sdk.MAX_IPC_BYTES }
+        }
+        let body = ""
+        if len > 0u64 {
+            let buf = std.bytes.Bytes.zeroed(len)
+            let copied = WasmBrulionHost.host_read_result(mut buf.slice_mut(0u64, len))
+            if copied < 0i32 {
+                fail .HostError { op: op.clone(), message: "host_read_result failed" }
+            }
+            let actual = std.num.min<u64>(copied.to_u64(), len)
+            buf.truncate(actual)
+            if status != brulion_plugin_sdk.HOST_STATUS_OK {
+                body = std.bytes.Bytes.into_str_lossy(move buf)
+            } else {
+                body = std.bytes.Bytes.into_str(move buf) catch {
+                    std.Malformed { .. } => fail .HostError {
+                        op: op.clone()
+                        message: "host response is not valid UTF-8"
+                    }
+                }
+            }
+        }
+        if status != brulion_plugin_sdk.HOST_STATUS_OK {
+            if body.starts_with("brulion.") {
+                fail .Custom { message: move body }
+            }
+            fail .HostError { op: op.clone(), message: move body }
+        }
+        body
+    }
+}
+
+/// Allocates `len` bytes in guest linear memory for the host to write into (`<= 0` or `> 16 MiB` returns `0`).
+pub fn guest_alloc(len: i32) -> i32 needs { BloodRtAlloc } {
+    if len <= 0i32 {
+        return 0i32
+    }
+    if len.to_u64() > brulion_plugin_sdk.MAX_IPC_BYTES {
+        return 0i32
+    }
+    BloodRtAlloc.alloc(len, GUEST_ALLOC_ALIGN)
+}
+
+/// Frees a guest buffer previously allocated by `guest_alloc` or `leak_guest_str`.
+pub fn guest_dealloc(ptr: i32, len: i32) needs { BloodRtAlloc } {
+    if ptr <= 0i32 || len <= 0i32 {
+        return
+    }
+    BloodRtAlloc.free(ptr, len)
+}
+
+/// Copies a UTF-8 request slice written by the host at `(ptr, len)` into an owned Blood `str`.
+pub fn read_guest_utf8(
+    ptr: i32,
+    len: i32,
+) -> str needs { std.Unsafe } fails { brulion_plugin_sdk.PluginError } {
+    if ptr <= 0i32 || len <= 0i32 {
+        return ""
+    }
+    let n = len.to_u64()
+    if n > brulion_plugin_sdk.MAX_IPC_BYTES {
+        fail .PayloadTooLarge { size: n, limit: brulion_plugin_sdk.MAX_IPC_BYTES }
+    }
+    let src = std.ffi.Ptr.from_raw<u8>(ptr.to_u32().to_u64())
+    let out = std.bytes.Bytes.with_capacity(n)
+    for i in 0..n {
+        out.push_byte(src.read_at(i))
+    }
+    std.bytes.Bytes.into_str(move out) catch {
+        std.Malformed { .. } => fail .InvalidJson { message: "request payload is not valid UTF-8" }
+    }
+}
+
+/// Allocates an exact-sized guest buffer via `BloodRtAlloc`, copies `text`'s UTF-8 bytes into it,
+/// and returns ABI v1 packed `((ptr as u64) << 32 | (len as u64)) as i64`.
+/// Host releases this buffer by calling `brulion_dealloc(ptr, len)`.
+pub fn leak_guest_str(text: str) -> i64 needs { BloodRtAlloc, std.Unsafe } {
+    let raw: [u8] = text
+    let n = raw.len()
+    if n == 0u64 || n > brulion_plugin_sdk.MAX_IPC_BYTES {
+        return 0i64
+    }
+    let ptr = BloodRtAlloc.alloc(n.to_i32(), GUEST_ALLOC_ALIGN)
+    if ptr <= 0i32 {
+        return 0i64
+    }
+    let dst = std.ffi.MutPtr.from_raw<u8>(ptr.to_u32().to_u64())
+    for i in 0..n {
+        dst.write_at(i, raw[i])
+    }
+    brulion_plugin_sdk.pack_u32_pair_i64(ptr.to_u32(), n.to_u32())
+}

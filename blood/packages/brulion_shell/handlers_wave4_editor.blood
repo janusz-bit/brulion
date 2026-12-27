@@ -1,0 +1,453 @@
+namespace brulion_shell
+
+// =============================================================================
+// Wave 4 RPC Handlers (Part 1 — 22 NativeBlood methods):
+//   - Block Outliner: editor.{open,blocks,command,blockRefs,headings,inputRule,pasteHtml} (7)
+//   - Modal Vim: vim.{feed,reset} (2)
+//   - Writing Assistant: writing.{presets,diff,request,finish} (4)
+//   - JSON Canvas 1.0: canvas.{list,read,save} (3)
+//   - Drawings & Excalidraw: drawing.{list,read,save,importExcalidraw} (4)
+//   - FSRS-6 Optimizer & Occlusion: flashcards.{fitFsrs,saveOcclusion} (2)
+// =============================================================================
+
+@derive(Eq, Show, std.Json)
+pub struct CanvasSaveDto {
+    pub path: str
+    pub node_count: u64
+    pub edge_count: u64
+}
+
+@derive(Eq, Show, std.Json)
+pub struct DrawingSaveDto {
+    pub path: str
+    pub element_count: u64
+}
+
+@derive(Eq, Show, std.Json)
+pub struct OcclusionSaveDto {
+    pub page_path: str
+}
+
+priv fn wave4_canvas_err(method: str, e: brulion_canvas.CanvasError) -> ShellReply {
+    match e {
+        .InvalidPath(msg) => err_reply(method, .NativeBlood, "invalid_path", msg)
+        .InvalidExtension(msg) => err_reply(method, .NativeBlood, "invalid_extension", msg)
+        .NotFound(msg) => err_reply(method, .NativeBlood, "not_found", msg)
+        .IoError(msg) => err_reply(method, .NativeBlood, "io_error", msg)
+        .MalformedJson(msg) => err_reply(method, .NativeBlood, "malformed_json", msg)
+        .DuplicateNodeId(msg) => err_reply(method, .NativeBlood, "duplicate_node_id", msg)
+        .DanglingEdge(msg) => err_reply(method, .NativeBlood, "dangling_edge", msg)
+        .UnsafeUrl(msg) => err_reply(method, .NativeBlood, "unsafe_url", msg)
+        .NonFiniteCoord(msg) => err_reply(method, .NativeBlood, "non_finite_coord", msg)
+        .InvalidDimension(msg) => err_reply(method, .NativeBlood, "invalid_dimension", msg)
+        .LimitExceeded(msg) => err_reply(method, .NativeBlood, "limit_exceeded", msg)
+        .InvalidOcclusion(msg) => err_reply(method, .NativeBlood, "invalid_occlusion", msg)
+        .InsufficientSamples(msg) => err_reply(method, .NativeBlood, "insufficient_samples", msg)
+        .ValidationFailed(msg) => err_reply(method, .NativeBlood, "validation_failed", msg)
+    }
+}
+
+priv fn dispatch_wave4_editor_canvas(
+    mut s: AppShell
+    method: str
+    params_json: str
+) -> Option<ShellReply> needs { std.sys.Fs } {
+    // ── Stateless / session-level Editor, Vim & Writing RPCs ───────────────────
+    if method == "editor.inputRule" {
+        if param_bool_or(params_json, "canonical", "", false) {
+            return .Some(ok_reply(method, canonical_editor_input_rule_json(params_json)))
+        }
+        let line = param_str_or(params_json, ["line", "text"], "")
+        let col = param_u64(params_json, "cursorCol", "cursor_col") ?? line.len()
+        let res = brulion_editor.apply_input_rule(line, col)
+        return .Some(ok_reply(method, std.json.encode(res)))
+    }
+
+    if method == "editor.pasteHtml" {
+        if param_bool_or(params_json, "canonical", "", false) {
+            return .Some(ok_reply(method, canonical_paste_html_json(params_json)))
+        }
+        let html = param_str_or(params_json, ["html", "text"], "")
+        let res = brulion_editor.paste_html_to_markdown(html)
+        return .Some(ok_reply(method, std.json.encode(res)))
+    }
+
+    if method == "vim.feed" {
+        if param_str(params_json, "text", "initialText") is .Some(init_txt) {
+            s.vim_state = brulion_editor.VimState.new(init_txt)
+        }
+        let keys = param_str_or(params_json, ["keys", "input"], "")
+        let res = s.vim_state.feed(keys)
+        return .Some(ok_reply(method, std.json.encode(res)))
+    }
+
+    if method == "vim.reset" {
+        if param_str(params_json, "text", "initialText") is .Some(init_txt) {
+            s.vim_state = brulion_editor.VimState.new(init_txt)
+        } else {
+            s.vim_state.reset()
+        }
+        let snap = s.vim_state.snapshot()
+        return .Some(ok_reply(method, std.json.encode(snap)))
+    }
+
+    if method == "writing.presets" {
+        if param_bool_or(params_json, "canonical", "", false) {
+            return .Some(ok_reply(method, canonical_writing_presets_json()))
+        }
+        let lang = param_str_or(params_json, ["lang", "language"], s.language)
+        let presets = brulion_editor.writing_presets(lang)
+        return .Some(ok_reply(method, std.json.encode(presets)))
+    }
+
+    if method == "writing.diff" {
+        if param_bool_or(params_json, "canonical", "", false) {
+            let before = param_str_or(params_json, ["before", "original"], "")
+            let after = param_str_or(params_json, ["after", "revised"], "")
+            return .Some(ok_reply(method, canonical_writing_diff_json(before, after)))
+        }
+        let orig = param_str_or(params_json, ["original", "before"], "")
+        let rev = param_str_or(params_json, ["revised", "after"], "")
+        let diff = brulion_editor.writing_diff(orig, rev)
+        return .Some(ok_reply(method, std.json.encode(diff)))
+    }
+
+    if method == "writing.request" {
+        if param_bool_or(params_json, "canonical", "", false) {
+            return .Some(ok_reply(method, canonical_writing_request_json(params_json)))
+        }
+        let session = brulion_editor.WritingSession {
+            session_id: param_str_or(params_json, ["sessionId", "session_id"], "ws-1")
+            preset_id: param_str_or(params_json, ["presetId", "preset"], "polish_typography")
+            lang: param_str_or(params_json, ["lang", "language"], s.language)
+            original: param_str_or(params_json, ["original", "text"], "")
+            custom_instruction: param_str_or(params_json, ["instruction", "customInstruction"], "")
+            page_title: param_str_or(params_json, ["pageTitle", "title"], "")
+            context_before: param_str_or(params_json, ["contextBefore", "before"], "")
+            context_after: param_str_or(params_json, ["contextAfter", "after"], "")
+        }
+        let res = brulion_editor.writing_request(session)
+        return .Some(ok_reply(method, std.json.encode(res)))
+    }
+
+    if method == "writing.finish" {
+        if param_bool_or(params_json, "canonical", "", false) {
+            return .Some(ok_reply(method, canonical_writing_finish_json(params_json)))
+        }
+        let orig = param_str_or(params_json, ["original", "before"], "")
+        let rev = param_str_or(params_json, ["revised", "after"], "")
+        let accept = param_bool_or(params_json, "accept", "apply", true)
+        let res = brulion_editor.writing_finish(orig, rev, accept)
+        return .Some(ok_reply(method, std.json.encode(res)))
+    }
+
+    if method == "drawing.importExcalidraw" {
+        let raw = match param_str(params_json, "json", "excalidrawJson") {
+            .Some(v) => v
+            .None => match param_str(params_json, "content", "") {
+                .Some(v) => v
+                .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing Excalidraw json"))
+            }
+        }
+        let doc = match (try brulion_canvas.import_excalidraw_json(raw)) {
+            .Ok(d) => d
+            .Err(e) => return .Some(wave4_canvas_err(method, e))
+        }
+        if param_str(params_json, "savePath", "targetPath") is .Some(save_rel) {
+            if !save_rel.is_empty() {
+                if s.vault_root is .Some(root) {
+                    let _ = match (try brulion_canvas.drawing_save(root, save_rel, doc.clone())) {
+                        .Ok(p) => p
+                        .Err(e) => return .Some(wave4_canvas_err(method, e))
+                    }
+                }
+            }
+        }
+        return .Some(ok_reply(method, std.json.encode(doc)))
+    }
+
+    if method == "flashcards.fitFsrs" {
+        let traces_json = param_field_json(params_json, "traces", "reviews") ?? "[]"
+        let traces = match (try std.json.decode<Vec<brulion_canvas.CardReviewTrace>>(traces_json)) {
+            .Ok(v) => v
+            .Err(_) => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Invalid traces JSON array"))
+        }
+        let max_iters = param_u64(params_json, "maxIters", "max_iters") ?? 25u64
+        let fit = match (try brulion_canvas.fit_fsrs_weights(traces, max_iters)) {
+            .Ok(r) => r
+            .Err(e) => return .Some(wave4_canvas_err(method, e))
+        }
+        return .Some(ok_reply(method, std.json.encode(fit)))
+    }
+
+    // ── Vault-dependent Editor, Canvas, Drawing & Occlusion RPCs ───────────────
+    let is_vault_ec = method == "editor.open"
+        || method == "editor.blocks"
+        || method == "editor.command"
+        || method == "editor.blockRefs"
+        || method == "editor.headings"
+        || method == "canvas.list"
+        || method == "canvas.read"
+        || method == "canvas.save"
+        || method == "drawing.list"
+        || method == "drawing.read"
+        || method == "drawing.save"
+        || method == "flashcards.saveOcclusion"
+    if !is_vault_ec {
+        return .None
+    }
+
+    let root = match s.vault_root {
+        .Some(r) => r.clone()
+        .None => return .Some(err_reply(method, .NativeBlood, "vault_closed", "No vault is currently open"))
+    }
+
+    if method == "editor.open" {
+        let path = match param_str(params_json, "path", "pageId") {
+            .Some(v) => v
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing path"))
+        }
+        let content_opt: Option<str> = try brulion_vault.read_note(root, path)
+        let content = match content_opt {
+            .Some(c) => c
+            .None => return .Some(err_reply(method, .NativeBlood, "not_found", "Page not found"))
+        }
+        let doc = brulion_editor.open_document(path, content)
+        s.editor_doc = .Some(doc.clone())
+        return .Some(ok_reply(method, std.json.encode(doc)))
+    }
+
+    if method == "editor.blocks" {
+        if param_str(params_json, "path", "pageId") is .Some(path) {
+            let content_opt: Option<str> = try brulion_vault.read_note(root, path)
+            let content = match content_opt {
+                .Some(c) => c
+                .None => return .Some(err_reply(method, .NativeBlood, "not_found", "Page not found"))
+            }
+            let doc = brulion_editor.open_document(path, content)
+            return .Some(ok_reply(method, std.json.encode(brulion_editor.editor_blocks(doc))))
+        }
+        match s.editor_doc {
+            .Some(doc) => return .Some(ok_reply(method, std.json.encode(brulion_editor.editor_blocks(doc))))
+            .None => return .Some(err_reply(method, .NativeBlood, "not_found", "No open editor document"))
+        }
+    }
+
+    if method == "editor.command" {
+        let doc = match s.editor_doc {
+            .Some(d) => d.clone()
+            .None => {
+                let path = match param_str(params_json, "path", "pageId") {
+                    .Some(v) => v
+                    .None => return .Some(err_reply(method, .NativeBlood, "not_found", "No open editor document"))
+                }
+                let content_opt: Option<str> = try brulion_vault.read_note(root, path)
+                let content = match content_opt {
+                    .Some(c) => c
+                    .None => return .Some(err_reply(method, .NativeBlood, "not_found", "Page not found"))
+                }
+                brulion_editor.open_document(path, content)
+            }
+        }
+        let cmd_name = param_str_or(params_json, ["command", "cmd"], "")
+        let idx = param_u64(params_json, "index", "blockIndex") ?? 0u64
+        let updated = if cmd_name == "undo" {
+            match (try brulion_editor.undo_document(mut doc)) {
+                .Ok(d) => d
+                .Err(_) => return .Some(err_reply(method, .NativeBlood, "editor_error", "Undo stack empty"))
+            }
+        } else {
+            let cmd = if cmd_name == "indent" {
+                brulion_editor.EditorCommand.Indent(idx)
+            } else if cmd_name == "outdent" {
+                brulion_editor.EditorCommand.Outdent(idx)
+            } else if cmd_name == "moveUp" {
+                brulion_editor.EditorCommand.MoveUp(idx)
+            } else if cmd_name == "moveDown" {
+                brulion_editor.EditorCommand.MoveDown(idx)
+            } else if cmd_name == "toggleCollapse" {
+                brulion_editor.EditorCommand.ToggleCollapse(idx)
+            } else if cmd_name == "toggleTask" {
+                brulion_editor.EditorCommand.ToggleTask(idx)
+            } else if cmd_name == "insertBelow" {
+                let txt = param_str_or(params_json, ["text", "raw"], "")
+                brulion_editor.EditorCommand.InsertBelow { index: idx, text: txt }
+            } else if cmd_name == "deleteBlock" {
+                brulion_editor.EditorCommand.DeleteBlock(idx)
+            } else if cmd_name == "updateText" {
+                let raw = param_str_or(params_json, ["raw", "text"], "")
+                brulion_editor.EditorCommand.UpdateText { index: idx, raw }
+            } else {
+                return .Some(err_reply(method, .NativeBlood, "invalid_params", "Unknown editor command '${cmd_name}'"))
+            }
+            match (try brulion_editor.apply_command(mut doc, cmd)) {
+                .Ok(d) => d
+                .Err(_) => return .Some(err_reply(method, .NativeBlood, "editor_error", "Editor command failed"))
+            }
+        }
+        let rendered = brulion_editor.render_document(updated)
+        if !updated.path.is_empty() {
+            let _w: Option<str> = try brulion_vault.write_note(root, updated.path, rendered)
+            wave3_reload_index(mut s, root)
+            s.events.push(.PageUpdated, std.json.encode(updated.path))
+        }
+        s.editor_doc = .Some(updated.clone())
+        return .Some(ok_reply(method, std.json.encode(updated)))
+    }
+
+    if method == "editor.blockRefs" {
+        let md = match param_str(params_json, "markdown", "content") {
+            .Some(c) => c
+            .None => match param_str(params_json, "path", "pageId") {
+                .Some(p) => {
+                    let c_opt: Option<str> = try brulion_vault.read_note(root, p)
+                    c_opt ?? ""
+                }
+                .None => match s.editor_doc {
+                    .Some(d) => brulion_editor.render_document(d)
+                    .None => ""
+                }
+            }
+        }
+        let refs = brulion_editor.resolve_block_refs(s.index, md)
+        return .Some(ok_reply(method, std.json.encode(refs)))
+    }
+
+    if method == "editor.headings" {
+        let md = match param_str(params_json, "markdown", "content") {
+            .Some(c) => c
+            .None => match param_str(params_json, "path", "pageId") {
+                .Some(p) => {
+                    let c_opt: Option<str> = try brulion_vault.read_note(root, p)
+                    c_opt ?? ""
+                }
+                .None => match s.editor_doc {
+                    .Some(d) => brulion_editor.render_document(d)
+                    .None => ""
+                }
+            }
+        }
+        let heads = brulion_editor.extract_headings(md)
+        return .Some(ok_reply(method, std.json.encode(heads)))
+    }
+
+    if method == "canvas.list" {
+        let items = match (try brulion_canvas.canvas_list(root)) {
+            .Ok(v) => v
+            .Err(e) => return .Some(wave4_canvas_err(method, e))
+        }
+        return .Some(ok_reply(method, std.json.encode(items)))
+    }
+
+    if method == "canvas.read" {
+        let path = match param_str(params_json, "path", "canvasPath") {
+            .Some(v) => v
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing path"))
+        }
+        let doc = match (try brulion_canvas.canvas_read(root, path)) {
+            .Ok(d) => d
+            .Err(e) => return .Some(wave4_canvas_err(method, e))
+        }
+        return .Some(ok_reply(method, std.json.encode(doc)))
+    }
+
+    if method == "canvas.save" {
+        let path = match param_str(params_json, "path", "canvasPath") {
+            .Some(v) => v
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing path"))
+        }
+        let doc = match param_str(params_json, "json", "content") {
+            .Some(raw) => match (try brulion_canvas.parse_canvas_json(raw)) {
+                .Ok(d) => d
+                .Err(e) => return .Some(wave4_canvas_err(method, e))
+            }
+            .None => match param_field_json(params_json, "doc", "canvas") {
+                .Some(raw_obj) => match (try brulion_canvas.parse_canvas_json(raw_obj)) {
+                    .Ok(d) => d
+                    .Err(e) => return .Some(wave4_canvas_err(method, e))
+                }
+                .None => brulion_canvas.empty_canvas()
+            }
+        }
+        let saved = match (try brulion_canvas.canvas_save(root, path, doc.clone())) {
+            .Ok(p) => p
+            .Err(e) => return .Some(wave4_canvas_err(method, e))
+        }
+        return .Some(ok_reply(
+            method
+            std.json.encode(CanvasSaveDto {
+                path: saved
+                node_count: doc.nodes.len()
+                edge_count: doc.edges.len()
+            })
+        ))
+    }
+
+    if method == "drawing.list" {
+        let items = match (try brulion_canvas.drawing_list(root)) {
+            .Ok(v) => v
+            .Err(e) => return .Some(wave4_canvas_err(method, e))
+        }
+        return .Some(ok_reply(method, std.json.encode(items)))
+    }
+
+    if method == "drawing.read" {
+        let path = match param_str(params_json, "path", "drawingPath") {
+            .Some(v) => v
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing path"))
+        }
+        let doc = match (try brulion_canvas.drawing_read(root, path)) {
+            .Ok(d) => d
+            .Err(e) => return .Some(wave4_canvas_err(method, e))
+        }
+        return .Some(ok_reply(method, std.json.encode(doc)))
+    }
+
+    if method == "drawing.save" {
+        let path = match param_str(params_json, "path", "drawingPath") {
+            .Some(v) => v
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing path"))
+        }
+        let doc = match param_str(params_json, "json", "content") {
+            .Some(raw) => match (try brulion_canvas.parse_drawing_json(raw)) {
+                .Ok(d) => d
+                .Err(e) => return .Some(wave4_canvas_err(method, e))
+            }
+            .None => match param_field_json(params_json, "doc", "drawing") {
+                .Some(raw_obj) => match (try brulion_canvas.parse_drawing_json(raw_obj)) {
+                    .Ok(d) => d
+                    .Err(e) => return .Some(wave4_canvas_err(method, e))
+                }
+                .None => brulion_canvas.empty_drawing()
+            }
+        }
+        let saved = match (try brulion_canvas.drawing_save(root, path, doc.clone())) {
+            .Ok(p) => p
+            .Err(e) => return .Some(wave4_canvas_err(method, e))
+        }
+        return .Some(ok_reply(
+            method
+            std.json.encode(DrawingSaveDto {
+                path: saved
+                element_count: doc.elements.len()
+            })
+        ))
+    }
+
+    if method == "flashcards.saveOcclusion" {
+        let spec_json = param_field_json(params_json, "spec", "") ?? params_json
+        let spec = match (try std.json.decode<brulion_canvas.OcclusionCardSpec>(spec_json)) {
+            .Ok(sp) => sp
+            .Err(_) => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Invalid OcclusionCardSpec JSON"))
+        }
+        let saved_path = match (try brulion_canvas.save_occlusion_card(root, spec)) {
+            .Ok(p) => p
+            .Err(e) => return .Some(wave4_canvas_err(method, e))
+        }
+        wave3_reload_index(mut s, root)
+        s.events.push(.PageCreated, std.json.encode(saved_path))
+        return .Some(ok_reply(method, std.json.encode(OcclusionSaveDto { page_path: saved_path })))
+    }
+
+    .None
+}

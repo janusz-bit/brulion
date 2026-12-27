@@ -1,0 +1,448 @@
+namespace brulion_plugins_builtin
+
+// =============================================================================
+// Shared Infrastructure for Brulion's 4 Built-in Plugins
+// (`nawyki`, `silownia`, `fiszki`, `asystent`)
+// Pure Blood (`caps: []`), zero stubs, strict vault jail enforcement.
+// =============================================================================
+
+/// Supported Brulion UI and notebook languages (trilingual parity: PL / EN / DE).
+@derive(Copy, Eq, Ord, Hash, Show)
+pub enum PluginLang {
+    Pl
+    En
+    De
+}
+
+/// Canonical ordered IDs of all four Brulion built-in plugins.
+pub const BUILTIN_PLUGIN_IDS: [str; 4] = ["nawyki", "silownia", "fiszki", "asystent"]
+
+/// Returns the four canonical built-in plugin IDs as a `Vec<str>`.
+pub fn builtin_plugin_ids() -> Vec<str> {
+    ["nawyki", "silownia", "fiszki", "asystent"]
+}
+
+/// Parses an ISO language tag (`"pl"`, `"pl-PL"`, `"de"`, `"de-AT"`, `"en"`, ...) into `PluginLang`.
+pub fn parse_plugin_lang(code: str) -> PluginLang {
+    let folded = brulion_vault.fold_search(code.trim())
+    if folded == "pl" || folded.starts_with("pl-") || folded.starts_with("pl_") {
+        .Pl
+    } else if folded == "de" || folded.starts_with("de-") || folded.starts_with("de_") {
+        .De
+    } else {
+        .En
+    }
+}
+
+/// Returns the canonical 2-letter language tag for `lang`.
+pub fn plugin_lang_code(lang: PluginLang) -> str {
+    match lang {
+        .Pl => "pl"
+        .En => "en"
+        .De => "de"
+    }
+}
+
+/// Resolves the active UI language from `PluginHost` via `brulion_plugin_sdk.ui_lang()`.
+pub fn resolve_ui_lang() -> PluginLang needs { brulion_plugin_sdk.PluginHost } {
+    let raw = brulion_plugin_sdk.ui_lang() ?? "en"
+    parse_plugin_lang(raw)
+}
+
+/// Resolves the active notebook content language from `PluginHost` via `brulion_plugin_sdk.lang()`.
+pub fn resolve_vault_lang() -> PluginLang needs { brulion_plugin_sdk.PluginHost } {
+    let raw = brulion_plugin_sdk.lang() ?? "en"
+    parse_plugin_lang(raw)
+}
+
+/// Picks the localized string for `lang` (Polish, English, or German).
+pub fn tr(lang: PluginLang, pl: str, en: str, de: str) -> str {
+    match lang {
+        .Pl => pl.clone()
+        .En => en.clone()
+        .De => de.clone()
+    }
+}
+
+/// Trilingual plural form templates (Polish 3-way, English/German 2-way).
+@derive(Eq, Show)
+pub struct PluralForms {
+    pub pl_one: str
+    pub pl_few: str
+    pub pl_many: str
+    pub en_one: str
+    pub en_many: str
+    pub de_one: str
+    pub de_many: str
+}
+
+/// Polish/English/German pluralization helper (PL: 1, 2-4 excl. 12-14, rest; EN/DE: 1, rest).
+pub fn plural_tr(lang: PluginLang, n: i64, forms: PluralForms) -> str {
+    let abs_n = if n < 0i64 { -n } else { n }
+    match lang {
+        .Pl => {
+            if abs_n == 1i64 {
+                forms.pl_one.clone()
+            } else {
+                let m10 = abs_n % 10i64
+                let m100 = abs_n % 100i64
+                if m10 >= 2i64 && m10 <= 4i64 && !(m100 >= 12i64 && m100 <= 14i64) {
+                    forms.pl_few.clone()
+                } else {
+                    forms.pl_many.clone()
+                }
+            }
+        }
+        .En => if abs_n == 1i64 { forms.en_one.clone() } else { forms.en_many.clone() }
+        .De => if abs_n == 1i64 { forms.de_one.clone() } else { forms.de_many.clone() }
+    }
+}
+
+// =============================================================================
+// Vault Path Jail Enforcement (`brulion_vault.normalize_vault_rel`)
+// =============================================================================
+
+/// Formats a `brulion_vault.JailError` into a clear diagnostic message.
+pub fn jail_error_reason(err: brulion_vault.JailError) -> str {
+    match err {
+        .Empty => "empty path"
+        .NullByte => "NUL byte in path"
+        .AbsolutePath => "absolute path forbidden"
+        .Traversal => "path traversal forbidden"
+        .HiddenSegment => "hidden segment forbidden"
+        .IgnoredFolder => "ignored system folder forbidden"
+        .ReservedName => "reserved filename forbidden"
+        .TooLong => "path segment too long"
+    }
+}
+
+/// Validates and normalizes a vault-relative page path via `brulion_vault.normalize_vault_rel`.
+/// Fails closed with `PluginError.InvalidArgument` on any traversal, absolute, hidden, or empty path.
+pub fn validate_vault_page_path(raw: str) -> str fails { brulion_plugin_sdk.PluginError } {
+    let trimmed = raw.trim()
+    brulion_vault.normalize_vault_rel(trimmed) catch {
+        err => fail .InvalidArgument {
+            message: "unsafe vault path (${jail_error_reason(err)}): ${raw}"
+        }
+    }
+}
+
+/// Extracts an ISO `Date` from a journal page name (`YYYY-MM-DD`, `journals/YYYY-MM-DD`,
+/// `journals/YYYY-MM-DD.md`, `Dziennik/YYYY-MM-DD`, etc.).
+pub fn extract_journal_date(page_name: str) -> Option<brulion_dates.Date> {
+    let title = brulion_vault.page_title_from_rel(page_name.trim())
+    let parsed = try brulion_dates.parse_iso_date(title)
+    match parsed {
+        .Ok(d) => .Some(d)
+        .Err(_) => .None
+    }
+}
+
+/// Parses `today()` from `PluginHost` into a validated `brulion_dates.Date`.
+pub fn host_today_date() -> brulion_dates.Date needs { brulion_plugin_sdk.PluginHost } fails { brulion_plugin_sdk.PluginError } {
+    let raw = brulion_plugin_sdk.today()?
+    brulion_dates.parse_iso_date(raw.trim()) catch {
+        _ => fail .InvalidArgument { message: "invalid host today() date: ${raw}" }
+    }
+}
+
+/// Resolves an optional ISO date string (defaulting to host `today()`).
+pub fn resolve_date_or_today(raw_opt: Option<str>) -> brulion_dates.Date needs { brulion_plugin_sdk.PluginHost } fails { brulion_plugin_sdk.PluginError } {
+    match raw_opt {
+        .Some(raw) => {
+            let trimmed = raw.trim()
+            if trimmed.is_empty() {
+                host_today_date()?
+            } else {
+                brulion_dates.parse_iso_date(trimmed) catch {
+                    _ => fail .InvalidArgument { message: "invalid ISO date: ${trimmed}" }
+                }
+            }
+        }
+        .None => host_today_date()?
+    }
+}
+
+/// Resolves the canonical journal page path for `date` (reusing existing `<date>` or `journals/<date>`).
+pub fn resolve_journal_page_name(date: brulion_dates.Date) -> str needs { brulion_plugin_sdk.PluginHost } fails { brulion_plugin_sdk.PluginError } {
+    let iso = brulion_dates.format_date(date)
+    let jpath = "journals/${iso}"
+    if brulion_plugin_sdk.read(jpath)? is .Some(_) {
+        return jpath
+    }
+    if brulion_plugin_sdk.read(iso)? is .Some(_) {
+        return iso
+    }
+    jpath
+}
+
+// =============================================================================
+// JSON Parameter Extraction & Clean Numeric Formatting Helpers
+// =============================================================================
+
+/// Extracts an optional string field from a JSON object `params`.
+pub fn param_str(params: std.json.Value, key: str) -> Option<str> {
+    if params.get_view(key) is .Some(v) {
+        if v.as_str() is .Some(s) {
+            return .Some(s)
+        }
+    }
+    .None
+}
+
+/// Extracts a string field from `params` or returns `fallback`.
+pub fn param_str_or(params: std.json.Value, key: str, fallback: str) -> str {
+    param_str(params, key) ?? fallback.clone()
+}
+
+/// Extracts a required non-empty string field from `params`.
+pub fn param_req_str(params: std.json.Value, key: str) -> str fails { brulion_plugin_sdk.PluginError } {
+    let .Some(s) = param_str(params, key) else {
+        fail .MissingField { field: key.clone() }
+    }
+    let trimmed = s.trim()
+    if trimmed.is_empty() {
+        fail .InvalidArgument { message: "field `${key}` must not be empty" }
+    }
+    trimmed
+}
+
+/// Extracts an optional `i64` field (accepting integer JSON numbers or decimal integer strings).
+pub fn param_i64(params: std.json.Value, key: str) -> Option<i64> {
+    let .Some(v) = params.get_view(key) else {
+        return .None
+    }
+    if v.as_i64() is .Some(i) {
+        return .Some(i)
+    }
+    if v.as_u64() is .Some(u) {
+        return .Some(u.to_i64())
+    }
+    if v.as_str() is .Some(s) {
+        let trimmed = s.trim()
+        if trimmed.is_empty() {
+            return .None
+        }
+        let parsed: Option<i64> = try std.num.parse_i64(trimmed)
+        if parsed is .Some(n) {
+            return .Some(n)
+        }
+    }
+    .None
+}
+
+/// Extracts an optional finite `f64` field (accepting JSON numbers or `.` / `,` decimal strings).
+pub fn param_f64(params: std.json.Value, key: str) -> Option<f64> {
+    let .Some(v) = params.get_view(key) else {
+        return .None
+    }
+    if v.as_f64() is .Some(f) && f.is_finite() {
+        return .Some(f)
+    }
+    if v.as_i64() is .Some(i) {
+        return .Some(i.to_f64())
+    }
+    if v.as_str() is .Some(s) {
+        let normalized = s.trim().replace(",", ".")
+        if brulion_fsrs.parse_prefix_f64(normalized) is .Some(f) {
+            if f.is_finite() {
+                return .Some(f)
+            }
+        }
+    }
+    .None
+}
+
+/// Extracts an optional boolean field from `params`.
+pub fn param_bool(params: std.json.Value, key: str) -> Option<bool> {
+    let .Some(v) = params.get_view(key) else {
+        return .None
+    }
+    v.as_bool()
+}
+
+/// Extracts positional string arguments from `params` (supports `params.args` array or top-level array).
+pub fn param_args(params: std.json.Value) -> Vec<str> {
+    if params.is_array() {
+        return brulion_plugin_sdk.json_str_vec(params)
+    }
+    if params.get_view("args") is .Some(av) {
+        return brulion_plugin_sdk.json_str_vec(av.clone())
+    }
+    []
+}
+
+/// Formats `v` cleanly to 1 decimal place (omitting `.0` for exact integers).
+pub fn format_decimal_1(v: f64) -> str {
+    if !v.is_finite() {
+        return "0"
+    }
+    let negative = v < 0.0f64
+    let abs_v = if negative { -v } else { v }
+    let scaled = brulion_fsrs.js_round(abs_v * 10.0f64)
+    let whole = scaled / 10i64
+    let frac = scaled % 10i64
+    let sign = if negative && scaled > 0i64 { "-" } else { "" }
+    if frac == 0i64 {
+        "${sign}${whole}"
+    } else {
+        "${sign}${whole}.${frac}"
+    }
+}
+
+/// Formats `v` cleanly to 2 decimal places (trimming trailing zeros).
+pub fn format_decimal_2(v: f64) -> str {
+    if !v.is_finite() {
+        return "0"
+    }
+    let negative = v < 0.0f64
+    let abs_v = if negative { -v } else { v }
+    let scaled = brulion_fsrs.js_round(abs_v * 100.0f64)
+    let whole = scaled / 100i64
+    let frac = scaled % 100i64
+    let sign = if negative && scaled > 0i64 { "-" } else { "" }
+    if frac == 0i64 {
+        "${sign}${whole}"
+    } else if frac % 10i64 == 0i64 {
+        let tenths = frac / 10i64
+        "${sign}${whole}.${tenths}"
+    } else if frac < 10i64 {
+        "${sign}${whole}.0${frac}"
+    } else {
+        "${sign}${whole}.${frac}"
+    }
+}
+
+/// Truncates UTF-8 text safely at or below `max_bytes` without splitting multi-byte scalars.
+pub fn truncate_utf8_bytes(text: str, max_bytes: u64) -> (str, bool) {
+    if text.len() <= max_bytes {
+        return (text.clone(), false)
+    }
+    let out = std.bytes.Bytes.with_capacity(max_bytes)
+    let used = 0u64
+    for cp in text.chars() {
+        let cp_len = if cp < 0x80u32 {
+            1u64
+        } else if cp < 0x800u32 {
+            2u64
+        } else if cp < 0x10000u32 {
+            3u64
+        } else {
+            4u64
+        }
+        if used + cp_len > max_bytes {
+            break
+        }
+        brulion_vault.push_codepoint(mut out, cp)
+        used = used + cp_len
+    }
+    let cut = out.to_str() ?? ""
+    (cut, true)
+}
+
+// =============================================================================
+// Built-in Plugin Registry Dispatch & `PluginGuest` Layers
+// =============================================================================
+
+/// Returns the typed `PluginManifest` for a built-in plugin ID (`nawyki`, `silownia`, `fiszki`, `asystent`).
+pub fn builtin_manifest(
+    plugin_id: str,
+) -> brulion_plugin_sdk.PluginManifest needs { brulion_plugin_sdk.PluginHost } fails { brulion_plugin_sdk.PluginError } {
+    if plugin_id == "nawyki" {
+        return nawyki_manifest()
+    }
+    if plugin_id == "silownia" {
+        return silownia_manifest()
+    }
+    if plugin_id == "fiszki" {
+        return fiszki_manifest()
+    }
+    if plugin_id == "asystent" {
+        return asystent_manifest()
+    }
+    fail .NotFound { target: "builtin plugin `${plugin_id}`" }
+}
+
+/// Dispatches `brulion_manifest()` for a built-in plugin ID and returns canonical ABI v1 JSON.
+pub fn dispatch_builtin_manifest(
+    plugin_id: str,
+) -> str needs { brulion_plugin_sdk.PluginHost } fails { brulion_plugin_sdk.PluginError } {
+    brulion_plugin_sdk.encode_manifest(builtin_manifest(plugin_id)?)
+}
+
+/// Dispatches a typed `CallRequest` to one of the four built-in plugins.
+pub fn dispatch_builtin_call_request(
+    plugin_id: str,
+    req: brulion_plugin_sdk.CallRequest,
+) -> std.json.Value needs { brulion_plugin_sdk.PluginHost } fails { brulion_plugin_sdk.PluginError } {
+    if plugin_id == "nawyki" {
+        return nawyki_call(req)?
+    }
+    if plugin_id == "silownia" {
+        return silownia_call(req)?
+    }
+    if plugin_id == "fiszki" {
+        return fiszki_call(req)?
+    }
+    if plugin_id == "asystent" {
+        return asystent_call(req)?
+    }
+    fail .NotFound { target: "builtin plugin `${plugin_id}`" }
+}
+
+/// Dispatches a raw ABI v1 JSON `CallRequest` to a built-in plugin and always returns a canonical
+/// `CallResponse` JSON envelope (`{"ok":true,"value":...}` or `{"ok":false,"error":...}`).
+/// Malformed JSON, unknown plugins, vault-jail violations, and permission denials all fail closed.
+pub fn dispatch_builtin_call(
+    plugin_id: str,
+    req_json: str,
+) -> str needs { brulion_plugin_sdk.PluginHost } {
+    let resp = try {
+        let req = brulion_plugin_sdk.parse_call_request(req_json)?
+        let val = dispatch_builtin_call_request(plugin_id, req)?
+        brulion_plugin_sdk.CallResponse.ok_value(move val)
+    } catch {
+        err => brulion_plugin_sdk.CallResponse.err_msg(err.message())
+    }
+    brulion_plugin_sdk.encode_call_response(resp)
+}
+
+/// `PluginGuest` layer exposing the built-in Habits plugin (`nawyki`).
+pub layer NawykiPluginLayer: brulion_plugin_sdk.PluginGuest needs { brulion_plugin_sdk.PluginHost } {
+    fn manifest() -> brulion_plugin_sdk.PluginManifest {
+        nawyki_manifest()
+    }
+    fn call(req: brulion_plugin_sdk.CallRequest) -> std.json.Value fails { brulion_plugin_sdk.PluginError } {
+        nawyki_call(req)?
+    }
+}
+
+/// `PluginGuest` layer exposing the built-in Gym Log plugin (`silownia`).
+pub layer SilowniaPluginLayer: brulion_plugin_sdk.PluginGuest needs { brulion_plugin_sdk.PluginHost } {
+    fn manifest() -> brulion_plugin_sdk.PluginManifest {
+        silownia_manifest()
+    }
+    fn call(req: brulion_plugin_sdk.CallRequest) -> std.json.Value fails { brulion_plugin_sdk.PluginError } {
+        silownia_call(req)?
+    }
+}
+
+/// `PluginGuest` layer exposing the built-in Flashcards FSRS-6 plugin (`fiszki`).
+pub layer FiszkiPluginLayer: brulion_plugin_sdk.PluginGuest needs { brulion_plugin_sdk.PluginHost } {
+    fn manifest() -> brulion_plugin_sdk.PluginManifest {
+        fiszki_manifest()
+    }
+    fn call(req: brulion_plugin_sdk.CallRequest) -> std.json.Value fails { brulion_plugin_sdk.PluginError } {
+        fiszki_call(req)?
+    }
+}
+
+/// `PluginGuest` layer exposing the built-in AI Assistant plugin (`asystent`).
+pub layer AsystentPluginLayer: brulion_plugin_sdk.PluginGuest needs { brulion_plugin_sdk.PluginHost } {
+    fn manifest() -> brulion_plugin_sdk.PluginManifest {
+        asystent_manifest()
+    }
+    fn call(req: brulion_plugin_sdk.CallRequest) -> std.json.Value fails { brulion_plugin_sdk.PluginError } {
+        asystent_call(req)?
+    }
+}

@@ -1,0 +1,772 @@
+namespace brulion_wasm
+
+// =============================================================================
+// Freestanding WASM32 ABI Status Codes (Two-Phase Exact Sizing)
+// =============================================================================
+
+pub const STATUS_OK: u32 = 0u32
+pub const STATUS_INVALID_ARG: u32 = 1u32
+pub const STATUS_INVALID_UTF8: u32 = 2u32
+pub const STATUS_RPC_ERROR: u32 = 3u32
+pub const STATUS_INTERNAL: u32 = 4u32
+pub const STATUS_NOT_FOUND: u32 = 5u32
+pub const STATUS_BUFFER_TOO_SMALL: u32 = 6u32
+
+/// Structured JSON-RPC error payload returned in `out` when `brulion_wasm_rpc` answers
+/// `STATUS_RPC_ERROR`, matching `web/src/rpc/client.ts::normalizeRpcError`.
+@derive(Eq, Show, std.Json)
+pub struct WasmRpcErrorDto {
+    pub code: str
+    pub message: str
+}
+
+/// Cached RPC response held across a two-phase `STATUS_BUFFER_TOO_SMALL` retry so mutating
+/// RPCs (e.g. `page.create`, `tasks.toggle`, `backups.create`) never execute twice.
+priv struct PendingRpcResult {
+    method: str
+    params: str
+    status: u32
+    payload: str
+}
+
+/// Stateful pure-Blood browser session stored in `std.hot` behind an opaque `u64` handle.
+/// Holds the linear `MemoryVolume` swapped into `std.sys.MemFs` on every call.
+pub linear struct WasmSession {
+    pub shell: brulion_shell.AppShell
+    pub vol: std.sys.MemoryVolume
+    pub vault_path: str
+    pub persistence_rev: u64
+    pub pending_events_json: Option<str>
+    priv pending_rpc: Option<PendingRpcResult>
+}
+
+priv fn session_key() -> std.hot.BoxKey<WasmSession> {
+    std.hot.box_key<WasmSession>()
+}
+
+/// Deterministic wall-clock date used by freestanding `wasm32-unknown` (`caps: []`, zero host clock).
+pub fn default_wasm_now() -> brulion_dates.DateTime {
+    brulion_dates.DateTime {
+        date: brulion_dates.Date { year: 2026i64, month: 12u8, day: 26u8 }
+        time: .Some(brulion_dates.Time { hour: 10u8, minute: 0u8 })
+    }
+}
+
+/// Returns `true` when a canonical RPC method mutates filesystem or shell session state.
+pub fn is_mutating_rpc_method(method: str) -> bool {
+    method == "vault.open"
+        || method == "vault.create"
+        || method == "vault.close"
+        || method == "vault.delete"
+        || method == "vault.openDocs"
+        || method == "vault.setConfig"
+        || method == "folder.create"
+        || method == "journal.dayPage"
+        || method == "journal.capture"
+        || method == "periodic.open"
+        || method == "page.write"
+        || method == "page.append"
+        || method == "page.unappend"
+        || method == "page.create"
+        || method == "page.followLink"
+        || method == "page.rename"
+        || method == "page.move"
+        || method == "page.delete"
+        || method == "page.toggleFavorite"
+        || method == "page.setProperty"
+        || method == "page.deleteProperty"
+        || method == "page.merge"
+        || method == "page.extract"
+        || method == "page.createUnique"
+        || method == "page.linkMention"
+        || method == "page.saveAttachment"
+        || method == "pages.bulkAction"
+        || method == "editor.command"
+        || method == "tasks.toggle"
+        || method == "tasks.add"
+        || method == "tasks.update"
+        || method == "tasks.saveQuery"
+        || method == "tasks.deleteQuery"
+        || method == "reminders.snooze"
+        || method == "reminders.dismissMissed"
+        || method == "habits.toggle"
+        || method == "habits.create"
+        || method == "habits.update"
+        || method == "habits.delete"
+        || method == "habits.log"
+        || method == "gym.logSet"
+        || method == "gym.startPlan"
+        || method == "gym.toggleExercise"
+        || method == "gym.logWeight"
+        || method == "flashcards.review"
+        || method == "flashcards.saveSettings"
+        || method == "flashcards.saveOcclusion"
+        || method == "search.save"
+        || method == "search.delete"
+        || method == "tags.rename"
+        || method == "graph.saveConfig"
+        || method == "properties.manage"
+        || method == "bases.save"
+        || method == "bases.saveCells"
+        || method == "replace.apply"
+        || method == "replace.undo"
+        || method == "table.mutate"
+        || method == "tabs.open"
+        || method == "tabs.close"
+        || method == "tabs.select"
+        || method == "tabs.pin"
+        || method == "bookmarks.save"
+        || method == "workspaces.save"
+        || method == "settings.set"
+        || method == "theme.setAppearance"
+        || method == "theme.resetLook"
+        || method == "themes.apply"
+        || method == "layout.set"
+        || method == "layout.reset"
+        || method == "hotkeys.set"
+        || method == "hotkeys.resetAll"
+        || method == "snippets.save"
+        || method == "snippets.toggle"
+        || method == "snippets.delete"
+        || method == "commands.run"
+        || method == "notifications.markAllRead"
+        || method == "history.restore"
+        || method == "trash.restore"
+        || method == "trash.deletePermanent"
+        || method == "trash.empty"
+        || method == "cleanup.trash"
+        || method == "conflicts.resolve"
+        || method == "templates.createPage"
+        || method == "templates.saveFromPage"
+        || method == "comments.add"
+        || method == "comments.resolve"
+        || method == "comments.delete"
+        || method == "canvas.save"
+        || method == "drawing.save"
+        || method == "backups.create"
+        || method == "backups.restore"
+        || method == "backups.saveConfig"
+        || method == "backups.delete"
+        || method == "backups.runScheduled"
+        || method == "backups.restoreFromFile"
+        || method == "io.importFiles"
+        || method == "spell.addWord"
+        || method == "spell.ignoreWord"
+        || method == "spell.setConfig"
+        || method == "widgets.applyInbox"
+        || method == "media.modelAction"
+        || method == "sync.trigger"
+        || method == "macros.save"
+        || method == "macros.delete"
+        || method == "extensions.toggle"
+        || method == "extensions.saveSource"
+        || method == "extensions.restoreBuiltIn"
+        || method == "extensions.approveVersion"
+        || method == "extensions.setSetting"
+        || method == "extensions.resetSettings"
+        || method == "agents.send"
+        || method == "agents.fork"
+        || method == "agents.rename"
+        || method == "agents.delete"
+        || method == "agents.recordTurn"
+}
+
+// =============================================================================
+// Plain `pub fn` Implementation Helpers (Callable Directly From Tests & Verify)
+// =============================================================================
+
+priv fn write_bytes_two_phase(src: [u8], mut out: [u8], mut needed: u64) -> u32 {
+    let n = src.len()
+    needed = n
+    if out.len() < n {
+        return STATUS_BUFFER_TOO_SMALL
+    }
+    for i in 0..n {
+        out[i] = src[i]
+    }
+    STATUS_OK
+}
+
+priv fn write_str_two_phase(s: str, mut out: [u8], mut needed: u64) -> u32 {
+    let b: [u8] = s
+    write_bytes_two_phase(b, mut out, mut needed)
+}
+
+priv fn snapshot_error_to_status(e: SnapshotError) -> u32 {
+    match e {
+        .IoError => STATUS_INTERNAL
+        .InvalidJson
+        | .UnsupportedVersion
+        | .UnsafePath
+        | .PrivateChatsPath
+        | .ConflictingPath
+        | .InvalidBase64
+        | .InvalidEncoding => STATUS_INVALID_ARG
+    }
+}
+
+/// Copies `BUILD_ID` into `out` using two-phase exact sizing.
+pub fn wasm_build_id_into(mut out: [u8], mut needed: u64) -> u32 {
+    write_str_two_phase(BUILD_ID, mut out, mut needed)
+}
+
+/// Creates a new `WasmSession` seeded with the localized starter vault (`/brulion-web`),
+/// opens it in `AppShell`, drains startup events, and stores it in `std.hot`.
+pub fn wasm_new_session_with_now(
+    lang: str
+    now: brulion_dates.DateTime
+    mut out_handle: u64
+) -> u32 {
+    out_handle = 0u64
+    let norm_lang = normalize_language(lang)
+    let vol = std.sys.MemoryVolume.new()
+    let shell = brulion_shell.AppShell.new(now)
+    shell.language = norm_lang.clone()
+    let open_ok = false
+
+    provide { std.sys.MemFs } {
+        std.sys.VolumeSwap.swap(mut vol)
+        defer std.sys.VolumeSwap.swap(mut vol)
+        seed_demo_vault(norm_lang, now)
+        let rep = shell.call("vault.open", "{\"path\":\"${DEFAULT_VAULT_PATH}\"}")
+        let _ = shell.poll_events()
+        open_ok = rep.ok
+    }
+
+    if !open_ok {
+        std.sys.MemoryVolume.close(move vol)
+        return STATUS_INTERNAL
+    }
+
+    let session = WasmSession {
+        shell
+        vol
+        vault_path: DEFAULT_VAULT_PATH.clone()
+        persistence_rev: 1u64
+        pending_events_json: .None
+        pending_rpc: .None
+    }
+
+    match std.hot.try_box_new_shared_with_key(move session, session_key()) {
+        .Ok(h) => {
+            out_handle = h
+            STATUS_OK
+        }
+        .Err(returned) => {
+            let WasmSession { vol: v, .. } = move returned
+            std.sys.MemoryVolume.close(move v)
+            STATUS_INTERNAL
+        }
+    }
+}
+
+/// Creates a new `WasmSession` from UTF-8 language bytes using `default_wasm_now()`.
+pub fn wasm_new_session(lang: [u8], mut out_handle: u64) -> u32 {
+    out_handle = 0u64
+    let lang_str = match (try std.bytes.to_str(lang)) {
+        .Ok(s) => s
+        .Err(_) => return STATUS_INVALID_UTF8
+    }
+    wasm_new_session_with_now(lang_str, default_wasm_now(), mut out_handle)
+}
+
+/// Closes the active vault, releases the linear `MemoryVolume`, and retires the `std.hot` slot.
+/// Safe against double-dispose or zero/invalid handles (answers `STATUS_INVALID_ARG`, never traps).
+pub fn wasm_dispose_session(handle: u64) -> u32 {
+    if handle == 0u64 {
+        return STATUS_INVALID_ARG
+    }
+    match std.hot.try_box_ticket(handle, session_key()) {
+        .Claimed { value: ticket } => {
+            let (lease, session) = std.hot.box_open(move ticket)
+            let WasmSession { shell, vol, .. } = move session
+            provide { std.sys.MemFs } {
+                std.sys.VolumeSwap.swap(mut vol)
+                defer std.sys.VolumeSwap.swap(mut vol)
+                let _ = shell.call("vault.close", "{}")
+                let _ = shell.poll_events()
+            }
+            std.sys.MemoryVolume.close(move vol)
+            std.hot.box_retire(move lease)
+            STATUS_OK
+        }
+        .Busy | .Invalid => STATUS_INVALID_ARG
+    }
+}
+
+/// Dispatches any of the 229 canonical JSON-RPC methods (`217 NativeBlood` + fail-closed
+/// `12 RustCryptoFfi` `delegate_rust_ffi`), bumping `persistence_rev` on mutating calls and
+/// caching the reply across `STATUS_BUFFER_TOO_SMALL` retries.
+pub fn wasm_rpc_call(
+    handle: u64
+    method_bytes: [u8]
+    params_bytes: [u8]
+    mut out: [u8]
+    mut needed: u64
+) -> u32 {
+    needed = 0u64
+    if handle == 0u64 {
+        return STATUS_INVALID_ARG
+    }
+    let method = match (try std.bytes.to_str(method_bytes)) {
+        .Ok(s) => s
+        .Err(_) => return STATUS_INVALID_UTF8
+    }
+    let params = match (try std.bytes.to_str(params_bytes)) {
+        .Ok(s) => s
+        .Err(_) => return STATUS_INVALID_UTF8
+    }
+
+    match std.hot.try_box_ticket(handle, session_key()) {
+        .Claimed { value: ticket } => {
+            let (lease, session) = std.hot.box_open(move ticket)
+            let status = STATUS_OK
+
+            let use_cached = match session.pending_rpc {
+                .Some(p) => p.method == method && p.params == params
+                .None => false
+            }
+
+            if use_cached {
+                let cached_status = STATUS_OK
+                let cached_payload = ""
+                if session.pending_rpc is .Some(p) {
+                    cached_status = p.status
+                    cached_payload = p.payload.clone()
+                }
+                let copy_status = write_str_two_phase(cached_payload, mut out, mut needed)
+                if copy_status == STATUS_OK {
+                    session.pending_rpc = .None
+                    status = cached_status
+                } else {
+                    status = STATUS_BUFFER_TOO_SMALL
+                }
+            } else {
+                session.pending_rpc = .None
+                let reply_ok = false
+                let reply_payload = ""
+                let events_before = session.shell.events.len()
+
+                provide { std.sys.MemFs } {
+                    std.sys.VolumeSwap.swap(mut session.vol)
+                    defer std.sys.VolumeSwap.swap(mut session.vol)
+                    let rep = session.shell.call(method, params)
+                    reply_ok = rep.ok
+                    if rep.ok {
+                        reply_payload = rep.result_json
+                    } else {
+                        reply_payload = std.json.encode(WasmRpcErrorDto {
+                            code: rep.error_code
+                            message: rep.error_message
+                        })
+                    }
+                }
+
+                let events_after = session.shell.events.len()
+                if reply_ok {
+                    if session.shell.vault_root is .Some(active_root) {
+                        session.vault_path = active_root.clone()
+                    }
+                    if events_after > events_before || is_mutating_rpc_method(method) {
+                        session.persistence_rev += 1u64
+                    }
+                }
+
+                let final_status = if reply_ok { STATUS_OK } else { STATUS_RPC_ERROR }
+                let copy_status = write_str_two_phase(reply_payload, mut out, mut needed)
+                if copy_status == STATUS_OK {
+                    status = final_status
+                } else {
+                    session.pending_rpc = .Some(PendingRpcResult {
+                        method
+                        params
+                        status: final_status
+                        payload: reply_payload
+                    })
+                    status = STATUS_BUFFER_TOO_SMALL
+                }
+            }
+
+            std.hot.box_restore(move lease, move session)
+            status
+        }
+        .Busy | .Invalid => STATUS_INVALID_ARG
+    }
+}
+
+/// Drains queued `HostEvent`s as a JSON array into `out`.
+/// Caches the drained JSON payload in `pending_events_json` on `STATUS_BUFFER_TOO_SMALL`
+/// so retrying with a larger buffer never drops events.
+pub fn wasm_drain_events_into(handle: u64, mut out: [u8], mut needed: u64) -> u32 {
+    needed = 0u64
+    if handle == 0u64 {
+        return STATUS_INVALID_ARG
+    }
+    match std.hot.try_box_ticket(handle, session_key()) {
+        .Claimed { value: ticket } => {
+            let (lease, session) = std.hot.box_open(move ticket)
+            let payload = match session.pending_events_json {
+                .Some(cached) => cached.clone()
+                .None => {
+                    let drained = session.shell.poll_events()
+                    std.json.encode(drained)
+                }
+            }
+            let status = write_str_two_phase(payload, mut out, mut needed)
+            if status == STATUS_OK {
+                session.pending_events_json = .None
+            } else {
+                session.pending_events_json = .Some(payload)
+            }
+            std.hot.box_restore(move lease, move session)
+            status
+        }
+        .Busy | .Invalid => STATUS_INVALID_ARG
+    }
+}
+
+/// Exports the active vault inside `MemoryVolume` as a deterministic `VaultSnapshot` JSON string.
+pub fn wasm_export_snapshot_into(handle: u64, mut out: [u8], mut needed: u64) -> u32 {
+    needed = 0u64
+    if handle == 0u64 {
+        return STATUS_INVALID_ARG
+    }
+    match std.hot.try_box_ticket(handle, session_key()) {
+        .Claimed { value: ticket } => {
+            let (lease, session) = std.hot.box_open(move ticket)
+            let snap_json = ""
+            provide { std.sys.MemFs } {
+                std.sys.VolumeSwap.swap(mut session.vol)
+                defer std.sys.VolumeSwap.swap(mut session.vol)
+                snap_json = export_snapshot_json(session.vault_path)
+            }
+            let status = write_str_two_phase(snap_json, mut out, mut needed)
+            std.hot.box_restore(move lease, move session)
+            status
+        }
+        .Busy | .Invalid => STATUS_INVALID_ARG
+    }
+}
+
+/// Atomically imports a `VaultSnapshot` JSON payload, re-opens the vault to rebuild `VaultIndex`,
+/// and bumps `persistence_rev`. Any validation failure leaves the vault 100% untouched.
+pub fn wasm_import_snapshot(handle: u64, snapshot_bytes: [u8]) -> u32 {
+    if handle == 0u64 {
+        return STATUS_INVALID_ARG
+    }
+    let snap_json = match (try std.bytes.to_str(snapshot_bytes)) {
+        .Ok(s) => s
+        .Err(_) => return STATUS_INVALID_UTF8
+    }
+    match std.hot.try_box_ticket(handle, session_key()) {
+        .Claimed { value: ticket } => {
+            let (lease, session) = std.hot.box_open(move ticket)
+            let status = STATUS_OK
+
+            provide { std.sys.MemFs } {
+                std.sys.VolumeSwap.swap(mut session.vol)
+                defer std.sys.VolumeSwap.swap(mut session.vol)
+                match (try import_snapshot_json(session.vault_path, snap_json)) {
+                    .Ok(_) => {
+                        let open_params = "{\"path\":${std.json.encode(session.vault_path)}}"
+                        let rep = session.shell.call("vault.open", open_params)
+                        if rep.ok {
+                            session.persistence_rev += 1u64
+                            session.pending_rpc = .None
+                            status = STATUS_OK
+                        } else {
+                            status = STATUS_INTERNAL
+                        }
+                    }
+                    .Err(e) => {
+                        status = snapshot_error_to_status(e)
+                    }
+                }
+            }
+
+            std.hot.box_restore(move lease, move session)
+            status
+        }
+        .Busy | .Invalid => STATUS_INVALID_ARG
+    }
+}
+
+/// Lists all syncable files in the active vault as a JSON array of `{ path, size, mtime }`.
+pub fn wasm_list_vault_files_into(handle: u64, mut out: [u8], mut needed: u64) -> u32 {
+    needed = 0u64
+    if handle == 0u64 {
+        return STATUS_INVALID_ARG
+    }
+    match std.hot.try_box_ticket(handle, session_key()) {
+        .Claimed { value: ticket } => {
+            let (lease, session) = std.hot.box_open(move ticket)
+            let list_json = "[]"
+            provide { std.sys.MemFs } {
+                std.sys.VolumeSwap.swap(mut session.vol)
+                defer std.sys.VolumeSwap.swap(mut session.vol)
+                list_json = list_vault_files_json(session.vault_path)
+            }
+            let status = write_str_two_phase(list_json, mut out, mut needed)
+            std.hot.box_restore(move lease, move session)
+            status
+        }
+        .Busy | .Invalid => STATUS_INVALID_ARG
+    }
+}
+
+/// Reads raw bytes of a syncable relative file from the active vault.
+/// Returns `STATUS_NOT_FOUND` (5) when the path is valid and syncable but absent.
+pub fn wasm_read_vault_file_into(
+    handle: u64
+    rel_path_bytes: [u8]
+    mut out: [u8]
+    mut needed: u64
+) -> u32 {
+    needed = 0u64
+    if handle == 0u64 {
+        return STATUS_INVALID_ARG
+    }
+    let rel = match (try std.bytes.to_str(rel_path_bytes)) {
+        .Ok(s) => s
+        .Err(_) => return STATUS_INVALID_UTF8
+    }
+    match std.hot.try_box_ticket(handle, session_key()) {
+        .Claimed { value: ticket } => {
+            let (lease, session) = std.hot.box_open(move ticket)
+            let status = STATUS_OK
+            provide { std.sys.MemFs } {
+                std.sys.VolumeSwap.swap(mut session.vol)
+                defer std.sys.VolumeSwap.swap(mut session.vol)
+                match (try read_vault_file_bytes(session.vault_path, rel)) {
+                    .Ok(.Some(bytes)) => {
+                        status = write_bytes_two_phase(bytes.view_of(), mut out, mut needed)
+                    }
+                    .Ok(.None) => {
+                        needed = 0u64
+                        status = STATUS_NOT_FOUND
+                    }
+                    .Err(e) => {
+                        status = snapshot_error_to_status(e)
+                    }
+                }
+            }
+            std.hot.box_restore(move lease, move session)
+            status
+        }
+        .Busy | .Invalid => STATUS_INVALID_ARG
+    }
+}
+
+/// Writes raw bytes to a syncable relative path inside the active vault and increments
+/// `persistence_rev`.
+pub fn wasm_write_vault_file(
+    handle: u64
+    rel_path_bytes: [u8]
+    data: [u8]
+) -> u32 {
+    if handle == 0u64 {
+        return STATUS_INVALID_ARG
+    }
+    let rel = match (try std.bytes.to_str(rel_path_bytes)) {
+        .Ok(s) => s
+        .Err(_) => return STATUS_INVALID_UTF8
+    }
+    match std.hot.try_box_ticket(handle, session_key()) {
+        .Claimed { value: ticket } => {
+            let (lease, session) = std.hot.box_open(move ticket)
+            let status = STATUS_OK
+            provide { std.sys.MemFs } {
+                std.sys.VolumeSwap.swap(mut session.vol)
+                defer std.sys.VolumeSwap.swap(mut session.vol)
+                match (try write_vault_file_bytes(session.vault_path, rel, data)) {
+                    .Ok(_) => {
+                        session.persistence_rev += 1u64
+                        status = STATUS_OK
+                    }
+                    .Err(e) => {
+                        status = snapshot_error_to_status(e)
+                    }
+                }
+            }
+            std.hot.box_restore(move lease, move session)
+            status
+        }
+        .Busy | .Invalid => STATUS_INVALID_ARG
+    }
+}
+
+/// Deletes a syncable relative file from the active vault, writing `1` to `out_deleted` if
+/// removed (`0` if absent) and incrementing `persistence_rev` when deleted.
+pub fn wasm_delete_vault_file(
+    handle: u64
+    rel_path_bytes: [u8]
+    mut out_deleted: u32
+) -> u32 {
+    out_deleted = 0u32
+    if handle == 0u64 {
+        return STATUS_INVALID_ARG
+    }
+    let rel = match (try std.bytes.to_str(rel_path_bytes)) {
+        .Ok(s) => s
+        .Err(_) => return STATUS_INVALID_UTF8
+    }
+    match std.hot.try_box_ticket(handle, session_key()) {
+        .Claimed { value: ticket } => {
+            let (lease, session) = std.hot.box_open(move ticket)
+            let status = STATUS_OK
+            provide { std.sys.MemFs } {
+                std.sys.VolumeSwap.swap(mut session.vol)
+                defer std.sys.VolumeSwap.swap(mut session.vol)
+                match (try delete_vault_file(session.vault_path, rel)) {
+                    .Ok(deleted) => {
+                        if deleted {
+                            out_deleted = 1u32
+                            session.persistence_rev += 1u64
+                        } else {
+                            out_deleted = 0u32
+                        }
+                        status = STATUS_OK
+                    }
+                    .Err(e) => {
+                        status = snapshot_error_to_status(e)
+                    }
+                }
+            }
+            std.hot.box_restore(move lease, move session)
+            status
+        }
+        .Busy | .Invalid => STATUS_INVALID_ARG
+    }
+}
+
+/// Re-opens the active vault so `VaultIndex` and event listeners observe direct vault file writes.
+pub fn wasm_reload_vault(handle: u64) -> u32 {
+    if handle == 0u64 {
+        return STATUS_INVALID_ARG
+    }
+    match std.hot.try_box_ticket(handle, session_key()) {
+        .Claimed { value: ticket } => {
+            let (lease, session) = std.hot.box_open(move ticket)
+            let status = STATUS_OK
+            provide { std.sys.MemFs } {
+                std.sys.VolumeSwap.swap(mut session.vol)
+                defer std.sys.VolumeSwap.swap(mut session.vol)
+                let open_params = "{\"path\":${std.json.encode(session.vault_path)}}"
+                let rep = session.shell.call("vault.open", open_params)
+                if rep.ok {
+                    status = STATUS_OK
+                } else {
+                    status = STATUS_RPC_ERROR
+                }
+            }
+            std.hot.box_restore(move lease, move session)
+            status
+        }
+        .Busy | .Invalid => STATUS_INVALID_ARG
+    }
+}
+
+/// Reads the monotonic persistence revision counter for `handle`.
+pub fn wasm_persistence_revision(handle: u64, mut out_rev: u64) -> u32 {
+    out_rev = 0u64
+    if handle == 0u64 {
+        return STATUS_INVALID_ARG
+    }
+    match std.hot.try_box_ticket(handle, session_key()) {
+        .Claimed { value: ticket } => {
+            let (lease, session) = std.hot.box_open(move ticket)
+            out_rev = session.persistence_rev
+            std.hot.box_restore(move lease, move session)
+            STATUS_OK
+        }
+        .Busy | .Invalid => STATUS_INVALID_ARG
+    }
+}
+
+// =============================================================================
+// 13 Freestanding WASM32 `@export` Entrypoints (Matching `package.blood`)
+// =============================================================================
+
+@export("brulion_wasm_build_id")
+pub fn brulion_wasm_build_id(mut out: [u8], mut needed: u64) -> u32 {
+    wasm_build_id_into(mut out, mut needed)
+}
+
+@export("brulion_wasm_new")
+pub fn brulion_wasm_new(lang: [u8], mut out_handle: u64) -> u32 {
+    wasm_new_session(lang, mut out_handle)
+}
+
+@export("brulion_wasm_dispose")
+pub fn brulion_wasm_dispose(handle: u64) -> u32 {
+    wasm_dispose_session(handle)
+}
+
+@export("brulion_wasm_rpc")
+pub fn brulion_wasm_rpc(
+    handle: u64
+    method: [u8]
+    params: [u8]
+    mut out: [u8]
+    mut needed: u64
+) -> u32 {
+    wasm_rpc_call(handle, method, params, mut out, mut needed)
+}
+
+@export("brulion_wasm_drain_events")
+pub fn brulion_wasm_drain_events(handle: u64, mut out: [u8], mut needed: u64) -> u32 {
+    wasm_drain_events_into(handle, mut out, mut needed)
+}
+
+@export("brulion_wasm_export_snapshot")
+pub fn brulion_wasm_export_snapshot(handle: u64, mut out: [u8], mut needed: u64) -> u32 {
+    wasm_export_snapshot_into(handle, mut out, mut needed)
+}
+
+@export("brulion_wasm_import_snapshot")
+pub fn brulion_wasm_import_snapshot(handle: u64, snapshot: [u8]) -> u32 {
+    wasm_import_snapshot(handle, snapshot)
+}
+
+@export("brulion_wasm_list_vault_files")
+pub fn brulion_wasm_list_vault_files(handle: u64, mut out: [u8], mut needed: u64) -> u32 {
+    wasm_list_vault_files_into(handle, mut out, mut needed)
+}
+
+@export("brulion_wasm_read_vault_file")
+pub fn brulion_wasm_read_vault_file(
+    handle: u64
+    rel_path: [u8]
+    mut out: [u8]
+    mut needed: u64
+) -> u32 {
+    wasm_read_vault_file_into(handle, rel_path, mut out, mut needed)
+}
+
+@export("brulion_wasm_write_vault_file")
+pub fn brulion_wasm_write_vault_file(
+    handle: u64
+    rel_path: [u8]
+    data: [u8]
+) -> u32 {
+    wasm_write_vault_file(handle, rel_path, data)
+}
+
+@export("brulion_wasm_delete_vault_file")
+pub fn brulion_wasm_delete_vault_file(
+    handle: u64
+    rel_path: [u8]
+    mut out_deleted: u32
+) -> u32 {
+    wasm_delete_vault_file(handle, rel_path, mut out_deleted)
+}
+
+@export("brulion_wasm_reload_vault")
+pub fn brulion_wasm_reload_vault(handle: u64) -> u32 {
+    wasm_reload_vault(handle)
+}
+
+@export("brulion_wasm_persistence_revision")
+pub fn brulion_wasm_persistence_revision(handle: u64, mut out_rev: u64) -> u32 {
+    wasm_persistence_revision(handle, mut out_rev)
+}

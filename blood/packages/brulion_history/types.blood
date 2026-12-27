@@ -1,0 +1,364 @@
+namespace brulion_history
+
+/// Error returned by Brulion version history, `.trash/`, conflict resolution, and cleanup ops.
+@derive(Eq, Show, std.Json)
+pub enum HistoryError {
+    InvalidPath
+    NotFound
+    NotOrphan
+    NotConflict
+    InvalidResolution
+    IoError(str)
+    MalformedData(str)
+}
+
+/// Metadata record for a note or file safely stored inside `.trash/`.
+@derive(Eq, Show, std.Json)
+pub struct TrashItem {
+    pub entry_id: str
+    pub trash_path: str
+    pub original_path: str
+    pub deleted_at: str
+    pub size_bytes: u64
+    pub is_folder: bool
+}
+
+/// Metadata record for an immutable device-local version snapshot under `.brulion/history/`.
+@derive(Eq, Show, std.Json)
+pub struct HistoryEntry {
+    pub version_id: str
+    pub page_path: str
+    pub timestamp: str
+    pub size_bytes: u64
+    pub content_hash: str
+}
+
+/// Classification of a detected sync conflict copy.
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum ConflictKind {
+    Note
+    Comment
+    Settings
+    Chat
+}
+
+/// Detected sync conflict copy paired with the base vault path it conflicts with.
+@derive(Eq, Show, std.Json)
+pub struct ConflictItem {
+    pub conflict_path: str
+    pub base_path: str
+    pub kind: ConflictKind
+}
+
+/// Strategy for resolving a detected sync conflict copy.
+@derive(Eq, Show, std.Json)
+pub enum ConflictResolution {
+    KeepLocal
+    KeepRemote
+    KeepBoth
+    CustomMerged(str)
+}
+
+/// Unreferenced orphan page candidate returned by vault cleanup scanning.
+@derive(Eq, Show, std.Json)
+pub struct CleanupCandidate {
+    pub path: str
+    pub title: str
+    pub size_bytes: u64
+    pub open_tasks: u64
+}
+
+/// One labelled text document passed to `compute_unified_diff`.
+@derive(Eq, Show, std.Json)
+pub struct DiffInput {
+    pub label: str
+    pub text: str
+}
+
+/// Identifies a specific saved page snapshot for `history_restore`.
+@derive(Eq, Show, std.Json)
+pub struct SnapshotTarget {
+    pub rel_path: str
+    pub version_id: str
+}
+
+/// On-disk JSON metadata stored alongside each trashed entry in `.trash/<entry_id>.meta.json`.
+@derive(Eq, Show, std.Json)
+priv struct TrashMeta {
+    pub original_path: str
+    pub deleted_at: str
+    pub size_bytes: u64
+    pub is_folder: bool
+}
+
+/// On-disk JSON index stored per page under `.brulion/history/<page_key>/index.json`.
+@derive(Eq, Show, std.Json)
+priv struct HistoryIndex {
+    pub page_path: str
+    pub entries: Vec<HistoryEntry>
+}
+
+/// Validates and normalizes `vault_root` (non-empty, no NUL bytes, trailing slashes stripped).
+priv fn validate_vault_root(root: str) -> str fails { HistoryError } {
+    let b: [u8] = root
+    if b.len() == 0u64 {
+        fail .InvalidPath
+    }
+    for i in 0..b.len() {
+        if b[i] == 0u8 {
+            fail .InvalidPath
+        }
+    }
+    let end = b.len()
+    while end > 1u64 && b[end - 1u64] == 47u8 {
+        end = end - 1u64
+    }
+    if end == b.len() {
+        root.clone()
+    } else {
+        let out = std.bytes.Bytes.with_capacity(end)
+        out.push_bytes(b[0..end])
+        out.to_str() catch {
+            _ => fail .InvalidPath
+        }
+    }
+}
+
+/// Joins a relative path inside `clean_root` and enforces strict vault-root confinement.
+priv fn join_confined(clean_root: str, rel: str) -> str fails { HistoryError } {
+    if rel.is_empty() {
+        fail .InvalidPath
+    }
+    let full = if clean_root == "/" {
+        "/$rel"
+    } else {
+        "$clean_root/$rel"
+    }
+    if !brulion_vault.is_confined_to(clean_root, full) {
+        fail .InvalidPath
+    }
+    full
+}
+
+/// Validates a single identifier segment (`entry_id`, `version_id`, or sanitized key):
+/// non-empty, <= 160 bytes, no path separators, no NUL, no leading dot, no `..`.
+priv fn validate_safe_id(id: str) -> str fails { HistoryError } {
+    let b: [u8] = id
+    if b.len() == 0u64 || b.len() > 160u64 {
+        fail .InvalidPath
+    }
+    if b[0u64] == 46u8 {
+        fail .InvalidPath
+    }
+    for i in 0..b.len() {
+        let ch = b[i]
+        let ok = (ch >= 48u8 && ch <= 57u8)
+            || (ch >= 65u8 && ch <= 90u8)
+            || (ch >= 97u8 && ch <= 122u8)
+            || ch == 45u8
+            || ch == 95u8
+        if !ok {
+            fail .InvalidPath
+        }
+    }
+    id.clone()
+}
+
+/// Computes a deterministic 64-char lowercase hex 256-bit non-cryptographic deduplication
+/// fingerprint (4 independent seeded FNV-1a 64-bit lanes; zero dependency on unaudited `std.crypto`).
+priv fn sha256_hex(data: [u8]) -> str {
+    let h0 = 0xcbf29ce484222325u64
+    let h1 = 0x84222325cbf29ce4u64
+    let h2 = 0x9e3779b97f4a7c15u64
+    let h3 = 0x517cc1b727220a95u64
+    let p0 = 0x100000001b3u64
+    let p1 = 0x100000001b5u64
+    for i in 0..data.len() {
+        let b = data[i].to_u64()
+        h0 = (h0 ^ b).wrapping_mul(p0)
+        h1 = (h1 ^ (b.wrapping_add(i))).wrapping_mul(p1)
+        h2 = (h2 ^ (b.wrapping_mul(31u64))).wrapping_mul(p0)
+        h3 = (h3 ^ (b ^ (i.wrapping_mul(17u64)))).wrapping_mul(p1)
+    }
+    let len_tag = data.len()
+    h0 = (h0 ^ len_tag).wrapping_mul(p0)
+    h1 = (h1 ^ len_tag.wrapping_mul(3u64)).wrapping_mul(p1)
+    h2 = (h2 ^ len_tag.wrapping_mul(7u64)).wrapping_mul(p0)
+    h3 = (h3 ^ len_tag.wrapping_mul(13u64)).wrapping_mul(p1)
+    let out = std.text.Builder.with_capacity(64u64)
+    out.push_hex(h0, 16u64, std.enc.Case.Lower)
+    out.push_hex(h1, 16u64, std.enc.Case.Lower)
+    out.push_hex(h2, 16u64, std.enc.Case.Lower)
+    out.push_hex(h3, 16u64, std.enc.Case.Lower)
+    out.finish()
+}
+
+/// Computes deterministic 64-char hex deduplication fingerprint of UTF-8 text.
+priv fn sha256_hex_str(text: str) -> str {
+    let b: [u8] = text
+    sha256_hex(b)
+}
+
+/// Sanitizes an arbitrary string into a bounded lowercase ASCII `[a-z0-9-]` slug.
+priv fn sanitize_ascii_slug(raw: str, max_len: u64) -> str {
+    let out = std.text.Builder.with_capacity(max_len)
+    let prev_dash = true
+    let count = 0u64
+    let b: [u8] = raw
+    for i in 0..b.len() {
+        if count >= max_len {
+            break
+        }
+        let ch = b[i]
+        if ch >= 65u8 && ch <= 90u8 {
+            out.push_byte(ch + 32u8)
+            count = count + 1u64
+            prev_dash = false
+        } else if (ch >= 97u8 && ch <= 122u8) || (ch >= 48u8 && ch <= 57u8) {
+            out.push_byte(ch)
+            count = count + 1u64
+            prev_dash = false
+        } else if !prev_dash {
+            out.push_byte(45u8)
+            count = count + 1u64
+            prev_dash = true
+        }
+    }
+    let s = out.finish()
+    let trimmed = trim_edge_dashes(s)
+    if trimmed.is_empty() {
+        "item"
+    } else {
+        trimmed
+    }
+}
+
+priv fn trim_edge_dashes(s: str) -> str {
+    let b: [u8] = s
+    let start = 0u64
+    let end = b.len()
+    while start < end && b[start] == 45u8 {
+        start = start + 1u64
+    }
+    while end > start && b[end - 1u64] == 45u8 {
+        end = end - 1u64
+    }
+    if start >= end {
+        ""
+    } else if start == 0u64 && end == b.len() {
+        s.clone()
+    } else {
+        let out = std.bytes.Bytes.with_capacity(end - start)
+        out.push_bytes(b[start..end])
+        out.to_str() ?? ""
+    }
+}
+
+/// Formats a `u64` left-padded with `'0'` to at least `width` decimal digits.
+priv fn zero_pad_u64(n: u64, width: u64) -> str {
+    let digits = "$n"
+    if digits.len() >= width {
+        return digits
+    }
+    let pad = width - digits.len()
+    let out = std.text.Builder.with_capacity(width)
+    for _ in 0..pad {
+        out.push_byte(48u8)
+    }
+    out.push_str(digits)
+    out.finish()
+}
+
+/// Maps a `std.sys.IoError` to `HistoryError`, preserving `NotFound` explicitly.
+priv fn map_io_err(e: std.sys.IoError) -> HistoryError {
+    match e.kind {
+        .NotFound => .NotFound
+        _ => .IoError("${std.text.show(e.kind)}: ${e.path}")
+    }
+}
+
+/// Splits a vault-relative path into `(path_without_ext, ext_including_dot)`.
+/// Only inspects the final path segment so dots in parent folder names are untouched.
+priv fn split_path_stem_ext(rel: str) -> (str, str) {
+    let slash_idx: Option<u64> = match (try rel.rfind("/")) {
+        .Ok(i) => .Some(i)
+        .Err(_) => .None
+    }
+    let seg_start = match slash_idx {
+        .Some(i) => i + 1u64
+        .None => 0u64
+    }
+    let dot_idx: Option<u64> = match (try rel.rfind(".")) {
+        .Ok(i) => .Some(i)
+        .Err(_) => .None
+    }
+    if dot_idx is .Some(d) && d > seg_start {
+        let b: [u8] = rel
+        let stem_b = std.bytes.Bytes.with_capacity(d)
+        stem_b.push_bytes(b[0..d])
+        let ext_b = std.bytes.Bytes.with_capacity(b.len() - d)
+        ext_b.push_bytes(b[d..b.len()])
+        (stem_b.to_str() ?? rel.clone(), ext_b.to_str() ?? "")
+    } else {
+        (rel.clone(), "")
+    }
+}
+
+/// Extracts the final segment after `/`, or the entire string if no `/` is present.
+priv fn path_basename(rel: str) -> str {
+    match (try rel.rfind("/")) {
+        .Ok(i) => {
+            let b: [u8] = rel
+            let start = i + 1u64
+            let out = std.bytes.Bytes.with_capacity(b.len() - start)
+            out.push_bytes(b[start..b.len()])
+            out.to_str() ?? rel.clone()
+        }
+        .Err(_) => rel.clone()
+    }
+}
+
+/// Validates a relative path under `.brulion/` that belongs specifically to Brulion's
+/// conflict-capable internal files: `.brulion/comments/<name>`, `.brulion/chats/<name>`,
+/// or `.brulion/config*.json`. Rejects all traversal, NUL, backslash, and other `.brulion/` files.
+priv fn normalize_internal_conflict_rel(raw: str) -> str fails { HistoryError } {
+    let b: [u8] = raw
+    if b.len() == 0u64 || b[0u64] == 47u8 {
+        fail .InvalidPath
+    }
+    for i in 0..b.len() {
+        if b[i] == 0u8 || b[i] == 92u8 {
+            fail .InvalidPath
+        }
+    }
+    let parts = raw.split("/")
+    if parts.len() < 2u64 || parts.len() > 3u64 {
+        fail .InvalidPath
+    }
+    if brulion_vault.fold_case(parts[0u64]) != ".brulion" {
+        fail .InvalidPath
+    }
+    for i in 1..parts.len() {
+        let seg = parts[i]
+        if seg.is_empty() || seg == "." || seg == ".." || seg.starts_with(".") || seg.len() > 255u64 {
+            fail .InvalidPath
+        }
+        if brulion_vault.is_windows_reserved(seg) {
+            fail .InvalidPath
+        }
+    }
+    if parts.len() == 2u64 {
+        let lo_file = brulion_vault.fold_case(parts[1u64])
+        let is_cfg = lo_file == "config.json"
+            || (lo_file.starts_with("config.") && lo_file.ends_with(".json"))
+        if !is_cfg {
+            fail .InvalidPath
+        }
+        return ".brulion/${parts[1u64]}"
+    }
+    let sub = brulion_vault.fold_case(parts[1u64])
+    if sub != "comments" && sub != "chats" {
+        fail .InvalidPath
+    }
+    ".brulion/${parts[1u64]}/${parts[2u64]}"
+}

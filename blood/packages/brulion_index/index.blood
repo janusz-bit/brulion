@@ -1,0 +1,468 @@
+namespace brulion_index
+
+@derive(Copy, Eq, Show)
+pub enum IndexError {
+    AlreadyExists
+    NotFound
+    InvalidPath
+}
+
+/// Indexed page record storing normalized path, title, parsed AST, and raw source.
+@derive(Eq, Show)
+pub struct IndexedPage {
+    pub path: str
+    pub key: str
+    pub title: str
+    pub title_key: str
+    pub content: str
+    pub parsed: brulion_markdown.ParsedNote
+}
+
+/// Ranked full-text search hit.
+@derive(Eq, Show, std.Json)
+pub struct SearchHit {
+    pub path: str
+    pub title: str
+    pub score: u64
+    pub snippet: str
+}
+
+/// Task view item linked back to its source page.
+@derive(Eq, Show, std.Json)
+pub struct IndexedTask {
+    pub path: str
+    pub line_idx: u64
+    pub status: brulion_markdown.TaskStatus
+    pub priority: brulion_markdown.Priority
+    pub text: str
+    pub due: Option<brulion_dates.DateTime>
+}
+
+/// Multi-year habit streak summary (handles years of daily-note history cleanly).
+@derive(Eq, Show, std.Json)
+pub struct HabitSummary {
+    pub name: str
+    pub schedule: str
+    pub total_checks: u64
+    pub current_streak: u64
+    pub longest_streak: u64
+}
+
+/// Pure, in-memory Brulion VaultIndex supporting case-insensitive page uniqueness,
+/// exact forward/backlink graph maintenance, ranked search, relocation/link-rewriting,
+/// task queries, and multi-year habit streaks.
+pub struct VaultIndex {
+    pub pages: Map<str, IndexedPage>
+}
+
+pub fn VaultIndex.new() -> VaultIndex {
+    VaultIndex { pages: Map.new<str, IndexedPage>() }
+}
+
+pub fn VaultIndex.page_count(idx: VaultIndex) -> u64 {
+    idx.pages.len()
+}
+
+/// Inserts or updates a page by vault-relative path (validating through `brulion_vault` jail).
+pub fn VaultIndex.upsert(mut idx: VaultIndex, rel_path: str, content: str) -> str fails { IndexError } {
+    let norm = brulion_vault.note_rel_path(rel_path) catch {
+        _ => fail .InvalidPath
+    }
+    let key = brulion_vault.fold_case(norm)
+    let title = brulion_vault.page_title_from_rel(norm)
+    let title_key = brulion_vault.fold_case(title)
+    let parsed = brulion_markdown.parse_note(content)
+    let page = IndexedPage {
+        path: norm.clone()
+        key: key.clone()
+        title
+        title_key
+        content: content.clone()
+        parsed
+    }
+    idx.pages.insert(move key, move page)
+    norm
+}
+
+/// Creates a brand new page, refusing case-insensitive duplicates (docs/SYNTAX.md §1).
+pub fn VaultIndex.create(mut idx: VaultIndex, rel_path: str, content: str) -> str fails { IndexError } {
+    let norm = brulion_vault.note_rel_path(rel_path) catch {
+        _ => fail .InvalidPath
+    }
+    let key = brulion_vault.fold_case(norm)
+    if idx.pages.contains(key) {
+        fail .AlreadyExists
+    }
+    idx.upsert(norm, content)?
+}
+
+/// Removes a page by vault-relative path (case-insensitive).
+pub fn VaultIndex.delete(mut idx: VaultIndex, rel_path: str) -> () fails { IndexError } {
+    let norm = brulion_vault.note_rel_path(rel_path) catch {
+        _ => fail .InvalidPath
+    }
+    let key = brulion_vault.fold_case(norm)
+    if !idx.pages.contains(key) {
+        fail .NotFound
+    }
+    let _ = idx.pages.remove(key)
+}
+
+/// Reads raw content of an indexed page.
+pub fn VaultIndex.read(idx: VaultIndex, rel_path: str) -> str fails { IndexError } {
+    let norm = brulion_vault.note_rel_path(rel_path) catch {
+        _ => fail .InvalidPath
+    }
+    let key = brulion_vault.fold_case(norm)
+    match idx.pages.get_view(key) {
+        .Some(p) => p.content.clone()
+        .None => fail .NotFound
+    }
+}
+
+/// Resolves a wiki-link target per docs/SYNTAX.md §2 priority:
+/// 1) exact vault path (with/without `.md`, case-insensitive),
+/// 2) shortest-path then alphabetical base-name match,
+/// 3) frontmatter `aliases` match.
+pub fn VaultIndex.resolve_link(idx: VaultIndex, target: str) -> Option<str> {
+    let cleaned = target.trim()
+    if cleaned.is_empty() {
+        return .None
+    }
+    let target_lo = brulion_vault.fold_case(cleaned)
+    let with_md = if target_lo.ends_with(".md") { target_lo.clone() } else { "${target_lo}.md" }
+
+    // 1. Exact vault path match
+    if idx.pages.get_view(with_md) is .Some(p) {
+        return .Some(p.path.clone())
+    }
+
+    // 2. Base-name match (shortest path, then lexicographical tie-break)
+    let best_path: Option<str> = .None
+    let keys = idx.pages.keys_view()
+    for k in keys {
+        if idx.pages.get_view(k) is .Some(p) {
+            if p.title_key == target_lo {
+                let take = match best_path {
+                    .None => true
+                    .Some(cur) => p.path.len() < cur.len() || (p.path.len() == cur.len() && p.path < cur)
+                }
+                if take {
+                    best_path = .Some(p.path.clone())
+                }
+            }
+        }
+    }
+    if best_path.is_some() {
+        return best_path
+    }
+
+    // 3. Frontmatter alias match
+    for k in keys {
+        if idx.pages.get_view(k) is .Some(p) {
+            for al in p.parsed.aliases {
+                let al_s = al.clone()
+                if brulion_vault.fold_case(al_s) == target_lo {
+                    return .Some(p.path.clone())
+                }
+            }
+        }
+    }
+    .None
+}
+
+/// Returns sorted distinct vault paths of all pages that link to `target_rel`.
+pub fn VaultIndex.backlinks(idx: VaultIndex, target_rel: str) -> Vec<str> {
+    let target_norm = match (try brulion_vault.note_rel_path(target_rel)) {
+        .Ok(p) => p
+        .Err(_) => return []
+    }
+    let target_key = brulion_vault.fold_case(target_norm)
+    let out: Vec<str> = []
+    let keys = idx.pages.keys_view()
+    for k in keys {
+        if idx.pages.get_view(k) is .Some(p) {
+            let links_here = for lnk in p.parsed.links {
+                let res = idx.resolve_link(lnk.target)
+                if res is .Some(resolved_path) && brulion_vault.fold_case(resolved_path) == target_key {
+                    break true
+                }
+            } else {
+                false
+            }
+            if links_here {
+                out.push(p.path.clone())
+            }
+        }
+    }
+    out.sort()
+    out
+}
+
+/// Returns sorted distinct resolved forward link targets from `source_rel`.
+pub fn VaultIndex.forward_links(idx: VaultIndex, source_rel: str) -> Vec<str> {
+    let source_norm = match (try brulion_vault.note_rel_path(source_rel)) {
+        .Ok(p) => p
+        .Err(_) => return []
+    }
+    let source_key = brulion_vault.fold_case(source_norm)
+    let out: Vec<str> = []
+    let seen = Set.new<str>()
+    if idx.pages.get_view(source_key) is .Some(p) {
+        for lnk in p.parsed.links {
+            if idx.resolve_link(lnk.target) is .Some(resolved_path) {
+                let rk = brulion_vault.fold_case(resolved_path)
+                if seen.insert(move rk) {
+                    out.push(resolved_path)
+                }
+            }
+        }
+    }
+    out.sort()
+    out
+}
+
+/// Renames a page atomically in the index and rewrites all incoming wikilinks so every
+/// resolved link keeps pointing to the renamed page (docs/SYNTAX.md §2 "Rewriting on rename").
+pub fn VaultIndex.rename_and_rewrite(mut idx: VaultIndex, old_rel: str, new_rel: str) -> u64 fails { IndexError } {
+    let old_norm = brulion_vault.note_rel_path(old_rel) catch {
+        _ => fail .InvalidPath
+    }
+    let new_norm = brulion_vault.note_rel_path(new_rel) catch {
+        _ => fail .InvalidPath
+    }
+    let old_key = brulion_vault.fold_case(old_norm)
+    let new_key = brulion_vault.fold_case(new_norm)
+
+    if !idx.pages.contains(old_key) {
+        fail .NotFound
+    }
+    if old_key != new_key && idx.pages.contains(new_key) {
+        fail .AlreadyExists
+    }
+
+    let old_page = match idx.pages.remove(old_key) {
+        .Some(p) => p
+        .None => fail .NotFound
+    }
+    let old_title = old_page.title.clone()
+    let old_stem = strip_md_suffix(old_norm)
+    let new_title = brulion_vault.page_title_from_rel(new_norm)
+    let new_stem = strip_md_suffix(new_norm)
+
+    let _ = idx.upsert(new_norm, old_page.content)?
+
+    // Rewrite links across every page in the vault (including self-links).
+    let rewritten_pages = 0u64
+    let all_keys: Vec<str> = []
+    for k in idx.pages.keys_view() {
+        all_keys.push(k.clone())
+    }
+    for k in all_keys {
+        let maybe_updated: Option<(str, str)> = match idx.pages.get_view(k) {
+            .Some(p) => {
+                let c1 = brulion_markdown.rewrite_wikilinks(p.content, old_stem, new_stem)
+                let c2 = brulion_markdown.rewrite_wikilinks(c1, old_title, new_title)
+                if c2 != p.content {
+                    .Some((p.path.clone(), c2))
+                } else {
+                    .None
+                }
+            }
+            .None => .None
+        }
+        if maybe_updated is .Some(pair) {
+            let _ = idx.upsert(pair.0, pair.1)?
+            rewritten_pages = rewritten_pages + 1u64
+        }
+    }
+    rewritten_pages
+}
+
+/// Ranked full-text search across page titles, tags, and content (case- and diacritic-insensitive).
+pub fn VaultIndex.search(idx: VaultIndex, query: str) -> Vec<SearchHit> {
+    let q = brulion_vault.fold_search(query.trim())
+    if q.is_empty() {
+        return []
+    }
+    let terms = split_query_terms(q)
+    if terms.is_empty() {
+        return []
+    }
+    let hits: Vec<SearchHit> = []
+    for k in idx.pages.keys_view() {
+        if idx.pages.get_view(k) is .Some(p) {
+            let title_lo = brulion_vault.fold_search(p.title)
+            let body_lo = brulion_vault.fold_search(p.content)
+            let score = 0u64
+            let all_match = for term in terms {
+                let matched_term = false
+                if title_lo.contains(term) {
+                    score = score + 100u64
+                    matched_term = true
+                }
+                if title_lo == term {
+                    score = score + 200u64
+                }
+                if body_lo.contains(term) {
+                    score = score + 20u64
+                    matched_term = true
+                }
+                for tg in p.parsed.tags {
+                    let tg_s = tg.clone()
+                    if brulion_vault.fold_search(tg_s).contains(term) {
+                        score = score + 40u64
+                        matched_term = true
+                    }
+                }
+                if !matched_term {
+                    break false
+                }
+            } else {
+                true
+            }
+            if all_match && score > 0u64 {
+                hits.push(SearchHit {
+                    path: p.path.clone()
+                    title: p.title.clone()
+                    score
+                    snippet: first_matching_line(p.content, terms[0u64])
+                })
+            }
+        }
+    }
+    hits.sort_by { (a: SearchHit, b: SearchHit) -> Ordering =>
+        if a.score > b.score {
+            .Less
+        } else if a.score < b.score {
+            .Greater
+        } else {
+            a.path.cmp(b.path)
+        }
+    }
+    hits
+}
+
+/// Lists all active tasks across non-ignored pages (`zadania:: ignoruj` / `tasks:: ignore` respected).
+pub fn VaultIndex.all_tasks(idx: VaultIndex, include_done: bool) -> Vec<IndexedTask> {
+    let out: Vec<IndexedTask> = []
+    for k in idx.pages.keys_view() {
+        if idx.pages.get_view(k) is .Some(p) {
+            if p.parsed.tasks_ignored {
+                continue
+            }
+            for t in p.parsed.tasks {
+                if !include_done && (t.status is .Done | .Cancelled) {
+                    continue
+                }
+                out.push(IndexedTask {
+                    path: p.path.clone()
+                    line_idx: t.line_idx
+                    status: t.status
+                    priority: t.priority
+                    text: t.text.clone()
+                    due: t.due
+                })
+            }
+        }
+    }
+    out
+}
+
+/// Computes habit summaries & consecutive-day streaks across arbitrary multi-year journal histories
+/// (`journals/YYYY-MM-DD.md` tasks matching each defined habit name).
+pub fn VaultIndex.habit_summaries(idx: VaultIndex, today: brulion_dates.Date) -> Vec<HabitSummary> {
+    let defs: Vec<brulion_markdown.HabitDef> = []
+    for k in idx.pages.keys_view() {
+        if idx.pages.get_view(k) is .Some(p) {
+            for h in p.parsed.habits {
+                defs.push(h.clone())
+            }
+        }
+    }
+
+    let out: Vec<HabitSummary> = []
+    let today_epoch = brulion_dates.date_to_epoch_days(today)
+    for def in defs {
+        let name_lo = brulion_vault.fold_case(def.name)
+        let days: Vec<i64> = []
+        let seen = Set.new<i64>()
+        for k in idx.pages.keys_view() {
+            if idx.pages.get_view(k) is .Some(p) {
+                let jdate = try brulion_dates.parse_iso_date(p.title)
+                if jdate is .Ok(d) {
+                    let ep = brulion_dates.date_to_epoch_days(d)
+                    for t in p.parsed.tasks {
+                        if t.status is .Done && brulion_vault.fold_case(t.text).contains(name_lo) {
+                            if seen.insert(ep) {
+                                days.push(ep)
+                            }
+                            break
+                        }
+                    }
+                }
+            }
+        }
+        days.sort()
+        let longest = 0u64
+        let run = 0u64
+        let prev = -999999999i64
+        for ep in days {
+            if ep == prev + 1i64 {
+                run = run + 1u64
+            } else {
+                run = 1u64
+            }
+            if run > longest {
+                longest = run
+            }
+            prev = ep
+        }
+        let current = 0u64
+        let probe = today_epoch
+        while seen.contains(probe) {
+            current = current + 1u64
+            probe = probe - 1i64
+        }
+        out.push(HabitSummary {
+            name: def.name.clone()
+            schedule: def.schedule.clone()
+            total_checks: days.len()
+            current_streak: current
+            longest_streak: longest
+        })
+    }
+    out
+}
+
+fn strip_md_suffix(rel: str) -> str {
+    let lo = brulion_vault.fold_case(rel)
+    if lo.ends_with(".md") && rel.len() >= 3u64 {
+        let b: [u8] = rel
+        let out = std.bytes.Bytes.with_capacity(rel.len() - 3u64)
+        out.push_bytes(b[0..(rel.len() - 3u64)])
+        out.to_str() ?? rel.clone()
+    } else {
+        rel.clone()
+    }
+}
+
+fn split_query_terms(q: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for p in q.split(" ") {
+        let t = p.trim()
+        if !t.is_empty() {
+            out.push(move t)
+        }
+    }
+    out
+}
+
+fn first_matching_line(content: str, term_lo: str) -> str {
+    for line in content.lines() {
+        if brulion_vault.fold_search(line).contains(term_lo) {
+            return line.trim()
+        }
+    }
+    ""
+}

@@ -1,0 +1,1501 @@
+namespace brulion_shell
+
+// =============================================================================
+// Test Helpers
+// =============================================================================
+
+priv fn fixed_now() -> brulion_dates.DateTime {
+    brulion_dates.DateTime {
+        date: brulion_dates.Date { year: 2026i64, month: 12u8, day: 26u8 }
+        time: .Some(brulion_dates.Time { hour: 10u8, minute: 30u8 })
+    }
+}
+
+priv fn call_tracked(
+    mut shell: AppShell
+    mut exercised: Set<str>
+    method: str
+    params_json: str
+) -> ShellReply needs { std.sys.Fs } {
+    let reply = shell.call(method, params_json)
+    if !reply.ok {
+        let _ = dbg("FAIL ${method}: ${reply.error_code} ${reply.error_message}")
+    }
+    assert reply.ok
+    assert reply.route == .NativeBlood
+    assert reply.method == method
+    let _ = exercised.insert(method.clone())
+    reply
+}
+
+// =============================================================================
+// 1. Exhaustive 229-Method Canonical Contract & Zero-Green-Stub Audit
+// =============================================================================
+
+test "canonical 229-method contract registry has exact count, zero duplicates, and honest routing" {
+    let specs = canonical_rpc_methods()
+    assert specs.len() == CANONICAL_RPC_METHOD_COUNT
+    assert specs.len() == 229u64
+
+    let seen = Set.new<str>()
+    let native_count = 0u64
+    let crypto_count = 0u64
+    let deferred_count = 0u64
+
+    for item in specs {
+        assert !item.name.is_empty()
+        assert !item.category.is_empty()
+        assert seen.insert(item.name.clone())
+        assert classify_rpc_method(item.name) == .Some(item.route)
+
+        // Strict TCB check: every encryption.* and lock.* method MUST route to RustCryptoFfi.
+        if item.category == "encryption" || item.category == "lock" {
+            assert item.route == .RustCryptoFfi
+        } else {
+            assert item.route != .RustCryptoFfi
+        }
+
+        match item.route {
+            .NativeBlood => native_count += 1u64
+            .RustCryptoFfi => crypto_count += 1u64
+            .Wave4Deferred => deferred_count += 1u64
+        }
+    }
+
+    assert native_count == count_methods_by_route(.NativeBlood)
+    assert crypto_count == count_methods_by_route(.RustCryptoFfi)
+    assert deferred_count == count_methods_by_route(.Wave4Deferred)
+    assert native_count == 217u64
+    assert crypto_count == 12u64
+    assert deferred_count == 0u64
+    assert native_count + crypto_count + deferred_count == 229u64
+    assert classify_rpc_method("unknown.method").is_none()
+
+    // Execute every RustCryptoFfi and Wave4Deferred method against a real AppShell over MemFs
+    // and assert fail-closed error codes and ZERO HostEvents emitted.
+    provide { std.sys.MemFs } {
+        let shell = AppShell.new(fixed_now())
+        for item in specs {
+            match item.route {
+                .RustCryptoFfi => {
+                    let rep = shell.call(item.name, "{}")
+                    assert !rep.ok
+                    assert rep.route == .RustCryptoFfi
+                    assert rep.error_code == "delegate_rust_ffi"
+                    assert rep.error_message.contains("contracts/brulion_ffi.h")
+                }
+                .Wave4Deferred => {
+                    let rep = shell.call(item.name, "{}")
+                    assert !rep.ok
+                    assert rep.route == .Wave4Deferred
+                    assert rep.error_code == "unsupported_in_wave4"
+                }
+                .NativeBlood => {}
+            }
+        }
+        let unknown = shell.call("brulion.doesNotExist", "{}")
+        assert !unknown.ok
+        assert unknown.error_code == "method_not_found"
+
+        let malformed = shell.call("app.bootstrap", "{not-valid-json")
+        assert !malformed.ok
+        assert malformed.error_code == "invalid_params"
+
+        assert shell.poll_events().is_empty()
+    }
+}
+
+// =============================================================================
+// 2. Monotonic HostEvent Queue FIFO Unit Test
+// =============================================================================
+
+test "EventQueue enforces strict monotonic seq starting at 1 across multiple FIFO drains" {
+    let q = EventQueue.new()
+    assert q.is_empty()
+    assert q.next_seq == 1u64
+
+    let s1 = q.push(.VaultOpened, "\"/notatki\"")
+    let s2 = q.push(.PageCreated, "\"Alpha.md\"")
+    let s3 = q.push(.PageUpdated, "\"Alpha.md\"")
+    assert s1 == 1u64 && s2 == 2u64 && s3 == 3u64
+    assert q.len() == 3u64
+
+    let batch1 = q.drain()
+    assert q.is_empty()
+    assert batch1.len() == 3u64
+    assert batch1[0u64].seq == 1u64 && batch1[0u64].kind == .VaultOpened
+    assert batch1[1u64].seq == 2u64 && batch1[1u64].kind == .PageCreated
+    assert batch1[2u64].seq == 3u64 && batch1[2u64].kind == .PageUpdated
+
+    let s4 = q.push(.ThemeChanged, "\"papier2\"")
+    let s5 = q.push(.VaultClosed, "\"/notatki\"")
+    assert s4 == 4u64 && s5 == 5u64
+    let batch2 = q.drain()
+    assert batch2.len() == 2u64
+    assert batch2[0u64].seq == 4u64 && batch2[0u64].kind == .ThemeChanged
+    assert batch2[1u64].seq == 5u64 && batch2[1u64].kind == .VaultClosed
+
+    // Round-trip HostEvent JSON encoding
+    let encoded = std.json.encode(batch2[0u64])
+    let decoded = std.json.decode<HostEvent>(encoded)?
+    assert decoded == batch2[0u64]
+}
+
+// =============================================================================
+// 3. Complete 217/217 NativeBlood Genuine Execution Coverage over MemFs
+// =============================================================================
+
+test "every single one of the 217 NativeBlood methods executes genuinely over MemFs" {
+    provide { std.sys.MemFs } {
+        let shell = AppShell.new(fixed_now())
+        let exercised = Set.new<str>()
+
+        // --- App & Vault lifecycle (9) ---
+        let boot0 = call_tracked(mut shell, mut exercised, "app.bootstrap", "{}")
+        let boot0_dto = std.json.decode<BootstrapDto>(boot0.result_json)?
+        assert !boot0_dto.open && boot0_dto.canonical_method_count == 229u64
+
+        let st0 = call_tracked(mut shell, mut exercised, "vault.status", "{}")
+        assert !(std.json.decode<VaultStatusDto>(st0.result_json)?).open
+
+        // Mutations while closed MUST fail closed and emit zero events.
+        assert !(shell.call("page.create", "{\"path\":\"Blocked.md\"}")).ok
+        assert !(shell.call("vault.close", "{}")).ok
+        assert shell.poll_events().is_empty()
+
+        let docs_rep = call_tracked(mut shell, mut exercised, "vault.openDocs", "{\"path\":\"/docs-nb\",\"language\":\"pl\"}")
+        let docs_st = std.json.decode<VaultStatusDto>(docs_rep.result_json)?
+        assert docs_st.open && docs_st.page_count == 1u64
+
+        let close_docs = call_tracked(mut shell, mut exercised, "vault.close", "{}")
+        assert (std.json.decode<VaultCloseDto>(close_docs.result_json)?).closed
+
+        let del_docs = call_tracked(mut shell, mut exercised, "vault.delete", "{\"path\":\"/docs-nb\"}")
+        assert (std.json.decode<VaultDeleteDto>(del_docs.result_json)?).deleted
+
+        let vc = call_tracked(mut shell, mut exercised, "vault.create", "{\"path\":\"/notatki\"}")
+        assert (std.json.decode<VaultStatusDto>(vc.result_json)?).open
+        let _ = shell.call("vault.close", "{}")
+        let vo = call_tracked(mut shell, mut exercised, "vault.open", "{\"path\":\"/notatki\"}")
+        assert (std.json.decode<VaultStatusDto>(vo.result_json)?).open
+
+        let cfg_get = call_tracked(mut shell, mut exercised, "vault.getConfig", "{}")
+        assert (std.json.decode<brulion_vault.VaultConfig>(cfg_get.result_json)?).journals_folder == "journals"
+
+        let cfg_set = call_tracked(mut shell, mut exercised, "vault.setConfig", "{\"weekStartsOn\":7}")
+        assert (std.json.decode<brulion_vault.VaultConfig>(cfg_set.result_json)?).week_starts_on == 7u64
+
+        // --- Folder, Tree, Journal, Periodic (7) ---
+        let fc = call_tracked(mut shell, mut exercised, "folder.create", "{\"path\":\"Projekty\"}")
+        assert (std.json.decode<FolderCreateDto>(fc.result_json)?).created
+
+        let jday = call_tracked(mut shell, mut exercised, "journal.dayPage", "{\"date\":\"2026-12-26\"}")
+        assert (std.json.decode<PageDetailDto>(jday.result_json)?).path == "journals/2026-12-26.md"
+
+        let jcap = call_tracked(mut shell, mut exercised, "journal.capture", "{\"text\":\"Kupić kawę jutro o 9\"}")
+        assert (std.json.decode<JournalCaptureDto>(jcap.result_json)?).line.contains("2026-12-27 09:00")
+
+        let jlist = call_tracked(mut shell, mut exercised, "journal.list", "{}")
+        assert (std.json.decode<Vec<JournalDaySummaryDto>>(jlist.result_json)?).len() == 1u64
+
+        let jctx = call_tracked(mut shell, mut exercised, "journal.dayContext", "{\"date\":\"2026-12-26\"}")
+        assert (std.json.decode<JournalDayContextDto>(jctx.result_json)?).exists
+
+        let popen = call_tracked(mut shell, mut exercised, "periodic.open", "{\"period\":\"weekly\",\"date\":\"2026-12-26\"}")
+        assert (std.json.decode<PeriodicNoteDto>(popen.result_json)?).created
+
+        let plist = call_tracked(mut shell, mut exercised, "periodic.list", "{\"period\":\"weekly\"}")
+        assert (std.json.decode<Vec<PeriodicNoteDto>>(plist.result_json)?).len() == 1u64
+
+        // --- Page (20) & Pages (2) & Tree (1) ---
+        let pc_a = call_tracked(mut shell, mut exercised, "page.create", "{\"path\":\"Projekty/Dom.md\",\"content\":\"---\\nstatus: active\\n---\\n# Dom\\nZobacz [[Zakupy]] #dom\\n> [!note] Ważne\\n> Przypomnienie ⏰ 2026-12-25 08:00\\n\\n| Produkt | Cena |\\n| --- | --- |\\n| Farba | 45 |\\n\\n- [ ] Kupić pędzel 📅 2026-12-26\\n\"}")
+        assert (std.json.decode<PageDetailDto>(pc_a.result_json)?).title == "Dom"
+
+        let _ = shell.call("page.create", "{\"path\":\"Zakupy.md\",\"content\":\"# Zakupy\\nLink do [[Dom]] oraz wzmianka Dom.\\n\"}")
+        let _ = shell.call("page.create", "{\"path\":\"NotatkaB.md\",\"content\":\"# NotatkaB\\nLinia 1\\nLinia 2\\n\"}")
+
+        let tr = call_tracked(mut shell, mut exercised, "tree.list", "{}")
+        let tr_dto = std.json.decode<TreeListDto>(tr.result_json)?
+        assert tr_dto.pages.len() >= 4u64 && tr_dto.folders.len() >= 1u64
+
+        let pr = call_tracked(mut shell, mut exercised, "page.read", "{\"pageId\":\"Projekty/Dom.md\"}")
+        assert (std.json.decode<PageDetailDto>(pr.result_json)?).content.contains("Kupić pędzel")
+
+        let pw = call_tracked(mut shell, mut exercised, "page.write", "{\"pageId\":\"NotatkaB.md\",\"content\":\"# NotatkaB\\nLinia A\\nLinia B\\n\"}")
+        assert (std.json.decode<PageDetailDto>(pw.result_json)?).content.contains("Linia B")
+
+        let pa = call_tracked(mut shell, mut exercised, "page.append", "{\"pageId\":\"NotatkaB.md\",\"text\":\"Dopisana linia\"}")
+        let pa_dto = std.json.decode<PageAppendDto>(pa.result_json)?
+        assert pa_dto.content.contains("Dopisana linia")
+
+        let pua = call_tracked(mut shell, mut exercised, "page.unappend", "{\"token\":\"${pa_dto.token}\"}")
+        let pua_dto = std.json.decode<PageUnappendDto>(pua.result_json)?
+        assert pua_dto.restored && !pua_dto.content.contains("Dopisana linia")
+
+        let pfl = call_tracked(mut shell, mut exercised, "page.followLink", "{\"target\":\"NowyCel\"}")
+        assert (std.json.decode<PageFollowLinkDto>(pfl.result_json)?).created
+
+        let pbl = call_tracked(mut shell, mut exercised, "page.backlinks", "{\"pageId\":\"Zakupy.md\"}")
+        assert (std.json.decode<PageBacklinksDto>(pbl.result_json)?).backlinks.len() == 1u64
+
+        let pout = call_tracked(mut shell, mut exercised, "page.outline", "{\"pageId\":\"Projekty/Dom.md\"}")
+        assert (std.json.decode<PageOutlineDto>(pout.result_json)?).headings.len() == 1u64
+
+        let prich = call_tracked(mut shell, mut exercised, "page.richBlocks", "{\"pageId\":\"Projekty/Dom.md\"}")
+        let prich_dto = std.json.decode<PageRichBlocksDto>(prich.result_json)?
+        assert prich_dto.tables.len() == 1u64 && prich_dto.callouts.len() == 1u64
+
+        let pfav = call_tracked(mut shell, mut exercised, "page.toggleFavorite", "{\"pageId\":\"Projekty/Dom.md\"}")
+        assert (std.json.decode<PageFavoriteDto>(pfav.result_json)?).favorite
+
+        let psp = call_tracked(mut shell, mut exercised, "page.setProperty", "{\"pageId\":\"Projekty/Dom.md\",\"key\":\"owner\",\"value\":\"Jan\"}")
+        assert (std.json.decode<PagePropertiesDto>(psp.result_json)?).frontmatter.len() >= 2u64
+
+        let pdp = call_tracked(mut shell, mut exercised, "page.deleteProperty", "{\"pageId\":\"Projekty/Dom.md\",\"key\":\"owner\"}")
+        assert (std.json.decode<PagePropertiesDto>(pdp.result_json)?).frontmatter.len() == 1u64
+
+        let plm = call_tracked(mut shell, mut exercised, "page.linkMention", "{\"pageId\":\"Zakupy.md\",\"mention\":\"wzmianka Dom\",\"linkTarget\":\"Dom\"}")
+        assert (std.json.decode<PageLinkMentionDto>(plm.result_json)?).replacements == 1u64
+
+        let pext = call_tracked(mut shell, mut exercised, "page.extract", "{\"pageId\":\"NotatkaB.md\",\"targetPath\":\"Wycieta.md\",\"startLine\":1,\"endLine\":2}")
+        assert (std.json.decode<PageExtractDto>(pext.result_json)?).extracted_lines == 1u64
+
+        let pmg = call_tracked(mut shell, mut exercised, "page.merge", "{\"sourcePageId\":\"Wycieta.md\",\"targetPageId\":\"NotatkaB.md\"}")
+        assert (std.json.decode<PageMergeDto>(pmg.result_json)?).removed_source == "Wycieta.md"
+
+        let puniq = call_tracked(mut shell, mut exercised, "page.createUnique", "{\"prefix\":\"Zettel\"}")
+        let puniq_path = (std.json.decode<PageDetailDto>(puniq.result_json)?).path
+
+        let prand = call_tracked(mut shell, mut exercised, "page.random", "{\"seed\":7}")
+        assert !(std.json.decode<PageRandomDto>(prand.result_json)?).path.is_empty()
+
+        let pren = call_tracked(mut shell, mut exercised, "page.rename", "{\"pageId\":\"Zakupy.md\",\"newTitle\":\"Lista\"}")
+        assert (std.json.decode<PageDetailDto>(pren.result_json)?).path == "Lista.md"
+        assert shell.index.read("Projekty/Dom.md")?.contains("[[Lista]]")
+
+        let pmov = call_tracked(mut shell, mut exercised, "page.move", "{\"pageId\":\"Lista.md\",\"targetFolder\":\"Projekty\"}")
+        assert (std.json.decode<PageDetailDto>(pmov.result_json)?).path == "Projekty/Lista.md"
+
+        let pdel = call_tracked(mut shell, mut exercised, "page.delete", "{\"pageId\":\"${puniq_path}\"}")
+        assert (std.json.decode<PageDeleteDto>(pdel.result_json)?).deleted
+
+        let pmeta = call_tracked(mut shell, mut exercised, "pages.listMeta", "{\"folder\":\"Projekty\"}")
+        assert (std.json.decode<Vec<PageMetaItemDto>>(pmeta.result_json)?).len() == 2u64
+
+        let pbulk = call_tracked(mut shell, mut exercised, "pages.bulkAction", "{\"action\":\"add_tag\",\"pageIds\":[\"NotatkaB.md\"],\"tag\":\"zarchiwizowane\"}")
+        assert (std.json.decode<PagesBulkActionDto>(pbulk.result_json)?).affected == 1u64
+
+        // --- Tasks (8) & Reminders (2) ---
+        let tadd = call_tracked(mut shell, mut exercised, "tasks.add", "{\"pageId\":\"NotatkaB.md\",\"text\":\"Sprawdzić testy\"}")
+        let tadd_dto = std.json.decode<TaskMutationDto>(tadd.result_json)?
+        assert !tadd_dto.completed
+
+        let tupd = call_tracked(mut shell, mut exercised, "tasks.update", "{\"pageId\":\"NotatkaB.md\",\"lineIdx\":${tadd_dto.line_idx},\"text\":\"Sprawdzić wszystkie testy\",\"due\":\"2026-12-26\"}")
+        assert (std.json.decode<TaskMutationDto>(tupd.result_json)?).line.contains("2026-12-26")
+
+        let ttog = call_tracked(mut shell, mut exercised, "tasks.toggle", "{\"pageId\":\"NotatkaB.md\",\"lineIdx\":${tadd_dto.line_idx}}")
+        assert (std.json.decode<TaskMutationDto>(ttog.result_json)?).completed
+
+        let tlist = call_tracked(mut shell, mut exercised, "tasks.list", "{\"includeDone\":true}")
+        assert (std.json.decode<Vec<brulion_index.IndexedTask>>(tlist.result_json)?).len() >= 2u64
+
+        let tsum = call_tracked(mut shell, mut exercised, "tasks.timeSummary", "{}")
+        assert (std.json.decode<TasksTimeSummaryDto>(tsum.result_json)?).total >= 2u64
+
+        let tsq = call_tracked(mut shell, mut exercised, "tasks.saveQuery", "{\"id\":\"open\",\"name\":\"Open tasks\",\"query\":\"not done\"}")
+        assert (std.json.decode<Vec<SavedTaskQueryEntry>>(tsq.result_json)?).len() == 1u64
+
+        let tsq_l = call_tracked(mut shell, mut exercised, "tasks.savedQueries", "{}")
+        assert (std.json.decode<Vec<SavedTaskQueryEntry>>(tsq_l.result_json)?).len() == 1u64
+
+        let tsq_d = call_tracked(mut shell, mut exercised, "tasks.deleteQuery", "{\"id\":\"open\"}")
+        assert (std.json.decode<Vec<SavedTaskQueryEntry>>(tsq_d.result_json)?).is_empty()
+
+        let rsnooze = call_tracked(mut shell, mut exercised, "reminders.snooze", "{\"id\":\"rem-1\",\"minutes\":15}")
+        assert (std.json.decode<ReminderSnoozeDto>(rsnooze.result_json)?).entry.phase == .Snoozed
+
+        let rdis = call_tracked(mut shell, mut exercised, "reminders.dismissMissed", "{}")
+        assert (std.json.decode<ReminderDismissMissedDto>(rdis.result_json)?).dismissed_count >= 1u64
+
+        // --- Habits (6) ---
+        let hcr = call_tracked(mut shell, mut exercised, "habits.create", "{\"name\":\"Medytacja\",\"schedule\":\"daily\"}")
+        assert (std.json.decode<HabitMutationDto>(hcr.result_json)?).summaries.len() == 1u64
+
+        let hlog = call_tracked(mut shell, mut exercised, "habits.log", "{\"name\":\"Medytacja\",\"date\":\"2026-12-26\",\"value\":\"15m\"}")
+        assert (std.json.decode<HabitMutationDto>(hlog.result_json)?).summaries[0u64].current_streak == 1u64
+
+        let hsum = call_tracked(mut shell, mut exercised, "habits.summary", "{}")
+        assert (std.json.decode<Vec<brulion_index.HabitSummary>>(hsum.result_json)?).len() == 1u64
+
+        let htog = call_tracked(mut shell, mut exercised, "habits.toggle", "{\"name\":\"Medytacja\",\"date\":\"2026-12-26\"}")
+        assert (std.json.decode<HabitMutationDto>(htog.result_json)?).summaries[0u64].current_streak == 0u64
+
+        let hupd = call_tracked(mut shell, mut exercised, "habits.update", "{\"name\":\"Medytacja\",\"newName\":\"Czytanie\",\"schedule\":\"weekdays\"}")
+        assert (std.json.decode<HabitMutationDto>(hupd.result_json)?).summaries[0u64].name == "Czytanie"
+
+        let hdel = call_tracked(mut shell, mut exercised, "habits.delete", "{\"name\":\"Czytanie\"}")
+        assert (std.json.decode<HabitMutationDto>(hdel.result_json)?).summaries.is_empty()
+
+        // --- Calendar (1) & Dates (1) ---
+        let cal = call_tracked(mut shell, mut exercised, "calendar.range", "{\"start\":\"2026-12-24\",\"end\":\"2026-12-28\"}")
+        assert (std.json.decode<Vec<CalendarItemDto>>(cal.result_json)?).len() >= 2u64
+
+        let dp = call_tracked(mut shell, mut exercised, "dates.parse", "{\"phrase\":\"jutro o 9\"}")
+        let dp_dt = std.json.decode<brulion_dates.DateTime>(dp.result_json)?
+        assert dp_dt.date.day == 27u8
+
+        // --- Search (4) ---
+        let sq = call_tracked(mut shell, mut exercised, "search.query", "{\"query\":\"pedzel\"}")
+        assert (std.json.decode<Vec<brulion_index.SearchHit>>(sq.result_json)?).len() >= 1u64
+
+        let ss = call_tracked(mut shell, mut exercised, "search.save", "{\"id\":\"s1\",\"name\":\"Dom\",\"query\":\"dom\"}")
+        assert (std.json.decode<Vec<SavedSearchEntry>>(ss.result_json)?).len() == 1u64
+
+        let ssl = call_tracked(mut shell, mut exercised, "search.savedList", "{}")
+        assert (std.json.decode<Vec<SavedSearchEntry>>(ssl.result_json)?).len() == 1u64
+
+        let ssd = call_tracked(mut shell, mut exercised, "search.delete", "{\"id\":\"s1\"}")
+        assert (std.json.decode<Vec<SavedSearchEntry>>(ssd.result_json)?).is_empty()
+
+        // --- Tags (3) ---
+        let tgl = call_tracked(mut shell, mut exercised, "tags.list", "{}")
+        assert (std.json.decode<Vec<TagCountDto>>(tgl.result_json)?).len() >= 1u64
+
+        let tgb = call_tracked(mut shell, mut exercised, "tags.blocks", "{\"tag\":\"dom\"}")
+        assert (std.json.decode<Vec<TagBlockDto>>(tgb.result_json)?).len() >= 1u64
+
+        let tgr = call_tracked(mut shell, mut exercised, "tags.rename", "{\"oldTag\":\"dom\",\"newTag\":\"mieszkanie\"}")
+        assert (std.json.decode<TagRenameDto>(tgr.result_json)?).replacements >= 1u64
+
+        // --- Graph (2) ---
+        let gcfg = call_tracked(mut shell, mut exercised, "graph.saveConfig", "{\"showOrphans\":false,\"maxDepth\":2}")
+        assert !(std.json.decode<GraphConfigState>(gcfg.result_json)?).show_orphans
+
+        let gdata = call_tracked(mut shell, mut exercised, "graph.data", "{}")
+        assert (std.json.decode<GraphDataDto>(gdata.result_json)?).edges.len() >= 1u64
+
+        // --- Properties (2) ---
+        let propl = call_tracked(mut shell, mut exercised, "properties.list", "{}")
+        assert (std.json.decode<Vec<PropertySummaryDto>>(propl.result_json)?).len() >= 1u64
+
+        let propm = call_tracked(mut shell, mut exercised, "properties.manage", "{\"action\":\"rename\",\"key\":\"status\",\"newKey\":\"stan\"}")
+        assert (std.json.decode<PropertyManageDto>(propm.result_json)?).updated_pages >= 1u64
+
+        // --- Bases (4) ---
+        let bsave = call_tracked(mut shell, mut exercised, "bases.save", "{\"path\":\"projekty.base\",\"yaml\":\"views:\\n  - type: table\\n    name: All\\n    order:\\n      - file.name\\n      - stan\\n\"}")
+        assert (std.json.decode<BaseSaveDto>(bsave.result_json)?).view_count == 1u64
+
+        let blist = call_tracked(mut shell, mut exercised, "bases.list", "{}")
+        assert (std.json.decode<Vec<str>>(blist.result_json)?).len() == 1u64
+
+        let beval = call_tracked(mut shell, mut exercised, "bases.evaluate", "{\"path\":\"projekty.base\"}")
+        assert (std.json.decode<brulion_base.BaseResult>(beval.result_json)?).rows.len() >= 1u64
+
+        let bcells = call_tracked(mut shell, mut exercised, "bases.saveCells", "{\"pageId\":\"Projekty/Dom.md\",\"key\":\"stan\",\"value\":\"done\"}")
+        assert (std.json.decode<BaseSaveCellsDto>(bcells.result_json)?).value == "done"
+
+        // --- Flashcards (5) ---
+        let _ = shell.call("page.create", "{\"path\":\"Fiszki.md\",\"content\":\"#fiszki/rust\\nCo robi borrow checker? :: Pilnuje pamięci bez GC\\n\"}")
+        let fdue = call_tracked(mut shell, mut exercised, "flashcards.due", "{}")
+        let due_cards = std.json.decode<Vec<brulion_fsrs.ParsedCard>>(fdue.result_json)?
+        assert due_cards.len() == 1u64
+
+        let fstats = call_tracked(mut shell, mut exercised, "flashcards.stats", "{}")
+        assert (std.json.decode<brulion_fsrs.DeckStats>(fstats.result_json)?).total == 1u64
+
+        let fget = call_tracked(mut shell, mut exercised, "flashcards.getSettings", "{}")
+        assert (std.json.decode<brulion_fsrs.FsrsParams>(fget.result_json)?).weights.len() == 21u64
+
+        let fset = call_tracked(mut shell, mut exercised, "flashcards.saveSettings", "{\"desiredRetention\":0.92,\"maxIntervalDays\":3650}")
+        assert (std.json.decode<brulion_fsrs.FsrsParams>(fset.result_json)?).max_interval_days == 3650i64
+
+        let frev = call_tracked(mut shell, mut exercised, "flashcards.review", "{\"cardId\":\"${due_cards[0u64].id}\",\"grade\":\"Good\"}")
+        assert (std.json.decode<FlashcardReviewDto>(frev.result_json)?).outcome.interval_days >= 1i64
+
+        // --- Gym (6) ---
+        let gex = call_tracked(mut shell, mut exercised, "gym.exercises", "{\"query\":\"przysiad\"}")
+        assert (std.json.decode<Vec<brulion_gym.ExerciseInfo>>(gex.result_json)?).len() >= 1u64
+
+        let gplan = call_tracked(mut shell, mut exercised, "gym.startPlan", "{\"plan\":\"FBW A\",\"date\":\"2026-12-26\"}")
+        let gplan_path = (std.json.decode<GymMutationDto>(gplan.result_json)?).path
+
+        let gset = call_tracked(mut shell, mut exercised, "gym.logSet", "{\"exercise\":\"Przysiad\",\"weightKg\":100.0,\"reps\":5,\"sets\":5,\"date\":\"2026-12-26\"}")
+        assert (std.json.decode<GymMutationDto>(gset.result_json)?).session_count >= 1u64
+
+        let gtog = call_tracked(mut shell, mut exercised, "gym.toggleExercise", "{\"pageId\":\"${gplan_path}\",\"lineIdx\":3}")
+        assert !(std.json.decode<GymMutationDto>(gtog.result_json)?).line.is_empty()
+
+        let gw = call_tracked(mut shell, mut exercised, "gym.logWeight", "{\"weightKg\":82.4,\"date\":\"2026-12-26\"}")
+        assert (std.json.decode<brulion_gym.WeightTrendSummary>(gw.result_json)?).count >= 1u64
+
+        let gsum = call_tracked(mut shell, mut exercised, "gym.summary", "{}")
+        assert (std.json.decode<GymSummaryDto>(gsum.result_json)?).session_count >= 1u64
+
+        // --- Stats (1), Replace (3), Format (1), Table (2) ---
+        let stats = call_tracked(mut shell, mut exercised, "stats.summary", "{}")
+        assert (std.json.decode<VaultStatsDto>(stats.result_json)?).page_count >= 4u64
+
+        let rprev = call_tracked(mut shell, mut exercised, "replace.preview", "{\"find\":\"Farba\"}")
+        assert (std.json.decode<ReplacePreviewDto>(rprev.result_json)?).total_matches == 1u64
+
+        let rapp = call_tracked(mut shell, mut exercised, "replace.apply", "{\"find\":\"Farba\",\"replace\":\"Lakier\"}")
+        let rapp_dto = std.json.decode<ReplaceApplyDto>(rapp.result_json)?
+        assert rapp_dto.total_replacements == 1u64
+        assert shell.index.read("Projekty/Dom.md")?.contains("Lakier")
+
+        let rundo = call_tracked(mut shell, mut exercised, "replace.undo", "{\"token\":\"${rapp_dto.token}\"}")
+        assert (std.json.decode<ReplaceUndoDto>(rundo.result_json)?).restored
+        assert shell.index.read("Projekty/Dom.md")?.contains("Farba")
+
+        let fconv = call_tracked(mut shell, mut exercised, "format.convert", "{\"mode\":\"obsidian_to_logseq\",\"text\":\"- [ ] Zadanie\\n\"}")
+        assert (std.json.decode<FormatConvertDto>(fconv.result_json)?).output.contains("- TODO Zadanie")
+
+        let tmut = call_tracked(mut shell, mut exercised, "table.mutate", "{\"pageId\":\"Projekty/Dom.md\",\"tableIndex\":0,\"action\":\"add_row\",\"cells\":[\"Pędzel\",\"18\"]}")
+        assert (std.json.decode<TableMutateDto>(tmut.result_json)?).rows == 2u64
+
+        let tcsv = call_tracked(mut shell, mut exercised, "table.exportCsv", "{\"pageId\":\"Projekty/Dom.md\",\"tableIndex\":0}")
+        assert (std.json.decode<TableExportCsvDto>(tcsv.result_json)?).csv.contains("Pędzel,18")
+
+        // --- Session & UI State (30) ---
+        let bms = call_tracked(mut shell, mut exercised, "bookmarks.save", "{\"bookmarks\":[\"Projekty/Dom.md\",\"NotatkaB.md\"]}")
+        assert (std.json.decode<Vec<str>>(bms.result_json)?).len() == 2u64
+        let bml = call_tracked(mut shell, mut exercised, "bookmarks.list", "{}")
+        assert (std.json.decode<Vec<str>>(bml.result_json)?).len() == 2u64
+
+        let to1 = call_tracked(mut shell, mut exercised, "tabs.open", "{\"tabId\":\"Projekty/Dom.md\"}")
+        assert (std.json.decode<TabsStateDto>(to1.result_json)?).active_tab == "Projekty/Dom.md"
+        let _ = shell.call("tabs.open", "{\"tabId\":\"NotatkaB.md\"}")
+        let tsel = call_tracked(mut shell, mut exercised, "tabs.select", "{\"tabId\":\"Projekty/Dom.md\"}")
+        assert (std.json.decode<TabsStateDto>(tsel.result_json)?).active_tab == "Projekty/Dom.md"
+        let tpin = call_tracked(mut shell, mut exercised, "tabs.pin", "{\"tabId\":\"Projekty/Dom.md\",\"pinned\":true}")
+        assert (std.json.decode<TabsStateDto>(tpin.result_json)?).pinned_tabs.len() == 1u64
+        let tstate = call_tracked(mut shell, mut exercised, "tabs.state", "{}")
+        assert (std.json.decode<TabsStateDto>(tstate.result_json)?).tabs.len() == 2u64
+        let tclose = call_tracked(mut shell, mut exercised, "tabs.close", "{\"tabId\":\"NotatkaB.md\"}")
+        assert (std.json.decode<TabsStateDto>(tclose.result_json)?).tabs.len() == 1u64
+
+        let ws_s = call_tracked(mut shell, mut exercised, "workspaces.save", "{\"name\":\"Praca\",\"tabs\":[\"Projekty/Dom.md\"]}")
+        assert (std.json.decode<Vec<WorkspaceItemDto>>(ws_s.result_json)?).len() == 1u64
+        let ws_l = call_tracked(mut shell, mut exercised, "workspaces.list", "{}")
+        assert (std.json.decode<Vec<WorkspaceItemDto>>(ws_l.result_json)?).len() == 1u64
+
+        let sset = call_tracked(mut shell, mut exercised, "settings.set", "{\"patch\":{\"language\":\"pl\",\"fontSize\":16}}")
+        assert (std.json.decode<SettingsSnapshotDto>(sset.result_json)?).language == "pl"
+        let sget = call_tracked(mut shell, mut exercised, "settings.get", "{}")
+        assert (std.json.decode<SettingsSnapshotDto>(sget.result_json)?).font_size == 16u64
+
+        let tvars = call_tracked(mut shell, mut exercised, "theme.getCssVariables", "{\"theme\":\"nocny2\"}")
+        assert (std.json.decode<ThemeResponseDto>(tvars.result_json)?).css_vars.lookup("--brulion-bg") == .Some("#000000")
+        let tapp = call_tracked(mut shell, mut exercised, "theme.setAppearance", "{\"theme\":\"papier2\",\"accent\":\"blue\"}")
+        assert !(std.json.decode<ThemeResponseDto>(tapp.result_json)?).dark_mode
+        let tres = call_tracked(mut shell, mut exercised, "theme.resetLook", "{}")
+        assert (std.json.decode<ThemeResponseDto>(tres.result_json)?).theme == "nocny2"
+
+        let thl = call_tracked(mut shell, mut exercised, "themes.list", "{}")
+        assert (std.json.decode<Vec<ThemeCatalogItemDto>>(thl.result_json)?).len() == 4u64
+        let tha = call_tracked(mut shell, mut exercised, "themes.apply", "{\"id\":\"graphite\"}")
+        assert (std.json.decode<ThemeResponseDto>(tha.result_json)?).theme == "graphite"
+
+        let lset = call_tracked(mut shell, mut exercised, "layout.set", "{\"railExpanded\":true,\"treeWidth\":280}")
+        assert (std.json.decode<UiLayoutState>(lset.result_json)?).tree_width == 280u64
+        let lget = call_tracked(mut shell, mut exercised, "layout.get", "{}")
+        assert (std.json.decode<UiLayoutState>(lget.result_json)?).rail_expanded
+        let lres = call_tracked(mut shell, mut exercised, "layout.reset", "{}")
+        assert !(std.json.decode<UiLayoutState>(lres.result_json)?).rail_expanded
+
+        let hkl = call_tracked(mut shell, mut exercised, "hotkeys.list", "{}")
+        assert (std.json.decode<Vec<HotkeyItemDto>>(hkl.result_json)?).len() >= 6u64
+        let hks = call_tracked(mut shell, mut exercised, "hotkeys.set", "{\"command\":\"page.new\",\"binding\":\"Alt+N\"}")
+        assert (std.json.decode<Vec<HotkeyItemDto>>(hks.result_json)?).len() >= 6u64
+        let hkr = call_tracked(mut shell, mut exercised, "hotkeys.resetAll", "{}")
+        assert (std.json.decode<Vec<HotkeyItemDto>>(hkr.result_json)?).len() >= 6u64
+
+        let sns = call_tracked(mut shell, mut exercised, "snippets.save", "{\"name\":\"wide\",\"css\":\".page{max-width:900px}\"}")
+        assert (std.json.decode<Vec<SnippetItemDto>>(sns.result_json)?).len() == 1u64
+        let snl = call_tracked(mut shell, mut exercised, "snippets.list", "{}")
+        assert (std.json.decode<Vec<SnippetItemDto>>(snl.result_json)?).len() == 1u64
+        let snt = call_tracked(mut shell, mut exercised, "snippets.toggle", "{\"name\":\"wide\",\"enabled\":false}")
+        assert !(std.json.decode<Vec<SnippetItemDto>>(snt.result_json)?)[0u64].enabled
+        let snd = call_tracked(mut shell, mut exercised, "snippets.delete", "{\"name\":\"wide\"}")
+        assert (std.json.decode<Vec<SnippetItemDto>>(snd.result_json)?).is_empty()
+
+        let cmdl = call_tracked(mut shell, mut exercised, "commands.list", "{\"query\":\"theme\"}")
+        assert (std.json.decode<Vec<CommandItemDto>>(cmdl.result_json)?).len() >= 1u64
+        let cmdr = call_tracked(mut shell, mut exercised, "commands.run", "{\"id\":\"theme.toggle\"}")
+        assert (std.json.decode<CommandRunDto>(cmdr.result_json)?).executed
+
+        let nl = call_tracked(mut shell, mut exercised, "notifications.list", "{}")
+        assert (std.json.decode<NotificationsListDto>(nl.result_json)?).unread_count >= 1u64
+        let nm = call_tracked(mut shell, mut exercised, "notifications.markAllRead", "{}")
+        assert (std.json.decode<NotificationsMarkAllReadDto>(nm.result_json)?).marked_count >= 1u64
+
+        // --- Wave 3: History, Trash, Conflicts, Cleanup, Templates, Comments (19) ---
+        let w3_root = match shell.vault_root {
+            .Some(r) => r.clone()
+            .None => ""
+        }
+        assert !w3_root.is_empty()
+
+        // History: save V1 + V2 snapshots, list, read, restore V1 (preserving V2 in history)
+        let _ = brulion_vault.write_note(w3_root, "HistPage.md", "# Hist\nV1 content\n")?
+        let snap1 = brulion_history.history_save(w3_root, "HistPage.md", "2026-10-14 09:00")?
+        assert snap1.is_some()
+        let _ = brulion_vault.write_note(w3_root, "HistPage.md", "# Hist\nV2 content\n")?
+        let hlist = call_tracked(mut shell, mut exercised, "history.list", "{\"path\":\"HistPage.md\"}")
+        let hentries = std.json.decode<Vec<brulion_history.HistoryEntry>>(hlist.result_json)?
+        assert hentries.len() >= 1u64
+        let v1_id = hentries[0u64].version_id.clone()
+        let hread = call_tracked(mut shell, mut exercised, "history.read", "{\"path\":\"HistPage.md\",\"versionId\":\"${v1_id}\"}")
+        assert (std.json.decode<HistoryReadDto>(hread.result_json)?).content.contains("V1 content")
+        let hrest = call_tracked(mut shell, mut exercised, "history.restore", "{\"path\":\"HistPage.md\",\"versionId\":\"${v1_id}\"}")
+        assert (std.json.decode<HistoryRestoreDto>(hrest.result_json)?).content.contains("V1 content")
+
+        // Cleanup & Trash: create unreferenced orphan, scan, trash, list, restore, permanent delete, empty
+        let _ = brulion_vault.write_note(w3_root, "OrphanOne.md", "# Orphan One\nLonely note\n")?
+        let _ = brulion_vault.write_note(w3_root, "OrphanTwo.md", "# Orphan Two\nSecond lonely note\n")?
+        let _ = brulion_vault.write_note(w3_root, "OrphanThree.md", "# Orphan Three\nThird lonely note\n")?
+        let _ = shell.call("page.write", "{\"path\":\"OrphanOne.md\",\"content\":\"# Orphan One\\nLonely note\\n\"}")
+        let _ = shell.call("page.write", "{\"path\":\"OrphanTwo.md\",\"content\":\"# Orphan Two\\nSecond lonely note\\n\"}")
+        let _ = shell.call("page.write", "{\"path\":\"OrphanThree.md\",\"content\":\"# Orphan Three\\nThird lonely note\\n\"}")
+        let cscan = call_tracked(mut shell, mut exercised, "cleanup.scan", "{}")
+        let ccands = std.json.decode<Vec<brulion_history.CleanupCandidate>>(cscan.result_json)?
+        assert ccands.len() >= 3u64
+        let ctrash = call_tracked(mut shell, mut exercised, "cleanup.trash", "{\"path\":\"OrphanOne.md\"}")
+        let t1 = std.json.decode<brulion_history.TrashItem>(ctrash.result_json)?
+        let t2 = brulion_history.trash_move(w3_root, "OrphanTwo.md", "2026-10-14 10:31")?
+        let _ = brulion_history.trash_move(w3_root, "OrphanThree.md", "2026-10-14 10:32")?
+        let tlist = call_tracked(mut shell, mut exercised, "trash.list", "{}")
+        assert (std.json.decode<Vec<brulion_history.TrashItem>>(tlist.result_json)?).len() >= 3u64
+        let trest = call_tracked(mut shell, mut exercised, "trash.restore", "{\"entryId\":\"${t1.entry_id}\"}")
+        assert (std.json.decode<TrashRestoreDto>(trest.result_json)?).restored_path == "OrphanOne.md"
+        let tdelp = call_tracked(mut shell, mut exercised, "trash.deletePermanent", "{\"entryId\":\"${t2.entry_id}\"}")
+        assert (std.json.decode<TrashDeletePermanentDto>(tdelp.result_json)?).deleted
+        let temp = call_tracked(mut shell, mut exercised, "trash.empty", "{}")
+        assert (std.json.decode<TrashEmptyDto>(temp.result_json)?).removed_count >= 1u64
+
+        // Conflicts: seed a sync conflict copy, list, resolve keeping local
+        let _ = brulion_vault.write_note(w3_root, "SyncNote.md", "# Local version\n")?
+        let _ = brulion_vault.write_note(w3_root, "SyncNote.conflict-20261014.md", "# Remote version\n")?
+        let confl = call_tracked(mut shell, mut exercised, "conflicts.list", "{}")
+        let conf_items = std.json.decode<Vec<brulion_history.ConflictItem>>(confl.result_json)?
+        assert conf_items.len() >= 1u64
+        let confr = call_tracked(mut shell, mut exercised, "conflicts.resolve", "{\"conflictPath\":\"SyncNote.conflict-20261014.md\",\"resolution\":\"local\"}")
+        assert !(std.json.decode<brulion_history.TrashItem>(confr.result_json)?).entry_id.is_empty()
+
+        // Templates (§12): saveFromPage, list, insert, createPage
+        let _ = brulion_vault.write_note(w3_root, "MeetingSrc.md", "# {{title}}\nDate: {{date}}\n{{cursor}}Notes\n")?
+        let tsav = call_tracked(mut shell, mut exercised, "templates.saveFromPage", "{\"sourcePath\":\"MeetingSrc.md\",\"templateName\":\"Meeting\"}")
+        assert (std.json.decode<TemplateSaveDto>(tsav.result_json)?).template_path == "Templates/Meeting.md"
+        let tpll = call_tracked(mut shell, mut exercised, "templates.list", "{}")
+        assert (std.json.decode<Vec<str>>(tpll.result_json)?).len() >= 1u64
+        let tins = call_tracked(mut shell, mut exercised, "templates.insert", "{\"templatePath\":\"Templates/Meeting.md\",\"title\":\"Sprint\"}")
+        assert (std.json.decode<TemplateInsertDto>(tins.result_json)?).content.contains("# Sprint")
+        let tcr = call_tracked(mut shell, mut exercised, "templates.createPage", "{\"templatePath\":\"Templates/Meeting.md\",\"targetPath\":\"Meetings/Sprint.md\",\"title\":\"Sprint\"}")
+        assert (std.json.decode<brulion_templates.ExpandedTemplate>(tcr.result_json)?).content.contains("2026-12-26")
+
+        // Comments: add, list, resolve, delete
+        let cadd = call_tracked(mut shell, mut exercised, "comments.add", "{\"pagePath\":\"HistPage.md\",\"anchor\":\"b1\",\"author\":\"Janusz\",\"body\":\"Sprawdź to\"}")
+        let cthread = std.json.decode<brulion_templates.CommentThread>(cadd.result_json)?
+        let clist = call_tracked(mut shell, mut exercised, "comments.list", "{\"pagePath\":\"HistPage.md\"}")
+        assert (std.json.decode<Vec<brulion_templates.CommentThread>>(clist.result_json)?).len() == 1u64
+        let cres = call_tracked(mut shell, mut exercised, "comments.resolve", "{\"threadId\":\"${cthread.id}\"}")
+        assert (std.json.decode<brulion_templates.CommentThread>(cres.result_json)?).status is .Resolved
+        let cdel = call_tracked(mut shell, mut exercised, "comments.delete", "{\"threadId\":\"${cthread.id}\"}")
+        assert (std.json.decode<CommentDeleteDto>(cdel.result_json)?).thread_id == cthread.id
+
+        // =========================================================================
+        // Wave 4 Genuine Execution Coverage (all 78 promoted NativeBlood methods)
+        // =========================================================================
+
+        // --- Editor Outliner (7), Vim (2), Writing (4) ---
+        let _ = brulion_vault.write_note(w3_root, "Outliner.md", "# Tytuł\n- [ ] Punkt 1 ^blk1\n- Punkt 2 ((^blk1))\n")?
+        let _ = call_tracked(mut shell, mut exercised, "editor.open", "{\"path\":\"Outliner.md\"}")
+        let eblks = call_tracked(mut shell, mut exercised, "editor.blocks", "{}")
+        assert eblks.result_json.contains("Punkt 1")
+        let _ = call_tracked(mut shell, mut exercised, "editor.command", "{\"command\":\"toggleTask\",\"index\":1}")
+        let erefs = call_tracked(mut shell, mut exercised, "editor.blockRefs", "{\"path\":\"Outliner.md\"}")
+        assert erefs.result_json.contains("blk1")
+        let eheads = call_tracked(mut shell, mut exercised, "editor.headings", "{\"path\":\"Outliner.md\"}")
+        assert eheads.result_json.contains("Tytuł")
+        let eir = call_tracked(mut shell, mut exercised, "editor.inputRule", "{\"line\":\"a ->\",\"cursorCol\":4}")
+        assert eir.result_json.contains("→")
+        let epaste = call_tracked(mut shell, mut exercised, "editor.pasteHtml", "{\"html\":\"<h1>Hi</h1><script>alert(1)</script><p>Ok</p>\"}")
+        assert epaste.result_json.contains("# Hi") && !epaste.result_json.contains("alert(1)")
+
+        let vfeed = call_tracked(mut shell, mut exercised, "vim.feed", "{\"text\":\"Linia 1\\nLinia 2\",\"keys\":\"jdd\"}")
+        assert vfeed.result_json.contains("Linia 1")
+        let vres = call_tracked(mut shell, mut exercised, "vim.reset", "{}")
+        assert vres.result_json.contains("Normal")
+
+        let wpre = call_tracked(mut shell, mut exercised, "writing.presets", "{\"lang\":\"pl\"}")
+        assert wpre.result_json.contains("polish_typography")
+        let wdif = call_tracked(mut shell, mut exercised, "writing.diff", "{\"original\":\"Ala ma kota\",\"revised\":\"Ala ma psa\"}")
+        assert wdif.result_json.contains("changed")
+        let wreq = call_tracked(mut shell, mut exercised, "writing.request", "{\"presetId\":\"polish_typography\",\"original\":\"A -- B\"}")
+        assert wreq.result_json.contains("completed")
+        let wfin = call_tracked(mut shell, mut exercised, "writing.finish", "{\"original\":\"old\",\"revised\":\"new\",\"accept\":true}")
+        assert wfin.result_json.contains("new")
+
+        // --- Canvas (3), Drawing (4), FSRS Fit & Occlusion (2) ---
+        let csav = call_tracked(mut shell, mut exercised, "canvas.save", "{\"path\":\"Board.canvas\",\"json\":\"{\\\"nodes\\\":[{\\\"id\\\":\\\"n1\\\",\\\"type\\\":\\\"text\\\",\\\"x\\\":0,\\\"y\\\":0,\\\"width\\\":200,\\\"height\\\":100,\\\"text\\\":\\\"Hello\\\"}],\\\"edges\\\":[]}\"}")
+        assert csav.result_json.contains("Board.canvas")
+        let clst = call_tracked(mut shell, mut exercised, "canvas.list", "{}")
+        assert clst.result_json.contains("Board.canvas")
+        let crd = call_tracked(mut shell, mut exercised, "canvas.read", "{\"path\":\"Board.canvas\"}")
+        assert crd.result_json.contains("Hello")
+
+        let dsav = call_tracked(mut shell, mut exercised, "drawing.save", "{\"path\":\"Sketch.drawing.json\",\"json\":\"{\\\"version\\\":1,\\\"background\\\":\\\"#ffffff\\\",\\\"elements\\\":[{\\\"id\\\":\\\"e1\\\",\\\"type\\\":\\\"rectangle\\\",\\\"x\\\":10,\\\"y\\\":20,\\\"width\\\":80,\\\"height\\\":40}]}\"}")
+        assert dsav.result_json.contains("Sketch.drawing.json")
+        let dlst = call_tracked(mut shell, mut exercised, "drawing.list", "{}")
+        assert dlst.result_json.contains("Sketch.drawing.json")
+        let drd = call_tracked(mut shell, mut exercised, "drawing.read", "{\"path\":\"Sketch.drawing.json\"}")
+        assert drd.result_json.contains("Rectangle")
+        let dimp = call_tracked(mut shell, mut exercised, "drawing.importExcalidraw", "{\"json\":\"{\\\"type\\\":\\\"excalidraw\\\",\\\"version\\\":2,\\\"elements\\\":[{\\\"id\\\":\\\"r1\\\",\\\"type\\\":\\\"rectangle\\\",\\\"x\\\":0,\\\"y\\\":0,\\\"width\\\":50,\\\"height\\\":30,\\\"isDeleted\\\":false},{\\\"id\\\":\\\"del1\\\",\\\"type\\\":\\\"ellipse\\\",\\\"x\\\":0,\\\"y\\\":0,\\\"width\\\":10,\\\"height\\\":10,\\\"isDeleted\\\":true}]}\"}")
+        assert dimp.result_json.contains("r1") && !dimp.result_json.contains("del1")
+
+        let fit_traces: Vec<brulion_canvas.CardReviewTrace> = [
+            brulion_canvas.CardReviewTrace {
+                reviews: [
+                    brulion_canvas.ReviewObs { elapsed_days: 0.0, grade: .Good }
+                    brulion_canvas.ReviewObs { elapsed_days: 3.0, grade: .Good }
+                    brulion_canvas.ReviewObs { elapsed_days: 10.0, grade: .Hard }
+                ]
+            }
+        ]
+        let ffit = call_tracked(mut shell, mut exercised, "flashcards.fitFsrs", "{\"traces\":${std.json.encode(fit_traces)},\"maxIters\":3}")
+        assert ffit.result_json.contains("final_loss")
+        let occ_spec = brulion_canvas.OcclusionCardSpec {
+            page_path: "Fiszki/Anatomia.md"
+            image_path: "attachments/serce.png"
+            title: "Serce"
+            masks: [brulion_canvas.OcclusionMask { id: "m1", x: 0.1, y: 0.2, width: 0.3, height: 0.2, label: "Aorta" }]
+        }
+        let focc = call_tracked(mut shell, mut exercised, "flashcards.saveOcclusion", std.json.encode(occ_spec))
+        assert focc.result_json.contains("Anatomia.md")
+
+        // --- Backups (7), IO (5), Attachments (2) ---
+        let _ = call_tracked(mut shell, mut exercised, "backups.saveConfig", "{\"enabled\":true,\"intervalHours\":12,\"keepLast\":5}")
+        let bcr = call_tracked(mut shell, mut exercised, "backups.create", "{}")
+        let bman = std.json.decode<brulion_io.BackupManifest>(bcr.result_json)?
+        let blst = call_tracked(mut shell, mut exercised, "backups.list", "{}")
+        assert blst.result_json.contains(bman.id)
+        let brun = call_tracked(mut shell, mut exercised, "backups.runScheduled", "{\"nowEpochSecs\":1800000000}")
+        assert brun.result_json.contains("total_backups")
+        let brest = call_tracked(mut shell, mut exercised, "backups.restore", "{\"backupId\":\"${bman.id}\"}")
+        assert brest.result_json.contains(bman.id)
+        let brestf = call_tracked(mut shell, mut exercised, "backups.restoreFromFile", "{\"manifestJson\":${std.json.encode(bcr.result_json)}}")
+        assert brestf.result_json.contains(bman.id)
+        let bdel = call_tracked(mut shell, mut exercised, "backups.delete", "{\"backupId\":\"${bman.id}\"}")
+        assert bdel.result_json.contains("\"deleted\":true")
+
+        let iof = call_tracked(mut shell, mut exercised, "io.formats", "{}")
+        assert iof.result_json.contains("markdown")
+        let iocsv = call_tracked(mut shell, mut exercised, "io.analyzeCsv", "{\"csv\":\"name,score\\nJan,95\\nAnna,88\\n\"}")
+        assert iocsv.result_json.contains("score")
+        let ioimp = call_tracked(mut shell, mut exercised, "io.importFiles", "{\"format\":\"markdown\",\"items\":[{\"file_name\":\"Imported.md\",\"content\":\"# Imported\\nHello\\n\",\"target_folder\":\"Import\"}]}")
+        assert ioimp.result_json.contains("Imported")
+        let ioplan = call_tracked(mut shell, mut exercised, "io.exportPlan", "{\"format\":\"html\",\"pages\":[\"Outliner.md\"]}")
+        assert ioplan.result_json.contains("Outliner")
+        let ioexp = call_tracked(mut shell, mut exercised, "io.exportPage", "{\"path\":\"Outliner.md\",\"format\":\"html\"}")
+        assert ioexp.result_json.contains("<html")
+        let satt = call_tracked(mut shell, mut exercised, "page.saveAttachment", "{\"fileName\":\"diagram.svg\",\"content\":\"<svg></svg>\"}")
+        assert satt.result_json.contains("attachments/diagram.svg")
+        let alst = call_tracked(mut shell, mut exercised, "attachments.list", "{}")
+        assert alst.result_json.contains("diagram.svg")
+
+        // --- QR (3), Spell (6), Widgets (2), Media (2) ---
+        let qre = call_tracked(mut shell, mut exercised, "qr.encode", "{\"data\":\"Brulion Wave 4\"}")
+        assert qre.result_json.contains("<svg")
+        let pqr = call_tracked(mut shell, mut exercised, "page.qr", "{\"path\":\"Outliner.md\"}")
+        assert pqr.result_json.contains("<svg")
+        let qrr = call_tracked(mut shell, mut exercised, "qr.receive", "{\"payload\":\"brulion://open?page=Outliner.md\"}")
+        assert qrr.result_json.contains("Outliner.md")
+
+        let _ = call_tracked(mut shell, mut exercised, "spell.setConfig", "{\"enabled\":true,\"languages\":[\"pl\",\"en\"]}")
+        let scfg = call_tracked(mut shell, mut exercised, "spell.getConfig", "{}")
+        assert scfg.result_json.contains("pl")
+        let _ = call_tracked(mut shell, mut exercised, "spell.addWord", "{\"word\":\"Brulionek\"}")
+        let _ = call_tracked(mut shell, mut exercised, "spell.ignoreWord", "{\"word\":\"XyzTemp\"}")
+        let schk = call_tracked(mut shell, mut exercised, "spell.check", "{\"markdown\":\"Brulionek XyzTemp notatkaa\"}")
+        assert schk.result_json.contains("notatkaa") && !schk.result_json.contains("Brulionek")
+        let ssug = call_tracked(mut shell, mut exercised, "spell.suggest", "{\"word\":\"notatkaa\",\"maxResults\":3}")
+        assert ssug.result_json.contains("notatka")
+
+        let wsnap = call_tracked(mut shell, mut exercised, "widgets.snapshot", "{}")
+        assert wsnap.result_json.contains("today_date")
+        let winb = call_tracked(mut shell, mut exercised, "widgets.applyInbox", "{\"items\":[{\"id\":\"w-1\",\"text\":\"Kupić kawę\",\"created_at\":\"2026-12-26 10:30\"}]}")
+        assert winb.result_json.contains("\"applied_count\":1")
+
+        let mstat = call_tracked(mut shell, mut exercised, "media.modelsStatus", "{}")
+        assert mstat.result_json.contains("whisper")
+        std.sys.Fs.make_dir_all("${w3_root}/.brulion/models")?
+        std.sys.write_text("${w3_root}/.brulion/models/whisper-tiny.bin", "model-bytes")?
+        let mact = call_tracked(mut shell, mut exercised, "media.modelAction", "{\"modelId\":\"whisper-tiny.bin\",\"action\":\"verify\"}")
+        assert mact.result_json.contains("whisper-tiny.bin")
+        // Honest fail-closed TLS boundary for network download:
+        let mdown = shell.call("media.modelAction", "{\"modelId\":\"whisper-tiny.bin\",\"action\":\"download\"}")
+        assert !mdown.ok && mdown.error_code == "host_tls_required"
+
+        // --- Sync (2), Macros (4), Extensions (16), Projects (1), Agents (6) ---
+        let sync_st = call_tracked(mut shell, mut exercised, "sync.status", "{\"backend\":\"syncthing\"}")
+        assert sync_st.result_json.contains("Syncthing")
+        let sync_tr = call_tracked(mut shell, mut exercised, "sync.trigger", "{\"backend\":\"syncthing\"}")
+        assert sync_tr.result_json.contains("Syncthing")
+        // Honest fail-closed TLS boundary for remote WebDAV sync:
+        let sync_tls = shell.call("sync.trigger", "{\"backend\":\"webdav\",\"target\":\"https://cloud.example/dav\"}")
+        assert !sync_tls.ok && sync_tls.error_code == "host_tls_required"
+
+        let _ = call_tracked(mut shell, mut exercised, "macros.save", "{\"name\":\"hello\",\"body\":\"Cześć $$1!\"}")
+        let mlst = call_tracked(mut shell, mut exercised, "macros.list", "{}")
+        assert mlst.result_json.contains("hello")
+        let mexp = call_tracked(mut shell, mut exercised, "macros.expand", "{\"input\":\"{{hello Świecie}}\"}")
+        assert mexp.result_json.contains("Cześć Świecie!")
+        let mdel = call_tracked(mut shell, mut exercised, "macros.delete", "{\"name\":\"hello\"}")
+        assert mdel.result_json.contains("\"deleted\":true")
+
+        let exlst = call_tracked(mut shell, mut exercised, "extensions.list", "{}")
+        assert exlst.result_json.contains("nawyki")
+        let exsrc = call_tracked(mut shell, mut exercised, "extensions.getSource", "{\"extId\":\"nawyki\"}")
+        assert exsrc.result_json.contains("nawyki")
+        let exrev = call_tracked(mut shell, mut exercised, "extensions.approvalReview", "{\"extId\":\"nawyki\"}")
+        let rev_dto = std.json.decode<brulion_code.ExtensionApprovalReview>(exrev.result_json)?
+        let _ = call_tracked(mut shell, mut exercised, "extensions.approveVersion", "{\"extId\":\"nawyki\",\"expectedFingerprint\":\"${rev_dto.source_fingerprint}\"}")
+        let _ = call_tracked(mut shell, mut exercised, "extensions.toggle", "{\"extId\":\"nawyki\",\"enabled\":true}")
+        let _ = call_tracked(mut shell, mut exercised, "extensions.setSetting", "{\"extId\":\"nawyki\",\"key\":\"goal\",\"value\":\"7\"}")
+        let exgst = call_tracked(mut shell, mut exercised, "extensions.getSettings", "{\"extId\":\"nawyki\"}")
+        assert exgst.result_json.contains("goal")
+        let _ = call_tracked(mut shell, mut exercised, "extensions.resetSettings", "{\"extId\":\"nawyki\"}")
+        let excon = call_tracked(mut shell, mut exercised, "extensions.contributions", "{}")
+        assert excon.result_json.contains("nawyki")
+        let exrun = call_tracked(mut shell, mut exercised, "extensions.runCommand", "{\"extId\":\"nawyki\",\"commandId\":\"nawyki.summary\"}")
+        assert exrun.result_json.contains("nawyki")
+        let exact = call_tracked(mut shell, mut exercised, "extensions.activateContribution", "{\"extId\":\"nawyki\",\"kind\":\"command\",\"contribId\":\"nawyki.summary\"}")
+        assert exact.result_json.contains("nawyki")
+        let exview = call_tracked(mut shell, mut exercised, "extensions.sandboxRenderView", "{\"extId\":\"nawyki\",\"viewId\":\"overview\"}")
+        assert exview.result_json.contains("nawyki")
+        let exev = call_tracked(mut shell, mut exercised, "extensions.sandboxEvalConsole", "{\"expr\":\"brulion.today()\"}")
+        assert exev.result_json.contains("2026-12-26")
+        // Honest fail-closed VM boundary for arbitrary Luau:
+        let exvm = shell.call("extensions.sandboxEvalConsole", "{\"expr\":\"return 1 + 1\"}")
+        assert !exvm.ok && exvm.error_code == "host_sandbox_vm_required"
+        let _ = brulion_code.extensions_ask_question(w3_root, brulion_code.ExtensionQuestionRequest {
+            ext_id: "nawyki"
+            question_id: "q1"
+            prompt: "Confirm?"
+            choices: ["yes", "no"]
+        })?
+        let exans = call_tracked(mut shell, mut exercised, "extensions.answerQuestion", "{\"questionId\":\"q1\",\"answer\":\"yes\"}")
+        assert exans.result_json.contains("\"answered\":true")
+        let _ = call_tracked(mut shell, mut exercised, "extensions.saveSource", "{\"extId\":\"nawyki\",\"source\":\"---\\ntags: [extension]\\n---\\n```luau\\n-- edited\\n```\\n\"}")
+        let _ = call_tracked(mut shell, mut exercised, "extensions.restoreBuiltIn", "{\"extId\":\"nawyki\"}")
+
+        let _ = call_tracked(mut shell, mut exercised, "projects.list", "{}")
+        let aturn = call_tracked(mut shell, mut exercised, "agents.recordTurn", "{\"threadId\":\"thr1\",\"role\":\"user\",\"content\":\"Cześć\"}")
+        assert aturn.result_json.contains("thr1")
+        let asend = call_tracked(mut shell, mut exercised, "agents.send", "{\"threadId\":\"thr1\",\"prompt\":\"/info\",\"provider\":\"brulion-local\"}")
+        assert asend.result_json.contains("thr1")
+        // Honest fail-closed provider boundary for external LLM:
+        let aext = shell.call("agents.send", "{\"threadId\":\"thr1\",\"prompt\":\"Hello\",\"provider\":\"claude\"}")
+        assert !aext.ok && aext.error_code == "host_llm_provider_required"
+        let alst2 = call_tracked(mut shell, mut exercised, "agents.list", "{}")
+        assert alst2.result_json.contains("thr1")
+        let afork = call_tracked(mut shell, mut exercised, "agents.fork", "{\"threadId\":\"thr1\",\"upToTurnIdx\":0,\"newTitle\":\"Gałąź 1\"}")
+        let forked_thr = std.json.decode<brulion_code.AgentThread>(afork.result_json)?
+        let aren = call_tracked(mut shell, mut exercised, "agents.rename", "{\"threadId\":\"${forked_thr.id}\",\"newTitle\":\"Gałąź 2\"}")
+        assert aren.result_json.contains("Gałąź 2")
+        let adel = call_tracked(mut shell, mut exercised, "agents.delete", "{\"threadId\":\"${forked_thr.id}\"}")
+        assert adel.result_json.contains("\"deleted\":true")
+
+        // Mathematical guarantee: EVERY single NativeBlood method in canonical_rpc_methods() (217/217) was genuinely tested!
+        let missing: Vec<str> = []
+        for item in canonical_rpc_methods() {
+            if item.route == .NativeBlood && !exercised.contains(item.name) {
+                missing.push(item.name.clone())
+            }
+        }
+        assert missing.is_empty()
+        assert exercised.len() == 217u64
+
+        // Verify all drained HostEvents across the entire 217-method run are strictly monotonic starting at 1!
+        let all_events = shell.poll_events()
+        assert all_events.len() > 25u64
+        for i in 0..all_events.len() {
+            assert all_events[i].seq == i + 1u64
+        }
+    }
+}
+
+// =============================================================================
+// 4. Formal Proof Theorem 16: AppShell Lifecycle Safety, Vault-Closed Guard,
+//    HostEvent FIFO Monotonicity & Index–Disk Coherence over Real MemFs
+// =============================================================================
+
+priv const T16_MAX_STEPS: u8 = 5u8
+priv const T16_VAULT_ROOT: str = "/thm16-vault"
+
+@derive(Copy, Eq, Hash, Show)
+struct ShellModelState {
+    vault_created: bool
+    vault_open: bool
+    has_alpha: bool
+    has_beta: bool
+    pending_events: u8
+    closed_guard_ok: bool
+    events_monotonic_ok: bool
+    index_disk_coherent: bool
+    crypto_tcb_ok: bool
+    steps: u8
+}
+
+@derive(Copy, Eq, Hash, Show)
+enum ShellAct {
+    OpenVault
+    CreatePage
+    UpdatePage
+    RenamePage
+    CloseVault
+    PollEvents
+    CallCrypto
+}
+
+@derive(Copy)
+struct ShellSpecModel {
+    bug_mutate_while_closed: bool = false
+    bug_crypto_stub_ok: bool = false
+}
+
+priv fn initial_shell_model_state() -> ShellModelState {
+    ShellModelState {
+        vault_created: false
+        vault_open: false
+        has_alpha: false
+        has_beta: false
+        pending_events: 0u8
+        closed_guard_ok: true
+        events_monotonic_ok: true
+        index_disk_coherent: true
+        crypto_tcb_ok: true
+        steps: 0u8
+    }
+}
+
+impl verify.Named<ShellAct> for ShellSpecModel {
+    fn action_name(_m: ShellSpecModel, a: ShellAct) -> str {
+        match a {
+            .OpenVault => "open_vault"
+            .CreatePage => "create_page"
+            .UpdatePage => "update_page"
+            .RenamePage => "rename_page"
+            .CloseVault => "close_vault"
+            .PollEvents => "poll_events"
+            .CallCrypto => "call_crypto"
+        }
+    }
+}
+
+impl verify.Model<ShellModelState, ShellAct> for ShellSpecModel {
+    fn init(_m: ShellSpecModel, mut out: Vec<ShellModelState>) {
+        out.push(initial_shell_model_state())
+    }
+
+    fn actions(_m: ShellSpecModel, s: ShellModelState, mut out: Vec<ShellAct>) {
+        if s.steps >= T16_MAX_STEPS {
+            return
+        }
+        if !s.vault_open {
+            out.push(.OpenVault)
+            // Always probe vault-closed guard on mutations while closed!
+            out.push(.CreatePage)
+            out.push(.UpdatePage)
+            out.push(.RenamePage)
+        } else {
+            if !s.has_alpha {
+                out.push(.CreatePage)
+            }
+            if s.has_alpha || s.has_beta {
+                out.push(.UpdatePage)
+            }
+            if s.has_alpha && !s.has_beta {
+                out.push(.RenamePage)
+            }
+            out.push(.CloseVault)
+        }
+        if s.pending_events > 0u8 {
+            out.push(.PollEvents)
+        }
+        out.push(.CallCrypto)
+    }
+
+    fn step(m: ShellSpecModel, s: ShellModelState, a: ShellAct) -> Option<ShellModelState> {
+        if s.steps >= T16_MAX_STEPS {
+            return .None
+        }
+        match a {
+            .OpenVault => {
+                if s.vault_open {
+                    return .None
+                }
+                .Some(ShellModelState {
+                    vault_created: true
+                    vault_open: true
+                    pending_events: s.pending_events + 1u8
+                    steps: s.steps + 1u8
+                    ..s
+                })
+            }
+            .CreatePage => {
+                if !s.vault_open {
+                    if m.bug_mutate_while_closed {
+                        return .Some(ShellModelState {
+                            has_alpha: true
+                            pending_events: s.pending_events + 1u8
+                            closed_guard_ok: false
+                            steps: s.steps + 1u8
+                            ..s
+                        })
+                    }
+                    return .Some(ShellModelState {
+                        steps: s.steps + 1u8
+                        ..s
+                    })
+                }
+                if s.has_alpha {
+                    return .None
+                }
+                .Some(ShellModelState {
+                    has_alpha: true
+                    pending_events: s.pending_events + 1u8
+                    steps: s.steps + 1u8
+                    ..s
+                })
+            }
+            .UpdatePage => {
+                if !s.vault_open {
+                    if m.bug_mutate_while_closed {
+                        return .Some(ShellModelState {
+                            pending_events: s.pending_events + 1u8
+                            closed_guard_ok: false
+                            steps: s.steps + 1u8
+                            ..s
+                        })
+                    }
+                    return .Some(ShellModelState {
+                        steps: s.steps + 1u8
+                        ..s
+                    })
+                }
+                if !s.has_alpha && !s.has_beta {
+                    return .None
+                }
+                .Some(ShellModelState {
+                    pending_events: s.pending_events + 1u8
+                    steps: s.steps + 1u8
+                    ..s
+                })
+            }
+            .RenamePage => {
+                if !s.vault_open {
+                    if m.bug_mutate_while_closed {
+                        return .Some(ShellModelState {
+                            pending_events: s.pending_events + 1u8
+                            closed_guard_ok: false
+                            steps: s.steps + 1u8
+                            ..s
+                        })
+                    }
+                    return .Some(ShellModelState {
+                        steps: s.steps + 1u8
+                        ..s
+                    })
+                }
+                if !s.has_alpha || s.has_beta {
+                    return .None
+                }
+                .Some(ShellModelState {
+                    has_alpha: false
+                    has_beta: true
+                    pending_events: s.pending_events + 1u8
+                    steps: s.steps + 1u8
+                    ..s
+                })
+            }
+            .CloseVault => {
+                if !s.vault_open {
+                    return .None
+                }
+                .Some(ShellModelState {
+                    vault_open: false
+                    pending_events: s.pending_events + 1u8
+                    steps: s.steps + 1u8
+                    ..s
+                })
+            }
+            .PollEvents => {
+                if s.pending_events == 0u8 {
+                    return .None
+                }
+                .Some(ShellModelState {
+                    pending_events: 0u8
+                    steps: s.steps + 1u8
+                    ..s
+                })
+            }
+            .CallCrypto => {
+                if m.bug_crypto_stub_ok {
+                    return .Some(ShellModelState {
+                        crypto_tcb_ok: false
+                        steps: s.steps + 1u8
+                        ..s
+                    })
+                }
+                .Some(ShellModelState {
+                    steps: s.steps + 1u8
+                    ..s
+                })
+            }
+        }
+    }
+
+    fn check(_m: ShellSpecModel, s: ShellModelState, mut broken: Vec<verify.FailureId>) {
+        if !s.closed_guard_ok {
+            broken.push(verify.FailureId.invariant("state", .Custom("mutate_while_vault_closed")))
+        }
+        if !s.events_monotonic_ok {
+            broken.push(verify.FailureId.invariant("state", .Custom("event_seq_non_monotonic")))
+        }
+        if !s.index_disk_coherent {
+            broken.push(verify.FailureId.invariant("state", .Custom("index_disk_desync")))
+        }
+        if !s.crypto_tcb_ok {
+            broken.push(verify.FailureId.invariant("state", .Custom("crypto_method_stubbed_ok")))
+        }
+    }
+}
+
+struct RealAppShellSut {
+    history: Vec<ShellAct>
+    observed: ShellModelState
+    bug_bypass_closed_guard: bool = false
+    bug_stub_crypto_ok: bool = false
+}
+
+/// Replays an exact action trace on a fresh REAL `AppShell` backed by `std.sys.MemFs`,
+/// verifying closed-vault refusal, monotonic FIFO `HostEvent` sequences, crypto delegation,
+/// and exact `AppShell.index.page_count() == MemFs .md count` coherence after every step.
+priv fn replay_real_shell_on_memfs(
+    history: [ShellAct]
+    bug_bypass_closed_guard: bool
+    bug_stub_crypto_ok: bool
+) -> ShellModelState {
+    provide { std.sys.MemFs } {
+        let shell = AppShell.new(fixed_now())
+        let vault_created = false
+        let has_alpha = false
+        let has_beta = false
+        let closed_guard_ok = true
+        let events_monotonic_ok = true
+        let index_disk_coherent = true
+        let crypto_tcb_ok = true
+        let expected_next_drained_seq = 1u64
+        let steps = 0u8
+
+        for act in history {
+            let pending_before = shell.events.len()
+            let was_open = shell.vault_root.is_some()
+            match act {
+                .OpenVault => {
+                    let rep = if vault_created {
+                        shell.call("vault.open", "{\"path\":\"${T16_VAULT_ROOT}\"}")
+                    } else {
+                        shell.call("vault.create", "{\"path\":\"${T16_VAULT_ROOT}\"}")
+                    }
+                    if rep.ok {
+                        vault_created = true
+                    } else {
+                        index_disk_coherent = false
+                    }
+                }
+                .CreatePage => {
+                    let rep = shell.call("page.create", "{\"path\":\"Alpha.md\",\"content\":\"# Alpha\\nSee [[Alpha]]\\n\"}")
+                    if !was_open {
+                        if bug_bypass_closed_guard || rep.ok || shell.events.len() != pending_before {
+                            closed_guard_ok = false
+                        }
+                    } else if rep.ok {
+                        has_alpha = true
+                    } else {
+                        index_disk_coherent = false
+                    }
+                }
+                .UpdatePage => {
+                    let target = if has_alpha { "Alpha.md" } else { "Beta.md" }
+                    let rep = shell.call("page.write", "{\"pageId\":\"${target}\",\"content\":\"# Updated\\nStep ${steps}\\n\"}")
+                    if !was_open {
+                        if bug_bypass_closed_guard || rep.ok || shell.events.len() != pending_before {
+                            closed_guard_ok = false
+                        }
+                    } else if !rep.ok {
+                        index_disk_coherent = false
+                    }
+                }
+                .RenamePage => {
+                    let rep = shell.call("page.rename", "{\"pageId\":\"Alpha.md\",\"newTitle\":\"Beta\"}")
+                    if !was_open {
+                        if bug_bypass_closed_guard || rep.ok || shell.events.len() != pending_before {
+                            closed_guard_ok = false
+                        }
+                    } else if rep.ok {
+                        has_alpha = false
+                        has_beta = true
+                    } else {
+                        index_disk_coherent = false
+                    }
+                }
+                .CloseVault => {
+                    let rep = shell.call("vault.close", "{}")
+                    if !rep.ok {
+                        index_disk_coherent = false
+                    }
+                }
+                .PollEvents => {
+                    let drained = shell.poll_events()
+                    for ev in drained {
+                        if ev.seq != expected_next_drained_seq {
+                            events_monotonic_ok = false
+                        }
+                        expected_next_drained_seq += 1u64
+                    }
+                    if !shell.events.is_empty() {
+                        events_monotonic_ok = false
+                    }
+                }
+                .CallCrypto => {
+                    let rep = shell.call("encryption.encryptNote", "{\"pageId\":\"Alpha.md\",\"password\":\"sekret\"}")
+                    if bug_stub_crypto_ok || rep.ok || rep.error_code != "delegate_rust_ffi" || rep.route != .RustCryptoFfi || shell.events.len() != pending_before {
+                        crypto_tcb_ok = false
+                    }
+                }
+            }
+
+            // Check exact Index <-> MemFs coherence after EVERY action!
+            if shell.vault_root is .Some(root) {
+                let disk_opt: Option<Vec<str>> = try brulion_vault.list_markdown_files(root)
+                let disk_files: Vec<str> = match disk_opt {
+                    .Some(fs) => fs
+                    .None => {
+                        index_disk_coherent = false
+                        []
+                    }
+                }
+                if shell.index.page_count() != disk_files.len() {
+                    index_disk_coherent = false
+                }
+            } else if shell.index.page_count() != 0u64 {
+                index_disk_coherent = false
+            }
+
+            steps += 1u8
+        }
+
+        // Also validate queued (undrained) event sequences are strictly monotonic with zero gaps.
+        let probe_seq = expected_next_drained_seq
+        for ev in shell.events.pending {
+            if ev.seq != probe_seq {
+                events_monotonic_ok = false
+            }
+            probe_seq += 1u64
+        }
+        if probe_seq != shell.events.next_seq {
+            events_monotonic_ok = false
+        }
+
+        ShellModelState {
+            vault_created
+            vault_open: shell.vault_root.is_some()
+            has_alpha
+            has_beta
+            pending_events: shell.events.len().to_u8()
+            closed_guard_ok
+            events_monotonic_ok
+            index_disk_coherent
+            crypto_tcb_ok
+            steps
+        }
+    }
+}
+
+impl verify.Sut<ShellModelState, ShellAct> for RealAppShellSut {
+    fn reset(mut sut: RealAppShellSut) {
+        sut.history.clear()
+        sut.observed = replay_real_shell_on_memfs(
+            sut.history.view_of()
+            sut.bug_bypass_closed_guard
+            sut.bug_stub_crypto_ok
+        )
+    }
+
+    fn observe(sut: RealAppShellSut) -> ShellModelState {
+        sut.observed
+    }
+
+    fn apply(mut sut: RealAppShellSut, a: ShellAct) fails { verify.Refused } {
+        let s = sut.observed
+        if s.steps >= T16_MAX_STEPS {
+            fail verify.Refused {}
+        }
+        let allowed = match a {
+            .OpenVault => !s.vault_open
+            .CreatePage => !s.vault_open || !s.has_alpha
+            .UpdatePage => !s.vault_open || s.has_alpha || s.has_beta
+            .RenamePage => !s.vault_open || (s.has_alpha && !s.has_beta)
+            .CloseVault => s.vault_open
+            .PollEvents => s.pending_events > 0u8
+            .CallCrypto => true
+        }
+        if !allowed {
+            fail verify.Refused {}
+        }
+        sut.history.push(a)
+        sut.observed = replay_real_shell_on_memfs(
+            sut.history.view_of()
+            sut.bug_bypass_closed_guard
+            sut.bug_stub_crypto_ok
+        )
+    }
+}
+
+test "PROVED Theorem 16: AppShell lifecycle safety, vault-closed guard, HostEvent FIFO monotonicity, index-disk coherence, and 2+ mutation gates" {
+    let sp = verify.spec<ShellSpecModel, ShellModelState, ShellAct>(ShellSpecModel {})
+    let explored = sp.try_explore(.{ name: "theorem16_app_shell_explore", deadlock: false })
+    explored.verdict.assert_proved()
+    if explored.verdict is .Proved { stats: .Graph { states, edges, depth, .. } } {
+        assert states > 0u64 && edges > 0u64
+        let _ = dbg("PROOF[Theorem 16 - AppShell explore]: states=$states edges=$edges depth=$depth")
+    }
+
+    let sut = RealAppShellSut {
+        history: []
+        observed: initial_shell_model_state()
+    }
+    let conf = sp.try_conform(explored.space, mut sut, .{ name: "theorem16_app_shell_conform" })
+    conf.assert_proved()
+    if conf is .Proved { stats: .Graph { states, edges, depth, .. } } {
+        assert states > 0u64 && edges > 0u64
+        let _ = dbg("PROOF[Theorem 16 - AppShell conform over real MemFs]: states=$states edges=$edges depth=$depth")
+    }
+
+    // Fail-first mutation gates:
+    // 1. Model mutant allowing mutation while vault is closed
+    let mut_closed_model = verify.spec<ShellSpecModel, ShellModelState, ShellAct>(
+        ShellSpecModel { bug_mutate_while_closed: true }
+    )
+        .try_explore(.{ name: "theorem16_mut_closed_model", deadlock: false })
+        .verdict
+
+    // 2. Model mutant stubbing crypto method as ok: true
+    let mut_crypto_model = verify.spec<ShellSpecModel, ShellModelState, ShellAct>(
+        ShellSpecModel { bug_crypto_stub_ok: true }
+    )
+        .try_explore(.{ name: "theorem16_mut_crypto_model", deadlock: false })
+        .verdict
+
+    // 3. Real SUT mutant bypassing vault-closed guard on MemFs
+    let bad_sut_closed = RealAppShellSut {
+        history: []
+        observed: initial_shell_model_state()
+        bug_bypass_closed_guard: true
+    }
+    let mut_closed_sut = sp.try_conform(explored.space, mut bad_sut_closed, .{ name: "theorem16_mut_closed_sut" })
+
+    // 4. Real SUT mutant stubbing crypto method as ok: true
+    let bad_sut_crypto = RealAppShellSut {
+        history: []
+        observed: initial_shell_model_state()
+        bug_stub_crypto_ok: true
+    }
+    let mut_crypto_sut = sp.try_conform(explored.space, mut bad_sut_crypto, .{ name: "theorem16_mut_crypto_sut" })
+
+    verify.assert_all_break([
+        verify.breaks("mutate_while_vault_closed", mut_closed_model, .{})
+        verify.breaks("crypto_method_stubbed_ok", mut_crypto_model, .{})
+        verify.breaks("sut_mutate_while_vault_closed", mut_closed_sut, .{})
+        verify.breaks("sut_crypto_method_stubbed_ok", mut_crypto_sut, .{})
+    ])
+}
+
+test "security and edge cases: path jail escapes, case-insensitive collisions, missing vault, and Polish UTF-8" {
+    provide { std.sys.MemFs } {
+        let shell = AppShell.new(fixed_now())
+
+        // Opening a non-existent vault fails cleanly and emits zero events.
+        let missing_v = shell.call("vault.open", "{\"path\":\"/does-not-exist\"}")
+        assert !missing_v.ok && missing_v.error_code == "vault_not_found"
+        assert shell.poll_events().is_empty()
+
+        assert (shell.call("vault.create", "{\"path\":\"/bezpieczny\"}")).ok
+        let _ = shell.poll_events()
+
+        // Path-jail escape attempts through page.create, folder.create, and bases.save MUST fail closed.
+        let esc1 = shell.call("page.create", "{\"path\":\"../../etc/passwd.md\"}")
+        assert !esc1.ok && esc1.error_code == "jail_error"
+        let esc2 = shell.call("folder.create", "{\"path\":\".git/hooks\"}")
+        assert !esc2.ok && esc2.error_code == "jail_error"
+        let esc3 = shell.call("bases.save", "{\"path\":\"../escape.base\",\"yaml\":\"views:\\n  - type: table\\n    name: X\\n\"}")
+        assert !esc3.ok && esc3.error_code == "jail_error"
+        assert shell.poll_events().is_empty()
+
+        // Polish UTF-8 note creation, case-insensitive duplicate refusal, and write-to-missing refusal.
+        let ok_pl = shell.call("page.create", "{\"path\":\"Zażółć.md\",\"content\":\"# Zażółć\\nGęślą jaźń i żółw.\\n\"}")
+        assert ok_pl.ok
+        let dup_pl = shell.call("page.create", "{\"path\":\"zażółć.md\",\"content\":\"duplikat\"}")
+        assert !dup_pl.ok && dup_pl.error_code == "already_exists"
+        let miss_w = shell.call("page.write", "{\"pageId\":\"NieIstnieje.md\",\"content\":\"x\"}")
+        assert !miss_w.ok && miss_w.error_code == "not_found"
+
+        // Calc format conversion & table cell edit + row delete.
+        let calc_rep = shell.call("format.convert", "{\"mode\":\"eval_calc\",\"text\":\"a = 21\\na * 2\"}")
+        assert calc_rep.ok && calc_rep.result_json.contains("42")
+
+        assert (shell.call("page.create", "{\"path\":\"Tabela.md\",\"content\":\"| A | B |\\n| --- | --- |\\n| 1 | 2 |\\n| 3 | 4 |\\n\"}")).ok
+        let set_c = shell.call("table.mutate", "{\"pageId\":\"Tabela.md\",\"action\":\"set_cell\",\"row\":0,\"col\":1,\"value\":\"99\"}")
+        assert set_c.ok && shell.index.read("Tabela.md")?.contains("99")
+        let del_r = shell.call("table.mutate", "{\"pageId\":\"Tabela.md\",\"action\":\"delete_row\",\"row\":1}")
+        assert del_r.ok && (std.json.decode<TableMutateDto>(del_r.result_json)?).rows == 1u64
+    }
+}
+
+test "regression P1: flashcards.review persists FSRS SR comment on 1-based line and sibling and removes card from due queue" {
+    provide { std.sys.MemFs } {
+        let shell = AppShell.new(fixed_now())
+        assert (shell.call("vault.create", "{\"path\":\"/cards-reg\"}")).ok
+        // Card sits on the very last line (1-based line=2, last_line=2, sibling=1; lines.len()==2).
+        assert (shell.call("page.create", "{\"path\":\"Deck.md\",\"content\":\"#fiszki/blood\\nCo to jest Blood? :: Język z systemem efektów\"}")).ok
+
+        let due_before = shell.call("flashcards.due", "{}")
+        assert due_before.ok
+        let cards_before = std.json.decode<Vec<brulion_fsrs.ParsedCard>>(due_before.result_json)?
+        assert cards_before.len() == 1u64
+        assert cards_before[0u64].question == "Co to jest Blood?"
+
+        let rev = shell.call("flashcards.review", "{\"cardId\":\"${cards_before[0u64].id}\",\"grade\":\"Easy\"}")
+        assert rev.ok
+
+        let saved_md = shell.index.read("Deck.md")?
+        assert saved_md.contains("<!--SR:")
+
+        let due_after = shell.call("flashcards.due", "{}")
+        assert due_after.ok
+        let cards_after = std.json.decode<Vec<brulion_fsrs.ParsedCard>>(due_after.result_json)?
+        assert cards_after.is_empty()
+    }
+}
+
+test "Wave 8 canonical RPCs: writing, inputRule, pasteHtml, io.formats, page.qr, and tags.list parity" {
+    provide { std.sys.MemFs } {
+        let shell = AppShell.new(fixed_now())
+        assert (shell.call("vault.create", "{\"path\":\"/wave8-canon\"}")).ok
+
+        // 1. writing.presets (canonical)
+        let wp = shell.call("writing.presets", "{\"canonical\":true}")
+        assert wp.ok
+        assert wp.result_json.contains("\"id\":\"shorter\"")
+        assert wp.result_json.contains("\"id\":\"polish\"")
+        assert wp.result_json.contains("\"maxText\":20000")
+        assert wp.result_json.contains("\"maxContext\":1500")
+
+        // 2. writing.diff (canonical)
+        let wd = shell.call("writing.diff", "{\"canonical\":true,\"before\":\"Zażółć gęślą starą jaźń\",\"after\":\"Zażółć gęślą nową jaźń\"}")
+        assert wd.ok
+        assert wd.result_json.contains("\"kind\":\"same\"")
+        assert wd.result_json.contains("\"kind\":\"removed\",\"text\":\"starą\"")
+        assert wd.result_json.contains("\"kind\":\"added\",\"text\":\"nową\"")
+
+        // 3. writing.request (canonical)
+        let wr = shell.call("writing.request", "{\"canonical\":true,\"action\":\"rewrite\",\"preset\":\"shorter\",\"text\":\"To jest przykładowy tekst.\",\"page\":\"Notatka\"}")
+        assert wr.ok
+        assert wr.result_json.contains("\"problem\":\"\"")
+        assert wr.result_json.contains("\"effort\":\"low\"")
+        assert wr.result_json.contains("Make it shorter: say the same in fewer words.")
+        assert wr.result_json.contains("<text>\\nTo jest przykładowy tekst.\\n</text>")
+
+        let wr_err = shell.call("writing.request", "{\"canonical\":true,\"action\":\"rewrite\",\"text\":\"\"}")
+        assert wr_err.ok
+        assert wr_err.result_json.contains("\"problem\":\"there is no text to work on\"")
+
+        // 4. writing.finish (canonical)
+        let wf = shell.call("writing.finish", "{\"canonical\":true,\"action\":\"continue\",\"text\":\"Ala ma bardzo małego kota\",\"answer\":\"```markdown\\nOto kontynuacja:\\nbardzo małego kota, który śpi.\\n```\"}")
+        assert wf.ok
+        assert wf.result_json.contains("\"problem\":\"\"")
+        assert wf.result_json.contains("\"result\":\", który śpi.\"")
+        assert wf.result_json.contains("\"replacement\":\"Ala ma bardzo małego kota, który śpi.\"")
+
+        // 5. editor.inputRule (canonical, including surrogate pair emoji + protected code span)
+        let ir1 = shell.call("editor.inputRule", "{\"canonical\":true,\"text\":\"🚀 ->\",\"cursor\":5,\"typed\":1,\"sourceMode\":false}")
+        assert ir1.ok
+        assert ir1.result_json == "{\"matched\":true,\"from\":3,\"to\":5,\"replace\":\"→\"}"
+
+        let ir_code = shell.call("editor.inputRule", "{\"canonical\":true,\"text\":\"`a ->`\",\"cursor\":5,\"typed\":1,\"sourceMode\":false}")
+        assert ir_code.ok
+        assert ir_code.result_json.contains("\"matched\":false")
+
+        let ir_fm = shell.call("editor.inputRule", "{\"canonical\":true,\"text\":\"---\\na: b ->\\n---\",\"cursor\":11,\"typed\":1,\"sourceMode\":true}")
+        assert ir_fm.ok
+        assert ir_fm.result_json.contains("\"matched\":false")
+
+        // 6. editor.pasteHtml (canonical)
+        let ph = shell.call("editor.pasteHtml", "{\"canonical\":true,\"html\":\"<p>Hello <strong>world</strong> &amp; <mark>note</mark></p><script>alert(1)</script>\",\"text\":\"Hello world & note\"}")
+        assert ph.ok
+        assert ph.result_json.contains("\"outcome\":\"converted\"")
+        assert ph.result_json.contains("Hello **world** & ==note==")
+        assert !ph.result_json.contains("alert(1)")
+
+        let ph_own = shell.call("editor.pasteHtml", "{\"canonical\":true,\"html\":\"<meta name=\\\"generator\\\" content=\\\"Brulion\\\"><p>x</p>\",\"text\":\"x\"}")
+        assert ph_own.ok && ph_own.result_json.contains("\"outcome\":\"ownCopy\"")
+
+        let ph_md = shell.call("editor.pasteHtml", "{\"canonical\":true,\"html\":\"<p># Title</p>\",\"text\":\"# Title\"}")
+        assert ph_md.ok && ph_md.result_json.contains("\"outcome\":\"textIsMarkdown\"")
+
+        // 7. io.formats (canonical, pl/en/de)
+        let io_pl = shell.call("io.formats", "{\"canonical\":true,\"language\":\"pl\"}")
+        assert io_pl.ok
+        assert io_pl.result_json.contains("\"id\":\"obsidian\"")
+        assert io_pl.result_json.contains("\"id\":\"html\"")
+        assert io_pl.result_json.contains("Importuj notatki w formacie Obsidian")
+
+        let io_de = shell.call("io.formats", "{\"canonical\":true,\"language\":\"de\"}")
+        assert io_de.ok && io_de.result_json.contains("Notizen aus Obsidian importieren")
+
+        // 8. page.qr (canonical) & tags.list (canonical + non-canonical parent/page_ids)
+        assert (shell.call("page.create", "{\"path\":\"Notatka.md\",\"content\":\"---\\ntags: [praca, projekty/dom]\\n---\\n- Pierwszy punkt #projekty/dom\\n- Drugi punkt #projekty/dom #idea\\n\"}")).ok
+        assert (shell.call("page.create", "{\"path\":\"Druga.md\",\"content\":\"# Druga\\n- Tekst #idea\\n\"}")).ok
+
+        let pqr = shell.call("page.qr", "{\"canonical\":true,\"pageId\":\"Druga.md\"}")
+        assert pqr.ok
+        assert pqr.result_json.contains("\"pageId\":\"Druga.md\"")
+        assert pqr.result_json.contains("\"title\":\"Druga\"")
+        assert pqr.result_json.contains("\"truncated\":false")
+
+        let t_canon = shell.call("tags.list", "{\"canonical\":true}")
+        assert t_canon.ok
+        assert t_canon.result_json.contains("\"name\":\"projekty/dom\",\"count\":2,\"parent\":\"projekty\",\"pageIds\":[\"Notatka.md\"]")
+        assert t_canon.result_json.contains("\"name\":\"idea\",\"count\":2,\"pageIds\":[\"Druga.md\",\"Notatka.md\"]")
+        assert t_canon.result_json.contains("\"name\":\"praca\",\"count\":1,\"pageIds\":[\"Notatka.md\"]")
+
+        // Non-canonical tags.list keeps Vec<TagCountDto> backwards-compatible while exposing parent & sorted page_ids
+        let t_legacy = shell.call("tags.list", "{}")
+        assert t_legacy.ok
+        let dtos = std.json.decode<Vec<TagCountDto>>(t_legacy.result_json)?
+        assert dtos.len() >= 2u64
+        let saw_parent = for d in dtos {
+            if d.tag == "projekty/dom" && d.parent == .Some("projekty") && d.page_ids == ["Notatka.md"] {
+                break true
+            }
+        } else {
+            false
+        }
+        assert saw_parent
+    }
+}
+
+
+

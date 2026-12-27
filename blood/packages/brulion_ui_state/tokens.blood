@@ -1,0 +1,1814 @@
+namespace brulion_ui_state
+
+// =============================================================================
+// Nocny 2 / Papier 2 Design Tokens, Surfaces, 8 Accent Presets, Layout Metrics,
+// Breakpoints, Touch Targets, Typography, Z-Index, Motion, and Pure-Blood
+// WCAG 2.1 sRGB Contrast Ratio Engine
+//
+// Normative sources:
+//   - contracts/design-tokens.v1.json
+//   - DESIGN.md ("Brulion — Nocny 2")
+//   - rust/crates/brulion-app-ui/src/palette.rs
+//   - rust/crates/brulion-app-host/src/tokens.rs
+//
+// Zero ambient authority (`caps: []`), zero `std.crypto`.
+// =============================================================================
+
+pub const DESIGN_TOKENS_SCHEMA_VERSION: u32 = 1u32
+
+// Canonical layout dimensions (DESIGN.md "Layout metrics and motion" & contracts/design-tokens.v1.json)
+pub const LAYOUT_RAIL_WIDTH_PX: u32 = 56u32
+pub const LAYOUT_RAIL_EXPANDED_WIDTH_PX: u32 = 212u32
+pub const LAYOUT_TREE_WIDTH_PX: u32 = 248u32
+pub const LAYOUT_INSPECTOR_WIDTH_PX: u32 = 300u32
+pub const LAYOUT_TABS_HEIGHT_PX: u32 = 36u32
+pub const LAYOUT_STATUSBAR_HEIGHT_PX: u32 = 26u32
+pub const LAYOUT_MEASURE_PX: u32 = 680u32
+
+// Canonical responsive breakpoints (DESIGN.md "Breakpoints" & useViewport.ts)
+pub const BREAKPOINT_PHONE_MAX_EXCLUSIVE_PX: u32 = 600u32
+pub const BREAKPOINT_TABLET_MAX_EXCLUSIVE_PX: u32 = 900u32
+pub const BREAKPOINT_PILL_MAX_EXCLUSIVE_PX: u32 = 720u32
+pub const BREAKPOINT_LANDSCAPE_PHONE_MIN_WIDTH_PX: u32 = 560u32
+pub const BREAKPOINT_LANDSCAPE_PHONE_MAX_HEIGHT_EXCLUSIVE_PX: u32 = 520u32
+pub const BREAKPOINT_LANDSCAPE_PHONE_MAX_WIDTH_EXCLUSIVE_PX: u32 = 1024u32
+
+// Canonical touch targets (DESIGN.md "Touch targets")
+pub const TOUCH_TARGET_MIN_PX: u32 = 44u32
+pub const TOUCH_TARGET_COMFORTABLE_PX: u32 = 48u32
+
+// Canonical z-index stacking layers (DESIGN.md "Stacking")
+pub const Z_RAISED: u32 = 1u32
+pub const Z_STICKY: u32 = 20u32
+pub const Z_FLOATING: u32 = 40u32
+pub const Z_POPOVER: u32 = 60u32
+pub const Z_OVERLAY: u32 = 85u32
+pub const Z_MODAL: u32 = 90u32
+pub const Z_TOAST: u32 = 95u32
+pub const Z_LOCK: u32 = 120u32
+pub const Z_SYSTEM: u32 = 2000u32
+
+// WCAG 2.1 contrast thresholds
+pub const WCAG_AA_NORMAL_MIN: f64 = 4.5
+pub const WCAG_AA_LARGE_MIN: f64 = 3.0
+pub const WCAG_AAA_NORMAL_MIN: f64 = 7.0
+
+/// An opaque 8-bit sRGB color.
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub struct Rgb {
+    pub r: u8
+    pub g: u8
+    pub b: u8
+}
+
+/// Active theme polarity.
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum ThemeMode {
+    Dark
+    Light
+}
+
+/// Named surface presets across dark (`nocny2`, `graphite`, `ink`, `black`, `slate`)
+/// and light (`papier2`, `paper`, `white`) modes.
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum SurfacePreset {
+    Nocny2
+    Papier2
+    Graphite
+    Ink
+    Black
+    Slate
+    Paper
+    White
+}
+
+/// All 8 Brulion accent presets (`coral`, `red`, `blue`, `green`, `teal`, `violet`, `graphite`, `custom`).
+@derive(Eq, Hash, Show, std.Json)
+pub enum AccentPreset {
+    Coral
+    Red
+    Blue
+    Green
+    Teal
+    Violet
+    Graphite
+    Custom(str)
+}
+
+/// Surface-only colors for one named surface (`nocny2`, `papier2`, `graphite`, `paper`, ...).
+@derive(Eq, Show, std.Json)
+pub struct SurfaceTokenSet {
+    pub bg: str
+    pub bg_rail: str
+    pub bg_pane: str
+    pub bg_elevated: str
+    pub bg_elevated2: str
+    pub bg_sunken: str
+    pub border: str
+    pub border_subtle: str
+    pub border_strong: str
+    pub border_control: str
+}
+
+/// Resolved WCAG-verified accent shades for a single polarity.
+@derive(Eq, Show, std.Json)
+pub struct AccentModeTokens {
+    pub accent: str
+    pub accent_hover: str
+    pub accent_text: str
+    pub accent_solid: str
+    pub on_accent: str
+    pub accent_bg: str
+}
+
+/// Resolved accent shades for both dark (`nocny2`) and light (`papier2`) modes.
+@derive(Eq, Show, std.Json)
+pub struct AccentPresetTokens {
+    pub dark: AccentModeTokens
+    pub light: AccentModeTokens
+}
+
+/// Complete resolved theme palette with canonical hex colors and matching `--brulion-*` CSS vars.
+@derive(Eq, Show, std.Json)
+pub struct ResolvedThemePalette {
+    pub surface: str
+    pub accent: str
+    pub dark: bool
+    pub colors: Map<str, str>
+    pub css_vars: Map<str, str>
+}
+
+/// Normative typography style token from `DESIGN.md`.
+@derive(Eq, Show, std.Json)
+pub struct TypographyToken {
+    pub font_family: str
+    pub font_size_px: f64
+    pub font_weight: u16
+    pub line_height: f64
+    pub letter_spacing_em: Option<f64> = .None
+    pub font_feature: Option<str> = .None
+}
+
+/// Structural layout dimensions from `DESIGN.md` / `contracts/design-tokens.v1.json`.
+@derive(Copy, Eq, Show, std.Json)
+pub struct LayoutMetrics {
+    pub rail_width_px: u32
+    pub rail_expanded_width_px: u32
+    pub tree_width_px: u32
+    pub inspector_width_px: u32
+    pub tabs_height_px: u32
+    pub statusbar_height_px: u32
+    pub measure_px: u32
+}
+
+/// Responsive layout breakpoints from `DESIGN.md` "Breakpoints" / `useViewport.ts`.
+@derive(Copy, Eq, Show, std.Json)
+pub struct LayoutBreakpoints {
+    pub phone_max_exclusive_px: u32
+    pub tablet_max_exclusive_px: u32
+    pub pill_max_exclusive_px: u32
+    pub landscape_phone_min_width_px: u32
+    pub landscape_phone_max_height_exclusive_px: u32
+    pub landscape_phone_max_width_exclusive_px: u32
+}
+
+/// Minimum and comfortable touch target dimensions from `DESIGN.md` "Touch targets".
+@derive(Copy, Eq, Show, std.Json)
+pub struct TouchTargets {
+    pub minimum_px: u32
+    pub comfortable_px: u32
+}
+
+/// Motion timing and cubic-bezier easing curves from `DESIGN.md`.
+@derive(Eq, Show, std.Json)
+pub struct MotionTokens {
+    pub duration_instant_ms: u32
+    pub duration_fast_ms: u32
+    pub duration_ms: u32
+    pub duration_slow_ms: u32
+    pub ease_enter: Vec<f64>
+    pub ease_exit: Vec<f64>
+    pub press_scale: f64
+}
+
+/// Complete platform-neutral design token document matching `contracts/design-tokens.v1.json`.
+@derive(Eq, Show)
+pub struct DesignTokensDocument {
+    pub schema_version: u32
+    pub name: str
+    pub default_dark_surface: str
+    pub default_light_surface: str
+    pub default_accent: str
+    pub dark_theme: ResolvedThemePalette
+    pub light_theme: ResolvedThemePalette
+    pub dark_surfaces: Map<str, SurfaceTokenSet>
+    pub light_surfaces: Map<str, SurfaceTokenSet>
+    pub accents: Map<str, AccentPresetTokens>
+    pub typography: Map<str, TypographyToken>
+    pub radii_px: Map<str, u32>
+    pub spacing_px: Map<str, u32>
+    pub layout: LayoutMetrics
+    pub breakpoints: LayoutBreakpoints
+    pub touch_targets_px: TouchTargets
+    pub z_index: Map<str, u32>
+    pub motion: MotionTokens
+}
+
+// -----------------------------------------------------------------------------
+// Internal color geometry helpers (exact port of `brulion-app-ui/src/palette.rs`)
+// -----------------------------------------------------------------------------
+
+@derive(Copy, Eq)
+priv struct SurfaceRgb {
+    bg: Rgb
+    bg_rail: Rgb
+    bg_pane: Rgb
+    bg_elevated: Rgb
+    bg_elevated2: Rgb
+    bg_sunken: Rgb
+    border: Rgb
+    border_subtle: Rgb
+    border_strong: Rgb
+    border_control: Rgb
+}
+
+@derive(Copy, Eq)
+priv struct AccentRgb {
+    accent: Rgb
+    accent_hover: Rgb
+    accent_text: Rgb
+    accent_solid: Rgb
+    on_accent: Rgb
+}
+
+@derive(Copy)
+priv struct Hsl {
+    h: f64
+    s: f64
+    l: f64
+}
+
+@derive(Copy, Eq)
+priv struct TextRgb {
+    fg: Rgb
+    fg_muted: Rgb
+    fg_faint: Rgb
+    link: Rgb
+    link_missing: Rgb
+    tag_fg: Rgb
+    danger_text: Rgb
+    warning_text: Rgb
+    success_text: Rgb
+    chip_due_fg: Rgb
+    chip_scheduled_fg: Rgb
+    chip_reminder_fg: Rgb
+    chip_recurrence_fg: Rgb
+}
+
+@derive(Copy, Eq)
+priv struct RolesRgb {
+    tick_reminder: Rgb
+    tick_overdue: Rgb
+    tick_agent: Rgb
+    tick_conflict: Rgb
+    tick_edit: Rgb
+    agent: Rgb
+}
+
+@derive(Copy, Eq)
+priv struct SyntaxRgb {
+    keyword: Rgb
+    r_type: Rgb
+    function: Rgb
+    string_c: Rgb
+    number: Rgb
+    meta: Rgb
+}
+
+priv const RGB_WHITE: Rgb = Rgb { r: 255u8, g: 255u8, b: 255u8 }
+priv const RGB_BLACK: Rgb = Rgb { r: 0u8, g: 0u8, b: 0u8 }
+
+/// Construct an `Rgb` from individual 8-bit channels.
+pub fn Rgb.new(r: u8, g: u8, b: u8) -> Rgb {
+    Rgb { r, g, b }
+}
+
+/// Construct an `Rgb` from a 24-bit `0xRRGGBB` literal.
+pub fn Rgb.from_hex_u32(v: u32) -> Rgb {
+    Rgb {
+        r: ((v >> 16u32) & 0xffu32).to_u8()
+        g: ((v >> 8u32) & 0xffu32).to_u8()
+        b: (v & 0xffu32).to_u8()
+    }
+}
+
+priv fn hex_nibble(b: u8) -> Option<u8> {
+    if b >= 48u8 && b <= 57u8 {
+        .Some(b - 48u8)
+    } else if b >= 97u8 && b <= 102u8 {
+        .Some(b - 97u8 + 10u8)
+    } else if b >= 65u8 && b <= 70u8 {
+        .Some(b - 65u8 + 10u8)
+    } else {
+        .None
+    }
+}
+
+priv fn is_ascii_ws(b: u8) -> bool {
+    b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8
+}
+
+/// Parses `"#rgb"` or `"#rrggbb"` (case-insensitive, surrounding ASCII whitespace trimmed).
+/// Returns `.None` for any malformed or alpha-bearing input.
+pub fn parse_hex_rgb(hex: str) -> Option<Rgb> {
+    let bytes: [u8] = hex
+    let lo = 0u64
+    let hi = bytes.len()
+    while lo < hi && is_ascii_ws(bytes[lo]) {
+        lo = lo + 1u64
+    }
+    while hi > lo && is_ascii_ws(bytes[hi - 1u64]) {
+        hi = hi - 1u64
+    }
+    let n = hi - lo
+    if (n != 4u64 && n != 7u64) || bytes[lo] != 35u8 {
+        return .None
+    }
+    if n == 4u64 {
+        let d0 = hex_nibble(bytes[lo + 1u64])?
+        let d1 = hex_nibble(bytes[lo + 2u64])?
+        let d2 = hex_nibble(bytes[lo + 3u64])?
+        return .Some(Rgb {
+            r: d0 * 17u8
+            g: d1 * 17u8
+            b: d2 * 17u8
+        })
+    }
+    let r0 = hex_nibble(bytes[lo + 1u64])?
+    let r1 = hex_nibble(bytes[lo + 2u64])?
+    let g0 = hex_nibble(bytes[lo + 3u64])?
+    let g1 = hex_nibble(bytes[lo + 4u64])?
+    let b0 = hex_nibble(bytes[lo + 5u64])?
+    let b1 = hex_nibble(bytes[lo + 6u64])?
+    .Some(Rgb {
+        r: r0 * 16u8 + r1
+        g: g0 * 16u8 + g1
+        b: b0 * 16u8 + b1
+    })
+}
+
+/// Formats an `Rgb` color as lowercase `"#rrggbb"`.
+pub fn rgb_to_hex(c: Rgb) -> str {
+    let out = std.text.Builder.with_capacity(7u64)
+    out.push_byte(35u8)
+    out.push_hex(c.r.to_u64(), 2u64, std.enc.Case.Lower)
+    out.push_hex(c.g.to_u64(), 2u64, std.enc.Case.Lower)
+    out.push_hex(c.b.to_u64(), 2u64, std.enc.Case.Lower)
+    out.finish()
+}
+
+/// Rounds a normalized `[0.0, 1.0]` channel value to an 8-bit integer using half-away-from-zero
+/// rounding (matching Rust `f64::round` in `brulion-app-ui/src/palette.rs`).
+priv fn round_channel(v: f64) -> u8 {
+    if !v.is_finite() {
+        return 0u8
+    }
+    let scaled = std.f64.clamp(v * 255.0, 0.0, 255.0)
+    let rounded = std.f64.clamp(std.f64.floor(scaled + 0.5), 0.0, 255.0)
+    rounded.to_u64().to_u8()
+}
+
+/// Formats an `Rgb` + opacity `alpha` as CSS lowercase `"#rrggbbaa"`.
+pub fn rgb_to_css_hex_alpha(c: Rgb, alpha: f64) -> str {
+    let a = round_channel(alpha)
+    let out = std.text.Builder.with_capacity(9u64)
+    out.push_byte(35u8)
+    out.push_hex(c.r.to_u64(), 2u64, std.enc.Case.Lower)
+    out.push_hex(c.g.to_u64(), 2u64, std.enc.Case.Lower)
+    out.push_hex(c.b.to_u64(), 2u64, std.enc.Case.Lower)
+    out.push_hex(a.to_u64(), 2u64, std.enc.Case.Lower)
+    out.finish()
+}
+
+/// Converts a camelCase palette token name (e.g. `"bgElevated2"`) to a CSS custom property
+/// (`"--brulion-bg-elevated2"`).
+pub fn css_var_name(token: str) -> str {
+    let b: [u8] = token
+    let out = std.text.Builder.with_capacity(b.len() + 14u64)
+    out.push_str("--brulion-")
+    for i in 0..b.len() {
+        let ch = b[i]
+        if ch >= 65u8 && ch <= 90u8 {
+            out.push_byte(45u8)
+            out.push_byte(ch + 32u8)
+        } else if ch < 128u8 {
+            out.push_byte(ch)
+        }
+    }
+    out.finish()
+}
+
+// -----------------------------------------------------------------------------
+// Pure-Blood WCAG 2.1 sRGB linearizer, relative luminance, and contrast ratio
+// -----------------------------------------------------------------------------
+
+/// WCAG 2.1 sRGB transfer function linearizing an 8-bit channel (`0..=255`) to `[0.0, 1.0]`.
+/// Uses the IEC 61966-2-1 / WCAG 2.1 threshold `0.04045` (bit-identical to `0.03928` on all
+/// 256 discrete 8-bit sRGB channels because `10/255 < 0.03928 < 0.04045 < 11/255`).
+pub fn srgb_to_linear(channel: u8) -> f64 {
+    let v = channel.to_f64() / 255.0
+    if v <= 0.04045 {
+        v / 12.92
+    } else {
+        std.f64.pow((v + 0.055) / 1.055, 2.4)
+    }
+}
+
+/// WCAG 2.1 relative luminance `L` in `[0.0, 1.0]`.
+pub fn relative_luminance(c: Rgb) -> f64 {
+    0.2126 * srgb_to_linear(c.r)
+        + 0.7152 * srgb_to_linear(c.g)
+        + 0.0722 * srgb_to_linear(c.b)
+}
+
+/// WCAG 2.1 contrast ratio `(L_lighter + 0.05) / (L_darker + 0.05)` in `[1.0, 21.0]`.
+pub fn wcag_contrast_rgb(a: Rgb, b: Rgb) -> f64 {
+    let la = relative_luminance(a)
+    let lb = relative_luminance(b)
+    let hi = std.f64.max(la, lb)
+    let lo = std.f64.min(la, lb)
+    (hi + 0.05) / (lo + 0.05)
+}
+
+/// WCAG 2.1 contrast ratio between two hex colors (`"#rgb"` or `"#rrggbb"`).
+/// Returns `0.0` if either string is malformed.
+pub fn wcag_contrast_ratio(fg_hex: str, bg_hex: str) -> f64 {
+    match parse_hex_rgb(fg_hex) {
+        .None => 0.0
+        .Some(fg) => match parse_hex_rgb(bg_hex) {
+            .None => 0.0
+            .Some(bg) => wcag_contrast_rgb(fg, bg)
+        }
+    }
+}
+
+/// True when `fg_hex` on `bg_hex` meets WCAG 2.1 Level AA for normal text (`>= 4.5:1`).
+pub fn meets_wcag_aa(fg_hex: str, bg_hex: str) -> bool {
+    wcag_contrast_ratio(fg_hex, bg_hex) >= WCAG_AA_NORMAL_MIN
+}
+
+/// True when `fg_hex` on `bg_hex` meets WCAG 2.1 Level AA for large text / UI graphics (`>= 3.0:1`).
+pub fn meets_wcag_aa_large(fg_hex: str, bg_hex: str) -> bool {
+    wcag_contrast_ratio(fg_hex, bg_hex) >= WCAG_AA_LARGE_MIN
+}
+
+/// Alpha-composites `fg` at opacity `alpha` over opaque `bg` (rounded to 8-bit channels).
+pub fn composite_over(fg: Rgb, alpha: f64, bg: Rgb) -> Rgb {
+    let a = if alpha.is_finite() { std.f64.clamp(alpha, 0.0, 1.0) } else { 0.0 }
+    let inv = 1.0 - a
+    let r = std.f64.clamp(std.f64.floor(fg.r.to_f64() * a + bg.r.to_f64() * inv + 0.5), 0.0, 255.0).to_u64().to_u8()
+    let g = std.f64.clamp(std.f64.floor(fg.g.to_f64() * a + bg.g.to_f64() * inv + 0.5), 0.0, 255.0).to_u64().to_u8()
+    let b = std.f64.clamp(std.f64.floor(fg.b.to_f64() * a + bg.b.to_f64() * inv + 0.5), 0.0, 255.0).to_u64().to_u8()
+    Rgb { r, g, b }
+}
+
+// -----------------------------------------------------------------------------
+// HSL conversion and WCAG-guided accent derivation (for presets & `Custom`)
+// -----------------------------------------------------------------------------
+
+priv fn rgb_to_hsl(c: Rgb) -> Hsl {
+    let r = c.r.to_f64() / 255.0
+    let g = c.g.to_f64() / 255.0
+    let b = c.b.to_f64() / 255.0
+    let mx = std.f64.max(std.f64.max(r, g), b)
+    let mn = std.f64.min(std.f64.min(r, g), b)
+    let l = (mx + mn) / 2.0
+    let d = mx - mn
+    if d <= 0.0 {
+        return Hsl { h: 0.0, s: 0.0, l }
+    }
+    let s = if l > 0.5 {
+        d / (2.0 - mx - mn)
+    } else {
+        d / (mx + mn)
+    }
+    let raw_h = if mx == r {
+        (g - b) / d + if g < b { 6.0 } else { 0.0 }
+    } else if mx == g {
+        (b - r) / d + 2.0
+    } else {
+        (r - g) / d + 4.0
+    }
+    Hsl { h: raw_h / 6.0, s, l }
+}
+
+priv fn hue_channel(p: f64, q: f64, t_in: f64) -> f64 {
+    let t = if t_in < 0.0 {
+        t_in + 1.0
+    } else if t_in > 1.0 {
+        t_in - 1.0
+    } else {
+        t_in
+    }
+    if t < 1.0 / 6.0 {
+        return p + (q - p) * 6.0 * t
+    }
+    if t < 0.5 {
+        return q
+    }
+    if t < 2.0 / 3.0 {
+        return p + (q - p) * (2.0 / 3.0 - t) * 6.0
+    }
+    p
+}
+
+priv fn hsl_to_rgb(c: Hsl) -> Rgb {
+    let l = std.f64.clamp(c.l, 0.0, 1.0)
+    if c.s <= 0.0 {
+        let gray = round_channel(l)
+        return Rgb { r: gray, g: gray, b: gray }
+    }
+    let q = if l < 0.5 {
+        l * (1.0 + c.s)
+    } else {
+        l + c.s - l * c.s
+    }
+    let p = 2.0 * l - q
+    Rgb {
+        r: round_channel(hue_channel(p, q, c.h + 1.0 / 3.0))
+        g: round_channel(hue_channel(p, q, c.h))
+        b: round_channel(hue_channel(p, q, c.h - 1.0 / 3.0))
+    }
+}
+
+priv fn shift_lightness(c: Rgb, delta: f64) -> Rgb {
+    let h = rgb_to_hsl(c)
+    hsl_to_rgb(Hsl {
+        h: h.h
+        s: h.s
+        l: std.f64.clamp(h.l + delta, 0.0, 1.0)
+    })
+}
+
+priv fn accent_bg_alpha(dark: bool) -> f64 {
+    if dark { 0.18 } else { 0.12 }
+}
+
+priv fn agent_bg_alpha(dark: bool) -> f64 {
+    if dark { 0.13 } else { 0.10 }
+}
+
+priv fn surface_text_bgs(s: SurfaceRgb) -> Vec<Rgb> {
+    let out: Vec<Rgb> = [s.bg, s.bg_elevated, s.bg_sunken]
+    let panes = [s.bg_rail, s.bg_pane]
+    for i in 0..panes.len() {
+        let pane = panes[i]
+        let found = false
+        for j in 0..out.len() {
+            if out[j] == pane {
+                found = true
+            }
+        }
+        if !found {
+            out.push(pane)
+        }
+    }
+    out
+}
+
+priv fn passes_contrast_all(c: Rgb, min_ratio: f64, bgs: [Rgb]) -> bool {
+    for i in 0..bgs.len() {
+        if wcag_contrast_rgb(c, bgs[i]) < min_ratio {
+            return false
+        }
+    }
+    true
+}
+
+priv fn adjust_until_all(start: Rgb, darker: bool, min_ratio: f64, bgs: [Rgb]) -> Rgb {
+    if passes_contrast_all(start, min_ratio, bgs) {
+        return start
+    }
+    let h = rgb_to_hsl(start)
+    let step = if darker { -0.005 } else { 0.005 }
+    let cur_l = h.l
+    for _ in 0u64..200u64 {
+        cur_l = std.f64.clamp(cur_l + step, 0.0, 1.0)
+        let candidate = hsl_to_rgb(Hsl { h: h.h, s: h.s, l: cur_l })
+        if passes_contrast_all(candidate, min_ratio, bgs) {
+            return candidate
+        }
+        if cur_l <= 0.0 || cur_l >= 1.0 {
+            break
+        }
+    }
+    if darker { RGB_BLACK } else { RGB_WHITE }
+}
+
+priv fn derive_accent_rgb(base: Rgb, dark: bool, s: SurfaceRgb) -> AccentRgb {
+    let surfaces = surface_text_bgs(s)
+    let acc = adjust_until_all(base, !dark, WCAG_AA_LARGE_MIN, surfaces.view_of())
+    let tinted: Vec<Rgb> = Vec.with_capacity(surfaces.len() * 2u64)
+    let alpha = accent_bg_alpha(dark)
+    for i in 0..surfaces.len() {
+        tinted.push(surfaces[i])
+    }
+    for i in 0..surfaces.len() {
+        tinted.push(composite_over(acc, alpha, surfaces[i]))
+    }
+    let acc_text = adjust_until_all(acc, !dark, WCAG_AA_NORMAL_MIN, tinted.view_of())
+    let white_only = [RGB_WHITE]
+    let acc_solid = adjust_until_all(acc, true, WCAG_AA_NORMAL_MIN, white_only)
+    let acc_hover = shift_lightness(acc, if dark { 0.05 } else { -0.05 })
+    AccentRgb {
+        accent: acc
+        accent_hover: acc_hover
+        accent_text: acc_text
+        accent_solid: acc_solid
+        on_accent: RGB_WHITE
+    }
+}
+
+// -----------------------------------------------------------------------------
+// Named surfaces (Nocny 2, Papier 2, and classic surfaces)
+// -----------------------------------------------------------------------------
+
+priv fn make_classic_layers(
+    bg: u32,
+    bg_elevated: u32,
+    bg_elevated2: u32,
+    bg_sunken: u32,
+    border: u32,
+    border_subtle: u32,
+    border_strong: u32,
+    border_control: u32,
+) -> SurfaceRgb {
+    let sunken = Rgb.from_hex_u32(bg_sunken)
+    SurfaceRgb {
+        bg: Rgb.from_hex_u32(bg)
+        bg_rail: sunken
+        bg_pane: sunken
+        bg_elevated: Rgb.from_hex_u32(bg_elevated)
+        bg_elevated2: Rgb.from_hex_u32(bg_elevated2)
+        bg_sunken: sunken
+        border: Rgb.from_hex_u32(border)
+        border_subtle: Rgb.from_hex_u32(border_subtle)
+        border_strong: Rgb.from_hex_u32(border_strong)
+        border_control: Rgb.from_hex_u32(border_control)
+    }
+}
+
+priv fn surface_rgb(name: str, dark: bool) -> SurfaceRgb {
+    if dark && name == "nocny2" {
+        return SurfaceRgb {
+            bg: Rgb.from_hex_u32(0x000000u32)
+            bg_rail: Rgb.from_hex_u32(0x08080au32)
+            bg_pane: Rgb.from_hex_u32(0x0e0e11u32)
+            bg_elevated: Rgb.from_hex_u32(0x1c1c20u32)
+            bg_elevated2: Rgb.from_hex_u32(0x26262bu32)
+            bg_sunken: Rgb.from_hex_u32(0x141417u32)
+            border: Rgb.from_hex_u32(0x26262bu32)
+            border_subtle: Rgb.from_hex_u32(0x1c1c20u32)
+            border_strong: Rgb.from_hex_u32(0x3a3a42u32)
+            border_control: Rgb.from_hex_u32(0x7a7a84u32)
+        }
+    }
+    if !dark && name == "papier2" {
+        return SurfaceRgb {
+            bg: Rgb.from_hex_u32(0xfbfcfdu32)
+            bg_rail: Rgb.from_hex_u32(0xe9ecf0u32)
+            bg_pane: Rgb.from_hex_u32(0xf0f2f5u32)
+            bg_elevated: Rgb.from_hex_u32(0xffffffu32)
+            bg_elevated2: Rgb.from_hex_u32(0xffffffu32)
+            bg_sunken: Rgb.from_hex_u32(0xf0f2f5u32)
+            border: Rgb.from_hex_u32(0xd8dde4u32)
+            border_subtle: Rgb.from_hex_u32(0xe3e7ecu32)
+            border_strong: Rgb.from_hex_u32(0xc3c9d2u32)
+            border_control: Rgb.from_hex_u32(0x7b828du32)
+        }
+    }
+    if dark {
+        match name {
+            "slate" => make_classic_layers(
+                0x1c2130u32, 0x232a3bu32, 0x2b3245u32, 0x171b28u32,
+                0x343c51u32, 0x2b3245u32, 0x48526bu32, 0x6c7793u32,
+            )
+            "ink" => make_classic_layers(
+                0x1e1d1au32, 0x282723u32, 0x312f2bu32, 0x151412u32,
+                0x33312cu32, 0x262521u32, 0x4a473fu32, 0x8a8477u32,
+            )
+            "black" => make_classic_layers(
+                0x000000u32, 0x0d0f13u32, 0x1c2027u32, 0x08090bu32,
+                0x262a32u32, 0x1a1d23u32, 0x3a404du32, 0x6c7793u32,
+            )
+            _ => make_classic_layers(
+                0x1e1f24u32, 0x27292fu32, 0x30323au32, 0x16171bu32,
+                0x34363eu32, 0x2a2c33u32, 0x474a54u32, 0x6c7793u32,
+            )
+        }
+    } else if name == "white" {
+        make_classic_layers(
+            0xffffffu32, 0xffffffu32, 0xffffffu32, 0xf4f5f7u32,
+            0xe2e4e9u32, 0xeceef2u32, 0xc7cbd3u32, 0x828895u32,
+        )
+    } else {
+        make_classic_layers(
+            0xfbf7eeu32, 0xfffdf7u32, 0xfffefbu32, 0xf3eee2u32,
+            0xe4dccbu32, 0xece6d8u32, 0xcdc2abu32, 0x928775u32,
+        )
+    }
+}
+
+priv fn surface_rgb_to_tokens(s: SurfaceRgb) -> SurfaceTokenSet {
+    SurfaceTokenSet {
+        bg: rgb_to_hex(s.bg)
+        bg_rail: rgb_to_hex(s.bg_rail)
+        bg_pane: rgb_to_hex(s.bg_pane)
+        bg_elevated: rgb_to_hex(s.bg_elevated)
+        bg_elevated2: rgb_to_hex(s.bg_elevated2)
+        bg_sunken: rgb_to_hex(s.bg_sunken)
+        border: rgb_to_hex(s.border)
+        border_subtle: rgb_to_hex(s.border_subtle)
+        border_strong: rgb_to_hex(s.border_strong)
+        border_control: rgb_to_hex(s.border_control)
+    }
+}
+
+/// Canonical surface name string for a `SurfacePreset`.
+pub fn surface_preset_name(preset: SurfacePreset) -> str {
+    match preset {
+        .Nocny2 => "nocny2"
+        .Papier2 => "papier2"
+        .Graphite => "graphite"
+        .Ink => "ink"
+        .Black => "black"
+        .Slate => "slate"
+        .Paper => "paper"
+        .White => "white"
+    }
+}
+
+/// Resolves a named surface (`"nocny2"`, `"papier2"`, `"graphite"`, `"ink"`, `"black"`, `"slate"`,
+/// `"paper"`, `"white"`) into its canonical `#rrggbb` token set.
+pub fn resolve_surface(name: str, dark: bool) -> SurfaceTokenSet {
+    surface_rgb_to_tokens(surface_rgb(name, dark))
+}
+
+// -----------------------------------------------------------------------------
+// All 8 Accent Presets (`coral`, `red`, `blue`, `green`, `teal`, `violet`, `graphite`, `custom`)
+// -----------------------------------------------------------------------------
+
+/// Canonical name string for an `AccentPreset`.
+pub fn accent_preset_name(preset: AccentPreset) -> str {
+    match preset {
+        .Coral => "coral"
+        .Red => "red"
+        .Blue => "blue"
+        .Green => "green"
+        .Teal => "teal"
+        .Violet => "violet"
+        .Graphite => "graphite"
+        .Custom(_) => "custom"
+    }
+}
+
+/// Parses an accent preset name + optional custom hex color (`"#rrggbb"`).
+/// Unknown names fall back to `AccentPreset.Coral` (matching `palette.rs`).
+pub fn parse_accent_preset(name: str, custom_hex: str) -> AccentPreset {
+    match name {
+        "coral" => .Coral
+        "red" => .Red
+        "blue" => .Blue
+        "green" => .Green
+        "teal" => .Teal
+        "violet" => .Violet
+        "graphite" => .Graphite
+        "custom" => .Custom(custom_hex.clone())
+        _ => .Coral
+    }
+}
+
+/// Lists all 8 accent preset identifiers supported by Brulion.
+pub fn all_accent_preset_names() -> Vec<str> {
+    ["coral", "red", "blue", "green", "teal", "violet", "graphite", "custom"]
+}
+
+/// Lists the 7 named built-in accent presets exported in `contracts/design-tokens.v1.json`
+/// (sorted alphabetically matching `BTreeMap` serialization).
+pub fn contract_accent_names() -> Vec<str> {
+    ["blue", "coral", "graphite", "green", "red", "teal", "violet"]
+}
+
+priv fn accent_rgb_for_preset(preset: AccentPreset, dark: bool, s: SurfaceRgb) -> AccentRgb {
+    let default_coral = if dark {
+        AccentRgb {
+            accent: Rgb.from_hex_u32(0xff7a66u32)
+            accent_hover: Rgb.from_hex_u32(0xff8a78u32)
+            accent_text: Rgb.from_hex_u32(0xff8a78u32)
+            accent_solid: Rgb.from_hex_u32(0xff7a66u32)
+            on_accent: Rgb.from_hex_u32(0x1a0703u32)
+        }
+    } else {
+        AccentRgb {
+            accent: Rgb.from_hex_u32(0xb8461cu32)
+            accent_hover: Rgb.from_hex_u32(0xa63f19u32)
+            accent_text: Rgb.from_hex_u32(0xa63f19u32)
+            accent_solid: Rgb.from_hex_u32(0xb8461cu32)
+            on_accent: RGB_WHITE
+        }
+    }
+
+    match preset {
+        .Coral => default_coral
+        .Red => if dark {
+            AccentRgb {
+                accent: Rgb.from_hex_u32(0xe2574cu32)
+                accent_hover: Rgb.from_hex_u32(0xec6a5fu32)
+                accent_text: Rgb.from_hex_u32(0xef7a6fu32)
+                accent_solid: Rgb.from_hex_u32(0xc4463au32)
+                on_accent: RGB_WHITE
+            }
+        } else {
+            AccentRgb {
+                accent: Rgb.from_hex_u32(0xe2574cu32)
+                accent_hover: Rgb.from_hex_u32(0xd14b40u32)
+                accent_text: Rgb.from_hex_u32(0xad3e2cu32)
+                accent_solid: Rgb.from_hex_u32(0xc4463au32)
+                on_accent: RGB_WHITE
+            }
+        }
+        .Blue => derive_accent_rgb(Rgb.from_hex_u32(0x3b7dd8u32), dark, s)
+        .Green => derive_accent_rgb(Rgb.from_hex_u32(0x2e9a5au32), dark, s)
+        .Teal => derive_accent_rgb(Rgb.from_hex_u32(0x13958bu32), dark, s)
+        .Violet => derive_accent_rgb(Rgb.from_hex_u32(0x8a5cd6u32), dark, s)
+        .Graphite => derive_accent_rgb(Rgb.from_hex_u32(0x5f6675u32), dark, s)
+        .Custom(hex) => match parse_hex_rgb(hex) {
+            .Some(rgb) => derive_accent_rgb(rgb, dark, s)
+            .None => default_coral
+        }
+    }
+}
+
+priv fn accent_rgb_to_tokens(a: AccentRgb, dark: bool) -> AccentModeTokens {
+    AccentModeTokens {
+        accent: rgb_to_hex(a.accent)
+        accent_hover: rgb_to_hex(a.accent_hover)
+        accent_text: rgb_to_hex(a.accent_text)
+        accent_solid: rgb_to_hex(a.accent_solid)
+        on_accent: rgb_to_hex(a.on_accent)
+        accent_bg: rgb_to_css_hex_alpha(a.accent, accent_bg_alpha(dark))
+    }
+}
+
+/// Resolves any of the 8 `AccentPreset`s (including `Custom("#rrggbb")`) against the default
+/// Nocny 2 (dark) or Papier 2 (light) surface with WCAG 2.1 contrast guarantees.
+pub fn resolve_accent(preset: AccentPreset, dark: bool) -> AccentModeTokens {
+    let surf_name = if dark { "nocny2" } else { "papier2" }
+    let surf = surface_rgb(surf_name, dark)
+    let a = accent_rgb_for_preset(preset, dark, surf)
+    accent_rgb_to_tokens(a, dark)
+}
+
+/// Resolves a preset for both dark (`nocny2`) and light (`papier2`) modes.
+pub fn resolve_accent_pair(preset: AccentPreset) -> AccentPresetTokens {
+    AccentPresetTokens {
+        dark: resolve_accent(preset, true)
+        light: resolve_accent(preset, false)
+    }
+}
+
+// -----------------------------------------------------------------------------
+// Complete Nocny 2 / Papier 2 Theme Palette Resolution
+// -----------------------------------------------------------------------------
+
+priv fn text_rgb(dark: bool, surface_name: str) -> TextRgb {
+    if dark && surface_name == "nocny2" {
+        return TextRgb {
+            fg: Rgb.from_hex_u32(0xededf0u32)
+            fg_muted: Rgb.from_hex_u32(0xa9a9b1u32)
+            fg_faint: Rgb.from_hex_u32(0x94949cu32)
+            link: Rgb.from_hex_u32(0x86b7ffu32)
+            link_missing: Rgb.from_hex_u32(0xa9a9b1u32)
+            tag_fg: Rgb.from_hex_u32(0xb9a2ffu32)
+            danger_text: Rgb.from_hex_u32(0xff6e88u32)
+            warning_text: Rgb.from_hex_u32(0xf2b33du32)
+            success_text: Rgb.from_hex_u32(0x7fd1a8u32)
+            chip_due_fg: Rgb.from_hex_u32(0xa9a9b1u32)
+            chip_scheduled_fg: Rgb.from_hex_u32(0xa9a9b1u32)
+            chip_reminder_fg: Rgb.from_hex_u32(0xf2b33du32)
+            chip_recurrence_fg: Rgb.from_hex_u32(0xa9a9b1u32)
+        }
+    }
+    if !dark && surface_name == "papier2" {
+        return TextRgb {
+            fg: Rgb.from_hex_u32(0x1f2430u32)
+            fg_muted: Rgb.from_hex_u32(0x4c5361u32)
+            fg_faint: Rgb.from_hex_u32(0x5b616eu32)
+            link: Rgb.from_hex_u32(0x2a5fc0u32)
+            link_missing: Rgb.from_hex_u32(0x4c5361u32)
+            tag_fg: Rgb.from_hex_u32(0x5f3fc9u32)
+            danger_text: Rgb.from_hex_u32(0xc01f43u32)
+            warning_text: Rgb.from_hex_u32(0x7d5000u32)
+            success_text: Rgb.from_hex_u32(0x1b7046u32)
+            chip_due_fg: Rgb.from_hex_u32(0x4c5361u32)
+            chip_scheduled_fg: Rgb.from_hex_u32(0x4c5361u32)
+            chip_reminder_fg: Rgb.from_hex_u32(0x7d5000u32)
+            chip_recurrence_fg: Rgb.from_hex_u32(0x4c5361u32)
+        }
+    }
+    if dark && surface_name == "ink" {
+        return TextRgb {
+            fg: Rgb.from_hex_u32(0xede8deu32)
+            fg_muted: Rgb.from_hex_u32(0xbdb6a8u32)
+            fg_faint: Rgb.from_hex_u32(0xa19a8du32)
+            link: Rgb.from_hex_u32(0x93bcebu32)
+            link_missing: Rgb.from_hex_u32(0xb9a3d8u32)
+            tag_fg: Rgb.from_hex_u32(0xc9a2f0u32)
+            danger_text: Rgb.from_hex_u32(0xf3877cu32)
+            warning_text: Rgb.from_hex_u32(0xf2b33du32)
+            success_text: Rgb.from_hex_u32(0x84d0a6u32)
+            chip_due_fg: Rgb.from_hex_u32(0xb9d4eeu32)
+            chip_scheduled_fg: Rgb.from_hex_u32(0xc7b5e2u32)
+            chip_reminder_fg: Rgb.from_hex_u32(0xf2b33du32)
+            chip_recurrence_fg: Rgb.from_hex_u32(0x8fd3a6u32)
+        }
+    }
+    if dark {
+        return TextRgb {
+            fg: Rgb.from_hex_u32(0xd3d8e2u32)
+            fg_muted: Rgb.from_hex_u32(0xa9b0bfu32)
+            fg_faint: Rgb.from_hex_u32(0x979eaeu32)
+            link: Rgb.from_hex_u32(0x8fb8eau32)
+            link_missing: Rgb.from_hex_u32(0xb9a3d8u32)
+            tag_fg: Rgb.from_hex_u32(0xc89bf0u32)
+            danger_text: Rgb.from_hex_u32(0xf48b80u32)
+            warning_text: Rgb.from_hex_u32(0xf2b33du32)
+            success_text: Rgb.from_hex_u32(0x7fd1a8u32)
+            chip_due_fg: Rgb.from_hex_u32(0xb9d4eeu32)
+            chip_scheduled_fg: Rgb.from_hex_u32(0xc7b5e2u32)
+            chip_reminder_fg: Rgb.from_hex_u32(0xf2b33du32)
+            chip_recurrence_fg: Rgb.from_hex_u32(0x8fd3a6u32)
+        }
+    }
+    TextRgb {
+        fg: Rgb.from_hex_u32(0x1f2430u32)
+        fg_muted: Rgb.from_hex_u32(0x535a6au32)
+        fg_faint: Rgb.from_hex_u32(0x5f6472u32)
+        link: Rgb.from_hex_u32(0x2a62a6u32)
+        link_missing: Rgb.from_hex_u32(0x715798u32)
+        tag_fg: Rgb.from_hex_u32(0x7a4bb0u32)
+        danger_text: Rgb.from_hex_u32(0xa8382du32)
+        warning_text: Rgb.from_hex_u32(0x835500u32)
+        success_text: Rgb.from_hex_u32(0x2a6e44u32)
+        chip_due_fg: Rgb.from_hex_u32(0x2b5f8fu32)
+        chip_scheduled_fg: Rgb.from_hex_u32(0x6a4f93u32)
+        chip_reminder_fg: Rgb.from_hex_u32(0x8a5900u32)
+        chip_recurrence_fg: Rgb.from_hex_u32(0x2a6e44u32)
+    }
+}
+
+priv fn roles_rgb(dark: bool, surface_name: str, a: AccentRgb, t: TextRgb) -> RolesRgb {
+    if surface_name == "nocny2" || surface_name == "papier2" {
+        let agent = if dark { Rgb.from_hex_u32(0xb9a2ffu32) } else { Rgb.from_hex_u32(0x5f3fc9u32) }
+        return RolesRgb {
+            tick_reminder: if dark { Rgb.from_hex_u32(0xf2b33du32) } else { Rgb.from_hex_u32(0x7d5000u32) }
+            tick_overdue: if dark { Rgb.from_hex_u32(0xff5d7au32) } else { Rgb.from_hex_u32(0xc01f43u32) }
+            tick_agent: agent
+            tick_conflict: t.link
+            tick_edit: a.accent
+            agent
+        }
+    }
+    RolesRgb {
+        tick_reminder: t.warning_text
+        tick_overdue: t.danger_text
+        tick_agent: t.tag_fg
+        tick_conflict: t.link
+        tick_edit: a.accent
+        agent: t.tag_fg
+    }
+}
+
+priv fn syntax_rgb(dark: bool) -> SyntaxRgb {
+    if dark {
+        SyntaxRgb {
+            keyword: Rgb.from_hex_u32(0xc3a6ffu32)
+            r_type: Rgb.from_hex_u32(0x6fd0dcu32)
+            function: Rgb.from_hex_u32(0x86b7ffu32)
+            string_c: Rgb.from_hex_u32(0x9bd8a9u32)
+            number: Rgb.from_hex_u32(0xf2b33du32)
+            meta: Rgb.from_hex_u32(0xff8ea1u32)
+        }
+    } else {
+        SyntaxRgb {
+            keyword: Rgb.from_hex_u32(0x6a3fd0u32)
+            r_type: Rgb.from_hex_u32(0x09626eu32)
+            function: Rgb.from_hex_u32(0x2556b0u32)
+            string_c: Rgb.from_hex_u32(0x17653fu32)
+            number: Rgb.from_hex_u32(0x7a4f00u32)
+            meta: Rgb.from_hex_u32(0xad2340u32)
+        }
+    }
+}
+
+priv fn put_token(mut colors: Map<str, str>, mut css_vars: Map<str, str>, key: str, val: str) {
+    css_vars.insert(css_var_name(key), val.clone())
+    colors.insert(key.clone(), val.clone())
+}
+
+/// Resolves a complete theme palette (`colors` + `css_vars`) for any polarity, surface, and accent.
+pub fn resolve_theme_palette(mode: ThemeMode, surface_name: str, accent_preset: AccentPreset) -> ResolvedThemePalette {
+    let dark = mode is .Dark
+    let resolved_surface = if surface_name.is_empty() {
+        if dark { "nocny2" } else { "papier2" }
+    } else {
+        surface_name.clone()
+    }
+    let s = surface_rgb(resolved_surface, dark)
+    let a = accent_rgb_for_preset(accent_preset, dark, s)
+    let t = text_rgb(dark, resolved_surface)
+    let r = roles_rgb(dark, resolved_surface, a, t)
+    let syn = syntax_rgb(dark)
+
+    let colors = Map.new<str, str>()
+    let css_vars = Map.new<str, str>()
+
+    // Core surface, accent, text, role, and syntax tokens
+    put_token(mut colors, mut css_vars, "bg", rgb_to_hex(s.bg))
+    put_token(mut colors, mut css_vars, "bgElevated", rgb_to_hex(s.bg_elevated))
+    put_token(mut colors, mut css_vars, "bgElevated2", rgb_to_hex(s.bg_elevated2))
+    put_token(mut colors, mut css_vars, "bgSunken", rgb_to_hex(s.bg_sunken))
+    put_token(mut colors, mut css_vars, "bgRail", rgb_to_hex(s.bg_rail))
+    put_token(mut colors, mut css_vars, "bgPane", rgb_to_hex(s.bg_pane))
+    put_token(mut colors, mut css_vars, "border", rgb_to_hex(s.border))
+    put_token(mut colors, mut css_vars, "borderSubtle", rgb_to_hex(s.border_subtle))
+    put_token(mut colors, mut css_vars, "borderStrong", rgb_to_hex(s.border_strong))
+    put_token(mut colors, mut css_vars, "borderControl", rgb_to_hex(s.border_control))
+
+    put_token(mut colors, mut css_vars, "accent", rgb_to_hex(a.accent))
+    put_token(mut colors, mut css_vars, "accentHover", rgb_to_hex(a.accent_hover))
+    put_token(mut colors, mut css_vars, "accentText", rgb_to_hex(a.accent_text))
+    put_token(mut colors, mut css_vars, "accentSolid", rgb_to_hex(a.accent_solid))
+    put_token(mut colors, mut css_vars, "accentOn", rgb_to_hex(a.on_accent))
+
+    put_token(mut colors, mut css_vars, "fg", rgb_to_hex(t.fg))
+    put_token(mut colors, mut css_vars, "fgMuted", rgb_to_hex(t.fg_muted))
+    put_token(mut colors, mut css_vars, "fgFaint", rgb_to_hex(t.fg_faint))
+    put_token(mut colors, mut css_vars, "link", rgb_to_hex(t.link))
+    put_token(mut colors, mut css_vars, "linkMissing", rgb_to_hex(t.link_missing))
+    put_token(mut colors, mut css_vars, "tagFg", rgb_to_hex(t.tag_fg))
+    put_token(mut colors, mut css_vars, "dangerText", rgb_to_hex(t.danger_text))
+    put_token(mut colors, mut css_vars, "warningText", rgb_to_hex(t.warning_text))
+    put_token(mut colors, mut css_vars, "successText", rgb_to_hex(t.success_text))
+    put_token(mut colors, mut css_vars, "chipDueFg", rgb_to_hex(t.chip_due_fg))
+    put_token(mut colors, mut css_vars, "chipScheduledFg", rgb_to_hex(t.chip_scheduled_fg))
+    put_token(mut colors, mut css_vars, "chipReminderFg", rgb_to_hex(t.chip_reminder_fg))
+    put_token(mut colors, mut css_vars, "chipRecurrenceFg", rgb_to_hex(t.chip_recurrence_fg))
+
+    put_token(mut colors, mut css_vars, "marginTickReminder", rgb_to_hex(r.tick_reminder))
+    put_token(mut colors, mut css_vars, "marginTickOverdue", rgb_to_hex(r.tick_overdue))
+    put_token(mut colors, mut css_vars, "marginTickAgent", rgb_to_hex(r.tick_agent))
+    put_token(mut colors, mut css_vars, "marginTickConflict", rgb_to_hex(r.tick_conflict))
+    put_token(mut colors, mut css_vars, "marginTickEdit", rgb_to_hex(r.tick_edit))
+    put_token(mut colors, mut css_vars, "agent", rgb_to_hex(r.agent))
+    put_token(mut colors, mut css_vars, "agentBg", rgb_to_css_hex_alpha(r.agent, agent_bg_alpha(dark)))
+
+    put_token(mut colors, mut css_vars, "syntaxKeyword", rgb_to_hex(syn.keyword))
+    put_token(mut colors, mut css_vars, "syntaxType", rgb_to_hex(syn.r_type))
+    put_token(mut colors, mut css_vars, "syntaxFunction", rgb_to_hex(syn.function))
+    put_token(mut colors, mut css_vars, "syntaxString", rgb_to_hex(syn.string_c))
+    put_token(mut colors, mut css_vars, "syntaxNumber", rgb_to_hex(syn.number))
+    put_token(mut colors, mut css_vars, "syntaxMeta", rgb_to_hex(syn.meta))
+
+    // Scrim & new-look extra tokens (exact match with `palette::modal_scrim` & `palette::new_look_tokens`)
+    if dark {
+        let ink = Rgb.from_hex_u32(0xededf0u32)
+        let coral = Rgb.from_hex_u32(0xff7a66u32)
+        let crimson = Rgb.from_hex_u32(0xff5d7au32)
+        let amber = Rgb.from_hex_u32(0xf2b33du32)
+        let violet = Rgb.from_hex_u32(0xb9a2ffu32)
+        let blue = Rgb.from_hex_u32(0x86b7ffu32)
+        let green = Rgb.from_hex_u32(0x7fd1a8u32)
+        let layer3 = Rgb.from_hex_u32(0x1c1c20u32)
+
+        put_token(mut colors, mut css_vars, "scrimModal", rgb_to_css_hex_alpha(Rgb.from_hex_u32(0x080a10u32), 0.60))
+        put_token(mut colors, mut css_vars, "bgHover", rgb_to_css_hex_alpha(ink, 0.07))
+        put_token(mut colors, mut css_vars, "bgPressed", rgb_to_css_hex_alpha(ink, 0.12))
+        put_token(mut colors, mut css_vars, "bgSelected", rgb_to_css_hex_alpha(ink, 0.10))
+        put_token(mut colors, mut css_vars, "bgInverse", rgb_to_hex(ink))
+        put_token(mut colors, mut css_vars, "fgInverse", rgb_to_hex(RGB_BLACK))
+        put_token(mut colors, mut css_vars, "primary", rgb_to_hex(ink))
+        put_token(mut colors, mut css_vars, "primaryHover", rgb_to_hex(RGB_WHITE))
+        put_token(mut colors, mut css_vars, "primaryPressed", rgb_to_hex(Rgb.from_hex_u32(0xd0d0d6u32)))
+        put_token(mut colors, mut css_vars, "primaryFg", rgb_to_hex(RGB_BLACK))
+        put_token(mut colors, mut css_vars, "linkHover", rgb_to_hex(Rgb.from_hex_u32(0xb3d0ffu32)))
+        put_token(mut colors, mut css_vars, "tagBg", rgb_to_css_hex_alpha(violet, 0.13))
+        put_token(mut colors, mut css_vars, "danger", rgb_to_hex(crimson))
+        put_token(mut colors, mut css_vars, "dangerHover", rgb_to_hex(Rgb.from_hex_u32(0xff7a91u32)))
+        put_token(mut colors, mut css_vars, "dangerFg", rgb_to_hex(Rgb.from_hex_u32(0x1a0307u32)))
+        put_token(mut colors, mut css_vars, "dangerBg", rgb_to_css_hex_alpha(crimson, 0.16))
+        put_token(mut colors, mut css_vars, "warningBg", rgb_to_css_hex_alpha(amber, 0.13))
+        put_token(mut colors, mut css_vars, "success", rgb_to_hex(green))
+        put_token(mut colors, mut css_vars, "successBg", rgb_to_css_hex_alpha(green, 0.14))
+        put_token(mut colors, mut css_vars, "info", rgb_to_hex(blue))
+        put_token(mut colors, mut css_vars, "infoText", rgb_to_hex(blue))
+        put_token(mut colors, mut css_vars, "infoBg", rgb_to_css_hex_alpha(blue, 0.14))
+        put_token(mut colors, mut css_vars, "chipDueBg", rgb_to_hex(layer3))
+        put_token(mut colors, mut css_vars, "chipOverdueBg", rgb_to_css_hex_alpha(crimson, 0.16))
+        put_token(mut colors, mut css_vars, "chipScheduledBg", rgb_to_hex(layer3))
+        put_token(mut colors, mut css_vars, "chipReminderBg", rgb_to_css_hex_alpha(amber, 0.13))
+        put_token(mut colors, mut css_vars, "chipRecurrenceBg", rgb_to_hex(layer3))
+        put_token(mut colors, mut css_vars, "chipDoneBg", rgb_to_hex(layer3))
+        put_token(mut colors, mut css_vars, "chipDoneFg", rgb_to_hex(Rgb.from_hex_u32(0x94949cu32)))
+        put_token(mut colors, mut css_vars, "chipNeutralBg", rgb_to_hex(layer3))
+        put_token(mut colors, mut css_vars, "selection", rgb_to_css_hex_alpha(coral, 0.30))
+        put_token(mut colors, mut css_vars, "focusRing", rgb_to_hex(Rgb.from_hex_u32(0x9fc3e6u32)))
+        put_token(mut colors, mut css_vars, "diffAddBg", rgb_to_css_hex_alpha(green, 0.13))
+        put_token(mut colors, mut css_vars, "diffAddStrong", rgb_to_css_hex_alpha(green, 0.32))
+        put_token(mut colors, mut css_vars, "diffDelBg", rgb_to_css_hex_alpha(crimson, 0.14))
+        put_token(mut colors, mut css_vars, "diffDelStrong", rgb_to_css_hex_alpha(crimson, 0.36))
+        put_token(mut colors, mut css_vars, "scrollbar", rgb_to_css_hex_alpha(ink, 0.22))
+        put_token(mut colors, mut css_vars, "switchThumb", rgb_to_hex(ink))
+        put_token(mut colors, mut css_vars, "shadow", rgb_to_css_hex_alpha(RGB_BLACK, 0.60))
+    } else {
+        let ink = Rgb.from_hex_u32(0x1f2430u32)
+        let coral = Rgb.from_hex_u32(0xb8461cu32)
+        let crimson = Rgb.from_hex_u32(0xc01f43u32)
+        let violet = Rgb.from_hex_u32(0x5f3fc9u32)
+        let blue = Rgb.from_hex_u32(0x2a5fc0u32)
+        let green = Rgb.from_hex_u32(0x1b7046u32)
+        let layer3 = Rgb.from_hex_u32(0xe3e7ecu32)
+        let scrim_rgb = composite_over(t.fg, 0.22, s.bg)
+
+        put_token(mut colors, mut css_vars, "scrimModal", rgb_to_css_hex_alpha(scrim_rgb, 0.54))
+        put_token(mut colors, mut css_vars, "bgHover", rgb_to_css_hex_alpha(ink, 0.05))
+        put_token(mut colors, mut css_vars, "bgPressed", rgb_to_css_hex_alpha(ink, 0.09))
+        put_token(mut colors, mut css_vars, "bgSelected", rgb_to_css_hex_alpha(ink, 0.07))
+        put_token(mut colors, mut css_vars, "bgInverse", rgb_to_hex(ink))
+        put_token(mut colors, mut css_vars, "fgInverse", rgb_to_hex(Rgb.from_hex_u32(0xfbfcfdu32)))
+        put_token(mut colors, mut css_vars, "primary", rgb_to_hex(ink))
+        put_token(mut colors, mut css_vars, "primaryHover", rgb_to_hex(Rgb.from_hex_u32(0x2d3445u32)))
+        put_token(mut colors, mut css_vars, "primaryPressed", rgb_to_hex(Rgb.from_hex_u32(0x151923u32)))
+        put_token(mut colors, mut css_vars, "primaryFg", rgb_to_hex(Rgb.from_hex_u32(0xfbfcfdu32)))
+        put_token(mut colors, mut css_vars, "linkHover", rgb_to_hex(Rgb.from_hex_u32(0x1f4ea3u32)))
+        put_token(mut colors, mut css_vars, "tagBg", rgb_to_css_hex_alpha(violet, 0.10))
+        put_token(mut colors, mut css_vars, "danger", rgb_to_hex(crimson))
+        put_token(mut colors, mut css_vars, "dangerHover", rgb_to_hex(Rgb.from_hex_u32(0xa81a3au32)))
+        put_token(mut colors, mut css_vars, "dangerFg", rgb_to_hex(RGB_WHITE))
+        put_token(mut colors, mut css_vars, "dangerBg", rgb_to_css_hex_alpha(crimson, 0.10))
+        put_token(mut colors, mut css_vars, "success", rgb_to_hex(green))
+        put_token(mut colors, mut css_vars, "successBg", rgb_to_css_hex_alpha(green, 0.10))
+        put_token(mut colors, mut css_vars, "info", rgb_to_hex(blue))
+        put_token(mut colors, mut css_vars, "infoText", rgb_to_hex(blue))
+        put_token(mut colors, mut css_vars, "infoBg", rgb_to_css_hex_alpha(blue, 0.12))
+        put_token(mut colors, mut css_vars, "chipDueBg", rgb_to_hex(layer3))
+        put_token(mut colors, mut css_vars, "chipOverdueBg", rgb_to_css_hex_alpha(crimson, 0.10))
+        put_token(mut colors, mut css_vars, "chipScheduledBg", rgb_to_hex(layer3))
+        put_token(mut colors, mut css_vars, "chipRecurrenceBg", rgb_to_hex(layer3))
+        put_token(mut colors, mut css_vars, "chipDoneBg", rgb_to_hex(layer3))
+        put_token(mut colors, mut css_vars, "chipDoneFg", rgb_to_hex(Rgb.from_hex_u32(0x5b616eu32)))
+        put_token(mut colors, mut css_vars, "chipNeutralBg", rgb_to_hex(layer3))
+        put_token(mut colors, mut css_vars, "selection", rgb_to_css_hex_alpha(coral, 0.20))
+        put_token(mut colors, mut css_vars, "focusRing", rgb_to_hex(Rgb.from_hex_u32(0x2f6fd0u32)))
+        put_token(mut colors, mut css_vars, "diffAddBg", rgb_to_css_hex_alpha(green, 0.13))
+        put_token(mut colors, mut css_vars, "diffAddStrong", rgb_to_css_hex_alpha(green, 0.30))
+        put_token(mut colors, mut css_vars, "diffDelBg", rgb_to_css_hex_alpha(crimson, 0.11))
+        put_token(mut colors, mut css_vars, "diffDelStrong", rgb_to_css_hex_alpha(crimson, 0.28))
+        put_token(mut colors, mut css_vars, "shadow", rgb_to_css_hex_alpha(ink, 0.16))
+    }
+
+    ResolvedThemePalette {
+        surface: move resolved_surface
+        accent: accent_preset_name(accent_preset)
+        dark
+        colors: move colors
+        css_vars: move css_vars
+    }
+}
+
+/// Default Nocny 2 (dark) resolved palette (`surface = "nocny2"`, `accent = "coral"`).
+pub fn nocny2_palette() -> ResolvedThemePalette {
+    resolve_theme_palette(.Dark, "nocny2", .Coral)
+}
+
+/// Default Papier 2 (light) resolved palette (`surface = "papier2"`, `accent = "coral"`).
+pub fn papier2_palette() -> ResolvedThemePalette {
+    resolve_theme_palette(.Light, "papier2", .Coral)
+}
+
+// -----------------------------------------------------------------------------
+// Layout metrics, breakpoints, touch targets, typography, radii, spacing, z-index, motion
+// -----------------------------------------------------------------------------
+
+pub fn default_layout_metrics() -> LayoutMetrics {
+    LayoutMetrics {
+        rail_width_px: LAYOUT_RAIL_WIDTH_PX
+        rail_expanded_width_px: LAYOUT_RAIL_EXPANDED_WIDTH_PX
+        tree_width_px: LAYOUT_TREE_WIDTH_PX
+        inspector_width_px: LAYOUT_INSPECTOR_WIDTH_PX
+        tabs_height_px: LAYOUT_TABS_HEIGHT_PX
+        statusbar_height_px: LAYOUT_STATUSBAR_HEIGHT_PX
+        measure_px: LAYOUT_MEASURE_PX
+    }
+}
+
+pub fn default_breakpoints() -> LayoutBreakpoints {
+    LayoutBreakpoints {
+        phone_max_exclusive_px: BREAKPOINT_PHONE_MAX_EXCLUSIVE_PX
+        tablet_max_exclusive_px: BREAKPOINT_TABLET_MAX_EXCLUSIVE_PX
+        pill_max_exclusive_px: BREAKPOINT_PILL_MAX_EXCLUSIVE_PX
+        landscape_phone_min_width_px: BREAKPOINT_LANDSCAPE_PHONE_MIN_WIDTH_PX
+        landscape_phone_max_height_exclusive_px: BREAKPOINT_LANDSCAPE_PHONE_MAX_HEIGHT_EXCLUSIVE_PX
+        landscape_phone_max_width_exclusive_px: BREAKPOINT_LANDSCAPE_PHONE_MAX_WIDTH_EXCLUSIVE_PX
+    }
+}
+
+pub fn default_touch_targets() -> TouchTargets {
+    TouchTargets {
+        minimum_px: TOUCH_TARGET_MIN_PX
+        comfortable_px: TOUCH_TARGET_COMFORTABLE_PX
+    }
+}
+
+pub fn default_motion_tokens() -> MotionTokens {
+    MotionTokens {
+        duration_instant_ms: 70u32
+        duration_fast_ms: 120u32
+        duration_ms: 200u32
+        duration_slow_ms: 320u32
+        ease_enter: [0.16, 1.0, 0.3, 1.0]
+        ease_exit: [0.4, 0.0, 1.0, 1.0]
+        press_scale: 0.96
+    }
+}
+
+pub fn default_typography() -> Map<str, TypographyToken> {
+    let sans = "Brulion Inter, Inter, system-ui, -apple-system, sans-serif"
+    let serif = "Brulion Literata, Literata, Georgia, serif"
+    let mono = "Brulion JetBrains Mono, JetBrains Mono, ui-monospace, monospace"
+    let m = Map.new<str, TypographyToken>()
+    m.insert("body", TypographyToken {
+        font_family: sans.clone()
+        font_size_px: 14.0
+        font_weight: 400u16
+        line_height: 1.5
+    })
+    m.insert("day-heading", TypographyToken {
+        font_family: sans.clone()
+        font_size_px: 25.0
+        font_weight: 600u16
+        line_height: 1.25
+        letter_spacing_em: .Some(-0.01)
+    })
+    m.insert("label", TypographyToken {
+        font_family: sans.clone()
+        font_size_px: 12.0
+        font_weight: 500u16
+        line_height: 1.4
+    })
+    m.insert("meta", TypographyToken {
+        font_family: mono
+        font_size_px: 11.0
+        font_weight: 400u16
+        line_height: 1.4
+        font_feature: .Some("tnum")
+    })
+    m.insert("page-title", TypographyToken {
+        font_family: serif.clone()
+        font_size_px: 30.0
+        font_weight: 700u16
+        line_height: 1.25
+        letter_spacing_em: .Some(-0.01)
+    })
+    m.insert("reading", TypographyToken {
+        font_family: serif
+        font_size_px: 16.0
+        font_weight: 400u16
+        line_height: 1.65
+    })
+    m.insert("title", TypographyToken {
+        font_family: sans
+        font_size_px: 17.0
+        font_weight: 600u16
+        line_height: 1.25
+    })
+    m
+}
+
+pub fn default_radii_px() -> Map<str, u32> {
+    let m = Map.new<str, u32>()
+    m.insert("full", 999u32)
+    m.insert("lg", 14u32)
+    m.insert("md", 10u32)
+    m.insert("sheet", 28u32)
+    m.insert("sm", 7u32)
+    m.insert("xl", 22u32)
+    m.insert("xs", 4u32)
+    m
+}
+
+pub fn default_spacing_px() -> Map<str, u32> {
+    let m = Map.new<str, u32>()
+    m.insert("1", 4u32)
+    m.insert("2", 8u32)
+    m.insert("3", 12u32)
+    m.insert("4", 16u32)
+    m.insert("5", 20u32)
+    m.insert("6", 24u32)
+    m.insert("8", 32u32)
+    m.insert("10", 40u32)
+    m.insert("12", 48u32)
+    m
+}
+
+pub fn default_z_index() -> Map<str, u32> {
+    let m = Map.new<str, u32>()
+    m.insert("raised", Z_RAISED)
+    m.insert("sticky", Z_STICKY)
+    m.insert("floating", Z_FLOATING)
+    m.insert("popover", Z_POPOVER)
+    m.insert("overlay", Z_OVERLAY)
+    m.insert("modal", Z_MODAL)
+    m.insert("toast", Z_TOAST)
+    m.insert("lock", Z_LOCK)
+    m.insert("system", Z_SYSTEM)
+    m
+}
+
+/// Builds the complete deterministic `DesignTokensDocument` matching `contracts/design-tokens.v1.json`.
+pub fn export_design_tokens() -> DesignTokensDocument {
+    let dark_surfaces = Map.new<str, SurfaceTokenSet>()
+    let dark_names = ["black", "graphite", "ink", "nocny2", "slate"]
+    for i in 0..dark_names.len() {
+        let name = dark_names[i]
+        dark_surfaces.insert(name.clone(), resolve_surface(name, true))
+    }
+
+    let light_surfaces = Map.new<str, SurfaceTokenSet>()
+    let light_names = ["paper", "papier2", "white"]
+    for i in 0..light_names.len() {
+        let name = light_names[i]
+        light_surfaces.insert(name.clone(), resolve_surface(name, false))
+    }
+
+    let accents = Map.new<str, AccentPresetTokens>()
+    accents.insert("blue", resolve_accent_pair(.Blue))
+    accents.insert("coral", resolve_accent_pair(.Coral))
+    accents.insert("graphite", resolve_accent_pair(.Graphite))
+    accents.insert("green", resolve_accent_pair(.Green))
+    accents.insert("red", resolve_accent_pair(.Red))
+    accents.insert("teal", resolve_accent_pair(.Teal))
+    accents.insert("violet", resolve_accent_pair(.Violet))
+
+    DesignTokensDocument {
+        schema_version: DESIGN_TOKENS_SCHEMA_VERSION
+        name: "Brulion — Nocny 2"
+        default_dark_surface: "nocny2"
+        default_light_surface: "papier2"
+        default_accent: "coral"
+        dark_theme: nocny2_palette()
+        light_theme: papier2_palette()
+        dark_surfaces: move dark_surfaces
+        light_surfaces: move light_surfaces
+        accents: move accents
+        typography: default_typography()
+        radii_px: default_radii_px()
+        spacing_px: default_spacing_px()
+        layout: default_layout_metrics()
+        breakpoints: default_breakpoints()
+        touch_targets_px: default_touch_targets()
+        z_index: default_z_index()
+        motion: default_motion_tokens()
+    }
+}
+
+// -----------------------------------------------------------------------------
+// Deterministic JSON emission matching `contracts/design-tokens.v1.json`
+// -----------------------------------------------------------------------------
+
+priv fn push_indent(mut out: std.text.Builder, depth: u64) {
+    for _ in 0..depth {
+        out.push_str("  ")
+    }
+}
+
+priv fn push_json_str(mut out: std.text.Builder, s: str) {
+    out.push_str(std.json.encode(s))
+}
+
+priv fn push_json_f64_fixed(mut out: std.text.Builder, x: f64) {
+    // Deterministic formatting matching serde_json's canonical representation of token floats.
+    let neg = x < 0.0
+    let ax = if neg { 0.0 - x } else { x }
+    let scaled100 = std.f64.floor(ax * 100.0 + 0.5).to_u64()
+    let whole = scaled100 / 100u64
+    let frac = scaled100 % 100u64
+    if neg {
+        out.push_byte(45u8)
+    }
+    out.push_u64(whole)
+    out.push_byte(46u8)
+    if frac == 0u64 {
+        out.push_byte(48u8)
+    } else if frac % 10u64 == 0u64 {
+        out.push_u64(frac / 10u64)
+    } else {
+        if frac < 10u64 {
+            out.push_byte(48u8)
+        }
+        out.push_u64(frac)
+    }
+}
+
+priv fn sorted_keys_str(m: Map<str, str>) -> Vec<str> {
+    let ks = m.keys_view()
+    let out: Vec<str> = Vec.with_capacity(ks.len())
+    for i in 0..ks.len() {
+        out.push(ks[i].clone())
+    }
+    out.sort()
+    out
+}
+
+priv fn sorted_keys_u32(m: Map<str, u32>) -> Vec<str> {
+    let ks = m.keys_view()
+    let out: Vec<str> = Vec.with_capacity(ks.len())
+    for i in 0..ks.len() {
+        out.push(ks[i].clone())
+    }
+    out.sort()
+    out
+}
+
+priv fn push_str_map_json(mut out: std.text.Builder, m: Map<str, str>, depth: u64) {
+    out.push_str("{\n")
+    let keys = sorted_keys_str(m)
+    let vals = m.values_view()
+    for i in 0..keys.len() {
+        let k = keys[i]
+        push_indent(mut out, depth + 1u64)
+        push_json_str(mut out, k)
+        out.push_str(": ")
+        if m.index_of_str_opt(k) is .Some(idx) {
+            push_json_str(mut out, vals[idx])
+        } else {
+            push_json_str(mut out, "")
+        }
+        if i + 1u64 < keys.len() {
+            out.push_str(",\n")
+        } else {
+            out.push_str("\n")
+        }
+    }
+    push_indent(mut out, depth)
+    out.push_str("}")
+}
+
+priv fn push_u32_map_json(mut out: std.text.Builder, m: Map<str, u32>, depth: u64) {
+    out.push_str("{\n")
+    let keys = sorted_keys_u32(m)
+    let vals = m.values_view()
+    for i in 0..keys.len() {
+        let k = keys[i]
+        let v = if m.index_of_str_opt(k) is .Some(idx) {
+            vals[idx].to_u64()
+        } else {
+            0u64
+        }
+        push_indent(mut out, depth + 1u64)
+        push_json_str(mut out, k)
+        out.push_str(": ")
+        out.push_u64(v)
+        if i + 1u64 < keys.len() {
+            out.push_str(",\n")
+        } else {
+            out.push_str("\n")
+        }
+    }
+    push_indent(mut out, depth)
+    out.push_str("}")
+}
+
+priv fn push_resolved_theme_json(mut out: std.text.Builder, p: ResolvedThemePalette, depth: u64) {
+    out.push_str("{\n")
+    push_indent(mut out, depth + 1u64)
+    out.push_str("\"surface\": ")
+    push_json_str(mut out, p.surface)
+    out.push_str(",\n")
+
+    push_indent(mut out, depth + 1u64)
+    out.push_str("\"accent\": ")
+    push_json_str(mut out, p.accent)
+    out.push_str(",\n")
+
+    push_indent(mut out, depth + 1u64)
+    out.push_str("\"dark\": ")
+    out.push_bool(p.dark)
+    out.push_str(",\n")
+
+    push_indent(mut out, depth + 1u64)
+    out.push_str("\"colors\": ")
+    push_str_map_json(mut out, p.colors, depth + 1u64)
+    out.push_str(",\n")
+
+    push_indent(mut out, depth + 1u64)
+    out.push_str("\"cssVars\": ")
+    push_str_map_json(mut out, p.css_vars, depth + 1u64)
+    out.push_str("\n")
+
+    push_indent(mut out, depth)
+    out.push_str("}")
+}
+
+priv fn push_surface_tokens_json(mut out: std.text.Builder, s: SurfaceTokenSet, depth: u64) {
+    out.push_str("{\n")
+    let fields: Vec<(str, str)> = [
+        ("bg", s.bg.clone())
+        ("bgRail", s.bg_rail.clone())
+        ("bgPane", s.bg_pane.clone())
+        ("bgElevated", s.bg_elevated.clone())
+        ("bgElevated2", s.bg_elevated2.clone())
+        ("bgSunken", s.bg_sunken.clone())
+        ("border", s.border.clone())
+        ("borderSubtle", s.border_subtle.clone())
+        ("borderStrong", s.border_strong.clone())
+        ("borderControl", s.border_control.clone())
+    ]
+    for i in 0..fields.len() {
+        let pair = fields[i]
+        push_indent(mut out, depth + 1u64)
+        push_json_str(mut out, pair.0)
+        out.push_str(": ")
+        push_json_str(mut out, pair.1)
+        if i + 1u64 < fields.len() {
+            out.push_str(",\n")
+        } else {
+            out.push_str("\n")
+        }
+    }
+    push_indent(mut out, depth)
+    out.push_str("}")
+}
+
+priv fn push_surface_map_json(mut out: std.text.Builder, m: Map<str, SurfaceTokenSet>, depth: u64) {
+    out.push_str("{\n")
+    let ks = m.keys_view()
+    let keys: Vec<str> = Vec.with_capacity(ks.len())
+    for i in 0..ks.len() {
+        keys.push(ks[i].clone())
+    }
+    keys.sort()
+    for i in 0..keys.len() {
+        let k = keys[i]
+        if m.get_view_str(k) is .Some(surf) {
+            push_indent(mut out, depth + 1u64)
+            push_json_str(mut out, k)
+            out.push_str(": ")
+            push_surface_tokens_json(mut out, surf, depth + 1u64)
+            if i + 1u64 < keys.len() {
+                out.push_str(",\n")
+            } else {
+                out.push_str("\n")
+            }
+        }
+    }
+    push_indent(mut out, depth)
+    out.push_str("}")
+}
+
+priv fn push_accent_mode_json(mut out: std.text.Builder, a: AccentModeTokens, depth: u64) {
+    out.push_str("{\n")
+    let fields: Vec<(str, str)> = [
+        ("accent", a.accent.clone())
+        ("accentHover", a.accent_hover.clone())
+        ("accentText", a.accent_text.clone())
+        ("accentSolid", a.accent_solid.clone())
+        ("onAccent", a.on_accent.clone())
+        ("accentBg", a.accent_bg.clone())
+    ]
+    for i in 0..fields.len() {
+        let pair = fields[i]
+        push_indent(mut out, depth + 1u64)
+        push_json_str(mut out, pair.0)
+        out.push_str(": ")
+        push_json_str(mut out, pair.1)
+        if i + 1u64 < fields.len() {
+            out.push_str(",\n")
+        } else {
+            out.push_str("\n")
+        }
+    }
+    push_indent(mut out, depth)
+    out.push_str("}")
+}
+
+priv fn push_typography_token_json(mut out: std.text.Builder, t: TypographyToken, depth: u64) {
+    out.push_str("{\n")
+    push_indent(mut out, depth + 1u64)
+    out.push_str("\"fontFamily\": ")
+    push_json_str(mut out, t.font_family)
+    out.push_str(",\n")
+
+    push_indent(mut out, depth + 1u64)
+    out.push_str("\"fontSizePx\": ")
+    push_json_f64_fixed(mut out, t.font_size_px)
+    out.push_str(",\n")
+
+    push_indent(mut out, depth + 1u64)
+    out.push_str("\"fontWeight\": ")
+    out.push_u64(t.font_weight.to_u64())
+    out.push_str(",\n")
+
+    push_indent(mut out, depth + 1u64)
+    out.push_str("\"lineHeight\": ")
+    push_json_f64_fixed(mut out, t.line_height)
+
+    if t.letter_spacing_em is .Some(ls) {
+        out.push_str(",\n")
+        push_indent(mut out, depth + 1u64)
+        out.push_str("\"letterSpacingEm\": ")
+        push_json_f64_fixed(mut out, ls)
+    }
+    if t.font_feature is .Some(ff) {
+        out.push_str(",\n")
+        push_indent(mut out, depth + 1u64)
+        out.push_str("\"fontFeature\": ")
+        push_json_str(mut out, ff)
+    }
+    out.push_str("\n")
+    push_indent(mut out, depth)
+    out.push_str("}")
+}
+
+/// Emits deterministic, pretty-printed, newline-terminated JSON matching
+/// `contracts/design-tokens.v1.json` structure (themes dark/light, surfaces, accents,
+/// typography, radiiPx, spacingPx, layout, breakpoints, touchTargetsPx, zIndex, motion).
+pub fn export_design_tokens_json() -> str {
+    let doc = export_design_tokens()
+    let out = std.text.Builder.with_capacity(24576u64)
+    out.push_str("{\n")
+
+    out.push_str("  \"schemaVersion\": ")
+    out.push_u64(doc.schema_version.to_u64())
+    out.push_str(",\n")
+
+    out.push_str("  \"name\": ")
+    push_json_str(mut out, doc.name)
+    out.push_str(",\n")
+
+    out.push_str("  \"defaultDarkSurface\": ")
+    push_json_str(mut out, doc.default_dark_surface)
+    out.push_str(",\n")
+
+    out.push_str("  \"defaultLightSurface\": ")
+    push_json_str(mut out, doc.default_light_surface)
+    out.push_str(",\n")
+
+    out.push_str("  \"defaultAccent\": ")
+    push_json_str(mut out, doc.default_accent)
+    out.push_str(",\n")
+
+    out.push_str("  \"themes\": {\n")
+    out.push_str("    \"dark\": ")
+    push_resolved_theme_json(mut out, doc.dark_theme, 2u64)
+    out.push_str(",\n")
+    out.push_str("    \"light\": ")
+    push_resolved_theme_json(mut out, doc.light_theme, 2u64)
+    out.push_str("\n  },\n")
+
+    out.push_str("  \"surfaces\": {\n")
+    out.push_str("    \"dark\": ")
+    push_surface_map_json(mut out, doc.dark_surfaces, 2u64)
+    out.push_str(",\n")
+    out.push_str("    \"light\": ")
+    push_surface_map_json(mut out, doc.light_surfaces, 2u64)
+    out.push_str("\n  },\n")
+
+    out.push_str("  \"accents\": {\n")
+    let acc_names = contract_accent_names()
+    for i in 0..acc_names.len() {
+        let name = acc_names[i]
+        if doc.accents.get_view_str(name) is .Some(pair) {
+            out.push_str("    ")
+            push_json_str(mut out, name)
+            out.push_str(": {\n")
+            out.push_str("      \"dark\": ")
+            push_accent_mode_json(mut out, pair.dark, 3u64)
+            out.push_str(",\n")
+            out.push_str("      \"light\": ")
+            push_accent_mode_json(mut out, pair.light, 3u64)
+            out.push_str("\n    }")
+            if i + 1u64 < acc_names.len() {
+                out.push_str(",\n")
+            } else {
+                out.push_str("\n")
+            }
+        }
+    }
+    out.push_str("  },\n")
+
+    out.push_str("  \"typography\": {\n")
+    let typo_ks = doc.typography.keys_view()
+    let typo_keys: Vec<str> = Vec.with_capacity(typo_ks.len())
+    for i in 0..typo_ks.len() {
+        typo_keys.push(typo_ks[i].clone())
+    }
+    typo_keys.sort()
+    for i in 0..typo_keys.len() {
+        let k = typo_keys[i]
+        if doc.typography.get_view_str(k) is .Some(tok) {
+            out.push_str("    ")
+            push_json_str(mut out, k)
+            out.push_str(": ")
+            push_typography_token_json(mut out, tok, 2u64)
+            if i + 1u64 < typo_keys.len() {
+                out.push_str(",\n")
+            } else {
+                out.push_str("\n")
+            }
+        }
+    }
+    out.push_str("  },\n")
+
+    out.push_str("  \"radiiPx\": ")
+    push_u32_map_json(mut out, doc.radii_px, 1u64)
+    out.push_str(",\n")
+
+    out.push_str("  \"spacingPx\": ")
+    push_u32_map_json(mut out, doc.spacing_px, 1u64)
+    out.push_str(",\n")
+
+    out.push_str("  \"layout\": {\n")
+    out.push_str("    \"railWidthPx\": ")
+    out.push_u64(doc.layout.rail_width_px.to_u64())
+    out.push_str(",\n    \"railExpandedWidthPx\": ")
+    out.push_u64(doc.layout.rail_expanded_width_px.to_u64())
+    out.push_str(",\n    \"treeWidthPx\": ")
+    out.push_u64(doc.layout.tree_width_px.to_u64())
+    out.push_str(",\n    \"inspectorWidthPx\": ")
+    out.push_u64(doc.layout.inspector_width_px.to_u64())
+    out.push_str(",\n    \"tabsHeightPx\": ")
+    out.push_u64(doc.layout.tabs_height_px.to_u64())
+    out.push_str(",\n    \"statusbarHeightPx\": ")
+    out.push_u64(doc.layout.statusbar_height_px.to_u64())
+    out.push_str(",\n    \"measurePx\": ")
+    out.push_u64(doc.layout.measure_px.to_u64())
+    out.push_str("\n  },\n")
+
+    out.push_str("  \"breakpoints\": {\n")
+    out.push_str("    \"phoneMaxExclusivePx\": ")
+    out.push_u64(doc.breakpoints.phone_max_exclusive_px.to_u64())
+    out.push_str(",\n    \"tabletMaxExclusivePx\": ")
+    out.push_u64(doc.breakpoints.tablet_max_exclusive_px.to_u64())
+    out.push_str(",\n    \"pillMaxExclusivePx\": ")
+    out.push_u64(doc.breakpoints.pill_max_exclusive_px.to_u64())
+    out.push_str(",\n    \"landscapePhoneMinWidthPx\": ")
+    out.push_u64(doc.breakpoints.landscape_phone_min_width_px.to_u64())
+    out.push_str(",\n    \"landscapePhoneMaxHeightExclusivePx\": ")
+    out.push_u64(doc.breakpoints.landscape_phone_max_height_exclusive_px.to_u64())
+    out.push_str(",\n    \"landscapePhoneMaxWidthExclusivePx\": ")
+    out.push_u64(doc.breakpoints.landscape_phone_max_width_exclusive_px.to_u64())
+    out.push_str("\n  },\n")
+
+    out.push_str("  \"touchTargetsPx\": {\n")
+    out.push_str("    \"minimumPx\": ")
+    out.push_u64(doc.touch_targets_px.minimum_px.to_u64())
+    out.push_str(",\n    \"comfortablePx\": ")
+    out.push_u64(doc.touch_targets_px.comfortable_px.to_u64())
+    out.push_str("\n  },\n")
+
+    out.push_str("  \"zIndex\": ")
+    push_u32_map_json(mut out, doc.z_index, 1u64)
+    out.push_str(",\n")
+
+    out.push_str("  \"motion\": {\n")
+    out.push_str("    \"durationInstantMs\": ")
+    out.push_u64(doc.motion.duration_instant_ms.to_u64())
+    out.push_str(",\n    \"durationFastMs\": ")
+    out.push_u64(doc.motion.duration_fast_ms.to_u64())
+    out.push_str(",\n    \"durationMs\": ")
+    out.push_u64(doc.motion.duration_ms.to_u64())
+    out.push_str(",\n    \"durationSlowMs\": ")
+    out.push_u64(doc.motion.duration_slow_ms.to_u64())
+    out.push_str(",\n    \"easeEnter\": [\n      ")
+    push_json_f64_fixed(mut out, doc.motion.ease_enter[0u64])
+    out.push_str(",\n      ")
+    push_json_f64_fixed(mut out, doc.motion.ease_enter[1u64])
+    out.push_str(",\n      ")
+    push_json_f64_fixed(mut out, doc.motion.ease_enter[2u64])
+    out.push_str(",\n      ")
+    push_json_f64_fixed(mut out, doc.motion.ease_enter[3u64])
+    out.push_str("\n    ],\n    \"easeExit\": [\n      ")
+    push_json_f64_fixed(mut out, doc.motion.ease_exit[0u64])
+    out.push_str(",\n      ")
+    push_json_f64_fixed(mut out, doc.motion.ease_exit[1u64])
+    out.push_str(",\n      ")
+    push_json_f64_fixed(mut out, doc.motion.ease_exit[2u64])
+    out.push_str(",\n      ")
+    push_json_f64_fixed(mut out, doc.motion.ease_exit[3u64])
+    out.push_str("\n    ],\n    \"pressScale\": ")
+    push_json_f64_fixed(mut out, doc.motion.press_scale)
+    out.push_str("\n  }\n}\n")
+
+    out.finish()
+}

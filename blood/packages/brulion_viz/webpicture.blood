@@ -1,0 +1,1184 @@
+namespace brulion_viz
+
+// =============================================================================
+// Pure-Blood WebPicture Security, Validation & Responsive Figure Engine
+// (port of `rust/crates/brulion-webpicture`)
+//
+// Supports:
+//   - Strict `http`/`https` URL parsing & scheme allowlist (rejects `javascript:`,
+//     `vbscript:`, `data:text/html`, `file:`, `ftp:`, control chars, obfuscation)
+//   - SSRF private-host defense (IPv4/IPv6 loopback, RFC1918, CGNAT, link-local,
+//     ULA, IPv4-mapped IPv6, single-label hosts, `.local`/`.lan`/`.internal`/...)
+//   - Redirect policy (no HTTPS->HTTP downgrade, no internet->private SSRF)
+//   - Magic-byte format sniffer (PNG/JPEG/GIF/WebP/BMP/ICO/AVIF/SVG; rejects HTML)
+//   - Vault-confined local image path validation (`brulion_vault.normalize_vault_rel`)
+//   - Responsive picture/figure spec parsing (key-value block & Markdown image),
+//     aspect-box calculation, and XSS-safe HTML `<picture>` & SVG emission
+//
+// Zero ambient authority (`caps: []`), zero `std.crypto`, zero `std.Unsafe`.
+// =============================================================================
+
+@derive(Eq, Show, std.Json)
+pub struct ParsedWebUrl {
+    pub scheme: str
+    pub host: str
+    pub port: u16
+    pub path: str
+    pub query: str
+    pub raw: str
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct AspectRatio {
+    pub num: u32
+    pub den: u32
+}
+
+@derive(Eq, Show, std.Json)
+pub struct PictureSource {
+    pub src: str
+    pub mime_type: str = ""
+    pub media: str = ""
+    pub width: u32 = 0u32
+    pub is_remote: bool = false
+}
+
+@derive(Eq, Show, std.Json)
+pub struct PictureSpec {
+    pub src: str = ""
+    pub alt: str = ""
+    pub caption: str = ""
+    pub width: u32 = 0u32
+    pub height: u32 = 0u32
+    pub aspect: Option<AspectRatio> = .None
+    pub sources: Vec<PictureSource> = []
+    pub loading_lazy: bool = true
+    pub allow_private_hosts: bool = false
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct AspectBox {
+    pub width: u32
+    pub height: u32
+    pub ratio_num: u32
+    pub ratio_den: u32
+    pub ratio_f64: f64
+    pub padding_bottom_pct: f64
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ValidatedPicture {
+    pub spec: PictureSpec
+    pub primary_is_remote: bool
+    pub primary_mime: str
+    pub aspect_box: AspectBox
+}
+
+// =============================================================================
+// 1. Web URL Parsing, Scheme Allowlist & SSRF Private-Host Detection
+// =============================================================================
+
+priv fn has_forbidden_url_bytes(s: str) -> bool {
+    let b: [u8] = s
+    for i in 0..b.len() {
+        let ch = b[i]
+        if ch <= 32u8 || ch == 127u8 || ch == 60u8 || ch == 62u8 || ch == 34u8 || ch == 39u8 || ch == 92u8 {
+            return true
+        }
+    }
+    false
+}
+
+/// Checks if a string contains a URI scheme prefix (like `javascript:`, `data:`, `file:`, `http:`).
+/// Strips ASCII whitespace & control characters first so obfuscated schemes like `"java\tscript:"`
+/// are also caught and never misclassified as safe relative paths.
+priv fn extract_scheme_prefix_lower(raw: str) -> Option<str> {
+    let b: [u8] = raw
+    let cleaned = std.bytes.Bytes.with_capacity(b.len())
+    for i in 0..b.len() {
+        let ch = b[i]
+        if ch <= 32u8 {
+            continue
+        }
+        if ch == 47u8 || ch == 63u8 || ch == 35u8 {
+            // Reached path/query/fragment before any `:`, so no scheme prefix.
+            return .None
+        }
+        if ch == 58u8 {
+            let scheme = cleaned.to_str() ?? ""
+            if scheme.is_empty() {
+                return .None
+            }
+            return .Some(to_ascii_lower(scheme))
+        }
+        if ch >= 65u8 && ch <= 90u8 {
+            cleaned.push_byte(ch + 32u8)
+        } else {
+            cleaned.push_byte(ch)
+        }
+    }
+    .None
+}
+
+/// Strictly parses an `http://` or `https://` web picture URL.
+/// Rejects `javascript:`, `vbscript:`, `data:`, `file:`, `ftp:`, userinfo (`@`),
+/// empty hosts, control characters, quotes, angle brackets, backslashes, and invalid ports.
+pub fn parse_web_url(raw: str) -> ParsedWebUrl fails { VizError } {
+    let trimmed = raw.trim()
+    if trimmed.is_empty() {
+        fail .UnsafeUrl("empty URL")
+    }
+    if trimmed.len() > 2048u64 {
+        fail .TooLarge("url")
+    }
+    if has_forbidden_url_bytes(trimmed) {
+        fail .UnsafeUrl("URL contains forbidden characters")
+    }
+    let lo = to_ascii_lower(trimmed)
+    let (scheme, after_scheme) = if lo.starts_with("https://") {
+        ("https", slice_str(trimmed, 8u64, trimmed.len()))
+    } else if lo.starts_with("http://") {
+        ("http", slice_str(trimmed, 7u64, trimmed.len()))
+    } else {
+        fail .UnsafeUrl("only http and https URLs are allowed")
+    }
+
+    // Split authority from path/query/fragment.
+    let ab: [u8] = after_scheme
+    let auth_end = ab.len()
+    for i in 0..ab.len() {
+        let ch = ab[i]
+        if ch == 47u8 || ch == 63u8 || ch == 35u8 {
+            auth_end = i
+            break
+        }
+    }
+    let authority = slice_str(after_scheme, 0u64, auth_end)
+    if authority.is_empty() || authority.contains("@") {
+        fail .UnsafeUrl("invalid or credential-bearing URL authority")
+    }
+
+    let host = ""
+    let port = 0u16
+    let auth_b: [u8] = authority
+    if auth_b[0u64] == 91u8 {
+        // Bracketed IPv6 literal `[::1]` or `[::1]:8080`
+        let close_br = try {
+            authority.find("]")?
+        } catch {
+            NotFound { .. } => fail .UnsafeUrl("unclosed IPv6 bracket")
+        }
+        host = to_ascii_lower(slice_str(authority, 0u64, close_br + 1u64))
+        let rest_auth = slice_str(authority, close_br + 1u64, authority.len())
+        if !rest_auth.is_empty() {
+            if !rest_auth.starts_with(":") {
+                fail .UnsafeUrl("invalid characters after IPv6 host")
+            }
+            let p_str = slice_str(rest_auth, 1u64, rest_auth.len())
+            match parse_u32_opt(p_str) {
+                .Some(p) => if p >= 1u32 && p <= 65535u32 {
+                    port = p.to_u16()
+                } else {
+                    fail .UnsafeUrl("port out of range")
+                }
+                .None => fail .UnsafeUrl("invalid port")
+            }
+        }
+    } else {
+        let colon_p: Option<u64> = try {
+            .Some(authority.find(":")?)
+        } catch {
+            NotFound { .. } => .None
+        }
+        match colon_p {
+            .Some(cp) => {
+                host = to_ascii_lower(slice_str(authority, 0u64, cp))
+                let p_str = slice_str(authority, cp + 1u64, authority.len())
+                match parse_u32_opt(p_str) {
+                    .Some(p) => if p >= 1u32 && p <= 65535u32 {
+                        port = p.to_u16()
+                    } else {
+                        fail .UnsafeUrl("port out of range")
+                    }
+                    .None => fail .UnsafeUrl("invalid port")
+                }
+            }
+            .None => {
+                host = to_ascii_lower(authority)
+            }
+        }
+    }
+
+    if host.is_empty() || host.contains("..") {
+        fail .UnsafeUrl("invalid URL host")
+    }
+
+    let rest = slice_str(after_scheme, auth_end, after_scheme.len())
+    // Strip fragment `#...`
+    let frag_p: Option<u64> = try { .Some(rest.find("#")?) } catch { NotFound { .. } => .None }
+    let no_frag = match frag_p {
+        .Some(fp) => slice_str(rest, 0u64, fp)
+        .None => rest
+    }
+    let q_p: Option<u64> = try { .Some(no_frag.find("?")?) } catch { NotFound { .. } => .None }
+    let (path, query) = match q_p {
+        .Some(qp) => (slice_str(no_frag, 0u64, qp), slice_str(no_frag, qp + 1u64, no_frag.len()))
+        .None => (no_frag, "")
+    }
+
+    // Reject path traversal segments inside remote URL path as well.
+    let segs = path.split("/")
+    for i in 0..segs.len() {
+        let seg = to_ascii_lower(segs[i])
+        if seg == ".." || seg == "%2e%2e" || seg == ".%2e" || seg == "%2e." {
+            fail .UnsafeUrl("URL path traversal segment rejected")
+        }
+    }
+
+    ParsedWebUrl {
+        scheme
+        host
+        port
+        path: if path.is_empty() { "/" } else { path }
+        query
+        raw: trimmed
+    }
+}
+
+/// True iff `target` is a valid `http://` or `https://` web URL.
+pub fn is_web_url(target: str) -> bool {
+    let res = try parse_web_url(target)
+    res.is_ok()
+}
+
+priv fn parse_ipv4_u32(s: str) -> Option<u32> {
+    let parts = s.split(".")
+    if parts.len() != 4u64 {
+        return .None
+    }
+    let acc = 0u32
+    for i in 0u64..4u64 {
+        match parse_u32_opt(parts[i]) {
+            .Some(oct) => if oct <= 255u32 {
+                acc = (acc << 8u32) | oct
+            } else {
+                return .None
+            }
+            .None => return .None
+        }
+    }
+    .Some(acc)
+}
+
+priv fn is_private_ipv4_u32(v4: u32) -> bool {
+    let o1 = (v4 >> 24u32) & 0xffu32
+    o1 == 0u32                                        // 0.0.0.0/8
+        || (v4 & 0xffc00000u32) == 0x64400000u32      // 100.64.0.0/10 (CGNAT / Tailscale)
+        || o1 == 127u32                               // 127.0.0.0/8 (loopback)
+        || o1 == 10u32                                // 10.0.0.0/8 (RFC1918)
+        || (v4 & 0xfff00000u32) == 0xac100000u32      // 172.16.0.0/12 (RFC1918)
+        || (v4 & 0xffff0000u32) == 0xc0a80000u32      // 192.168.0.0/16 (RFC1918)
+        || (v4 & 0xffff0000u32) == 0xa9fe0000u32      // 169.254.0.0/16 (link-local / metadata)
+}
+
+/// Returns `true` iff `host` is loopback, RFC1918 private, CGNAT, link-local, site-local,
+/// unspecified, IPv4-mapped private IPv6, single-label (`localhost`, `nas`), or a private
+/// home/corporate DNS suffix (`.local`, `.lan`, `.home`, `.internal`, `.localhost`, ...).
+pub fn is_private_host(host: str) -> bool {
+    let name = to_ascii_lower(host.trim())
+    let b: [u8] = name
+    if b.len() >= 2u64 && b[0u64] == 91u8 && b[b.len() - 1u64] == 93u8 {
+        name = slice_str(name, 1u64, b.len() - 1u64)
+    }
+    if name.ends_with(".") && name.len() > 1u64 {
+        name = slice_str(name, 0u64, name.len() - 1u64)
+    }
+    if name.is_empty() {
+        return false
+    }
+
+    // IPv4 literal check
+    if parse_ipv4_u32(name) is .Some(v4) {
+        return is_private_ipv4_u32(v4)
+    }
+
+    // IPv6 literal checks (contains ':')
+    if name.contains(":") {
+        // Strip optional zone id (`%eth0` or `%25eth0`)
+        let pct: Option<u64> = try { .Some(name.find("%")?) } catch { NotFound { .. } => .None }
+        let ip6 = match pct {
+            .Some(p) => slice_str(name, 0u64, p)
+            .None => name.clone()
+        }
+        if ip6 == "::" || ip6 == "::1" || ip6 == "0:0:0:0:0:0:0:0" || ip6 == "0:0:0:0:0:0:0:1" {
+            return true
+        }
+        // IPv4-mapped IPv6 (`::ffff:a.b.c.d`)
+        if ip6.starts_with("::ffff:") {
+            let tail = slice_str(ip6, 7u64, ip6.len())
+            if parse_ipv4_u32(tail) is .Some(v4) {
+                return is_private_ipv4_u32(v4)
+            }
+        }
+        // ULA `fc00::/7`, link-local `fe80::/10`, site-local `fec0::/10`
+        if ip6.starts_with("fc")
+            || ip6.starts_with("fd")
+            || ip6.starts_with("fe8")
+            || ip6.starts_with("fe9")
+            || ip6.starts_with("fea")
+            || ip6.starts_with("feb")
+            || ip6.starts_with("fec")
+            || ip6.starts_with("fed")
+            || ip6.starts_with("fee")
+            || ip6.starts_with("fef")
+        {
+            return true
+        }
+        return false
+    }
+
+    // Single-label hostnames (`localhost`, `nas`, `intranet`)
+    if !name.contains(".") {
+        return true
+    }
+
+    let dotted = ".${name}"
+    let suffixes: Vec<str> = [
+        ".localhost"
+        ".local"
+        ".lan"
+        ".home"
+        ".home.arpa"
+        ".internal"
+        ".intranet"
+        ".corp"
+        ".private"
+        ".localdomain"
+        ".fritz.box"
+    ]
+    for i in 0..suffixes.len() {
+        if dotted.ends_with(suffixes[i]) {
+            return true
+        }
+    }
+    false
+}
+
+/// Redirect safety policy: only `http`/`https`, never `https` -> `http` downgrade,
+/// and never redirects from a public host to a private host.
+pub fn redirect_allowed(from_url: str, to_url: str) -> bool {
+    let from = match try parse_web_url(from_url) {
+        .Ok(u) => u
+        .Err(_) => return false
+    }
+    let to = match try parse_web_url(to_url) {
+        .Ok(u) => u
+        .Err(_) => return false
+    }
+    if from.scheme == "https" && to.scheme != "https" {
+        return false
+    }
+    is_private_host(from.host) || !is_private_host(to.host)
+}
+
+// =============================================================================
+// 2. Magic-Byte Image Sniffing & Allowed Extensions
+// =============================================================================
+
+priv fn bytes_match_at(data: [u8], at: u64, pat: [u8]) -> bool {
+    if data.len() < at + pat.len() {
+        return false
+    }
+    for i in 0..pat.len() {
+        if data[at + i] != pat[i] {
+            return false
+        }
+    }
+    true
+}
+
+priv fn is_avif_bytes(data: [u8]) -> bool {
+    if data.len() < 12u64 || !bytes_match_at(data, 4u64, [102u8, 116u8, 121u8, 112u8]) {
+        return false
+    }
+    let box_size = (data[0u64].to_u64() << 24u64)
+        | (data[1u64].to_u64() << 16u64)
+        | (data[2u64].to_u64() << 8u64)
+        | data[3u64].to_u64()
+    let end = if box_size < 16u64 { 16u64 } else { box_size }
+    let lim = if data.len() < end { data.len() } else { end }
+    let at = 8u64
+    while at + 4u64 <= lim {
+        let is_avif = data[at] == 97u8 && data[at + 1u64] == 118u8 && data[at + 2u64] == 105u8
+            && (data[at + 3u64] == 102u8 || data[at + 3u64] == 115u8)
+        if is_avif {
+            return true
+        }
+        at = at + (if at == 8u64 { 8u64 } else { 4u64 })
+    }
+    false
+}
+
+priv fn is_svg_bytes(data: [u8]) -> bool {
+    let take = if data.len() < 4096u64 { data.len() } else { 4096u64 }
+    let start = 0u64
+    if take >= 3u64 && data[0u64] == 0xefu8 && data[1u64] == 0xbbu8 && data[2u64] == 0xbfu8 {
+        start = 3u64
+    }
+    while start < take && is_ascii_ws(data[start]) {
+        start = start + 1u64
+    }
+    if start >= take {
+        return false
+    }
+    let out = std.bytes.Bytes.with_capacity(take - start)
+    for i in start..take {
+        let ch = data[i]
+        if ch >= 65u8 && ch <= 90u8 {
+            out.push_byte(ch + 32u8)
+        } else if ch >= 32u8 && ch < 127u8 || ch == 9u8 || ch == 10u8 || ch == 13u8 {
+            out.push_byte(ch)
+        } else {
+            out.push_byte(32u8)
+        }
+    }
+    let head = out.to_str() ?? ""
+    if !head.starts_with("<?xml")
+        && !head.starts_with("<svg")
+        && !head.starts_with("<!--")
+        && !head.starts_with("<!doctype svg")
+    {
+        return false
+    }
+    let svg_p: Option<u64> = try { .Some(head.find("<svg")?) } catch { NotFound { .. } => .None }
+    let html_p: Option<u64> = try { .Some(head.find("<html")?) } catch { NotFound { .. } => .None }
+    match svg_p {
+        .None => false
+        .Some(sp) => match html_p {
+            .None => true
+            .Some(hp) => hp > sp
+        }
+    }
+}
+
+/// Sniffs picture format from file magic bytes (`"png"`, `"jpg"`, `"gif"`, `"webp"`,
+/// `"bmp"`, `"ico"`, `"avif"`, `"svg"`), returning `""` for non-image payloads (e.g. HTML).
+pub fn sniff_image_format(data: [u8]) -> str {
+    if bytes_match_at(data, 0u64, [0x89u8, 80u8, 78u8, 71u8, 13u8, 10u8, 26u8, 10u8]) {
+        "png"
+    } else if bytes_match_at(data, 0u64, [0xffu8, 0xd8u8, 0xffu8]) {
+        "jpg"
+    } else if bytes_match_at(data, 0u64, [71u8, 73u8, 70u8, 56u8, 55u8, 97u8])
+        || bytes_match_at(data, 0u64, [71u8, 73u8, 70u8, 56u8, 57u8, 97u8])
+    {
+        "gif"
+    } else if bytes_match_at(data, 0u64, [82u8, 73u8, 70u8, 70u8])
+        && bytes_match_at(data, 8u64, [87u8, 69u8, 66u8, 80u8])
+    {
+        "webp"
+    } else if data.len() >= 26u64
+        && bytes_match_at(data, 0u64, [66u8, 77u8])
+        && bytes_match_at(data, 6u64, [0u8, 0u8, 0u8, 0u8])
+    {
+        "bmp"
+    } else if data.len() >= 22u64
+        && bytes_match_at(data, 0u64, [0u8, 0u8, 1u8, 0u8])
+        && (data[4u64] != 0u8 || data[5u64] != 0u8)
+    {
+        "ico"
+    } else if is_avif_bytes(data) {
+        "avif"
+    } else if is_svg_bytes(data) {
+        "svg"
+    } else {
+        ""
+    }
+}
+
+pub fn is_allowed_image_ext(ext_lower: str) -> bool {
+    ext_lower == "png"
+        || ext_lower == "jpg"
+        || ext_lower == "jpeg"
+        || ext_lower == "jpe"
+        || ext_lower == "webp"
+        || ext_lower == "avif"
+        || ext_lower == "gif"
+        || ext_lower == "bmp"
+        || ext_lower == "ico"
+        || ext_lower == "svg"
+}
+
+pub fn mime_for_image_ext(ext_lower: str) -> str {
+    match ext_lower {
+        "png" => "image/png"
+        "jpg" | "jpeg" | "jpe" => "image/jpeg"
+        "webp" => "image/webp"
+        "avif" => "image/avif"
+        "gif" => "image/gif"
+        "bmp" => "image/bmp"
+        "ico" => "image/x-icon"
+        "svg" => "image/svg+xml"
+        _ => ""
+    }
+}
+
+pub fn is_allowed_image_mime(mime_raw: str) -> bool {
+    let m = to_ascii_lower(mime_raw.trim())
+    m == "image/png"
+        || m == "image/jpeg"
+        || m == "image/webp"
+        || m == "image/avif"
+        || m == "image/gif"
+        || m == "image/bmp"
+        || m == "image/x-icon"
+        || m == "image/svg+xml"
+}
+
+/// Extracts and validates the image file extension from a path or URL path.
+pub fn validate_image_extension(path_or_url: str) -> str fails { VizError } {
+    let s = path_or_url.trim()
+    let q_p: Option<u64> = try { .Some(s.find("?")?) } catch { NotFound { .. } => .None }
+    let no_q = match q_p {
+        .Some(p) => slice_str(s, 0u64, p)
+        .None => s
+    }
+    let f_p: Option<u64> = try { .Some(no_q.find("#")?) } catch { NotFound { .. } => .None }
+    let clean = match f_p {
+        .Some(p) => slice_str(no_q, 0u64, p)
+        .None => no_q
+    }
+    let b: [u8] = clean
+    let last_slash = 0u64
+    let saw_slash = false
+    let last_dot = 0u64
+    let saw_dot = false
+    for i in 0..b.len() {
+        if b[i] == 47u8 {
+            last_slash = i
+            saw_slash = true
+        } else if b[i] == 46u8 {
+            last_dot = i
+            saw_dot = true
+        }
+    }
+    if !saw_dot || (saw_slash && last_dot < last_slash) || last_dot + 1u64 >= b.len() {
+        fail .InvalidExtension("missing image extension")
+    }
+    let ext = to_ascii_lower(slice_str(clean, last_dot + 1u64, b.len()))
+    if !is_allowed_image_ext(ext) {
+        fail .InvalidExtension(cap_str(ext, 32u64))
+    }
+    ext
+}
+
+/// Validates a vault-relative local image path via `brulion_vault.normalize_vault_rel`
+/// plus strict scheme rejection and image extension allowlisting.
+pub fn validate_local_image_path(raw: str) -> str fails { VizError } {
+    let t = raw.trim()
+    if t.is_empty() {
+        fail .InvalidPath("empty picture path")
+    }
+    if extract_scheme_prefix_lower(t) is .Some(scheme) {
+        fail .UnsafeUrl("disallowed scheme in local image path: ${scheme}")
+    }
+    if has_forbidden_url_bytes(t) {
+        fail .InvalidPath("image path contains forbidden characters")
+    }
+    let norm = try {
+        brulion_vault.normalize_vault_rel(t)?
+    } catch {
+        err => fail .InvalidPath(std.text.show(err))
+    }
+    let _ = validate_image_extension(norm)?
+    norm
+}
+
+/// Safe file name for saving a downloaded web picture as a vault attachment.
+pub fn attachment_name(raw_url: str, format: str) -> str fails { VizError } {
+    let url = parse_web_url(raw_url)?
+    let fmt = to_ascii_lower(format.trim())
+    if !is_allowed_image_ext(fmt) {
+        fail .InvalidExtension(cap_str(fmt, 32u64))
+    }
+    let segs = url.path.split("/")
+    let last = ""
+    for i in 0..segs.len() {
+        let s = segs[i].trim()
+        if !s.is_empty() {
+            last = s
+        }
+    }
+    let base = brulion_vault.sanitize_title(if last.is_empty() { "${url.host} picture" } else { last })
+    let safe_base = if base.is_empty() { "picture" } else { cap_str(base, 110u64) }
+    let lo_base = to_ascii_lower(safe_base)
+    if lo_base.ends_with(".${fmt}") || (fmt == "jpg" && (lo_base.ends_with(".jpeg") || lo_base.ends_with(".jpe"))) {
+        safe_base
+    } else {
+        "${safe_base}.${fmt}"
+    }
+}
+
+/// UI display name for a web picture (`"example.com › photo.jpg"` or `"example.com"`).
+pub fn display_name(raw_url: str) -> str fails { VizError } {
+    let url = parse_web_url(raw_url)?
+    let segs = url.path.split("/")
+    let last = ""
+    for i in 0..segs.len() {
+        let s = segs[i].trim()
+        if !s.is_empty() {
+            last = s
+        }
+    }
+    if last.is_empty() {
+        url.host
+    } else {
+        "${url.host} › ${last}"
+    }
+}
+
+// =============================================================================
+// 3. Responsive Picture / Figure Spec Parser & Validator
+// =============================================================================
+
+/// Parses an aspect ratio string like `"16/9"`, `"4:3"`, or `"1/1"` (bounded `1..=1000`).
+pub fn parse_aspect_ratio(raw: str) -> AspectRatio fails { VizError } {
+    let t = raw.trim()
+    let sep_p: Option<u64> = try {
+        .Some(t.find("/")?)
+    } catch {
+        NotFound { .. } => try {
+            .Some(t.find(":")?)
+        } catch {
+            NotFound { .. } => .None
+        }
+    }
+    let pos = match sep_p {
+        .Some(p) => p
+        .None => fail .InvalidAspectRatio(cap_str(t, 32u64))
+    }
+    let n_str = slice_str(t, 0u64, pos).trim()
+    let d_str = slice_str(t, pos + 1u64, t.len()).trim()
+    let num = match parse_u32_opt(n_str) {
+        .Some(v) => v
+        .None => fail .InvalidAspectRatio(cap_str(t, 32u64))
+    }
+    let den = match parse_u32_opt(d_str) {
+        .Some(v) => v
+        .None => fail .InvalidAspectRatio(cap_str(t, 32u64))
+    }
+    if num == 0u32 || den == 0u32 || num > 1000u32 || den > 1000u32 {
+        fail .InvalidAspectRatio(cap_str(t, 32u64))
+    }
+    AspectRatio { num, den }
+}
+
+/// Validates a responsive `<source media="...">` query against a strict CSS allowlist.
+pub fn validate_safe_media_query(raw: str) -> str fails { VizError } {
+    let t = raw.trim()
+    if t.is_empty() {
+        return ""
+    }
+    if t.len() > 80u64 {
+        fail .InvalidMedia("media query too long")
+    }
+    let lo = to_ascii_lower(t)
+    if lo == "(prefers-color-scheme: dark)" || lo == "(prefers-color-scheme: light)"
+        || lo == "(orientation: portrait)" || lo == "(orientation: landscape)"
+    {
+        return lo
+    }
+    let prefix_len = if lo.starts_with("(min-width:") {
+        11u64
+    } else if lo.starts_with("(max-width:") {
+        11u64
+    } else {
+        fail .InvalidMedia(cap_str(t, 40u64))
+    }
+    if !lo.ends_with("px)") {
+        fail .InvalidMedia(cap_str(t, 40u64))
+    }
+    let num_part = slice_str(lo, prefix_len, lo.len() - 3u64).trim()
+    let px = match parse_u32_opt(num_part) {
+        .Some(v) => if v >= 1u32 && v <= MAX_PICTURE_DIMENSION { v } else { fail .InvalidMedia(cap_str(t, 40u64)) }
+        .None => fail .InvalidMedia(cap_str(t, 40u64))
+    }
+    let kw = if lo.starts_with("(min-width:") { "min-width" } else { "max-width" }
+    "(${kw}: ${px}px)"
+}
+
+priv fn validate_picture_target(raw: str, allow_private: bool) -> (str, bool, str) fails { VizError } {
+    let t = raw.trim()
+    if t.is_empty() {
+        fail .UnsafeUrl("empty picture source")
+    }
+    match extract_scheme_prefix_lower(t) {
+        .Some(scheme) => {
+            if scheme != "http" && scheme != "https" {
+                fail .UnsafeUrl("disallowed URI scheme: ${scheme}")
+            }
+            let url = parse_web_url(t)?
+            if !allow_private && is_private_host(url.host) {
+                fail .PrivateHostBlocked(url.host)
+            }
+            let ext = validate_image_extension(url.path)?
+            (url.raw, true, mime_for_image_ext(ext))
+        }
+        .None => {
+            if t.starts_with("//") {
+                fail .UnsafeUrl("protocol-relative URLs are not allowed")
+            }
+            let norm = validate_local_image_path(t)?
+            let ext = validate_image_extension(norm)?
+            (norm, false, mime_for_image_ext(ext))
+        }
+    }
+}
+
+/// Parses a Markdown image shorthand (`![alt|WxH](src "caption")`) or key-value
+/// Brulion picture block (`src:`, `alt:`, `caption:`, `width:`, `height:`, `aspect:`,
+/// `source:`, `loading:`).
+pub fn parse_picture_spec(source: str) -> PictureSpec fails { VizError } {
+    if source.len() > MAX_PICTURE_SPEC_BYTES {
+        fail .TooLarge("picture spec")
+    }
+    let trimmed = source.trim()
+    if trimmed.is_empty() {
+        fail .Empty("picture spec is empty")
+    }
+
+    // Markdown image shorthand: `![alt](url "caption")`
+    if trimmed.starts_with("![") && trimmed.ends_with(")") {
+        let mid_p = try {
+            trimmed.find("](")?
+        } catch {
+            NotFound { .. } => fail .Syntax { line: 1u64, detail: cap_str(trimmed, 40u64) }
+        }
+        let alt_raw = slice_str(trimmed, 2u64, mid_p)
+        let target_raw = slice_str(trimmed, mid_p + 2u64, trimmed.len() - 1u64).trim()
+        let spec = PictureSpec {}
+        // Optional `alt|800x600` or `alt|800`
+        let pipe_p: Option<u64> = try { .Some(alt_raw.find("|")?) } catch { NotFound { .. } => .None }
+        match pipe_p {
+            .Some(pp) => {
+                spec.alt = cap_str(slice_str(alt_raw, 0u64, pp).trim(), 400u64)
+                let dim_s = to_ascii_lower(slice_str(alt_raw, pp + 1u64, alt_raw.len()).trim())
+                let x_p: Option<u64> = try { .Some(dim_s.find("x")?) } catch { NotFound { .. } => .None }
+                match x_p {
+                    .Some(xp) => {
+                        let w_opt = parse_u32_opt(slice_str(dim_s, 0u64, xp))
+                        let h_opt = parse_u32_opt(slice_str(dim_s, xp + 1u64, dim_s.len()))
+                        match (w_opt, h_opt) {
+                            (.Some(w), .Some(h)) => {
+                                spec.width = w
+                                spec.height = h
+                            }
+                            _ => fail .InvalidDimension(cap_str(dim_s, 32u64))
+                        }
+                    }
+                    .None => match parse_u32_opt(dim_s) {
+                        .Some(w) => spec.width = w
+                        .None => fail .InvalidDimension(cap_str(dim_s, 32u64))
+                    }
+                }
+            }
+            .None => spec.alt = cap_str(alt_raw.trim(), 400u64)
+        }
+        // Optional `"caption"` inside `(... "caption")`
+        let sp_q: Option<u64> = try { .Some(target_raw.find(" \"")?) } catch { NotFound { .. } => .None }
+        match sp_q {
+            .Some(qp) => {
+                spec.src = slice_str(target_raw, 0u64, qp).trim()
+                let cap_raw = slice_str(target_raw, qp + 2u64, target_raw.len()).trim()
+                let cap_clean = if cap_raw.ends_with("\"") && cap_raw.len() > 0u64 {
+                    slice_str(cap_raw, 0u64, cap_raw.len() - 1u64)
+                } else {
+                    cap_raw
+                }
+                spec.caption = cap_str(cap_clean, 400u64)
+            }
+            .None => spec.src = target_raw
+        }
+        return spec
+    }
+
+    // Key-value picture block
+    let spec = PictureSpec {}
+    let lines = split_lines_lf(source)
+    for i in 0..lines.len() {
+        let line_no = i + 1u64
+        let raw = lines[i].trim()
+        if raw.is_empty() || raw.starts_with("#") || raw.starts_with("//") || raw.starts_with("%%") {
+            continue
+        }
+        let colon_p = try {
+            raw.find(":")?
+        } catch {
+            NotFound { .. } => fail .Syntax { line: line_no, detail: cap_str(raw, 40u64) }
+        }
+        if colon_p == 0u64 {
+            fail .Syntax { line: line_no, detail: cap_str(raw, 40u64) }
+        }
+        let key = fold_viz_key(slice_str(raw, 0u64, colon_p))
+        let val = slice_str(raw, colon_p + 1u64, raw.len()).trim()
+        match key {
+            "src" | "url" | "image" | "obraz" => spec.src = val
+            "alt" | "opis" => spec.alt = cap_str(val, 400u64)
+            "caption" | "podpis" | "title" | "tytul" => spec.caption = cap_str(val, 400u64)
+            "width" | "szerokosc" => {
+                match parse_u32_opt(val) {
+                    .Some(w) => if w > 0u32 && w <= MAX_PICTURE_DIMENSION {
+                        spec.width = w
+                    } else {
+                        fail .InvalidDimension(cap_str(val, 32u64))
+                    }
+                    .None => fail .InvalidDimension(cap_str(val, 32u64))
+                }
+            }
+            "height" | "wysokosc" => {
+                match parse_u32_opt(val) {
+                    .Some(h) => if h > 0u32 && h <= MAX_PICTURE_DIMENSION {
+                        spec.height = h
+                    } else {
+                        fail .InvalidDimension(cap_str(val, 32u64))
+                    }
+                    .None => fail .InvalidDimension(cap_str(val, 32u64))
+                }
+            }
+            "aspect" | "aspect_ratio" | "proporcje" => {
+                spec.aspect = .Some(parse_aspect_ratio(val)?)
+            }
+            "loading" => {
+                let lo = fold_viz_key(val)
+                if lo == "lazy" {
+                    spec.loading_lazy = true
+                } else if lo == "eager" {
+                    spec.loading_lazy = false
+                } else {
+                    fail .InvalidValue { line: line_no, detail: cap_str(val, 32u64) }
+                }
+            }
+            "allow_private" => {
+                let lo = fold_viz_key(val)
+                if lo == "true" || lo == "yes" || lo == "1" {
+                    spec.allow_private_hosts = true
+                } else if lo == "false" || lo == "no" || lo == "0" {
+                    spec.allow_private_hosts = false
+                } else {
+                    fail .InvalidValue { line: line_no, detail: cap_str(val, 32u64) }
+                }
+            }
+            "source" | "zrodlo" => {
+                if spec.sources.len() >= MAX_PICTURE_SOURCES {
+                    fail .TooLarge("picture sources")
+                }
+                // `src | mime | media | width`
+                let parts = val.split("|")
+                let s_src = parts[0u64].trim()
+                let s_mime = if parts.len() > 1u64 { parts[1u64].trim() } else { "" }
+                let s_media = if parts.len() > 2u64 { parts[2u64].trim() } else { "" }
+                let s_w = if parts.len() > 3u64 && !parts[3u64].trim().is_empty() {
+                    match parse_u32_opt(parts[3u64].trim()) {
+                        .Some(w) => if w > 0u32 && w <= MAX_PICTURE_DIMENSION { w } else { fail .InvalidDimension(cap_str(parts[3u64], 32u64)) }
+                        .None => fail .InvalidDimension(cap_str(parts[3u64], 32u64))
+                    }
+                } else {
+                    0u32
+                }
+                spec.sources.push(PictureSource {
+                    src: s_src
+                    mime_type: s_mime
+                    media: s_media
+                    width: s_w
+                    is_remote: false
+                })
+            }
+            _ => fail .UnknownKey { line: line_no, key: cap_str(key, 32u64) }
+        }
+    }
+
+    spec
+}
+
+priv fn gcd_u32(a_in: u32, b_in: u32) -> u32 {
+    let a = a_in
+    let b = b_in
+    while b != 0u32 {
+        let tmp = a % b
+        a = b
+        b = tmp
+    }
+    if a == 0u32 { 1u32 } else { a }
+}
+
+/// Validates a `PictureSpec` (schemes, SSRF hosts, path traversal, extensions, dimensions,
+/// aspect ratio, media queries) and computes its deterministic `AspectBox`.
+pub fn validate_picture_spec(spec: PictureSpec) -> ValidatedPicture fails { VizError } {
+    let (clean_src, is_remote, primary_mime) = validate_picture_target(spec.src, spec.allow_private_hosts)?
+
+    if spec.width > MAX_PICTURE_DIMENSION || spec.height > MAX_PICTURE_DIMENSION {
+        fail .InvalidDimension("picture dimension exceeds limit")
+    }
+    if spec.sources.len() > MAX_PICTURE_SOURCES {
+        fail .TooLarge("picture sources")
+    }
+
+    let clean_sources: Vec<PictureSource> = Vec.with_capacity(spec.sources.len())
+    for i in 0..spec.sources.len() {
+        let src_item = spec.sources[i]
+        let (s_url, s_remote, inferred_mime) = validate_picture_target(src_item.src, spec.allow_private_hosts)?
+        let final_mime = if src_item.mime_type.is_empty() {
+            inferred_mime
+        } else {
+            let m = to_ascii_lower(src_item.mime_type.trim())
+            if !is_allowed_image_mime(m) {
+                fail .InvalidExtension(cap_str(m, 32u64))
+            }
+            m
+        }
+        let clean_media = validate_safe_media_query(src_item.media)?
+        if src_item.width > MAX_PICTURE_DIMENSION {
+            fail .InvalidDimension("source width exceeds limit")
+        }
+        clean_sources.push(PictureSource {
+            src: s_url
+            mime_type: final_mime
+            media: clean_media
+            width: src_item.width
+            is_remote: s_remote
+        })
+    }
+
+    // Compute deterministic AspectBox
+    let (box_w, box_h, r_num, r_den) = match spec.aspect {
+        .Some(ar) => {
+            if ar.num == 0u32 || ar.den == 0u32 || ar.num > 1000u32 || ar.den > 1000u32 {
+                fail .InvalidAspectRatio("aspect ratio out of bounds")
+            }
+            let w = if spec.width > 0u32 {
+                spec.width
+            } else if spec.height > 0u32 {
+                let derived = round_f64(spec.height.to_f64() * ar.num.to_f64() / ar.den.to_f64())
+                std.f64.clamp(derived, 1.0, MAX_PICTURE_DIMENSION.to_f64()).to_u64().to_u32()
+            } else {
+                640u32
+            }
+            let h = if spec.height > 0u32 {
+                spec.height
+            } else {
+                let derived = round_f64(w.to_f64() * ar.den.to_f64() / ar.num.to_f64())
+                std.f64.clamp(derived, 1.0, MAX_PICTURE_DIMENSION.to_f64()).to_u64().to_u32()
+            }
+            let g = gcd_u32(ar.num, ar.den)
+            (w, h, ar.num / g, ar.den / g)
+        }
+        .None => {
+            if spec.width > 0u32 && spec.height > 0u32 {
+                let g = gcd_u32(spec.width, spec.height)
+                (spec.width, spec.height, spec.width / g, spec.height / g)
+            } else if spec.width > 0u32 {
+                let h = std.f64.clamp(round_f64(spec.width.to_f64() * 9.0 / 16.0), 1.0, MAX_PICTURE_DIMENSION.to_f64()).to_u64().to_u32()
+                (spec.width, h, 16u32, 9u32)
+            } else if spec.height > 0u32 {
+                let w = std.f64.clamp(round_f64(spec.height.to_f64() * 16.0 / 9.0), 1.0, MAX_PICTURE_DIMENSION.to_f64()).to_u64().to_u32()
+                (w, spec.height, 16u32, 9u32)
+            } else {
+                (640u32, 360u32, 16u32, 9u32)
+            }
+        }
+    }
+
+    let ratio_f64 = r_num.to_f64() / r_den.to_f64()
+    let padding_bottom_pct = (r_den.to_f64() / r_num.to_f64()) * 100.0
+
+    let cleaned_spec = PictureSpec {
+        src: clean_src
+        alt: cap_str(spec.alt, 400u64)
+        caption: cap_str(spec.caption, 400u64)
+        width: box_w
+        height: box_h
+        aspect: .Some(AspectRatio { num: r_num, den: r_den })
+        sources: move clean_sources
+        loading_lazy: spec.loading_lazy
+        allow_private_hosts: spec.allow_private_hosts
+    }
+
+    ValidatedPicture {
+        spec: cleaned_spec
+        primary_is_remote: is_remote
+        primary_mime
+        aspect_box: AspectBox {
+            width: box_w
+            height: box_h
+            ratio_num: r_num
+            ratio_den: r_den
+            ratio_f64
+            padding_bottom_pct
+        }
+    }
+}
+
+// =============================================================================
+// 4. Safe HTML `<picture>` and Nocny 2 / Papier 2 SVG Aspect-Box Emitters
+// =============================================================================
+
+/// Validates `spec` and emits deterministic, XSS-safe responsive HTML `<figure><picture>...</picture></figure>`.
+pub fn render_picture_html(spec: PictureSpec) -> str fails { VizError } {
+    let vp = validate_picture_spec(spec)?
+    let s = vp.spec
+    let ab = vp.aspect_box
+    let loading = if s.loading_lazy { "lazy" } else { "eager" }
+    let out = std.text.Builder.with_capacity(512u64)
+
+    out.push_str("<figure class=\"brulion-picture\" data-aspect=\"")
+    out.push_u64(ab.ratio_num.to_u64())
+    out.push_byte(47u8)
+    out.push_u64(ab.ratio_den.to_u64())
+    out.push_str("\" data-remote=\"")
+    out.push_str(if vp.primary_is_remote { "true" } else { "false" })
+    out.push_str("\">\n")
+
+    out.push_str("<div class=\"brulion-aspect-box\" style=\"aspect-ratio: ")
+    out.push_u64(ab.ratio_num.to_u64())
+    out.push_str(" / ")
+    out.push_u64(ab.ratio_den.to_u64())
+    out.push_str(";\">\n<picture>\n")
+
+    for i in 0..s.sources.len() {
+        let src_item = s.sources[i]
+        out.push_str("<source srcset=\"")
+        out.push_str(xml_escape_attr(src_item.src))
+        if src_item.width > 0u32 {
+            out.push_byte(32u8)
+            out.push_u64(src_item.width.to_u64())
+            out.push_byte(119u8)
+        }
+        out.push_byte(34u8)
+        if !src_item.mime_type.is_empty() {
+            out.push_str(" type=\"")
+            out.push_str(xml_escape_attr(src_item.mime_type))
+            out.push_byte(34u8)
+        }
+        if !src_item.media.is_empty() {
+            out.push_str(" media=\"")
+            out.push_str(xml_escape_attr(src_item.media))
+            out.push_byte(34u8)
+        }
+        out.push_str("/>\n")
+    }
+
+    out.push_str("<img src=\"")
+    out.push_str(xml_escape_attr(s.src))
+    out.push_str("\" alt=\"")
+    out.push_str(xml_escape_attr(s.alt))
+    out.push_str("\" width=\"")
+    out.push_u64(ab.width.to_u64())
+    out.push_str("\" height=\"")
+    out.push_u64(ab.height.to_u64())
+    out.push_str("\" loading=\"")
+    out.push_str(loading)
+    out.push_str("\" decoding=\"async\" referrerpolicy=\"no-referrer\"/>\n")
+    out.push_str("</picture>\n</div>\n")
+
+    if !s.caption.is_empty() {
+        out.push_str("<figcaption>")
+        out.push_str(xml_escape(s.caption))
+        out.push_str("</figcaption>\n")
+    }
+    out.push_str("</figure>\n")
+    out.finish()
+}
+
+/// Validates `spec` and renders a deterministic, standalone, XSS-safe Nocny 2 / Papier 2 SVG
+/// aspect-box figure card (offline/SVG export placeholder with dimensions, aspect ratio, alt, caption).
+pub fn render_picture_placeholder_svg(spec: PictureSpec, theme: VizTheme) -> str fails { VizError } {
+    let vp = validate_picture_spec(spec)?
+    let pal = viz_palette(theme)
+    let ab = vp.aspect_box
+    let w = std.f64.clamp(ab.width.to_f64(), 200.0, 1200.0)
+    let h = std.f64.clamp(round_f64(w * ab.ratio_den.to_f64() / ab.ratio_num.to_f64()), 120.0, 1200.0)
+    let title_str = if !vp.spec.alt.is_empty() {
+        vp.spec.alt.clone()
+    } else if !vp.spec.caption.is_empty() {
+        vp.spec.caption.clone()
+    } else {
+        "Picture"
+    }
+    let meta = "${ab.width}x${ab.height} (${ab.ratio_num}:${ab.ratio_den}) · ${vp.primary_mime}"
+
+    let items: Vec<SceneItem> = [
+        .Rect {
+            rect: RectF.new(1.0, 1.0, w - 2.0, h - 2.0)
+            rx: 8.0
+            fill: pal.surface.clone()
+            stroke: pal.border_strong.clone()
+            stroke_width: 1.5
+            fill_opacity: 1.0
+        }
+        .Line {
+            x1: 12.0
+            y1: 12.0
+            x2: w - 12.0
+            y2: h - 12.0
+            stroke: pal.border.clone()
+            stroke_width: 1.0
+            dash: .Dashed
+        }
+        .Line {
+            x1: w - 12.0
+            y1: 12.0
+            x2: 12.0
+            y2: h - 12.0
+            stroke: pal.border.clone()
+            stroke_width: 1.0
+            dash: .Dashed
+        }
+        .Text {
+            x: w / 2.0
+            y: h / 2.0 - 10.0
+            lines: [cap_str(title_str, 72u64)]
+            font_size: 14.0
+            line_height: 18.0
+            bold: true
+            align: .Center
+            fill: pal.fg.clone()
+            bg_rect: .None
+            bg_fill: "none"
+        }
+        .Text {
+            x: w / 2.0
+            y: h / 2.0 + 14.0
+            lines: [meta]
+            font_size: 11.5
+            line_height: 15.0
+            bold: false
+            align: .Center
+            fill: pal.fg_muted.clone()
+            bg_rect: .None
+            bg_fill: "none"
+        }
+    ]
+
+    if !vp.spec.caption.is_empty() {
+        items.push(.Text {
+            x: w / 2.0
+            y: h - 16.0
+            lines: [cap_str(vp.spec.caption, 80u64)]
+            font_size: 11.5
+            line_height: 15.0
+            bold: false
+            align: .Center
+            fill: pal.accent.clone()
+            bg_rect: .None
+            bg_fill: "none"
+        })
+    }
+
+    let scene = Scene {
+        width: w
+        height: h
+        title: title_str
+        bg: pal.bg.clone()
+        items: move items
+    }
+    scene_to_svg(scene, theme)
+}

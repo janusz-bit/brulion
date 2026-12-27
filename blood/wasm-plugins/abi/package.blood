@@ -1,0 +1,20 @@
+Package {
+    name: "brulion_wasm_plugin_abi"
+    version: "0.55.0"
+    caps: []
+    test_caps: [.Clock, .Env, .Fs, .Scheduler, .Stdio]
+    ffi: Ffi {
+        symbols: [
+            "host_call"
+            "host_read_result"
+            "blood_alloc"
+            "blood_free"
+        ]
+    }
+    deps: [
+        Dep { name: "brulion_plugin_sdk", source: .Path { path: "../../packages/brulion_plugin_sdk" } }
+    ]
+    test_deps: [
+        Dep { name: "verify", source: .Blood }
+    ]
+}

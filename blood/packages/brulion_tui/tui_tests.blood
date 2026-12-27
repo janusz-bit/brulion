@@ -1,0 +1,1013 @@
+namespace brulion_tui
+
+// =============================================================================
+// Brulion TUI Test Suite & Formal Verification — THEOREM 28 (`pkg/verify`)
+//   - Unit & Integration Tests (Nocny 2/Papier 2, Sanitizer, Diff ANSI, Input,
+//     Real TuiApp + AppShell + MemFs full workflow + Desktop/Compact layouts)
+//   - Theorem 28A: verify.Spec.explore + verify.Spec.conform over real MemFs
+//   - Theorem 28B: 2× PBT (400/400 trials each):
+//       1) Terminal Escape-Sequence Injection Immunity (OSC 52/CSI/C0/C1/DEL + Polish UTF-8)
+//       2) Zero-Crash Viewport Resize (1..=260 x 1..=100) & Arbitrary Raw Input Decoding
+//   - Theorem 28C: 5 Fail-First verify.breaks Mutation Gates
+// =============================================================================
+
+priv fn fixed_now() -> brulion_dates.DateTime {
+    brulion_dates.DateTime {
+        date: brulion_dates.Date { year: 2026i64, month: 12u8, day: 26u8 }
+        time: .Some(brulion_dates.Time { hour: 10u8, minute: 30u8 })
+    }
+}
+
+priv fn make_esc_str(suffix: str) -> str {
+    let b = std.bytes.Bytes.with_capacity(suffix.len() + 1u64)
+    b.push_byte(27u8)
+    b.push_str(suffix)
+    b.to_str() ?? ""
+}
+
+priv fn make_osc_bel(payload: str) -> str {
+    let b = std.bytes.Bytes.with_capacity(payload.len() + 3u64)
+    b.push_byte(27u8)
+    b.push_byte(93u8)
+    b.push_str(payload)
+    b.push_byte(7u8)
+    b.to_str() ?? ""
+}
+
+priv fn make_osc_st(payload: str) -> str {
+    let b = std.bytes.Bytes.with_capacity(payload.len() + 4u64)
+    b.push_byte(27u8)
+    b.push_byte(93u8)
+    b.push_str(payload)
+    b.push_byte(27u8)
+    b.push_byte(92u8)
+    b.to_str() ?? ""
+}
+
+priv fn make_c1_str(cp: u32, tail: str) -> str {
+    let b = std.bytes.Bytes.with_capacity(tail.len() + 4u64)
+    brulion_vault.push_codepoint(mut b, cp)
+    b.push_str(tail)
+    b.to_str() ?? ""
+}
+
+/// Seeds a realistic multi-feature Brulion vault (notes, adversarial escape note,
+/// tasks, habits, flashcards, gym workout) inside `std.sys.MemFs`.
+priv fn seed_demo_vault(root: str) needs { std.sys.Fs } {
+    let setup = brulion_shell.AppShell.new(fixed_now())
+    let _ = setup.call("vault.create", "{\"path\":${std.json.encode(root)}}")
+
+    let osc52 = make_osc_bel("52;c;cHduZWQ=")
+    let csi_clear = make_esc_str("[2J")
+    let c1_csi = make_c1_str(0x9Bu32, "31m")
+    let note_alpha = "# Projekt Łódź\nZobacz [[Zakupy]] #dom\nUwaga: ${osc52}Zażółć gęślą jaźń${csi_clear}${c1_csi}\n- [ ] Kupić kawę 📅 2026-12-26\n- [x] Umyć kubek ✅ 2026-12-25\n"
+    let _ = setup.call(
+        "page.create"
+        "{\"path\":\"Alpha.md\",\"content\":${std.json.encode(note_alpha)}}"
+    )
+
+    let note_zakupy = "# Zakupy\n- [ ] Mleko owsiane\n- [ ] Chleb żytni\n"
+    let _ = setup.call(
+        "page.create"
+        "{\"path\":\"Zakupy.md\",\"content\":${std.json.encode(note_zakupy)}}"
+    )
+
+    let note_habits = "# Nawyki\n- Bieganie\n  habit:: daily\n"
+    let _ = setup.call(
+        "page.create"
+        "{\"path\":\"Nawyki.md\",\"content\":${std.json.encode(note_habits)}}"
+    )
+
+    let note_cards = "# Fiszki\n#flashcards/polski\nStolica Polski? :: Warszawa\n"
+    let _ = setup.call(
+        "page.create"
+        "{\"path\":\"Fiszki.md\",\"content\":${std.json.encode(note_cards)}}"
+    )
+
+    let _ = setup.call(
+        "gym.logSet"
+        "{\"exercise\":\"Przysiad\",\"weightKg\":100.0,\"reps\":5,\"sets\":5,\"date\":\"2026-12-25\"}"
+    )
+}
+
+// =============================================================================
+// 1. Unit Tests: Palettes, CellGrid, Sanitizer, Differential ANSI, Input
+// =============================================================================
+
+test "Nocny 2 and Papier 2 palettes match normative DESIGN.md RGB tokens" {
+    let dark = TuiTheme.nocny2()
+    assert dark.dark_mode
+    assert dark.id() == "nocny2" && dark.label() == "Nocny 2"
+    assert dark.ground == Rgb { r: 0u8, g: 0u8, b: 0u8 }
+    assert dark.layer0 == Rgb { r: 8u8, g: 8u8, b: 10u8 }
+    assert dark.layer1 == Rgb { r: 14u8, g: 14u8, b: 17u8 }
+    assert dark.layer2 == Rgb { r: 20u8, g: 20u8, b: 23u8 }
+    assert dark.layer3 == Rgb { r: 28u8, g: 28u8, b: 32u8 }
+    assert dark.layer4 == Rgb { r: 38u8, g: 38u8, b: 43u8 }
+    assert dark.ink == Rgb { r: 237u8, g: 237u8, b: 240u8 }
+    assert dark.coral == Rgb { r: 255u8, g: 122u8, b: 102u8 }
+    assert dark.amber == Rgb { r: 242u8, g: 179u8, b: 61u8 }
+    assert dark.crimson == Rgb { r: 255u8, g: 93u8, b: 122u8 }
+    assert dark.violet == Rgb { r: 185u8, g: 162u8, b: 255u8 }
+    assert dark.link_blue == Rgb { r: 134u8, g: 183u8, b: 255u8 }
+    assert dark.green == Rgb { r: 127u8, g: 209u8, b: 168u8 }
+    assert dark.focus_blue == Rgb { r: 159u8, g: 195u8, b: 230u8 }
+
+    let light = TuiTheme.papier2()
+    assert !light.dark_mode
+    assert light.id() == "papier2" && light.label() == "Papier 2"
+    assert light.ground == Rgb { r: 251u8, g: 252u8, b: 253u8 }
+    assert light.ink == Rgb { r: 31u8, g: 36u8, b: 48u8 }
+    assert light.coral == Rgb { r: 184u8, g: 70u8, b: 28u8 }
+    assert light.on_coral == Rgb { r: 255u8, g: 255u8, b: 255u8 }
+    assert light.focus_blue == Rgb { r: 47u8, g: 111u8, b: 208u8 }
+}
+
+test "sanitize_terminal_text neutralizes OSC 52, OSC title, CSI, DCS/APC/PM/SOS, C0, C1, DEL while preserving Polish UTF-8" {
+    let osc52_bel = make_osc_bel("52;c;cHduZWQ=")
+    let osc52_st = make_osc_st("52;c;ZGF0YQ==")
+    let osc_title = make_osc_bel("0;FakeTitle")
+    let csi_seq = make_esc_str("[38;2;255;0;0m")
+    let dcs_seq = "${make_esc_str("P+q544e")}${make_esc_str("\\")}"
+    let apc_seq = "${make_esc_str("_Ga=q")}${make_esc_str("\\")}"
+    let c1_csi = make_c1_str(0x9Bu32, "2J")
+    let c1_osc = "${make_c1_str(0x9Du32, "52;c;abc")}${make_c1_str(0x9Cu32, "")}"
+    let del_b = std.bytes.Bytes.with_capacity(4u64)
+    del_b.push_byte(0u8)
+    del_b.push_byte(127u8)
+    del_b.push_byte(7u8)
+    let c0_del = del_b.to_str() ?? ""
+
+    let evil = "${osc52_bel}Zażółć${osc52_st} ${osc_title}gęślą${csi_seq}${dcs_seq}${apc_seq}\tjaźń\r\n${c1_csi}${c1_osc}${c0_del}Łódź"
+    assert has_terminal_hazard(evil)
+
+    let clean = sanitize_terminal_text(evil)
+    assert !has_terminal_hazard(clean)
+    assert sanitize_terminal_text(clean) == clean
+    assert clean.contains("Zażółć")
+    assert clean.contains("gęślą")
+    assert clean.contains("jaźń")
+    assert clean.contains("Łódź")
+    assert !clean.contains("cHduZWQ=")
+    assert !clean.contains("FakeTitle")
+    assert !clean.contains("52;c;")
+}
+
+test "CellGrid bounds clamping, draw_box, plain_text_snapshot, and minimal 24-bit differential ANSI" {
+    let th = TuiTheme.nocny2()
+    let base = CellStyle.plain(th.ink, th.ground)
+    let accent = CellStyle.plain(th.coral, th.layer3).with_bold()
+
+    let g1 = CellGrid.new(20u64, 6u64, base)
+    assert g1.width * g1.height == g1.cells.len()
+    g1.draw_box(0u64, 0u64, 20u64, 6u64, "Brulion", accent, base)
+    g1.draw_text_safe(2u64, 2u64, 16u64, "Zażółć ${make_osc_bel("52;c;evil")}OK", base)
+    // Out-of-bounds draws must be silent no-ops with zero traps
+    g1.set_cell(999u64, 999u64, "X", accent)
+    g1.draw_text_safe(99u64, 99u64, 10u64, "nope", accent)
+    g1.draw_box(19u64, 5u64, 1u64, 1u64, "tiny", accent, base)
+
+    let snap = g1.plain_text_snapshot()
+    assert !snap.is_empty()
+    assert !g1.has_terminal_hazard()
+    assert g1.plain_text_row(0u64).contains("Brulion")
+    assert g1.plain_text_row(2u64).contains("Zażółć OK")
+    assert !g1.plain_text_row(2u64).contains("evil")
+    assert g1.plain_text_row(99u64) == ""
+
+    // Full ANSI contains truecolor SGR and cursor positioning
+    let full = render_full_ansi(g1)
+    assert full.contains("[1;1H")
+    assert full.contains("38;2;")
+    assert full.contains("48;2;")
+    assert full.ends_with("[0m")
+
+    // Identical frames emit strictly ZERO bytes!
+    assert render_diff_ansi(g1, g1) == ""
+
+    // Single cell mutation emits a tiny targeted diff update
+    let g2 = g1.clone()
+    g2.set_cell(5u64, 3u64, "!", accent)
+    let diff = render_diff_ansi(g1, g2)
+    assert !diff.is_empty()
+    assert diff.len() < full.len()
+    assert diff.contains("[4;6H")
+    assert diff.contains("!")
+
+    // Dimension change falls back cleanly to full redraw
+    let g3 = CellGrid.new(24u64, 6u64, base)
+    let resize_ansi = render_diff_ansi(g1, g3)
+    assert !resize_ansi.is_empty()
+    assert resize_ansi.contains("[1;1H")
+}
+
+test "decode_input_bytes handles VT/CSI, SS3, Ctrl keys, Polish UTF-8, and malformed/truncated streams safely" {
+    // CSI navigation keys: Up, Down, Right, Left, Home, End, PageUp, PageDown, BackTab
+    let seq = std.bytes.Bytes.with_capacity(64u64)
+    seq.push_str(make_esc_str("[A"))
+    seq.push_str(make_esc_str("[B"))
+    seq.push_str(make_esc_str("[C"))
+    seq.push_str(make_esc_str("[D"))
+    seq.push_str(make_esc_str("[H"))
+    seq.push_str(make_esc_str("[F"))
+    seq.push_str(make_esc_str("[5~"))
+    seq.push_str(make_esc_str("[6~"))
+    seq.push_str(make_esc_str("[Z"))
+    let keys = decode_input_bytes(seq.view_of())
+    assert keys.len() == 9u64
+    assert keys[0u64] == .Up
+    assert keys[1u64] == .Down
+    assert keys[2u64] == .Right
+    assert keys[3u64] == .Left
+    assert keys[4u64] == .Home
+    assert keys[5u64] == .End
+    assert keys[6u64] == .PageUp
+    assert keys[7u64] == .PageDown
+    assert keys[8u64] == .BackTab
+
+    // Ctrl keys & special keys
+    let ctrl_b = std.bytes.Bytes.with_capacity(16u64)
+    ctrl_b.push_byte(0x10u8) // Ctrl+P
+    ctrl_b.push_byte(0x0Au8) // Ctrl+J
+    ctrl_b.push_byte(0x0Eu8) // Ctrl+N
+    ctrl_b.push_byte(0x06u8) // Ctrl+F
+    ctrl_b.push_byte(0x11u8) // Ctrl+Q
+    ctrl_b.push_byte(0x13u8) // Ctrl+S
+    ctrl_b.push_byte(0x0Du8) // Enter
+    ctrl_b.push_byte(0x09u8) // Tab
+    ctrl_b.push_byte(0x7Fu8) // Backspace
+    ctrl_b.push_byte(0x1Bu8) // Trailing Esc
+    let ckeys = decode_input_bytes(ctrl_b.view_of())
+    assert ckeys.len() == 10u64
+    assert ckeys[0u64] == .Ctrl(CTRL_P)
+    assert ckeys[1u64] == .Ctrl(CTRL_J)
+    assert ckeys[2u64] == .Ctrl(CTRL_N)
+    assert ckeys[3u64] == .Ctrl(CTRL_F)
+    assert ckeys[4u64] == .Ctrl(CTRL_Q)
+    assert ckeys[5u64] == .Ctrl(CTRL_S)
+    assert ckeys[6u64] == .Enter
+    assert ckeys[7u64] == .Tab
+    assert ckeys[8u64] == .Backspace
+    assert ckeys[9u64] == .Esc
+
+    // Polish diacritics multi-byte UTF-8 round-trip
+    let pl: [u8] = "ąćęłńóśźż"
+    let pkeys = decode_input_bytes(pl)
+    assert pkeys.len() == 9u64
+    assert pkeys[0u64] == .Char("ą")
+    assert pkeys[3u64] == .Char("ł")
+    assert pkeys[8u64] == .Char("ż")
+
+    // Truncated escape & invalid UTF-8 bytes NEVER trap
+    let bad = std.bytes.Bytes.with_capacity(12u64)
+    bad.push_byte(0xC4u8) // truncated 2-byte lead
+    bad.push_byte(0xFFu8) // invalid byte
+    bad.push_byte(0xEDu8) // surrogate lead
+    bad.push_byte(0xA0u8)
+    bad.push_byte(0x80u8)
+    bad.push_byte(0x1Bu8) // truncated CSI
+    bad.push_byte(0x5Bu8)
+    bad.push_byte(0x31u8)
+    let bad_keys = decode_input_bytes(bad.view_of())
+    assert !bad_keys.is_empty()
+}
+
+test "TuiApp end-to-end interactive workflow over real AppShell + MemFs (Desktop & Compact)" {
+    provide { std.sys.MemFs } {
+        let root = "/tui-demo-vault"
+        seed_demo_vault(root)
+
+        let app = TuiApp.open(root, fixed_now(), 120u64, 30u64)
+        assert app.vault_open
+        assert !app.is_compact()
+        assert app.pages.len() >= 4u64
+        assert app.tasks.len() >= 4u64
+        assert app.habits.len() == 1u64
+        assert app.flashcards.len() == 1u64
+        assert app.gym.session_count == 1u64
+
+        // First render_ansi_frame emits full ANSI; immediate second call emits ZERO bytes
+        let first_ansi = app.render_ansi_frame()
+        assert !first_ansi.is_empty()
+        let second_ansi = app.render_ansi_frame()
+        assert second_ansi == ""
+
+        // Verify adversarial note rendered with ZERO terminal hazards
+        let f_desktop = app.render()
+        assert f_desktop.width == 120u64 && f_desktop.height == 30u64
+        assert f_desktop.width * f_desktop.height == f_desktop.cells.len()
+        let snap_desktop = f_desktop.plain_text_snapshot()
+        assert !f_desktop.has_terminal_hazard()
+        assert snap_desktop.contains("Brulion")
+        assert snap_desktop.contains("Nocny 2")
+        assert snap_desktop.contains("DESKTOP")
+        assert !snap_desktop.contains("cHduZWQ=")
+
+        // Focus cycling via Tab
+        assert app.active_pane == .Tree
+        assert app.handle_key(.Tab)
+        assert app.active_pane == .Editor
+        assert app.handle_key(.Tab)
+        assert app.active_pane == .Inspector
+        assert app.handle_key(.Tab)
+        assert app.active_pane == .Rail
+        assert app.handle_key(.Tab)
+        assert app.active_pane == .Tree
+
+        // Switch to Tasks and toggle a task on real MemFs
+        assert app.handle_key(.Char("t"))
+        assert app.active_view == .Tasks
+        let was_done = app.tasks[0u64].completed
+        assert app.handle_key(.Enter)
+        assert app.tasks[0u64].completed != was_done
+
+        // Switch to Journal (opens/creates today's journal via journal.dayPage)
+        assert app.handle_key(.Char("j"))
+        assert app.active_view == .Journal
+        assert app.active_page_path.contains("2026-12-26")
+
+        // Switch to Flashcards, reveal answer, grade FSRS Good ('3') then Easy ('4')
+        assert app.handle_key(.Char("f"))
+        assert app.active_view == .Flashcards
+        assert app.flashcards.len() == 1u64
+        assert app.handle_key(.Char(" "))
+        assert app.show_card_answer
+        assert app.handle_key(.Char("3"))
+        assert !app.show_card_answer
+        assert app.reviewed_cards_count == 1u64
+        assert app.status_message.starts_with("Rated card (3) -> ")
+        assert app.handle_key(.Char("4"))
+        assert app.reviewed_cards_count == 2u64
+        assert app.status_message.starts_with("Rated card (4) -> ")
+
+        // Switch to Habits & Gym
+        assert app.handle_key(.Char("h"))
+        assert app.active_view == .Habits
+        assert app.handle_key(.Enter)
+        assert app.handle_key(.Char("g"))
+        assert app.active_view == .Gym
+        assert app.render().plain_text_snapshot().contains("Gym Tracker")
+
+        // Search mode: '/' -> type "Zakupy" -> Enter opens Zakupy.md
+        assert app.handle_key(.Char("/"))
+        assert app.active_view == .Search
+        assert app.handle_key(.Char("Z"))
+        assert app.handle_key(.Char("a"))
+        assert app.handle_key(.Char("k"))
+        assert !app.search_hits.is_empty()
+        assert app.handle_key(.Enter)
+        assert app.active_view == .Notes
+        assert app.active_page_path == "Zakupy.md"
+
+        // Theme toggle via 'T' (Nocny 2 -> Papier 2 -> Nocny 2) backed by theme.setAppearance
+        assert app.theme.dark_mode
+        assert app.handle_key(.Char("T"))
+        assert !app.theme.dark_mode
+        assert !app.shell.dark_mode
+        assert app.shell.theme == "papier2"
+        assert app.render().plain_text_snapshot().contains("Papier 2")
+
+        // Command palette via Ctrl+P -> Enter runs theme.toggle -> back to Nocny 2
+        assert app.handle_key(.Ctrl(CTRL_P))
+        assert app.active_view == .CommandPalette
+        assert app.render().plain_text_snapshot().contains("Command Palette")
+        assert app.handle_key(.Enter)
+        assert app.active_view == .Notes
+        assert app.theme.dark_mode
+
+        // Compact phone layout (< 80 cols) and safe tiny clamp (< 20x8)
+        app.resize(48u64, 16u64)
+        assert app.is_compact()
+        let f_compact = app.render()
+        assert f_compact.width == 48u64 && f_compact.height == 16u64
+        assert f_compact.plain_text_snapshot().contains("COMPACT")
+        assert f_compact.plain_text_snapshot().contains("n:Not")
+
+        app.resize(4u64, 2u64)
+        assert app.cols == 20u64 && app.rows == 8u64
+        let f_min = app.render()
+        assert f_min.width == 20u64 && f_min.height == 8u64
+        assert f_min.width * f_min.height == f_min.cells.len()
+
+        // Quit via Ctrl+Q returns false
+        assert !app.handle_key(.Ctrl(CTRL_Q))
+        assert app.quit_requested
+    }
+}
+
+// =============================================================================
+// 2. Formal Proof Theorem 28A: verify.Spec.explore + verify.Spec.conform
+//    over REAL TuiApp + AppShell + MemFs
+// =============================================================================
+
+priv const T28_MAX_STEPS: u8 = 4u8
+priv const T28_VAULT_ROOT: str = "/thm28-tui-vault"
+
+@derive(Copy, Eq, Hash, Show)
+struct TuiModelState {
+    pane: TuiPane
+    view: TuiView
+    prev_view: TuiView
+    dark_mode: bool
+    task_done: bool
+    quit_requested: bool
+    diff_zero_ok: bool
+    grid_bounds_ok: bool
+    hazard_free_ok: bool
+    steps: u8
+}
+
+@derive(Copy, Eq, Hash, Show)
+enum TuiAct {
+    CyclePane
+    OpenJournal
+    OpenTasks
+    ToggleTask
+    OpenPalette
+    ClosePalette
+    ToggleTheme
+    Quit
+}
+
+@derive(Copy)
+struct TuiSpecModel {
+    bug_ignore_quit: bool = false
+}
+
+priv fn initial_tui_model_state() -> TuiModelState {
+    TuiModelState {
+        pane: .Tree
+        view: .Notes
+        prev_view: .Notes
+        dark_mode: true
+        task_done: false
+        quit_requested: false
+        diff_zero_ok: true
+        grid_bounds_ok: true
+        hazard_free_ok: true
+        steps: 0u8
+    }
+}
+
+impl verify.Named<TuiAct> for TuiSpecModel {
+    fn action_name(_m: TuiSpecModel, a: TuiAct) -> str {
+        match a {
+            .CyclePane => "cycle_pane"
+            .OpenJournal => "open_journal"
+            .OpenTasks => "open_tasks"
+            .ToggleTask => "toggle_task"
+            .OpenPalette => "open_palette"
+            .ClosePalette => "close_palette"
+            .ToggleTheme => "toggle_theme"
+            .Quit => "quit"
+        }
+    }
+}
+
+impl verify.Model<TuiModelState, TuiAct> for TuiSpecModel {
+    fn init(_m: TuiSpecModel, mut out: Vec<TuiModelState>) {
+        out.push(initial_tui_model_state())
+    }
+
+    fn actions(_m: TuiSpecModel, s: TuiModelState, mut out: Vec<TuiAct>) {
+        if s.steps >= T28_MAX_STEPS || s.quit_requested {
+            return
+        }
+        if s.view == .CommandPalette {
+            out.push(.ClosePalette)
+            out.push(.Quit)
+            return
+        }
+        out.push(.CyclePane)
+        out.push(.OpenJournal)
+        out.push(.OpenTasks)
+        if s.view == .Tasks {
+            out.push(.ToggleTask)
+        }
+        out.push(.OpenPalette)
+        out.push(.ToggleTheme)
+        out.push(.Quit)
+    }
+
+    fn step(m: TuiSpecModel, s: TuiModelState, a: TuiAct) -> Option<TuiModelState> {
+        if s.steps >= T28_MAX_STEPS || s.quit_requested {
+            return .None
+        }
+        match a {
+            .CyclePane => {
+                if s.view == .CommandPalette {
+                    return .None
+                }
+                .Some(TuiModelState {
+                    pane: next_pane(s.pane)
+                    steps: s.steps + 1u8
+                    ..s
+                })
+            }
+            .OpenJournal => {
+                if s.view == .CommandPalette {
+                    return .None
+                }
+                .Some(TuiModelState {
+                    view: .Journal
+                    pane: .Editor
+                    steps: s.steps + 1u8
+                    ..s
+                })
+            }
+            .OpenTasks => {
+                if s.view == .CommandPalette {
+                    return .None
+                }
+                .Some(TuiModelState {
+                    view: .Tasks
+                    pane: .Editor
+                    steps: s.steps + 1u8
+                    ..s
+                })
+            }
+            .ToggleTask => {
+                if s.view != .Tasks {
+                    return .None
+                }
+                .Some(TuiModelState {
+                    task_done: !s.task_done
+                    steps: s.steps + 1u8
+                    ..s
+                })
+            }
+            .OpenPalette => {
+                if s.view == .CommandPalette {
+                    return .None
+                }
+                .Some(TuiModelState {
+                    prev_view: s.view
+                    view: .CommandPalette
+                    steps: s.steps + 1u8
+                    ..s
+                })
+            }
+            .ClosePalette => {
+                if s.view != .CommandPalette {
+                    return .None
+                }
+                .Some(TuiModelState {
+                    view: s.prev_view
+                    steps: s.steps + 1u8
+                    ..s
+                })
+            }
+            .ToggleTheme => {
+                if s.view == .CommandPalette {
+                    return .None
+                }
+                .Some(TuiModelState {
+                    dark_mode: !s.dark_mode
+                    steps: s.steps + 1u8
+                    ..s
+                })
+            }
+            .Quit => {
+                if m.bug_ignore_quit {
+                    return .Some(TuiModelState {
+                        quit_requested: false
+                        steps: s.steps + 1u8
+                        ..s
+                    })
+                }
+                .Some(TuiModelState {
+                    quit_requested: true
+                    steps: s.steps + 1u8
+                    ..s
+                })
+            }
+        }
+    }
+
+    fn check(_m: TuiSpecModel, s: TuiModelState, mut broken: Vec<verify.FailureId>) {
+        if !s.diff_zero_ok {
+            broken.push(verify.FailureId.invariant("frame", .Custom("diff_renderer_emits_bytes_on_identical_frame")))
+        }
+        if !s.grid_bounds_ok {
+            broken.push(verify.FailureId.invariant("frame", .Custom("grid_dimension_mismatch")))
+        }
+        if !s.hazard_free_ok {
+            broken.push(verify.FailureId.invariant("security", .Custom("terminal_escape_hazard_in_frame")))
+        }
+    }
+}
+
+struct RealTuiAppSut {
+    history: Vec<TuiAct>
+    observed: TuiModelState
+    bug_ignore_quit: bool = false
+    bug_bad_diff: bool = false
+}
+
+priv fn replay_real_tui_on_memfs(
+    history: [TuiAct]
+    bug_ignore_quit: bool
+    bug_bad_diff: bool
+) -> TuiModelState {
+    provide { std.sys.MemFs } {
+        seed_demo_vault(T28_VAULT_ROOT)
+        let app = TuiApp.open(T28_VAULT_ROOT, fixed_now(), 100u64, 24u64)
+        let diff_zero_ok = true
+        let grid_bounds_ok = true
+        let hazard_free_ok = true
+        let steps = 0u8
+
+        for act in history {
+            let keep_running = match act {
+                .CyclePane => app.handle_key(.Tab)
+                .OpenJournal => app.handle_key(.Char("j"))
+                .OpenTasks => app.handle_key(.Char("t"))
+                .ToggleTask => app.handle_key(.Enter)
+                .OpenPalette => app.handle_key(.Ctrl(CTRL_P))
+                .ClosePalette => app.handle_key(.Esc)
+                .ToggleTheme => app.handle_key(.Char("T"))
+                .Quit => {
+                    if bug_ignore_quit {
+                        true
+                    } else {
+                        app.handle_key(.Ctrl(CTRL_Q))
+                    }
+                }
+            }
+            if act == .Quit && keep_running {
+                app.quit_requested = false
+            }
+
+            let frame = app.render()
+            if frame.width * frame.height != frame.cells.len() {
+                grid_bounds_ok = false
+            }
+            let diff_same = if bug_bad_diff {
+                render_full_ansi(frame)
+            } else {
+                render_diff_ansi(frame, frame)
+            }
+            if !diff_same.is_empty() {
+                diff_zero_ok = false
+            }
+            if frame.has_terminal_hazard() {
+                hazard_free_ok = false
+            }
+            steps += 1u8
+        }
+
+        let task_done = if app.tasks.is_empty() { false } else { app.tasks[0u64].completed }
+        TuiModelState {
+            pane: app.active_pane
+            view: app.active_view
+            prev_view: app.prev_view
+            dark_mode: app.theme.dark_mode
+            task_done
+            quit_requested: app.quit_requested
+            diff_zero_ok
+            grid_bounds_ok
+            hazard_free_ok
+            steps
+        }
+    }
+}
+
+impl verify.Sut<TuiModelState, TuiAct> for RealTuiAppSut {
+    fn reset(mut sut: RealTuiAppSut) {
+        sut.history.clear()
+        sut.observed = replay_real_tui_on_memfs(
+            sut.history.view_of()
+            sut.bug_ignore_quit
+            sut.bug_bad_diff
+        )
+    }
+
+    fn observe(sut: RealTuiAppSut) -> TuiModelState {
+        sut.observed
+    }
+
+    fn apply(mut sut: RealTuiAppSut, a: TuiAct) fails { verify.Refused } {
+        let s = sut.observed
+        if s.steps >= T28_MAX_STEPS || s.quit_requested {
+            fail verify.Refused {}
+        }
+        let allowed = match a {
+            .CyclePane | .OpenJournal | .OpenTasks | .OpenPalette | .ToggleTheme => s.view != .CommandPalette
+            .ToggleTask => s.view == .Tasks
+            .ClosePalette => s.view == .CommandPalette
+            .Quit => true
+        }
+        if !allowed {
+            fail verify.Refused {}
+        }
+        sut.history.push(a)
+        sut.observed = replay_real_tui_on_memfs(
+            sut.history.view_of()
+            sut.bug_ignore_quit
+            sut.bug_bad_diff
+        )
+    }
+}
+
+test "PROVED Theorem 28A: TuiApp Spec.explore + Spec.conform over real AppShell + MemFs" {
+    let sp = verify.spec<TuiSpecModel, TuiModelState, TuiAct>(TuiSpecModel {})
+    let explored = sp.try_explore(.{ name: "theorem28_tui_explore", deadlock: false })
+    explored.verdict.assert_proved()
+    if explored.verdict is .Proved { stats: .Graph { states, edges, depth, .. } } {
+        assert states > 0u64 && edges > 0u64
+        let _ = dbg("PROOF[Theorem 28A - TuiApp explore]: states=${states} edges=${edges} depth=${depth}")
+    }
+
+    let sut = RealTuiAppSut {
+        history: []
+        observed: initial_tui_model_state()
+    }
+    let conf = sp.try_conform(explored.space, mut sut, .{ name: "theorem28_tui_real_memfs_conform" })
+    conf.assert_proved()
+    if conf is .Proved { stats: .Graph { states, edges, depth, .. } } {
+        assert states > 0u64 && edges > 0u64
+        let _ = dbg("PROOF[Theorem 28A - TuiApp real-MemFs conform]: states=${states} edges=${edges} depth=${depth}")
+    }
+}
+
+// =============================================================================
+// 3. Formal Proof Theorem 28B: 2× PBT (400/400 trials each)
+//    PBT 1: Terminal Escape-Sequence Injection Immunity
+//    PBT 2: Zero-Crash Viewport Resize & Arbitrary Input Decoding
+// =============================================================================
+
+priv fn pick_polish_phrase(idx: u64) -> str {
+    match idx % 6u64 {
+        0u64 => "Zażółć gęślą jaźń"
+        1u64 => "Łódź Śródmieście"
+        2u64 => "Ćwiczenia siłowe"
+        3u64 => "Żółw i źrebię"
+        4u64 => "Brulion Nocny 2"
+        _ => "ĄĆĘŁŃÓŚŹŻ"
+    }
+}
+
+priv fn gen_adversarial_escape_payload(mut t: std.Tape) -> (str, str) {
+    let safe_word = pick_polish_phrase(t.pick(6u64))
+    let b = std.bytes.Bytes.with_capacity(128u64)
+    let segments = t.uint_span(2u64, 7u64)
+    for _ in 0u64..segments {
+        match t.pick(10u64) {
+            0u64 => b.push_str(make_osc_bel("52;c;cHduZWQ="))
+            1u64 => b.push_str(make_osc_st("52;c;YmFk"))
+            2u64 => b.push_str(make_osc_bel("0;InjectedTitle"))
+            3u64 => b.push_str(make_esc_str("[31;1m"))
+            4u64 => b.push_str(make_esc_str("[2J"))
+            5u64 => b.push_str("${make_esc_str("P+q544e")}${make_esc_str("\\")}")
+            6u64 => b.push_str(make_c1_str(0x9Bu32, "6n"))
+            7u64 => b.push_str("${make_c1_str(0x9Du32, "52;c;x")}${make_c1_str(0x9Cu32, "")}")
+            8u64 => {
+                // Random C0 / DEL bytes
+                let c0 = t.uint_span(0u64, 31u64).to_u8()
+                b.push_byte(c0)
+                b.push_byte(127u8)
+            }
+            _ => {
+                // Random C1 codepoint U+0080..=U+009F + BiDi RLO U+202E
+                let c1 = (0x80u64 + t.pick(32u64)).to_u32()
+                brulion_vault.push_codepoint(mut b, c1)
+                if c1 == 0x9Bu32 {
+                    // Terminate 8-bit CSI so it does not consume safe_word's first ASCII letter
+                    b.push_str("0m")
+                } else if c1 == 0x90u32
+                    || c1 == 0x98u32
+                    || c1 == 0x9Du32
+                    || c1 == 0x9Eu32
+                    || c1 == 0x9Fu32
+                {
+                    // Terminate 8-bit OSC/DCS/SOS/PM/APC with 8-bit ST (U+009C)
+                    b.push_str("payload")
+                    brulion_vault.push_codepoint(mut b, 0x9Cu32)
+                }
+                brulion_vault.push_codepoint(mut b, 0x202Eu32)
+            }
+        }
+    }
+    b.push_str(safe_word)
+    b.push_str(make_osc_bel("52;c;tail"))
+    b.push_str(make_esc_str("[0m"))
+    (b.to_str() ?? safe_word.clone(), safe_word)
+}
+
+/// Intentional buggy sanitizer used ONLY by fail-first mutation gates.
+priv fn mutant_sanitize_pass_osc52(raw: str) -> str {
+    if raw.contains("52;c;") {
+        return raw.clone()
+    }
+    sanitize_terminal_text(raw)
+}
+
+/// Intentional buggy sanitizer used ONLY by fail-first mutation gates.
+priv fn mutant_sanitize_pass_csi(raw: str) -> str {
+    if raw.contains("[31") || raw.contains("[2J") || raw.contains("[0m") {
+        return raw.clone()
+    }
+    sanitize_terminal_text(raw)
+}
+
+priv fn escape_immunity_trial(
+    mut t: std.Tape
+    bug_pass_osc52: bool
+    bug_pass_csi: bool
+) -> bool {
+    let (evil, safe_word) = gen_adversarial_escape_payload(mut t)
+    let out = if bug_pass_osc52 {
+        mutant_sanitize_pass_osc52(evil)
+    } else if bug_pass_csi {
+        mutant_sanitize_pass_csi(evil)
+    } else {
+        sanitize_terminal_text(evil)
+    }
+    if has_terminal_hazard(out) {
+        return false
+    }
+    if sanitize_terminal_text(out) != out {
+        return false
+    }
+    if !out.contains(safe_word) {
+        return false
+    }
+    // Also prove unterminated 8-bit OSC / 7-bit CSI / C1 attacks produce zero hazards
+    let unterm = "${make_c1_str(0x9Du32, "52;c;unterminated")}${make_esc_str("[31")}"
+    let unterm_clean = sanitize_terminal_text(unterm)
+    if has_terminal_hazard(unterm_clean) || sanitize_terminal_text(unterm_clean) != unterm_clean {
+        return false
+    }
+    // Also confirm drawing into a CellGrid preserves zero-hazard cells across all rows
+    let g = CellGrid.new(64u64, 3u64, CellStyle.plain(TuiTheme.nocny2().ink, TuiTheme.nocny2().ground))
+    g.draw_text_safe(0u64, 1u64, 64u64, out, CellStyle.plain(TuiTheme.nocny2().ink, TuiTheme.nocny2().ground))
+    !g.has_terminal_hazard()
+}
+
+priv fn gen_raw_input_stream(mut t: std.Tape) -> std.bytes.Bytes {
+    let len = t.uint_span(0u64, 40u64)
+    let out = std.bytes.Bytes.with_capacity(len + 8u64)
+    for _ in 0u64..len {
+        match t.pick(8u64) {
+            0u64 => out.push_str(make_esc_str("[A"))
+            1u64 => out.push_str(make_esc_str("[B"))
+            2u64 => out.push_str(make_esc_str("[5~"))
+            3u64 => out.push_str("ą")
+            4u64 => out.push_str("ł")
+            5u64 => out.push_byte(0x1Bu8)
+            6u64 => out.push_byte(0xC4u8)
+            _ => out.push_byte(t.uint_span(0u64, 255u64).to_u8())
+        }
+    }
+    out
+}
+
+priv fn viewport_resize_and_input_trial(
+    mut t: std.Tape
+    bug_tiny_underflow: bool
+    bug_bad_diff: bool
+) -> bool {
+    let cols = t.uint_span(1u64, 260u64)
+    let rows = t.uint_span(1u64, 100u64)
+    let raw = gen_raw_input_stream(mut t)
+    let decoded = decode_input_bytes(raw.view_of())
+
+    // Mutant check: if tiny viewport fails to clamp to min 20x8, reject immediately
+    let eff_cols = if bug_tiny_underflow { cols } else { clamp_tui_cols(cols) }
+    let eff_rows = if bug_tiny_underflow { rows } else { clamp_tui_rows(rows) }
+    if eff_cols < MIN_TUI_COLS || eff_rows < MIN_TUI_ROWS {
+        return false
+    }
+
+    provide { std.sys.MemFs } {
+        let app = TuiApp.open("/nonexistent-pbt-vault", fixed_now(), cols, rows)
+        app.resize(cols, rows)
+        for k in decoded {
+            // Skip quit keys inside resize stress so we keep exercising render
+            let is_q = match k {
+                .Ctrl(c) => normalize_ctrl_byte(c) == CTRL_Q
+                .Char(s) => s == "q"
+                _ => false
+            }
+            if !is_q {
+                let _ = app.handle_key(k)
+            }
+        }
+        let frame = app.render()
+        if frame.width < MIN_TUI_COLS || frame.height < MIN_TUI_ROWS {
+            return false
+        }
+        if frame.width * frame.height != frame.cells.len() {
+            return false
+        }
+        if app.is_compact() != (app.cols < COMPACT_BREAKPOINT_COLS) {
+            return false
+        }
+        if frame.has_terminal_hazard() {
+            return false
+        }
+        let diff_same = if bug_bad_diff {
+            render_full_ansi(frame)
+        } else {
+            render_diff_ansi(frame, frame)
+        }
+        diff_same == ""
+    }
+}
+
+test "PROVED Theorem 28B-1: 400/400 PBT Terminal Escape-Sequence Injection Immunity" {
+    let proof = verify.check(.{
+        name: "theorem28_escape_injection_immunity"
+        seed: 20262801u64
+        trials: 400u64
+        shrink_replays: 32u64
+    }) { mut t =>
+        escape_immunity_trial(mut t, false, false)
+    }
+    proof.assert_ok()
+    if proof is .Sampled { accepted, rejected, masked } {
+        assert accepted == 400u64 && rejected == 0u64
+        let _ = dbg("PROOF[Theorem 28B-1 - Escape-Sequence Injection Immunity]: accepted=${accepted}/400 rejected=${rejected} masked=${masked}")
+    }
+}
+
+test "PROVED Theorem 28B-2: 400/400 PBT Zero-Crash Viewport Resize (1..=260 x 1..=100) & Input Decoding" {
+    let proof = verify.check(.{
+        name: "theorem28_viewport_resize_and_input_decoding"
+        seed: 20262802u64
+        trials: 400u64
+        shrink_replays: 32u64
+    }) { mut t =>
+        viewport_resize_and_input_trial(mut t, false, false)
+    }
+    proof.assert_ok()
+    if proof is .Sampled { accepted, rejected, masked } {
+        assert accepted == 400u64 && rejected == 0u64
+        let _ = dbg("PROOF[Theorem 28B-2 - Zero-Crash Viewport Resize & Input Decoding]: accepted=${accepted}/400 rejected=${rejected} masked=${masked}")
+    }
+}
+
+// =============================================================================
+// 4. Formal Proof Theorem 28C: 5 Fail-First verify.breaks Mutation Gates
+// =============================================================================
+
+test "PROVED Theorem 28C: 5/5 Fail-First verify.breaks Mutation Gates" {
+    // 1. sanitizer_passes_osc52_escape
+    let m_osc52 = verify.check(.{
+        name: "t28_mut_sanitizer_passes_osc52_escape"
+        seed: 20262811u64
+        trials: 32u64
+        shrink_replays: 8u64
+    }) { mut t =>
+        escape_immunity_trial(mut t, true, false)
+    }
+
+    // 2. sanitizer_passes_csi_sequence
+    let m_csi = verify.check(.{
+        name: "t28_mut_sanitizer_passes_csi_sequence"
+        seed: 20262812u64
+        trials: 32u64
+        shrink_replays: 8u64
+    }) { mut t =>
+        escape_immunity_trial(mut t, false, true)
+    }
+
+    // 3. diff_renderer_emits_bytes_on_identical_frame
+    let m_diff = verify.check(.{
+        name: "t28_mut_diff_renderer_emits_bytes_on_identical_frame"
+        seed: 20262813u64
+        trials: 16u64
+        shrink_replays: 8u64
+    }) { mut t =>
+        viewport_resize_and_input_trial(mut t, false, true)
+    }
+
+    // 4. resize_underflow_on_tiny_terminal
+    let m_resize = verify.check(.{
+        name: "t28_mut_resize_underflow_on_tiny_terminal"
+        seed: 20262814u64
+        trials: 128u64
+        shrink_replays: 8u64
+    }) { mut t =>
+        viewport_resize_and_input_trial(mut t, true, false)
+    }
+
+    // 5. quit_key_ignored_by_tui (verified via real-MemFs Spec.conform!)
+    let sp = verify.spec<TuiSpecModel, TuiModelState, TuiAct>(TuiSpecModel {})
+    let explored = sp.try_explore(.{ name: "t28_mut_quit_space", deadlock: false })
+    let bad_sut_quit = RealTuiAppSut {
+        history: []
+        observed: initial_tui_model_state()
+        bug_ignore_quit: true
+    }
+    let m_quit = sp.try_conform(explored.space, mut bad_sut_quit, .{ name: "t28_mut_quit_key_ignored_by_tui" })
+
+    verify.assert_all_break([
+        verify.breaks("sanitizer_passes_osc52_escape", m_osc52, .{})
+        verify.breaks("sanitizer_passes_csi_sequence", m_csi, .{})
+        verify.breaks("diff_renderer_emits_bytes_on_identical_frame", m_diff, .{})
+        verify.breaks("resize_underflow_on_tiny_terminal", m_resize, .{})
+        verify.breaks("quit_key_ignored_by_tui", m_quit, .{})
+    ])
+    let _ = dbg("PROOF[Theorem 28C - Fail-First Mutation Gates]: 5/5 mutants killed (sanitizer_passes_osc52_escape, sanitizer_passes_csi_sequence, diff_renderer_emits_bytes_on_identical_frame, resize_underflow_on_tiny_terminal, quit_key_ignored_by_tui)")
+}
