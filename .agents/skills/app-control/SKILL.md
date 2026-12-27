@@ -216,6 +216,11 @@ What it verifies in one pass (no display server required; uses headless wgpu-nat
 
 ## Android
 
-The remote control does not exist on Android. The app on an emulator or a phone is driven over adb
-and the WebView's DevTools protocol with the driver of `tests/android/lib/`
+The remote control does not exist on Android. The production Tauri v2 app on an emulator or a phone
+is driven over adb and the WebView's DevTools protocol with the driver of `tests/android/lib/`
 (docs/TAURI.md "Android end-to-end tests" → "Driving the app as an agent").
+
+For the parallel native Mobile GUI rewrite in `mobile/` (Kotlin / Jetpack Compose Multiplatform
+over C11 JNI, no WebView), run `./mobile/scripts/verify-mobile-compose.sh` to execute JNI/E2EE
+tests and render all 18 headless Phone (`412x915 dp`) and Tablet (`820x1024 dp`) PNGs in
+`mobile/build/screenshots/*.png`, and follow `.agents/skills/mobile-qa/SKILL.md`.

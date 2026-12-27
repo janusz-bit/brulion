@@ -15,13 +15,16 @@ Apply `docs/UI-COPY.md` to every user-visible string you add or change.
    git diff origin/main... -- web/src/i18n/en.ts web/src/i18n/pl.ts web/src/i18n/de.ts
    git diff origin/main... -- 'web/src/**/*.tsx'
    git diff origin/main... -- rust/crates/brulion-tr/src/catalog.rs 'rust/crates/**/*.rs'
-   git diff origin/main... -- 'blood/packages/brulion_desktop_ui/*.blood' 'contracts/i18n/*'
+   git diff origin/main... -- 'blood/packages/brulion_desktop_ui/*.blood' 'mobile/shared/src/**/*.kt' 'mobile/androidApp/src/**/*.kt' 'contracts/i18n/*'
    ```
 
    Scan `.tsx` diffs for hard-coded user-visible literals in text nodes, `placeholder=`, `title=`,
-   `aria-label=`, and `alt=`, Rust diffs for new or edited `tr!(` calls, and Blood `pkg/ui` diffs
-   (`blood/packages/brulion_desktop_ui/views.blood`, `blood/packages/brulion_desktop_ui/model.blood`)
-   for user-visible labels, empty states, status banners, and pluralization.
+   `aria-label=`, and `alt=`, Rust diffs for new or edited `tr!(` calls, Blood `pkg/ui` diffs
+   (`blood/packages/brulion_desktop_ui/views.blood`, `blood/packages/brulion_desktop_ui/model.blood`),
+   and Kotlin Compose diffs
+   (`mobile/shared/src/commonMain/kotlin/io/github/januszbit/brulion/mobile/BrulionMobileApp.kt`,
+   `mobile/shared/src/commonMain/kotlin/io/github/januszbit/brulion/mobile/BrulionMobileController.kt`)
+   for user-visible labels, `contentDescription`, empty states, status banners, and pluralization.
 
 2. **Check each string against `docs/UI-COPY.md`** by section:
    - *Voice and tone* (plain, short, no `!`, no apologies or filler, no emoji as icons)

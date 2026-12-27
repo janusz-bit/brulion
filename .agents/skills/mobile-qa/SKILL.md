@@ -137,6 +137,45 @@ fails a full run (`--check-coverage`), so delete it when the finding is fixed.
 4. **Query live coverage before finishing:** read `window.__BRULION_QA_COVERAGE__.snapshot()` (including
    `menus`) and verify every surface in the chosen scope is accounted for.
 
+## Native Mobile GUI QA (Kotlin / Jetpack Compose — parallel Phase 1)
+
+While production Tauri v2 + `web/` remains shipped unchanged (`docs/DECISIONS.md`), the dedicated
+native mobile rewrite in `mobile/` (Kotlin / Jetpack Compose Multiplatform over hybrid C11 JNI:
+`libbrulion_blood` + audited Rust `libbrulion_platform_ffi` via `mobile/jni/brulion_mobile_jni.c`)
+is verified and screenshotted without a WebView or CDP through:
+
+```bash
+./mobile/scripts/verify-mobile-compose.sh
+(cd mobile && ANDROID_HOME="${ANDROID_HOME:-/opt/android-sdk}" gradle --no-daemon :androidApp:assembleDebug)
+```
+
+Checklist (zero-skip across every Phase 1 phone and tablet surface):
+
+1. **Automated JNI, E2EE, controller & headless render suite
+   (`mobile/shared/src/desktopTest/kotlin/io/github/januszbit/brulion/mobile/BrulionMobileIntegrationAndScreenshotTest.kt`):**
+   - Verifies Blood fail-closed delegation (`delegate_rust_ffi`) and live audited Rust
+     ChaCha20-Poly1305 + Argon2id `.mdenc` encrypt/lock/unlock roundtrip over C11 JNI.
+   - Verifies `BrulionMobileController` dirty-draft protection on navigation, hardware Back
+     (`navigateBack()` / `PendingMobileLeave.Back`), `+ New` (`PendingMobileLeave.CreateNewPage`),
+     dirty-page resume without clobbering, modal dismissal on Back, and non-hijacking task toggles.
+   - Verifies cleaned task & search text (no raw metadata emoji leakage) and pixel telemetry
+     (ground/coral/ink) on every rendered PNG.
+2. **Visual inspection of all 18 headless Skiko PNGs** (`mobile/build/screenshots/*.png` — Read
+   every frame directly; label as `native mobile (Compose Skiko headless)` alongside commit SHA):
+   - Phone Nocny 2 (`412x915 dp` @ 2x): `journal`, `editor`, `drawer`, `inspector_links`,
+     `inspector_day`, `unsaved_modal`, `tasks`, `search`, `all_pages`, `agents`, `tags`,
+     `calendar`, `graph`, `settings`.
+   - Phone Papier 2 (`412x915 dp` @ 2x): `journal`, `editor`.
+   - Tablet Nocny 2 (`820x1024 dp` @ 2x): `journal`, `editor` (top bar, dirty tree dot, Inspector
+     toggle, and bottom Save/Discard toolbar).
+   - Check for: touch targets `>= 44 dp` (`BrulionMobileMetrics.MinTouchTarget`), in-tree Layer 3
+     modals over `scrimModal`, no duplicate journal dates in `Tasks`/`Calendar`, clean singular/plural
+     copy, no unescaped hex colors parsed as `#tags`, and Nocny 2 / Papier 2 contrast (`DESIGN.md`).
+3. **Android emulator/device verification (Phase 2):** WebView CDP (`scripts/mobile-qa-sweep.mjs`)
+   applies only to the production Tauri v2 APK; native Compose emulator tests use Android
+   Compose Semantics / UI Automator once Phase 2 connects live Android services.
+4. **Production isolation:** verify `git diff main -- src-tauri web` stays empty until full parity.
+
 ## Reporting Rules
 
 - Never silently omit a view, Settings section, overlay, menu/sheet/popover, or pairwise combination.
