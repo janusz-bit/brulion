@@ -7,6 +7,13 @@ brulion: document
 
 Tu znajdziesz zmiany w każdej wersji Brulionu, od najnowszej. Pełne opisy wydań z plikami do pobrania są na GitHubie: https://github.com/janusz-bit/brulion/releases
 
+## 0.57.0 — 27 grudnia 2026
+
+**Faza 1 natywnych interfejsów desktopowego i mobilnego**
+- **Wspólne natywne GUI desktopowe w Blood `pkg/ui`** — Dodano Fazę 1 interfejsu na komputer (`blood/packages/brulion_desktop_ui/`) podłączonego bezpośrednio do `brulion_shell` (217 natywnych metod RPC w Bloodzie), `brulion_ui_state` oraz audytowanego mostka Rust E2EE/TLS (`blood/ffi-bridge/`). Obejmuje motywy Nocny 2 i Papier 2 z potwierdzonym kontrastem WCAG AA (`>= 4.5:1`), tłumaczenia EN/PL/DE z pełną polską odmianą CLDR, tryb skupienia (`F8`), ochronę niezapisanych zmian, responsywne progi tabletu (`820 pt`) i wąskiego okna (`412 pt`) oraz weryfikację 15 zrzutów GPU PNG.
+- **Natywne GUI mobilne w Kotlin / Jetpack Compose Multiplatform** — Dodano Fazę 1 aplikacji na telefon i tablet (`mobile/`) działającej nad żywymi bibliotekami `libbrulion_blood` i audytowanym `libbrulion_platform_ffi` przez C11 JNI. Obejmuje palety Nocny 2 i Papier 2 w standardzie WCAG AA, lokalizację EN/PL/DE, obsługę sprzętowego przycisku Wstecz (`BackHandler`) z ochroną niezapisanych szkiców, zachowanie układu telefonu w poziomie (`915×412 dp`), zwężone szuflady na wąskich ekranach `360 dp`, `imePadding()`, zawijanie tytułów w skali czcionki `1.3×`, znaczniki `testTag` oraz 22 zrzuty weryfikacyjne Skiko PNG.
+- **Wydania produkcyjne bez zmian** — Domyślne wydania na komputer, Androida, przeglądarkę WASM i `brulion-cli` nadal korzystają z dotychczasowego stosu Rust + Tauri v2 + `web/` bez zmian, aż do osiągnięcia pełnego parytetu funkcji przez nowe natywne GUI.
+
 ## 0.56.0 — 27 grudnia 2026
 
 **Silnik i przygotowanie natywnych interfejsów**
