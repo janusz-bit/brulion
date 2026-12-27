@@ -300,3 +300,129 @@ test "Wide 1440x900 desktop shell passes pkg/ui layout linter across EVERY view,
         assert_no_layout_findings(w, "settings-light")
     }
 }
+
+test "Nocny 2 and Papier 2 palettes satisfy WCAG AA (>= 4.5:1) contrast across surfaces and semantic tints" {
+    let dark = palette_for_mode(.Dark)
+    let light = palette_for_mode(.Light)
+    assert verify_palette_wcag_aa(dark)
+    assert verify_palette_wcag_aa(light)
+    assert ui_contrast_ratio(dark.ink, dark.ground) >= 15.0
+    assert ui_contrast_ratio(light.ink, light.ground) >= 12.0
+}
+
+test "Desktop UI copy has 100% EN/PL/DE parity, honest local status, and exact Polish plurals (1, 2, 5, 12, 22)" {
+    assert verify_desktop_i18n_parity()
+
+    // Exact Polish CLDR pluralization: One (1), Few (2-4, 22-24), Many (0, 5-21, 25+)
+    assert ui_tp(.Pl, "notes", 1u64) == "1 notatka"
+    assert ui_tp(.Pl, "notes", 2u64) == "2 notatki"
+    assert ui_tp(.Pl, "notes", 5u64) == "5 notatek"
+    assert ui_tp(.Pl, "notes", 12u64) == "12 notatek"
+    assert ui_tp(.Pl, "notes", 22u64) == "22 notatki"
+
+    assert ui_tp(.Pl, "words", 1u64) == "1 słowo"
+    assert ui_tp(.Pl, "words", 3u64) == "3 słowa"
+    assert ui_tp(.Pl, "words", 14u64) == "14 słów"
+
+    assert ui_tp(.Pl, "open_tasks", 1u64) == "1 otwarte zadanie"
+    assert ui_tp(.Pl, "open_tasks", 4u64) == "4 otwarte zadania"
+    assert ui_tp(.Pl, "open_tasks", 5u64) == "5 otwartych zadań"
+
+    // Typographic quotation marks per locale (docs/UI-COPY.md §7)
+    assert ui_quote(.En, "Note") == "“Note”"
+    assert ui_quote(.Pl, "Notatka") == "„Notatka”"
+    assert ui_quote(.De, "Notiz") == "„Notiz“"
+
+    // Honest local status + live locale switching
+    provide { std.sys.MemFs } {
+        let s = DesktopState.boot(LaunchConfig { lang: "en" })
+        assert s.status_banner == "This device · Ready"
+        assert !s.status_banner.contains("Synced")
+
+        let s_pl_boot = DesktopState.boot(LaunchConfig { lang: "pl" })
+        assert s_pl_boot.status_banner == "To urządzenie · Gotowe"
+
+        let s_de_boot = DesktopState.boot(LaunchConfig { lang: "de" })
+        assert s_de_boot.status_banner == "Dieses Gerät · Bereit"
+
+        dispatch_msg(mut s, .SetLocale(.Pl))
+        assert s.store.locale is .Pl
+        assert s.status_banner == "Język · Polski"
+        assert s.journal_days[0u64].heading.contains("27 grudnia 2026")
+
+        dispatch_msg(mut s, .SetLocale(.De))
+        assert s.store.locale is .De
+        assert s.status_banner == "Sprache · Deutsch"
+        assert s.journal_days[0u64].heading.contains("27. Dezember 2026")
+    }
+}
+
+test "Focus Mode (F8) hides chrome, Escape exits Focus Mode, and responsive breakpoints + Polish pass layout lint" {
+    provide { std.sys.MemFs } {
+        // 1. Focus Mode toggle & Escape exit
+        let s = DesktopState.boot(LaunchConfig { width_pt: 1440.0, height_pt: 900.0, initial_view: "page", initial_page: "Projects/Native GUI Roadmap.md" })
+        assert !s.store.focus_mode
+        dispatch_msg(mut s, .ToggleFocusMode)
+        assert s.store.focus_mode
+        let focus_panes = s.store.pane_visibility()
+        assert !focus_panes.show_rail
+        assert !focus_panes.show_tree
+        assert !focus_panes.show_tabs
+        assert !focus_panes.show_inspector_pane
+        assert !focus_panes.show_statusbar
+
+        let w_focus = ui.Scene.open<Msg>(2048u64, 1440.0, 900.0)
+        let sh = ui.FakeShell {}
+        step_scene(mut w_focus, s, mut sh)
+        assert_no_layout_findings(w_focus, "focus-mode")
+
+        // Escape (.CancelPendingLeave) exits Focus Mode when no modal is open
+        dispatch_msg(mut s, .CancelPendingLeave)
+        assert !s.store.focus_mode
+
+        // 2. Polish locale full desktop layout check
+        let s_pl = DesktopState.boot(LaunchConfig { width_pt: 1440.0, height_pt: 900.0, lang: "pl" })
+        let w_pl = ui.Scene.open<Msg>(2048u64, 1440.0, 900.0)
+        step_scene(mut w_pl, s_pl, mut sh)
+        assert_no_layout_findings(w_pl, "journal-pl")
+        dispatch_msg(mut s_pl, .Navigate(.Settings))
+        step_scene(mut w_pl, s_pl, mut sh)
+        assert_no_layout_findings(w_pl, "settings-pl")
+
+        // 3. Desktop 1200x800 (with and without inspector pane)
+        let s_1200 = DesktopState.boot(LaunchConfig { width_pt: 1200.0, height_pt: 800.0, show_inspector: false })
+        assert !s_1200.store.pane_visibility().show_inspector_pane
+        let w_1200 = ui.Scene.open<Msg>(2048u64, 1200.0, 800.0)
+        step_scene(mut w_1200, s_1200, mut sh)
+        assert_no_layout_findings(w_1200, "desktop-1200")
+        dispatch_msg(mut s_1200, .ToggleInspector)
+        assert s_1200.store.pane_visibility().show_inspector_pane
+        step_scene(mut w_1200, s_1200, mut sh)
+        assert_no_layout_findings(w_1200, "desktop-1200-inspector")
+
+        // 4. Tablet 820x1024 (Rail + Canvas, tree & inspector hidden)
+        let s_tab = DesktopState.boot(LaunchConfig { width_pt: 820.0, height_pt: 1024.0 })
+        let p_tab = s_tab.store.pane_visibility()
+        assert p_tab.show_rail
+        assert !p_tab.show_tree
+        assert !p_tab.show_inspector_pane
+        let w_tab = ui.Scene.open<Msg>(2048u64, 820.0, 1024.0)
+        step_scene(mut w_tab, s_tab, mut sh)
+        assert_no_layout_findings(w_tab, "tablet-820")
+
+        // 5. Narrow / Phone width 412x915 (narrow top bar + bottom pill, no rail/tree/margin spacer)
+        let s_narrow = DesktopState.boot(LaunchConfig { width_pt: 412.0, height_pt: 915.0 })
+        let p_narrow = s_narrow.store.pane_visibility()
+        assert p_narrow.show_mobile_app_bar
+        assert p_narrow.show_pill
+        assert !p_narrow.show_rail
+        assert !p_narrow.show_tree
+        let w_narrow = ui.Scene.open<Msg>(2048u64, 412.0, 915.0)
+        step_scene(mut w_narrow, s_narrow, mut sh)
+        assert_no_layout_findings(w_narrow, "narrow-412-journal")
+        dispatch_msg(mut s_narrow, .OpenPage("Projects/Native GUI Roadmap.md"))
+        step_scene(mut w_narrow, s_narrow, mut sh)
+        assert_no_layout_findings(w_narrow, "narrow-412-editor")
+    }
+}
+

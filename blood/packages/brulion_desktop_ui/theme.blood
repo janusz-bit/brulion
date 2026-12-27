@@ -126,7 +126,7 @@ pub fn palette_for_mode(mode: brulion_ui_state.ThemeMode) -> DesktopPalette {
             amber
             amber_tint: ui.Color.over_srgb(ground, amber, 0.14)
             crimson
-            crimson_text: ui.Color.from_rgb(0xff6e88u32, 1.0)
+            crimson_text: ui.Color.from_rgb(0xff7a92u32, 1.0)
             crimson_tint: ui.Color.over_srgb(ground, crimson, 0.16)
             violet
             violet_tint: ui.Color.over_srgb(ground, violet, 0.14)
@@ -139,10 +139,10 @@ pub fn palette_for_mode(mode: brulion_ui_state.ThemeMode) -> DesktopPalette {
     } else {
         let ink = ui.Color.from_rgb(0x1f2430u32, 1.0)
         let coral = ui.Color.from_rgb(0xb8461cu32, 1.0)
-        let amber = ui.Color.from_rgb(0x7d5000u32, 1.0)
+        let amber = ui.Color.from_rgb(0x744800u32, 1.0)
         let crimson = ui.Color.from_rgb(0xc01f43u32, 1.0)
-        let violet = ui.Color.from_rgb(0x5f3fc9u32, 1.0)
-        let green = ui.Color.from_rgb(0x1b7046u32, 1.0)
+        let violet = ui.Color.from_rgb(0x5536bau32, 1.0)
+        let green = ui.Color.from_rgb(0x15633cu32, 1.0)
         DesktopPalette {
             dark: false
             ground
@@ -161,14 +161,14 @@ pub fn palette_for_mode(mode: brulion_ui_state.ThemeMode) -> DesktopPalette {
             ink_muted: ui.Color.from_rgb(0x4c5361u32, 1.0)
             ink_faint: ui.Color.from_rgb(0x5b616eu32, 1.0)
             coral
-            coral_text: ui.Color.from_rgb(0xa63f19u32, 1.0)
+            coral_text: ui.Color.from_rgb(0x9c3813u32, 1.0)
             on_coral: ui.Color.from_rgb(0xffffffu32, 1.0)
             coral_tint: ui.Color.over_srgb(layer1, coral, 0.12)
             margin_rule: ui.Color.over_srgb(ground, coral, 0.36)
             amber
             amber_tint: ui.Color.over_srgb(ground, amber, 0.13)
             crimson
-            crimson_text: ui.Color.from_rgb(0xc01f43u32, 1.0)
+            crimson_text: ui.Color.from_rgb(0xa81637u32, 1.0)
             crimson_tint: ui.Color.over_srgb(ground, crimson, 0.12)
             violet
             violet_tint: ui.Color.over_srgb(ground, violet, 0.11)
@@ -179,6 +179,53 @@ pub fn palette_for_mode(mode: brulion_ui_state.ThemeMode) -> DesktopPalette {
             scrim: ui.Color.srgb(203u8, 204u8, 208u8, 0.54)
         }
     }
+}
+
+/// Converts a linear-RGBA `ui.Color` back to sRGB `brulion_ui_state.Rgb` for WCAG contrast auditing.
+priv fn ui_color_to_rgb(c: ui.Color) -> brulion_ui_state.Rgb {
+    brulion_ui_state.Rgb {
+        r: ui.linear_to_srgb_u8(c.r)
+        g: ui.linear_to_srgb_u8(c.g)
+        b: ui.linear_to_srgb_u8(c.b)
+    }
+}
+
+/// Computes the WCAG 2.1 contrast ratio between two opaque `ui.Color` values.
+priv fn ui_contrast_ratio(fg: ui.Color, bg: ui.Color) -> f64 {
+    brulion_ui_state.wcag_contrast_rgb(ui_color_to_rgb(fg), ui_color_to_rgb(bg))
+}
+
+/// Verifies that every foreground-on-surface and semantic-text-on-tint pair in `p`
+/// satisfies WCAG AA (>= 4.5:1 for normal text per `DESIGN.md` & `desktop-qa`).
+priv fn verify_palette_wcag_aa(p: DesktopPalette) -> bool {
+    let min_aa = 4.5
+    let ok = true
+        && ui_contrast_ratio(p.ink, p.ground) >= min_aa
+        && ui_contrast_ratio(p.ink, p.layer0) >= min_aa
+        && ui_contrast_ratio(p.ink, p.layer1) >= min_aa
+        && ui_contrast_ratio(p.ink, p.layer2) >= min_aa
+        && ui_contrast_ratio(p.ink, p.layer3) >= min_aa
+        && ui_contrast_ratio(p.ink, p.layer4) >= min_aa
+        && ui_contrast_ratio(p.ink_muted, p.ground) >= min_aa
+        && ui_contrast_ratio(p.ink_muted, p.layer1) >= min_aa
+        && ui_contrast_ratio(p.ink_muted, p.layer2) >= min_aa
+        && ui_contrast_ratio(p.ink_muted, p.layer3) >= min_aa
+        && ui_contrast_ratio(p.ink_faint, p.ground) >= min_aa
+        && ui_contrast_ratio(p.ink_faint, p.layer1) >= min_aa
+        && ui_contrast_ratio(p.ink_faint, p.layer2) >= min_aa
+        && ui_contrast_ratio(p.ink_faint, p.layer3) >= min_aa
+        && ui_contrast_ratio(p.on_coral, p.coral) >= min_aa
+        && ui_contrast_ratio(p.coral_text, p.coral_tint) >= min_aa
+        && ui_contrast_ratio(p.amber, p.amber_tint) >= min_aa
+        && ui_contrast_ratio(p.crimson_text, p.crimson_tint) >= min_aa
+        && ui_contrast_ratio(p.crimson_text, ui.Color.over_srgb(p.layer2, p.crimson, 0.12)) >= min_aa
+        && ui_contrast_ratio(p.crimson_text, ui.Color.over_srgb(p.layer4, p.crimson, 0.12)) >= min_aa
+        && ui_contrast_ratio(p.violet, p.violet_tint) >= min_aa
+        && ui_contrast_ratio(p.green, p.green_tint) >= min_aa
+        && ui_contrast_ratio(p.green, ui.Color.over_srgb(p.layer0, p.green, 0.12)) >= min_aa
+        && ui_contrast_ratio(p.link_blue, p.layer2) >= min_aa
+        && ui_contrast_ratio(p.link_blue, p.layer3) >= min_aa
+    ok
 }
 
 /// Maps `brulion_ui_state.ThemeMode` to `ui.tokens.Theme`.

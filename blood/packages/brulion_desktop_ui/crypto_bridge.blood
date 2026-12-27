@@ -16,8 +16,8 @@ pub struct CryptoTcbStatus {
     pub blood_fail_closed_verified: bool = false
     pub encryption_route_ok: bool = false
     pub lock_route_ok: bool = false
-    pub rust_ffi_contract: str = "contracts/brulion_ffi.h -> blood/ffi-bridge/"
-    pub summary: str = "Checking E2EE TCB..."
+    pub rust_ffi_contract: str = "contracts/brulion_ffi.h → blood/ffi-bridge/"
+    pub summary: str = "Checking E2EE TCB…"
 }
 
 /// Returns `true` iff `method` belongs to the audited Rust cryptography / App Lock TCB.
@@ -50,14 +50,14 @@ pub fn verify_crypto_tcb(mut shell: brulion_shell.AppShell) -> CryptoTcbStatus n
     let summary = if verified {
         "E2EE/TLS: audited Rust FFI (fail-closed verified)"
     } else {
-        "E2EE TCB WARNING: delegation check failed"
+        "Could not verify E2EE delegation boundary"
     }
 
     CryptoTcbStatus {
         blood_fail_closed_verified: verified
         encryption_route_ok: enc_ok
         lock_route_ok: lock_ok
-        rust_ffi_contract: "contracts/brulion_ffi.h -> blood/ffi-bridge/"
+        rust_ffi_contract: "contracts/brulion_ffi.h → blood/ffi-bridge/"
         summary
     }
 }

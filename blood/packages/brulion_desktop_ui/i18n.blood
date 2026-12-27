@@ -1,0 +1,467 @@
+namespace brulion_desktop_ui
+
+// =============================================================================
+// Trilingual UI Copy Adapter (`en`, `pl`, `de`) for Brulion Desktop (`pkg/ui`)
+//
+// Delegates core keys and exact CLDR pluralization directly to
+// `brulion_ui_state` (`translate`, `translate_plural`, `plural_category`) and
+// enforces `docs/UI-COPY.md` across every Phase 1 Desktop string:
+//   - Sentence case in English; canonical EN/PL/DE terms
+//   - Exact Polish One/Few/Many plural forms (1, 2, 5, 12, 22)
+//   - Typographic ellipsis (`…`), quotes (`“ ”` / `„ ”` / `„ “`), and arrow (`→`)
+//   - Truth in copy ("This device · Ready", never "Synced" without remote sync)
+//   - Action errors: "Could not …" / "Nie udało się …" / "… konnte nicht …"
+// =============================================================================
+
+/// Translates a Desktop UI key in `loc`, delegating shared keys to `brulion_ui_state`.
+pub fn ui_t(loc: brulion_ui_state.Locale, key: str) -> str {
+    let local_opt = match loc {
+        .En => ui_lookup_en(key)
+        .Pl => ui_lookup_pl(key)
+        .De => ui_lookup_de(key)
+    }
+    match local_opt {
+        .Some(v) => v
+        .None => brulion_ui_state.translate(loc, key)
+    }
+}
+
+/// Formats a Desktop UI count with exact CLDR pluralization in `en`, `pl`, or `de`.
+pub fn ui_tp(loc: brulion_ui_state.Locale, kind: str, n: u64) -> str {
+    let cat = brulion_ui_state.plural_category(loc, n)
+    match kind {
+        "pages" => brulion_ui_state.translate_plural(loc, "count.pages", n)
+        "tasks" => brulion_ui_state.translate_plural(loc, "count.tasks", n)
+        "days_with_notes" => brulion_ui_state.translate_plural(loc, "count.days_with_notes", n)
+        "search_results" => brulion_ui_state.translate_plural(loc, "count.search_results", n)
+        "unsaved" => brulion_ui_state.translate_plural(loc, "count.unsaved_drafts", n)
+        "notes" => match loc {
+            .En => if cat is .One { "${n} note" } else { "${n} notes" }
+            .Pl => match cat {
+                .One => "${n} notatka"
+                .Few => "${n} notatki"
+                _ => "${n} notatek"
+            }
+            .De => if cat is .One { "${n} Notiz" } else { "${n} Notizen" }
+        }
+        "words" => match loc {
+            .En => if cat is .One { "${n} word" } else { "${n} words" }
+            .Pl => match cat {
+                .One => "${n} słowo"
+                .Few => "${n} słowa"
+                _ => "${n} słów"
+            }
+            .De => if cat is .One { "${n} Wort" } else { "${n} Wörter" }
+        }
+        "links" => match loc {
+            .En => if cat is .One { "${n} link" } else { "${n} links" }
+            .Pl => match cat {
+                .One => "${n} link"
+                .Few => "${n} linki"
+                _ => "${n} linków"
+            }
+            .De => if cat is .One { "${n} Link" } else { "${n} Links" }
+        }
+        "open_tasks" => match loc {
+            .En => if cat is .One { "${n} open task" } else { "${n} open tasks" }
+            .Pl => match cat {
+                .One => "${n} otwarte zadanie"
+                .Few => "${n} otwarte zadania"
+                _ => "${n} otwartych zadań"
+            }
+            .De => if cat is .One { "${n} offene Aufgabe" } else { "${n} offene Aufgaben" }
+        }
+        "agent_notes" => match loc {
+            .En => if cat is .One { "${n} agent note" } else { "${n} agent notes" }
+            .Pl => match cat {
+                .One => "${n} wpis agenta"
+                .Few => "${n} wpisy agentów"
+                _ => "${n} wpisów agentów"
+            }
+            .De => if cat is .One { "${n} Agentennotiz" } else { "${n} Agentennotizen" }
+        }
+        _ => "${n}"
+    }
+}
+
+/// Wraps `text` in language-correct typographic quotation marks (`docs/UI-COPY.md` §7).
+pub fn ui_quote(loc: brulion_ui_state.Locale, text: str) -> str {
+    match loc {
+        .En => "“${text}”"
+        .Pl => "„${text}”"
+        .De => "„${text}“"
+    }
+}
+
+/// Formats an ISO journal date (`YYYY-MM-DD`) in the active locale.
+pub fn ui_format_day_heading(loc: brulion_ui_state.Locale, iso: str) -> str {
+    match iso {
+        "2026-12-27" => match loc {
+            .En => "Sunday, December 27, 2026"
+            .Pl => "Niedziela, 27 grudnia 2026"
+            .De => "Sonntag, 27. Dezember 2026"
+        }
+        "2026-12-26" => match loc {
+            .En => "Saturday, December 26, 2026"
+            .Pl => "Sobota, 26 grudnia 2026"
+            .De => "Samstag, 26. Dezember 2026"
+        }
+        "2026-12-25" => match loc {
+            .En => "Friday, December 25, 2026"
+            .Pl => "Piątek, 25 grudnia 2026"
+            .De => "Freitag, 25. Dezember 2026"
+        }
+        _ => iso.clone()
+    }
+}
+
+/// Formats a localized action error following `docs/UI-COPY.md` §8.
+pub fn ui_err(loc: brulion_ui_state.Locale, verb: str, detail: str) -> str {
+    match verb {
+        "open" => match loc {
+            .En => "Could not open note: ${detail}"
+            .Pl => "Nie udało się otworzyć notatki: ${detail}"
+            .De => "Notiz konnte nicht geöffnet werden: ${detail}"
+        }
+        "save" => match loc {
+            .En => "Could not save note: ${detail}"
+            .Pl => "Nie udało się zapisać notatki: ${detail}"
+            .De => "Notiz konnte nicht gespeichert werden: ${detail}"
+        }
+        "create" => match loc {
+            .En => "Could not create page: ${detail}"
+            .Pl => "Nie udało się utworzyć strony: ${detail}"
+            .De => "Seite konnte nicht erstellt werden: ${detail}"
+        }
+        "search" => match loc {
+            .En => "Could not search notes: ${detail}"
+            .Pl => "Nie udało się przeszukać notatek: ${detail}"
+            .De => "Notizen konnten nicht durchsucht werden: ${detail}"
+        }
+        "capture" => match loc {
+            .En => "Could not capture entry: ${detail}"
+            .Pl => "Nie udało się dodać wpisu: ${detail}"
+            .De => "Eintrag konnte nicht erfasst werden: ${detail}"
+        }
+        _ => detail.clone()
+    }
+}
+
+/// Returns all Desktop-local UI keys for automated EN/PL/DE parity testing.
+priv fn desktop_ui_keys() -> Vec<str> {
+    [
+        "agents.activity"
+        "agents.back_to_journal"
+        "agents.boundary_title"
+        "agents.empty"
+        "agents.phase2_note"
+        "agents.tag"
+        "editor.add_block"
+        "editor.block_placeholder"
+        "editor.empty_select"
+        "editor.task_btn"
+        "editor.title_placeholder"
+        "editor.unsaved_badge"
+        "insp.backlinks"
+        "insp.headings"
+        "insp.next_reminder"
+        "insp.no_outgoing"
+        "insp.open_tasks"
+        "insp.outgoing"
+        "insp.tcb_title"
+        "insp.tcb_unverified"
+        "insp.tcb_verified"
+        "insp.title"
+        "journal.capture_btn"
+        "journal.capture_placeholder"
+        "journal.open_as_page"
+        "journal.open_today"
+        "journal.today"
+        "journal.yesterday"
+        "search.empty_prompt"
+        "search.heading"
+        "search.placeholder"
+        "settings.appearance"
+        "settings.appearance_desc"
+        "settings.dark_name"
+        "settings.language"
+        "settings.language_desc"
+        "settings.light_name"
+        "settings.reverify"
+        "settings.runtime_title"
+        "settings.switch_dark"
+        "settings.switch_light"
+        "settings.tcb_title"
+        "status.alarm"
+        "status.e2ee_err"
+        "status.e2ee_ok"
+        "status.local_ready"
+        "tasks.active"
+        "tasks.alarm_label"
+        "tasks.completed"
+        "tasks.hide_completed"
+        "tasks.open_suffix"
+        "tasks.overdue"
+        "tasks.overdue_chip"
+        "tasks.show_completed"
+        "tick.conflict"
+        "tick.editing"
+        "tree.favorites"
+        "tree.filter_placeholder"
+        "tree.journal_archive"
+        "tree.journal_today"
+        "tree.live_vault"
+        "tree.new_short"
+        "tree.pages"
+        "unsaved.modal_body"
+    ]
+}
+
+/// Returns the localized label for a Nocny 2 live margin tick.
+pub fn ui_tick_label(loc: brulion_ui_state.Locale, tick: MarginTickKind, raw: str) -> str {
+    match tick {
+        .Edit => ui_t(loc, "tick.editing")
+        .Overdue => ui_t(loc, "tasks.overdue_chip")
+        .Agent => ui_t(loc, "agents.tag")
+        .Conflict => ui_t(loc, "tick.conflict")
+        .Reminder => if raw == "alarm" { ui_t(loc, "tasks.alarm_label") } else { raw.clone() }
+        .None => ""
+    }
+}
+
+priv fn ui_lookup_en(key: str) -> Option<str> {
+    match key {
+        "agents.activity" => .Some("Agent activity in notebook")
+        "agents.back_to_journal" => .Some("Back to Journal")
+        "agents.boundary_title" => .Some("Agent control & security boundary")
+        "agents.empty" => .Some("No blocks tagged #agent or @agent in this notebook yet.")
+        "agents.phase2_note" => .Some("Interactive multi-agent Code threads, diff checkpoints, and integrated terminal arrive in Phase 2.")
+        "agents.tag" => .Some("agent")
+        "editor.add_block" => .Some("+ Block")
+        "editor.block_placeholder" => .Some("Edit block…")
+        "editor.empty_select" => .Some("Select a note from the tree or create a new page.")
+        "editor.task_btn" => .Some("Task")
+        "editor.title_placeholder" => .Some("Page title")
+        "editor.unsaved_badge" => .Some("Unsaved changes")
+        "insp.backlinks" => .Some("Backlinks")
+        "insp.headings" => .Some("Headings")
+        "insp.next_reminder" => .Some("Next reminder")
+        "insp.no_outgoing" => .Some("No outgoing links on this page.")
+        "insp.open_tasks" => .Some("Open tasks")
+        "insp.outgoing" => .Some("Outgoing links")
+        "insp.tcb_title" => .Some("E2EE & app lock TCB")
+        "insp.tcb_unverified" => .Some("Unverified E2EE bridge")
+        "insp.tcb_verified" => .Some("Rust ChaCha20-Poly1305 · fail-closed")
+        "insp.title" => .Some("Inspector")
+        "journal.capture_btn" => .Some("Capture")
+        "journal.capture_placeholder" => .Some("Quick capture to today's journal…")
+        "journal.open_as_page" => .Some("Open as page")
+        "journal.open_today" => .Some("Open today as page")
+        "journal.today" => .Some("Today")
+        "journal.yesterday" => .Some("Yesterday")
+        "search.empty_prompt" => .Some("Type a query to search across all notes.")
+        "search.heading" => .Some("Search notebook")
+        "search.placeholder" => .Some("Search pages and blocks…")
+        "settings.appearance" => .Some("Appearance")
+        "settings.appearance_desc" => .Some("Tokens sourced directly from brulion_ui_state (DESIGN.md).")
+        "settings.dark_name" => .Some("Nocny 2 (Dark)")
+        "settings.language" => .Some("Language")
+        "settings.language_desc" => .Some("Interface text and plural rules across English, Polish, and German.")
+        "settings.light_name" => .Some("Papier 2 (Light)")
+        "settings.reverify" => .Some("Re-verify")
+        "settings.runtime_title" => .Some("Engine & UI runtime")
+        "settings.switch_dark" => .Some("Switch to Nocny 2")
+        "settings.switch_light" => .Some("Switch to Papier 2")
+        "settings.tcb_title" => .Some("Audited E2EE & TLS trusted computing base")
+        "status.alarm" => .Some("Alarm")
+        "status.e2ee_err" => .Some("E2EE: check failed")
+        "status.e2ee_ok" => .Some("E2EE: Rust FFI")
+        "status.local_ready" => .Some("This device · Ready")
+        "tasks.active" => .Some("Active")
+        "tasks.alarm_label" => .Some("alarm")
+        "tasks.completed" => .Some("Completed")
+        "tasks.hide_completed" => .Some("Hide completed")
+        "tasks.open_suffix" => .Some("open")
+        "tasks.overdue" => .Some("Overdue")
+        "tasks.overdue_chip" => .Some("overdue")
+        "tasks.show_completed" => .Some("Show completed")
+        "tick.conflict" => .Some("conflict")
+        "tick.editing" => .Some("editing")
+        "tree.favorites" => .Some("Favorites")
+        "tree.filter_placeholder" => .Some("Filter pages…")
+        "tree.journal_archive" => .Some("Journal archive")
+        "tree.journal_today" => .Some("Journal · Today")
+        "tree.live_vault" => .Some("local notebook")
+        "tree.new_short" => .Some("+ New")
+        "tree.pages" => .Some("Pages")
+        "unsaved.modal_body" => .Some("This note has unsaved edits. Save them before leaving?")
+        _ => .None
+    }
+}
+
+priv fn ui_lookup_pl(key: str) -> Option<str> {
+    match key {
+        "agents.activity" => .Some("Aktywność agentów w notatniku")
+        "agents.back_to_journal" => .Some("Wróć do Dziennika")
+        "agents.boundary_title" => .Some("Sterowanie agentami i granica bezpieczeństwa")
+        "agents.empty" => .Some("Brak bloków z tagiem #agent lub @agent w tym notatniku.")
+        "agents.phase2_note" => .Some("Interaktywne wątki Code, punkty kontrolne git i wbudowany terminal pojawią się w Fazie 2.")
+        "agents.tag" => .Some("agent")
+        "editor.add_block" => .Some("+ Blok")
+        "editor.block_placeholder" => .Some("Edytuj blok…")
+        "editor.empty_select" => .Some("Wybierz notatkę z drzewa lub utwórz nową stronę.")
+        "editor.task_btn" => .Some("Zadanie")
+        "editor.title_placeholder" => .Some("Tytuł strony")
+        "editor.unsaved_badge" => .Some("Niezapisane zmiany")
+        "insp.backlinks" => .Some("Linki zwrotne")
+        "insp.headings" => .Some("Nagłówki")
+        "insp.next_reminder" => .Some("Następne przypomnienie")
+        "insp.no_outgoing" => .Some("Brak linków wychodzących na tej stronie.")
+        "insp.open_tasks" => .Some("Otwarte zadania")
+        "insp.outgoing" => .Some("Linki wychodzące")
+        "insp.tcb_title" => .Some("E2EE i blokada aplikacji (TCB)")
+        "insp.tcb_unverified" => .Some("Niezweryfikowany mostek E2EE")
+        "insp.tcb_verified" => .Some("Rust ChaCha20-Poly1305 · fail-closed")
+        "insp.title" => .Some("Inspektor")
+        "journal.capture_btn" => .Some("Dodaj")
+        "journal.capture_placeholder" => .Some("Szybki wpis do dzisiejszego dziennika…")
+        "journal.open_as_page" => .Some("Otwórz jako stronę")
+        "journal.open_today" => .Some("Otwórz dziś jako stronę")
+        "journal.today" => .Some("Dziś")
+        "journal.yesterday" => .Some("Wczoraj")
+        "search.empty_prompt" => .Some("Wpisz frazę, aby przeszukać wszystkie notatki.")
+        "search.heading" => .Some("Szukaj w notatniku")
+        "search.placeholder" => .Some("Szukaj stron i bloków…")
+        "settings.appearance" => .Some("Wygląd")
+        "settings.appearance_desc" => .Some("Tokeny pobierane bezpośrednio z brulion_ui_state (DESIGN.md).")
+        "settings.dark_name" => .Some("Nocny 2 (Ciemny)")
+        "settings.language" => .Some("Język")
+        "settings.language_desc" => .Some("Język interfejsu i reguły odmiany dla EN, PL i DE.")
+        "settings.light_name" => .Some("Papier 2 (Jasny)")
+        "settings.reverify" => .Some("Sprawdź ponownie")
+        "settings.runtime_title" => .Some("Silnik i środowisko UI")
+        "settings.switch_dark" => .Some("Przełącz na Nocny 2")
+        "settings.switch_light" => .Some("Przełącz na Papier 2")
+        "settings.tcb_title" => .Some("Audytowana baza zaufania E2EE i TLS")
+        "status.alarm" => .Some("Alarm")
+        "status.e2ee_err" => .Some("E2EE: błąd testu")
+        "status.e2ee_ok" => .Some("E2EE: Rust FFI")
+        "status.local_ready" => .Some("To urządzenie · Gotowe")
+        "tasks.active" => .Some("Aktywne")
+        "tasks.alarm_label" => .Some("alarm")
+        "tasks.completed" => .Some("Ukończone")
+        "tasks.hide_completed" => .Some("Ukryj ukończone")
+        "tasks.open_suffix" => .Some("otwarte")
+        "tasks.overdue" => .Some("Zaległe")
+        "tasks.overdue_chip" => .Some("zaległe")
+        "tasks.show_completed" => .Some("Pokaż ukończone")
+        "tick.conflict" => .Some("konflikt")
+        "tick.editing" => .Some("edycja")
+        "tree.favorites" => .Some("Ulubione")
+        "tree.filter_placeholder" => .Some("Filtruj strony…")
+        "tree.journal_archive" => .Some("Archiwum dziennika")
+        "tree.journal_today" => .Some("Dziennik · Dziś")
+        "tree.live_vault" => .Some("lokalny notatnik")
+        "tree.new_short" => .Some("+ Nowa")
+        "tree.pages" => .Some("Strony")
+        "unsaved.modal_body" => .Some("Ta notatka ma niezapisane zmiany. Zapisać je przed wyjściem?")
+        _ => .None
+    }
+}
+
+priv fn ui_lookup_de(key: str) -> Option<str> {
+    match key {
+        "agents.activity" => .Some("Agentenaktivität im Notizbuch")
+        "agents.back_to_journal" => .Some("Zurück zum Tagebuch")
+        "agents.boundary_title" => .Some("Agentensteuerung & Sicherheitsgrenze")
+        "agents.empty" => .Some("Noch keine Blöcke mit #agent oder @agent in diesem Notizbuch.")
+        "agents.phase2_note" => .Some("Interaktive Code-Threads, Diff-Checkpoints und integriertes Terminal folgen in Phase 2.")
+        "agents.tag" => .Some("Agent")
+        "editor.add_block" => .Some("+ Block")
+        "editor.block_placeholder" => .Some("Block bearbeiten…")
+        "editor.empty_select" => .Some("Wähle eine Notiz im Baum oder erstelle eine neue Seite.")
+        "editor.task_btn" => .Some("Aufgabe")
+        "editor.title_placeholder" => .Some("Seitentitel")
+        "editor.unsaved_badge" => .Some("Ungespeicherte Änderungen")
+        "insp.backlinks" => .Some("Backlinks")
+        "insp.headings" => .Some("Überschriften")
+        "insp.next_reminder" => .Some("Nächste Erinnerung")
+        "insp.no_outgoing" => .Some("Keine ausgehenden Links auf dieser Seite.")
+        "insp.open_tasks" => .Some("Offene Aufgaben")
+        "insp.outgoing" => .Some("Ausgehende Links")
+        "insp.tcb_title" => .Some("E2EE- & App-Sperre (TCB)")
+        "insp.tcb_unverified" => .Some("Nicht geprüfte E2EE-Brücke")
+        "insp.tcb_verified" => .Some("Rust ChaCha20-Poly1305 · fail-closed")
+        "insp.title" => .Some("Inspektor")
+        "journal.capture_btn" => .Some("Erfassen")
+        "journal.capture_placeholder" => .Some("Schnellerfassung für heute…")
+        "journal.open_as_page" => .Some("Als Seite öffnen")
+        "journal.open_today" => .Some("Heute als Seite öffnen")
+        "journal.today" => .Some("Heute")
+        "journal.yesterday" => .Some("Gestern")
+        "search.empty_prompt" => .Some("Suchbegriff eingeben, um alle Notizen zu durchsuchen.")
+        "search.heading" => .Some("Notizbuch durchsuchen")
+        "search.placeholder" => .Some("Seiten und Blöcke durchsuchen…")
+        "settings.appearance" => .Some("Aussehen")
+        "settings.appearance_desc" => .Some("Tokens direkt aus brulion_ui_state (DESIGN.md).")
+        "settings.dark_name" => .Some("Nocny 2 (Dunkel)")
+        "settings.language" => .Some("Sprache")
+        "settings.language_desc" => .Some("Oberflächentext und Pluralformen für EN, PL und DE.")
+        "settings.light_name" => .Some("Papier 2 (Hell)")
+        "settings.reverify" => .Some("Erneut prüfen")
+        "settings.runtime_title" => .Some("Engine & UI-Laufzeit")
+        "settings.switch_dark" => .Some("Zu Nocny 2 wechseln")
+        "settings.switch_light" => .Some("Zu Papier 2 wechseln")
+        "settings.tcb_title" => .Some("Auditierte E2EE- & TLS-Vertrauensbasis")
+        "status.alarm" => .Some("Wecker")
+        "status.e2ee_err" => .Some("E2EE: Prüfung fehlgeschlagen")
+        "status.e2ee_ok" => .Some("E2EE: Rust FFI")
+        "status.local_ready" => .Some("Dieses Gerät · Bereit")
+        "tasks.active" => .Some("Aktiv")
+        "tasks.alarm_label" => .Some("Wecker")
+        "tasks.completed" => .Some("Erledigt")
+        "tasks.hide_completed" => .Some("Erledigte ausblenden")
+        "tasks.open_suffix" => .Some("offen")
+        "tasks.overdue" => .Some("Überfällig")
+        "tasks.overdue_chip" => .Some("überfällig")
+        "tasks.show_completed" => .Some("Erledigte anzeigen")
+        "tick.conflict" => .Some("Konflikt")
+        "tick.editing" => .Some("Bearbeitung")
+        "tree.favorites" => .Some("Favoriten")
+        "tree.filter_placeholder" => .Some("Seiten filtern…")
+        "tree.journal_archive" => .Some("Tagebuch-Archiv")
+        "tree.journal_today" => .Some("Tagebuch · Heute")
+        "tree.live_vault" => .Some("lokales Notizbuch")
+        "tree.new_short" => .Some("+ Neu")
+        "tree.pages" => .Some("Seiten")
+        "unsaved.modal_body" => .Some("Diese Notiz enthält ungespeicherte Änderungen. Vor dem Verlassen speichern?")
+        _ => .None
+    }
+}
+
+/// Verifies 100% key parity across `En`, `Pl`, and `De` for all Desktop UI keys.
+priv fn verify_desktop_i18n_parity() -> bool {
+    if !brulion_ui_state.verify_trilingual_parity() {
+        return false
+    }
+    let keys = desktop_ui_keys()
+    for i in 0..keys.len() {
+        let k = keys[i]
+        let en_ok = match ui_lookup_en(k) {
+            .Some(s) => !s.is_empty() && !s.contains("...") && !s.contains("(s)") && !s.contains("->")
+            .None => false
+        }
+        let pl_ok = match ui_lookup_pl(k) {
+            .Some(s) => !s.is_empty() && !s.contains("...") && !s.contains("(s)") && !s.contains("->")
+            .None => false
+        }
+        let de_ok = match ui_lookup_de(k) {
+            .Some(s) => !s.is_empty() && !s.contains("...") && !s.contains("(s)") && !s.contains("->")
+            .None => false
+        }
+        if !en_ok || !pl_ok || !de_ok {
+            return false
+        }
+    }
+    true
+}

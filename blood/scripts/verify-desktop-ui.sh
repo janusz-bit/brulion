@@ -61,8 +61,12 @@ export WGPU_BACKEND="${WGPU_BACKEND:-vulkan}"
 "$BIN" --width 1440 --height 900 --theme dark --view settings --headless-render "$OUT_DIR/screenshots/desktop_nocny2_settings.png" --frames 1
 "$BIN" --width 1440 --height 900 --theme light --view journal --headless-render "$OUT_DIR/screenshots/desktop_papier2_journal.png" --frames 1
 "$BIN" --width 1440 --height 900 --theme light --view page --page "Projects/Native GUI Roadmap.md" --headless-render "$OUT_DIR/screenshots/desktop_papier2_editor.png" --frames 1
+"$BIN" --width 1440 --height 900 --theme dark --lang pl --view journal --headless-render "$OUT_DIR/screenshots/desktop_nocny2_journal_pl.png" --frames 1
+"$BIN" --width 1440 --height 900 --theme dark --view page --page "Projects/Native GUI Roadmap.md" --focus-mode --headless-render "$OUT_DIR/screenshots/desktop_nocny2_focus_mode.png" --frames 1
+"$BIN" --width 820 --height 1024 --theme dark --view journal --headless-render "$OUT_DIR/screenshots/desktop_nocny2_tablet_820.png" --frames 1
+"$BIN" --width 412 --height 915 --theme dark --view journal --headless-render "$OUT_DIR/screenshots/desktop_nocny2_narrow_412.png" --frames 1
 
-echo "==> 4. Verifying rendered PNG pixel telemetry across all 11 Desktop views..."
+echo "==> 4. Verifying rendered PNG pixel telemetry across all 15 Desktop views..."
 python3 - "$OUT_DIR/screenshots" <<'PY'
 import os, struct, sys, zlib
 
@@ -121,24 +125,28 @@ def read_png_rgba(path):
     return w, h, bpp, recon
 
 checks = [
-    ("desktop_nocny2_journal.png", True, True),
-    ("desktop_nocny2_editor.png", True, True),
-    ("desktop_nocny2_editor_dirty.png", True, True),
-    ("desktop_nocny2_unsaved_modal.png", True, True),
-    ("desktop_nocny2_all_pages.png", True, True),
-    ("desktop_nocny2_tasks.png", True, True),
-    ("desktop_nocny2_search.png", True, True),
-    ("desktop_nocny2_agents.png", True, False),
-    ("desktop_nocny2_settings.png", True, True),
-    ("desktop_papier2_journal.png", False, True),
-    ("desktop_papier2_editor.png", False, True),
+    ("desktop_nocny2_journal.png", True, True, 1280, 800),
+    ("desktop_nocny2_editor.png", True, True, 1280, 800),
+    ("desktop_nocny2_editor_dirty.png", True, True, 1280, 800),
+    ("desktop_nocny2_unsaved_modal.png", True, True, 1280, 800),
+    ("desktop_nocny2_all_pages.png", True, True, 1280, 800),
+    ("desktop_nocny2_tasks.png", True, True, 1280, 800),
+    ("desktop_nocny2_search.png", True, True, 1280, 800),
+    ("desktop_nocny2_agents.png", True, False, 1280, 800),
+    ("desktop_nocny2_settings.png", True, True, 1280, 800),
+    ("desktop_papier2_journal.png", False, True, 1280, 800),
+    ("desktop_papier2_editor.png", False, True, 1280, 800),
+    ("desktop_nocny2_journal_pl.png", True, True, 1280, 800),
+    ("desktop_nocny2_focus_mode.png", True, False, 1280, 800),
+    ("desktop_nocny2_tablet_820.png", True, True, 800, 900),
+    ("desktop_nocny2_narrow_412.png", True, True, 400, 800),
 ]
 
-for name, is_dark, require_coral in checks:
+for name, is_dark, require_coral, min_w, min_h in checks:
     path = os.path.join(shot_dir, name)
     assert os.path.isfile(path), f"missing screenshot {path}"
     w, h, bpp, px = read_png_rgba(path)
-    assert w >= 1280 and h >= 800, f"{name}: unexpected size {w}x{h}"
+    assert w >= min_w and h >= min_h, f"{name}: unexpected size {w}x{h} (expected >= {min_w}x{min_h})"
     ground_hits = coral_hits = ink_hits = 0
     for y in range(0, h, 4):
         row = y * w * bpp
@@ -166,4 +174,5 @@ for name, is_dark, require_coral in checks:
     assert ink_hits > 100, f"{name}: missing rendered text ink pixels"
 PY
 
-echo "==> ALL 11 DESKTOP BLOOD pkg/ui VIEWS AND HEADLESS PNG VERIFICATIONS PASSED!"
+echo "==> ALL 15 DESKTOP BLOOD pkg/ui VIEWS AND HEADLESS PNG VERIFICATIONS PASSED!"
+
