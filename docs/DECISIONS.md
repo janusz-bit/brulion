@@ -27,48 +27,60 @@ project, add a line here in the same commit.
 
 ## Paused
 
-* **2026-12-27 — Replacing Tauri v2 with standalone native GUI shells (`blood/native-shells/`).**
-  The user decided to keep Tauri v2 + React 19 (`web/`) as Brulion's shipped UI shell and instead
-  integrate the Blood (`v0.0.24`) C11 ABI engine (`libbrulion_blood`) inside `src-tauri/` (see
-  Chosen below). The Wave 5 native GUI prototypes (`blood/native-shells/{linux-gtk4,apple-swiftui,android-compose,windows-winui3}`)
-  and generated clients (`blood/native-clients/`) stay in the branch as paused reference artifacts.
+* **2026-12-27 — Separate per-OS desktop native GUI shells (`blood/native-shells/{linux-gtk4,apple-swiftui,windows-winui3}`).**
+  Superseded by the 2026-12-27 two-GUI decision below (one unified Desktop GUI in Blood `pkg/ui`
+  for Linux/macOS/Windows + one dedicated Mobile GUI in Kotlin / Jetpack Compose). Those three
+  Wave 5 prototypes and generated clients (`blood/native-clients/`) stay in the repository as
+  reference artifacts, while `blood/native-shells/android-compose/` serves as the JNI seed for the
+  Mobile GUI.
 * **2026-12-03 — Atrament in C++.** "Not needed in my project, and a large expense; maybe later."
   The app draws with Qt again (`AppSettings::atramentPaused()`), the switches are hidden. Its Rust
   port (`atrament-rs`) was later superseded as the target UI by Tauri v2 (2026-12-07). docs/ATRAMENT.md.
 
 ## Chosen
 
-* **2026-12-27 — Keep Tauri v2 + React 19 (`web/`) and embed the Blood (`v0.0.24`) C11 ABI engine
-  (`libbrulion_blood`) inside `src-tauri/` (branch `feat/blood-migration`, Draft PR #1095).**
-  Instead of rewriting the shipped UI into separate native GUI toolkits, Brulion keeps its unified
-  Tauri v2 shell and React 19 frontend (`web/`) untouched while integrating `libbrulion_blood.{so,a}`
-  directly into `src-tauri/` (`src-tauri/src/blood_engine.rs`, opt-in `--features blood-engine` with
-  zero new Cargo dependencies plus Linux runtime `libloading` via `BRULION_BLOOD_LIB`). Verified
-  contract-exact RPCs (`writing.diff`, single-chunk `qr.encode`, timezone-anchored `dates.parse`)
-  route live through Blood in `Active` mode (with `Shadow` differential verification and `Off`
-  kill-switch), while all 12 audited E2EE/app-lock RPCs (`encryption.*`, `lock.*`) and TLS remain
-  unconditionally pinned to audited Rust. Status is exposed via `blood_engine_status` and
-  unlocked remote-control `app state` (`bloodEngine`). See `docs/TAURI.md` and
-  `docs/BLOOD-MIGRATION-REPORT.md`.
-* **2026-12-26 — Staged Blood migration prototype (Waves 1–5, branch `feat/blood-migration`, Draft PR #1095).**
-  Evaluates migrating Brulion incrementally to [Blood](https://github.com/anomalyco/blood)
-  (`v0.0.24`) without stubs or regressions: twenty-eight pure-Blood packages (`blood/packages/*`,
-  `100,586` `.blood` LOC incl. isolated bridge + `10,208` LOC of native C11/JS/Swift/Kotlin/JNI/C#
-  bindings & shells = `110,794` LOC, `0` `blood lint` findings, `217/217` Blood tests, 29
-  machine-checked `pkg/verify` theorems with 114 fail-first mutation gates, `caps: []` on 25/28
-  packages, zero `std.crypto` imports) covering **all 229 canonical RPCs** (**217 `NativeBlood` +
-  12 `RustCryptoFfi` + 0 deferred**), standalone `brulion-blood` CLI (`6.84 MiB` `-Oz --lto=thin`,
-  39 commands, 26 `blood bench` kernels), native **C11 ABI (`libbrulion_blood.so` `3.27 MiB`
-  linking only `libc.so.6` + `libbrulion_blood.a` + `contracts/brulion_ffi.h` compat adapter, 384+384
-  live C11 assertions)**, freestanding **Browser WebAssembly (`brulion-blood.wasm`, `986.4 KiB`
-  gzip-9, `0` imports, 98 live Node 22 assertions)**, pure-Blood **UI State/Tokens/i18n**
-  (`brulion_ui_state`), **4-platform contract codegen** (`brulion_codegen`), **zero-C retained-frame
-  TUI** (`brulion_tui`), and **all 4 native platform UI shells** (`blood/native-shells/`, live
-  verified across Linux GTK4 C11, Android OpenJDK 21 JNI, and Windows .NET 10 P/Invoke), paired
-  with the isolated C11 ABI bridge (`blood/ffi-bridge/`) delegating audited E2EE (`chacha20poly1305`
-  / `argon2`, memory + disk `.mdenc`), TLS (`rustls`), and external Luau/WASM/LLM runtimes to
-  `libbrulion_platform_ffi.so` over a compile-time `linear` `RustSession` handle. `rust/`, `web/`,
-  and `contracts/` remain untouched during Waves 1–5. See `docs/BLOOD-MIGRATION-REPORT.md`.
+* **2026-12-27 — Two-GUI native rewrite: one unified Desktop GUI (`Blood pkg/ui`) and one
+  dedicated Mobile GUI (`Kotlin / Jetpack Compose` / Compose Multiplatform), started in a fresh
+  thread while Tauri v2 continues shipping.** The user decided to replace the WebView UI across two
+  focused codebases rather than four separate per-OS shells:
+  * **Desktop (Linux/NixOS, macOS, Windows):** **Blood `pkg/ui`** (official pure-Blood GPU UI
+    library over Vulkan/`wgpu`, Metal, and Win32/D3D12 with built-in text/editor, canvas, terminal,
+    accessibility, and headless PNG verification), calling `brulion_shell` and `brulion_ui_state`
+    directly in Blood while delegating audited E2EE (`encryption.*`/`lock.*`) and TLS (`rustls`) to
+    Rust via `blood/ffi-bridge/`.
+  * **Mobile (Android first, extensible to iOS via Compose Multiplatform):** **Kotlin + Jetpack
+    Compose** backed by `libbrulion_blood` via JNI/C11 ABI + audited Rust E2EE/TLS FFI, directly
+    reusing `src-tauri/plugins/brulion-android` native Kotlin services (exact alarms, reminders,
+    home-screen widgets, all-files storage, camera scanner) and building on the verified
+    `blood/native-shells/android-compose/` bridge.
+  * Until both new GUIs achieve feature parity and pass automated E2E QA, **Tauri v2 + React 19
+    (`web/`)** remains the shipped release UI (`v0.56.0+`).
+* **2026-12-27 — Blood migration Waves 1–8 and Tauri v2 (`src-tauri/`) C11 ABI engine integration
+  (PR #1095).** Delivers 36 pure-[Blood](https://github.com/anomalyco/blood) (`v0.0.24`) workspace
+  packages (`33/36` `caps: []`, zero `std.crypto` imports, `0` `blood lint` findings) + isolated
+  audited-E2EE C11 FFI bridge (`blood/ffi-bridge/`) + 6 isolated `wasm32-unknown` plugin packages
+  (`blood/wasm-plugins/`) totaling **`155,989` `.blood` LOC** (`167,636` total LOC incl. native
+  bindings/harnesses), **`312/312` passing Blood tests**, **37 formal `pkg/verify` theorems**, and
+  **178 fail-first mutation gates**, covering **all 229 canonical RPCs** (**217 `NativeBlood` + 12
+  `RustCryptoFfi` + 0 deferred**), auxiliary domain crates (`brulion_{viz,docs,analytics,devtools,
+  publish,tsgen}` with byte-identical `151,439 B` `protocol.generated.ts` parity), standalone
+  `brulion-blood` CLI (`7.69 MiB` `-Oz --lto=thin`, 50 commands, 32 benches), `libbrulion_blood.so`
+  (`3.45 MiB`, `libc.so.6` only), freestanding Browser WASM (`986.4 KiB` gzip-9, `0` imports), all
+  **4 built-in WASM plugins** compiled from pure Blood (`1,707,816 B`, `-1.0%` vs Rust, 0 WASI, 0
+  SIMD128) and executed live inside unmodified Rust `wasmi 2.0.5`, and **11 contract-exact live
+  RPCs** embedded in `src-tauri/` (`src-tauri/src/blood_engine.rs`, opt-in `--features blood-engine`
+  plus Linux `libloading` via `BRULION_BLOOD_LIB`, `Active`/`Shadow`/`Off` modes, App Lock &
+  `.mdenc` TCB guards, `34/34` live desktop E2E tests under `Xvfb`). All 12 audited E2EE/app-lock
+  RPCs (`encryption.*`, `lock.*`) and TLS remain unconditionally pinned to audited Rust. See
+  `docs/TAURI.md` and `docs/BLOOD-MIGRATION-REPORT.md`.
+* **2026-12-26 — Desktop file & folder access follows Variant A (dedicated Files toggle in the left
+  Rail + upgraded resizable `PageTree` explorer).** Chosen over a floating flyout overlay (Variant
+  B) and pinned folder shortcuts in the Rail (Variant C): desktop keeps a single dedicated **Files**
+  toggle pinned at the top of the left Rail (working even when the tab bar is hidden), backed by a
+  resizable `PageTree` with **Files | Bookmarks | Recent** tabs, live inline filter, optional all
+  file types, drag & drop + full folder CRUD, clickable note breadcrumbs, a **Threads | Files** tab
+  in Agents, and vault-jailed OS file-manager reveal. Phone chrome stays unchanged. Tracked in
+  `TODO.md` ("Desktop file & folder explorer (Variant A)").
 * **2026-12-26 — Prepare Brulion incrementally for native platform UIs (SwiftUI, Jetpack Compose,
   GTK4/Libadwaita, WinUI 3) while keeping Web/WASM and leaving the shipped Tauri v2 GUI untouched
   during preparation.** Backend host foundations move out of `src-tauri/` into the Tauri-free
