@@ -186,6 +186,34 @@ debug build of the pull request's merge commit; `up` prints its commit and CI ru
   `node scripts/desktop-qa-sweep.mjs --run --name <name> --out /tmp/brulion-desktop-qa` (`app state`
   also exposes live `qaCoverage` and `layoutHealth`).
 
+## Native Desktop GUI (Blood `pkg/ui` — parallel Phase 1)
+
+While production Tauri v2 + `web/` remains shipped unchanged (`docs/DECISIONS.md`), the unified
+native Desktop rewrite in `blood/packages/brulion_desktop_ui/` is built, tested, and screenshotted
+through `blood/scripts/verify-desktop-ui.sh` (Blood `pkg/ui` + `brulion_shell` + `brulion_ui_state`
++ audited Rust E2EE/TLS FFI via `blood/ffi-bridge/`):
+
+```bash
+export PATH="$HOME/.local/blood:$PATH"
+./blood/scripts/verify-desktop-ui.sh
+```
+
+What it verifies in one pass (no display server required; uses headless wgpu-native Vulkan/Lavapipe):
+
+- `blood --all-errors check`, `blood lint brulion_desktop_ui`, and headless `pkg/ui` tests
+  (`blood/packages/brulion_desktop_ui/gui_desktop_tests.blood`, including `ui.lint_layout` across
+  all 9 desktop views, inspector tabs, and the Unsaved Changes modal).
+- Builds the native binary and renders **11 headless PNGs** at `1440x900@2x` covering every window,
+  dirty-draft state, modal, and both themes (Nocny 2 & Papier 2), verifying ground/coral/ink pixel
+  telemetry (`blood/packages/brulion_desktop_ui/build/screenshots/*.png`).
+- CLI flags supported by the built binary (`--headless-render <out.png>`): `--width`, `--height`,
+  `--theme dark|light`, `--view journal|page|allPages|tasks|search|agents|settings`,
+  `--page <path>`, `--query <text>`, `--inspector-tab outline|links|day`, `--demo-dirty`,
+  `--demo-unsaved-modal`, `--frames <N>`.
+- Always Read the generated PNGs before reporting a Desktop UI change; record the label
+  `native desktop (Blood pkg/ui headless)` alongside the commit SHA. Full Blood `pkg/ui` QA rules
+  live in `.agents/skills/desktop-qa/SKILL.md`.
+
 ## Android
 
 The remote control does not exist on Android. The app on an emulator or a phone is driven over adb

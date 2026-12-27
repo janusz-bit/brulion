@@ -1,0 +1,63 @@
+namespace brulion_desktop_ui
+
+// =============================================================================
+// Audited E2EE / App Lock / TLS TCB Verification Boundary
+//
+// Security invariant (docs/DECISIONS.md & docs/THREAT_MODEL.md, Theorem 17):
+//   - All 12 `encryption.*` and `lock.*` RPCs MUST fail closed inside pure-Blood
+//     `brulion_shell` (`error_code == "delegate_rust_ffi"`) and route exclusively
+//     to audited Rust (`brulion-platform-ffi` via `blood/ffi-bridge/`).
+//   - Unaudited Blood crypto (`std.crypto`, `pkg/tls`) is NEVER imported.
+// =============================================================================
+
+/// Runtime verification state of the hybrid Blood + audited-Rust E2EE/TLS boundary.
+@derive(Eq, Show)
+pub struct CryptoTcbStatus {
+    pub blood_fail_closed_verified: bool = false
+    pub encryption_route_ok: bool = false
+    pub lock_route_ok: bool = false
+    pub rust_ffi_contract: str = "contracts/brulion_ffi.h -> blood/ffi-bridge/"
+    pub summary: str = "Checking E2EE TCB..."
+}
+
+/// Returns `true` iff `method` belongs to the audited Rust cryptography / App Lock TCB.
+pub fn is_audited_crypto_rpc(method: str) -> bool {
+    let m = method.trim()
+    m.starts_with("encryption.") || m.starts_with("lock.")
+}
+
+/// Probes `brulion_shell.AppShell` to prove fail-closed delegation (`delegate_rust_ffi`)
+/// for both `encryption.*` and `lock.*` RPC namespaces.
+///
+/// Any non-fail-closed response surfaces an explicit error state rather than pretending
+/// encryption succeeded.
+pub fn verify_crypto_tcb(mut shell: brulion_shell.AppShell) -> CryptoTcbStatus needs { std.sys.Fs } {
+    let enc_rep = shell.call("encryption.status", "{}")
+    let lock_rep = shell.call("lock.status", "{}")
+
+    let enc_classified = is_audited_crypto_rpc("encryption.status")
+    let lock_classified = is_audited_crypto_rpc("lock.status")
+    let enc_ok = enc_classified
+        && !enc_rep.ok
+        && enc_rep.error_code == "delegate_rust_ffi"
+        && (enc_rep.route is brulion_shell.RpcRoute.RustCryptoFfi)
+    let lock_ok = lock_classified
+        && !lock_rep.ok
+        && lock_rep.error_code == "delegate_rust_ffi"
+        && (lock_rep.route is brulion_shell.RpcRoute.RustCryptoFfi)
+
+    let verified = enc_ok && lock_ok
+    let summary = if verified {
+        "E2EE/TLS: audited Rust FFI (fail-closed verified)"
+    } else {
+        "E2EE TCB WARNING: delegation check failed"
+    }
+
+    CryptoTcbStatus {
+        blood_fail_closed_verified: verified
+        encryption_route_ok: enc_ok
+        lock_route_ok: lock_ok
+        rust_ffi_contract: "contracts/brulion_ffi.h -> blood/ffi-bridge/"
+        summary
+    }
+}

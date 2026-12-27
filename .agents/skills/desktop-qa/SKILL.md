@@ -135,6 +135,34 @@ fails a full run (`--check-coverage`), so delete it when the finding is fixed.
    scripts/app-control.sh down --name qa
    ```
 
+## Native Desktop GUI QA (Blood `pkg/ui` — parallel Phase 1)
+
+When auditing or modifying the unified native desktop GUI (`blood/packages/brulion_desktop_ui/`),
+run the Blood `pkg/ui` verification pipeline in addition to (or instead of) the Tauri v2 sweep:
+
+```bash
+export PATH="$HOME/.local/blood:$PATH"
+./blood/scripts/verify-desktop-ui.sh
+(cd blood && blood --all-errors check && blood lint brulion_desktop_ui && blood test brulion_desktop_ui brulion_ui_state brulion_shell)
+```
+
+Checklist (zero-skip across every Phase 1 surface):
+
+1. **Automated layout & state checks (`blood/packages/brulion_desktop_ui/gui_desktop_tests.blood`):**
+   - `ui.lint_layout` with zero findings across all 9 views (`Journal`, `Page` + `Outline`/`Links`,
+     `AllPages`, `Tasks`, `Search`, `Agents`, `Settings`) and the Layer 3 `Unsaved Changes` modal.
+   - `DirtyDraftRegistry` protection on tab close, page switch, `+ New`, and dirty-tab resume.
+   - Fail-closed TCB check (`encryption.*` / `lock.*` delegated exclusively to audited Rust via
+     `blood/ffi-bridge/` and `contracts/brulion_ffi.h`).
+2. **Visual inspection of all 11 rendered PNGs** (`1440x900@2x` in
+   `blood/packages/brulion_desktop_ui/build/screenshots/*.png` — Read every frame directly):
+   `journal`, `editor`, `editor_dirty` (with `Links` inspector), `unsaved_modal`, `all_pages`,
+   `tasks`, `search`, `agents`, `settings` (Nocny 2) plus `journal` and `editor` (Papier 2).
+   Check for: hidden inactive pane toggles in `Settings`, no duplicate dates on journal tasks, no
+   tofu/raw metadata emoji in snippets or tasks, no unescaped hex codes parsed as `#tags`, and
+   proper Nocny 2 / Papier 2 surface contrast (`DESIGN.md`).
+3. **Production isolation:** verify `git diff main -- src-tauri web` stays empty until full parity.
+
 ## Reporting Rules
 
 - Never silently omit a view, Settings section, overlay, hover toolbar, dropdown, popover, context

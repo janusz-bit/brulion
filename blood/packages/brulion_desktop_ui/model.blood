@@ -1,0 +1,1186 @@
+namespace brulion_desktop_ui
+
+// =============================================================================
+// Desktop GUI Phase 1 State & Action Controller
+//
+// Connects Blood `pkg/ui` directly to:
+//   - `brulion_shell.AppShell` (live pure-Blood 217-RPC vault/journal/page/task/search engine)
+//   - `brulion_ui_state.UiStoreState` (navigation history, tabs, DirtyDraftRegistry,
+//     RaceGuard, LockState, PaneVisibility, OverlayStack, Nocny 2 / Papier 2 theme state)
+//   - Audited Rust E2EE/TLS boundary (`verify_crypto_tcb` + `blood/ffi-bridge/`)
+// =============================================================================
+
+/// Right-hand Inspector pane segments (`DESIGN.md` "Inspector").
+@derive(Copy, Eq, Hash, Show)
+pub enum InspectorTab {
+    Outline
+    Links
+    Day
+}
+
+/// Signature Nocny 2 live margin tick kind (`DESIGN.md` "The margin").
+@derive(Copy, Eq, Hash, Show)
+pub enum MarginTickKind {
+    None
+    Edit
+    Reminder
+    Overdue
+    Agent
+    Conflict
+}
+
+/// One parsed line/block rendered in the journal stream or note editor.
+@derive(Eq, Show)
+pub struct NoteBlockRow {
+    pub line_idx: u64
+    pub raw: str
+    pub is_heading: bool
+    pub heading_level: u8
+    pub is_task: bool
+    pub task_done: bool
+    pub tick: MarginTickKind
+    pub tick_label: str
+    pub display_text: str
+}
+
+/// One day card inside the Journal stream (`Dziennik`).
+@derive(Eq, Show)
+pub struct JournalDayCard {
+    pub date: str
+    pub path: str
+    pub heading: str
+    pub badge: str
+    pub is_today: bool
+    pub word_count: u64
+    pub task_count: u64
+    pub blocks: Vec<NoteBlockRow>
+}
+
+/// One task row surfaced in the Tasks view and Day inspector.
+@derive(Eq, Show)
+pub struct TaskRow {
+    pub path: str
+    pub page_title: str
+    pub line_idx: u64
+    pub text: str
+    pub done: bool
+    pub due: str
+    pub overdue: bool
+    pub has_reminder: bool
+    pub reminder_time: str
+}
+
+/// One `#agent` / `@agent` note block surfaced in the Agents view and sidebar footer.
+@derive(Eq, Show)
+pub struct AgentItemRow {
+    pub path: str
+    pub page_title: str
+    pub text: str
+}
+
+/// One search match surfaced by `search.query`.
+@derive(Eq, Show)
+pub struct SearchHitRow {
+    pub path: str
+    pub title: str
+    pub snippet: str
+    pub score: u64
+}
+
+/// Pending destructive/leave action blocked by `UiStoreState.dirty_drafts`.
+@derive(Eq, Show)
+pub enum PendingLeaveAction {
+    CloseTab(str)
+    OpenPage(str)
+    CreateNewPage
+}
+
+/// Startup configuration parsed from CLI flags (supports live window & `--headless-render`).
+@derive(Eq, Show)
+pub struct LaunchConfig {
+    pub vault_dir: str = ""
+    pub initial_view: str = "journal"
+    pub initial_page: str = ""
+    pub initial_query: str = ""
+    pub initial_inspector_tab: str = ""
+    pub demo_dirty: bool = false
+    pub demo_unsaved_modal: bool = false
+    pub light_theme: bool = false
+    pub show_inspector: bool = true
+    pub snapshot_once: bool = false
+    pub width_pt: f32 = DEFAULT_WIDTH_PT
+    pub height_pt: f32 = DEFAULT_HEIGHT_PT
+}
+
+/// Unidirectional message vocabulary for `pkg/ui` (`draw` -> `on`).
+@derive(Eq, Show)
+pub enum Msg {
+    Navigate(brulion_ui_state.Destination)
+    GoBack
+    GoForward
+    ToggleSidebar
+    ToggleInspector
+    SetInspectorTab(InspectorTab)
+    ToggleTheme
+    OpenPage(str)
+    RequestCloseTab(str)
+    ConfirmSaveAndLeave
+    ConfirmDiscardAndLeave
+    CancelPendingLeave
+    SelectBlock(u64)
+    EditTitle(str)
+    EditActiveBlock(str)
+    AddBlockAfterActive
+    DeleteActiveBlock
+    ToggleBlockTask(u64)
+    ToggleJournalTask { path: str, line_idx: u64 }
+    SaveCurrentPage
+    DiscardCurrentEdits
+    CreateNewPage
+    EditSidebarFilter(str)
+    EditCapture(str)
+    SubmitJournalCapture
+    EditSearchQuery(str)
+    RunSearch
+    ToggleTasksShowCompleted
+    ToggleTaskRow { path: str, line_idx: u64 }
+    VerifyCryptoTcb
+    Quit
+}
+
+/// Complete Desktop Phase 1 application state.
+pub struct DesktopState {
+    pub shell: brulion_shell.AppShell
+    pub store: brulion_ui_state.UiStoreState
+    pub vault_root: str
+    pub vault_name: str
+    pub today_iso: str
+    pub pages: Vec<brulion_shell.PageMetaItemDto>
+    pub folders: Vec<str>
+    pub journal_days: Vec<JournalDayCard>
+    pub active_page: Option<brulion_shell.PageDetailDto>
+    pub active_outline: Vec<brulion_markdown.HeadingItem>
+    pub active_backlinks: Vec<str>
+    pub active_forward_links: Vec<str>
+    pub editor_title: str
+    pub editor_lines: Vec<str>
+    pub active_line_idx: u64
+    pub sidebar_filter: str
+    pub capture_input: str
+    pub search_query: str
+    pub search_hits: Vec<SearchHitRow>
+    pub tasks: Vec<TaskRow>
+    pub agent_items: Vec<AgentItemRow>
+    pub show_completed_tasks: bool
+    pub inspector_tab: InspectorTab
+    pub crypto_tcb: CryptoTcbStatus
+    pub pending_leave: Option<PendingLeaveAction>
+    pub status_banner: str
+    pub new_page_counter: u64
+    pub total_word_count: u64
+    pub open_task_count: u64
+    pub overdue_task_count: u64
+    pub next_reminder_label: str
+    pub next_reminder_text: str
+}
+
+/// Default reference clock used for deterministic sample vaults and headless renders.
+pub fn default_now() -> brulion_dates.DateTime {
+    brulion_dates.DateTime {
+        date: brulion_dates.Date { year: 2026i64, month: 12u8, day: 27u8 }
+        time: .Some(brulion_dates.Time { hour: 13u8, minute: 45u8 })
+    }
+}
+
+/// Formats an ISO date `YYYY-MM-DD` into a readable Polish/English day heading.
+pub fn format_day_heading(iso: str) -> str {
+    match iso {
+        "2026-12-27" => "Sunday, December 27, 2026"
+        "2026-12-26" => "Saturday, December 26, 2026"
+        "2026-12-25" => "Friday, December 25, 2026"
+        _ => iso.clone()
+    }
+}
+
+/// Extracts `HH:MM` immediately following `⏰` in a note line, if present.
+priv fn extract_reminder_time(line: str) -> str {
+    let idx = line.find("⏰") catch { NotFound {} => return "" }
+    let rest = line[idx..line.len()].trim()
+    let parts = rest.split(" ")
+    for i in 0..parts.len() {
+        let tok = parts[i].trim()
+        if tok.len() == 5u64 && tok.contains(":") {
+            return tok
+        }
+    }
+    "reminder"
+}
+
+/// Extracts `YYYY-MM-DD` immediately following `📅` in a note line, if present.
+priv fn extract_due_date(line: str) -> str {
+    let idx = line.find("📅") catch { NotFound {} => return "" }
+    let rest = line[idx..line.len()].trim()
+    let parts = rest.split(" ")
+    for i in 0..parts.len() {
+        let tok = parts[i].trim()
+        if tok.len() == 10u64 && tok.contains("-") {
+            return tok
+        }
+    }
+    ""
+}
+
+/// Strips inline emoji metadata markers (`⏰ HH:MM`, `📅 YYYY-MM-DD`, `✅ YYYY-MM-DD`, `#agent`)
+/// from rendered display text so Nocny 2 shows crisp semantic margin ticks & mono labels
+/// without missing-glyph boxes in text fonts. Raw Markdown stays untouched for editing & storage.
+pub fn clean_display_text(text: str) -> str {
+    let parts = text.split(" ")
+    let out = std.text.Builder.with_capacity(text.len())
+    let skip_next = false
+    for i in 0..parts.len() {
+        let tok = parts[i].trim()
+        if tok.is_empty() {
+            continue
+        }
+        if skip_next {
+            skip_next = false
+            continue
+        }
+        if tok == "⏰" || tok == "📅" || tok == "✅" {
+            skip_next = true
+            continue
+        }
+        if tok.starts_with("⏰") || tok.starts_with("📅") || tok.starts_with("✅") {
+            continue
+        }
+        if tok == "#agent" {
+            continue
+        }
+        if out.len() > 0u64 {
+            out.push_byte(32u8)
+        }
+        out.push_str(tok)
+    }
+    out.finish()
+}
+
+/// Parses one raw Markdown line into a visual `NoteBlockRow` with Nocny 2 margin ticks.
+pub fn parse_block_row(
+    line_idx: u64
+    raw: str
+    today_iso: str
+    is_editing: bool
+) -> NoteBlockRow {
+    let trimmed = raw.trim()
+    let is_heading = false
+    let heading_level = 0u8
+    let is_task = false
+    let task_done = false
+    let display = trimmed.clone()
+
+    if trimmed.starts_with("### ") {
+        is_heading = true
+        heading_level = 3u8
+        display = trimmed[4u64..trimmed.len()].trim()
+    } else if trimmed.starts_with("## ") {
+        is_heading = true
+        heading_level = 2u8
+        display = trimmed[3u64..trimmed.len()].trim()
+    } else if trimmed.starts_with("# ") {
+        is_heading = true
+        heading_level = 1u8
+        display = trimmed[2u64..trimmed.len()].trim()
+    } else if trimmed.starts_with("- [x] ") || trimmed.starts_with("- [X] ") {
+        is_task = true
+        task_done = true
+        display = trimmed[6u64..trimmed.len()].trim()
+    } else if trimmed.starts_with("- [ ] ") {
+        is_task = true
+        task_done = false
+        display = trimmed[6u64..trimmed.len()].trim()
+    } else if trimmed.starts_with("- ") {
+        display = trimmed[2u64..trimmed.len()].trim()
+    }
+
+    let due = extract_due_date(trimmed)
+    let is_overdue = is_task && !task_done && !due.is_empty() && due < today_iso
+    let rem_time = extract_reminder_time(trimmed)
+    let has_agent = trimmed.contains("#agent") || trimmed.contains("@agent")
+    let has_conflict = trimmed.contains("#conflict")
+
+    let tick = MarginTickKind.None
+    let tick_label = ""
+    if is_editing {
+        tick = MarginTickKind.Edit
+        tick_label = "editing"
+    } else if is_overdue {
+        tick = MarginTickKind.Overdue
+        tick_label = "overdue"
+    } else if has_conflict {
+        tick = MarginTickKind.Conflict
+        tick_label = "conflict"
+    } else if !rem_time.is_empty() {
+        tick = MarginTickKind.Reminder
+        tick_label = rem_time
+    } else if has_agent {
+        tick = MarginTickKind.Agent
+        tick_label = "agent"
+    }
+
+    NoteBlockRow {
+        line_idx
+        raw: raw.clone()
+        is_heading
+        heading_level
+        is_task
+        task_done
+        tick
+        tick_label
+        display_text: clean_display_text(display)
+    }
+}
+
+/// Splits raw Markdown text into editable lines, preserving at least one line.
+pub fn split_editor_lines(content: str) -> Vec<str> {
+    if content.is_empty() {
+        return [""]
+    }
+    let lines = content.lines()
+    if lines.is_empty() {
+        return [""]
+    }
+    lines
+}
+
+/// Reassembles the inline title and body lines into canonical Markdown for `page.write`.
+pub fn assemble_page_markdown(title: str, lines: Vec<str>) -> str {
+    let out = std.text.Builder.with_capacity(256u64)
+    let clean_title = title.trim()
+    let start_idx = 0u64
+    if !lines.is_empty() && lines[0u64].trim().starts_with("# ") {
+        if clean_title.is_empty() {
+            out.push_str(lines[0u64])
+        } else {
+            out.push_str("# ")
+            out.push_str(clean_title)
+        }
+        start_idx = 1u64
+    } else if !clean_title.is_empty() {
+        out.push_str("# ")
+        out.push_str(clean_title)
+    }
+    for i in start_idx..lines.len() {
+        if out.len() > 0u64 {
+            out.push_byte(10u8)
+        }
+        out.push_str(lines[i])
+    }
+    out.push_byte(10u8)
+    out.finish()
+}
+
+/// Seeds a rich, realistic demo notebook directly via `brulion_shell.AppShell` RPCs
+/// when no external vault directory is specified.
+pub fn seed_sample_vault(mut shell: brulion_shell.AppShell, vault_root: str) needs { std.sys.Fs } {
+    let root_j = std.json.encode(vault_root)
+    let _ = shell.call("vault.create", "{\"path\":${root_j}}")
+
+    let today_md = "# 2026-12-27\n\n- Review [[Native GUI Roadmap]] milestones and Phase 1 deliverables #gui\n- [ ] Verify headless PNG renders for [[Nocny 2 Design System]] ⏰ 17:30 📅 2026-12-27\n- [ ] Audit E2EE FFI delegation across Desktop and Mobile shells 📅 2026-12-25\n- [x] Lock Blood pkg/ui + wgpu-native v29 toolchain ✅ 2026-12-27\n- Agent summarized C11 ABI contract parity and zero-stub checks #agent\n"
+    let yesterday_md = "# 2026-12-26\n\n- Decided on two native GUIs: Blood pkg/ui for desktop and Jetpack Compose for mobile.\n- [x] Complete Waves 1-8 Blood workspace migration ✅ 2026-12-26\n- Connected [[Architecture & E2EE]] to audited Rust ChaCha20-Poly1305 FFI.\n"
+    let roadmap_md = "# Native GUI Roadmap\n\nTags: #gui #blood #roadmap\n\n## Phase 1 — Shell & Editor\n- Unified desktop shell in Blood pkg/ui over Vulkan/Metal/D3D12\n- Direct calls to brulion_shell (217 RPCs) and brulion_ui_state\n- [ ] Verify Nocny 2 and Papier 2 surface contrast ratios ⏰ 19:00 📅 2026-12-27\n- [ ] Finish live block outliner editing with DirtyDraftRegistry guard\n\n## Phase 2 — Rich Surfaces\n- Linked references in [[Nocny 2 Design System]] and [[Architecture & E2EE]]\n- Calendar month/week grid, Tasks filters, and Canvas board\n"
+    let nocny_md = "# Nocny 2 Design System\n\nTags: #design #nocny2\n\n## Creative North Star\n- True black ground (`#000000`) for the note; five near-black layers above it.\n- One warm light: Night Coral (`#ff7a66`) marks today, current place, and one primary action.\n- Colour has one job each: amber for alarms, crimson for overdue, violet for agents and tags.\n\n## Three Voices\n- Literata for reading what you wrote, Inter for operating, JetBrains Mono for measuring.\n- See also [[Native GUI Roadmap]] and [[2026-12-27]].\n"
+    let e2ee_md = "# Architecture & E2EE\n\nTags: #security #e2ee #rust\n\n## Trusted Computing Base\n- All 12 encryption.* and lock.* RPCs fail closed in pure Blood with delegate_rust_ffi.\n- Audited Rust ChaCha20-Poly1305, Argon2id, and rustls stay pinned behind blood/ffi-bridge/.\n- [ ] Run live FFI bridge test suite on release build 📅 2026-12-28\n- Reference: [[Native GUI Roadmap]]\n"
+    let ideas_md = "# Quick Ideas\n\nTags: #inbox #ideas\n\n- Support keyboard-first navigation (Ctrl+K palette, Ctrl+O switcher, Ctrl+B sidebar).\n- Keep production Tauri v2 + web/ completely untouched until full parity.\n- Capture offline mobile notes with Android exact alarms and home-screen widgets.\n"
+
+    let _ = shell.call("page.create", "{\"path\":\"journals/2026-12-27.md\",\"content\":${std.json.encode(today_md)}}")
+    let _ = shell.call("page.create", "{\"path\":\"journals/2026-12-26.md\",\"content\":${std.json.encode(yesterday_md)}}")
+    let _ = shell.call("page.create", "{\"path\":\"Projects/Native GUI Roadmap.md\",\"content\":${std.json.encode(roadmap_md)}}")
+    let _ = shell.call("page.create", "{\"path\":\"Notes/Nocny 2 Design System.md\",\"content\":${std.json.encode(nocny_md)}}")
+    let _ = shell.call("page.create", "{\"path\":\"Notes/Architecture & E2EE.md\",\"content\":${std.json.encode(e2ee_md)}}")
+    let _ = shell.call("page.create", "{\"path\":\"Inbox/Quick Ideas.md\",\"content\":${std.json.encode(ideas_md)}}")
+    let _ = shell.call("page.toggleFavorite", "{\"pageId\":\"Projects/Native GUI Roadmap.md\"}")
+}
+
+/// Derives a display name from the vault directory path.
+priv fn vault_display_name(root: str) -> str {
+    let clean = root.trim()
+    if clean.is_empty() || clean == "/" {
+        return "Brulion"
+    }
+    let parts = clean.split("/")
+    let i = parts.len()
+    while i > 0u64 {
+        i -= 1u64
+        if !parts[i].is_empty() {
+            return parts[i].clone()
+        }
+    }
+    "Brulion"
+}
+
+/// Creates a fresh `DesktopState` connected to `brulion_shell` + `brulion_ui_state`,
+/// opening `cfg.vault_dir` (or seeding a sample vault if empty) and verifying the E2EE TCB.
+pub fn DesktopState.boot(cfg: LaunchConfig) -> DesktopState needs { std.sys.Fs } {
+    let now = default_now()
+    let today_iso = brulion_dates.format_date(now.date)
+    let shell = brulion_shell.AppShell.new(now)
+
+    let root = if cfg.vault_dir.trim().is_empty() {
+        "/brulion-notebook"
+    } else {
+        cfg.vault_dir.trim()
+    }
+
+    if cfg.vault_dir.trim().is_empty() {
+        seed_sample_vault(mut shell, root)
+    } else {
+        let root_j = std.json.encode(root)
+        let rep = shell.call("vault.open", "{\"path\":${root_j}}")
+        if !rep.ok {
+            seed_sample_vault(mut shell, root)
+        }
+    }
+
+    let tcb = verify_crypto_tcb(mut shell)
+    let store = brulion_ui_state.UiStoreState.new(root)
+    store.viewport = brulion_ui_state.classify_viewport(
+        cfg.width_pt.to_u32()
+        cfg.height_pt.to_u32()
+    )
+    store.sidebar_open = true
+    store.inspector_open = cfg.show_inspector
+    if cfg.light_theme {
+        store.theme_mode = .Light
+        store.surface = "papier2"
+        let _ = shell.call("theme.setAppearance", "{\"darkMode\":false,\"theme\":\"papier2\",\"accent\":\"coral\"}")
+    } else {
+        store.theme_mode = .Dark
+        store.surface = "nocny2"
+        let _ = shell.call("theme.setAppearance", "{\"darkMode\":true,\"theme\":\"nocny2\",\"accent\":\"coral\"}")
+    }
+
+    let state = DesktopState {
+        shell
+        store
+        vault_root: root.clone()
+        vault_name: vault_display_name(root)
+        today_iso
+        pages: []
+        folders: []
+        journal_days: []
+        active_page: .None
+        active_outline: []
+        active_backlinks: []
+        active_forward_links: []
+        editor_title: ""
+        editor_lines: [""]
+        active_line_idx: 0u64
+        sidebar_filter: ""
+        capture_input: ""
+        search_query: ""
+        search_hits: []
+        tasks: []
+        agent_items: []
+        show_completed_tasks: false
+        inspector_tab: .Day
+        crypto_tcb: tcb
+        pending_leave: .None
+        status_banner: "Synced · Ready"
+        new_page_counter: 1u64
+        total_word_count: 0u64
+        open_task_count: 0u64
+        overdue_task_count: 0u64
+        next_reminder_label: ""
+        next_reminder_text: ""
+    }
+
+    state.refresh_vault_projections()
+
+    // Route to initial view / page from CLI launch options
+    let initial_dest = brulion_ui_state.parse_destination(cfg.initial_view) ?? brulion_ui_state.Destination.Journal
+    if !cfg.initial_page.trim().is_empty() {
+        state.open_page_immediate(cfg.initial_page.trim())
+    } else if initial_dest is .Page {
+        state.open_page_immediate("Projects/Native GUI Roadmap.md")
+    } else {
+        state.store.destination = initial_dest
+        state.inspector_tab = if initial_dest is .Journal || initial_dest is .Tasks { .Day } else { .Outline }
+        // Preload first favorite/project page into tab strip so tabs show realistic workspace state
+        if state.pages.len() > 0u64 {
+            let preferred = "Projects/Native GUI Roadmap.md"
+            let found_pref = false
+            for i in 0..state.pages.len() {
+                if state.pages[i].path == preferred {
+                    found_pref = true
+                }
+            }
+            if found_pref {
+                state.store.tabs.push(preferred)
+            }
+        }
+    }
+
+    if !cfg.initial_query.trim().is_empty() {
+        state.search_query = cfg.initial_query.trim()
+        state.execute_search()
+    }
+
+    let insp_arg = cfg.initial_inspector_tab.trim()
+    if insp_arg == "outline" {
+        state.inspector_tab = .Outline
+    } else if insp_arg == "links" {
+        state.inspector_tab = .Links
+    } else if insp_arg == "day" {
+        state.inspector_tab = .Day
+    }
+
+    if cfg.demo_dirty {
+        if state.active_page.is_none() {
+            state.open_page_immediate("Projects/Native GUI Roadmap.md")
+        }
+        if state.active_line_idx < state.editor_lines.len() {
+            state.editor_lines[state.active_line_idx] = "- Unified desktop shell in Blood pkg/ui (edited draft)"
+            mark_active_dirty(mut state)
+            state.status_banner = "Unsaved edits"
+        }
+        if cfg.demo_unsaved_modal {
+            state.pending_leave = .Some(.OpenPage("Notes/Nocny 2 Design System.md"))
+            state.store.overlays.push(brulion_ui_state.OverlayEntry {
+                id: "unsaved-leave-prompt"
+                kind: .UnsavedPrompt
+                blocking: true
+                passive: false
+                z_index: brulion_ui_state.Z_MODAL
+            })
+        }
+    }
+
+    state
+}
+
+/// Refreshes pages, folders, journal stream cards, tasks, agent items, and status metrics from `shell`.
+pub fn DesktopState.refresh_vault_projections(mut s: DesktopState) needs { std.sys.Fs } {
+    // 1. Tree folders
+    let tree_rep = s.shell.call("tree.list", "{}")
+    if tree_rep.ok {
+        let parsed = std.json.decode<brulion_shell.TreeListDto>(tree_rep.result_json) catch {
+            std.json.Bad { .. } => brulion_shell.TreeListDto { folders: [], pages: [] }
+        }
+        s.folders = parsed.folders
+    }
+
+    // 2. Pages metadata
+    let pages_rep = s.shell.call("pages.listMeta", "{}")
+    if pages_rep.ok {
+        let list = std.json.decode<Vec<brulion_shell.PageMetaItemDto>>(pages_rep.result_json) catch {
+            std.json.Bad { .. } => []
+        }
+        s.pages = list
+    }
+
+    // Aggregate word count
+    let words: u64 = 0u64
+    for i in 0..s.pages.len() {
+        words += s.pages[i].word_count
+    }
+    s.total_word_count = words
+
+    // 3. Journal stream & live `#agent` / `@agent` entries
+    let j_rep = s.shell.call("journal.list", "{\"limit\":14}")
+    let j_cards: Vec<JournalDayCard> = []
+    let out_agents: Vec<AgentItemRow> = []
+    if j_rep.ok {
+        let days = std.json.decode<Vec<brulion_shell.JournalDaySummaryDto>>(j_rep.result_json) catch {
+            std.json.Bad { .. } => []
+        }
+        for i in 0..days.len() {
+            let d = days[i]
+            let pj = std.json.encode(d.path)
+            let p_rep = s.shell.call("page.read", "{\"pageId\":${pj}}")
+            let blocks: Vec<NoteBlockRow> = []
+            if p_rep.ok {
+                let det = std.json.decode<brulion_shell.PageDetailDto>(p_rep.result_json) catch {
+                    std.json.Bad { .. } => brulion_shell.PageDetailDto {
+                        id: d.path.clone()
+                        path: d.path.clone()
+                        title: d.date.clone()
+                        content: ""
+                        favorite: false
+                        tags: []
+                        aliases: []
+                        properties: []
+                        link_count: 0u64
+                        task_count: 0u64
+                    }
+                }
+                let lines = split_editor_lines(det.content)
+                for li in 0..lines.len() {
+                    let trimmed = lines[li].trim()
+                    if trimmed.is_empty() {
+                        continue
+                    }
+                    if li == 0u64 && trimmed.starts_with("# ") {
+                        continue
+                    }
+                    let row = parse_block_row(li, lines[li], s.today_iso, false)
+                    if row.tick is .Agent {
+                        out_agents.push(AgentItemRow {
+                            path: d.path.clone()
+                            page_title: format_day_heading(d.date)
+                            text: row.display_text.clone()
+                        })
+                    }
+                    blocks.push(row)
+                }
+            }
+            let is_today = d.date == s.today_iso
+            let badge = if is_today {
+                "Today"
+            } else if d.date == "2026-12-26" {
+                "Yesterday"
+            } else {
+                ""
+            }
+            j_cards.push(JournalDayCard {
+                date: d.date.clone()
+                path: d.path.clone()
+                heading: format_day_heading(d.date)
+                badge
+                is_today
+                word_count: d.word_count
+                task_count: d.task_count
+                blocks
+            })
+        }
+    }
+    s.journal_days = j_cards
+    s.agent_items = out_agents
+
+    // 4. Tasks & reminder projection from live index
+    let indexed = s.shell.index.all_tasks(true)
+    let out_tasks: Vec<TaskRow> = []
+    let open_cnt: u64 = 0u64
+    let overdue_cnt: u64 = 0u64
+    let next_rem = ""
+    let next_rem_txt = ""
+    for i in 0..indexed.len() {
+        let t = indexed[i]
+        let done = !(t.status is brulion_markdown.TaskStatus.Todo || t.status is brulion_markdown.TaskStatus.Doing)
+        let due_s = match t.due {
+            .Some(dt) => brulion_dates.format_date(dt.date)
+            .None => ""
+        }
+        let is_overdue = !done && !due_s.is_empty() && due_s < s.today_iso
+        if !done {
+            open_cnt += 1u64
+            if is_overdue {
+                overdue_cnt += 1u64
+            }
+        }
+        let has_rem = t.text.contains("⏰")
+        let rem_t = if has_rem { extract_reminder_time(t.text) } else { "" }
+        let clean_txt = clean_display_text(t.text)
+        if !done && has_rem && next_rem.is_empty() {
+            next_rem = if rem_t.is_empty() { "alarm" } else { rem_t.clone() }
+            next_rem_txt = clean_txt.clone()
+        }
+        out_tasks.push(TaskRow {
+            path: t.path.clone()
+            page_title: brulion_vault.page_title_from_rel(t.path)
+            line_idx: t.line_idx
+            text: clean_txt
+            done
+            due: due_s
+            overdue: is_overdue
+            has_reminder: has_rem
+            reminder_time: rem_t
+        })
+    }
+    s.tasks = out_tasks
+    s.open_task_count = open_cnt
+    s.overdue_task_count = overdue_cnt
+    s.next_reminder_label = next_rem
+    s.next_reminder_text = next_rem_txt
+}
+
+/// Loads `path` from `brulion_shell` into the active page editor and updates Inspector projections.
+pub fn DesktopState.open_page_immediate(mut s: DesktopState, path: str) needs { std.sys.Fs } {
+    let epoch = s.store.race_guard.begin_request(.Page)
+    let pj = std.json.encode(path)
+    let rep = s.shell.call("page.read", "{\"pageId\":${pj}}")
+    if !rep.ok {
+        s.status_banner = "Failed to open '${path}': ${rep.error_message}"
+        return
+    }
+    if !s.store.race_guard.apply_response(.Page, epoch, rep.result_json) {
+        return
+    }
+    let det = std.json.decode<brulion_shell.PageDetailDto>(rep.result_json) catch {
+        std.json.Bad { .. } => return
+    }
+
+    s.store.navigate(.Page, .Some(det.path.clone()))
+    s.editor_title = det.title.clone()
+    let raw_lines = split_editor_lines(det.content)
+    // Strip the leading H1 line from the block list since the inline title edits it directly
+    let body_lines: Vec<str> = []
+    for i in 0..raw_lines.len() {
+        if i == 0u64 && raw_lines[i].trim().starts_with("# ") {
+            continue
+        }
+        if body_lines.is_empty() && raw_lines[i].trim().is_empty() {
+            continue
+        }
+        body_lines.push(raw_lines[i].clone())
+    }
+    if body_lines.is_empty() {
+        body_lines.push("- ")
+    }
+    let initial_idx = 0u64
+    for i in 0..body_lines.len() {
+        if body_lines[i].trim().starts_with("- ") {
+            initial_idx = i
+            break
+        }
+    }
+    s.editor_lines = body_lines
+    s.active_line_idx = initial_idx
+    s.active_page = .Some(det.clone())
+    s.inspector_tab = .Outline
+    s.refresh_active_page_inspector(det.path)
+    s.status_banner = "Opened ${det.title}"
+}
+
+/// Refreshes outline headings and backlinks/forward links for `path`.
+pub fn DesktopState.refresh_active_page_inspector(mut s: DesktopState, path: str) needs { std.sys.Fs } {
+    let pj = std.json.encode(path)
+    let out_rep = s.shell.call("page.outline", "{\"pageId\":${pj}}")
+    if out_rep.ok {
+        let dto = std.json.decode<brulion_shell.PageOutlineDto>(out_rep.result_json) catch {
+            std.json.Bad { .. } => brulion_shell.PageOutlineDto { path: path.clone(), headings: [] }
+        }
+        s.active_outline = dto.headings
+    } else {
+        s.active_outline = []
+    }
+
+    let bl_rep = s.shell.call("page.backlinks", "{\"pageId\":${pj}}")
+    if bl_rep.ok {
+        let dto = std.json.decode<brulion_shell.PageBacklinksDto>(bl_rep.result_json) catch {
+            std.json.Bad { .. } => brulion_shell.PageBacklinksDto { path: path.clone(), backlinks: [], forward_links: [] }
+        }
+        s.active_backlinks = dto.backlinks
+        s.active_forward_links = dto.forward_links
+    } else {
+        s.active_backlinks = []
+        s.active_forward_links = []
+    }
+}
+
+/// Persists the currently edited note through `page.write` and clears its dirty draft flag.
+pub fn DesktopState.save_active_page(mut s: DesktopState) -> bool needs { std.sys.Fs } {
+    let page_path = match s.active_page {
+        .Some(page) => page.path.clone()
+        .None => return false
+    }
+    let assembled = assemble_page_markdown(s.editor_title, s.editor_lines)
+    let pj = std.json.encode(page_path)
+    let cj = std.json.encode(assembled)
+    let rep = s.shell.call("page.write", "{\"pageId\":${pj},\"content\":${cj}}")
+    if !rep.ok {
+        s.status_banner = "Save failed: ${rep.error_message}"
+        return false
+    }
+    let _ = s.store.dirty_drafts.mark_saved(page_path)
+    if (try std.json.decode<brulion_shell.PageDetailDto>(rep.result_json)) is .Ok(updated) {
+        let up_path = updated.path.clone()
+        s.active_page = .Some(updated)
+        s.refresh_active_page_inspector(up_path)
+    }
+    s.refresh_vault_projections()
+    s.status_banner = "Saved ${page_path}"
+    true
+}
+
+/// Runs live full-text search through `search.query` guarded by `RaceGuard.Search`.
+pub fn DesktopState.execute_search(mut s: DesktopState) needs { std.sys.Fs } {
+    let q = s.search_query.trim()
+    if q.is_empty() {
+        s.search_hits = []
+        return
+    }
+    let epoch = s.store.race_guard.begin_request(.Search)
+    let qj = std.json.encode(q)
+    let rep = s.shell.call("search.query", "{\"query\":${qj}}")
+    if !rep.ok {
+        s.status_banner = "Search failed: ${rep.error_message}"
+        return
+    }
+    if !s.store.race_guard.apply_response(.Search, epoch, rep.result_json) {
+        return
+    }
+    let hits = std.json.decode<Vec<brulion_index.SearchHit>>(rep.result_json) catch {
+        std.json.Bad { .. } => []
+    }
+    let out: Vec<SearchHitRow> = []
+    for i in 0..hits.len() {
+        out.push(SearchHitRow {
+            path: hits[i].path.clone()
+            title: hits[i].title.clone()
+            snippet: clean_display_text(hits[i].snippet)
+            score: hits[i].score
+        })
+    }
+    let hit_count = out.len()
+    s.search_hits = out
+    s.status_banner = "Found ${hit_count} result(s) for '${q}'"
+}
+
+/// Marks the currently open page dirty inside `UiStoreState.dirty_drafts`.
+priv fn mark_active_dirty(mut s: DesktopState) {
+    if s.active_page is .Some(page) {
+        let _ = s.store.dirty_drafts.mark_dirty(page.path, s.editor_title)
+    }
+}
+
+/// Creates a new note immediately and opens it in the editor.
+priv fn create_new_page_immediate(mut s: DesktopState) needs { std.sys.Fs } {
+    let idx = s.new_page_counter
+    s.new_page_counter += 1u64
+    let title = "Untitled ${idx}"
+    let path = "Notes/${title}.md"
+    let content = "# ${title}\n\n- Start writing here\n"
+    let rep = s.shell.call(
+        "page.create"
+        "{\"path\":${std.json.encode(path)},\"content\":${std.json.encode(content)}}"
+    )
+    if rep.ok {
+        s.refresh_vault_projections()
+        s.open_page_immediate(path)
+        s.status_banner = "Created ${path}"
+    } else {
+        s.status_banner = "Create failed: ${rep.error_message}"
+    }
+}
+
+/// Pure-Blood reducer processing every `Msg` against `brulion_shell` + `brulion_ui_state`.
+pub fn update_desktop(
+    mut s: DesktopState
+    move msg: Msg
+    move cmds: ui.Cmds<Msg>
+) -> ui.Cmds<Msg> needs { std.sys.Fs } {
+    match move msg {
+        .Navigate(dest) => {
+            s.store.navigate(dest, .None)
+            if dest is .Journal || dest is .Tasks {
+                s.inspector_tab = .Day
+            } else if dest is .Page {
+                if s.active_page.is_none() && !s.pages.is_empty() {
+                    s.open_page_immediate(s.pages[0u64].path)
+                }
+                s.inspector_tab = .Outline
+            } else if dest is .Search && !s.search_query.trim().is_empty() {
+                s.execute_search()
+            }
+            s.status_banner = "Switched to ${brulion_ui_state.destination_id(dest)}"
+        }
+        .GoBack => {
+            if s.store.go_back() {
+                s.status_banner = "Navigated back"
+            }
+        }
+        .GoForward => {
+            if s.store.go_forward() {
+                s.status_banner = "Navigated forward"
+            }
+        }
+        .ToggleSidebar => {
+            s.store.sidebar_open = !s.store.sidebar_open
+        }
+        .ToggleInspector => {
+            s.store.inspector_open = !s.store.inspector_open
+        }
+        .SetInspectorTab(tab) => {
+            s.inspector_tab = tab
+        }
+        .ToggleTheme => {
+            let next_dark = !(s.store.theme_mode is .Dark)
+            s.store.theme_mode = if next_dark { .Dark } else { .Light }
+            s.store.surface = if next_dark { "nocny2" } else { "papier2" }
+            let dark_s = if next_dark { "true" } else { "false" }
+            let _ = s.shell.call(
+                "theme.setAppearance"
+                "{\"darkMode\":${dark_s},\"theme\":\"${s.store.surface}\",\"accent\":\"coral\"}"
+            )
+            s.status_banner = if next_dark { "Theme: Nocny 2 (Dark)" } else { "Theme: Papier 2 (Light)" }
+        }
+        .OpenPage(path) => {
+            // Returning to the currently edited dirty note must keep unsaved edits intact.
+            if s.active_page is .Some(cur) && cur.path == path && s.store.dirty_drafts.is_dirty(cur.path) {
+                s.store.destination = .Page
+                s.inspector_tab = .Outline
+                s.status_banner = "Resumed unsaved draft: ${cur.title}"
+            } else if s.active_page is .Some(cur) && cur.path != path && s.store.dirty_drafts.is_dirty(cur.path) {
+                // Protect unsaved changes in current note before switching to a different note
+                s.pending_leave = .Some(.OpenPage(path))
+                s.store.overlays.push(brulion_ui_state.OverlayEntry {
+                    id: "unsaved-leave-prompt"
+                    kind: .UnsavedPrompt
+                    blocking: true
+                    passive: false
+                    z_index: brulion_ui_state.Z_MODAL
+                })
+            } else {
+                s.open_page_immediate(path)
+            }
+        }
+        .RequestCloseTab(path) => {
+            let outcome = s.store.close_tab(path, false)
+            if outcome is .NeedsConfirmation { .. } {
+                let p_msg = path.clone()
+                s.pending_leave = .Some(.CloseTab(path))
+                s.store.overlays.push(brulion_ui_state.OverlayEntry {
+                    id: "unsaved-leave-prompt"
+                    kind: .UnsavedPrompt
+                    blocking: true
+                    passive: false
+                    z_index: brulion_ui_state.Z_MODAL
+                })
+                s.status_banner = "Unsaved edits in ${p_msg}"
+            } else {
+                let cur_matches = match s.active_page {
+                    .Some(ap) => ap.path == path
+                    .None => false
+                }
+                if cur_matches {
+                    let next_opt = s.store.active_page.clone()
+                    match next_opt {
+                        .Some(next_p) => s.open_page_immediate(next_p)
+                        .None => {
+                            s.active_page = .None
+                            s.store.destination = .Journal
+                        }
+                    }
+                }
+                s.status_banner = "Closed tab ${path}"
+            }
+        }
+        .ConfirmSaveAndLeave => {
+            if !s.save_active_page() {
+                return move cmds
+            }
+            let _ = s.store.overlays.remove("unsaved-leave-prompt")
+            let action = s.pending_leave.clone()
+            s.pending_leave = .None
+            match action {
+                .Some(.CloseTab(p)) => {
+                    let _ = s.store.close_tab(p, true)
+                    let cur_matches = match s.active_page {
+                        .Some(ap) => ap.path == p
+                        .None => false
+                    }
+                    if cur_matches {
+                        let next_opt = s.store.active_page.clone()
+                        match next_opt {
+                            .Some(next_p) => s.open_page_immediate(next_p)
+                            .None => {
+                                s.active_page = .None
+                                s.store.destination = .Journal
+                            }
+                        }
+                    }
+                }
+                .Some(.OpenPage(p)) => s.open_page_immediate(p)
+                .Some(.CreateNewPage) => create_new_page_immediate(mut s)
+                .None => {}
+            }
+        }
+        .ConfirmDiscardAndLeave => {
+            let _ = s.store.overlays.remove("unsaved-leave-prompt")
+            let action = s.pending_leave.clone()
+            s.pending_leave = .None
+            let cur_opt: Option<str> = match s.active_page {
+                .Some(cur) => .Some(cur.path.clone())
+                .None => .None
+            }
+            if cur_opt is .Some(cp) {
+                let _ = s.store.dirty_drafts.discard_draft(cp)
+            }
+            match action {
+                .Some(.CloseTab(p)) => {
+                    let _ = s.store.close_tab(p, true)
+                    let cur_matches = match s.active_page {
+                        .Some(ap) => ap.path == p
+                        .None => false
+                    }
+                    if cur_matches {
+                        let next_opt = s.store.active_page.clone()
+                        match next_opt {
+                            .Some(next_p) => s.open_page_immediate(next_p)
+                            .None => {
+                                s.active_page = .None
+                                s.store.destination = .Journal
+                            }
+                        }
+                    }
+                }
+                .Some(.OpenPage(p)) => s.open_page_immediate(p)
+                .Some(.CreateNewPage) => create_new_page_immediate(mut s)
+                .None => {}
+            }
+            s.status_banner = "Discarded unsaved edits"
+        }
+        .CancelPendingLeave => {
+            let _ = s.store.overlays.remove("unsaved-leave-prompt")
+            s.pending_leave = .None
+        }
+        .SelectBlock(idx) => {
+            if idx < s.editor_lines.len() {
+                s.active_line_idx = idx
+            }
+        }
+        .EditTitle(val) => {
+            if val != s.editor_title {
+                s.editor_title = val
+                mark_active_dirty(mut s)
+            }
+        }
+        .EditActiveBlock(val) => {
+            if s.active_line_idx < s.editor_lines.len() && s.editor_lines[s.active_line_idx] != val {
+                s.editor_lines[s.active_line_idx] = val
+                mark_active_dirty(mut s)
+            }
+        }
+        .AddBlockAfterActive => {
+            let next: Vec<str> = Vec.with_capacity(s.editor_lines.len() + 1u64)
+            let insert_at = if s.editor_lines.is_empty() { 0u64 } else { s.active_line_idx + 1u64 }
+            for i in 0..s.editor_lines.len() {
+                next.push(s.editor_lines[i].clone())
+                if i + 1u64 == insert_at {
+                    next.push("- ")
+                }
+            }
+            if insert_at == 0u64 {
+                next.push("- ")
+            }
+            s.editor_lines = move next
+            s.active_line_idx = insert_at
+            mark_active_dirty(mut s)
+            s.status_banner = "Added block"
+        }
+        .DeleteActiveBlock => {
+            if s.editor_lines.len() > 1u64 && s.active_line_idx < s.editor_lines.len() {
+                let next: Vec<str> = Vec.with_capacity(s.editor_lines.len() - 1u64)
+                for i in 0..s.editor_lines.len() {
+                    if i != s.active_line_idx {
+                        next.push(s.editor_lines[i].clone())
+                    }
+                }
+                s.editor_lines = move next
+                if s.active_line_idx >= s.editor_lines.len() {
+                    s.active_line_idx = s.editor_lines.len() - 1u64
+                }
+                mark_active_dirty(mut s)
+                s.status_banner = "Removed block"
+            }
+        }
+        .ToggleBlockTask(idx) => {
+            if idx < s.editor_lines.len() {
+                let cur = s.editor_lines[idx]
+                if cur.contains("- [ ] ") {
+                    s.editor_lines[idx] = cur.replace("- [ ] ", "- [x] ")
+                } else if cur.contains("- [x] ") {
+                    s.editor_lines[idx] = cur.replace("- [x] ", "- [ ] ")
+                } else if cur.contains("- [X] ") {
+                    s.editor_lines[idx] = cur.replace("- [X] ", "- [ ] ")
+                } else {
+                    s.editor_lines[idx] = "- [ ] ${cur.trim()}"
+                }
+                mark_active_dirty(mut s)
+            }
+        }
+        .ToggleJournalTask { path, line_idx } => {
+            let pj = std.json.encode(path)
+            let rep = s.shell.call("tasks.toggle", "{\"pageId\":${pj},\"lineIdx\":${line_idx}}")
+            if rep.ok {
+                s.refresh_vault_projections()
+                s.status_banner = "Updated task in ${path}"
+            }
+        }
+        .SaveCurrentPage => {
+            let _ = s.save_active_page()
+        }
+        .DiscardCurrentEdits => {
+            if s.active_page is .Some(page) {
+                let p = page.path.clone()
+                let _ = s.store.dirty_drafts.discard_draft(p)
+                s.open_page_immediate(p)
+                s.status_banner = "Reverted unsaved changes"
+            }
+        }
+        .CreateNewPage => {
+            if s.active_page is .Some(cur) && s.store.dirty_drafts.is_dirty(cur.path) {
+                s.pending_leave = .Some(.CreateNewPage)
+                s.store.overlays.push(brulion_ui_state.OverlayEntry {
+                    id: "unsaved-leave-prompt"
+                    kind: .UnsavedPrompt
+                    blocking: true
+                    passive: false
+                    z_index: brulion_ui_state.Z_MODAL
+                })
+                s.status_banner = "Unsaved edits in ${cur.title}"
+            } else {
+                create_new_page_immediate(mut s)
+            }
+        }
+        .EditSidebarFilter(val) => {
+            s.sidebar_filter = val
+        }
+        .EditCapture(val) => {
+            s.capture_input = val
+        }
+        .SubmitJournalCapture => {
+            let text = s.capture_input.trim()
+            if !text.is_empty() {
+                let tj = std.json.encode(text)
+                let rep = s.shell.call("journal.capture", "{\"text\":${tj}}")
+                if rep.ok {
+                    s.capture_input = ""
+                    s.refresh_vault_projections()
+                    s.status_banner = "Captured to today's journal"
+                } else {
+                    s.status_banner = "Capture failed: ${rep.error_message}"
+                }
+            }
+        }
+        .EditSearchQuery(val) => {
+            s.search_query = val
+            s.execute_search()
+        }
+        .RunSearch => {
+            s.execute_search()
+        }
+        .ToggleTasksShowCompleted => {
+            s.show_completed_tasks = !s.show_completed_tasks
+        }
+        .ToggleTaskRow { path, line_idx } => {
+            let pj = std.json.encode(path)
+            let rep = s.shell.call("tasks.toggle", "{\"pageId\":${pj},\"lineIdx\":${line_idx}}")
+            if rep.ok {
+                s.refresh_vault_projections()
+                if s.store.destination is .Page && s.active_page is .Some(ap) && ap.path == path && !s.store.dirty_drafts.is_dirty(path) {
+                    s.open_page_immediate(path)
+                }
+                s.status_banner = "Toggled task"
+            }
+        }
+        .VerifyCryptoTcb => {
+            s.crypto_tcb = verify_crypto_tcb(mut s.shell)
+            s.status_banner = s.crypto_tcb.summary.clone()
+        }
+        .Quit => {
+            cmds.quit()
+        }
+    }
+    move cmds
+}

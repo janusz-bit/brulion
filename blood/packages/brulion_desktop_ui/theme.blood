@@ -1,0 +1,318 @@
+namespace brulion_desktop_ui
+
+// =============================================================================
+// Nocny 2 (Dark) & Papier 2 (Light) Theme Adapter for Blood `pkg/ui`
+//
+// Reads normative surface colors and layout constants directly from
+// `brulion_ui_state` (matching `DESIGN.md` and `contracts/design-tokens.v1.json`)
+// and converts them to linear-RGBA `ui.Color` values + `ui.Font` roles.
+// =============================================================================
+
+/// Desktop window and chrome geometry from `brulion_ui_state` / `DESIGN.md`.
+pub const DEFAULT_WIDTH_PT: f32 = 1280.0
+pub const DEFAULT_HEIGHT_PT: f32 = 800.0
+pub const RAIL_WIDTH_PT: f32 = 56.0
+pub const TREE_WIDTH_PT: f32 = 248.0
+pub const INSPECTOR_WIDTH_PT: f32 = 300.0
+pub const TABS_HEIGHT_PT: f32 = 36.0
+pub const STATUSBAR_HEIGHT_PT: f32 = 26.0
+pub const READING_MEASURE_PT: f32 = 680.0
+pub const MARGIN_COLUMN_PT: f32 = 96.0
+
+/// Resolved `pkg/ui` color palette for either Nocny 2 (dark) or Papier 2 (light).
+pub struct DesktopPalette {
+    pub dark: bool
+    // Surfaces (Ground + Layers 0-4)
+    pub ground: ui.Color
+    pub layer0: ui.Color
+    pub layer1: ui.Color
+    pub layer2: ui.Color
+    pub layer3: ui.Color
+    pub layer4: ui.Color
+    // Interactive state fills
+    pub hover: ui.Color
+    pub pressed: ui.Color
+    pub selected: ui.Color
+    // Borders (inside components only on dark; No Hairline Rule between panes)
+    pub border: ui.Color
+    pub border_subtle: ui.Color
+    pub border_strong: ui.Color
+    // Ink hierarchy
+    pub ink: ui.Color
+    pub ink_muted: ui.Color
+    pub ink_faint: ui.Color
+    // Primary accent — Night Coral / Paper Coral (One Warm Light Rule)
+    pub coral: ui.Color
+    pub coral_text: ui.Color
+    pub on_coral: ui.Color
+    pub coral_tint: ui.Color
+    pub margin_rule: ui.Color
+    // Semantic job colors (One Job Rule)
+    pub amber: ui.Color
+    pub amber_tint: ui.Color
+    pub crimson: ui.Color
+    pub crimson_text: ui.Color
+    pub crimson_tint: ui.Color
+    pub violet: ui.Color
+    pub violet_tint: ui.Color
+    pub link_blue: ui.Color
+    pub green: ui.Color
+    pub green_tint: ui.Color
+    pub focus_blue: ui.Color
+    // Modal scrim
+    pub scrim: ui.Color
+}
+
+/// Converts a `brulion_ui_state.Rgb` color to a `ui.Color` with opacity `alpha`.
+pub fn rgb_to_ui(c: brulion_ui_state.Rgb, alpha: f32) -> ui.Color {
+    ui.Color.srgb(c.r, c.g, c.b, alpha)
+}
+
+/// Converts a `#rrggbb` hex string from `brulion_ui_state` to a `ui.Color`.
+pub fn hex_to_ui(hex: str, alpha: f32, fallback_rgb: u32) -> ui.Color {
+    match brulion_ui_state.parse_hex_rgb(hex) {
+        .Some(rgb) => rgb_to_ui(rgb, alpha)
+        .None => ui.Color.from_rgb(fallback_rgb, alpha)
+    }
+}
+
+/// Builds the normative `DesktopPalette` for `mode` (`ThemeMode.Dark` = Nocny 2,
+/// `ThemeMode.Light` = Papier 2) directly from `brulion_ui_state.resolve_surface`.
+pub fn palette_for_mode(mode: brulion_ui_state.ThemeMode) -> DesktopPalette {
+    let is_dark = mode is .Dark
+    let surface_name = if is_dark { "nocny2" } else { "papier2" }
+    let surf = brulion_ui_state.resolve_surface(surface_name, is_dark)
+
+    let ground = hex_to_ui(surf.bg, 1.0, if is_dark { 0x000000u32 } else { 0xfbfcfdu32 })
+    let layer0 = hex_to_ui(surf.bg_rail, 1.0, if is_dark { 0x08080au32 } else { 0xe9ecf0u32 })
+    let layer1 = hex_to_ui(surf.bg_pane, 1.0, if is_dark { 0x0e0e11u32 } else { 0xf0f2f5u32 })
+    let layer2 = hex_to_ui(surf.bg_sunken, 1.0, if is_dark { 0x141417u32 } else { 0xf0f2f5u32 })
+    let layer3 = hex_to_ui(surf.bg_elevated, 1.0, if is_dark { 0x1c1c20u32 } else { 0xffffffu32 })
+    let layer4 = hex_to_ui(surf.bg_elevated2, 1.0, if is_dark { 0x26262bu32 } else { 0xd8dde4u32 })
+
+    let border = hex_to_ui(surf.border, 1.0, if is_dark { 0x26262bu32 } else { 0xd8dde4u32 })
+    let border_subtle = hex_to_ui(surf.border_subtle, 1.0, if is_dark { 0x1c1c20u32 } else { 0xe3e7ecu32 })
+    let border_strong = hex_to_ui(surf.border_strong, 1.0, if is_dark { 0x3a3a42u32 } else { 0xc3c9d2u32 })
+
+    if is_dark {
+        let ink = ui.Color.from_rgb(0xededf0u32, 1.0)
+        let coral = ui.Color.from_rgb(0xff7a66u32, 1.0)
+        let amber = ui.Color.from_rgb(0xf2b33du32, 1.0)
+        let crimson = ui.Color.from_rgb(0xff5d7au32, 1.0)
+        let violet = ui.Color.from_rgb(0xb9a2ffu32, 1.0)
+        let green = ui.Color.from_rgb(0x7fd1a8u32, 1.0)
+        DesktopPalette {
+            dark: true
+            ground
+            layer0
+            layer1
+            layer2
+            layer3
+            layer4
+            hover: ui.Color.over_srgb(layer1, ink, 0.07)
+            pressed: ui.Color.over_srgb(layer1, ink, 0.12)
+            selected: ui.Color.over_srgb(layer1, ink, 0.10)
+            border
+            border_subtle
+            border_strong
+            ink
+            ink_muted: ui.Color.from_rgb(0xa9a9b1u32, 1.0)
+            ink_faint: ui.Color.from_rgb(0x94949cu32, 1.0)
+            coral
+            coral_text: ui.Color.from_rgb(0xff8a78u32, 1.0)
+            on_coral: ui.Color.from_rgb(0x1a0703u32, 1.0)
+            coral_tint: ui.Color.over_srgb(layer1, coral, 0.14)
+            margin_rule: ui.Color.over_srgb(ground, coral, 0.42)
+            amber
+            amber_tint: ui.Color.over_srgb(ground, amber, 0.14)
+            crimson
+            crimson_text: ui.Color.from_rgb(0xff6e88u32, 1.0)
+            crimson_tint: ui.Color.over_srgb(ground, crimson, 0.16)
+            violet
+            violet_tint: ui.Color.over_srgb(ground, violet, 0.14)
+            link_blue: ui.Color.from_rgb(0x86b7ffu32, 1.0)
+            green
+            green_tint: ui.Color.over_srgb(ground, green, 0.14)
+            focus_blue: ui.Color.from_rgb(0x9fc3e6u32, 1.0)
+            scrim: ui.Color.srgb(8u8, 10u8, 16u8, 0.65)
+        }
+    } else {
+        let ink = ui.Color.from_rgb(0x1f2430u32, 1.0)
+        let coral = ui.Color.from_rgb(0xb8461cu32, 1.0)
+        let amber = ui.Color.from_rgb(0x7d5000u32, 1.0)
+        let crimson = ui.Color.from_rgb(0xc01f43u32, 1.0)
+        let violet = ui.Color.from_rgb(0x5f3fc9u32, 1.0)
+        let green = ui.Color.from_rgb(0x1b7046u32, 1.0)
+        DesktopPalette {
+            dark: false
+            ground
+            layer0
+            layer1
+            layer2
+            layer3
+            layer4: ui.Color.from_rgb(0xd8dde4u32, 1.0)
+            hover: ui.Color.over_srgb(layer1, ink, 0.05)
+            pressed: ui.Color.over_srgb(layer1, ink, 0.09)
+            selected: ui.Color.over_srgb(layer1, ink, 0.08)
+            border
+            border_subtle
+            border_strong
+            ink
+            ink_muted: ui.Color.from_rgb(0x4c5361u32, 1.0)
+            ink_faint: ui.Color.from_rgb(0x5b616eu32, 1.0)
+            coral
+            coral_text: ui.Color.from_rgb(0xa63f19u32, 1.0)
+            on_coral: ui.Color.from_rgb(0xffffffu32, 1.0)
+            coral_tint: ui.Color.over_srgb(layer1, coral, 0.12)
+            margin_rule: ui.Color.over_srgb(ground, coral, 0.36)
+            amber
+            amber_tint: ui.Color.over_srgb(ground, amber, 0.13)
+            crimson
+            crimson_text: ui.Color.from_rgb(0xc01f43u32, 1.0)
+            crimson_tint: ui.Color.over_srgb(ground, crimson, 0.12)
+            violet
+            violet_tint: ui.Color.over_srgb(ground, violet, 0.11)
+            link_blue: ui.Color.from_rgb(0x2a5fc0u32, 1.0)
+            green
+            green_tint: ui.Color.over_srgb(ground, green, 0.12)
+            focus_blue: ui.Color.from_rgb(0x2f6fd0u32, 1.0)
+            scrim: ui.Color.srgb(203u8, 204u8, 208u8, 0.54)
+        }
+    }
+}
+
+/// Maps `brulion_ui_state.ThemeMode` to `ui.tokens.Theme`.
+pub fn ui_token_theme(mode: brulion_ui_state.ThemeMode) -> ui.tokens.Theme {
+    if mode is .Dark { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light }
+}
+
+// -----------------------------------------------------------------------------
+// Three Voices Typography (`DESIGN.md` "Typography")
+//   - Reading: Brulion Literata (`FACE_USER`), Georgia fallback
+//   - Interface: Brulion Inter (`FACE_REGULAR`/`FACE_MEDIUM`/`FACE_SEMIBOLD`/`FACE_BOLD`)
+//   - Measure / Meta / Code: Brulion JetBrains Mono (`FACE_MONO`/`FACE_TABULAR_MONO`)
+// -----------------------------------------------------------------------------
+
+pub fn font_page_title() -> ui.Font {
+    ui.Font {
+        size_pt: 28.0
+        face: ui.FACE_USER
+        explicit_face: true
+        line_height: 35.0
+    }
+}
+
+pub fn font_day_heading() -> ui.Font {
+    ui.Font {
+        size_pt: 23.0
+        face: ui.FACE_SEMIBOLD
+        explicit_face: true
+        line_height: 29.0
+    }
+}
+
+pub fn font_title() -> ui.Font {
+    ui.Font {
+        size_pt: 17.0
+        face: ui.FACE_SEMIBOLD
+        explicit_face: true
+        line_height: 22.0
+    }
+}
+
+pub fn font_reading() -> ui.Font {
+    ui.Font {
+        size_pt: 16.0
+        face: ui.FACE_USER
+        explicit_face: true
+        line_height: 26.0
+    }
+}
+
+pub fn font_heading_h2() -> ui.Font {
+    ui.Font {
+        size_pt: 19.0
+        face: ui.FACE_SEMIBOLD
+        explicit_face: true
+        line_height: 25.0
+    }
+}
+
+pub fn font_body() -> ui.Font {
+    ui.Font {
+        size_pt: 14.0
+        face: ui.FACE_REGULAR
+        explicit_face: true
+        line_height: 21.0
+    }
+}
+
+pub fn font_body_medium() -> ui.Font {
+    ui.Font {
+        size_pt: 14.0
+        face: ui.FACE_MEDIUM
+        explicit_face: true
+        line_height: 20.0
+    }
+}
+
+pub fn font_label() -> ui.Font {
+    ui.Font {
+        size_pt: 12.0
+        face: ui.FACE_MEDIUM
+        explicit_face: true
+        line_height: 17.0
+    }
+}
+
+pub fn font_meta_mono() -> ui.Font {
+    ui.Font {
+        size_pt: 11.5
+        face: ui.FACE_TABULAR_MONO
+        explicit_face: true
+        line_height: 16.0
+        tabular_digits: true
+    }
+}
+
+/// Registers Brulion's Three Voices fonts (`Brulion Inter`, `Brulion Literata`,
+/// `Brulion JetBrains Mono`) on the native `ui.Window` with cross-platform fallbacks.
+pub fn register_brulion_fonts(mut sh: ui.Window) needs { ui.WindowHost } {
+    if !sh.font(ui.FACE_REGULAR, "Brulion Inter", 0u8) {
+        if !sh.font(ui.FACE_REGULAR, "Inter", 0u8) {
+            let _ = sh.font(ui.FACE_REGULAR, "DejaVu Sans", 0u8)
+        }
+    }
+    if !sh.font(ui.FACE_MEDIUM, "Brulion Inter", 1u8) {
+        if !sh.font(ui.FACE_MEDIUM, "Inter", 1u8) {
+            let _ = sh.font(ui.FACE_MEDIUM, "DejaVu Sans", 1u8)
+        }
+    }
+    if !sh.font(ui.FACE_SEMIBOLD, "Brulion Inter", 2u8) {
+        if !sh.font(ui.FACE_SEMIBOLD, "Inter", 2u8) {
+            let _ = sh.font(ui.FACE_SEMIBOLD, "DejaVu Sans", 2u8)
+        }
+    }
+    if !sh.font(ui.FACE_BOLD, "Brulion Inter", 3u8) {
+        if !sh.font(ui.FACE_BOLD, "Inter", 3u8) {
+            let _ = sh.font(ui.FACE_BOLD, "DejaVu Sans", 3u8)
+        }
+    }
+    if !sh.font(ui.FACE_USER, "Brulion Literata", 0u8) {
+        if !sh.font(ui.FACE_USER, "Literata", 0u8) {
+            if !sh.font(ui.FACE_USER, "Georgia", 0u8) {
+                let _ = sh.font(ui.FACE_USER, "DejaVu Serif", 0u8)
+            }
+        }
+    }
+    if !sh.font(ui.FACE_MONO, "Brulion JetBrains Mono", 0u8) {
+        if !sh.font(ui.FACE_MONO, "JetBrains Mono", 0u8) {
+            let _ = sh.font(ui.FACE_MONO, "DejaVu Sans Mono", 0u8)
+        }
+    }
+    if !sh.font(ui.FACE_TABULAR_MONO, "Brulion JetBrains Mono", 0u8) {
+        if !sh.font(ui.FACE_TABULAR_MONO, "JetBrains Mono", 0u8) {
+            let _ = sh.font(ui.FACE_TABULAR_MONO, "DejaVu Sans Mono", 0u8)
+        }
+    }
+}

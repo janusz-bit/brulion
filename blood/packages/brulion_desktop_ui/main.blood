@@ -1,0 +1,172 @@
+namespace brulion_desktop_ui
+
+// =============================================================================
+// Unified Cross-Platform Native Desktop Executable (Linux / macOS / Windows)
+//
+// Runs directly over Blood `pkg/ui` (`Vulkan/wgpu` on Linux, `Metal` on macOS,
+// `Win32/D3D12` on Windows) and supports both interactive desktop windows and
+// deterministic headless PNG verification:
+//   ./brulion-desktop --headless-render out.png --frames 2 [--theme light|dark]
+//                     [--view journal|page|pages|tasks|search|settings]
+//                     [--page Projects/Native\ GUI\ Roadmap.md]
+// =============================================================================
+
+priv fn parse_cli_args(args: Vec<str>) -> LaunchConfig {
+    let cfg = LaunchConfig {}
+    let i: u64 = 0u64
+    while i < args.len() {
+        let a = args[i]
+        if a == "--vault" && i + 1u64 < args.len() {
+            cfg.vault_dir = args[i + 1u64].clone()
+            i += 2u64
+            continue
+        }
+        if a == "--view" && i + 1u64 < args.len() {
+            cfg.initial_view = args[i + 1u64].clone()
+            i += 2u64
+            continue
+        }
+        if a == "--page" && i + 1u64 < args.len() {
+            cfg.initial_page = args[i + 1u64].clone()
+            cfg.initial_view = "page"
+            i += 2u64
+            continue
+        }
+        if a == "--query" && i + 1u64 < args.len() {
+            cfg.initial_query = args[i + 1u64].clone()
+            cfg.initial_view = "search"
+            i += 2u64
+            continue
+        }
+        if a == "--inspector-tab" && i + 1u64 < args.len() {
+            cfg.initial_inspector_tab = args[i + 1u64].clone()
+            i += 2u64
+            continue
+        }
+        if a == "--demo-dirty" {
+            cfg.demo_dirty = true
+            i += 1u64
+            continue
+        }
+        if a == "--demo-unsaved-modal" {
+            cfg.demo_dirty = true
+            cfg.demo_unsaved_modal = true
+            i += 1u64
+            continue
+        }
+        if a == "--theme" && i + 1u64 < args.len() {
+            let t = args[i + 1u64]
+            cfg.light_theme = t == "light" || t == "papier2"
+            i += 2u64
+            continue
+        }
+        if a == "--headless-render" && i + 1u64 < args.len() {
+            cfg.snapshot_once = true
+            i += 2u64
+            continue
+        }
+        if a == "--smoke-script" {
+            cfg.snapshot_once = false
+            i += 1u64
+            continue
+        }
+        if a == "--no-inspector" {
+            cfg.show_inspector = false
+            i += 1u64
+            continue
+        }
+        if a == "--width" && i + 1u64 < args.len() {
+            let w_opt: Option<u64> = try std.num.parse_u64(args[i + 1u64])
+            if w_opt is .Some(w) && w >= 400u64 && w <= 3840u64 {
+                cfg.width_pt = w.to_f32()
+            }
+            i += 2u64
+            continue
+        }
+        if a == "--height" && i + 1u64 < args.len() {
+            let h_opt: Option<u64> = try std.num.parse_u64(args[i + 1u64])
+            if h_opt is .Some(h) && h >= 300u64 && h <= 2160u64 {
+                cfg.height_pt = h.to_f32()
+            }
+            i += 2u64
+            continue
+        }
+        i += 1u64
+    }
+    cfg
+}
+
+/// Runs the native `pkg/ui` window loop with Brulion fonts and live `brulion_shell` dispatch.
+pub fn run_desktop(cfg: LaunchConfig) -> u8 needs { ui.WindowHost, std.sys.Fs } {
+    let state = DesktopState.boot(cfg)
+    let win_theme = ui_token_theme(state.store.theme_mode)
+    let sh = ui.Window.open(
+        cfg.width_pt
+        cfg.height_pt
+        "Brulion — Nocny 2"
+        win_theme
+        ui.SurfaceMode.Standard {}
+    )
+    if !sh.is_open() {
+        return 2u8
+    }
+    defer sh.close()
+
+    register_brulion_fonts(mut sh)
+
+    let scene = ui.Scene.new<Msg>(cfg.width_pt, cfg.height_pt)
+    let (drv, pump) = ui.engine.RunDriver.begin(mut sh, mut scene, 16u64)
+    let done = false
+    defer {
+        if !done {
+            drv.abort(mut scene)
+        }
+    }
+
+    loop {
+        match move pump {
+            .Done => {
+                done = true
+                break
+            }
+            .Draw => {
+                draw_desktop(state, mut scene.draft)
+                let (next_d, next_p) = ui.engine.RunDriver.after_draw(move drv, mut sh, mut scene, 16u64)
+                drv = move next_d
+                pump = move next_p
+                if cfg.snapshot_once {
+                    drv.abort(mut scene)
+                    done = true
+                    break
+                }
+            }
+            .On { msg } => {
+                let sink = ui.dispatch_prepare(mut scene)
+                let sink2 = update_desktop(mut state, move msg, move sink)
+                ui.dispatch_commit(mut scene, move sink2)
+                pump = .Draw
+            }
+        }
+    }
+    0u8
+}
+
+/// Native desktop binary entry point.
+/// Uses `MemFs` for the built-in sample notebook when `--vault` is omitted, or real `Host` `Fs`
+/// when opening an on-disk vault directory.
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let cfg = parse_cli_args(std.os.args())
+        if cfg.vault_dir.trim().is_empty() {
+            provide { std.sys.MemFs } {
+                provide { ui.WindowHost } {
+                    run_desktop(cfg)
+                }
+            }
+        } else {
+            provide { ui.WindowHost } {
+                run_desktop(cfg)
+            }
+        }
+    }
+}

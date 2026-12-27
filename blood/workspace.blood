@@ -37,5 +37,6 @@ Workspace {
         "packages/brulion_plugin_sdk"
         "packages/brulion_plugins_builtin"
         "packages/brulion_cli"
+        "packages/brulion_desktop_ui"
     ]
 }
