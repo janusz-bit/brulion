@@ -387,11 +387,11 @@ class JniBrulionEngine(
             rustFfiAvailable = rustOk,
             rustVersion = rustVer,
             bloodVersion = bloodVer,
-            lockStatusSummary = if (rustOk) "Rust App Lock & ChaCha20-Poly1305 ready" else "Rust FFI error",
+            lockStatusSummary = if (rustOk) "Rust App Lock & ChaCha20-Poly1305 ready" else "Could not reach Rust FFI",
             detail = if (bloodFailClosed && rustOk) {
-                "Blood v$bloodVer fails closed (delegate_rust_ffi) -> Rust v$rustVer audited E2EE/TLS"
+                "Blood v$bloodVer fails closed (delegate_rust_ffi) → Rust v$rustVer audited E2EE/TLS"
             } else {
-                "TCB verification failed: bloodFailClosed=$bloodFailClosed rustOk=$rustOk"
+                "Could not verify E2EE boundary: bloodFailClosed=$bloodFailClosed rustOk=$rustOk"
             },
         )
     }

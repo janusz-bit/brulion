@@ -3,9 +3,12 @@ package io.github.januszbit.brulion.mobile.app
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -15,6 +18,8 @@ import io.github.januszbit.brulion.mobile.BrulionHybridJni
 import io.github.januszbit.brulion.mobile.BrulionMobileApp
 import io.github.januszbit.brulion.mobile.BrulionMobileController
 import io.github.januszbit.brulion.mobile.JniBrulionEngine
+import io.github.januszbit.brulion.mobile.Nocny2Palette
+import io.github.januszbit.brulion.mobile.Papier2Palette
 import java.io.File
 
 /**
@@ -51,6 +56,10 @@ class MainActivity : ComponentActivity() {
                 onDispose { engine.close() }
             }
 
+            BackHandler(enabled = controller.canNavigateBack()) {
+                controller.navigateBack()
+            }
+
             val dark = controller.state.darkTheme
             LaunchedEffect(dark) {
                 enableEdgeToEdge(
@@ -68,7 +77,13 @@ class MainActivity : ComponentActivity() {
                 services.applyWindowSecurity(window, locked = false)
             }
 
-            Box(modifier = Modifier.safeDrawingPadding()) {
+            val outerGround = if (dark) Nocny2Palette.ground else Papier2Palette.ground
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(outerGround)
+                    .safeDrawingPadding(),
+            ) {
                 BrulionMobileApp(controller = controller)
             }
         }

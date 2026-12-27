@@ -9,11 +9,16 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
 
 @Immutable
 data class BrulionFontFamilies(
@@ -64,6 +69,7 @@ data class BrulionPalette(
 
 object BrulionMobileMetrics {
     val PhoneMaxExclusive = 600.dp
+    val PhoneLandscapeHeightMaxExclusive = 500.dp
     val TabletMaxExclusive = 900.dp
     val AppBarHeight = 56.dp
     val NavPillHeight = 60.dp
@@ -77,6 +83,78 @@ object BrulionMobileMetrics {
     val RadiusLg = 14.dp
     val RadiusXl = 22.dp
     val RadiusSheet = 28.dp
+}
+
+/**
+ * Responsive shell classifier matching `.claude/rules/design.md` and `mobile-qa`:
+ * phones stay in [PhoneShell] in BOTH portrait (`< 600 dp` wide) AND landscape (`< 500 dp` tall)
+ * so landscape phones never collapse into a cramped 3-pane tablet shell.
+ */
+object BrulionLayoutClassifier {
+    fun usesPhoneShell(maxWidth: Dp, maxHeight: Dp): Boolean =
+        maxWidth < BrulionMobileMetrics.PhoneMaxExclusive ||
+            maxHeight < BrulionMobileMetrics.PhoneLandscapeHeightMaxExclusive
+}
+
+/** WCAG 2.1 contrast calculator & palette compliance verifier (`>= 4.5:1` AA normal text). */
+object BrulionContrast {
+    private fun linearizeChannel(v: Float): Double {
+        val d = v.toDouble().coerceIn(0.0, 1.0)
+        return if (d <= 0.03928) d / 12.92 else ((d + 0.055) / 1.055).pow(2.4)
+    }
+
+    fun relativeLuminance(c: Color): Double =
+        0.2126 * linearizeChannel(c.red) +
+            0.7152 * linearizeChannel(c.green) +
+            0.0722 * linearizeChannel(c.blue)
+
+    fun contrastRatio(fg: Color, bg: Color): Double {
+        val opaqueFg = if (fg.alpha < 1f) fg.compositeOver(bg) else fg
+        val l1 = relativeLuminance(opaqueFg)
+        val l2 = relativeLuminance(bg)
+        return (max(l1, l2) + 0.05) / (min(l1, l2) + 0.05)
+    }
+
+    fun verifyPaletteWcagAa(p: BrulionPalette): Boolean {
+        val minAa = 4.5
+        val pairs = listOf(
+            p.ink to p.ground,
+            p.ink to p.layer0,
+            p.ink to p.layer1,
+            p.ink to p.layer2,
+            p.ink to p.layer3,
+            p.ink to p.layer4,
+            p.inkMuted to p.ground,
+            p.inkMuted to p.layer0,
+            p.inkMuted to p.layer1,
+            p.inkMuted to p.layer2,
+            p.inkMuted to p.layer3,
+            p.inkFaint to p.ground,
+            p.inkFaint to p.layer0,
+            p.inkFaint to p.layer1,
+            p.inkFaint to p.layer2,
+            p.inkFaint to p.layer3,
+            p.onCoral to p.coral,
+            p.coralText to p.layer4,
+            p.coralText to p.coralTint.compositeOver(p.layer1),
+            p.amber to p.amberTint.compositeOver(p.ground),
+            p.amber to p.amberTint.compositeOver(p.layer1),
+            p.amber to p.amberTint.compositeOver(p.layer2),
+            p.crimsonText to p.crimsonTint.compositeOver(p.ground),
+            p.crimsonText to p.crimsonTint.compositeOver(p.layer2),
+            p.crimsonText to p.crimsonTint.compositeOver(p.layer3),
+            p.crimsonText to p.crimsonTint.compositeOver(p.layer4),
+            p.violet to p.violetTint.compositeOver(p.ground),
+            p.violet to p.violetTint.compositeOver(p.layer2),
+            p.green to p.greenTint.compositeOver(p.ground),
+            p.green to p.greenTint.compositeOver(p.layer0),
+            p.green to p.greenTint.compositeOver(p.layer1),
+            p.green to p.greenTint.compositeOver(p.layer2),
+            p.linkBlue to p.layer2,
+            p.linkBlue to p.layer3,
+        )
+        return pairs.all { (fg, bg) -> contrastRatio(fg, bg) >= minAa }
+    }
 }
 
 val Nocny2Palette = BrulionPalette(
@@ -100,7 +178,7 @@ val Nocny2Palette = BrulionPalette(
     amber = Color(0xFFF2B33D),
     amberTint = Color(0x24F2B33D),
     crimson = Color(0xFFFF5D7A),
-    crimsonText = Color(0xFFFF6E88),
+    crimsonText = Color(0xFFFF7A92),
     crimsonTint = Color(0x29FF5D7A),
     violet = Color(0xFFB9A2FF),
     violetTint = Color(0x24B9A2FF),
@@ -127,19 +205,19 @@ val Papier2Palette = BrulionPalette(
     inkMuted = Color(0xFF4C5361),
     inkFaint = Color(0xFF5B616E),
     coral = Color(0xFFB8461C),
-    coralText = Color(0xFFA63F19),
+    coralText = Color(0xFF9C3813),
     onCoral = Color(0xFFFFFFFF),
     coralTint = Color(0x1FB8461C),
-    amber = Color(0xFF7D5000),
-    amberTint = Color(0x247D5000),
+    amber = Color(0xFF744800),
+    amberTint = Color(0x24744800),
     crimson = Color(0xFFC01F43),
-    crimsonText = Color(0xFFC01F43),
+    crimsonText = Color(0xFFA81637),
     crimsonTint = Color(0x1CC01F43),
-    violet = Color(0xFF5F3FC9),
-    violetTint = Color(0x1A5F3FC9),
+    violet = Color(0xFF5536BA),
+    violetTint = Color(0x1A5536BA),
     linkBlue = Color(0xFF2A5FC0),
-    green = Color(0xFF1B7046),
-    greenTint = Color(0x1A1B7046),
+    green = Color(0xFF15633C),
+    greenTint = Color(0x1A15633C),
     focusBlue = Color(0xFF2F6FD0),
     scrimModal = Color(0x8ACBCCD0),
     scrimDrawer = Color(0x991F2430),
