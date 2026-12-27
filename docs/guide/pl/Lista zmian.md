@@ -7,6 +7,13 @@ brulion: document
 
 Tu znajdziesz zmiany w każdej wersji Brulionu, od najnowszej. Pełne opisy wydań z plikami do pobrania są na GitHubie: https://github.com/janusz-bit/brulion/releases
 
+## 0.56.0 — 27 grudnia 2026
+
+**Silnik i przygotowanie natywnych interfejsów**
+- **Opcjonalny silnik Blood w aplikacji desktopowej** — Powłoka desktopowa potrafi teraz linkować lub dynamicznie ładować bibliotekę `libbrulion_blood` (`--features blood-engine` albo `BRULION_BLOOD_LIB` na Linuksie) i kierować przez nią 11 zweryfikowanych operacji domenowych — parsowanie dat naturalnych (`dates.parse`), diff i presety asystenta pisania (`writing.*`), kody QR (`qr.encode`, `page.qr`), wklejanie HTML (`editor.pasteHtml`), reguły wpisywania (`editor.inputRule`), listę formatów importu/eksportu (`io.formats`) i listę tagów (`tags.list`) — w trybach `Active`, `Shadow` lub `Off`. Wszystkie zaszyfrowane notatki (`.mdenc`), blokada aplikacji i połączenia TLS pozostają bezwarunkowo w audytowanym Ruście.
+- **Przestrzeń robocza backendu w Bloodzie i wtyczki WASM** — Dodano 36-pakietową przestrzeń roboczą Blood (`v0.0.24`) obejmującą wszystkie 229 metod RPC (217 natywnych w Bloodzie, 12 delegowanych do audytowanego Rusta), 37 formalnie zweryfikowanych twierdzeń, samodzielne narzędzie `brulion-blood` CLI (50 poleceń), natywne ABI C11 (`libbrulion_blood`), samodzielny pakiet WASM dla przeglądarki oraz kompilowane z Blooda wersje wszystkich czterech wbudowanych wtyczek WASM (`nawyki`, `silownia`, `fiszki`, `asystent`) zweryfikowane na żywo w `wasmi`. Domyślne wydania na komputer, Androida, przeglądarkę i CLI nadal korzystają bez zmian z dotychczasowego stosu Rust i Tauri v2.
+- **Fundamenty hosta i kontrakty dla natywnych GUI** — Wydzielono niezależną od Tauri warstwę hosta `brulion-app-host`, dodano bibliotekę C11 ABI `brulion-platform-ffi` (`contracts/brulion_ffi.h`) oraz wygenerowano niezależne od języka kontrakty RPC JSON Schema, tokeny projektu Nocny 2 / Papier 2 i tłumaczenia EN/PL/DE w katalogu `contracts/` jako podstawę pod nadchodzące osobne natywne interfejsy dla desktopów i urządzeń mobilnych.
+
 ## 0.55.0 — 26 grudnia 2026
 
 **Tekst i dane nie giną**

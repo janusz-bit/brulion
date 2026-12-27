@@ -7,6 +7,13 @@ brulion: document
 
 Here you'll find what changed in every version of Brulion, newest first. Full release notes with downloads are on GitHub: https://github.com/janusz-bit/brulion/releases
 
+## 0.56.0 — December 27, 2026
+
+**Engine and native UI foundations**
+- **Opt-in Blood engine inside the desktop app** — The desktop shell can now link or dynamically load `libbrulion_blood` (built with `--features blood-engine`, or via `BRULION_BLOOD_LIB` on Linux) and route 11 verified pure-domain operations — natural-language date parsing (`dates.parse`), writing assistant diff/presets/requests (`writing.*`), single-chunk QR codes (`qr.encode`, `page.qr`), HTML paste (`editor.pasteHtml`), input rules (`editor.inputRule`), import/export format listing (`io.formats`) and tag listing (`tags.list`) — in `Active`, `Shadow` or `Off` mode. All encrypted notes (`.mdenc`), app lock controls and TLS stay unconditionally in audited Rust.
+- **Pure-Blood backend workspace and WASM plugins** — Added the 36-package Blood (`v0.0.24`) workspace covering all 229 canonical RPC methods (217 native Blood, 12 delegated to audited Rust), 37 machine-checked formal theorems, the standalone `brulion-blood` CLI (50 commands), native C11 ABI (`libbrulion_blood`), freestanding browser WASM build, and pure-Blood builds of all four built-in WASM plugins (`nawyki`, `silownia`, `fiszki`, `asystent`) verified live inside `wasmi`. Default desktop, Android, browser and CLI releases continue using the existing Rust and Tauri v2 stack unchanged.
+- **Native UI host layer and contracts** — Extracted Tauri-independent host services into `brulion-app-host`, added the `brulion-platform-ffi` C11 ABI library (`contracts/brulion_ffi.h`), and generated language-neutral RPC JSON Schema, Nocny 2 / Papier 2 design-token and EN/PL/DE translation contracts under `contracts/` to prepare for upcoming dedicated desktop and mobile native interfaces.
+
 ## 0.55.0 — December 26, 2026
 
 **Your text and data are not lost**
