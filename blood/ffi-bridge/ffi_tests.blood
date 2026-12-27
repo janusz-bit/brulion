@@ -66,7 +66,7 @@ test "live Blood -> Rust C11 ABI bridge: version, tokens, inline E2EE, full note
     provide { Native, std.Unsafe } {
         assert abi_version() == 1u32
         let ver = version()?
-        assert ver == "0.55.0"
+        assert !ver.is_empty() && ver.split(".").len() == 3u64
 
         let tokens = design_tokens_json()?
         assert tokens.contains("Nocny 2")

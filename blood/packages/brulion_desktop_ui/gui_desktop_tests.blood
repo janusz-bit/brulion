@@ -1,0 +1,234 @@
+namespace brulion_desktop_ui
+
+// =============================================================================
+// Automated Headless Tests for Brulion Desktop GUI Phase 1 (`pkg/ui`)
+//
+// Exercises the real `draw_desktop` + `update_desktop` + `brulion_shell.AppShell`
+// + `brulion_ui_state.UiStoreState` pipeline through `ui.Scene.open` + `ui.FakeShell`
+// + `ui.OutlineText` without requiring a physical display server.
+// =============================================================================
+
+priv fn step_scene(mut w: ui.Scene<Msg>, s: DesktopState, mut sh: ui.FakeShell) {
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_desktop)
+}
+
+priv fn dispatch_msg(mut s: DesktopState, move msg: Msg) needs { std.sys.Fs } {
+    let cmds = ui.Cmds.new<Msg>()
+    let _ = update_desktop(mut s, move msg, move cmds)
+}
+
+test "desktop boot seeds sample vault and verifies fail-closed E2EE TCB" {
+    provide { std.sys.MemFs } {
+        let s = DesktopState.boot(LaunchConfig {})
+        assert s.pages.len() >= 6u64
+        assert s.journal_days.len() >= 2u64
+        assert s.open_task_count >= 3u64
+        assert s.overdue_task_count >= 1u64
+        assert s.crypto_tcb.blood_fail_closed_verified
+        assert s.crypto_tcb.encryption_route_ok
+        assert s.crypto_tcb.lock_route_ok
+        assert is_audited_crypto_rpc("encryption.encryptNote")
+        assert is_audited_crypto_rpc("lock.status")
+        assert !is_audited_crypto_rpc("page.read")
+    }
+}
+
+test "desktop scene renders Journal, Page Editor, Tasks, Search, and Settings cleanly" {
+    provide { std.sys.MemFs } {
+        let s = DesktopState.boot(LaunchConfig {})
+        let w = ui.Scene.open<Msg>(1024u64, DEFAULT_WIDTH_PT, DEFAULT_HEIGHT_PT)
+        let sh = ui.FakeShell {}
+
+        // 1. Journal stream
+        step_scene(mut w, s, mut sh)
+        assert w.node_count() > 20u64
+
+        // 2. Open Roadmap page in block editor via live RPC
+        dispatch_msg(mut s, .OpenPage("Projects/Native GUI Roadmap.md"))
+        assert s.store.destination is .Page
+        assert s.editor_title == "Native GUI Roadmap"
+        assert s.active_outline.len() >= 2u64
+        step_scene(mut w, s, mut sh)
+        assert w.node_count() > 20u64
+
+        // 3. Navigate via rail destinations (Tasks, Search, Settings, AllPages)
+        dispatch_msg(mut s, .Navigate(.Tasks))
+        step_scene(mut w, s, mut sh)
+        dispatch_msg(mut s, .Navigate(.Search))
+        dispatch_msg(mut s, .EditSearchQuery("Nocny"))
+        assert !s.search_hits.is_empty()
+        step_scene(mut w, s, mut sh)
+        dispatch_msg(mut s, .Navigate(.Settings))
+        step_scene(mut w, s, mut sh)
+        dispatch_msg(mut s, .Navigate(.AllPages))
+        step_scene(mut w, s, mut sh)
+
+        // 4. Back / Forward navigation history via UiStoreState
+        dispatch_msg(mut s, .GoBack)
+        assert s.store.destination is .Settings
+        dispatch_msg(mut s, .GoForward)
+        assert s.store.destination is .AllPages
+    }
+}
+
+test "editing note marks DirtyDraftRegistry, blocks dirty tab close, and persists on Save" {
+    provide { std.sys.MemFs } {
+        let s = DesktopState.boot(LaunchConfig {})
+        let target = "Projects/Native GUI Roadmap.md"
+        dispatch_msg(mut s, .OpenPage(target.clone()))
+        assert !s.store.dirty_drafts.is_dirty(target)
+
+        // Edit active block and title
+        dispatch_msg(mut s, .SelectBlock(0u64))
+        dispatch_msg(mut s, .EditActiveBlock("- Edited live in Blood pkg/ui desktop shell"))
+        dispatch_msg(mut s, .AddBlockAfterActive)
+        dispatch_msg(mut s, .EditActiveBlock("- Second block added in Phase 1"))
+        assert s.store.dirty_drafts.is_dirty(target)
+
+        // Closing dirty tab MUST NOT silently discard edits — must show UnsavedPrompt overlay
+        dispatch_msg(mut s, .RequestCloseTab(target.clone()))
+        assert s.pending_leave.is_some()
+        assert s.store.overlays.has_blocking_overlay()
+        assert s.store.dirty_drafts.is_dirty(target)
+
+        // Cancel tab close, then test switching away to another page while dirty MUST also block
+        dispatch_msg(mut s, .CancelPendingLeave)
+        assert s.pending_leave.is_none()
+        dispatch_msg(mut s, .OpenPage("Notes/Nocny 2 Design System.md"))
+        assert s.pending_leave is .Some(.OpenPage(_))
+        assert s.store.overlays.has_blocking_overlay()
+        dispatch_msg(mut s, .CancelPendingLeave)
+        assert s.pending_leave.is_none()
+
+        // Explicitly Save -> persists via `page.write`
+        dispatch_msg(mut s, .SaveCurrentPage)
+        assert !s.store.dirty_drafts.is_dirty(target)
+
+        // Read back directly from `brulion_shell` to prove real persistence
+        let read_rep = s.shell.call("page.read", "{\"pageId\":${std.json.encode(target)}}")
+        assert read_rep.ok
+        assert read_rep.result_json.contains("Edited live in Blood pkg/ui desktop shell")
+        assert read_rep.result_json.contains("Second block added in Phase 1")
+    }
+}
+
+test "journal capture and task toggle mutate vault state through brulion_shell" {
+    provide { std.sys.MemFs } {
+        let s = DesktopState.boot(LaunchConfig {})
+        let before_open = s.open_task_count
+
+        // Capture a new item to today's journal (`journal.capture` adds an open task line)
+        dispatch_msg(mut s, .EditCapture("Test headless PNG verification pass"))
+        dispatch_msg(mut s, .SubmitJournalCapture)
+        assert s.capture_input.is_empty()
+        assert s.open_task_count == before_open + 1u64
+        let j_read = s.shell.call("page.read", "{\"pageId\":\"journals/2026-12-27.md\"}")
+        assert j_read.ok
+        assert j_read.result_json.contains("Test headless PNG verification pass")
+
+        // Toggle an open task and verify open task count drops back to before_open
+        let toggled = false
+        for i in 0..s.tasks.len() {
+            let t = s.tasks[i]
+            if !t.done {
+                dispatch_msg(mut s, .ToggleTaskRow { path: t.path.clone(), line_idx: t.line_idx })
+                toggled = true
+                break
+            }
+        }
+        assert toggled
+        assert s.open_task_count == before_open
+    }
+}
+
+test "creating new page adds it to tree, opens in editor, and switches Nocny 2 <-> Papier 2" {
+    provide { std.sys.MemFs } {
+        let s = DesktopState.boot(LaunchConfig {})
+        let initial_pages = s.pages.len()
+        dispatch_msg(mut s, .CreateNewPage)
+        assert s.pages.len() == initial_pages + 1u64
+        assert s.store.destination is .Page
+        assert s.editor_title == "Untitled 1"
+
+        // Theme switch Nocny 2 (Dark) -> Papier 2 (Light) -> Nocny 2 (Dark)
+        assert s.store.theme_mode is .Dark
+        assert palette_for_mode(s.store.theme_mode).dark
+        dispatch_msg(mut s, .ToggleTheme)
+        assert s.store.theme_mode is .Light
+        assert !palette_for_mode(s.store.theme_mode).dark
+        assert s.store.surface == "papier2"
+        dispatch_msg(mut s, .ToggleTheme)
+        assert s.store.theme_mode is .Dark
+        assert s.store.surface == "nocny2"
+    }
+}
+
+test "margin tick parser identifies edit, overdue, reminder, and agent signals" {
+    let ed = parse_block_row(0u64, "- Some line", "2026-12-27", true)
+    assert ed.tick is .Edit
+    assert ed.tick_label == "editing"
+
+    let ov = parse_block_row(1u64, "- [ ] Old task 📅 2026-12-25", "2026-12-27", false)
+    assert ov.tick is .Overdue
+    assert ov.tick_label == "overdue"
+    assert ov.display_text == "Old task"
+
+    let rem = parse_block_row(2u64, "- [ ] Call team ⏰ 17:30 📅 2026-12-27", "2026-12-27", false)
+    assert rem.tick is .Reminder
+    assert rem.tick_label == "17:30"
+    assert rem.display_text == "Call team"
+
+    let ag = parse_block_row(3u64, "- Summary generated #agent", "2026-12-27", false)
+    assert ag.tick is .Agent
+    assert ag.tick_label == "agent"
+    assert ag.display_text == "Summary generated"
+}
+
+test "interactive Scene.input_with drives rail activation and theme toggle end-to-end" {
+    provide { std.sys.MemFs } {
+        let s = DesktopState.boot(LaunchConfig {})
+        let w = ui.Scene.open<Msg>(1024u64, DEFAULT_WIDTH_PT, DEFAULT_HEIGHT_PT)
+        let sh = ui.FakeShell {}
+        step_scene(mut w, s, mut sh)
+
+        let nav_tasks_id = ui.key("root_stack").child("shell").child("body").child("rail").child("nav_tasks")
+        w.input_with(mut s, .Activate { id: nav_tasks_id }, draw_desktop, update_desktop)
+        assert s.store.destination is .Tasks
+
+        let tog_theme_id = ui.key("root_stack").child("shell").child("body").child("rail").child("rail_theme")
+        w.input_with(mut s, .Activate { id: tog_theme_id }, draw_desktop, update_desktop)
+        assert s.store.theme_mode is .Light
+    }
+}
+
+test "Wide 1440x900 desktop shell passes pkg/ui layout linter with all four bands open" {
+    provide { std.sys.MemFs } {
+        let cfg = LaunchConfig { width_pt: 1440.0, height_pt: 900.0 }
+        let s = DesktopState.boot(cfg)
+        let panes = s.store.pane_visibility()
+        assert panes.show_rail
+        assert panes.show_tree
+        assert panes.show_tabs
+        assert panes.show_inspector_pane
+        assert panes.show_statusbar
+
+        let w = ui.Scene.open<Msg>(2048u64, 1440.0, 900.0)
+        let sh = ui.FakeShell {}
+        step_scene(mut w, s, mut sh)
+        let findings_j = ui.lint_layout(w, ui.LayoutLintConfig {})
+        let msg_j = ""
+        for fi in 0..findings_j.len() {
+            msg_j = "${msg_j} | ${findings_j[fi].detail}"
+        }
+        assert msg_j == ""
+
+        dispatch_msg(mut s, .OpenPage("Projects/Native GUI Roadmap.md"))
+        step_scene(mut w, s, mut sh)
+        let findings_p = ui.lint_layout(w, ui.LayoutLintConfig {})
+        let msg_p = ""
+        for fi in 0..findings_p.len() {
+            msg_p = "${msg_p} | ${findings_p[fi].detail}"
+        }
+        assert msg_p == ""
+    }
+}
