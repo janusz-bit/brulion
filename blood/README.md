@@ -1,7 +1,7 @@
 # Brulion — Blood Workspace (Waves 1–5)
 
 This directory contains the **Waves 1–5** pure-[Blood](https://github.com/anomalyco/blood)
-(`v0.0.23`) port of Brulion across **28 workspace packages** (`25/28` with `caps: []`) + an
+(`v0.0.24`) port of Brulion across **28 workspace packages** (`25/28` with `caps: []`) + an
 isolated C11 ABI bridge (`blood/ffi-bridge/`), totaling **`100,586` `.blood` LOC** (+ **`10,208`
 LOC** of C11/JS/Swift/Kotlin/JNI/C#/XAML/CSS bindings and native UI shells = **`110,794` total
 LOC**), with **`0` `blood lint` findings**, **`217/217`** passing Blood tests (**213** workspace +
@@ -9,7 +9,7 @@ LOC**), with **`0` `blood lint` findings**, **`217/217`** passing Blood tests (*
 gates (`verify.breaks`)**.
 
 All **229 canonical JSON-RPC methods** are accounted for with **zero stubs**:
-- **`217 / 229` (`94.8%`)** execute natively in pure Blood (`NativeBlood`) inside `brulion_shell.AppShell` and are exposed across **native CLI**, **C11 `cdylib`/`staticlib` (`libbrulion_blood.{so,a}`)**, **freestanding Browser WebAssembly (`brulion-blood.wasm`, `991.1 KiB` gzip-9, `0` imports)**, **pure-Blood TUI**, **Android JNI/JVM**, and **Windows .NET P/Invoke**.
+- **`217 / 229` (`94.8%`)** execute natively in pure Blood (`NativeBlood`) inside `brulion_shell.AppShell` and are exposed across **native CLI (`6.84 MiB` `-Oz --lto=thin`)**, **C11 `cdylib`/`staticlib` (`libbrulion_blood.so` `3.27 MiB`, `libc.so.6` only)**, **freestanding Browser WebAssembly (`brulion-blood.wasm`, `986.4 KiB` gzip-9, `0` imports)**, **pure-Blood TUI**, **Android JNI/JVM**, and **Windows .NET P/Invoke**.
 - **`12 / 229` (`5.2%`)** (`encryption.*` & `lock.*`) fail closed (`delegate_rust_ffi`) across every runtime and delegate exclusively to audited Rust ChaCha20-Poly1305 + Argon2id behind `contracts/brulion_ffi.h`.
 - **`0 / 229`** remain deferred.
 
@@ -56,7 +56,7 @@ All **229 canonical JSON-RPC methods** are accounted for with **zero stubs**:
 
 ## Reproduction commands
 
-Install Blood `v0.0.23` (`https://github.com/anomalyco/blood/releases/tag/v0.0.23`) and ensure `blood` is on `PATH`:
+Install Blood `v0.0.24` (`https://github.com/anomalyco/blood/releases/tag/v0.0.24`) and ensure `blood` is on `PATH`:
 
 ```bash
 # 1. Typecheck, lint (0 findings), and run all 213 workspace tests (Theorems 1–16, 18–29)
@@ -65,7 +65,7 @@ Install Blood `v0.0.23` (`https://github.com/anomalyco/blood/releases/tag/v0.0.2
 # 2. Build & verify native C11 cdylib + staticlib + contracts/brulion_ffi.h compat (384 + 384 assertions)
 ./blood/scripts/test-cabi.sh
 
-# 3. Build freestanding Browser WASM (991.1 KiB gzip-9, 0 imports) & run live Node 22 E2E (98 assertions)
+# 3. Build freestanding Browser WASM (986.4 KiB gzip-9, 0 imports) & run live Node 22 E2E (98 assertions)
 ./blood/scripts/build-wasm.sh
 
 # 4. Build & verify all 4 native platform shells live (Linux GTK4 C11, Apple header, Android JNI/JVM, Windows .NET 10 P/Invoke)

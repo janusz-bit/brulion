@@ -86,7 +86,7 @@ pub fn build_widget_snapshot(
     let due_today_count = 0u64
     let overdue_count = 0u64
 
-    for t in raw_tasks {
+    for t in move raw_tasks {
         let overdue = false
         let due_today = false
         let due_date = ""

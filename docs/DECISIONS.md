@@ -35,15 +35,15 @@ project, add a line here in the same commit.
 
 * **2026-12-26 — Staged Blood migration prototype (Waves 1–5, branch `feat/blood-migration`, Draft PR #1095).**
   Evaluates migrating Brulion incrementally to [Blood](https://github.com/anomalyco/blood)
-  (`v0.0.23`) without stubs or regressions: twenty-eight pure-Blood packages (`blood/packages/*`,
+  (`v0.0.24`) without stubs or regressions: twenty-eight pure-Blood packages (`blood/packages/*`,
   `100,586` `.blood` LOC incl. isolated bridge + `10,208` LOC of native C11/JS/Swift/Kotlin/JNI/C#
   bindings & shells = `110,794` LOC, `0` `blood lint` findings, `217/217` Blood tests, 29
   machine-checked `pkg/verify` theorems with 114 fail-first mutation gates, `caps: []` on 25/28
   packages, zero `std.crypto` imports) covering **all 229 canonical RPCs** (**217 `NativeBlood` +
-  12 `RustCryptoFfi` + 0 deferred**), standalone `brulion-blood` CLI (`7.67 MiB` `-Oz --lto=full`,
-  39 commands, 26 `blood bench` kernels), native **C11 ABI (`libbrulion_blood.so` `3.62 MiB`
+  12 `RustCryptoFfi` + 0 deferred**), standalone `brulion-blood` CLI (`6.84 MiB` `-Oz --lto=thin`,
+  39 commands, 26 `blood bench` kernels), native **C11 ABI (`libbrulion_blood.so` `3.27 MiB`
   linking only `libc.so.6` + `libbrulion_blood.a` + `contracts/brulion_ffi.h` compat adapter, 384+384
-  live C11 assertions)**, freestanding **Browser WebAssembly (`brulion-blood.wasm`, `991.1 KiB`
+  live C11 assertions)**, freestanding **Browser WebAssembly (`brulion-blood.wasm`, `986.4 KiB`
   gzip-9, `0` imports, 98 live Node 22 assertions)**, pure-Blood **UI State/Tokens/i18n**
   (`brulion_ui_state`), **4-platform contract codegen** (`brulion_codegen`), **zero-C retained-frame
   TUI** (`brulion_tui`), and **all 4 native platform UI shells** (`blood/native-shells/`, live

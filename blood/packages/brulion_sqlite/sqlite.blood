@@ -210,7 +210,7 @@ pub fn SqliteVaultIndex.sync_vault(mut idx: SqliteVaultIndex, vault_root: str) -
             for rid in to_delete {
                 delete_page_rowid_in_tx(mut d, rid)?
             }
-            for upd in to_update {
+            for upd in move to_update {
                 delete_page_rowid_in_tx(mut d, upd.old_rowid)?
                 insert_page_in_tx(mut d, PageWrite {
                     norm_path: upd.norm
@@ -221,7 +221,7 @@ pub fn SqliteVaultIndex.sync_vault(mut idx: SqliteVaultIndex, vault_root: str) -
                 })?
                 seq = seq + 1i64
             }
-            for add in to_add {
+            for add in move to_add {
                 insert_page_in_tx(mut d, PageWrite {
                     norm_path: add.norm
                     path_key: add.key

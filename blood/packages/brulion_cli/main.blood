@@ -53,7 +53,7 @@ pub fn run_cli(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails {
 
     let cmd = pos[0u64]
     if cmd == "version" {
-        write_line("brulion-blood 0.55.0 (blood 0.0.23, wave 5)")?
+        write_line("brulion-blood 0.55.0 (blood 0.0.24, wave 5)")?
         return 0u8
     }
 
