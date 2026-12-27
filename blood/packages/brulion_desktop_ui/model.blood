@@ -103,6 +103,8 @@ pub struct LaunchConfig {
     pub initial_page: str = ""
     pub initial_query: str = ""
     pub initial_inspector_tab: str = ""
+    pub lang: str = "en"
+    pub focus_mode: bool = false
     pub demo_dirty: bool = false
     pub demo_unsaved_modal: bool = false
     pub light_theme: bool = false
@@ -120,7 +122,9 @@ pub enum Msg {
     GoForward
     ToggleSidebar
     ToggleInspector
+    ToggleFocusMode
     SetInspectorTab(InspectorTab)
+    SetLocale(brulion_ui_state.Locale)
     ToggleTheme
     OpenPage(str)
     RequestCloseTab(str)
@@ -443,6 +447,8 @@ pub fn DesktopState.boot(cfg: LaunchConfig) -> DesktopState needs { std.sys.Fs }
 
     let tcb = verify_crypto_tcb(mut shell)
     let store = brulion_ui_state.UiStoreState.new(root)
+    store.locale = brulion_ui_state.parse_locale(cfg.lang)
+    store.focus_mode = cfg.focus_mode
     store.viewport = brulion_ui_state.classify_viewport(
         cfg.width_pt.to_u32()
         cfg.height_pt.to_u32()
@@ -459,6 +465,7 @@ pub fn DesktopState.boot(cfg: LaunchConfig) -> DesktopState needs { std.sys.Fs }
         let _ = shell.call("theme.setAppearance", "{\"darkMode\":true,\"theme\":\"nocny2\",\"accent\":\"coral\"}")
     }
 
+    let init_banner = ui_t(store.locale, "status.local_ready")
     let state = DesktopState {
         shell
         store
@@ -485,7 +492,7 @@ pub fn DesktopState.boot(cfg: LaunchConfig) -> DesktopState needs { std.sys.Fs }
         inspector_tab: .Day
         crypto_tcb: tcb
         pending_leave: .None
-        status_banner: "Synced · Ready"
+        status_banner: init_banner
         new_page_counter: 1u64
         total_word_count: 0u64
         open_task_count: 0u64
@@ -626,7 +633,7 @@ pub fn DesktopState.refresh_vault_projections(mut s: DesktopState) needs { std.s
                     if row.tick is .Agent {
                         out_agents.push(AgentItemRow {
                             path: d.path.clone()
-                            page_title: format_day_heading(d.date)
+                            page_title: ui_format_day_heading(s.store.locale, d.date)
                             text: row.display_text.clone()
                         })
                     }
@@ -635,16 +642,16 @@ pub fn DesktopState.refresh_vault_projections(mut s: DesktopState) needs { std.s
             }
             let is_today = d.date == s.today_iso
             let badge = if is_today {
-                "Today"
+                ui_t(s.store.locale, "journal.today")
             } else if d.date == "2026-12-26" {
-                "Yesterday"
+                ui_t(s.store.locale, "journal.yesterday")
             } else {
                 ""
             }
             j_cards.push(JournalDayCard {
                 date: d.date.clone()
                 path: d.path.clone()
-                heading: format_day_heading(d.date)
+                heading: ui_format_day_heading(s.store.locale, d.date)
                 badge
                 is_today
                 word_count: d.word_count
@@ -709,7 +716,7 @@ pub fn DesktopState.open_page_immediate(mut s: DesktopState, path: str) needs { 
     let pj = std.json.encode(path)
     let rep = s.shell.call("page.read", "{\"pageId\":${pj}}")
     if !rep.ok {
-        s.status_banner = "Failed to open '${path}': ${rep.error_message}"
+        s.status_banner = ui_err(s.store.locale, "open", rep.error_message)
         return
     }
     if !s.store.race_guard.apply_response(.Page, epoch, rep.result_json) {
@@ -748,7 +755,7 @@ pub fn DesktopState.open_page_immediate(mut s: DesktopState, path: str) needs { 
     s.active_page = .Some(det.clone())
     s.inspector_tab = .Outline
     s.refresh_active_page_inspector(det.path)
-    s.status_banner = "Opened ${det.title}"
+    s.status_banner = "Opened ${ui_quote(s.store.locale, det.title)}"
 }
 
 /// Refreshes outline headings and backlinks/forward links for `path`.
@@ -788,7 +795,7 @@ pub fn DesktopState.save_active_page(mut s: DesktopState) -> bool needs { std.sy
     let cj = std.json.encode(assembled)
     let rep = s.shell.call("page.write", "{\"pageId\":${pj},\"content\":${cj}}")
     if !rep.ok {
-        s.status_banner = "Save failed: ${rep.error_message}"
+        s.status_banner = ui_err(s.store.locale, "save", rep.error_message)
         return false
     }
     let _ = s.store.dirty_drafts.mark_saved(page_path)
@@ -798,7 +805,7 @@ pub fn DesktopState.save_active_page(mut s: DesktopState) -> bool needs { std.sy
         s.refresh_active_page_inspector(up_path)
     }
     s.refresh_vault_projections()
-    s.status_banner = "Saved ${page_path}"
+    s.status_banner = "${ui_t(s.store.locale, "common.saved")} · ${page_path}"
     true
 }
 
@@ -813,7 +820,7 @@ pub fn DesktopState.execute_search(mut s: DesktopState) needs { std.sys.Fs } {
     let qj = std.json.encode(q)
     let rep = s.shell.call("search.query", "{\"query\":${qj}}")
     if !rep.ok {
-        s.status_banner = "Search failed: ${rep.error_message}"
+        s.status_banner = ui_err(s.store.locale, "search", rep.error_message)
         return
     }
     if !s.store.race_guard.apply_response(.Search, epoch, rep.result_json) {
@@ -833,7 +840,7 @@ pub fn DesktopState.execute_search(mut s: DesktopState) needs { std.sys.Fs } {
     }
     let hit_count = out.len()
     s.search_hits = out
-    s.status_banner = "Found ${hit_count} result(s) for '${q}'"
+    s.status_banner = "${ui_tp(s.store.locale, "search_results", hit_count)} · ${ui_quote(s.store.locale, q)}"
 }
 
 /// Marks the currently open page dirty inside `UiStoreState.dirty_drafts`.
@@ -847,9 +854,9 @@ priv fn mark_active_dirty(mut s: DesktopState) {
 priv fn create_new_page_immediate(mut s: DesktopState) needs { std.sys.Fs } {
     let idx = s.new_page_counter
     s.new_page_counter += 1u64
-    let title = "Untitled ${idx}"
+    let title = "${ui_t(s.store.locale, "common.untitled")} ${idx}"
     let path = "Notes/${title}.md"
-    let content = "# ${title}\n\n- Start writing here\n"
+    let content = "# ${title}\n\n- \n"
     let rep = s.shell.call(
         "page.create"
         "{\"path\":${std.json.encode(path)},\"content\":${std.json.encode(content)}}"
@@ -857,9 +864,9 @@ priv fn create_new_page_immediate(mut s: DesktopState) needs { std.sys.Fs } {
     if rep.ok {
         s.refresh_vault_projections()
         s.open_page_immediate(path)
-        s.status_banner = "Created ${path}"
+        s.status_banner = "${ui_t(s.store.locale, "common.new_page")} · ${path}"
     } else {
-        s.status_banner = "Create failed: ${rep.error_message}"
+        s.status_banner = ui_err(s.store.locale, "create", rep.error_message)
     }
 }
 
@@ -900,8 +907,21 @@ pub fn update_desktop(
         .ToggleInspector => {
             s.store.inspector_open = !s.store.inspector_open
         }
+        .ToggleFocusMode => {
+            s.store.focus_mode = !s.store.focus_mode
+            s.status_banner = if s.store.focus_mode {
+                ui_t(s.store.locale, "shell.focus_mode")
+            } else {
+                ui_t(s.store.locale, "status.local_ready")
+            }
+        }
         .SetInspectorTab(tab) => {
             s.inspector_tab = tab
+        }
+        .SetLocale(loc) => {
+            s.store.locale = loc
+            s.refresh_vault_projections()
+            s.status_banner = "${ui_t(loc, "settings.language")} · ${brulion_ui_state.locale_native_label(loc)}"
         }
         .ToggleTheme => {
             let next_dark = !(s.store.theme_mode is .Dark)
@@ -912,7 +932,7 @@ pub fn update_desktop(
                 "theme.setAppearance"
                 "{\"darkMode\":${dark_s},\"theme\":\"${s.store.surface}\",\"accent\":\"coral\"}"
             )
-            s.status_banner = if next_dark { "Theme: Nocny 2 (Dark)" } else { "Theme: Papier 2 (Light)" }
+            s.status_banner = if next_dark { ui_t(s.store.locale, "settings.dark_name") } else { ui_t(s.store.locale, "settings.light_name") }
         }
         .OpenPage(path) => {
             // Returning to the currently edited dirty note must keep unsaved edits intact.
@@ -1031,8 +1051,13 @@ pub fn update_desktop(
             s.status_banner = "Discarded unsaved edits"
         }
         .CancelPendingLeave => {
-            let _ = s.store.overlays.remove("unsaved-leave-prompt")
-            s.pending_leave = .None
+            if s.pending_leave.is_some() {
+                let _ = s.store.overlays.remove("unsaved-leave-prompt")
+                s.pending_leave = .None
+            } else if s.store.focus_mode {
+                s.store.focus_mode = false
+                s.status_banner = ui_t(s.store.locale, "status.local_ready")
+            }
         }
         .SelectBlock(idx) => {
             if idx < s.editor_lines.len() {
@@ -1128,7 +1153,7 @@ pub fn update_desktop(
                     passive: false
                     z_index: brulion_ui_state.Z_MODAL
                 })
-                s.status_banner = "Unsaved edits in ${cur.title}"
+                s.status_banner = "${ui_t(s.store.locale, "editor.unsaved_badge")} · ${cur.title}"
             } else {
                 create_new_page_immediate(mut s)
             }
@@ -1147,9 +1172,9 @@ pub fn update_desktop(
                 if rep.ok {
                     s.capture_input = ""
                     s.refresh_vault_projections()
-                    s.status_banner = "Captured to today's journal"
+                    s.status_banner = ui_t(s.store.locale, "status.local_ready")
                 } else {
-                    s.status_banner = "Capture failed: ${rep.error_message}"
+                    s.status_banner = ui_err(s.store.locale, "capture", rep.error_message)
                 }
             }
         }
