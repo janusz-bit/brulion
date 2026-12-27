@@ -1,0 +1,6 @@
+Nowości w 0.56.0:
+• Opt-in Blood engine inside the desktop app
+• Pure-Blood backend workspace and WASM plugins
+• Native UI host foundations and language-neutral contracts
+
+Pełny opis: https://github.com/janusz-bit/brulion/releases/tag/v0.56.0
